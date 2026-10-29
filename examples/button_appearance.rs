@@ -347,7 +347,7 @@ impl Screen for AppearanceDemo {
                     }
                     let button = tree
                         .node_mut(nodes.target)
-                        .and_then(|node| node.widget.as_any_mut().downcast_mut::<Button>())
+                        .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Button>())
                         .expect("the retained demo target remains an ordinary Button");
                     if self.product_active {
                         button.use_default_appearance();
@@ -366,7 +366,7 @@ impl Screen for AppearanceDemo {
             let status = self.status(nodes.target_id);
             let label = tree
                 .node_mut(nodes.status)
-                .and_then(|node| node.widget.as_any_mut().downcast_mut::<Label>())
+                .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Label>())
                 .expect("the retained demo status remains a Label");
             if label.text != status {
                 label.set_text(status);

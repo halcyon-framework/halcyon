@@ -194,7 +194,7 @@ fn setup_single_widget(
     halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
     tree.compute_viewports(root);
 
-    let id = tree.node(root).unwrap().id;
+    let id = tree.node(root).unwrap().id();
 
     (tree, root, id)
 }
@@ -503,7 +503,7 @@ fn assert_cancel_callback_received(request_scroll_commit: bool) {
     );
     assert!(state_scroll.borrow().was_restored);
     assert!(state_scroll.borrow().commit_callbacks.is_empty());
-    let drag_id = tree.node(drag_widget).unwrap().id;
+    let drag_id = tree.node(drag_widget).unwrap().id();
     let candidates = domain_state.gesture_registry.candidates(PointerId::MOUSE);
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].widget_id, drag_id);

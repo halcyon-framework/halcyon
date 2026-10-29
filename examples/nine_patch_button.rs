@@ -72,10 +72,22 @@ fn style(
     values.metrics = Some(ButtonAppearanceMetrics { padding });
     for (paint, tint) in [
         (&mut values.resting, Color::WHITE),
-        (&mut values.hovered, Color::from_linear(0.08, 1.0, 0.08, 1.0)),
-        (&mut values.pressed, Color::from_linear(0.08, 0.08, 1.0, 1.0)),
-        (&mut values.disabled, Color::from_linear(0.18, 0.18, 0.18, 1.0)),
-        (&mut values.selected, Color::from_linear(1.0, 0.08, 0.65, 1.0)),
+        (
+            &mut values.hovered,
+            Color::from_linear(0.08, 1.0, 0.08, 1.0),
+        ),
+        (
+            &mut values.pressed,
+            Color::from_linear(0.08, 0.08, 1.0, 1.0),
+        ),
+        (
+            &mut values.disabled,
+            Color::from_linear(0.18, 0.18, 0.18, 1.0),
+        ),
+        (
+            &mut values.selected,
+            Color::from_linear(1.0, 0.08, 0.65, 1.0),
+        ),
     ] {
         if let Some(paint) = paint.as_mut() {
             paint.surface = AppearanceSurface::NinePatch(material(tint));
@@ -206,14 +218,14 @@ impl Screen for NinePatchDemo {
                     (Padding::symmetric(40.0, 20.0), ProductAppearanceOwner(2)),
                 ]) {
                     tree.node_mut(node)
-                        .and_then(|node| node.widget.as_any_mut().downcast_mut::<Button>())
+                        .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Button>())
                         .expect("ordinary retained Button")
                         .set_appearance(style(&cx.app.theme, &binding, padding, owner), None)
                         .expect("current admitted binding and zero own radius");
                 }
                 self.request = None;
                 tree.node_mut(status)
-                    .and_then(|node| node.widget.as_any_mut().downcast_mut::<Label>())
+                    .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Label>())
                     .expect("demo status Label")
                     .set_text(format!(
                         "Admitted {:?} / activations: 0",
@@ -225,7 +237,7 @@ impl Screen for NinePatchDemo {
         while self.clicks.try_recv().is_ok() {
             self.activation_count += 1;
             tree.node_mut(status)
-                .and_then(|node| node.widget.as_any_mut().downcast_mut::<Label>())
+                .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Label>())
                 .expect("demo status Label")
                 .set_text(format!(
                     "Admitted NinePatch / activations: {}",

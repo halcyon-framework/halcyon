@@ -266,7 +266,7 @@ fn test_restore_after_window_reactivate() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, events) =
         setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A via click
     let click_a = FusedInputEvent::PointerDown {
@@ -354,7 +354,7 @@ fn test_restore_fails_if_widget_deleted() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, _events) =
         setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
@@ -453,7 +453,7 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A
     let mut domain_state = InteractionDomainState::new();
@@ -556,7 +556,7 @@ fn test_restore_blocked_by_focus_scope() {
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
     let mut text_engine = FontManagerTextEngine::new();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
@@ -668,8 +668,8 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
     let mut text_engine = FontManagerTextEngine::new();
-    let id_a = tree.node(widget_a).unwrap().id;
-    let id_b = tree.node(widget_b).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
+    let id_b = tree.node(widget_b).unwrap().id();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
@@ -761,7 +761,7 @@ fn test_restore_once_only() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, events) =
         setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {

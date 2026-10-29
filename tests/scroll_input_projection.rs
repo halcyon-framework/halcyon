@@ -206,7 +206,7 @@ fn test_scrolled_widget_receives_correct_local_pos() {
     {
         let node = tree.node_mut(scroll_node).unwrap();
         let scroll = node
-            .widget
+            .widget_mut()
             .as_any_mut()
             .downcast_mut::<ScrollContainer>()
             .unwrap();
@@ -237,7 +237,7 @@ fn test_scrolled_widget_receives_correct_local_pos() {
     // Verify the tracking widget received the event
     let tracking_data = tree.node(tracking_node).unwrap();
     let tracking = tracking_data
-        .widget
+        .widget()
         .as_any()
         .downcast_ref::<TrackingWidget>()
         .unwrap();
@@ -300,7 +300,7 @@ fn test_scrolled_widget_hover() {
     {
         let node = tree.node_mut(scroll_node).unwrap();
         let scroll = node
-            .widget
+            .widget_mut()
             .as_any_mut()
             .downcast_mut::<ScrollContainer>()
             .unwrap();
@@ -330,7 +330,7 @@ fn test_scrolled_widget_hover() {
     // Verify event received with correct local_pos
     let tracking_data = tree.node(tracking_node).unwrap();
     let tracking = tracking_data
-        .widget
+        .widget()
         .as_any()
         .downcast_ref::<TrackingWidget>()
         .unwrap();
@@ -401,7 +401,7 @@ fn test_unscrolled_widget() {
 
     let tracking_data = tree.node(tracking_node).unwrap();
     let tracking = tracking_data
-        .widget
+        .widget()
         .as_any()
         .downcast_ref::<TrackingWidget>()
         .unwrap();
@@ -451,7 +451,7 @@ fn test_small_scroll_offset() {
     {
         let node = tree.node_mut(scroll_node).unwrap();
         let scroll = node
-            .widget
+            .widget_mut()
             .as_any_mut()
             .downcast_mut::<ScrollContainer>()
             .unwrap();
@@ -480,7 +480,7 @@ fn test_small_scroll_offset() {
 
     let tracking_data = tree.node(tracking_node).unwrap();
     let tracking = tracking_data
-        .widget
+        .widget()
         .as_any()
         .downcast_ref::<TrackingWidget>()
         .unwrap();

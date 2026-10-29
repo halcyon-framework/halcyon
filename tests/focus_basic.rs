@@ -211,7 +211,7 @@ fn setup_two_focusable_widgets(
         0,
     );
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Widget B at (150, 0, 100, 50)
     let widget_b = tree.add_child(
@@ -221,7 +221,7 @@ fn setup_two_focusable_widgets(
         0,
     );
     tree.set_rect(widget_b, RectF::new(150.0, 0.0, 100.0, 50.0));
-    let id_b = tree.node(widget_b).unwrap().id;
+    let id_b = tree.node(widget_b).unwrap().id();
 
     // Compute absolute positions for hit-testing
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -518,7 +518,7 @@ fn test_click_nonfocusable_keeps_focus() {
         0,
     );
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Widget C (non-focusable) at (150, 0)
     let widget_c = tree.add_child(

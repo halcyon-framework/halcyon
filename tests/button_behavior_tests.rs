@@ -86,7 +86,7 @@ fn setup_button_test(click_count: Rc<RefCell<u32>>) -> (Button, WidgetTree) {
 }
 
 fn get_event_context(tree: &mut WidgetTree, root: NodeId) -> EventContext<'_> {
-    let tree_id = tree.node(root).unwrap().id;
+    let tree_id = tree.node(root).unwrap().id();
     // Create EventContext with valid TreeWidgetId, null tree pointer, 0 frame time, null clipboard, no animation
     // (We don't actually use the tree pointer, frame time, clipboard, or animation in these tests)
     EventContext::new(
@@ -144,7 +144,7 @@ fn test_right_click_does_not_press_button() {
     let (mut button, mut tree) = setup_button_test(click_count.clone());
 
     // Get root node for EventContext
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Manually set to Hovered state (simulating hover enter)
     button.state = ButtonState::Hovered;
@@ -187,7 +187,7 @@ fn test_right_click_does_not_press_button() {
 fn test_right_click_does_not_activate() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Start in Normal state
     assert_eq!(button.state, ButtonState::Normal);
@@ -235,7 +235,7 @@ fn test_right_click_does_not_activate() {
 fn test_right_click_does_not_capture_pointer() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Manually set to Hovered state
     button.state = ButtonState::Hovered;
@@ -277,7 +277,7 @@ fn test_right_click_does_not_capture_pointer() {
 fn test_left_click_still_works() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Start in Normal state
     assert_eq!(button.state, ButtonState::Normal);
@@ -340,7 +340,7 @@ fn test_left_click_still_works() {
 fn test_double_click_activates_button() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Start in Normal state
     assert_eq!(button.state, ButtonState::Normal);
@@ -382,7 +382,7 @@ fn test_double_click_activates_button() {
 fn test_triple_click_activates_button() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Start in Normal state
     assert_eq!(button.state, ButtonState::Normal);
@@ -424,7 +424,7 @@ fn test_triple_click_activates_button() {
 fn test_auxiliary_click_does_not_activate() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Auxiliary (middle mouse) click down
     let aux_down = pointer_event(
@@ -462,7 +462,7 @@ fn test_auxiliary_click_does_not_activate() {
 fn test_keyboard_activation_fires_callback() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
     let mut cx = get_event_context(&mut tree, root);
 
     // Initial state
@@ -505,7 +505,7 @@ fn test_keyboard_activation_fires_callback() {
 fn test_keyboard_activation_multiple_times() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
     let mut cx = get_event_context(&mut tree, root);
 
     let key_up = key_event(KeyCode::Enter, false);
@@ -530,7 +530,7 @@ fn test_keyboard_activation_multiple_times() {
 fn test_focus_lifecycle() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
     let mut cx = get_event_context(&mut tree, root);
 
     // Verify focusable
@@ -578,7 +578,7 @@ fn regression_keyboard_activation_emits_exactly_once() {
 
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
     let mut cx = get_event_context(&mut tree, root);
 
     assert_eq!(*click_count.borrow(), 0);
@@ -663,7 +663,7 @@ fn test_paint_does_not_emit_callback() {
 fn test_pointer_release_outside_cancels() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Press at (0,0) - on the edge of zero-size bounds
     let down = pointer_event(
@@ -703,7 +703,7 @@ fn test_pointer_release_outside_cancels() {
 fn test_pointer_release_inside_fires() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Press at (0,0) - on the edge of zero-size bounds
     let down = pointer_event(
@@ -740,7 +740,7 @@ fn test_pressed_visual_starts_on_primary_down() {
     // Verify that pressed_t transitions toward 1.0 on primary PointerDown
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count);
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Initial state: pressed_t should be 0.0
     assert!(
@@ -771,7 +771,7 @@ fn test_pressed_visual_starts_on_primary_down() {
 fn test_pressed_visual_clears_on_up() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count);
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Simulate press
     let down = pointer_event(
@@ -809,7 +809,7 @@ fn test_pressed_visual_clears_on_up() {
 fn test_pressed_visual_clears_on_leave_during_press() {
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count);
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Set non-zero bounds for proper inside/outside detection
     button.layout_bounds = Size::new(100.0, 40.0);
@@ -852,7 +852,7 @@ fn test_pressed_visual_no_animation_without_capability() {
     // but the code should not panic
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count);
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // EventContext with None animation capability (default in get_event_context)
     let down = pointer_event(
@@ -880,7 +880,7 @@ fn test_pressed_visual_does_not_affect_click_semantics() {
     // Click semantics (callback firing) should be unchanged
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Set bounds for proper hit testing
     button.layout_bounds = Size::new(100.0, 40.0);
@@ -916,7 +916,7 @@ fn test_keyboard_activation_does_not_start_pressed_animation() {
     // Per SPEC-HAL-021-A: keyboard activation must NOT trigger pressed visuals
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
     let mut cx = get_event_context(&mut tree, root);
 
     // Initial state
@@ -1046,7 +1046,7 @@ fn regression_ghost_button_hover_leave_without_animation() {
     // when animation capability is unavailable.
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count);
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // EventContext with NO animation capability (the bug trigger)
     let mut cx = get_event_context(&mut tree, root);
@@ -1084,7 +1084,7 @@ fn regression_ghost_button_hover_enter_without_animation() {
     // Complementary test: on_hover_enter without animation should also snap to 1.0
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count);
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // EventContext with NO animation capability
     let mut cx = get_event_context(&mut tree, root);
@@ -1112,7 +1112,7 @@ fn regression_ghost_button_pressed_release_without_animation() {
     // REGRESSION: pressed_t not resetting on PointerUp without animation capability
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count);
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Set bounds for hit testing
     button.layout_bounds = Size::new(100.0, 40.0);

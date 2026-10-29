@@ -209,7 +209,7 @@ impl Screen for ScaleDemo {
         cx.tree
             .node_mut(scroll)
             .unwrap()
-            .widget
+            .widget_mut()
             .as_any_mut()
             .downcast_mut::<ScrollArea>()
             .unwrap()
@@ -317,7 +317,7 @@ impl Screen for ScaleDemo {
             if let Some(binding) = request.try_resolve().expect("demo image admission") {
                 tree.node_mut(nodes.image)
                     .unwrap()
-                    .widget
+                    .widget_mut()
                     .as_any_mut()
                     .downcast_mut::<ImagePreview>()
                     .unwrap()
@@ -325,7 +325,7 @@ impl Screen for ScaleDemo {
                 tree.mark_paint_dirty(nodes.image);
                 tree.node_mut(nodes.nine_patch)
                     .unwrap()
-                    .widget
+                    .widget_mut()
                     .as_any_mut()
                     .downcast_mut::<Button>()
                     .unwrap()
@@ -404,7 +404,7 @@ fn set_label(tree: &mut WidgetTree, node: NodeId, text: String) {
     let label = tree
         .node_mut(node)
         .unwrap()
-        .widget
+        .widget_mut()
         .as_any_mut()
         .downcast_mut::<Label>()
         .unwrap();

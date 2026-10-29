@@ -2641,3 +2641,1063 @@ fn viewport_retained_cpu_staging_fails_before_gpu_dynamic_resources() {
         PolicyBudget3D::RetainedDynamicCpuBytes,
     );
 }
+
+mod flat_viewport3d_transfer_tests {
+    use super::*;
+    use std::num::NonZeroUsize;
+    use std::sync::Mutex;
+
+    use crate::core::app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext};
+    use crate::core::frame_realization::{AppFrameAttemptId, AppFrameAttempts};
+    use crate::core::layout::LayoutResult;
+    use crate::core::rect_authority::UpdateAuthorityGuard;
+    use crate::core::widget::{LayoutContext, PaintContext, UpdateContext, WidgetDowncast};
+    use crate::core::widget_tree::{NodeId, WidgetMountToken};
+    use crate::three_d::transfer::FlatViewport3DTransfers;
+    use crate::three_d::{
+        FlatViewport3DLinkId, FlatViewport3DLinkResult, FlatViewport3DPublicationStatus,
+        FlatViewport3DRetirementReason, FlatViewport3DStaleReason, FlatViewport3DTransferError,
+        FlatViewport3DTransferOutcome, FlatViewport3DTransferStage, Viewport3DStatus,
+    };
+    use crate::utils::id::WidgetInternalId;
+    use crate::widgets::{label::Label, screen_host::ScreenHost};
+
+    #[derive(Clone)]
+    struct Candidate {
+        correlation: u64,
+        revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+        snapshot: RenderSnapshot,
+        model: ModelState,
+        derive_view_from_dt: bool,
+        duplicate: bool,
+    }
+
+    struct Producer {
+        id: WidgetInternalId,
+        link: Option<FlatViewport3DLinkId>,
+        candidate: Option<Candidate>,
+        dt: Option<f32>,
+        published_view: Option<ViewDescriptor3>,
+        admission: Option<Result<FlatViewport3DPublicationStatus, FlatViewport3DTransferError>>,
+        duplicate_admission:
+            Option<Result<FlatViewport3DPublicationStatus, FlatViewport3DTransferError>>,
+    }
+
+    impl Producer {
+        fn new() -> Self {
+            Self {
+                id: WidgetInternalId::new(),
+                link: None,
+                candidate: None,
+                dt: None,
+                published_view: None,
+                admission: None,
+                duplicate_admission: None,
+            }
+        }
+    }
+
+    impl WidgetDowncast for Producer {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for Producer {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            constraints: Constraints,
+            _children: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
+        }
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+        fn hit_testable(&self) -> bool {
+            false
+        }
+        fn needs_update(&self) -> bool {
+            self.candidate.is_some()
+        }
+        fn update(&mut self, dt: f32, cx: &mut UpdateContext<'_>) {
+            let Some(mut candidate) = self.candidate.take() else {
+                return;
+            };
+            self.dt = Some(dt);
+            if candidate.derive_view_from_dt {
+                candidate.view = view_at(f64::from(dt));
+            }
+            self.published_view = Some(candidate.view);
+            let link = self
+                .link
+                .as_ref()
+                .expect("application supplies only this source's link");
+            self.admission = Some(cx.publish_flat_viewport3d_request(
+                link,
+                candidate.correlation,
+                candidate.revision,
+                candidate.view,
+                candidate.snapshot.clone(),
+                candidate.model.clone(),
+                SampleCount3D::ONE,
+            ));
+            if candidate.duplicate {
+                self.duplicate_admission = Some(cx.publish_flat_viewport3d_request(
+                    link,
+                    candidate.correlation + 1,
+                    candidate.revision,
+                    candidate.view,
+                    candidate.snapshot,
+                    candidate.model,
+                    SampleCount3D::ONE,
+                ));
+            }
+        }
+    }
+
+    struct Fixture {
+        renderer: WgpuRenderer,
+        context: Arc<Context3D>,
+        snapshot: RenderSnapshot,
+        model: ModelState,
+        tree: WidgetTree,
+        root: NodeId,
+        source: NodeId,
+        target: NodeId,
+        app: AppContext,
+        link: FlatViewport3DLinkId,
+        harness: RetainedSceneTestHarness,
+        theme: Theme,
+        icons: IconRegistry,
+        attempts: AppFrameAttempts,
+    }
+
+    impl Fixture {
+        fn new(capacity: usize) -> Self {
+            let (renderer, context, _) = setup(PolicyLimits3D::conservative())
+                .expect("G1 owner proof requires an actual headless GPU adapter and 3D context");
+            let snapshot = snapshot(&context, 1, [0.3, 0.7, 1.0], RasterMode::SingleSided, false);
+            let model = model_at(&context, &snapshot, 1, 0.0);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+            let source = tree.add_child(root, Box::new(Producer::new()), None, 0);
+            let target = tree.add_child(
+                root,
+                Box::new(
+                    Viewport3D::new(
+                        context.clone(),
+                        Viewport3DViewRevision::new(1),
+                        view_at(0.0),
+                        snapshot.clone(),
+                        model.clone(),
+                        SampleCount3D::ONE,
+                    )
+                    .unwrap(),
+                ),
+                None,
+                0,
+            );
+            let theme = Theme::default();
+            let mut app = AppContext::new_with_flat_viewport3d_transfer_capacity(
+                theme.clone(),
+                NonZeroUsize::new(capacity).unwrap(),
+            )
+            .unwrap();
+            let source_id = tree.node(source).unwrap().id();
+            let target_id = tree.node(target).unwrap().id();
+            let link = app
+                .admit_flat_viewport3d_link(&mut tree, source_id, target_id)
+                .unwrap();
+            tree.node_mut(source)
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<Producer>()
+                .unwrap()
+                .link = Some(link.clone());
+            Self {
+                renderer,
+                context,
+                snapshot,
+                model,
+                tree,
+                root,
+                source,
+                target,
+                app,
+                link,
+                harness: RetainedSceneTestHarness::new(),
+                theme,
+                icons: IconRegistry::new(&[]),
+                attempts: AppFrameAttempts::new(),
+            }
+        }
+
+        fn candidate(&self, correlation: u64, revision: u64, x: f64) -> Candidate {
+            Candidate {
+                correlation,
+                revision: Viewport3DViewRevision::new(revision),
+                view: view_at(x),
+                snapshot: self.snapshot.clone(),
+                model: self.model.clone(),
+                derive_view_from_dt: false,
+                duplicate: false,
+            }
+        }
+
+        fn producer(&self) -> &Producer {
+            self.tree
+                .node(self.source)
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<Producer>()
+                .unwrap()
+        }
+
+        fn plan(&mut self, candidate: Candidate) {
+            let producer = self
+                .tree
+                .node_mut(self.source)
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<Producer>()
+                .unwrap();
+            producer.candidate = Some(candidate);
+            producer.admission = None;
+            producer.duplicate_admission = None;
+        }
+
+        fn frame(&mut self, dt: f32, size: Size) -> AppFrameAttemptId {
+            let attempt = self.attempts.next();
+            let target = CustomRenderTargetSnapshot::new(
+                SurfaceId::test_id(1),
+                PhysicalExtent::new(96, 72),
+                1.0,
+            )
+            .unwrap()
+            .with_app_frame_attempt(attempt);
+            self.harness.frame_with_flat_viewport3d_transfers(
+                &mut self.tree,
+                &mut self.app,
+                self.root,
+                Constraints::tight(size),
+                &self.theme,
+                &mut self.renderer,
+                &self.icons,
+                dt,
+                Some(target),
+                Some(attempt),
+            );
+            attempt
+        }
+
+        fn active_frame(&mut self, dt: f32) -> AppFrameAttemptId {
+            self.frame(dt, Size::new(96.0, 72.0))
+        }
+
+        fn receipt(&mut self) -> FlatViewport3DLinkResult {
+            self.app
+                .flat_viewport3d_link_result(&self.link)
+                .unwrap()
+                .expect("publication must remain observable under its exact link")
+        }
+
+        fn take(&mut self) -> FlatViewport3DLinkResult {
+            self.app
+                .take_flat_viewport3d_link_result(&self.link)
+                .unwrap()
+                .expect("terminal receipt must be explicitly consumed")
+        }
+
+        fn status(&self) -> Viewport3DStatus {
+            tree_viewport(&self.tree, self.target)
+                .status_for(SurfaceId::test_id(1))
+                .expect("actual frame preparation establishes this target")
+                .clone()
+        }
+
+        // Supplementary mechanical lifetime tests enter the owning registry directly;
+        // the canonical timed/preparation tests above and below use AppContext.
+        fn mechanical_owner(&mut self) -> (FlatViewport3DTransfers, FlatViewport3DLinkId) {
+            self.app.retire_flat_viewport3d_link(&self.link).unwrap();
+            let mut owner = FlatViewport3DTransfers::new(NonZeroUsize::new(1).unwrap()).unwrap();
+            let source = self.tree.node(self.source).unwrap().id();
+            let target = self.tree.node(self.target).unwrap().id();
+            let link = owner.admit(&mut self.tree, source, target).unwrap();
+            (owner, link)
+        }
+
+        fn publish_mechanical(
+            &self,
+            owner: &mut FlatViewport3DTransfers,
+            link: &FlatViewport3DLinkId,
+            correlation: u64,
+        ) -> WidgetMountToken {
+            let source = self.tree.concrete_mount(link.source()).unwrap();
+            let _update = UpdateAuthorityGuard::enter();
+            assert_eq!(
+                owner.publish(
+                    link.source(),
+                    Some(&source),
+                    link,
+                    correlation,
+                    Viewport3DViewRevision::new(2),
+                    view_at(0.25),
+                    self.snapshot.clone(),
+                    self.model.clone(),
+                    SampleCount3D::ONE,
+                ),
+                Ok(FlatViewport3DPublicationStatus::AcceptedForCutoff)
+            );
+            source
+        }
+    }
+
+    fn assert_terminal(result: &FlatViewport3DLinkResult, outcome: FlatViewport3DTransferOutcome) {
+        assert_eq!(result.stage, FlatViewport3DTransferStage::Settled(outcome));
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_timed_owned_publication_reaches_same_frame_preparation() {
+        let mut f = Fixture::new(1);
+        f.active_frame(0.01);
+        let before = viewport_audit::snapshot();
+        let mut candidate = f.candidate(201, 2, 0.0);
+        candidate.derive_view_from_dt = true;
+        f.plan(candidate);
+        let dt = 1.0 / 60.0;
+        let attempt = f.active_frame(dt);
+        assert_eq!(f.producer().dt, Some(dt));
+        assert_eq!(
+            f.producer().admission,
+            Some(Ok(FlatViewport3DPublicationStatus::AcceptedForCutoff))
+        );
+        let receipt = f.receipt();
+        assert_terminal(&receipt, FlatViewport3DTransferOutcome::Transferred);
+        assert_eq!(receipt.link, f.link);
+        assert_eq!(
+            (receipt.source, receipt.target),
+            (f.link.source(), f.link.target())
+        );
+        assert_eq!(receipt.correlation, 201);
+        assert_eq!(receipt.cutoff_frame, Some(attempt));
+        let prepared = tree_viewport(&f.tree, f.target)
+            .current_prepared_target()
+            .unwrap();
+        assert_eq!(prepared.surface_id(), SurfaceId::test_id(1));
+        assert_eq!(prepared.metrics().unwrap().app_frame_attempt, Some(attempt));
+        let status = prepared.status().clone();
+        assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+        let requested = status.requested().unwrap();
+        let committed = status.committed().unwrap();
+        assert_eq!(committed.view_revision(), Viewport3DViewRevision::new(2));
+        assert_eq!(committed.view(), f.producer().published_view.unwrap());
+        assert_eq!(committed.view(), view_at(f64::from(dt)));
+        assert_eq!(committed.request_serial(), requested.request_serial());
+        assert!(committed.snapshot().same_identity(&f.snapshot));
+        assert!(committed.model().same_identity(&f.model));
+        let after = viewport_audit::snapshot();
+        assert_eq!(after.encodes, before.encodes + 1);
+        assert_eq!(after.publications, before.publications + 1);
+        assert_eq!(after.dynamic_writes, before.dynamic_writes + 1);
+        assert_eq!(
+            after.structural_preparations,
+            before.structural_preparations
+        );
+        assert_eq!(after.gpu_buffers, before.gpu_buffers);
+        assert_eq!(after.pipelines, before.pipelines);
+
+        // A direct equal request is still a second writer, not an allowed no-op.
+        let target = f
+            .tree
+            .node_mut(f.target)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Viewport3D>()
+            .unwrap();
+        assert_eq!(
+            target.set_request(
+                committed.view_revision(),
+                committed.view(),
+                committed.snapshot().clone(),
+                committed.model().clone(),
+                committed.sample_count(),
+            ),
+            Err(Viewport3DError::LinkedWriterExclusive)
+        );
+        assert_eq!(viewport_audit::snapshot(), after);
+        assert_eq!(f.receipt(), receipt);
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_unchanged_is_consumable_without_gpu_work() {
+        let mut f = Fixture::new(1);
+        f.active_frame(0.01);
+        let serial = f.status().committed().unwrap().request_serial();
+        let before = viewport_audit::snapshot();
+        f.plan(f.candidate(301, 1, 0.0));
+        let attempt = f.active_frame(0.02);
+        let receipt = f.receipt();
+        assert_terminal(&receipt, FlatViewport3DTransferOutcome::Unchanged);
+        assert_eq!(receipt.cutoff_frame, Some(attempt));
+        assert_eq!(f.status().committed().unwrap().request_serial(), serial);
+        assert_eq!(viewport_audit::snapshot(), before);
+        assert_eq!(f.take(), receipt);
+        assert!(
+            f.app
+                .flat_viewport3d_link_result(&f.link)
+                .unwrap()
+                .is_none()
+        );
+        f.plan(f.candidate(302, 2, 0.2));
+        f.active_frame(0.02);
+        assert_terminal(&f.take(), FlatViewport3DTransferOutcome::Transferred);
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_duplicate_and_unconsumed_candidate_do_not_overwrite_receipt() {
+        let mut f = Fixture::new(1);
+        f.active_frame(0.01);
+        let mut candidate = f.candidate(401, 2, 0.2);
+        candidate.duplicate = true;
+        f.plan(candidate);
+        f.active_frame(0.02);
+        assert_eq!(
+            f.producer().duplicate_admission,
+            Some(Err(FlatViewport3DTransferError::CandidatePending))
+        );
+        let first = f.receipt();
+        let before = viewport_audit::snapshot();
+        f.plan(f.candidate(403, 3, 0.3));
+        f.active_frame(0.03);
+        assert_eq!(
+            f.producer().admission,
+            Some(Err(FlatViewport3DTransferError::ResultUnconsumed))
+        );
+        assert_eq!(f.receipt(), first);
+        assert_eq!(viewport_audit::snapshot(), before);
+        assert_eq!(
+            f.status().committed().unwrap().view_revision(),
+            Viewport3DViewRevision::new(2)
+        );
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_wrong_updating_mount_and_outside_update_are_refused() {
+        let mut f = Fixture::new(1);
+        let mut foreign = Producer::new();
+        foreign.link = Some(f.link.clone());
+        foreign.candidate = Some(f.candidate(501, 2, 0.2));
+        let foreign_node = f.tree.add_child(f.root, Box::new(foreign), None, 0);
+        f.active_frame(0.02);
+        let foreign = f
+            .tree
+            .node(foreign_node)
+            .unwrap()
+            .widget()
+            .as_any()
+            .downcast_ref::<Producer>()
+            .unwrap();
+        assert_eq!(
+            foreign.admission,
+            Some(Err(FlatViewport3DTransferError::WrongSource))
+        );
+        assert!(
+            f.app
+                .flat_viewport3d_link_result(&f.link)
+                .unwrap()
+                .is_none()
+        );
+        let mut outside = UpdateContext::new(None);
+        assert_eq!(
+            outside.publish_flat_viewport3d_request(
+                &f.link,
+                502,
+                Viewport3DViewRevision::new(2),
+                view_at(0.2),
+                f.snapshot.clone(),
+                f.model.clone(),
+                SampleCount3D::ONE,
+            ),
+            Err(FlatViewport3DTransferError::NotEngineUpdate)
+        );
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_admission_is_exclusive_bounded_and_explicitly_reusable() {
+        let mut f = Fixture::new(1);
+        let other_source = f.tree.add_child(f.root, Box::new(Producer::new()), None, 0);
+        let source = f.tree.node(other_source).unwrap().id();
+        assert_eq!(
+            f.app
+                .admit_flat_viewport3d_link(&mut f.tree, source, f.link.target()),
+            Err(FlatViewport3DTransferError::WriterConflict)
+        );
+        let other_target = f.tree.add_child(
+            f.root,
+            Box::new(
+                Viewport3D::new(
+                    f.context.clone(),
+                    Viewport3DViewRevision::new(1),
+                    view_at(0.0),
+                    f.snapshot.clone(),
+                    f.model.clone(),
+                    SampleCount3D::ONE,
+                )
+                .unwrap(),
+            ),
+            None,
+            0,
+        );
+        let target = f.tree.node(other_target).unwrap().id();
+        assert_eq!(
+            f.app
+                .admit_flat_viewport3d_link(&mut f.tree, source, target),
+            Err(FlatViewport3DTransferError::CapacityExhausted)
+        );
+        let mut foreign_app = AppContext::new_with_flat_viewport3d_transfer_capacity(
+            f.theme.clone(),
+            NonZeroUsize::new(1).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            foreign_app.flat_viewport3d_link_result(&f.link),
+            Err(FlatViewport3DTransferError::ForeignApplication)
+        );
+        f.app.retire_flat_viewport3d_link(&f.link).unwrap();
+        let wrong_target = f.tree.node(f.root).unwrap().id();
+        assert_eq!(
+            f.app
+                .admit_flat_viewport3d_link(&mut f.tree, source, wrong_target),
+            Err(FlatViewport3DTransferError::WrongTarget)
+        );
+        let new_link = f
+            .app
+            .admit_flat_viewport3d_link(&mut f.tree, source, target)
+            .unwrap();
+        assert_ne!(new_link, f.link);
+        assert_eq!(
+            f.app.flat_viewport3d_link_result(&f.link),
+            Err(FlatViewport3DTransferError::Retired)
+        );
+        let old_target = f
+            .tree
+            .node_mut(f.target)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Viewport3D>()
+            .unwrap();
+        assert!(
+            old_target
+                .set_request(
+                    Viewport3DViewRevision::new(2),
+                    view_at(0.2),
+                    f.snapshot.clone(),
+                    f.model.clone(),
+                    SampleCount3D::ONE,
+                )
+                .is_ok()
+        );
+    }
+
+    fn replacement_settles_original(source_replaced: bool) {
+        let mut f = Fixture::new(1);
+        let (mut owner, link) = f.mechanical_owner();
+        let original_source_mount = f.publish_mechanical(&mut owner, &link, 601);
+        let node = if source_replaced { f.source } else { f.target };
+        let old_id = f.tree.node(node).unwrap().id();
+        let old_mount = f.tree.concrete_mount(old_id).unwrap();
+        let replacement: Box<dyn Widget> = if source_replaced {
+            Box::new(Producer::new())
+        } else {
+            Box::new(
+                Viewport3D::new(
+                    f.context.clone(),
+                    Viewport3DViewRevision::new(1),
+                    view_at(0.0),
+                    f.snapshot.clone(),
+                    f.model.clone(),
+                    SampleCount3D::ONE,
+                )
+                .unwrap(),
+            )
+        };
+        f.tree.replace_widget_only(node, replacement);
+        assert_eq!(f.tree.node(node).unwrap().id(), old_id);
+        assert_ne!(f.tree.concrete_mount(old_id).unwrap(), old_mount);
+        assert!(!old_mount.is_live());
+        if source_replaced {
+            assert!(!original_source_mount.is_live());
+        }
+        let result = owner.result(&link).unwrap().unwrap();
+        assert_eq!(result.correlation, 601);
+        assert_eq!(result.link, link);
+        assert_terminal(
+            &result,
+            FlatViewport3DTransferOutcome::Stale(if source_replaced {
+                FlatViewport3DStaleReason::SourceMountEnded
+            } else {
+                FlatViewport3DStaleReason::TargetMountEnded
+            }),
+        );
+        let _update = UpdateAuthorityGuard::enter();
+        owner.cutoff(&mut f.tree, None);
+        drop(_update);
+        assert_eq!(owner.result(&link).unwrap(), Some(result.clone()));
+        let successor_id = f.tree.node(node).unwrap().id();
+        let (source, target) = if source_replaced {
+            (successor_id, link.target())
+        } else {
+            (link.source(), successor_id)
+        };
+        assert_eq!(
+            owner.admit(&mut f.tree, source, target),
+            Err(FlatViewport3DTransferError::CapacityExhausted)
+        );
+        assert_eq!(owner.take_result(&link).unwrap(), Some(result));
+        let successor = owner.admit(&mut f.tree, source, target).unwrap();
+        assert_ne!(successor, link);
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_source_same_tree_id_replacement_retires_concrete_lineage() {
+        replacement_settles_original(true);
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_target_same_type_tree_id_replacement_retires_concrete_lineage() {
+        replacement_settles_original(false);
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_recycled_node_and_tree_teardown_never_retarget_old_receipt() {
+        let mut f = Fixture::new(1);
+        let (mut owner, link) = f.mechanical_owner();
+        f.publish_mechanical(&mut owner, &link, 701);
+        f.tree.remove_node(f.target);
+        let successor = f.tree.add_child(
+            f.root,
+            Box::new(
+                Viewport3D::new(
+                    f.context.clone(),
+                    Viewport3DViewRevision::new(1),
+                    view_at(0.0),
+                    f.snapshot.clone(),
+                    f.model.clone(),
+                    SampleCount3D::ONE,
+                )
+                .unwrap(),
+            ),
+            None,
+            0,
+        );
+        assert_eq!(
+            successor, f.target,
+            "this proves actual recycled arena-slot reuse"
+        );
+        let successor_id = f.tree.node(successor).unwrap().id();
+        assert_ne!(successor_id, link.target());
+        let result = owner.result(&link).unwrap().unwrap();
+        assert_terminal(
+            &result,
+            FlatViewport3DTransferOutcome::Stale(FlatViewport3DStaleReason::TargetMountEnded),
+        );
+        assert_eq!(result.target, link.target());
+        assert_eq!(
+            owner.admit(&mut f.tree, link.source(), successor_id),
+            Err(FlatViewport3DTransferError::CapacityExhausted)
+        );
+        f.tree.remove_node(f.root);
+        assert!(f.tree.find_by_id(link.source()).is_none());
+        assert!(f.tree.find_by_id(link.target()).is_none());
+        drop(f.tree);
+        assert_eq!(owner.result(&link).unwrap(), Some(result.clone()));
+        assert_eq!(owner.take_result(&link).unwrap(), Some(result));
+        assert!(!owner.has_active());
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_pending_result_is_not_consumed_and_explicit_retirement_is_bounded()
+    {
+        let mut f = Fixture::new(1);
+        let (mut owner, link) = f.mechanical_owner();
+        f.publish_mechanical(&mut owner, &link, 801);
+        let pending = owner.result(&link).unwrap().unwrap();
+        assert_eq!(
+            pending.stage,
+            FlatViewport3DTransferStage::AcceptedForCutoff
+        );
+        assert_eq!(pending.cutoff_frame, None);
+        assert_eq!(owner.take_result(&link).unwrap(), None);
+        owner.retire(&link).unwrap();
+        let terminal = owner.result(&link).unwrap().unwrap();
+        assert_terminal(
+            &terminal,
+            FlatViewport3DTransferOutcome::Retired(FlatViewport3DRetirementReason::Explicit),
+        );
+        assert_eq!(terminal.correlation, pending.correlation);
+        assert_eq!(
+            owner.admit(&mut f.tree, link.source(), link.target()),
+            Err(FlatViewport3DTransferError::CapacityExhausted)
+        );
+        assert_eq!(owner.take_result(&link).unwrap(), Some(terminal));
+        let successor = owner
+            .admit(&mut f.tree, link.source(), link.target())
+            .unwrap();
+        assert_ne!(successor, link);
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_shutdown_settles_pending_and_preserves_existing_terminal() {
+        let mut f = Fixture::new(1);
+        let (mut owner, link) = f.mechanical_owner();
+        f.publish_mechanical(&mut owner, &link, 901);
+        owner.shutdown();
+        let terminal = owner.result(&link).unwrap().unwrap();
+        assert_terminal(
+            &terminal,
+            FlatViewport3DTransferOutcome::Retired(
+                FlatViewport3DRetirementReason::ApplicationShutdown,
+            ),
+        );
+        assert_eq!(terminal.correlation, 901);
+        owner.shutdown();
+        assert_eq!(owner.result(&link).unwrap(), Some(terminal.clone()));
+        assert_eq!(
+            owner.admit(&mut f.tree, link.source(), link.target()),
+            Err(FlatViewport3DTransferError::ApplicationShutdown)
+        );
+        let mount = f.tree.concrete_mount(link.source()).unwrap();
+        assert_eq!(
+            owner.publish(
+                link.source(),
+                Some(&mount),
+                &link,
+                902,
+                Viewport3DViewRevision::new(3),
+                view_at(0.3),
+                f.snapshot.clone(),
+                f.model.clone(),
+                SampleCount3D::ONE,
+            ),
+            Err(FlatViewport3DTransferError::ApplicationShutdown)
+        );
+        assert_eq!(owner.take_result(&link).unwrap(), Some(terminal));
+
+        let mut g = Fixture::new(1);
+        let (mut other, other_link) = g.mechanical_owner();
+        g.publish_mechanical(&mut other, &other_link, 903);
+        let _update = UpdateAuthorityGuard::enter();
+        other.cutoff(&mut g.tree, None);
+        drop(_update);
+        let transferred = other.result(&other_link).unwrap().unwrap();
+        assert_terminal(&transferred, FlatViewport3DTransferOutcome::Transferred);
+        other.shutdown();
+        assert_eq!(other.result(&other_link).unwrap(), Some(transferred));
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_known_setter_error_is_rejected_without_false_commit() {
+        let mut f = Fixture::new(1);
+        f.active_frame(0.01);
+        let old = f.status().committed().unwrap().clone();
+        let before = viewport_audit::snapshot();
+        f.plan(f.candidate(1001, 1, 0.5));
+        f.active_frame(0.02);
+        assert_eq!(
+            f.producer().admission,
+            Some(Ok(FlatViewport3DPublicationStatus::AcceptedForCutoff))
+        );
+        assert_terminal(
+            &f.receipt(),
+            FlatViewport3DTransferOutcome::Rejected(Viewport3DError::ReusedViewRevision {
+                revision: Viewport3DViewRevision::new(1),
+            }),
+        );
+        let status = f.status();
+        assert_eq!(
+            status.committed().unwrap().request_serial(),
+            old.request_serial()
+        );
+        assert_eq!(status.committed().unwrap().view(), old.view());
+        assert_eq!(viewport_audit::snapshot(), before);
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_inactive_target_and_last_good_are_distinct_from_transfer() {
+        let mut f = Fixture::new(1);
+        let before = viewport_audit::snapshot();
+        f.plan(f.candidate(1101, 2, 0.2));
+        f.frame(0.02, Size::new(0.0, 0.0));
+        assert_terminal(&f.receipt(), FlatViewport3DTransferOutcome::Transferred);
+        let status = f.status();
+        assert_eq!(status.state(), Viewport3DLifecycleState::Inactive);
+        assert!(status.committed().is_none());
+        assert_eq!(viewport_audit::snapshot().encodes, before.encodes);
+        assert_eq!(viewport_audit::snapshot().publications, before.publications);
+
+        let mut g = Fixture::new(1);
+        g.active_frame(0.01);
+        let original = g.status().committed().unwrap().clone();
+        let texture = tree_viewport(&g.tree, g.target)
+            .target_texture_id_for_test(SurfaceId::test_id(1))
+            .unwrap();
+        let mut candidate = g.candidate(1102, 2, 0.2);
+        candidate.model = model_at(&g.context, &g.snapshot, 2, 1.0e300);
+        let before = viewport_audit::snapshot();
+        g.plan(candidate);
+        g.active_frame(0.02);
+        assert_terminal(&g.receipt(), FlatViewport3DTransferOutcome::Transferred);
+        let status = g.status();
+        assert_eq!(status.state(), Viewport3DLifecycleState::FailedWithLastGood);
+        assert_eq!(
+            status.requested().unwrap().view_revision(),
+            Viewport3DViewRevision::new(2)
+        );
+        let old = status.committed().unwrap();
+        assert_eq!(old.request_serial(), original.request_serial());
+        assert_eq!(old.view_revision(), original.view_revision());
+        assert!(old.model().same_identity(original.model()));
+        assert!(status.failure().is_some());
+        assert_eq!(
+            tree_viewport(&g.tree, g.target).target_texture_id_for_test(SurfaceId::test_id(1)),
+            Some(texture)
+        );
+        let after = viewport_audit::snapshot();
+        assert_eq!(after.encodes, before.encodes);
+        assert_eq!(after.publications, before.publications);
+        assert_eq!(after.dynamic_writes, before.dynamic_writes);
+    }
+
+    struct MountedScreen {
+        stub: ScreenHost,
+        context: Arc<Context3D>,
+        snapshot: RenderSnapshot,
+        model: ModelState,
+        binding: Arc<Mutex<Option<(NodeId, NodeId, FlatViewport3DLinkId)>>>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl Drop for MountedScreen {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl Screen for MountedScreen {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            let root = cx.mount_child(Box::new(ScreenHost::new()));
+            let mut producer = Producer::new();
+            producer.candidate = Some(Candidate {
+                correlation: 1201,
+                revision: Viewport3DViewRevision::new(2),
+                view: view_at(0.25),
+                snapshot: self.snapshot.clone(),
+                model: self.model.clone(),
+                derive_view_from_dt: false,
+                duplicate: false,
+            });
+            let source = cx.tree.add_child(root, Box::new(producer), None, 0);
+            let target = cx.tree.add_child(
+                root,
+                Box::new(
+                    Viewport3D::new(
+                        self.context.clone(),
+                        Viewport3DViewRevision::new(1),
+                        view_at(0.0),
+                        self.snapshot.clone(),
+                        self.model.clone(),
+                        SampleCount3D::ONE,
+                    )
+                    .unwrap(),
+                ),
+                None,
+                0,
+            );
+            let source_id = cx.tree.node(source).unwrap().id();
+            let target_id = cx.tree.node(target).unwrap().id();
+            let link = cx
+                .app
+                .admit_flat_viewport3d_link(cx.tree, source_id, target_id)
+                .unwrap();
+            cx.tree
+                .node_mut(source)
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<Producer>()
+                .unwrap()
+                .link = Some(link.clone());
+            *self.binding.lock().unwrap() = Some((source, target, link));
+            &mut self.stub
+        }
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+    }
+
+    struct SuccessorScreen {
+        stub: ScreenHost,
+        link: FlatViewport3DLinkId,
+        observed: Arc<Mutex<Option<FlatViewport3DLinkResult>>>,
+    }
+
+    impl Screen for SuccessorScreen {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            cx.mount_child(Box::new(ScreenHost::new()));
+            &mut self.stub
+        }
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            *self.observed.lock().unwrap() =
+                cx.app.flat_viewport3d_link_result(&self.link).unwrap();
+        }
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_app_receipt_survives_origin_screen_and_both_mounts() {
+        let (mut renderer, context, _) = setup(PolicyLimits3D::conservative())
+            .expect("G1 Screen lifetime proof requires an actual GPU adapter");
+        let snapshot = snapshot(&context, 1, [0.4, 0.6, 0.8], RasterMode::SingleSided, false);
+        let model = model_at(&context, &snapshot, 1, 0.0);
+        let theme = Theme::default();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let app = AppContext::new_with_flat_viewport3d_transfer_capacity(
+            theme.clone(),
+            NonZeroUsize::new(1).unwrap(),
+        )
+        .unwrap();
+        let mut app_root = AppRoot::new(app, root);
+        let binding = Arc::new(Mutex::new(None));
+        let dropped = Arc::new(AtomicBool::new(false));
+        app_root.push_screen(Box::new(MountedScreen {
+            stub: ScreenHost::new(),
+            context,
+            snapshot,
+            model,
+            binding: binding.clone(),
+            dropped: dropped.clone(),
+        }));
+        app_root.rebuild_active_view(&mut tree);
+        let (_, _, link) = binding.lock().unwrap().clone().unwrap();
+        let mut harness = RetainedSceneTestHarness::new();
+        let icons = IconRegistry::new(&[]);
+        let mut attempts = AppFrameAttempts::new();
+        let attempt = attempts.next();
+        let target = CustomRenderTargetSnapshot::new(
+            SurfaceId::test_id(1),
+            PhysicalExtent::new(96, 72),
+            1.0,
+        )
+        .unwrap()
+        .with_app_frame_attempt(attempt);
+        harness.frame_with_flat_viewport3d_transfers(
+            &mut tree,
+            &mut app_root.context,
+            root,
+            Constraints::tight(Size::new(96.0, 72.0)),
+            &theme,
+            &mut renderer,
+            &icons,
+            0.02,
+            Some(target),
+            Some(attempt),
+        );
+        let receipt = app_root
+            .context
+            .flat_viewport3d_link_result(&link)
+            .unwrap()
+            .unwrap();
+        assert_terminal(&receipt, FlatViewport3DTransferOutcome::Transferred);
+        let observed = Arc::new(Mutex::new(None));
+        drop(app_root.replace_screen(Box::new(SuccessorScreen {
+            stub: ScreenHost::new(),
+            link: link.clone(),
+            observed: observed.clone(),
+        })));
+        assert!(dropped.load(Ordering::SeqCst));
+        app_root.rebuild_active_view(&mut tree);
+        assert!(tree.find_by_id(link.source()).is_none());
+        assert!(tree.find_by_id(link.target()).is_none());
+        app_root.flush_pending_actions_all(&mut tree);
+        assert_eq!(*observed.lock().unwrap(), Some(receipt.clone()));
+        assert_eq!(
+            app_root
+                .context
+                .take_flat_viewport3d_link_result(&link)
+                .unwrap(),
+            Some(receipt)
+        );
+    }
+
+    #[test]
+    fn flat_viewport3d_transfer_disabled_and_zero_link_two_d_frames_have_no_three_d_work() {
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+            .expect("zero-link canonical-frame proof requires a headless adapter");
+        let theme = Theme::default();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let panel = tree.add_child(root, Box::new(Panel::new(root)), None, 0);
+        let label = tree.add_child(panel, Box::new(Label::new("ordinary 2D")), None, 0);
+        tree.node_mut(panel)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Panel>()
+            .unwrap()
+            .child = label;
+        let source = tree.node(label).unwrap().id();
+        let target = tree.node(panel).unwrap().id();
+        let mut disabled = AppContext::new(theme.clone());
+        assert_eq!(
+            disabled.admit_flat_viewport3d_link(&mut tree, source, target),
+            Err(FlatViewport3DTransferError::Disabled)
+        );
+        let mut enabled = AppContext::new_with_flat_viewport3d_transfer_capacity(
+            theme.clone(),
+            NonZeroUsize::new(1).unwrap(),
+        )
+        .unwrap();
+        let before = viewport_audit::snapshot();
+        let custom_before = custom_render_audit::snapshot();
+        let icons = IconRegistry::new(&[]);
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut attempts = AppFrameAttempts::new();
+        for app in [&mut disabled, &mut enabled] {
+            let attempt = attempts.next();
+            harness.frame_with_flat_viewport3d_transfers(
+                &mut tree,
+                app,
+                root,
+                Constraints::tight(Size::new(96.0, 72.0)),
+                &theme,
+                &mut renderer,
+                &icons,
+                0.02,
+                None,
+                Some(attempt),
+            );
+            assert_eq!(
+                viewport_audit::snapshot(),
+                before,
+                "disabled and configured-but-unlinked 2D work must allocate no Context3D/resources"
+            );
+            assert_eq!(custom_render_audit::snapshot(), custom_before);
+        }
+        assert_eq!(tree.custom_render_participant_count_for_test(), 0);
+    }
+}

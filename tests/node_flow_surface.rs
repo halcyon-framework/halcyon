@@ -191,7 +191,7 @@ fn event_context(
     captured_pointer: bool,
     mode: KeyboardAuthorityMode,
 ) -> EventContext<'_> {
-    let id = tree.node(node).unwrap().id;
+    let id = tree.node(node).unwrap().id();
     EventContext::new(
         id,
         std::ptr::null_mut(),

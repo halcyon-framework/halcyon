@@ -300,7 +300,9 @@ fn missing_and_wrong_type_screen_hosts_are_invalidated_under_guard() {
     );
 
     let mut wrong = StandaloneHarness::new(true);
-    wrong.tree.node_mut(wrong.key.node_id).unwrap().widget = Box::new(Label::new("wrong"));
+    wrong
+        .tree
+        .replace_widget_only(wrong.key.node_id, Box::new(Label::new("wrong")));
     assert_eq!(
         wrong.pull(),
         Err(FrameProjectionPullError::Binding(

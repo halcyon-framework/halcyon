@@ -159,7 +159,7 @@ impl SectionSurfaceDemoScreen {
         if let Some(header_id) = self.recovery_header_id {
             if let Some(node) = tree.node_mut(header_id) {
                 if let Some(header) = node
-                    .widget
+                    .widget_mut()
                     .as_any_mut()
                     .downcast_mut::<DisclosureSectionHeader>()
                 {
@@ -178,7 +178,7 @@ impl SectionSurfaceDemoScreen {
             let mut changed = false;
             if let Some(node) = tree.node_mut(section_id) {
                 if let Some(section) = node
-                    .widget
+                    .widget_mut()
                     .as_any_mut()
                     .downcast_mut::<DemoCollapsibleSection>()
                 {

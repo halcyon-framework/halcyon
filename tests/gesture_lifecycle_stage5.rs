@@ -152,7 +152,7 @@ fn setup_widget_for_lifecycle(
     halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
     tree.compute_viewports(root);
 
-    let id = tree.node(root).unwrap().id;
+    let id = tree.node(root).unwrap().id();
 
     (tree, root, id)
 }

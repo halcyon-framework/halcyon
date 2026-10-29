@@ -198,14 +198,14 @@ impl Screen for OrderBookScreen {
 
         // Wire ScrollArea content
         if let Some(node) = cx.tree.node_mut(sa_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(body_id);
             }
         }
 
         // Tell OrderBook about ScrollArea for auto-center
         if let Some(node) = cx.tree.node_mut(ob_id) {
-            if let Some(ob) = node.widget.as_any_mut().downcast_mut::<OrderBook>() {
+            if let Some(ob) = node.widget_mut().as_any_mut().downcast_mut::<OrderBook>() {
                 ob.set_scroll_area(sa_id);
             }
         }

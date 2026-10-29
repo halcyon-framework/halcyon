@@ -234,7 +234,7 @@ impl Screen for TimelineStripScreen {
         let canvas =
             TimelineCanvas::new(substrate.clone()).with_policy(TemporalCanvasPolicy::Select);
 
-        let tree_root = cx.tree.root.expect("Tree must have root");
+        let tree_root = cx.tree.root().expect("Tree must have root");
         let root = cx
             .tree
             .add_child(tree_root, Box::new(Flex::column()), None, 0);

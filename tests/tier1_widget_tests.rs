@@ -230,7 +230,7 @@ fn test_button_state_machine() {
 
     // SPEC-HAL-087: Add a dummy widget to tree just to get a valid TreeWidgetId
     let dummy = tree.add_child(root, Box::new(Label::new("dummy")), None, 1);
-    let dummy_tree_id = tree.node(dummy).unwrap().id;
+    let dummy_tree_id = tree.node(dummy).unwrap().id();
 
     // Initial state: Normal
     assert_eq!(button.state, ButtonState::Normal);
@@ -307,7 +307,7 @@ fn test_scroll_area_bounds() {
 
     // SPEC-HAL-087: Add a dummy widget to tree just to get a valid TreeWidgetId
     let dummy = tree.add_child(root, Box::new(Label::new("dummy")), None, 1);
-    let _dummy_tree_id = tree.node(dummy).unwrap().id;
+    let _dummy_tree_id = tree.node(dummy).unwrap().id();
 
     // Layout with viewport smaller than content
     let constraints = Constraints::new(0.0, 100.0, 0.0, 100.0);

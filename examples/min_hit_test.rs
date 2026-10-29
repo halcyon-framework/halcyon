@@ -22,7 +22,7 @@ fn main() {
 
     // Build extended tree: FlexColumn → [Spacer(Container), Container(padding=20) → FlexRow → Button → Label]
     let mut tree = build_extended_tree();
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     // Create minimal context for layout
     let theme = Theme::dark();
@@ -172,7 +172,12 @@ fn print_tree_rects(tree: &WidgetTree, node_id: NodeId, depth: usize) {
         let rect = tree.get_rect(node_id).unwrap_or_default();
         println!(
             "{}WidgetId({}) rect=({:.1}, {:.1}, {:.1}x{:.1})",
-            indent, node.id.0, rect.x, rect.y, rect.width, rect.height
+            indent,
+            node.id().0,
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height
         );
 
         let children = tree.children(node_id);
@@ -205,6 +210,8 @@ impl halcyon::core::text_engine::TextEngine for StubTextEngine {
     fn shape(&mut self, text: &str, font_size: f32) -> halcyon::core::text_engine::GlyphRun {
         let (width, height) = self.measure(text, font_size);
         halcyon::core::text_engine::GlyphRun {
+            binding: None,
+            clusters: vec![],
             glyphs: vec![],
             width,
             height,

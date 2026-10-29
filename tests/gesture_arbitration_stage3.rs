@@ -197,7 +197,7 @@ fn setup_single_widget(
     halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
     tree.compute_viewports(root);
 
-    let id = tree.node(root).unwrap().id;
+    let id = tree.node(root).unwrap().id();
 
     (tree, root, id)
 }
@@ -260,8 +260,8 @@ fn setup_two_widgets(
     halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
     tree.compute_viewports(root);
 
-    let id_a = tree.node(widget_a).unwrap().id;
-    let id_b = tree.node(widget_b).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
+    let id_b = tree.node(widget_b).unwrap().id();
 
     (tree, root, id_a, id_b)
 }
@@ -971,7 +971,7 @@ fn commit_priority_wins_even_if_lower_priority_requests_first() {
     halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
     tree.compute_viewports(root);
 
-    let inner_widget_id = tree.node(inner).unwrap().id;
+    let inner_widget_id = tree.node(inner).unwrap().id();
 
     let mut router = EventRouter::new();
     let mut text_engine = FontManagerTextEngine::new();

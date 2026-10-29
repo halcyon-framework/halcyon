@@ -191,7 +191,7 @@ fn setup_three_focusable_widgets(
         0,
     );
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Widget B
     let widget_b = tree.add_child(
@@ -201,7 +201,7 @@ fn setup_three_focusable_widgets(
         0,
     );
     tree.set_rect(widget_b, RectF::new(110.0, 0.0, 100.0, 50.0));
-    let id_b = tree.node(widget_b).unwrap().id;
+    let id_b = tree.node(widget_b).unwrap().id();
 
     // Widget C
     let widget_c = tree.add_child(
@@ -211,7 +211,7 @@ fn setup_three_focusable_widgets(
         0,
     );
     tree.set_rect(widget_c, RectF::new(220.0, 0.0, 100.0, 50.0));
-    let id_c = tree.node(widget_c).unwrap().id;
+    let id_c = tree.node(widget_c).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -459,7 +459,7 @@ fn test_tab_single_focusable() {
         0,
     );
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());

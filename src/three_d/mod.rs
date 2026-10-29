@@ -7,6 +7,7 @@ pub(crate) mod math;
 mod navigation;
 mod raster;
 mod snapshot;
+pub(crate) mod transfer;
 mod viewport;
 
 #[cfg(test)]
@@ -304,6 +305,11 @@ pub use snapshot::{
     DrawPacketDescriptor, ModelRevision, ModelState, ModelStateChange, ModelStateDescriptor,
     ModelStateError, RasterMode, RenderSnapshot, RenderSnapshot3DError, RenderSnapshotChange,
     RenderSnapshotDescriptor, StructuralRevision,
+};
+pub use transfer::{
+    FlatViewport3DIndeterminateCause, FlatViewport3DLinkId, FlatViewport3DLinkResult,
+    FlatViewport3DPublicationStatus, FlatViewport3DRetirementReason, FlatViewport3DStaleReason,
+    FlatViewport3DTransferError, FlatViewport3DTransferOutcome, FlatViewport3DTransferStage,
 };
 pub use viewport::{
     SampleCount3D, Viewport3D, Viewport3DError, Viewport3DFailure, Viewport3DLifecycleState,

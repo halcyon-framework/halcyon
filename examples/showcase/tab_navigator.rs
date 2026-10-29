@@ -168,7 +168,7 @@ impl ShowcaseScreen {
         let body_id = cx.tree.add_child(scroll_id, Box::new(body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(scroll_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(body_id);
             }
         }

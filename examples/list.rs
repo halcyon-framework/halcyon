@@ -76,7 +76,7 @@ impl Screen for ListDemoScreen {
         // Root (Flex column)
         //   └─ ScrollArea (flexible, fills remaining space)
         //        └─ List
-        let tree_root = cx.tree.root.expect("Tree must have root");
+        let tree_root = cx.tree.root().expect("Tree must have root");
         let root = cx
             .tree
             .add_child(tree_root, Box::new(Flex::column()), None, 0);
@@ -95,7 +95,7 @@ impl Screen for ListDemoScreen {
 
         // Wire ScrollArea content to List
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(scroll_area) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 scroll_area.wire_content(list_id);
             }
         }

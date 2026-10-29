@@ -171,7 +171,7 @@ impl Screen for EventLogDemoScreen {
         //        ├─ ScrollArea (h-scroll enabled)
         //        │    └─ ListViewBody
         //        └─ ListViewFooter
-        let tree_root = cx.tree.root.expect("Tree must have root");
+        let tree_root = cx.tree.root().expect("Tree must have root");
         let root = cx
             .tree
             .add_child(tree_root, Box::new(Flex::column()), None, 0);
@@ -197,7 +197,7 @@ impl Screen for EventLogDemoScreen {
 
         // Wire ScrollArea to body.
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(body_id);
             }
         }

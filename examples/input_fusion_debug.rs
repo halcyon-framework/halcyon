@@ -60,7 +60,7 @@ fn main() {
 
     // Create minimal widget tree with a single label
     let mut widget_tree = build_debug_widget();
-    let root = widget_tree.root.unwrap();
+    let root = widget_tree.root().unwrap();
 
     let mut event_router = EventRouter::new();
     let mut input_fusion = InputFusion::new();

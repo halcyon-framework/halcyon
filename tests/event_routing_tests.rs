@@ -134,13 +134,13 @@ fn test_hit_testing_nested() {
     let root = tree.create_root(root_widget, None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
     // SPEC-HAL-087: Get TreeWidgetId from tree (not from widget)
-    let root_tree_id = tree.node(root).unwrap().id;
+    let root_tree_id = tree.node(root).unwrap().id();
 
     // Create child widget at (10, 10, 50, 50)
     let child_widget = Box::new(TestWidget::new(false, false));
     let child = tree.add_child(root, child_widget, None, 1);
     tree.set_rect(child, RectF::new(10.0, 10.0, 50.0, 50.0));
-    let child_tree_id = tree.node(child).unwrap().id;
+    let child_tree_id = tree.node(child).unwrap().id();
 
     // SPEC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
     compute_absolute_positions(&mut tree, root, Point::zero());
@@ -184,7 +184,7 @@ fn test_pointer_capture() {
     let root = tree.create_root(widget1, None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 50.0, 50.0));
     // SPEC-HAL-087: Get TreeWidgetId from tree
-    let root_tree_id = tree.node(root).unwrap().id;
+    let root_tree_id = tree.node(root).unwrap().id();
 
     let widget2 = Box::new(TestWidget::new(false, false));
     let child = tree.add_child(root, widget2, None, 1);
@@ -281,11 +281,11 @@ fn test_focus_switching() {
     // Create widgets to get TreeWidgetIds
     let widget1 = Box::new(TestWidget::new(false, false));
     let root = tree.create_root(widget1, None, 0);
-    let widget1_tree_id = tree.node(root).unwrap().id;
+    let widget1_tree_id = tree.node(root).unwrap().id();
 
     let widget2 = Box::new(TestWidget::new(false, false));
     let child = tree.add_child(root, widget2, None, 1);
-    let widget2_tree_id = tree.node(child).unwrap().id;
+    let widget2_tree_id = tree.node(child).unwrap().id();
 
     // No widget focused initially
     assert_eq!(domain_state.focus_manager.focused(), None);

@@ -71,12 +71,23 @@ impl TransitionHandle {
 }
 
 /// Opaque identity of the engine owner responsible for an animation lifetime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct AnimationOwnerId(u64);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AnimationOwnerId {
+    Legacy(u64),
+    Mounted(crate::core::widget_tree::WidgetMountToken),
+}
 
 impl AnimationOwnerId {
     pub(crate) const fn new(raw: u64) -> Self {
-        Self(raw)
+        Self::Legacy(raw)
+    }
+
+    pub(crate) fn mounted(mount: crate::core::widget_tree::WidgetMountToken) -> Self {
+        Self::Mounted(mount)
+    }
+
+    fn is_retired(&self) -> bool {
+        matches!(self, Self::Mounted(mount) if !mount.is_live())
     }
 }
 
@@ -649,7 +660,22 @@ impl Timeline {
         );
 
         for entry in &mut self.entries {
-            if entry.owner == Some(owner) && entry.state == EntryState::Active {
+            if entry.owner.as_ref() == Some(&owner) && entry.state == EntryState::Active {
+                entry.state = EntryState::Cancelled;
+            }
+        }
+    }
+
+    /// Reconcile concrete instances at the existing engine Update boundary.
+    /// This never cancels a successor sharing the predecessor's TreeWidgetId.
+    pub(crate) fn cancel_retired_widget_owners(&mut self) {
+        for entry in &mut self.entries {
+            if entry.state == EntryState::Active
+                && entry
+                    .owner
+                    .as_ref()
+                    .is_some_and(AnimationOwnerId::is_retired)
+            {
                 entry.state = EntryState::Cancelled;
             }
         }
@@ -679,16 +705,24 @@ impl Timeline {
         }
 
         for entry in &self.entries {
-            if entry.state == EntryState::Active {
+            if entry.state == EntryState::Active
+                && !entry
+                    .owner
+                    .as_ref()
+                    .is_some_and(AnimationOwnerId::is_retired)
+            {
                 entry.position(now_secs)?;
             }
         }
 
         self.entries
             .retain(|entry| entry.state == EntryState::Active);
+        self.cancel_retired_widget_owners();
         for entry in &mut self.entries {
-            let position = entry.position(now_secs)?;
-            entry.apply_position(position);
+            if entry.state == EntryState::Active {
+                let position = entry.position(now_secs)?;
+                entry.apply_position(position);
+            }
         }
         self.last_update_time = Some(now_secs);
         Ok(())
@@ -702,6 +736,14 @@ impl Timeline {
 
         match entry.state {
             EntryState::Cancelled => AnimationSample::Cancelled,
+            EntryState::Active
+                if entry
+                    .owner
+                    .as_ref()
+                    .is_some_and(AnimationOwnerId::is_retired) =>
+            {
+                AnimationSample::Cancelled
+            }
             EntryState::Active => entry
                 .current
                 .get::<T>()
@@ -724,21 +766,36 @@ impl Timeline {
     }
 
     pub fn is_active(&self, handle: TransitionHandle) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| entry.id == handle.id && entry.state == EntryState::Active)
+        self.entries.iter().any(|entry| {
+            entry.id == handle.id
+                && entry.state == EntryState::Active
+                && !entry
+                    .owner
+                    .as_ref()
+                    .is_some_and(AnimationOwnerId::is_retired)
+        })
     }
 
     pub fn has_active_animations(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| entry.state == EntryState::Active)
+        self.entries.iter().any(|entry| {
+            entry.state == EntryState::Active
+                && !entry
+                    .owner
+                    .as_ref()
+                    .is_some_and(AnimationOwnerId::is_retired)
+        })
     }
 
     pub fn active_count(&self) -> usize {
         self.entries
             .iter()
-            .filter(|entry| entry.state == EntryState::Active)
+            .filter(|entry| {
+                entry.state == EntryState::Active
+                    && !entry
+                        .owner
+                        .as_ref()
+                        .is_some_and(AnimationOwnerId::is_retired)
+            })
             .count()
     }
 
@@ -767,6 +824,18 @@ impl<'a> AnimationContext<'a> {
     /// Create a new AnimationContext wrapping a mutable Timeline reference.
     pub fn new(timeline: &'a mut Timeline) -> Self {
         Self { timeline }
+    }
+
+    pub(crate) fn reborrow(&mut self) -> AnimationContext<'_> {
+        AnimationContext::new(&mut *self.timeline)
+    }
+
+    pub(crate) fn cancel_retired_widget_owners(&mut self) {
+        self.timeline.cancel_retired_widget_owners();
+    }
+
+    pub(crate) fn is_active(&self, handle: TransitionHandle) -> bool {
+        self.timeline.is_active(handle)
     }
 
     /// Start a `Once` animation with explicit admission failure.
@@ -847,6 +916,66 @@ mod tests {
         assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Missing);
     }
 
+    #[test]
+    fn timeline_contract_concrete_event_owner_replacement_isolated_from_successor() {
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::core::widget::EventContext;
+        use crate::core::widget_tree::WidgetTree;
+        use crate::widgets::label::Label;
+
+        let mut timeline = Timeline::with_capacity(4);
+        timeline.update(0.0).unwrap();
+        let mut tree = WidgetTree::new();
+        let node = tree.create_root(Box::new(Label::new("old")), None, 0);
+        let owner = tree.node(node).unwrap().id();
+        let start = |tree: &mut WidgetTree, timeline: &mut Timeline| {
+            let mut cx = EventContext::new(
+                owner,
+                tree,
+                0,
+                std::ptr::null_mut(),
+                None,
+                Some(AnimationContext::new(timeline)),
+                false,
+                false,
+                KeyboardAuthorityMode::Navigation,
+            );
+            cx.start_animation_descriptor(AnimationDescriptor::new(
+                Animation::new(0.0f32, 1.0, 1.0, Easing::Linear),
+                Playback::Loop(RepeatCount::Infinite),
+            ))
+            .unwrap()
+            .unwrap()
+        };
+        let old = start(&mut tree, &mut timeline);
+        tree.replace_widget_only(node, Box::new(Label::new("new")));
+        assert_eq!(tree.node(node).unwrap().id(), owner);
+        let successor = start(&mut tree, &mut timeline);
+        assert_ne!(old, successor);
+        timeline.cancel_owner(AnimationOwnerId::new(owner.0));
+        timeline.cancel_retired_widget_owners();
+        assert_eq!(timeline.sample::<f32>(old), AnimationSample::Cancelled);
+        assert_eq!(
+            timeline.sample::<f32>(successor),
+            AnimationSample::Active(0.0)
+        );
+        assert_eq!(timeline.active_count(), 1);
+        timeline.update(0.25).unwrap();
+        assert_eq!(timeline.sample::<f32>(old), AnimationSample::Missing);
+        assert_eq!(
+            timeline.sample::<f32>(successor),
+            AnimationSample::Active(0.25)
+        );
+        tree.remove_node(node);
+        timeline.cancel_retired_widget_owners();
+        assert_eq!(
+            timeline.sample::<f32>(successor),
+            AnimationSample::Cancelled
+        );
+        assert!(!timeline.has_active_animations());
+        timeline.update(0.5).unwrap();
+        assert_eq!(timeline.sample::<f32>(successor), AnimationSample::Missing);
+    }
     #[test]
     fn timeline_contract_engine_clock_preserves_sub_millisecond_and_120_hz_time() {
         let epoch = Instant::now();

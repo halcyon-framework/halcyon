@@ -25,7 +25,8 @@ use crate::widgets::scroll_area::{
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use crate::core::widget_availability::PendingWidgetAvailability;
 pub use crate::core::widget_availability::WidgetAvailabilityError;
@@ -41,6 +42,101 @@ impl PartialEq for WidgetTreeLifetimeToken {
 }
 
 impl Eq for WidgetTreeLifetimeToken {}
+
+/// Engine-only concrete mount identity. A tree ID alone does not qualify a Box.
+#[derive(Debug, Clone)]
+pub(crate) struct WidgetMountToken {
+    tree_lifetime: WidgetTreeLifetimeToken,
+    owner: TreeWidgetId,
+    generation: u64,
+    live: Arc<AtomicBool>,
+}
+
+impl WidgetMountToken {
+    pub(crate) fn is_live(&self) -> bool {
+        self.live.load(Ordering::Acquire)
+    }
+}
+
+impl PartialEq for WidgetMountToken {
+    fn eq(&self, other: &Self) -> bool {
+        self.tree_lifetime == other.tree_lifetime
+            && self.owner == other.owner
+            && self.generation == other.generation
+            && Arc::ptr_eq(&self.live, &other.live)
+    }
+}
+
+impl Eq for WidgetMountToken {}
+
+/// The node retains concrete lineage through a temporary layout take/restore.
+/// Liveness storage is allocated only when an explicit owner requests a token.
+struct ConcreteWidgetMount {
+    tree_lifetime: Option<WidgetTreeLifetimeToken>,
+    generation: u64,
+    live: OnceLock<Arc<AtomicBool>>,
+}
+
+impl ConcreteWidgetMount {
+    fn unattached() -> Self {
+        Self {
+            tree_lifetime: None,
+            generation: 0,
+            live: OnceLock::new(),
+        }
+    }
+
+    fn retire(&self) {
+        if let Some(live) = self.live.get() {
+            live.store(false, Ordering::Release);
+        }
+    }
+}
+
+impl Drop for ConcreteWidgetMount {
+    fn drop(&mut self) {
+        self.retire();
+    }
+}
+
+/// Scoped access to concrete mount metadata, disjoint from the mutable Widget.
+/// Creating this capability does not initialize the lazy liveness allocation.
+#[derive(Clone, Copy)]
+pub(crate) struct WidgetAnimationMount<'a> {
+    owner: TreeWidgetId,
+    mount: &'a ConcreteWidgetMount,
+}
+
+impl WidgetAnimationMount<'_> {
+    pub(crate) fn token(self) -> WidgetMountToken {
+        let live = self
+            .mount
+            .live
+            .get_or_init(|| Arc::new(AtomicBool::new(true)));
+        WidgetMountToken {
+            tree_lifetime: self
+                .mount
+                .tree_lifetime
+                .as_ref()
+                .expect("mounted animation scope has a tree lifetime")
+                .clone(),
+            owner: self.owner,
+            generation: self.mount.generation,
+            live: live.clone(),
+        }
+    }
+}
+
+/// Owned current-owner qualification; never a WidgetTree or layout borrow.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct OwnedWidgetPresentationGeometry {
+    pub(crate) rect: RectF,
+    pub(crate) viewport: RectF,
+    pub(crate) cumulative_scroll: (f32, f32),
+    pub(crate) root_viewport: RectF,
+    pub(crate) clip: RectF,
+    pub(crate) scale_factor: f32,
+}
 
 /// Published Button request captured by the engine, without target or GPU authority.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,13 +313,17 @@ pub enum WidgetKey {
 /// SPEC-HAL-024 Stage 3: Also stores absolute_paint_rect (absolute_xy + size)
 /// SPEC-HAL-026: Stores dirty flags for layout invalidation
 /// SPEC-HAL-086 Stage 5: Stores layout_scroll_offset for scroll-aware position computation
+/// A mutable node borrow grants state/props access, not node substitution.
+/// Do not move, swap, or replace this owning node through a borrow. Concrete
+/// replacement and topology changes belong to WidgetTree's owner operations.
 pub struct WidgetNode {
-    pub id: TreeWidgetId,
+    pub(crate) id: TreeWidgetId,
     pub key: Option<WidgetKey>,
-    pub widget: Box<dyn Widget>,
-    pub parent: Option<NodeId>,
-    pub first_child: Option<NodeId>,
-    pub next_sibling: Option<NodeId>,
+    pub(crate) widget: Box<dyn Widget>,
+    pub(crate) parent: Option<NodeId>,
+    pub(crate) first_child: Option<NodeId>,
+    pub(crate) next_sibling: Option<NodeId>,
+    concrete_mount: ConcreteWidgetMount,
     rect: RectF, // Relative to parent, in logical pixels (SPEC-HAL-141: private)
     pub z_order: i16,
     /// Flex layout parameters for this node
@@ -281,7 +381,57 @@ pub struct WidgetNode {
 }
 
 impl WidgetNode {
-    pub fn new(
+    /// Copy the tree-owned identity. HAL-087 forbids external reassignment.
+    ///
+    /// ```compile_fail
+    /// use halcyon::core::widget_tree::WidgetNode;
+    /// use halcyon::utils::id::TreeWidgetId;
+    /// fn cannot_reassign(node: &mut WidgetNode) {
+    ///     node.id = TreeWidgetId(7);
+    /// }
+    /// ```
+    pub fn id(&self) -> TreeWidgetId {
+        self.id
+    }
+
+    /// Borrow the mounted widget without taking ownership of its Box.
+    pub fn widget(&self) -> &dyn Widget {
+        self.widget.as_ref()
+    }
+
+    /// Borrow the existing widget's state and properties for this scope.
+    ///
+    /// This grants neither concrete-instance substitution nor tree ownership.
+    /// Install or replace a concrete widget through WidgetTree's owner operation;
+    /// do not replace a downcast concrete value in place or retain a peer borrow.
+    ///
+    /// ```compile_fail
+    /// use halcyon::core::widget_tree::WidgetNode;
+    /// use halcyon::widgets::label::Label;
+    /// fn cannot_replace_box(node: &mut WidgetNode) {
+    ///     node.widget = Box::new(Label::new("replacement"));
+    /// }
+    /// ```
+    pub fn widget_mut(&mut self) -> &mut dyn Widget {
+        self.widget.as_mut()
+    }
+
+    /// Copy the tree-managed parent relationship.
+    pub fn parent(&self) -> Option<NodeId> {
+        self.parent
+    }
+
+    /// Copy the first tree-managed child relationship.
+    pub fn first_child(&self) -> Option<NodeId> {
+        self.first_child
+    }
+
+    /// Copy the tree-managed sibling relationship.
+    pub fn next_sibling(&self) -> Option<NodeId> {
+        self.next_sibling
+    }
+
+    pub(crate) fn new(
         id: TreeWidgetId,
         widget: Box<dyn Widget>,
         key: Option<WidgetKey>,
@@ -294,6 +444,7 @@ impl WidgetNode {
             parent: None,
             first_child: None,
             next_sibling: None,
+            concrete_mount: ConcreteWidgetMount::unattached(),
             rect: RectF::zero(),
             z_order,
             flex: FlexParams::default(),
@@ -337,9 +488,20 @@ pub struct OverlayHitRegion {
     pub widget_id: TreeWidgetId,
 }
 
-/// The widget tree - manages all widgets and their relationships
+/// The widget tree - manages all widgets and their relationships.
+///
+/// Owning Box extraction is engine-internal. Public clients borrow widget state
+/// or use the explicit tree replacement owner.
+///
+/// ```compile_fail
+/// use halcyon::core::widget_tree::{NodeId, WidgetTree};
+/// fn cannot_take_box(tree: &mut WidgetTree, node: NodeId) {
+///     tree.take_widget(node);
+/// }
+/// ```
 pub struct WidgetTree {
     tree_lifetime: WidgetTreeLifetimeToken,
+    next_concrete_mount_generation: u64,
     pending_widget_availability: Option<Vec<PendingWidgetAvailability>>,
     availability_targets: HashMap<TreeWidgetId, bool>,
     pending_sdf_requests: Option<Box<HashMap<TreeWidgetId, CapturedButtonSdfRequest>>>,
@@ -350,7 +512,7 @@ pub struct WidgetTree {
     geometry_root_allocation: Option<(NodeId, Constraints, f32)>,
     geometry_allocation_pending: Option<NodeId>,
     pub(crate) geometry_protected_owners: HashSet<TreeWidgetId>,
-    pub root: Option<NodeId>,
+    pub(crate) root: Option<NodeId>,
     nodes: Vec<Option<WidgetNode>>,
     id_to_node: HashMap<TreeWidgetId, NodeId>,
     next_widget_id: u64,
@@ -501,6 +663,45 @@ impl WidgetTree {
         owner: TreeWidgetId,
     ) -> bool {
         self.tree_lifetime.eq(lifetime) && self.find_by_id(owner).is_some()
+    }
+
+    pub(crate) fn owns_mount_tree(&self, token: &WidgetMountToken) -> bool {
+        self.tree_lifetime == token.tree_lifetime
+    }
+
+    /// Resolve exact concrete membership under the engine-owned tree lifetime.
+    /// INV-354-G1-LIFETIME: neither recyclable slots nor concrete type imply lineage.
+    pub(crate) fn concrete_mount(&self, owner: TreeWidgetId) -> Option<WidgetMountToken> {
+        let node = self.node(self.find_by_id(owner)?)?;
+        let mount = &node.concrete_mount;
+        if node.id != owner
+            || mount.generation == 0
+            || mount.tree_lifetime.as_ref() != Some(&self.tree_lifetime)
+        {
+            return None;
+        }
+        let live = mount.live.get_or_init(|| Arc::new(AtomicBool::new(true)));
+        if !live.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(WidgetMountToken {
+            tree_lifetime: self.tree_lifetime.clone(),
+            owner,
+            generation: mount.generation,
+            live: live.clone(),
+        })
+    }
+
+    fn allocate_concrete_mount(&mut self) -> ConcreteWidgetMount {
+        self.next_concrete_mount_generation = self
+            .next_concrete_mount_generation
+            .checked_add(1)
+            .expect("INV-354-G1-LIFETIME: concrete mount generation exhausted");
+        ConcreteWidgetMount {
+            tree_lifetime: Some(self.tree_lifetime.clone()),
+            generation: self.next_concrete_mount_generation,
+            live: OnceLock::new(),
+        }
     }
 
     /// Called immediately after this node's one ordinary Widget Update.
@@ -789,6 +990,7 @@ impl WidgetTree {
     pub fn new() -> Self {
         Self {
             tree_lifetime: WidgetTreeLifetimeToken(Arc::new(())),
+            next_concrete_mount_generation: 0,
             pending_widget_availability: None,
             availability_targets: HashMap::new(),
             pending_sdf_requests: None,
@@ -943,6 +1145,7 @@ impl WidgetTree {
         }
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
+        node.concrete_mount = self.allocate_concrete_mount();
         node.widget.on_mount();
 
         self.nodes[node_id.0] = Some(node);
@@ -972,6 +1175,18 @@ impl WidgetTree {
         node_id
     }
 
+    /// Copy the tree-owned root membership without permitting reassignment.
+    ///
+    /// ```compile_fail
+    /// use halcyon::core::widget_tree::WidgetTree;
+    /// fn cannot_reassign_root(tree: &mut WidgetTree) {
+    ///     tree.root = None;
+    /// }
+    /// ```
+    pub fn root(&self) -> Option<NodeId> {
+        self.root
+    }
+
     /// Add a child widget to a parent
     pub fn add_child(
         &mut self,
@@ -994,6 +1209,7 @@ impl WidgetTree {
         }
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
+        node.concrete_mount = self.allocate_concrete_mount();
         node.parent = Some(parent_id);
         node.widget.on_mount();
 
@@ -1114,6 +1330,7 @@ impl WidgetTree {
 
             if let Some(mut node) = self.nodes[current_id.0].take() {
                 removed_any = true;
+                node.concrete_mount.retire();
                 node.widget.on_unmount();
                 self.id_to_node.remove(&node.id);
                 self.availability_targets.remove(&node.id);
@@ -1212,9 +1429,119 @@ impl WidgetTree {
     }
 
     /// Get mutable node by NodeId
+    /// Borrow state/props in place. This does not authorize swapping or replacing
+    /// the owning node or its concrete widget; use the tree replacement operation.
     pub fn node_mut(&mut self, node_id: NodeId) -> Option<&mut WidgetNode> {
         self.hit_test_grid = None;
         self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut())
+    }
+
+    pub(crate) fn animation_mount(&self, owner: TreeWidgetId) -> Option<WidgetAnimationMount<'_>> {
+        let node = self.node(self.find_by_id(owner)?)?;
+        (node.concrete_mount.generation != 0
+            && node.concrete_mount.tree_lifetime.as_ref() == Some(&self.tree_lifetime))
+        .then_some(WidgetAnimationMount {
+            owner,
+            mount: &node.concrete_mount,
+        })
+    }
+
+    pub(crate) fn widget_with_animation_mount_mut(
+        &mut self,
+        node_id: NodeId,
+    ) -> Option<(&mut dyn Widget, WidgetAnimationMount<'_>)> {
+        self.hit_test_grid = None;
+        let node = self.nodes.get_mut(node_id.0)?.as_mut()?;
+        if node.concrete_mount.generation == 0
+            || node.concrete_mount.tree_lifetime.as_ref() != Some(&self.tree_lifetime)
+        {
+            return None;
+        }
+        Some((
+            node.widget.as_mut(),
+            WidgetAnimationMount {
+                owner: node.id,
+                mount: &node.concrete_mount,
+            },
+        ))
+    }
+
+    /// Copies completed owner geometry and actual rectangular ancestor clips.
+    /// Rounded declarations require a shape-qualified witness and remain unavailable.
+    pub(crate) fn own_presentation_geometry(
+        &self,
+        node_id: NodeId,
+        scale_factor: f32,
+    ) -> Option<OwnedWidgetPresentationGeometry> {
+        let node = self.node(node_id)?;
+        if node.layout_epoch == 0 || !scale_factor.is_finite() || scale_factor <= 0.0 {
+            return None;
+        }
+        let finite = |r: RectF| {
+            r.x.is_finite()
+                && r.y.is_finite()
+                && r.width.is_finite()
+                && r.height.is_finite()
+                && r.width >= 0.0
+                && r.height >= 0.0
+        };
+        let root_viewport = self.get_rect(self.root?)?;
+        let rect = node.absolute_paint_rect;
+        let viewport = node.viewport;
+        let cumulative_scroll = self.cumulative_scroll_offset(node_id);
+        if !finite(root_viewport)
+            || !finite(rect)
+            || !finite(viewport)
+            || !cumulative_scroll.0.is_finite()
+            || !cumulative_scroll.1.is_finite()
+        {
+            return None;
+        }
+        let mut clip = root_viewport;
+        let mut ancestor = node.parent;
+        while let Some(id) = ancestor {
+            let parent = self.node(id)?;
+            let scroll = self.cumulative_scroll_offset(id);
+            if !scroll.0.is_finite() || !scroll.1.is_finite() {
+                return None;
+            }
+            let mut intersect = |bounds: RectF| -> Option<()> {
+                if !finite(bounds) {
+                    return None;
+                }
+                let displayed = RectF::new(
+                    bounds.x - scroll.0,
+                    bounds.y - scroll.1,
+                    bounds.width,
+                    bounds.height,
+                );
+                clip = clip.intersection(&displayed).unwrap_or(RectF::zero());
+                Some(())
+            };
+            if parent.overflow == OverflowMode::Clip || parent.layout_scroll_offset.is_some() {
+                intersect(parent.viewport)?;
+            }
+            if let Some(bounds) = parent.widget.clip_bounds() {
+                if parent.widget.clip_bounds_rounded().is_some() {
+                    return None;
+                }
+                intersect(RectF::new(
+                    parent.absolute_paint_rect.x + bounds.x,
+                    parent.absolute_paint_rect.y + bounds.y,
+                    bounds.width,
+                    bounds.height,
+                ))?;
+            }
+            ancestor = parent.parent;
+        }
+        Some(OwnedWidgetPresentationGeometry {
+            rect,
+            viewport,
+            cumulative_scroll,
+            root_viewport,
+            clip,
+            scale_factor,
+        })
     }
 
     /// SPEC-HAL-078B: Iterate over all active nodes.
@@ -1248,6 +1575,8 @@ impl WidgetTree {
     /// # Invariants
     /// - Tree topology is not mutated during call
     /// - read and write are distinct NodeIds
+    /// Borrow disjoint node state. The mutable borrow carries the same
+    /// state/props-only contract as `node_mut`, never Box or node substitution.
     pub fn node_and_node_mut(
         &mut self,
         read: NodeId,
@@ -2835,7 +3164,7 @@ impl WidgetTree {
     /// Temporarily take widget out of tree for layout/paint
     /// Returns (widget, children_ids, rect)
     /// This allows calling widget.layout() with &mut WidgetTree in context
-    pub fn take_widget(
+    pub(crate) fn take_widget(
         &mut self,
         node_id: NodeId,
     ) -> Option<(Box<dyn Widget>, Vec<NodeId>, RectF)> {
@@ -2865,7 +3194,7 @@ impl WidgetTree {
     /// Widget-internal IDs (WidgetInternalId) differ from tree-managed IDs (TreeWidgetId).
     /// This is expected and harmless - the tree-managed ID is the source of truth
     /// for event routing, hit-testing, and scene graph overlay nodes.
-    pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
+    pub(crate) fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
         // SPEC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized (ALL BUILDS)
         assert_rect_mutation_authorized("WidgetTree::restore_widget");
 
@@ -2902,8 +3231,13 @@ impl WidgetTree {
     /// Use this for placeholder replacement patterns where layout will set the
     /// rect later.
     pub fn replace_widget_only(&mut self, node_id: NodeId, widget: Box<dyn Widget>) {
+        if self.node(node_id).is_none() {
+            return;
+        }
         self.record_geometry_origin(node_id);
+        let concrete_mount = self.allocate_concrete_mount();
         let is_custom_render_participant = widget.custom_render_admission().is_some();
+        let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
         if let Some(owner) = self.node(node_id).map(|node| node.id) {
             if let Some(policy) = crate::core::widget_availability::effective(widget.as_ref()) {
                 self.availability_targets
@@ -2924,8 +3258,25 @@ impl WidgetTree {
             }
         }
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
+            node.concrete_mount.retire();
+            node.widget.on_unmount();
             node.widget = widget;
+            node.concrete_mount = concrete_mount;
+            node.widget.on_mount();
         }
+        self.scroll_anchor_nodes
+            .retain(|&registered| registered != node_id);
+        if is_scroll_area {
+            self.scroll_anchor_nodes.push(node_id);
+        }
+        self.authority_registry.unregister(node_id);
+        if let Some((_, type_id)) = self
+            .node(node_id)
+            .and_then(|node| node.widget.provided_authority())
+        {
+            self.authority_registry.register(node_id, type_id);
+        }
+        self.mark_layout_dirty(node_id);
         self.custom_render_participant_nodes
             .retain(|&registered| registered != node_id);
         if is_custom_render_participant {
@@ -4044,6 +4395,139 @@ impl Widget for DummyWidget {
 mod tests {
     use super::*;
     use crate::core::rect_authority::LayoutAuthorityGuard;
+
+    #[test]
+    fn widget_mount_tokens_survive_scoped_state_and_layout_restore() {
+        use crate::widgets::label::Label;
+
+        let mut tree = WidgetTree::new();
+        let node = tree.create_root(Box::new(Label::new("before")), None, 0);
+        let owner = tree.node(node).unwrap().id();
+        let token = tree.concrete_mount(owner).unwrap();
+        tree.node_mut(node)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Label>()
+            .unwrap()
+            .set_text("after");
+        assert_eq!(tree.concrete_mount(owner), Some(token.clone()));
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            let (widget, _, rect) = tree.take_widget(node).unwrap();
+            assert!(token.is_live());
+            tree.restore_widget(node, widget, rect);
+        }
+        assert!(token.is_live());
+        assert_eq!(tree.concrete_mount(owner), Some(token));
+    }
+
+    #[test]
+    fn widget_mount_tokens_change_on_replacement_and_node_slot_reuse() {
+        use crate::widgets::{flex::Flex, label::Label};
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let node = tree.add_child(root, Box::new(Label::new("first")), None, 0);
+        let owner = tree.node(node).unwrap().id();
+        let first = tree.concrete_mount(owner).unwrap();
+        tree.replace_widget_only(node, Box::new(Label::new("same type")));
+        let replacement = tree.concrete_mount(owner).unwrap();
+        assert_eq!(tree.node(node).unwrap().id(), owner);
+        assert_ne!(first, replacement);
+        assert!(!first.is_live());
+        assert!(replacement.is_live());
+        tree.remove_node(node);
+        assert!(!replacement.is_live());
+        let successor = tree.add_child(root, Box::new(Label::new("successor")), None, 0);
+        assert_eq!(successor, node);
+        let successor_owner = tree.node(successor).unwrap().id();
+        assert_ne!(successor_owner, owner);
+        assert!(tree.concrete_mount(owner).is_none());
+        assert_ne!(tree.concrete_mount(successor_owner).unwrap(), replacement);
+    }
+
+    #[test]
+    fn widget_mount_tokens_are_lazy_and_retire_with_the_tree() {
+        use crate::widgets::label::Label;
+
+        let token = {
+            let mut tree = WidgetTree::new();
+            let node = tree.create_root(Box::new(Label::new("unlinked")), None, 0);
+            assert!(tree.node(node).unwrap().concrete_mount.live.get().is_none());
+            let token = tree.concrete_mount(tree.node(node).unwrap().id()).unwrap();
+            assert!(tree.owns_mount_tree(&token));
+            assert!(token.is_live());
+            token
+        };
+        assert!(!token.is_live());
+    }
+
+    #[test]
+    fn widget_mount_tokens_reject_unattached_and_foreign_membership() {
+        use crate::widgets::label::Label;
+
+        let mut tree = WidgetTree::new();
+        let node = tree.create_root(Box::new(Label::new("original")), None, 0);
+        let owner = tree.node(node).unwrap().id();
+        let original = tree.concrete_mount(owner).unwrap();
+        *tree.node_mut(node).unwrap() =
+            WidgetNode::new(owner, Box::new(Label::new("unattached")), None, 0);
+        assert!(!original.is_live());
+        assert!(tree.concrete_mount(owner).is_none());
+
+        let mut foreign = WidgetTree::new();
+        let foreign_node = foreign.create_root(Box::new(Label::new("foreign")), None, 0);
+        let foreign_token = foreign
+            .concrete_mount(foreign.node(foreign_node).unwrap().id())
+            .unwrap();
+        std::mem::swap(
+            tree.node_mut(node).unwrap(),
+            foreign.node_mut(foreign_node).unwrap(),
+        );
+        assert!(tree.concrete_mount(owner).is_none());
+        assert!(!tree.owns_mount_tree(&foreign_token));
+    }
+
+    #[test]
+    fn widget_mount_tokens_survive_linked_scroll_processing_without_layout_invalidation() {
+        use crate::core::app::process_linked_scroll_intents;
+        use crate::core::scroll_link::{ScrollIntent, ScrollLinkCoordinator};
+        use crate::core::scroll_state::{AnchorId, ScrollAnchor, ScrollGroupId};
+        use crate::widgets::label::Label;
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Label::new("source")), None, 0);
+        let peer = tree.add_child(root, Box::new(Label::new("peer")), None, 0);
+        let owners = [tree.node(root).unwrap().id(), tree.node(peer).unwrap().id()];
+        let tokens = owners.map(|owner| tree.concrete_mount(owner).unwrap());
+        for node in [root, peer] {
+            tree.node_mut(node).unwrap().dirty_layout = false;
+        }
+
+        let mut coordinator = ScrollLinkCoordinator::new();
+        coordinator.begin_frame();
+        let token = coordinator.generate_token();
+        let anchor = ScrollAnchor::new(
+            AnchorId::new(100),
+            Point::new(0.0, 50.0),
+            Point::new(0.0, 100.0),
+        );
+        coordinator.emit_intent(
+            ScrollGroupId::new(42),
+            ScrollIntent::vertical_anchor_sync(Some(anchor), 10.0, token),
+        );
+        assert_eq!(coordinator.pending_count(), 1);
+
+        process_linked_scroll_intents(&mut coordinator, &mut tree);
+
+        assert_eq!(coordinator.pending_count(), 0);
+        for ((node, owner), token) in [root, peer].into_iter().zip(owners).zip(tokens) {
+            assert!(token.is_live());
+            assert_eq!(tree.concrete_mount(owner), Some(token));
+            assert!(!tree.node(node).unwrap().dirty_layout);
+        }
+    }
 
     #[test]
     fn app_update_captures_mount_qualified_button_sdf_requests() {
@@ -5708,5 +6192,59 @@ mod tests {
         let clip_rect = clip.unwrap();
         assert_eq!(clip_rect.width, 800.0);
         assert_eq!(clip_rect.height, 600.0);
+    }
+}
+
+#[cfg(test)]
+mod animation_mount_lifetime_tests {
+    use super::*;
+    use crate::core::animation::{
+        Animation, AnimationContext, AnimationDescriptor, AnimationSample, Easing, Playback,
+        RepeatCount, Timeline,
+    };
+    use crate::core::rect_authority::LayoutAuthorityGuard;
+    use crate::core::widget::UpdateContext;
+    use crate::widgets::label::Label;
+
+    #[test]
+    fn widget_mount_tokens_animation_binding_is_lazy_and_layout_lease_preserves_handle() {
+        let mut tree = WidgetTree::new();
+        let node = tree.create_root(Box::new(Label::new("ordinary")), None, 0);
+        let owner = tree.node(node).unwrap().id();
+        let mut timeline = Timeline::with_capacity(2);
+        timeline.update(0.0).unwrap();
+        {
+            let mut frame = UpdateContext::new(Some(AnimationContext::new(&mut timeline)));
+            let (widget, mount) = tree.widget_with_animation_mount_mut(node).unwrap();
+            let mut own = frame.for_widget_update(owner, mount);
+            widget.update(0.016, &mut own);
+        }
+        assert!(tree.node(node).unwrap().concrete_mount.live.get().is_none());
+        let handle = {
+            let mut frame = UpdateContext::new(Some(AnimationContext::new(&mut timeline)));
+            let (_, mount) = tree.widget_with_animation_mount_mut(node).unwrap();
+            let mut own = frame.for_widget_update(owner, mount);
+            own.start_animation_descriptor(AnimationDescriptor::new(
+                Animation::new(0.0f32, 1.0, 1.0, Easing::Linear),
+                Playback::Loop(RepeatCount::Infinite),
+            ))
+            .unwrap()
+            .unwrap()
+        };
+        assert!(tree.node(node).unwrap().concrete_mount.live.get().is_some());
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            let (widget, _, rect) = tree.take_widget(node).unwrap();
+            tree.restore_widget(node, widget, rect);
+        }
+        timeline.cancel_retired_widget_owners();
+        assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Active(0.0));
+        tree.replace_widget_only(node, Box::new(Label::new("replacement")));
+        assert_eq!(tree.node(node).unwrap().id(), owner);
+        timeline.cancel_retired_widget_owners();
+        assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Cancelled);
+        assert!(!timeline.has_active_animations());
+        timeline.update(0.1).unwrap();
+        assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Missing);
     }
 }

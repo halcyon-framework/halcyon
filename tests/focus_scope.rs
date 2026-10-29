@@ -271,7 +271,7 @@ fn setup_scope_test() -> ScopeTestSetup {
         0,
     );
     tree.set_rect(global_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_global_a = tree.node(global_a).unwrap().id;
+    let id_global_a = tree.node(global_a).unwrap().id();
 
     // Global widget B
     let global_b = tree.add_child(
@@ -281,7 +281,7 @@ fn setup_scope_test() -> ScopeTestSetup {
         0,
     );
     tree.set_rect(global_b, RectF::new(110.0, 0.0, 100.0, 50.0));
-    let id_global_b = tree.node(global_b).unwrap().id;
+    let id_global_b = tree.node(global_b).unwrap().id();
 
     // Scope container (like a modal)
     let scope_node = tree.add_child(root, Box::new(ScopeWidget::new()), None, 0);
@@ -295,7 +295,7 @@ fn setup_scope_test() -> ScopeTestSetup {
         0,
     );
     tree.set_rect(scope_a, RectF::new(0.0, 0.0, 80.0, 40.0));
-    let id_scope_a = tree.node(scope_a).unwrap().id;
+    let id_scope_a = tree.node(scope_a).unwrap().id();
 
     // Scope widget B
     let scope_b = tree.add_child(
@@ -305,7 +305,7 @@ fn setup_scope_test() -> ScopeTestSetup {
         0,
     );
     tree.set_rect(scope_b, RectF::new(90.0, 0.0, 80.0, 40.0));
-    let id_scope_b = tree.node(scope_b).unwrap().id;
+    let id_scope_b = tree.node(scope_b).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -582,7 +582,7 @@ fn test_nested_scopes_select_innermost() {
         0,
     );
     tree.set_rect(outer_a, RectF::new(0.0, 0.0, 80.0, 40.0));
-    let id_outer_a = tree.node(outer_a).unwrap().id;
+    let id_outer_a = tree.node(outer_a).unwrap().id();
 
     // Inner scope
     let inner_scope = tree.add_child(outer_scope, Box::new(ScopeWidget::new()), None, 0);
@@ -596,7 +596,7 @@ fn test_nested_scopes_select_innermost() {
         0,
     );
     tree.set_rect(inner_a, RectF::new(0.0, 0.0, 80.0, 40.0));
-    let id_inner_a = tree.node(inner_a).unwrap().id;
+    let id_inner_a = tree.node(inner_a).unwrap().id();
 
     // Inner scope widget B
     let inner_b = tree.add_child(
@@ -606,7 +606,7 @@ fn test_nested_scopes_select_innermost() {
         0,
     );
     tree.set_rect(inner_b, RectF::new(90.0, 0.0, 80.0, 40.0));
-    let id_inner_b = tree.node(inner_b).unwrap().id;
+    let id_inner_b = tree.node(inner_b).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -996,7 +996,7 @@ fn test_modal_scope_respects_is_focus_scope() {
         0,
     );
     tree.set_rect(scope_child_a, RectF::new(0.0, 0.0, 80.0, 40.0));
-    let id_scope_child_a = tree.node(scope_child_a).unwrap().id;
+    let id_scope_child_a = tree.node(scope_child_a).unwrap().id();
 
     // Scope modal child B
     let scope_child_b = tree.add_child(
@@ -1006,7 +1006,7 @@ fn test_modal_scope_respects_is_focus_scope() {
         0,
     );
     tree.set_rect(scope_child_b, RectF::new(90.0, 0.0, 80.0, 40.0));
-    let id_scope_child_b = tree.node(scope_child_b).unwrap().id;
+    let id_scope_child_b = tree.node(scope_child_b).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -1102,7 +1102,7 @@ fn test_action_palette_modal_is_focus_scope() {
         0,
     );
     tree.set_rect(base_widget, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_base = tree.node(base_widget).unwrap().id;
+    let id_base = tree.node(base_widget).unwrap().id();
 
     // ActionPalette - this is the real widget that should be a focus scope
     let palette_node = tree.add_child(root, Box::new(ActionPalette::new()), None, 0);
@@ -1112,7 +1112,7 @@ fn test_action_palette_modal_is_focus_scope() {
     {
         let node = tree.node(palette_node).unwrap();
         assert!(
-            node.widget.is_focus_scope(),
+            node.widget().is_focus_scope(),
             "ActionPalette should return is_focus_scope() = true"
         );
     }
@@ -1125,7 +1125,7 @@ fn test_action_palette_modal_is_focus_scope() {
         0,
     );
     tree.set_rect(palette_child_a, RectF::new(10.0, 10.0, 80.0, 40.0));
-    let id_palette_a = tree.node(palette_child_a).unwrap().id;
+    let id_palette_a = tree.node(palette_child_a).unwrap().id();
 
     let palette_child_b = tree.add_child(
         palette_node,
@@ -1134,7 +1134,7 @@ fn test_action_palette_modal_is_focus_scope() {
         0,
     );
     tree.set_rect(palette_child_b, RectF::new(100.0, 10.0, 80.0, 40.0));
-    let id_palette_b = tree.node(palette_child_b).unwrap().id;
+    let id_palette_b = tree.node(palette_child_b).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -1387,7 +1387,7 @@ fn setup_directional_test() -> DirectionalTestSetup {
             0,
         );
         tree.set_rect(node, RectF::new(x, y, 100.0, 100.0));
-        ids.push(tree.node(node).unwrap().id);
+        ids.push(tree.node(node).unwrap().id());
         nodes.push(node);
     }
 
@@ -2085,7 +2085,7 @@ fn test_space_activates_focused_widget() {
         0,
     );
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -2149,7 +2149,7 @@ fn test_enter_activates_focused_widget() {
         0,
     );
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -2214,7 +2214,7 @@ fn test_no_activation_when_not_accepting() {
         0,
     );
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -2291,7 +2291,7 @@ fn test_keyboard_activation_respects_scope() {
         0,
     );
     tree.set_rect(global_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_global_a = tree.node(global_a).unwrap().id;
+    let id_global_a = tree.node(global_a).unwrap().id();
 
     // Scope container
     let scope_node = tree.add_child(root, Box::new(ScopeWidget::new()), None, 0);
@@ -2305,7 +2305,7 @@ fn test_keyboard_activation_respects_scope() {
         0,
     );
     tree.set_rect(scope_b, RectF::new(0.0, 0.0, 80.0, 40.0));
-    let id_scope_b = tree.node(scope_b).unwrap().id;
+    let id_scope_b = tree.node(scope_b).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -2415,7 +2415,7 @@ fn test_no_repeat_activation() {
         0,
     );
     tree.set_rect(widget_a, RectF::new(0.0, 0.0, 100.0, 50.0));
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -2515,7 +2515,7 @@ fn test_esc_and_activation_separation() {
         0,
     );
     tree.set_rect(scope_a, RectF::new(0.0, 0.0, 80.0, 40.0));
-    let id_scope_a = tree.node(scope_a).unwrap().id;
+    let id_scope_a = tree.node(scope_a).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());

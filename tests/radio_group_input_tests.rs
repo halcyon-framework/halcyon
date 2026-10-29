@@ -752,7 +752,7 @@ fn radio_group_input_keyboard_activation_invalidates_paint_on_selection_change()
 
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(group), None, 0);
-    let widget_id = tree.node(root).unwrap().id;
+    let widget_id = tree.node(root).unwrap().id();
     {
         let node = tree.node_mut(root).unwrap();
         node.dirty_layout = false;
@@ -768,7 +768,7 @@ fn radio_group_input_keyboard_activation_invalidates_paint_on_selection_change()
     assert!(router.activate_focused_widget(&mut tree, &mut domain, None));
 
     let node = tree.node(root).unwrap();
-    let group = node.widget.as_any().downcast_ref::<RadioGroup>().unwrap();
+    let group = node.widget().as_any().downcast_ref::<RadioGroup>().unwrap();
     assert_eq!(group.selected(), Some(RadioId(2)));
     assert!(node.dirty_paint);
     assert!(node.dirty_composition);

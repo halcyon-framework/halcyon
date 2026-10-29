@@ -193,7 +193,7 @@ impl Screen for WireframeScreen {
 
         if let Some(node) = cx.tree.node_mut(scroll_id) {
             if let Some(sa) = node
-                .widget
+                .widget_mut()
                 .as_any_mut()
                 .downcast_mut::<halcyon::widgets::scroll_area::ScrollArea>()
             {

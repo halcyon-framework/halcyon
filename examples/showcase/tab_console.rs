@@ -122,13 +122,13 @@ impl ShowcaseScreen {
         let body_id = cx.tree.add_child(sa_id, Box::new(body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(sa_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(body_id);
             }
         }
 
         if let Some(node) = cx.tree.node_mut(console_node) {
-            if let Some(c) = node.widget.as_any_mut().downcast_mut::<Console>() {
+            if let Some(c) = node.widget_mut().as_any_mut().downcast_mut::<Console>() {
                 c.set_scroll_area(sa_id);
             }
         }
@@ -220,7 +220,8 @@ impl ShowcaseScreen {
 
             if let Some(console_id) = self.console_id {
                 if let Some(node) = tree.node_mut(console_id) {
-                    if let Some(console) = node.widget.as_any_mut().downcast_mut::<Console>() {
+                    if let Some(console) = node.widget_mut().as_any_mut().downcast_mut::<Console>()
+                    {
                         console.push_line(ConsoleLine {
                             spans,
                             level: Some(level),
@@ -506,7 +507,7 @@ impl ShowcaseScreen {
 
         if let Some(console_id) = self.console_id {
             if let Some(node) = tree.node_mut(console_id) {
-                if let Some(console) = node.widget.as_any_mut().downcast_mut::<Console>() {
+                if let Some(console) = node.widget_mut().as_any_mut().downcast_mut::<Console>() {
                     console.push_line(ConsoleLine {
                         spans,
                         level: Some(level),

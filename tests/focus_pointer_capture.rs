@@ -254,7 +254,7 @@ fn test_primary_press_captures_and_focuses() {
         _widget_b,
         events,
     ) = setup_capture_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Initially no focus, no capture
     assert_eq!(domain_state.focus_manager.focused(), None);
@@ -326,8 +326,8 @@ fn test_capture_prevents_focus_steal() {
         widget_b,
         _events,
     ) = setup_capture_test();
-    let id_a = tree.node(widget_a).unwrap().id;
-    let id_b = tree.node(widget_b).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
+    let id_b = tree.node(widget_b).unwrap().id();
 
     // Primary click on A to capture
     let click_a = FusedInputEvent::PointerDown {
@@ -409,7 +409,7 @@ fn test_right_click_during_capture_does_nothing() {
         _widget_b,
         events,
     ) = setup_capture_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Primary click on A to capture
     let click_a = FusedInputEvent::PointerDown {
@@ -487,7 +487,7 @@ fn test_drag_outside_does_not_blur() {
         _widget_b,
         events,
     ) = setup_capture_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Primary click on A to capture
     let click_a = FusedInputEvent::PointerDown {
@@ -563,7 +563,7 @@ fn test_release_ends_capture_but_keeps_focus() {
         _widget_b,
         events,
     ) = setup_capture_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Primary click on A to capture
     let click_a = FusedInputEvent::PointerDown {

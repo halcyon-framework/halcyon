@@ -118,7 +118,7 @@ impl Harness {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(CursorCaptureWidget::new(capture_on_down)), None, 0);
         tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
-        let widget_id = tree.node(root).expect("root widget must exist").id;
+        let widget_id = tree.node(root).expect("root widget must exist").id();
         compute_absolute_positions(&mut tree, root, Point::zero());
         compute_absolute_paint_rects(&mut tree, root, Point::zero());
         tree.compute_viewports(root);

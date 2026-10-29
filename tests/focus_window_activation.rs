@@ -359,7 +359,7 @@ fn send_click(
 fn test_focus_blurs_on_window_deactivate() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, root, widget_a, events) = setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
@@ -434,7 +434,7 @@ fn test_focus_blurs_on_window_deactivate() {
 fn test_focus_restored_on_window_activate() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, root, widget_a, events) = setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
@@ -516,7 +516,7 @@ fn test_focus_restored_on_window_activate() {
 fn test_esc_preserves_focused_widget() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, root, widget_a, events) = setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
@@ -663,7 +663,7 @@ fn test_esc_pops_scope_preserves_outside_focus() {
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
     let mut text_engine = FontManagerTextEngine::new();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Focus widget A (outside scope) - SPEC-HAL-128: Use complete click (Down+Up) to end gesture session
     send_click(
@@ -753,7 +753,7 @@ fn test_capture_release_does_not_blur() {
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
     let mut text_engine = FontManagerTextEngine::new();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Click to focus and capture
     let click_a = FusedInputEvent::PointerDown {

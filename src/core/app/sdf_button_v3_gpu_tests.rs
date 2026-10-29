@@ -189,6 +189,7 @@ impl ReferenceETrial {
                 fusion: &mut self.fusion,
             }),
             Some(prepare_canonical_sdf_materials),
+            None,
         );
         self.last_material_pending = outcome.material_pending;
         if self.last_material_pending {
@@ -1025,6 +1026,7 @@ fn canonical_button_sdf_v3_press_release_publication_trace() {
                 fusion: &mut trial.fusion,
             }),
             Some(preparation),
+            None,
         );
         trial.last_material_pending = outcome.material_pending;
         if trial.last_material_pending {
@@ -4628,6 +4630,7 @@ fn canonical_button_sdf_explicit_material_cost_trace() {
                 fusion: &mut trial.fusion,
             }),
             Some(prepare),
+            None,
         );
         trial.last_material_pending = outcome.material_pending;
         if trial.last_material_pending {

@@ -587,7 +587,7 @@ fn test_button_visual_hover_correctness() {
     // Helper to get button state
     let get_state = |tree: &WidgetTree| -> ButtonState {
         let node = tree.node(button_node).unwrap();
-        let button = node.widget.as_any().downcast_ref::<Button>().unwrap();
+        let button = node.widget().as_any().downcast_ref::<Button>().unwrap();
         button.state
     };
 

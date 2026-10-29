@@ -27,6 +27,7 @@ use super::raster::{
     DEPTH_FORMAT, HeadlessRaster3DError, PreparedRaster3D, Viewport3DRasterTarget,
     prepare_viewport_snapshot_raster, validate_viewport_raster_target,
 };
+use super::transfer::FlatViewport3DWriterAuthority;
 use super::{
     CommittedDomain3, Context3D, Context3DError, DomainAssociation3Error, DomainFrame3,
     DomainFrame3Error, DomainRay3, LocalDomainId3, Math3DError, ModelRevision, ModelState,
@@ -385,6 +386,9 @@ pub enum Viewport3DError {
     SnapshotInvariant,
     #[error("Viewport3D request kind is fixed by its constructor")]
     RequestKindMismatch,
+    /// The linked mount accepts requests only from its engine-qualified Update cutoff.
+    #[error("INV-355-G1-EXCLUSIVE-ADMISSION: the linked viewport request writer is exclusive")]
+    LinkedWriterExclusive,
 }
 
 impl From<HeadlessRaster3DError> for Viewport3DError {
@@ -716,6 +720,7 @@ pub struct Viewport3D {
     next_request_serial: Option<u64>,
     targets: HashMap<SurfaceId, Viewport3DTargetState>,
     current_prepared_surface: Option<SurfaceId>,
+    flat_viewport3d_writer: Option<FlatViewport3DWriterAuthority>,
 }
 
 impl Viewport3D {
@@ -793,6 +798,7 @@ impl Viewport3D {
             next_request_serial: Some(1),
             targets: HashMap::new(),
             current_prepared_surface: None,
+            flat_viewport3d_writer: None,
         })
     }
 
@@ -805,6 +811,7 @@ impl Viewport3D {
         &self.requested.model
     }
 
+    /// HAL-354/HAL-355: direct requests are refused while this mount has a linked writer.
     pub fn set_request(
         &mut self,
         view_revision: Viewport3DViewRevision,
@@ -813,6 +820,10 @@ impl Viewport3D {
         model: ModelState,
         sample_count: SampleCount3D,
     ) -> Result<(), Viewport3DError> {
+        // INV-355-G1-EXCLUSIVE-ADMISSION: refuse even equal requests before validation.
+        if self.linked_writer_active() {
+            return Err(Viewport3DError::LinkedWriterExclusive);
+        }
         if !matches!(self.requested.request_kind, Viewport3DRequestKind::Flat) {
             return Err(Viewport3DError::RequestKindMismatch);
         }
@@ -824,6 +835,7 @@ impl Viewport3D {
             sample_count,
             Viewport3DRequestKind::Flat,
         )
+        .map(|_| ())
     }
 
     pub fn set_domain_composition_request(
@@ -833,6 +845,9 @@ impl Viewport3D {
         frame: DomainFrame3,
         sample_count: SampleCount3D,
     ) -> Result<(), Viewport3DError> {
+        if self.linked_writer_active() {
+            return Err(Viewport3DError::LinkedWriterExclusive);
+        }
         let Viewport3DRequestKind::DomainAware(current) = &self.requested.request_kind else {
             return Err(Viewport3DError::RequestKindMismatch);
         };
@@ -847,6 +862,64 @@ impl Viewport3D {
             sample_count,
             Viewport3DRequestKind::DomainAware(frame),
         )
+        .map(|_| ())
+    }
+
+    fn linked_writer_active(&self) -> bool {
+        self.flat_viewport3d_writer
+            .as_ref()
+            .is_some_and(FlatViewport3DWriterAuthority::is_active)
+    }
+
+    pub(crate) fn claim_flat_viewport3d_writer(
+        &mut self,
+        authority: FlatViewport3DWriterAuthority,
+    ) -> Result<(), Viewport3DError> {
+        if !matches!(self.requested.request_kind, Viewport3DRequestKind::Flat) {
+            return Err(Viewport3DError::RequestKindMismatch);
+        }
+        if !authority.is_active() || self.linked_writer_active() {
+            return Err(Viewport3DError::LinkedWriterExclusive);
+        }
+        self.flat_viewport3d_writer = Some(authority);
+        Ok(())
+    }
+
+    pub(crate) fn release_flat_viewport3d_writer(
+        &mut self,
+        authority: &FlatViewport3DWriterAuthority,
+    ) -> bool {
+        if self.flat_viewport3d_writer.as_ref() != Some(authority) {
+            return false;
+        }
+        authority.retire();
+        self.flat_viewport3d_writer = None;
+        true
+    }
+
+    pub(crate) fn transfer_flat_viewport3d_request(
+        &mut self,
+        authority: &FlatViewport3DWriterAuthority,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+        snapshot: RenderSnapshot,
+        model: ModelState,
+        sample_count: SampleCount3D,
+    ) -> Result<bool, Viewport3DError> {
+        if !authority.is_active() || self.flat_viewport3d_writer.as_ref() != Some(authority) {
+            return Err(Viewport3DError::LinkedWriterExclusive);
+        }
+        if !matches!(self.requested.request_kind, Viewport3DRequestKind::Flat) {
+            return Err(Viewport3DError::RequestKindMismatch);
+        }
+        self.set_request_with_kind(
+            view_revision,
+            view,
+            snapshot,
+            model,
+            sample_count,
+            Viewport3DRequestKind::Flat,
+        )
     }
 
     fn set_request_with_kind(
@@ -857,7 +930,7 @@ impl Viewport3D {
         model: ModelState,
         sample_count: SampleCount3D,
         request_kind: Viewport3DRequestKind,
-    ) -> Result<(), Viewport3DError> {
+    ) -> Result<bool, Viewport3DError> {
         if !self.context.same_resource_family(snapshot.context()) {
             return Err(Context3DError::ContextMismatch.into());
         }
@@ -883,7 +956,7 @@ impl Viewport3D {
             && sample_count == self.requested.sample_count
             && self.requested.request_kind.same_identity(&request_kind)
         {
-            return Ok(());
+            return Ok(false);
         }
 
         self.requested = RequestedSemanticState {
@@ -894,7 +967,7 @@ impl Viewport3D {
             sample_count,
             request_kind,
         };
-        Ok(())
+        Ok(true)
     }
 
     pub fn status_for(&self, surface_id: SurfaceId) -> Option<&Viewport3DStatus> {
@@ -1446,6 +1519,9 @@ impl Widget for Viewport3D {
     }
 
     fn on_unmount(&mut self) {
+        if let Some(authority) = self.flat_viewport3d_writer.take() {
+            authority.retire();
+        }
         self.current_prepared_surface = None;
         for target in self.targets.values_mut() {
             target.retire(Viewport3DLifecycleState::Retired);

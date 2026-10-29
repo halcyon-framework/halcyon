@@ -184,8 +184,8 @@ fn setup_two_widgets(
     halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
     tree.compute_viewports(root);
 
-    let id_a = tree.node(widget_a).unwrap().id;
-    let id_b = tree.node(widget_b).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
+    let id_b = tree.node(widget_b).unwrap().id();
 
     (tree, root, id_a, id_b)
 }

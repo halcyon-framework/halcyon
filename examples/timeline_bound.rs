@@ -370,7 +370,7 @@ impl Screen for BoundTimelineScreen {
         let scroll_area_id = tree.add_child(tree_view_id, Box::new(scroll_area), None, 0);
         let body_id = tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
         if let Some(n) = tree.node_mut(scroll_area_id) {
-            if let Some(sa) = n.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = n.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(body_id);
             }
         }
@@ -430,7 +430,7 @@ impl Screen for BoundTimelineScreen {
 
         // 2. Feed the SPEC-HAL-335 §7 seam + the §7 hand-tool modifier.
         if let Some(n) = tree.node_mut(canvas_id) {
-            if let Some(canvas) = n.widget.as_any_mut().downcast_mut::<TimelineCanvas>() {
+            if let Some(canvas) = n.widget_mut().as_any_mut().downcast_mut::<TimelineCanvas>() {
                 canvas.set_row_geometry(rows);
                 canvas.set_pan_modifier(self.space_held);
             }
@@ -475,7 +475,7 @@ impl Screen for BoundTimelineScreen {
         //     path (SPEC-HAL-336 §7 / INV-337-S1 / FORBID-337-4).
         if pan_dy != 0.0 {
             if let Some(n) = tree.node_mut(scroll_area_id) {
-                if let Some(sa) = n.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                if let Some(sa) = n.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                     let y = sa.target_scroll_y() + pan_dy;
                     sa.scroll_to_y(y);
                 }
@@ -488,7 +488,7 @@ impl Screen for BoundTimelineScreen {
             return;
         }
         if let Some(n) = tree.node_mut(tree_view_id) {
-            if let Some(tv) = n.widget.as_any_mut().downcast_mut::<TreeView>() {
+            if let Some(tv) = n.widget_mut().as_any_mut().downcast_mut::<TreeView>() {
                 let oracle = self.hts.borrow();
                 for action in actions {
                     reduce_ordered_selection(&mut tv.selection_state_mut(), action, &*oracle);

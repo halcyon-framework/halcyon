@@ -1,4 +1,5 @@
-//! Native public-API proofs: --run-native, --run-ui-scale-native or --run-startup-native.
+//! Native public-API proofs: --run-native, --run-ui-scale-native, --run-startup-native,
+//! or --run-flat-viewport3d-transfer-native. Each mode uses canonical App::run.
 //! The normal test suite builds it without opening OS windows.
 
 use halcyon::compositor::SurfaceId;
@@ -770,15 +771,502 @@ mod startup_native_proof {
     }
 }
 
+mod flat_viewport3d_transfer_native {
+    use super::*;
+    use halcyon::core::widget::UpdateContext;
+    use halcyon::three_d::{
+        AppearanceMode, AppearanceSourceDescriptor, Context3D, DrawPacketDescriptor,
+        FlatViewport3DLinkId, FlatViewport3DPublicationStatus, FlatViewport3DTransferOutcome,
+        FlatViewport3DTransferStage, GeometryIndices, GeometrySemantics, GeometrySourceDescriptor,
+        LocalPoint3, ModelPlacement3, ModelRevision, ModelState, ModelStateDescriptor,
+        Orientation3, PerspectiveProjection, PositiveScale3, RasterMode, RenderSnapshot,
+        RenderSnapshotDescriptor, RigidPose3, SampleCount3D, StructuralRevision, ViewDescriptor3,
+        Viewport3D, Viewport3DError, Viewport3DLifecycleState, Viewport3DRequestSerial,
+        Viewport3DViewRevision, WorldPoint3,
+    };
+    use halcyon::utils::id::TreeWidgetId;
+    use halcyon::widgets::screen_host::ScreenHost;
+    use std::num::NonZeroUsize;
+
+    fn view_at(x: f64) -> ViewDescriptor3 {
+        ViewDescriptor3::new(
+            RigidPose3::new(
+                WorldPoint3::try_new(x, 0.0, 0.0).unwrap(),
+                Orientation3::identity(),
+            ),
+            PerspectiveProjection::try_finite(std::f32::consts::FRAC_PI_2, 0.1, 10.0)
+                .unwrap()
+                .into(),
+        )
+    }
+
+    fn request_values(context: &Context3D) -> (RenderSnapshot, ModelState) {
+        let geometry = context
+            .register_geometry(
+                GeometrySourceDescriptor::try_new(
+                    vec![
+                        LocalPoint3::try_new(-0.78, -0.74, 0.0).unwrap(),
+                        LocalPoint3::try_new(0.82, -0.66, 0.0).unwrap(),
+                        LocalPoint3::try_new(-0.07, 0.79, 0.0).unwrap(),
+                    ],
+                    None,
+                    None,
+                    None,
+                    GeometryIndices::Unindexed,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let appearance = context
+            .register_appearance(
+                AppearanceSourceDescriptor::try_new_with_mode(
+                    r#"
+fn halcyon_appearance(
+    position_render_relative: vec3<f32>,
+    normal_world_interpolated: vec3<f32>,
+    view_direction_world: vec3<f32>,
+    uv: vec2<f32>,
+    vertex_color_linear: vec4<f32>,
+    front_facing: bool,
+    color_factor_linear: vec4<f32>,
+    appearance_texture: texture_2d<f32>,
+    appearance_sampler: sampler,
+) -> vec3<f32> {
+    return vec3<f32>(0.3, 0.7, 1.0);
+}
+"#,
+                    GeometrySemantics::NONE,
+                    AppearanceMode::Opaque,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let snapshot = context
+            .admit_render_snapshot(RenderSnapshotDescriptor::new(
+                StructuralRevision::new(1),
+                vec![DrawPacketDescriptor::new(
+                    geometry.handle().clone(),
+                    appearance.handle().clone(),
+                    RasterMode::SingleSided,
+                    0,
+                )],
+            ))
+            .unwrap();
+        let model = context
+            .admit_model_state(
+                &snapshot,
+                ModelStateDescriptor::new(
+                    ModelRevision::new(1),
+                    vec![
+                        ModelPlacement3::try_new(
+                            WorldPoint3::try_new(0.0, 0.0, -1.0).unwrap(),
+                            Orientation3::identity(),
+                            PositiveScale3::one(),
+                        )
+                        .unwrap(),
+                    ],
+                ),
+            )
+            .unwrap();
+        (snapshot, model)
+    }
+
+    #[derive(Clone)]
+    struct PublicationEvidence {
+        correlation: u64,
+        dt: f32,
+        revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+    }
+
+    struct TimedProducer {
+        id: WidgetInternalId,
+        link: Option<FlatViewport3DLinkId>,
+        snapshot: RenderSnapshot,
+        model: ModelState,
+        view: ViewDescriptor3,
+        revision: Viewport3DViewRevision,
+        next_publication: Option<bool>,
+        publication: Option<PublicationEvidence>,
+        finished: bool,
+    }
+
+    impl TimedProducer {
+        fn new(snapshot: RenderSnapshot, model: ModelState) -> Self {
+            Self {
+                id: WidgetInternalId::new(),
+                link: None,
+                snapshot,
+                model,
+                view: view_at(0.0),
+                revision: Viewport3DViewRevision::new(1),
+                next_publication: Some(true),
+                publication: None,
+                finished: false,
+            }
+        }
+    }
+
+    impl WidgetDowncast for TimedProducer {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for TimedProducer {
+        fn layout(
+            &mut self,
+            _: &mut LayoutContext,
+            constraints: Constraints,
+            _: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
+        }
+
+        fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
+
+        fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
+            let Some(changed) = self.next_publication else {
+                return;
+            };
+            assert!(dt.is_finite() && dt >= 0.0, "canonical frame delta");
+            if changed && dt == 0.0 {
+                return;
+            }
+            if changed {
+                self.revision = self.revision.checked_next().unwrap();
+                self.view = view_at(0.05 + f64::from(dt).min(0.25));
+            }
+            let correlation = if changed { 1 } else { 2 };
+            let admission = cx
+                .publish_flat_viewport3d_request(
+                    self.link
+                        .as_ref()
+                        .expect("application supplied this producer's link"),
+                    correlation,
+                    self.revision,
+                    self.view,
+                    self.snapshot.clone(),
+                    self.model.clone(),
+                    SampleCount3D::ONE,
+                )
+                .expect("own timed Update admits the complete immutable request");
+            assert_eq!(
+                admission,
+                FlatViewport3DPublicationStatus::AcceptedForCutoff
+            );
+            self.publication = Some(PublicationEvidence {
+                correlation,
+                dt,
+                revision: self.revision,
+                view: self.view,
+            });
+            self.next_publication = None;
+        }
+
+        fn needs_update(&self) -> bool {
+            !self.finished
+        }
+
+        fn hit_testable(&self) -> bool {
+            false
+        }
+
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+    }
+
+    struct TransferScreen {
+        stub: ScreenHost,
+        link: Option<FlatViewport3DLinkId>,
+        source: Option<TreeWidgetId>,
+        target: Option<TreeWidgetId>,
+        observer: AppFrameObserver,
+        first_serial: Option<Viewport3DRequestSerial>,
+        stage: u8,
+        started: Instant,
+        done: Arc<Mutex<bool>>,
+    }
+
+    impl Screen for TransferScreen {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            let context = Arc::new(
+                Context3D::new(cx.app.gpu_resources().expect("canonical App GPU").clone())
+                    .expect("explicit public 3D context"),
+            );
+            let (snapshot, model) = request_values(&context);
+            let root = cx.mount_child(Box::new(ScreenHost::new()));
+            let source = cx.tree.add_child(
+                root,
+                Box::new(TimedProducer::new(snapshot.clone(), model.clone())),
+                None,
+                0,
+            );
+            let target = cx.tree.add_child(
+                root,
+                Box::new(
+                    Viewport3D::new(
+                        context,
+                        Viewport3DViewRevision::new(1),
+                        view_at(0.0),
+                        snapshot,
+                        model,
+                        SampleCount3D::ONE,
+                    )
+                    .unwrap(),
+                ),
+                None,
+                0,
+            );
+            let source_id = cx.tree.node(source).unwrap().id();
+            let target_id = cx.tree.node(target).unwrap().id();
+            assert_ne!(source_id, target_id);
+            let link = cx
+                .app
+                .admit_flat_viewport3d_link(cx.tree, source_id, target_id)
+                .expect("separate ordinary mounted producer and flat viewport");
+            cx.tree
+                .node_mut(source)
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<TimedProducer>()
+                .unwrap()
+                .link = Some(link.clone());
+            self.source = Some(source_id);
+            self.target = Some(target_id);
+            self.link = Some(link);
+            &mut self.stub
+        }
+
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            assert!(
+                self.started.elapsed() < Duration::from_secs(20),
+                "native flat transfer proof timed out"
+            );
+            let Some(link) = self.link.as_ref() else {
+                return;
+            };
+            let Some(result) = cx
+                .app
+                .flat_viewport3d_link_result(link)
+                .expect("exact original application link identity")
+            else {
+                return;
+            };
+            if matches!(
+                &result.stage,
+                FlatViewport3DTransferStage::AcceptedForCutoff
+            ) {
+                return;
+            }
+            let expected_stage = FlatViewport3DTransferStage::Settled(if self.stage == 0 {
+                FlatViewport3DTransferOutcome::Transferred
+            } else {
+                FlatViewport3DTransferOutcome::Unchanged
+            });
+            assert_eq!(result.stage, expected_stage);
+            assert_eq!(result.link, *link);
+            assert_eq!(result.source, self.source.unwrap());
+            assert_eq!(result.target, self.target.unwrap());
+
+            // The scoped tree borrows end before application receipt consumption.
+            let (evidence, snapshot, model, surface, metrics, status) = {
+                let tree = cx.tree.as_deref().expect("ordinary Screen tree boundary");
+                let producer = tree
+                    .node(tree.find_by_id(self.source.unwrap()).unwrap())
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .downcast_ref::<TimedProducer>()
+                    .unwrap();
+                let evidence = producer.publication.clone().unwrap();
+                let viewport = tree
+                    .node(tree.find_by_id(self.target.unwrap()).unwrap())
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .downcast_ref::<Viewport3D>()
+                    .unwrap();
+                let prepared = viewport
+                    .target_statuses()
+                    .next()
+                    .expect("ordinary target preparation");
+                (
+                    evidence,
+                    producer.snapshot.clone(),
+                    producer.model.clone(),
+                    prepared.surface_id(),
+                    prepared.metrics().expect("prepared final target metrics"),
+                    prepared.status().clone(),
+                )
+            };
+            assert_eq!(result.correlation, evidence.correlation);
+            assert_eq!(result.view_revision, evidence.revision);
+            assert_eq!(result.cutoff_frame, metrics.app_frame_attempt);
+            let cutoff = result
+                .cutoff_frame
+                .expect("canonical cutoff carries frame identity");
+            assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+            let requested = status.requested().unwrap();
+            let committed = status.committed().unwrap();
+            assert_eq!(requested.view_revision(), evidence.revision);
+            assert_eq!(committed.view_revision(), evidence.revision);
+            assert_eq!(requested.view(), evidence.view);
+            assert_eq!(committed.view(), evidence.view);
+            assert!(committed.snapshot().same_identity(&snapshot));
+            assert!(committed.model().same_identity(&model));
+            assert_eq!(committed.sample_count(), SampleCount3D::ONE);
+            assert_eq!(requested.request_serial(), committed.request_serial());
+            if self.stage == 0 {
+                let realized = self
+                    .observer
+                    .latest()
+                    .expect("canonical App completed the frame");
+                assert_eq!(realized.attempt_id(), cutoff);
+                let output = realized
+                    .surface(surface)
+                    .expect("same realized target surface");
+                assert!(evidence.dt > 0.0);
+                assert_ne!(evidence.view, view_at(0.0));
+                assert!(
+                    output.output_produced() && output.submitted() && output.presented_called()
+                );
+            } else {
+                assert_eq!(Some(committed.request_serial()), self.first_serial);
+            }
+
+            let direct = {
+                let tree = cx.tree.as_deref_mut().unwrap();
+                tree.node_mut(tree.find_by_id(self.target.unwrap()).unwrap())
+                    .unwrap()
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<Viewport3D>()
+                    .unwrap()
+                    .set_request(
+                        evidence.revision,
+                        evidence.view,
+                        snapshot.clone(),
+                        model.clone(),
+                        SampleCount3D::ONE,
+                    )
+            };
+            assert_eq!(direct, Err(Viewport3DError::LinkedWriterExclusive));
+            let taken = cx
+                .app
+                .take_flat_viewport3d_link_result(link)
+                .unwrap()
+                .expect("terminal receipt is explicitly consumable");
+            assert_eq!(taken.link, result.link);
+            assert_eq!(taken.correlation, result.correlation);
+            assert_eq!(taken.stage, result.stage);
+            assert_eq!(taken.cutoff_frame, result.cutoff_frame);
+            assert!(cx.app.flat_viewport3d_link_result(link).unwrap().is_none());
+            println!(
+                "flat_viewport3d_transfer_native: correlation={} dt={} cutoff_attempt={} prepared_attempt={} exact_view=true request_serial={:?} stage={:?}",
+                evidence.correlation,
+                evidence.dt,
+                cutoff.sequence(),
+                metrics.app_frame_attempt.unwrap().sequence(),
+                committed.request_serial(),
+                taken.stage,
+            );
+
+            if self.stage == 0 {
+                self.first_serial = Some(committed.request_serial());
+                self.stage = 1;
+                let tree = cx.tree.as_deref_mut().unwrap();
+                tree.node_mut(tree.find_by_id(self.source.unwrap()).unwrap())
+                    .unwrap()
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<TimedProducer>()
+                    .unwrap()
+                    .next_publication = Some(false);
+                return;
+            }
+            cx.app.retire_flat_viewport3d_link(link).unwrap();
+            let tree = cx.tree.as_deref_mut().unwrap();
+            tree.node_mut(tree.find_by_id(self.target.unwrap()).unwrap())
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<Viewport3D>()
+                .unwrap()
+                .set_request(
+                    evidence.revision,
+                    evidence.view,
+                    snapshot,
+                    model,
+                    SampleCount3D::ONE,
+                )
+                .expect("direct requests resume after lawful retirement");
+            tree.node_mut(tree.find_by_id(self.source.unwrap()).unwrap())
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<TimedProducer>()
+                .unwrap()
+                .finished = true;
+            *self.done.lock().unwrap() = true;
+            cx.request_exit();
+        }
+    }
+
+    pub(super) fn run() {
+        let (config, observer) = AppConfig::new("Halcyon public flat viewport transfer proof")
+            .with_size(320.0, 180.0)
+            .with_flat_viewport3d_transfer_capacity(NonZeroUsize::new(1).unwrap())
+            .with_frame_realization_observer();
+        let done = Arc::new(Mutex::new(false));
+        let screen = TransferScreen {
+            stub: ScreenHost::new(),
+            link: None,
+            source: None,
+            target: None,
+            observer,
+            first_serial: None,
+            stage: 0,
+            started: Instant::now(),
+            done: done.clone(),
+        };
+        App::new(config).run(screen);
+        assert!(
+            *done.lock().unwrap(),
+            "public G1 proof exited before both stages"
+        );
+        println!(
+            "flat_viewport3d_transfer_native: PASS (canonical mounted transfer and presentation calls; no GPU/display completion claim)"
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let startup = args.iter().any(|arg| arg == "--run-startup-native");
+    let flat_transfer = args
+        .iter()
+        .any(|arg| arg == "--run-flat-viewport3d-transfer-native");
     let scale_proof = args.iter().any(|arg| arg == "--run-ui-scale-native");
     let native = scale_proof || args.iter().any(|arg| arg == "--run-native");
     assert!(
-        !(startup && native),
+        !((startup && native) || (flat_transfer && (startup || native))),
         "choose one native proof mode per process"
     );
+    if flat_transfer {
+        flat_viewport3d_transfer_native::run();
+        return;
+    }
     if startup {
         #[cfg(windows)]
         startup_native_proof::run(args.iter().any(|arg| arg == "--fullscreen"));
@@ -788,7 +1276,7 @@ fn main() {
     }
     if !native {
         println!(
-            "app_frame_realization_native: native execution skipped; pass --run-native or --run-startup-native to this executable"
+            "app_frame_realization_native: native execution skipped; pass --run-native, --run-startup-native or --run-flat-viewport3d-transfer-native to this executable"
         );
         return;
     }

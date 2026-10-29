@@ -44,7 +44,7 @@ fn tree_with_screen_host() -> (WidgetTree, NodeId) {
 fn screen_host(tree: &WidgetTree, node: NodeId) -> &ScreenHost {
     tree.node(node)
         .unwrap()
-        .widget
+        .widget()
         .as_any()
         .downcast_ref::<ScreenHost>()
         .unwrap()
@@ -53,7 +53,7 @@ fn screen_host(tree: &WidgetTree, node: NodeId) -> &ScreenHost {
 fn screen_host_mut(tree: &mut WidgetTree, node: NodeId) -> &mut ScreenHost {
     tree.node_mut(node)
         .unwrap()
-        .widget
+        .widget_mut()
         .as_any_mut()
         .downcast_mut::<ScreenHost>()
         .unwrap()

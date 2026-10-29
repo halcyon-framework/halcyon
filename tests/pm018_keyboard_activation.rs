@@ -28,7 +28,7 @@ impl ActivationFixture {
         let mut domain = InteractionDomainState::new();
         domain
             .focus_manager
-            .set_focus(Some(tree.node(root).unwrap().id));
+            .set_focus(Some(tree.node(root).unwrap().id()));
         let mut fixture = Self {
             tree,
             root,
@@ -43,7 +43,7 @@ impl ActivationFixture {
         let tree_ptr = &mut self.tree as *mut WidgetTree;
         let node = self.tree.node_mut(self.root).unwrap();
         let mut cx = EventContext::new(
-            node.id,
+            node.id(),
             tree_ptr,
             0,
             std::ptr::null_mut(),
@@ -53,7 +53,7 @@ impl ActivationFixture {
             false,
             self.domain.keyboard_mode,
         );
-        f(node.widget.as_mut(), &mut cx);
+        f(node.widget_mut(), &mut cx);
     }
 
     fn activate(&mut self) -> bool {
@@ -65,7 +65,7 @@ impl ActivationFixture {
         self.tree
             .node(self.root)
             .unwrap()
-            .widget
+            .widget()
             .as_any()
             .downcast_ref()
             .unwrap()
@@ -203,10 +203,7 @@ fn pm018_keyboard_activation_breadcrumb_intent_and_no_dropdown_stay_clean() {
     let navigation = breadcrumbs_sink();
     let (controller, sink) = dropdown_menu_handle();
     let mut breadcrumbs = Breadcrumbs::new(navigation.clone());
-    breadcrumbs.set_crumbs(&[
-        (CrumbId(1), "Past", true),
-        (CrumbId(2), "Current", true),
-    ]);
+    breadcrumbs.set_crumbs(&[(CrumbId(1), "Past", true), (CrumbId(2), "Current", true)]);
     breadcrumbs.set_current_crumb(Some(CrumbId(2)));
     breadcrumbs.enable_dropdown(controller.clone(), sink, vec![action()]);
     let mut fixture = ActivationFixture::new(breadcrumbs);
@@ -241,7 +238,11 @@ fn pm018_keyboard_activation_disclosure_static_fallback_and_noop() {
     fixture.assert_clean();
     assert!(fixture.activate());
     assert!(!fixture.widget::<DisclosureSectionHeader>().expanded());
-    assert!(!fixture.widget::<DisclosureSectionHeader>().needs_animation());
+    assert!(
+        !fixture
+            .widget::<DisclosureSectionHeader>()
+            .needs_animation()
+    );
     fixture.assert_paint_only();
 
     fixture.clear_dirty();

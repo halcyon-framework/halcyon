@@ -9886,8 +9886,10 @@ fn button_appearance_text_offset_preserves_geometry_and_retained_siblings() {
         .find(|text| text.text == "Run")
         .unwrap();
     let mut shifted = ButtonAppearanceFixture::new();
-    shifted.tree.node_mut(shifted.nodes[1]).unwrap().widget =
-        Box::new(Button::with_text("Run").with_text_offset_y(-1.0).unwrap());
+    shifted.tree.replace_widget_only(
+        shifted.nodes[1],
+        Box::new(Button::with_text("Run").with_text_offset_y(-1.0).unwrap()),
+    );
     let first = shifted.frame();
     let caption = ui_typography_texts(&first.scene_root)
         .into_iter()
@@ -9896,10 +9898,13 @@ fn button_appearance_text_offset_preserves_geometry_and_retained_siblings() {
     assert_eq!(caption.position.y, original.position.y - 1.0);
     assert_eq!(shifted.button().layout_bounds, f.button().layout_bounds);
     let mut start = ButtonAppearanceFixture::new();
-    start.tree.node_mut(start.nodes[1]).unwrap().widget = Box::new(
-        Button::with_text("Run")
-            .with_padding(11.0)
-            .with_caption_alignment(TextAlign::Left),
+    start.tree.replace_widget_only(
+        start.nodes[1],
+        Box::new(
+            Button::with_text("Run")
+                .with_padding(11.0)
+                .with_caption_alignment(TextAlign::Left),
+        ),
     );
     let first = start.frame();
     let caption = ui_typography_texts(&first.scene_root)

@@ -70,6 +70,7 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
                     fusion: &mut self.fusion,
                 }),
                 Some(prepare_canonical_sdf_materials),
+                None,
             );
             let built = outcome.scene.is_some();
             if let Some(scene) = outcome.scene {

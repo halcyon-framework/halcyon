@@ -22,7 +22,7 @@ fn main() {
     println!("========================================\n");
 
     let (mut tree, nodes) = build_showcase_structure();
-    let root = tree.root.unwrap();
+    let root = tree.root().unwrap();
 
     let theme = Theme::dark();
     let mut text_engine_stub = StubTextEngine;
@@ -106,7 +106,7 @@ fn main() {
         )
     };
 
-    let button_tree_id = tree.node(button1_node_id).unwrap().id;
+    let button_tree_id = tree.node(button1_node_id).unwrap().id();
 
     let button_top = button_abs_y;
     let button_bottom = button_abs_y + button_height;
@@ -284,6 +284,8 @@ impl halcyon::core::text_engine::TextEngine for StubTextEngine {
     fn shape(&mut self, text: &str, font_size: f32) -> halcyon::core::text_engine::GlyphRun {
         let (width, height) = self.measure(text, font_size);
         halcyon::core::text_engine::GlyphRun {
+            binding: None,
+            clusters: vec![],
             glyphs: vec![],
             width,
             height,

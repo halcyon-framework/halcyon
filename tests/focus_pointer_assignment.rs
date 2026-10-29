@@ -240,7 +240,7 @@ fn test_left_click_assigns_focus() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, _widget_b) =
         setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // Initially no focus
     assert_eq!(domain_state.focus_manager.focused(), None);
@@ -361,7 +361,7 @@ fn test_right_click_elsewhere_keeps_focus() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, _widget_b) =
         setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // First, left-click on widget A to give it focus
     let left_click = FusedInputEvent::PointerDown {
@@ -419,7 +419,7 @@ fn test_left_click_on_non_focusable_keeps_focus() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, _widget_b) =
         setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
 
     // First, left-click on widget A to give it focus
     let left_click = FusedInputEvent::PointerDown {
@@ -484,7 +484,7 @@ fn test_left_click_on_non_focusable_clears_focused_read_only_selection() {
         0,
     );
     tree.set_rect(selectable, RectF::new(10.0, 10.0, 100.0, 50.0));
-    let selectable_id = tree.node(selectable).unwrap().id;
+    let selectable_id = tree.node(selectable).unwrap().id();
 
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
@@ -543,8 +543,8 @@ fn test_left_click_transfers_focus() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, widget_b) =
         setup_focus_test();
-    let id_a = tree.node(widget_a).unwrap().id;
-    let id_b = tree.node(widget_b).unwrap().id;
+    let id_a = tree.node(widget_a).unwrap().id();
+    let id_b = tree.node(widget_b).unwrap().id();
 
     // Left-click on widget A
     let click_a = FusedInputEvent::PointerDown {

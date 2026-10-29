@@ -215,7 +215,7 @@ impl Screen for NavigatorScreen {
 
         // Wire ScrollArea content
         if let Some(node) = cx.tree.node_mut(sa_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(body_id);
             }
         }

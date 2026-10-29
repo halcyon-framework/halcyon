@@ -148,7 +148,7 @@ fn touch_contact_button_tap_cancel_and_exit() {
     use halcyon::core::event::TouchPhase::*;
     let mut fixture = TouchButtonFixture::new();
     let center = fixture.center(0);
-    let owner = fixture.tree.node(fixture.buttons[0]).unwrap().id;
+    let owner = fixture.tree.node(fixture.buttons[0]).unwrap().id();
     let pointer = fixture.touch(0, Started, center).unwrap();
     assert_ne!(pointer, PointerId::MOUSE);
     assert_eq!(fixture.clicks[0].get(), 0);
@@ -515,7 +515,7 @@ fn setup_widget_for_cancellation(
     halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
     tree.compute_viewports(root);
 
-    let id = tree.node(root).unwrap().id;
+    let id = tree.node(root).unwrap().id();
     let domain_state = InteractionDomainState::new();
     let text_engine = FontManagerTextEngine::new();
 
@@ -1217,7 +1217,7 @@ impl PositionedDragFixture {
             halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
             tree.compute_viewports(root);
         }
-        let owner = tree.node(handle).unwrap().id;
+        let owner = tree.node(handle).unwrap().id();
         let mut fixture = Self {
             tree,
             root,
@@ -1350,7 +1350,7 @@ impl PositionedDragFixture {
             self.domain.focus_manager.focused(),
             self.domain.keyboard_mode,
         );
-        self.tree.node(self.handle).unwrap().widget.paint(
+        self.tree.node(self.handle).unwrap().widget().paint(
             &mut cx,
             self.tree.get_absolute_paint_rect(self.handle).unwrap(),
             &[],
@@ -1452,7 +1452,7 @@ fn positioned_consumer_absolute_cancel_after_commit_restores_and_invalidates() {
     let resting = f.painted_handle();
     f.begin_outside_drag();
     assert_ne!(f.painted_handle(), resting);
-    let independent_focus = f.tree.node(f.sibling).unwrap().id;
+    let independent_focus = f.tree.node(f.sibling).unwrap().id();
     f.domain.focus_manager.set_focus(Some(independent_focus));
     f.domain.keyboard_mode = KeyboardAuthorityMode::Capture;
     f.clean();
@@ -1724,7 +1724,7 @@ impl PositionedDragFixture {
             halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
             tree.compute_viewports(root);
         }
-        let owner = tree.node(handle).unwrap().id;
+        let owner = tree.node(handle).unwrap().id();
         Self {
             tree,
             root,
@@ -2088,7 +2088,7 @@ fn geometry_dependent_absolute_retired_terminal_cannot_touch_replacement_session
     replacement
         .router
         .on_widgets_destroyed(&removed, &mut replacement.domain);
-    replacement.owner = replacement.tree.node(replacement.handle).unwrap().id;
+    replacement.owner = replacement.tree.node(replacement.handle).unwrap().id();
     replacement.state = new_state;
     assert_ne!(replacement.owner, old_owner);
     assert!(replacement.tree.find_node_by_widget_id(old_owner).is_none());

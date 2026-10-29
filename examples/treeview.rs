@@ -184,7 +184,7 @@ impl Screen for TreeViewDemoScreen {
         //   └─ TreeView (flexible, fills remaining space)
         //        └─ ScrollArea (scroll state, scrollbars, clipping, smooth scroll)
         //             └─ TreeViewBody (row content, expand/collapse)
-        let tree_root = cx.tree.root.expect("Tree must have root");
+        let tree_root = cx.tree.root().expect("Tree must have root");
         let root = cx
             .tree
             .add_child(tree_root, Box::new(Flex::column()), None, 0);
@@ -211,7 +211,8 @@ impl Screen for TreeViewDemoScreen {
 
         // Wire ScrollArea to its content.
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(scroll_area_widget) = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
+            if let Some(scroll_area_widget) =
+                node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>()
             {
                 scroll_area_widget.wire_content(body_id);
             }

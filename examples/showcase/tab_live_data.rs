@@ -589,7 +589,7 @@ impl ShowcaseScreen {
     ) {
         if let Some(node_id) = node_id {
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(grid) = node.widget.as_any_mut().downcast_mut::<StatusGrid>() {
+                if let Some(grid) = node.widget_mut().as_any_mut().downcast_mut::<StatusGrid>() {
                     grid.set_readout(cells, wide_rows, metrics);
                     true
                 } else {
@@ -611,7 +611,11 @@ impl ShowcaseScreen {
     ) {
         if let Some(node_id) = node_id {
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(table) = node.widget.as_any_mut().downcast_mut::<ReadoutTable>() {
+                if let Some(table) = node
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<ReadoutTable>()
+                {
                     table.set_rows(rows);
                     true
                 } else {
@@ -657,7 +661,7 @@ impl ShowcaseScreen {
         };
         if let Some(node) = tree.node_mut(list_id) {
             if let Some(list_view) = node
-                .widget
+                .widget_mut()
                 .as_any_mut()
                 .downcast_mut::<ListView<LiveDataSource>>()
             {
@@ -673,7 +677,7 @@ impl ShowcaseScreen {
         }
         if let Some(tree_id) = self.live_data_tree_id {
             if let Some(node) = tree.node_mut(tree_id) {
-                if let Some(tree_view) = node.widget.as_any_mut().downcast_mut::<TreeView>() {
+                if let Some(tree_view) = node.widget_mut().as_any_mut().downcast_mut::<TreeView>() {
                     tree_view.refresh_visible_cells();
                 }
             }
@@ -751,7 +755,7 @@ impl ShowcaseScreen {
         let body_id = cx.tree.add_child(sa_id, Box::new(body_widget), None, 0);
         self.live_data_body_id = Some(body_id);
         if let Some(node) = cx.tree.node_mut(sa_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(body_id);
             }
         }
@@ -861,7 +865,7 @@ impl ShowcaseScreen {
             .add_child(tree_scroll_id, Box::new(tree_body_widget), None, 0);
         self.live_data_tree_body_id = Some(tree_body_id);
         if let Some(node) = cx.tree.node_mut(tree_scroll_id) {
-            if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(scroll_area) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 scroll_area.wire_content(tree_body_id);
             }
         }

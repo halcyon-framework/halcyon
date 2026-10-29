@@ -862,7 +862,7 @@ impl ShowcaseScreen {
             .add_child(tv_scroll_id, Box::new(tree_body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(tv_scroll_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(tv_body_id);
             }
         }
@@ -903,7 +903,7 @@ impl ShowcaseScreen {
             .add_child(preset_scroll_id, Box::new(preset_body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(preset_scroll_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(preset_body_id);
             }
         }
@@ -1054,7 +1054,7 @@ impl ShowcaseScreen {
             .add_child(pipe_scroll_id, Box::new(pipe_body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(pipe_scroll_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(pipe_body_id);
             }
         }
@@ -1760,7 +1760,7 @@ impl ShowcaseScreen {
         let pe_body_id = cx.tree.add_child(pe_scroll_id, Box::new(pe_body), None, 0);
 
         if let Some(node) = cx.tree.node_mut(pe_scroll_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(pe_body_id);
             }
         }

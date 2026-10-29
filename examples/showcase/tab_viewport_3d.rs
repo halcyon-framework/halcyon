@@ -1567,7 +1567,7 @@ impl ShowcaseScreen {
             .is_none_or(|last| now.duration_since(last) >= VIEWPORT_DIAGNOSTIC_INTERVAL);
 
         let result = tree.node_mut(viewport_id).and_then(|node| {
-            node.widget
+            node.widget_mut()
                 .as_any_mut()
                 .downcast_mut::<Viewport3DDemo>()
                 .map(|viewport| {
@@ -1666,7 +1666,7 @@ fn update_label(tree: &mut halcyon::core::widget_tree::WidgetTree, id: Option<No
         return;
     };
     let updated = tree.node_mut(id).is_some_and(|node| {
-        node.widget
+        node.widget_mut()
             .as_any_mut()
             .downcast_mut::<Label>()
             .is_some_and(|label| {
@@ -2466,7 +2466,7 @@ mod tests {
 
             let selected = tree
                 .node(root)
-                .and_then(|node| node.widget.as_any().downcast_ref::<RadioGroup>())
+                .and_then(|node| node.widget().as_any().downcast_ref::<RadioGroup>())
                 .and_then(RadioGroup::selected);
             assert_eq!(selected, Some(*radio_id));
 

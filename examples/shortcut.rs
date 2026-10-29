@@ -61,7 +61,7 @@ fn main() {
     let theme = Theme::dark();
 
     let mut widget_tree = build_demo_widget();
-    let root = widget_tree.root.unwrap();
+    let root = widget_tree.root().unwrap();
 
     let mut event_router = EventRouter::new();
     let mut input_fusion = InputFusion::new();

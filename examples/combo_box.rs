@@ -162,7 +162,7 @@ impl Screen for ComboBoxDemo {
         let Some(node) = tree.node_mut(combo_id) else {
             return;
         };
-        let Some(combo) = node.widget.as_any_mut().downcast_mut::<ComboBox>() else {
+        let Some(combo) = node.widget_mut().as_any_mut().downcast_mut::<ComboBox>() else {
             return;
         };
 

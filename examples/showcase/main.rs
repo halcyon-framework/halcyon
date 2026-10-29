@@ -824,7 +824,7 @@ impl ShowcaseScreen {
         ];
         for (&node_id, metric) in self.gauge_ids.iter().zip(gauge_metrics.iter()) {
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(gauge) = node.widget.as_any_mut().downcast_mut::<Gauge>() {
+                if let Some(gauge) = node.widget_mut().as_any_mut().downcast_mut::<Gauge>() {
                     gauge.set_value(metric.value);
                 }
                 true
@@ -848,7 +848,7 @@ impl ShowcaseScreen {
         ];
         for (&node_id, metric) in self.core_ids.iter().zip(core_bar_metrics.iter()) {
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(lg) = node.widget.as_any_mut().downcast_mut::<LinearGauge>() {
+                if let Some(lg) = node.widget_mut().as_any_mut().downcast_mut::<LinearGauge>() {
                     lg.set_value(metric.value);
                 }
                 true
@@ -872,7 +872,7 @@ impl ShowcaseScreen {
         ];
         for (&node_id, metric) in self.sparkline_ids.iter().zip(spark_metrics.iter()) {
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(spark) = node.widget.as_any_mut().downcast_mut::<Sparkline>() {
+                if let Some(spark) = node.widget_mut().as_any_mut().downcast_mut::<Sparkline>() {
                     if let Some(hist) = &metric.history {
                         spark.set_data(hist.iter().copied().collect());
                     }
@@ -902,7 +902,7 @@ impl ShowcaseScreen {
             .zip(spark_label_metrics.iter())
         {
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                if let Some(label) = node.widget_mut().as_any_mut().downcast_mut::<Label>() {
                     label.set_text(format!("{:.1}", metric.value));
                 }
                 true
@@ -922,7 +922,7 @@ impl ShowcaseScreen {
         for (&node_id, &val) in self.progress_ids.iter().zip(pb_values.iter()) {
             let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(pb) = node
-                    .widget
+                    .widget_mut()
                     .as_any_mut()
                     .downcast_mut::<halcyon::widgets::progress_bar::ProgressBar>()
                 {
@@ -946,7 +946,7 @@ impl ShowcaseScreen {
         if let Some(node_id) = self.update_rate_label_id {
             let text = format!("{:>3.0} screen updates/s", self.updates_per_second);
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                if let Some(label) = node.widget_mut().as_any_mut().downcast_mut::<Label>() {
                     if label.text == text {
                         false
                     } else {
@@ -973,7 +973,7 @@ impl ShowcaseScreen {
                 uptime.as_secs() % 60,
             );
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                if let Some(label) = node.widget_mut().as_any_mut().downcast_mut::<Label>() {
                     if label.text == text {
                         false
                     } else {
@@ -996,7 +996,7 @@ impl ShowcaseScreen {
         if let Some(node_id) = self.proc_label_id {
             let text = proc_status_text(&self.proc_metrics);
             let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(stat) = node.widget.as_any_mut().downcast_mut::<LiveStat>() {
+                if let Some(stat) = node.widget_mut().as_any_mut().downcast_mut::<LiveStat>() {
                     stat.set_text(text)
                 } else {
                     false
@@ -1332,7 +1332,7 @@ impl Screen for ShowcaseScreen {
                 .stage_sdf_button
                 .get()
                 .and_then(|id| cx.tree.as_deref_mut().and_then(|tree| tree.node_mut(id)))
-                .and_then(|node| node.widget.as_any_mut().downcast_mut::<Button>())
+                .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Button>())
             {
                 let profile = if want_dark {
                     halcyon::widgets::button::ButtonSdfRestingProfile::DarkV3
@@ -1393,7 +1393,7 @@ impl Screen for ShowcaseScreen {
         // build().
         if let Some(id) = self.tab_bar_id {
             if let Some(node) = tree.node_mut(id) {
-                if let Some(tb) = node.widget.as_any_mut().downcast_mut::<TabBar>() {
+                if let Some(tb) = node.widget_mut().as_any_mut().downcast_mut::<TabBar>() {
                     self.tab_scroll_x = tb.scroll_x();
                 }
             }
@@ -1435,7 +1435,7 @@ impl Screen for ShowcaseScreen {
                 };
                 let updated = if let Some(node) = tree.node_mut(id) {
                     if let Some(grid) = node
-                        .widget
+                        .widget_mut()
                         .as_any_mut()
                         .downcast_mut::<halcyon::widgets::StatusGrid>()
                     {

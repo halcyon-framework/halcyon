@@ -972,6 +972,26 @@ impl<'a> PaintContext<'a> {
         self.tree.get_absolute_paint_rect(self.current_node?)
     }
 
+    pub(crate) fn own_presentation_geometry(&self) -> Option<OwnedWidgetPresentationGeometry> {
+        let node = self.current_node?;
+        let geometry = self
+            .tree
+            .own_presentation_geometry(node, self.scale_factor)?;
+        let mut ancestor = Some(node);
+        while let Some(id) = ancestor {
+            let current = self.tree.node(id)?;
+            if self
+                .interpolated_rects
+                .get(&current.id)
+                .is_some_and(|visual| Some(*visual) != self.tree.get_absolute_paint_rect(id))
+            {
+                return None;
+            }
+            ancestor = current.parent;
+        }
+        Some(geometry)
+    }
+
     pub(crate) fn cumulative_scroll_offset_for_paint(&self) -> (f32, f32) {
         self.current_node
             .map(|node| self.tree.cumulative_scroll_offset(node))
@@ -2135,7 +2155,9 @@ impl<'a> EventContext<'a> {
         Option<crate::core::animation::TransitionHandle>,
         crate::core::animation::AnimationStartError,
     > {
-        let owner = crate::core::animation::AnimationOwnerId::new(self.widget_id.0);
+        let Some(owner) = self.animation_owner_for_start() else {
+            return Ok(None);
+        };
         self.animation
             .as_mut()
             .map(|ctx| ctx.start_for_owner(owner, animation))
@@ -2150,11 +2172,27 @@ impl<'a> EventContext<'a> {
         Option<crate::core::animation::TransitionHandle>,
         crate::core::animation::AnimationStartError,
     > {
-        let owner = crate::core::animation::AnimationOwnerId::new(self.widget_id.0);
+        let Some(owner) = self.animation_owner_for_start() else {
+            return Ok(None);
+        };
         self.animation
             .as_mut()
             .map(|ctx| ctx.start_descriptor_for_owner(owner, descriptor))
             .transpose()
+    }
+
+    fn animation_owner_for_start(&self) -> Option<crate::core::animation::AnimationOwnerId> {
+        self.animation.as_ref()?;
+        if self.tree.is_null() {
+            return Some(crate::core::animation::AnimationOwnerId::new(
+                self.widget_id.0,
+            ));
+        }
+        // The existing routed context owns this scoped tree access. Only the
+        // current concrete instance's disjoint lifetime metadata is observed.
+        unsafe { &*self.tree }
+            .animation_mount(self.availability_owner)
+            .map(|mount| crate::core::animation::AnimationOwnerId::mounted(mount.token()))
     }
 
     /// Cancel an in-flight animation by handle.
@@ -2418,10 +2456,17 @@ impl<'a> EventContext<'a> {
 /// for visual state mutations. This context provides
 /// animation capability so widgets can start transitions
 /// in response to detected state changes.
+pub(crate) use crate::core::widget_tree::OwnedWidgetPresentationGeometry;
+
 pub struct UpdateContext<'a> {
     /// Animation capability — start/cancel transitions.
     animation: Option<crate::core::animation::AnimationContext<'a>>,
     animation_owner: Option<crate::core::animation::AnimationOwnerId>,
+    animation_mount: Option<crate::core::widget_tree::WidgetAnimationMount<'a>>,
+    own_geometry: Option<OwnedWidgetPresentationGeometry>,
+    flat_viewport3d_transfers: Option<&'a mut crate::three_d::transfer::FlatViewport3DTransfers>,
+    flat_viewport3d_owner: Option<TreeWidgetId>,
+    flat_viewport3d_source: Option<crate::core::widget_tree::WidgetMountToken>,
     /// Active theme for this frame. Present for engine-driven updates.
     theme: Option<&'a Theme>,
     appearance: Option<FrameworkAppearanceFacts>,
@@ -2435,6 +2480,11 @@ impl<'a> UpdateContext<'a> {
         Self {
             animation,
             animation_owner: None,
+            animation_mount: None,
+            own_geometry: None,
+            flat_viewport3d_transfers: None,
+            flat_viewport3d_owner: None,
+            flat_viewport3d_source: None,
             theme: None,
             appearance: None,
             paint_invalidated: false,
@@ -2450,12 +2500,127 @@ impl<'a> UpdateContext<'a> {
         Self {
             animation,
             animation_owner: None,
+            animation_mount: None,
+            own_geometry: None,
+            flat_viewport3d_transfers: None,
+            flat_viewport3d_owner: None,
+            flat_viewport3d_source: None,
             theme: Some(theme),
             appearance: None,
             paint_invalidated: false,
             subtree_paint_invalidated: false,
             layout_invalidated: false,
         }
+    }
+
+    /// Reborrow frame authority only for this concrete Widget's one Update.
+    /// Mount liveness is allocated lazily by an actual animation start.
+    pub(crate) fn for_widget_update<'b>(
+        &'b mut self,
+        owner: TreeWidgetId,
+        mount: crate::core::widget_tree::WidgetAnimationMount<'b>,
+    ) -> UpdateContext<'b> {
+        UpdateContext {
+            animation: self
+                .animation
+                .as_mut()
+                .map(|animation| animation.reborrow()),
+            animation_owner: self.animation_owner.clone(),
+            animation_mount: Some(mount),
+            own_geometry: self.own_geometry,
+            flat_viewport3d_transfers: self.flat_viewport3d_transfers.as_deref_mut(),
+            flat_viewport3d_owner: Some(owner),
+            flat_viewport3d_source: self.flat_viewport3d_source.clone(),
+            theme: self.theme,
+            appearance: self.appearance,
+            paint_invalidated: false,
+            subtree_paint_invalidated: false,
+            layout_invalidated: false,
+        }
+    }
+
+    pub(crate) fn own_presentation_geometry(&self) -> Option<OwnedWidgetPresentationGeometry> {
+        self.own_geometry
+    }
+
+    pub(crate) fn set_own_presentation_geometry(
+        &mut self,
+        geometry: Option<OwnedWidgetPresentationGeometry>,
+    ) {
+        self.own_geometry = geometry;
+    }
+
+    pub(crate) fn animation_is_active(
+        &self,
+        handle: crate::core::animation::TransitionHandle,
+    ) -> bool {
+        self.animation
+            .as_ref()
+            .is_some_and(|animation| animation.is_active(handle))
+    }
+
+    fn animation_owner_for_start(&self) -> Option<crate::core::animation::AnimationOwnerId> {
+        self.animation_mount
+            .map(|mount| crate::core::animation::AnimationOwnerId::mounted(mount.token()))
+            .or_else(|| self.animation_owner.clone())
+    }
+
+    pub(crate) fn set_flat_viewport3d_transfers(
+        &mut self,
+        owner: Option<&'a mut crate::three_d::transfer::FlatViewport3DTransfers>,
+    ) {
+        self.flat_viewport3d_transfers = owner;
+    }
+
+    pub(crate) fn prepare_flat_viewport3d_source(
+        &mut self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        owner: TreeWidgetId,
+    ) {
+        self.flat_viewport3d_source = self
+            .flat_viewport3d_transfers
+            .as_ref()
+            .filter(|transfers| transfers.contains_source(owner))
+            .and_then(|_| tree.concrete_mount(owner));
+    }
+
+    /// Publish one complete owned immutable flat request during this Widget's
+    /// own engine-timed Update only (HAL-354 G1). Acceptance means pending cutoff,
+    /// not setter success, target preparation, GPU commit or presentation.
+    /// A link handle grants no peer Widget/tree access. Duplicate candidates and
+    /// unconsumed results are explicitly refused without overwriting prior work.
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_flat_viewport3d_request(
+        &mut self,
+        link: &crate::three_d::FlatViewport3DLinkId,
+        correlation: u64,
+        view_revision: crate::three_d::Viewport3DViewRevision,
+        view: crate::three_d::ViewDescriptor3,
+        snapshot: crate::three_d::RenderSnapshot,
+        model: crate::three_d::ModelState,
+        sample_count: crate::three_d::SampleCount3D,
+    ) -> Result<
+        crate::three_d::FlatViewport3DPublicationStatus,
+        crate::three_d::FlatViewport3DTransferError,
+    > {
+        let owner = self
+            .flat_viewport3d_owner
+            .ok_or(crate::three_d::FlatViewport3DTransferError::NotEngineUpdate)?;
+        let transfers = self
+            .flat_viewport3d_transfers
+            .as_deref_mut()
+            .ok_or(crate::three_d::FlatViewport3DTransferError::Disabled)?;
+        transfers.publish(
+            owner,
+            self.flat_viewport3d_source.as_ref(),
+            link,
+            correlation,
+            view_revision,
+            view,
+            snapshot,
+            model,
+            sample_count,
+        )
     }
 
     /// Active application theme for engine-driven updates.
@@ -2494,9 +2659,13 @@ impl<'a> UpdateContext<'a> {
         Option<crate::core::animation::TransitionHandle>,
         crate::core::animation::AnimationStartError,
     > {
+        let owner = self
+            .animation
+            .as_ref()
+            .and_then(|_| self.animation_owner_for_start());
         self.animation
             .as_mut()
-            .map(|ctx| match self.animation_owner {
+            .map(|ctx| match owner {
                 Some(owner) => ctx.start_for_owner(owner, animation),
                 None => ctx.start(animation),
             })
@@ -2512,9 +2681,13 @@ impl<'a> UpdateContext<'a> {
         Option<crate::core::animation::TransitionHandle>,
         crate::core::animation::AnimationStartError,
     > {
+        let owner = self
+            .animation
+            .as_ref()
+            .and_then(|_| self.animation_owner_for_start());
         self.animation
             .as_mut()
-            .map(|ctx| match self.animation_owner {
+            .map(|ctx| match owner {
                 Some(owner) => ctx.start_descriptor_for_owner(owner, descriptor),
                 None => ctx.start_descriptor(descriptor),
             })
@@ -2558,6 +2731,10 @@ impl<'a> UpdateContext<'a> {
 
     pub(crate) fn begin_widget_update(&mut self) {
         self.animation_owner = None;
+        self.animation_mount = None;
+        self.own_geometry = None;
+        self.flat_viewport3d_owner = None;
+        self.flat_viewport3d_source = None;
         self.appearance = None;
         self.paint_invalidated = false;
         self.subtree_paint_invalidated = false;
@@ -2566,6 +2743,10 @@ impl<'a> UpdateContext<'a> {
 
     pub(crate) fn begin_widget_update_for_owner(&mut self, owner: TreeWidgetId) {
         self.animation_owner = Some(crate::core::animation::AnimationOwnerId::new(owner.0));
+        self.animation_mount = None;
+        self.own_geometry = None;
+        self.flat_viewport3d_owner = Some(owner);
+        self.flat_viewport3d_source = None;
         self.appearance = None;
         self.paint_invalidated = false;
         self.subtree_paint_invalidated = false;

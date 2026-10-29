@@ -113,8 +113,8 @@ mod stage_e_tests {
                         &selected,
                     );
                     assert_eq!(selected.get(), Some(stage));
-                    let tip = tree.node(stage).unwrap().parent.unwrap();
-                    assert_eq!(tree.node(tip).unwrap().parent, Some(root));
+                    let tip = tree.node(stage).unwrap().parent().unwrap();
+                    assert_eq!(tree.node(tip).unwrap().parent(), Some(root));
                     let apply = tree.add_child(root, Box::new(Button::with_text("Apply")), None, 1);
                     let rollback =
                         tree.add_child(root, Box::new(Button::with_text("Rollback")), None, 2);
@@ -182,7 +182,7 @@ mod stage_e_tests {
                             < 0.001
                     );
                     assert!(!before.iter().any(|node| matches!(node, SceneNode::BorderRect(border) if border.z_index == LAYER_FOCUS + 1)));
-                    let owner = tree.node(stage).unwrap().id;
+                    let owner = tree.node(stage).unwrap().id();
                     let position =
                         Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
                     for down in [true, false] {
@@ -281,8 +281,8 @@ mod stage_e_tests {
                 &selected,
             );
             assert_eq!(selected.get(), None);
-            let tip = tree.node(stage).unwrap().parent.unwrap();
-            assert_eq!(tree.node(tip).unwrap().parent, Some(root));
+            let tip = tree.node(stage).unwrap().parent().unwrap();
+            assert_eq!(tree.node(tip).unwrap().parent(), Some(root));
         }
     }
 }
@@ -589,7 +589,7 @@ impl ShowcaseScreen {
             "Fraction of available throughput to use",
             Box::new(sl),
         );
-        let host = cx.tree.node(member).unwrap().parent.unwrap();
+        let host = cx.tree.node(member).unwrap().parent().unwrap();
         cx.tree.set_control_alignment_member(host, true);
 
         // Slider with different value
@@ -603,7 +603,7 @@ impl ShowcaseScreen {
             "Share of GPU capacity allocated to this job",
             Box::new(sl2),
         );
-        let host = cx.tree.node(member).unwrap().parent.unwrap();
+        let host = cx.tree.node(member).unwrap().parent().unwrap();
         cx.tree.set_control_alignment_member(host, true);
 
         // RangeSlider
@@ -616,7 +616,7 @@ impl ShowcaseScreen {
             "Acceptable end-to-end latency window",
             Box::new(rs),
         );
-        let host = cx.tree.node(member).unwrap().parent.unwrap();
+        let host = cx.tree.node(member).unwrap().parent().unwrap();
         cx.tree.set_control_alignment_member(host, true);
 
         let node_row = Self::add_tipped(
@@ -636,7 +636,7 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let host = cx.tree.node(node_row).unwrap().parent.unwrap();
+        let host = cx.tree.node(node_row).unwrap().parent().unwrap();
         cx.tree.set_control_alignment_member(host, true);
 
         let fleet_row = Self::add_tipped(
@@ -658,7 +658,7 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let host = cx.tree.node(fleet_row).unwrap().parent.unwrap();
+        let host = cx.tree.node(fleet_row).unwrap().parent().unwrap();
         cx.tree.set_control_alignment_member(host, true);
 
         // ─── GroupBox: Commands ───
@@ -847,7 +847,7 @@ impl ShowcaseScreen {
                     .with_value_display()
                     .with_value_field_side(ValueFieldSide::Right);
                 let member = Self::add_tipped(cx, group, row, tip, Box::new(slider));
-                let host = cx.tree.node(member).unwrap().parent.unwrap();
+                let host = cx.tree.node(member).unwrap().parent().unwrap();
                 cx.tree.set_control_alignment_member(host, true);
             }
         }

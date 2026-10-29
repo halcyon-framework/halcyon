@@ -558,7 +558,11 @@ impl Screen for SpanTreeScreen {
         //    (the SPEC-HAL-335 §7 seam, fed by the projection).
         let row_height = lane_count.max(1) as f32 * LANE_PX + 4.0;
         if let Some(node) = tree.node_mut(canvas_id) {
-            if let Some(canvas) = node.widget.as_any_mut().downcast_mut::<TimelineCanvas>() {
+            if let Some(canvas) = node
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<TimelineCanvas>()
+            {
                 canvas.set_row_geometry(vec![RowGeometry {
                     id: 0,
                     y: 0.0,

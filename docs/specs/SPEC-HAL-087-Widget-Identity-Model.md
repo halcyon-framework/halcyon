@@ -39,13 +39,30 @@ The `restore_widget` function previously mutated `node.id` to match `widget.id()
    - `paint_overlay` receives `tree_widget_id` from the paint traversal
    - Scene nodes store the tree-managed ID, not `widget.id()`
 
+### Scoped access and concrete mounts — 2026-10-29
+
+The source visibility tightening authorized by
+HAL-G1-CONCRETE-MOUNT-AUTHORITY-RESOLUTION-01 keeps WidgetTree as the owner of
+WidgetNode's Box, tree ID and structural membership. Public `widget()` and
+`widget_mut()` return scoped borrows for existing widget state/properties;
+`id()`, relationship getters and `WidgetTree::root()` expose copied observations.
+Concrete-instance substitution goes through `replace_widget_only`, not a Box,
+node-field or downcast whole-value assignment.
+
+`take_widget` and `restore_widget` are crate-internal layout ownership operations.
+Restoring the exact leased Box preserves both the node's TreeWidgetId and its
+concrete mount lineage. A genuine tree-owned installation/replacement gets a new
+private nonwrapping mount generation qualified by tree lifetime; this is the
+HAL-354 G1 mount qualification, not a second routing ID or a widget-local ID.
+These source/API facts do not establish G1 executable or native conformance.
+
 ## Implementation
 
 ### Stage 1 (Implemented)
 
 #### 1. `restore_widget` Semantics (widget_tree.rs)
 ```rust
-pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
+pub(crate) fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
     if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
         // SPEC-HAL-087: widget.id() often differs from node.id - this is expected
         // The tree-managed ID (node.id) is the source of truth

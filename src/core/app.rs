@@ -1096,20 +1096,17 @@ pub(crate) fn process_linked_scroll_intents(
 
         // Find all ScrollAreas in this group and set their anchor
         for &node_id in &all_nodes {
-            if let Some((mut widget, _children, _rect)) = tree.take_widget(node_id) {
-                if let Some(scroll_area) = widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                    // Check if this ScrollArea is in the target group
-                    if scroll_area.scroll_group() == Some(group_id) {
-                        // Set the anchor on this ScrollArea
-                        // INV-LINK-ANCHOR-2: If anchor target doesn't exist in this
-                        // ScrollArea's content, resolution will no-op (handled by resolver)
-                        // SPEC-HAL-133 Phase 2: Pass axis for filtering and validation
-                        scroll_area.set_linked_anchor(anchor, intent_axis);
-                    }
+            if let Some(scroll_area) = tree
+                .node_mut(node_id)
+                .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>())
+            {
+                // INV-LINK-ORDER-2: mutate the same mounted widget's scroll
+                // state; a temporary take/true replacement would retire its
+                // concrete mount and every qualified G1 link.
+                if scroll_area.scroll_group() == Some(group_id) {
+                    // Missing content anchors remain resolver-owned no-ops.
+                    scroll_area.set_linked_anchor(anchor, intent_axis);
                 }
-                // SPEC-HAL-141: Use replace_widget_only since rect is unchanged.
-                // restore_widget requires LayoutAuthority, but this is scroll state mutation.
-                tree.replace_widget_only(node_id, widget);
             }
         }
     }
@@ -1434,6 +1431,11 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) -> PostLayoutScro
 /// INV-UPDATE-1: Runs once per frame, before layout.
 /// INV-UPDATE-2: Widgets receive real dt (seconds since last frame).
 /// INV-UPDATE-3: This is the only place for time-based scroll mutation.
+type FlatViewport3DFrameTransfer<'a> = Option<(
+    &'a mut crate::three_d::transfer::FlatViewport3DTransfers,
+    Option<crate::core::frame_realization::AppFrameAttemptId>,
+)>;
+
 fn pre_layout_update_widgets(
     tree: &mut WidgetTree,
     root: NodeId,
@@ -1441,10 +1443,62 @@ fn pre_layout_update_widgets(
     transition_layer: &mut TransitionLayer,
     theme: &Theme,
     appearance: Option<&FrameworkAppearanceSnapshot>,
+    flat_viewport3d: FlatViewport3DFrameTransfer<'_>,
+) {
+    pre_layout_update_widgets_with_geometry(
+        tree,
+        root,
+        dt,
+        transition_layer,
+        theme,
+        appearance,
+        flat_viewport3d,
+        None,
+        1.0,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pre_layout_update_widgets_with_geometry(
+    tree: &mut WidgetTree,
+    root: NodeId,
+    dt: f32,
+    transition_layer: &mut TransitionLayer,
+    theme: &Theme,
+    appearance: Option<&FrameworkAppearanceSnapshot>,
+    flat_viewport3d: FlatViewport3DFrameTransfer<'_>,
+    layout_transitions: Option<&ActiveLayoutTransitions>,
+    scale_factor: f32,
 ) {
     tree.sync_linked_horizontal_scroll_projections();
+    let (mut transfers, cutoff_frame) = match flat_viewport3d {
+        Some((transfers, frame)) => (Some(transfers), frame),
+        None => (None, None),
+    };
+    // HAL-021/101: settle retired concrete owners before any successor Update.
+    // The existing single Timeline advance and terminal observation window remain.
+    transition_layer
+        .animation_context()
+        .cancel_retired_widget_owners();
     let mut cx = UpdateContext::with_theme(Some(transition_layer.animation_context()), theme);
-    update_widget_recursive(tree, root, dt, &mut cx, appearance);
+    cx.set_flat_viewport3d_transfers(transfers.as_deref_mut());
+    update_widget_recursive(
+        tree,
+        root,
+        dt,
+        &mut cx,
+        appearance,
+        layout_transitions,
+        scale_factor,
+    );
+    // INV-354-G1-CUTOFF: the entire timed traversal and all producer borrows end
+    // before the sole owner transfer, still inside the caller's Update authority.
+    drop(cx);
+    if let Some(transfers) = transfers {
+        if transfers.has_active_for_tree(tree) {
+            transfers.cutoff(tree, cutoff_frame);
+        }
+    }
 }
 
 fn update_widget_recursive(
@@ -1453,27 +1507,48 @@ fn update_widget_recursive(
     dt: f32,
     cx: &mut UpdateContext,
     appearance: Option<&FrameworkAppearanceSnapshot>,
+    layout_transitions: Option<&ActiveLayoutTransitions>,
+    scale_factor: f32,
 ) {
-    // Collect children first to avoid borrow issues
     let children: Vec<NodeId> = tree.children(node_id);
-
-    // Update this widget
-    let animation_owner = tree.node(node_id).map(|node| node.id);
-    if let Some(owner) = animation_owner {
+    let owner = tree.node(node_id).map(|node| node.id);
+    let mut invalidations = (false, false, false);
+    let mut needs_animation = false;
+    if let Some(owner) = owner {
         cx.begin_widget_update_for_owner(owner);
+        cx.prepare_flat_viewport3d_source(tree, owner);
         cx.set_appearance_facts(appearance.map(|snapshot| snapshot.for_owner(owner)));
+        let mut geometry = tree.own_presentation_geometry(node_id, scale_factor);
+        if let Some(transitions) = layout_transitions.filter(|transitions| transitions.has_active())
+        {
+            let mut ancestor = Some(node_id);
+            while let Some(id) = ancestor {
+                let Some(node) = tree.node(id) else {
+                    geometry = None;
+                    break;
+                };
+                if transitions
+                    .get(node.id)
+                    .is_some_and(|state| cx.animation_is_active(state.handle))
+                {
+                    geometry = None;
+                    break;
+                }
+                ancestor = node.parent;
+            }
+        }
+        cx.set_own_presentation_geometry(geometry);
+        if let Some((widget, mount)) = tree.widget_with_animation_mount_mut(node_id) {
+            let mut own_cx = cx.for_widget_update(owner, mount);
+            widget.update(dt, &mut own_cx);
+            invalidations = own_cx.take_widget_invalidations();
+            needs_animation = widget.needs_animation();
+        }
     } else {
         cx.begin_widget_update();
     }
-    if let Some(node) = tree.node_mut(node_id) {
-        node.widget.update(dt, cx);
-    }
     tree.capture_button_sdf_request(node_id);
-    let (paint_invalidated, subtree_paint_invalidated, layout_invalidated) =
-        cx.take_widget_invalidations();
-    let needs_animation = tree
-        .node(node_id)
-        .is_some_and(|node| node.widget.needs_animation());
+    let (paint_invalidated, subtree_paint_invalidated, layout_invalidated) = invalidations;
     if layout_invalidated {
         tree.mark_layout_dirty(node_id);
     } else if subtree_paint_invalidated {
@@ -1481,10 +1556,16 @@ fn update_widget_recursive(
     } else if paint_invalidated || needs_animation {
         tree.mark_paint_dirty(node_id);
     }
-
-    // Recursively update children
     for child_id in children {
-        update_widget_recursive(tree, child_id, dt, cx, appearance);
+        update_widget_recursive(
+            tree,
+            child_id,
+            dt,
+            cx,
+            appearance,
+            layout_transitions,
+            scale_factor,
+        );
     }
 }
 
@@ -2664,6 +2745,7 @@ fn build_scene_reusing(
         force_scene,
         retained_cache,
         gesture_source,
+        None,
     ) {
         SceneBuildContinuation::Deferred(outcome) => outcome,
         SceneBuildContinuation::Paint(continuation) => resume_scene_paint(
@@ -2710,6 +2792,7 @@ fn build_canonical_scene_reusing(
     retained_cache: &mut RetainedSceneCache,
     gesture_source: Option<GestureSceneAccess<'_>>,
     pre_paint: Option<CanonicalPrePaintHook>,
+    flat_viewport3d: FlatViewport3DFrameTransfer<'_>,
 ) -> SceneBuildOutcome {
     let continuation = prepare_scene_paint(
         widget_tree,
@@ -2734,6 +2817,7 @@ fn build_canonical_scene_reusing(
         force_scene,
         retained_cache,
         gesture_source,
+        flat_viewport3d,
     );
     match continuation {
         SceneBuildContinuation::Deferred(outcome) => outcome,
@@ -2801,6 +2885,7 @@ fn prepare_scene_paint(
     force_scene: bool,
     retained_cache: &mut RetainedSceneCache,
     mut gesture_source: Option<GestureSceneAccess<'_>>,
+    flat_viewport3d: FlatViewport3DFrameTransfer<'_>,
 ) -> SceneBuildContinuation {
     if widget_tree.has_pending_widget_availability() {
         return SceneBuildContinuation::Deferred(SceneBuildOutcome {
@@ -2901,13 +2986,16 @@ fn prepare_scene_paint(
     }
     {
         let _update_authority = UpdateAuthorityGuard::enter();
-        pre_layout_update_widgets(
+        pre_layout_update_widgets_with_geometry(
             widget_tree,
             root,
             frame_dt,
             transition_layer,
             theme,
             appearance.as_ref(),
+            flat_viewport3d,
+            Some(active_layout_transitions),
+            scale_factor,
         );
         if let Some(access) = gesture_source.as_mut() {
             if let Some(state) = access.domains.resolve_window_mut(access.window) {
@@ -3620,6 +3708,78 @@ impl RetainedSceneTestHarness {
             &mut self.recycled_scene,
             &mut self.cache,
             None,
+        );
+        let scene_built = outcome.scene.is_some();
+        let scene_root = outcome
+            .scene
+            .as_ref()
+            .map(|scene| scene.root.clone())
+            .unwrap_or_default();
+        if let Some(scene) = outcome.scene {
+            self.recycled_scene = Some(scene.into_recycled_storage());
+        }
+        RetainedSceneTestFrame {
+            scene_built,
+            visual_changed: outcome.visual_changed,
+            needs_next_frame: outcome.needs_next_frame,
+            cache_entries: self.cache.entries.len(),
+            scene_root,
+            tooltip_triggers,
+        }
+    }
+    /// Internal proof seam over the actual canonical Update/Layout/preparation owner.
+    /// Public App::run composition is proved separately at the external boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn frame_with_flat_viewport3d_transfers(
+        &mut self,
+        widget_tree: &mut WidgetTree,
+        app: &mut AppContext,
+        root: NodeId,
+        constraints: Constraints,
+        theme: &Theme,
+        renderer: &mut WgpuRenderer,
+        icon_registry: &crate::core::icon::IconRegistry,
+        dt: f32,
+        custom_render_target: Option<CustomRenderTargetSnapshot>,
+        frame: Option<crate::core::frame_realization::AppFrameAttemptId>,
+    ) -> RetainedSceneTestFrame {
+        test_begin_frame_layout_tracking();
+        self.frame_time_ms += (f64::from(dt) * 1000.0) as u64;
+        self.transition_layer
+            .advance(self.frame_time_ms as f64 / 1000.0);
+        let mut tooltip_triggers = Vec::new();
+        let scale = custom_render_target.map_or(1.0, CustomRenderTargetSnapshot::scale_factor);
+        let outcome = build_canonical_scene_reusing(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            renderer,
+            icon_registry,
+            self.frame_time_ms,
+            dt,
+            &mut self.transition_layer,
+            &mut self.active_layout_transitions,
+            None,
+            scale,
+            custom_render_target,
+            &mut self.custom_render_presentation_bindings,
+            Some(&mut app.signals),
+            None,
+            false,
+            &mut tooltip_triggers,
+            TooltipSceneInput::Explicit(None),
+            None,
+            KeyboardAuthorityMode::Navigation,
+            None,
+            false,
+            &mut self.recycled_scene,
+            &mut self.cache,
+            None,
+            None,
+            app.flat_viewport3d_transfers
+                .as_deref_mut()
+                .map(|owner| (owner, frame)),
         );
         let scene_built = outcome.scene.is_some();
         let scene_root = outcome
@@ -7573,6 +7733,17 @@ pub struct AppContext {
     /// None until the renderer is created (populated by App::run).
     gpu_resources: Option<crate::renderer::wgpu_renderer::GpuResources>,
     frame_realization_observer: Option<AppFrameObserver>,
+    // INV-354-G1-RESULT-OWNER: only the application owns link/result reservations.
+    flat_viewport3d_transfers: Option<Box<crate::three_d::transfer::FlatViewport3DTransfers>>,
+    flat_viewport3d_transfer_admission_error: Option<crate::three_d::FlatViewport3DTransferError>,
+}
+
+impl Drop for AppContext {
+    fn drop(&mut self) {
+        if let Some(owner) = self.flat_viewport3d_transfers.as_deref_mut() {
+            owner.shutdown();
+        }
+    }
 }
 
 impl AppContext {
@@ -7596,7 +7767,86 @@ impl AppContext {
             next_runtime_window_id: 1,
             gpu_resources: None,
             frame_realization_observer: None,
+            flat_viewport3d_transfers: None,
+            flat_viewport3d_transfer_admission_error: None,
         }
+    }
+
+    /// Explicit finite G1 admission for a manually constructed AppRoot.
+    /// Standard App::run uses the equivalent AppConfig builder. HAL-354 G1
+    /// reservations have no numeric default and are disabled in AppContext::new.
+    pub fn new_with_flat_viewport3d_transfer_capacity(
+        theme: Theme,
+        capacity: std::num::NonZeroUsize,
+    ) -> Result<Self, crate::three_d::FlatViewport3DTransferError> {
+        let owner = crate::three_d::transfer::FlatViewport3DTransfers::new(capacity)?;
+        let mut app = Self::new(theme);
+        app.flat_viewport3d_transfers = Some(Box::new(owner));
+        Ok(app)
+    }
+
+    fn flat_viewport3d_transfer_owner(
+        &mut self,
+    ) -> Result<
+        &mut crate::three_d::transfer::FlatViewport3DTransfers,
+        crate::three_d::FlatViewport3DTransferError,
+    > {
+        if let Some(error) = &self.flat_viewport3d_transfer_admission_error {
+            return Err(error.clone());
+        }
+        self.flat_viewport3d_transfers
+            .as_deref_mut()
+            .ok_or(crate::three_d::FlatViewport3DTransferError::Disabled)
+    }
+
+    /// Declare one exact separately mounted producer and ordinary flat recipient.
+    /// HAL-354 G1 admits only the current concrete mounts, one writer and one
+    /// reserved application-owned result slot; this operation borrows no peer
+    /// into either Widget and transfers no semantic authority.
+    pub fn admit_flat_viewport3d_link(
+        &mut self,
+        tree: &mut WidgetTree,
+        source: TreeWidgetId,
+        target: TreeWidgetId,
+    ) -> Result<crate::three_d::FlatViewport3DLinkId, crate::three_d::FlatViewport3DTransferError>
+    {
+        self.flat_viewport3d_transfer_owner()?
+            .admit(tree, source, target)
+    }
+
+    /// Retire the exact link without erasing an unconsumed terminal receipt.
+    /// A successor mount requires a new explicit admission.
+    pub fn retire_flat_viewport3d_link(
+        &mut self,
+        link: &crate::three_d::FlatViewport3DLinkId,
+    ) -> Result<(), crate::three_d::FlatViewport3DTransferError> {
+        self.flat_viewport3d_transfer_owner()?.retire(link)
+    }
+
+    /// Clone an owned G1 mechanical result without consuming it.
+    /// The application retains this source-qualified receipt after both Widgets
+    /// and the originating Screen disappear. Prepared renderer status is a
+    /// separate historical observation through ordinary scoped tree access.
+    pub fn flat_viewport3d_link_result(
+        &mut self,
+        link: &crate::three_d::FlatViewport3DLinkId,
+    ) -> Result<
+        Option<crate::three_d::FlatViewport3DLinkResult>,
+        crate::three_d::FlatViewport3DTransferError,
+    > {
+        self.flat_viewport3d_transfer_owner()?.result(link)
+    }
+
+    /// Consume one terminal G1 receipt, reopening a live link or releasing a
+    /// retired reservation. A pending AcceptedForCutoff candidate is not consumed.
+    pub fn take_flat_viewport3d_link_result(
+        &mut self,
+        link: &crate::three_d::FlatViewport3DLinkId,
+    ) -> Result<
+        Option<crate::three_d::FlatViewport3DLinkResult>,
+        crate::three_d::FlatViewport3DTransferError,
+    > {
+        self.flat_viewport3d_transfer_owner()?.take_result(link)
     }
 
     /// Read the latest completed canonical App attempt from an ordinary callback.
@@ -10063,6 +10313,7 @@ mod app_root_toast_tests {
                     &mut transition_layer,
                     &theme,
                     None,
+                    None,
                 );
             }
             let moved = tree
@@ -10102,6 +10353,7 @@ mod app_root_toast_tests {
                     1.0 / 60.0,
                     &mut transition_layer,
                     &theme,
+                    None,
                     None,
                 );
             }
@@ -10244,6 +10496,7 @@ mod app_root_toast_tests {
                 1.0 / 60.0,
                 &mut transition_layer,
                 &theme,
+                None,
                 None,
             );
         }
@@ -13761,6 +14014,7 @@ pub struct AppConfig {
     #[cfg(target_os = "ios")]
     ios_window_binding: Option<fn(&winit::window::Window)>,
     frame_realization_observer: Option<AppFrameObserver>,
+    flat_viewport3d_transfer_capacity: Option<std::num::NonZeroUsize>,
     #[cfg(all(target_os = "macos", debug_assertions))]
     relative_pointer_engine_conformance:
         Option<crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
@@ -13787,6 +14041,7 @@ impl Default for AppConfig {
             #[cfg(target_os = "ios")]
             ios_window_binding: None,
             frame_realization_observer: None,
+            flat_viewport3d_transfer_capacity: None,
             #[cfg(all(target_os = "macos", debug_assertions))]
             relative_pointer_engine_conformance: None,
         }
@@ -13796,6 +14051,17 @@ impl Default for AppConfig {
 impl AppConfig {
     pub(crate) fn interaction_domains(&self) -> InteractionDomains {
         InteractionDomains::with_ui_interaction_policy(self.ui_interaction_policy)
+    }
+
+    /// Enable the HAL-354 G1 flat viewport transfer with an explicit finite
+    /// application-wide reservation bound. Default configuration admits no links.
+    /// Allocation failure remains a typed admission error at AppContext.
+    pub fn with_flat_viewport3d_transfer_capacity(
+        mut self,
+        capacity: std::num::NonZeroUsize,
+    ) -> Self {
+        self.flat_viewport3d_transfer_capacity = Some(capacity);
+        self
     }
 
     pub fn with_ui_interaction_policy(
@@ -16023,6 +16289,12 @@ impl App {
         app_context.ui_scale_runtime = true;
         app_context.set_gpu_resources(gpu);
         app_context.frame_realization_observer = self.config.frame_realization_observer.take();
+        if let Some(capacity) = self.config.flat_viewport3d_transfer_capacity {
+            match crate::three_d::transfer::FlatViewport3DTransfers::new(capacity) {
+                Ok(owner) => app_context.flat_viewport3d_transfers = Some(Box::new(owner)),
+                Err(error) => app_context.flat_viewport3d_transfer_admission_error = Some(error),
+            }
+        }
         let mut frame_attempts = AppFrameAttempts::new();
         let mut app_root = AppRoot::new(app_context, screen_host);
 
@@ -18220,6 +18492,8 @@ impl App {
                                 fusion: &mut input_fusion,
                             }),
                             Some(prepare_canonical_sdf_materials),
+                            app_root.context.flat_viewport3d_transfers.as_deref_mut()
+                                .map(|owner| (owner, Some(attempt_id))),
                         );
                         resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
                         let primary_geometry_ready = !scene_outcome.needs_next_frame;
@@ -20536,5 +20810,172 @@ mod cursor_application_tests {
             RawButtonState::Released,
         )]);
         f.hover(Point::new(400.0, 10.0), CursorIcon::Default);
+    }
+}
+
+#[cfg(test)]
+mod concrete_animation_lifetime_tests {
+    use super::*;
+    use crate::core::animation::{
+        Animation, AnimationDescriptor, AnimationSample, Easing, Playback, RepeatCount,
+        TransitionHandle,
+    };
+    use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+    use crate::utils::id::WidgetInternalId;
+    use crate::widgets::screen_host::ScreenHost;
+
+    struct AnimatedOwner {
+        id: WidgetInternalId,
+        handle: Option<TransitionHandle>,
+    }
+
+    impl AnimatedOwner {
+        fn new() -> Self {
+            Self {
+                id: WidgetInternalId::new(),
+                handle: None,
+            }
+        }
+    }
+
+    impl WidgetDowncast for AnimatedOwner {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for AnimatedOwner {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            constraints: Constraints,
+            _children: &[NodeId],
+        ) -> crate::core::layout::LayoutResult {
+            crate::core::layout::LayoutResult::fit(Size::new(
+                constraints.max_width,
+                constraints.max_height,
+            ))
+        }
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+        fn hit_testable(&self) -> bool {
+            false
+        }
+        fn update(&mut self, _dt: f32, cx: &mut UpdateContext<'_>) {
+            if self.handle.is_none() {
+                self.handle = Some(
+                    cx.start_animation_descriptor(AnimationDescriptor::new(
+                        Animation::new(0.0f32, 1.0, 1.0, Easing::Linear),
+                        Playback::Loop(RepeatCount::Infinite),
+                    ))
+                    .unwrap()
+                    .expect("canonical Widget Update receives animation authority"),
+                );
+            }
+        }
+    }
+
+    fn handle(tree: &WidgetTree, node: NodeId) -> TransitionHandle {
+        tree.node(node)
+            .unwrap()
+            .widget()
+            .as_any()
+            .downcast_ref::<AnimatedOwner>()
+            .unwrap()
+            .handle
+            .unwrap()
+    }
+
+    #[test]
+    fn timeline_contract_retained_replacement_cancels_predecessor_before_successor_update() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let node = tree.add_child(root, Box::new(AnimatedOwner::new()), None, 0);
+        let owner = tree.node(node).unwrap().id();
+        let theme = Theme::default();
+        let icons = crate::core::icon::IconRegistry::new(&[]);
+        let mut text = crate::platform::font_manager_text_engine::FontManagerTextEngine::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        harness.advance_transition_time(0.0);
+        harness.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(128.0, 32.0)),
+            &theme,
+            &mut text,
+            &icons,
+        );
+        let predecessor = handle(&tree, node);
+        assert_eq!(
+            harness
+                .transition_layer
+                .timeline()
+                .sample::<f32>(predecessor),
+            AnimationSample::Active(0.0)
+        );
+
+        tree.replace_widget_only(node, Box::new(AnimatedOwner::new()));
+        assert_eq!(tree.node(node).unwrap().id(), owner);
+        // No intervening Timeline advance: the shared pre-Update lifetime cut
+        // must cancel the dead instance before this successor starts.
+        harness.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(128.0, 32.0)),
+            &theme,
+            &mut text,
+            &icons,
+        );
+        let successor = handle(&tree, node);
+        assert_ne!(predecessor, successor);
+        assert_eq!(
+            harness
+                .transition_layer
+                .timeline()
+                .sample::<f32>(predecessor),
+            AnimationSample::Cancelled
+        );
+        assert_eq!(
+            harness.transition_layer.timeline().sample::<f32>(successor),
+            AnimationSample::Active(0.0)
+        );
+        assert_eq!(harness.transition_layer.timeline().active_count(), 1);
+        harness.advance_transition_time(0.25);
+        assert_eq!(
+            harness
+                .transition_layer
+                .timeline()
+                .sample::<f32>(predecessor),
+            AnimationSample::Missing
+        );
+        assert_eq!(
+            harness.transition_layer.timeline().sample::<f32>(successor),
+            AnimationSample::Active(0.25)
+        );
+
+        tree.remove_node(node);
+        harness.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(128.0, 32.0)),
+            &theme,
+            &mut text,
+            &icons,
+        );
+        assert_eq!(
+            harness.transition_layer.timeline().sample::<f32>(successor),
+            AnimationSample::Cancelled
+        );
+        assert!(!harness.transition_layer.has_active_animations());
+        harness.advance_transition_time(0.5);
+        assert_eq!(
+            harness.transition_layer.timeline().sample::<f32>(successor),
+            AnimationSample::Missing
+        );
     }
 }

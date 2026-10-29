@@ -217,6 +217,7 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
                 &mut harness.cache,
                 None,
                 Some(prepare_canonical_sdf_materials),
+                None,
             );
             harness.frame_time_ms += 16;
             outcome
