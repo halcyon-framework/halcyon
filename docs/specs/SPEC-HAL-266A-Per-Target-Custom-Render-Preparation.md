@@ -709,6 +709,40 @@ SPEC-HAL-021 sample, preparation for that application frame consumes exactly tha
 revision after layout and before paint. It must not consume the previous frame's
 revision, wait for paint, or query Timeline directly.
 
+**INV-266A-G1-RECIPIENT-CUTOFF / FORBID-266A-G1-PREPARATION-FETCH.** For a changed
+eligible complete flat request supplied by a separately mounted producer during
+the same frame's single timed Widget update, the canonical App/WidgetTree owner
+MUST complete the HAL-354 mounted immutable publication cutoff before Layout and
+before this target's preparation. Its checked setter transfer MUST occur within
+the existing Update authority after producer borrows end, with exclusive qualified
+writer admission and requalified current concrete type/mount, even at a surviving
+tree ID. Only the canonical linked cutoff may change the linked request; a direct
+public setter attempt while linked MUST receive synchronous typed exclusive-writer
+refusal with no requested/committed/target mutation. The linked transfer MUST use
+the same full validation without bypass. Preparation MUST consume that exact
+accepted immutable request and revision in the same admitted frame, rather than
+the previous frame's value. Preparation MUST NOT fetch a producer, poll a shared
+semantic model, invoke a semantic callback, sample Timeline, derive a replacement
+view or write another widget/application state.
+
+**INV-266A-G1-STAGE-TRUTH / FORBID-266A-G1-FALSE-SAME-FRAME.** Same-frame transfer
+does not guarantee that preparation or display occurred. Deferred layout, inactive
+or zero-area targets, admission failure, retirement and compatible last-good
+failure MUST retain their actual stage and original qualified provenance.
+Requested admission, per-target preparation, committed publication and display
+MUST remain distinct. When ordinary preparation proceeds, its final immutable
+metrics and existing target-local failure/retirement rules remain unchanged.
+A missing same-frame post-preparation Screen callback MUST NOT cause a second
+update or phase; owned prepared-target observation returns at the next ordinary
+Screen tree boundary. Transfer results instead remain with the bounded canonical
+APP-level link/result owner and remain readable by exact link identity after
+Screen or mount removal. Its application-supplied finite positive aggregate cap,
+reserved slot, consumption, retirement and shutdown rules in HAL-354 remain
+mandatory. AcceptedForCutoff is pending; Transferred, Unchanged, Rejected, Stale,
+Retired and narrowly qualified Indeterminate are terminal transfer categories,
+not renderer stages. The synchronous setter Result MUST remain definitive;
+preparation failure cannot turn it into Unknown or Indeterminate or rewrite it.
+
 ---
 
 ## 7. Forbidden Behaviors

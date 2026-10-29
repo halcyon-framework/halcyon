@@ -1271,6 +1271,40 @@ mutation visible to publication. If device materialization fails after CPU
 validation, every partially created object remains unpublished and is rolled
 back or retired under the same context before another request can observe it.
 
+**INV-355-G1-CHECKED-COMPATIBILITY / FORBID-355-G1-REVISION-OR-DOMAIN-REWRITE.**
+An explicitly adopted HAL-354/HAL-266A mounted Update transfer may feed the
+existing complete ordinary flat Viewport3D::set_request only. It MUST preserve
+HAL-355's structural/model/view identities, equal-revision equality requirements,
+monotonicity, atomic request admission, resource limits, target-local preparation,
+requested/committed distinction and last-good/retirement truth. It MUST NOT
+synthesize HAL-357 domains, fabricate request serials or GPU success, add a
+camera/controller to rendering, or require another renderer resource, queue,
+timing or scheduling mechanism. A transfer receipt is not a committed tuple.
+The seven proposed transfer categories and bounded APP-owned receipt lifetime in
+HAL-354 MUST remain separate from renderer request/prepare/commit/presentation;
+known synchronous setter results MUST NOT be classified Indeterminate. Status
+cloning is historical mechanical evidence, not the surviving receipt owner.
+
+**INV-355-G1-EXCLUSIVE-ADMISSION / FORBID-355-G1-LINKED-DIRECT-WRITER.** For an
+explicitly linked target/mount, only the canonical engine-qualified HAL-G1 cutoff
+may change the complete request. Link activation MUST reject incompatible active
+ownership. Every direct public set_request attempt while linked, even equal,
+MUST synchronously return an explicit typed exclusive-writer refusal without
+changing requested/committed/target state. The qualified transfer MUST pass the
+same existing checked semantic/structural/view/target validation without bypass.
+Old compatible fronts retain their original tuple and provenance; activation
+MUST NOT reattribute them. Direct Screen-driven requests remain fully legal for
+UNLINKED mounts and may resume only after lawful link retirement. This proposed
+opt-in recipient condition changes no unlinked API or renderer behavior and
+selects no engine-caller authentication, Rust error spelling or data structure.
+
+**INV-355-G1-NO-USE-COST / FORBID-355-G1-2D-CONTAMINATION.** No active link means
+the existing direct Screen-set and ordinary flat viewport paths retain their
+behavior and structure. Zero-view/ordinary 2D operation MUST acquire no 3D branch,
+link-driven renderer work, 3D allocation or hidden subsystem dependency. Unrelated
+target/lifecycle work remains governed by its existing owner; an equal publication
+must not renew work merely because it was repeated.
+
 ### 11.3 Successful Commit
 
 A commit occurs only after:

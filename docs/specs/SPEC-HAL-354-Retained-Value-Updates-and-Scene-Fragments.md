@@ -353,6 +353,145 @@ purely paint-owned finite consumer may retain SPEC-HAL-021 read-only Paint
 sampling only when no earlier phase depends on that value and Paint performs no
 state mutation.
 
+### Mounted immutable Update publication transfer
+
+**INV-354-G1-OWNER / FORBID-354-G1-INFERRED-PEER.** The canonical App/WidgetTree
+Update owner MUST execute an opt-in transfer only for an application/Screen-declared
+relation naming one mounted producer and one separate ordinary flat Viewport3D.
+The relation MUST use typed stable tree identity qualified by current mount and
+lineage. Sibling order, active viewport, geometry and payload content MUST NOT
+select or reinterpret either endpoint. No Widget may own, retain or borrow a peer
+Widget or WidgetTree through this capability.
+
+**INV-354-G1-EXCLUSIVE-WRITER / FORBID-354-G1-CONCURRENT-WRITER.** An explicitly
+linked Viewport3D mount MUST have exactly one engine-enforced request-writer
+authority. Link activation MUST reject incompatible existing active ownership.
+Only the canonical qualified cutoff transfer may supply a changed complete request
+while linked; every direct public set_request attempt, including an equal value,
+MUST synchronously return an explicit typed exclusive-writer refusal without
+modifying requested, committed or target state. The engine-qualified transfer
+MUST use the same existing semantic/structural/view/target validation with no
+bypass. Direct Screen-driven requests remain legal for UNLINKED mounts and may
+resume only after lawful link retirement. Activation MUST NOT reattribute a
+compatible old committed front. Caller authentication, public error representation
+and storage are not selected by this proposed contract.
+
+**INV-354-G1-COMPLETE / FORBID-354-G1-PARTIAL-OR-MUTABLE.** During its single
+engine-timed Widget::update(dt), the bound producer MAY supply one complete OWNED
+immutable candidate containing exact qualified source/target/link identity,
+correlation, checked view revision, ViewDescriptor3, RenderSnapshot, complete
+ModelState and sample count. The source alone owns already-authorized semantic
+derivation. Partial patches, mutable domain-state sharing, deferred semantic
+callbacks, peer access and renderer-time derivation MUST NOT enter this boundary.
+
+**INV-354-G1-CUTOFF / FORBID-354-G1-SECOND-PASS.** After the whole existing timed
+widget traversal and all its mutable widget borrows end, the existing tree owner
+MUST finish at most one bounded nonreentrant frame-local cutoff before Layout,
+while still inside the existing Update authority. Traversal completion is not
+completion of that enclosing Update authority: the cutoff completes publication
+within it, after which inputs are immutable through Layout, preparation and paint.
+The owner MUST resolve the declared current mounts and link, verify a separate
+ordinary flat Viewport3D recipient, and invoke its existing complete checked
+set_request once for a changed eligible candidate. It MUST NOT rerun update,
+derive another semantic value, access Timeline, mutate structure, call consumer
+code to process transfer, introduce another phase/clock/router, or write
+application state after preparation.
+
+**INV-354-G1-BOUNDED / FORBID-354-G1-LAST-WRITER-WINS.** At most one live producer
+binding may address a target, and at most one complete pending publication may
+occupy a live link in one frame. At application admission, the application MUST
+explicitly supply a strictly finite positive aggregate maximum of simultaneously
+live/unconsumed result reservations; no unlimited or guessed numeric default is
+permitted. The canonical APP-level mechanical link/result owner MUST enforce that
+bound. Each admitted link MUST reserve one result slot against it, and bounded
+complete-request storage, BEFORE publication admission. A link MUST have at most
+one pending candidate and one unconsumed result. A later candidate MUST receive
+explicit refusal, with an observable reason if its reader exists, until the
+previous result is actually consumed. Neither pending input nor retained result
+may be overwritten. Unbound, competing, retired, wrong-type, saturated or stale
+attempts MUST be explicitly refused according to their known cause. Saturation
+MUST refuse new link admission rather than drop an earlier result. No unbounded
+queue, persistent revision history or separate unbounded retired-link tombstone
+list is permitted. Existing finite HAL-355 limits remain independently binding;
+link storage cannot covertly multiply them.
+
+**INV-354-G1-LIFETIME / FORBID-354-G1-RESURRECTION.** Endpoint qualification MUST
+distinguish current mount/lineage and concrete mounted type from recycled NodeId
+slots, visible IDs and concrete replacement at a surviving TreeWidgetId.
+Replacement, unmount or retirement before cutoff MUST stop future admission and
+settle the admitted candidate as Stale or Retired according to its actual cause,
+under its original source/link/mount/correlation, without targeting a successor.
+Retirement MUST prevent later publication and MUST NOT change the provenance of
+an already committed or failed last-good front. The APP-level result obligation
+MUST survive both Widget lifetimes and the originating Screen lifetime.
+Retired links MUST retain their existing reserved result slot under the aggregate
+application bound until lawful application-owner consumption or final application
+shutdown. A previously issued terminal result MUST remain readable after removal;
+retirement MUST NOT overwrite it. No successor may inherit the original result
+or an old front as current new semantics.
+
+**INV-354-G1-SETTLEMENT / FORBID-354-G1-LOST-PUBLICATION.** The canonical APP-level
+mechanical link/result owner, independently of Widgets and Screen, MUST retain
+each admitted candidate's original source/link/mount/correlation and exactly one
+terminal typed result for lawful application-owner readback by that exact link
+identity. The following closed categories are proposed meanings, not Rust API
+spellings:
+
+| Category | Exact mechanical meaning |
+|---|---|
+| AcceptedForCutoff | Admitted pending candidate; not settled and not success. |
+| Transferred | Changed eligible request's checked set_request returned success; not renderer preparation or commit. |
+| Unchanged | Complete equal-value/equal-revision no-op; explicitly typed consumable result with no renewed GPU work attributable to repetition. |
+| Rejected | Known setter error or known invalid request, retaining the actual reason. |
+| Stale | Source/link/target qualification changed. |
+| Retired | Owner lifetime ended, retaining the actual retirement cause. |
+| Indeterminate | Actual source-qualified inability to establish a mechanical outcome, retaining original identity and cause. |
+
+Every AcceptedForCutoff candidate MUST reach one of the six terminal categories.
+A synchronous set_request Result is definitive: success or known rejection MUST
+NOT be labelled Unknown or Indeterminate. A genuinely Indeterminate result MUST
+forbid blind replay and all success/display claims. An immediate refusal of a
+new candidate MUST NOT erase a pending candidate or previously retained result.
+Transfer admission, setter success, per-target preparation, committed publication
+and actual display MUST remain separate. Failure MUST NOT fabricate a viewport
+commit, silently lose an admitted publication or undo independently admitted
+application Scene state.
+
+**INV-354-G1-RESULT-OWNER / FORBID-354-G1-SCREEN-BOUND-RECEIPT.** Transfer-result
+readback MUST be available to the lawful application owner after either mount or
+the originating Screen disappears. No originating Widget, Screen, renderer,
+shared global or best-effort UI intent queue may own this guarantee in place of
+the canonical APP-level mechanical owner. A result MUST remain unconsumed until
+actual lawful application-owner consumption; its slot MUST NOT be treated as
+free merely because a mount or Screen was removed. Final application shutdown
+ends the in-process guarantee: unsettled admitted candidates MUST be classified
+Retired with shutdown cause as far as that running application can observe;
+already terminal results retain their original meaning. No persistence,
+post-process delivery or external observation is implied, and no silent close
+or indefinitely accumulating application memory is permitted. This mechanical
+obligation does not settle Viora G2 semantic accepted commands.
+
+**INV-354-G1-RETURN / FORBID-354-G1-CROSS-PHASE-STATUS-BORROW.** Application/Screen
+MUST observe prepared target status at its next ordinary lawful tree-access
+boundary through scoped lookup/downcast, clone the owned status and copy the
+surface/target-metrics/tuple evidence, then end the tree/viewport borrow.
+Observation MUST retain original source/link correlation and distinguish requested
+from committed state. It remains historical until the application verifies the
+source, mount, target and current semantic association at use. No direct
+post-preparation callback or same-frame post-preparation Screen hook is added.
+This prepared-status observation MUST NOT substitute for APP-owned transfer-result
+readback, whose original identity and bounded lifetime survive Screen/mount removal.
+
+**INV-354-G1-ZERO-USE / FORBID-354-G1-GENERAL-BUS.** Without an active explicit
+link, ordinary core 2D and flat 3D behavior/structure MUST remain unchanged. Generic
+2D rendering MUST acquire no 3D branch or resource work. Existing direct Screen-set
+requests remain legal for UNLINKED mounts and resume only after lawful retirement;
+linked attempts obey INV-354-G1-EXCLUSIVE-WRITER even when equal. Any generic
+phase-limited immutable transfer machinery
+used for this contract admits ONLY the mechanically checked ordinary flat
+Viewport3D request as its initial consumer; it confers no general semantic-event
+bus, arbitrary cross-widget mutation or application-domain authority.
+
 **363/364 scoped amendment:** A group parameter needed after layout SHALL be sampled/published in
 Update. Post-layout admission and retained composition may derive immutable
 values from it; they SHALL NOT sample/mutate Timeline or revise semantic/control
