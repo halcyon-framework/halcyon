@@ -147,6 +147,88 @@ pub(crate) fn bound_glyph_run(
     })
 }
 
+/// Qualify ephemeral glyph/source attribution against the exact complete run.
+/// This never changes shaping input or retains glyphs beyond the caller's phase.
+pub(crate) fn glyph_source_ranges(
+    run: &GlyphRun,
+    shaper: Option<&TextShaper>,
+    scale: f32,
+) -> Option<Vec<std::ops::Range<usize>>> {
+    let binding = run.binding.as_ref()?;
+    let shaper = shaper?;
+    if ![
+        run.font_size,
+        run.width,
+        run.height,
+        run.ascent,
+        run.descent,
+        scale,
+    ]
+    .iter()
+    .all(|value| value.is_finite())
+        || run.font_size <= 0.0
+        || scale <= 0.0
+    {
+        return None;
+    }
+    let data = shaper.font_data();
+    if !Arc::ptr_eq(&data, binding.face().data())
+        && data.as_slice() != binding.face().data().as_slice()
+    {
+        return None;
+    }
+    let face = ttf_parser::Face::parse(binding.face().data(), 0).ok()?;
+    if shaper.units_per_em() != face.units_per_em() {
+        return None;
+    }
+    let shaped = shaper
+        .shape_with_gap(&run.text, run.font_size, scale, binding.cluster_gap())
+        .ok()?;
+    if shaped.glyphs.len() != run.glyphs.len()
+        || shaped.width != run.width
+        || shaped.clusters != run.clusters
+    {
+        return None;
+    }
+    let mut sources = std::collections::BTreeMap::new();
+    for cluster in &shaped.clusters {
+        if cluster.source.start >= cluster.source.end
+            || cluster.source.end > run.text.len()
+            || !run.text.is_char_boundary(cluster.source.start)
+            || !run.text.is_char_boundary(cluster.source.end)
+            || !cluster.x_start.is_finite()
+            || !cluster.x_end.is_finite()
+        {
+            return None;
+        }
+        if let Some(previous) = sources.insert(cluster.source.start, cluster.source.clone()) {
+            if previous != cluster.source {
+                return None;
+            }
+        }
+    }
+    let mut pen = 0.0_f32;
+    let mut ranges = Vec::with_capacity(shaped.glyphs.len());
+    for (raw, glyph) in shaped.glyphs.iter().zip(&run.glyphs) {
+        let x = (pen + raw.x_offset_phys) / scale;
+        let y = raw.y_offset_phys / scale;
+        let advance = raw.advance_phys / scale;
+        if ![x, y, advance, glyph.x, glyph.y, glyph.advance]
+            .iter()
+            .all(|value| value.is_finite())
+            || glyph.id != raw.glyph_id
+            || glyph.x != x
+            || glyph.y != y
+            || glyph.advance != advance
+        {
+            return None;
+        }
+        pen += raw.advance_phys;
+        ranges.push(sources.get(&(raw.cluster as usize))?.clone());
+    }
+    Some(ranges)
+}
+
 /// Exact immutable font backing for re-realizable presentation text. This holds
 /// font bytes, never a shaped run, glyph atlas address or compiled text quad.
 #[derive(Debug, Clone)]

@@ -263,12 +263,27 @@ struct SmoothCaret {
     pending: Option<SmoothCaretDestination>,
     snap: bool,
     boundary: Option<CaretBoundary>,
+    range_origin: Option<SmoothCaretProjection>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CaretBoundaryKind {
     Reveal,
     Conceal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaretRangeKind {
+    WordDelete,
+    SelectionDelete,
+    Paste,
+}
+
+#[derive(Clone)]
+struct CaretRange {
+    kind: CaretRangeKind,
+    old: std::ops::Range<usize>,
+    new: std::ops::Range<usize>,
 }
 
 // HAL-101 §8.4.2: owned source and scalar intent only, never shaped output.
@@ -281,6 +296,7 @@ struct CaretBoundary {
     binding: TextBinding,
     metrics: [f32; 4],
     pending: bool,
+    range: Option<CaretRange>,
 }
 
 impl TextField {
@@ -438,12 +454,18 @@ impl TextField {
     }
 
     fn smooth_destination(&self) -> Option<SmoothCaretDestination> {
+        if self.has_active_selection() {
+            return None;
+        }
+        self.active_caret_destination()
+    }
+
+    fn active_caret_destination(&self) -> Option<SmoothCaretDestination> {
         let doc = &self.state.document;
         let cache = &self.state.layout_cache;
         if self.layout_dirty.get()
             || cache.needs_rebuild(doc.version(), self.last_layout_width)
             || !cache.is_fresh_for_doc_len(doc.len())
-            || self.has_active_selection()
             || self.state.is_composing()
         {
             return None;
@@ -481,12 +503,23 @@ impl TextField {
         facts: FrameworkAppearanceFacts,
         theme: &crate::core::theme::Theme,
     ) -> Option<SmoothCaretSpace> {
+        if self.has_active_selection() {
+            return None;
+        }
+        self.caret_space(geometry, facts, theme)
+    }
+
+    fn caret_space(
+        &self,
+        geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
+        facts: FrameworkAppearanceFacts,
+        theme: &crate::core::theme::Theme,
+    ) -> Option<SmoothCaretSpace> {
         if !self.smooth_caret_enabled
             || !self.config.is_enabled
             || self.config.is_password
             || self.embedded
             || self.state.is_composing()
-            || self.has_active_selection()
             || !facts.focused()
             || !facts.keyboard_captured()
             || !facts.window_active()
@@ -522,6 +555,27 @@ impl TextField {
         })
     }
 
+    fn refresh_range_origin(&mut self, cx: &UpdateContext) {
+        self.smooth_caret.range_origin = if self.smooth_caret.handle.is_none()
+            && self.smooth_caret.boundary.is_none()
+        {
+            self.range_destination()
+                .zip(cx.own_presentation_geometry())
+                .zip(cx.appearance_facts())
+                .zip(cx.theme())
+                .and_then(|(((destination, geometry), facts), theme)| {
+                    self.caret_space(geometry, facts, theme)
+                        .map(|space| SmoothCaretProjection {
+                            destination,
+                            space,
+                            x: destination.x,
+                        })
+                })
+        } else {
+            None
+        };
+    }
+
     fn update_smooth_caret(&mut self, cx: &mut UpdateContext) {
         if !self.smooth_caret_enabled
             && self.smooth_caret.handle.is_none()
@@ -530,6 +584,7 @@ impl TextField {
         {
             self.smooth_caret.pending = None;
             self.smooth_caret.snap = false;
+            self.smooth_caret.range_origin = None;
             return;
         }
         let destination = self.smooth_destination();
@@ -540,7 +595,13 @@ impl TextField {
             .and_then(|((geometry, facts), theme)| self.smooth_space(geometry, facts, theme));
         let old = self.smooth_caret.projection;
         if let Some(boundary) = self.smooth_caret.boundary.take() {
+            let old = if boundary.range.is_some() {
+                old.or(self.smooth_caret.range_origin)
+            } else {
+                old
+            };
             self.update_caret_boundary(cx, boundary, destination, space, old);
+            self.refresh_range_origin(cx);
             return;
         }
         let pending = self.smooth_caret.pending.take();
@@ -613,6 +674,7 @@ impl TextField {
         if old.map(|p| p.x) != self.smooth_caret.projection.map(|p| p.x) {
             cx.invalidate_paint();
         }
+        self.refresh_range_origin(cx);
     }
 
     fn painted_caret_x(&self, cx: &PaintContext, rect: RectF, canonical: f32) -> f32 {
@@ -830,6 +892,370 @@ impl TextField {
                     new_run.descent,
                 ],
                 pending: true,
+                range: None,
+            });
+        }
+        self.smooth_caret.pending = None;
+    }
+
+    fn range_destination(&self) -> Option<SmoothCaretDestination> {
+        if !self.smooth_caret_enabled
+            || !self.config.is_enabled
+            || self.config.is_read_only
+            || self.config.is_password
+            || self.embedded
+            || self.text_align != TextAlign::Left
+            || self.state.cursor.pos != self.state.selection.head
+        {
+            return None;
+        }
+        // Update precedes Layout. A programmatic edit can leave the cache stale;
+        // qualify freshness before reading even its line count.
+        let destination = self.active_caret_destination()?;
+        if self.state.layout_cache.line_count() != 1
+            || !self
+                .state
+                .document
+                .text()
+                .bytes()
+                .all(|b| (0x20..=0x7e).contains(&b))
+        {
+            return None;
+        }
+        Some(destination)
+    }
+
+    fn range_event_kind(&self, event: &Event) -> Option<CaretRangeKind> {
+        self.range_destination()?;
+        if self.smooth_caret.snap {
+            return None;
+        }
+        match event {
+            Event::Key(key) if key.is_down => {
+                if self.has_active_selection()
+                    && matches!(key.key_code, KeyCode::Backspace | KeyCode::Delete)
+                {
+                    Some(CaretRangeKind::SelectionDelete)
+                } else if key.key_code == KeyCode::Backspace
+                    && !key.modifiers.shift
+                    && if cfg!(target_os = "macos") {
+                        key.modifiers.alt && !key.modifiers.ctrl && !key.modifiers.meta
+                    } else {
+                        key.modifiers.ctrl && !key.modifiers.alt && !key.modifiers.meta
+                    }
+                {
+                    Some(CaretRangeKind::WordDelete)
+                } else if crate::core::text_edit_policy::is_primary_shortcut(key.modifiers) {
+                    match key.key_code {
+                        // These exact command keys may precede the existing Text shortcut.
+                        // This grants no text provenance or edit permission.
+                        KeyCode::Character('x' | 'X') if self.has_active_selection() => {
+                            Some(CaretRangeKind::SelectionDelete)
+                        }
+                        KeyCode::Character('v' | 'V') if !self.has_active_selection() => {
+                            Some(CaretRangeKind::Paste)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            }
+            Event::Text(text)
+                if crate::core::text_edit_policy::is_primary_shortcut(text.modifiers) =>
+            {
+                match text.text.as_str() {
+                    "x" | "X" if self.has_active_selection() => {
+                        Some(CaretRangeKind::SelectionDelete)
+                    }
+                    "v" | "V" if !self.has_active_selection() => Some(CaretRangeKind::Paste),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn range_runs_match(
+        old: &GlyphRun,
+        new: &GlyphRun,
+        range: &CaretRange,
+        shaper: Option<&crate::core::text_shaper::TextShaper>,
+        scale: f32,
+        viewport_width: f32,
+    ) -> Option<(f32, f32)> {
+        let a = range.old.start;
+        let b = range.old.end;
+        let c = range.new.end;
+        if range.new.start != a
+            || a > b
+            || b > old.text.len()
+            || a > c
+            || c > new.text.len()
+            || !old
+                .text
+                .bytes()
+                .chain(new.text.bytes())
+                .all(|b| (0x20..=0x7e).contains(&b))
+            || old.text[..a] != new.text[..a]
+            || old.text[b..] != new.text[c..]
+            || old.binding.is_none()
+            || old.binding != new.binding
+            || [old.font_size, old.height, old.ascent, old.descent]
+                != [new.font_size, new.height, new.ascent, new.descent]
+            || !viewport_width.is_finite()
+            || viewport_width <= 0.0
+        {
+            return None;
+        }
+        let changed = match range.kind {
+            CaretRangeKind::Paste if a == b && c > a => c - a,
+            CaretRangeKind::WordDelete | CaretRangeKind::SelectionDelete if c == a && b > a => {
+                b - a
+            }
+            _ => return None,
+        };
+        if changed > 32 {
+            return None;
+        }
+        fn join(run: &GlyphRun, byte: usize) -> Option<f32> {
+            let mut end = 0;
+            let mut previous_x = 0.0;
+            for cluster in &run.clusters {
+                if cluster.source.start != end
+                    || cluster.source.end <= end
+                    || cluster.source.end > run.text.len()
+                    || cluster.direction != crate::core::text_shaper::TextDirection::LeftToRight
+                    || !cluster.x_start.is_finite()
+                    || !cluster.x_end.is_finite()
+                    || cluster.x_start < previous_x
+                    || cluster.x_end < cluster.x_start
+                    || (cluster.source.start < byte && byte < cluster.source.end)
+                {
+                    return None;
+                }
+                end = cluster.source.end;
+                previous_x = cluster.x_end;
+            }
+            if end != run.text.len() || !run.width.is_finite() || previous_x > run.width {
+                return None;
+            }
+            if byte == run.text.len() {
+                Some(run.width)
+            } else {
+                let mut found = run.clusters.iter().filter(|c| c.source.start == byte);
+                let x = found.next()?.x_start;
+                found.next().is_none().then_some(x)
+            }
+        }
+        let old_left = join(old, a)?;
+        let old_right = join(old, b)?;
+        let new_left = join(new, a)?;
+        let new_right = join(new, c)?;
+        if old_left != new_left {
+            return None;
+        }
+        let extent = match range.kind {
+            CaretRangeKind::Paste => new_right - new_left,
+            _ => old_right - old_left,
+        };
+        if !extent.is_finite() || extent <= 0.0 || extent > viewport_width * 0.5 {
+            return None;
+        }
+        let old_sources = crate::core::text_engine::glyph_source_ranges(old, shaper, scale)?;
+        let new_sources = crate::core::text_engine::glyph_source_ranges(new, shaper, scale)?;
+        for suffix in [false, true] {
+            let mut old_glyphs = old.glyphs.iter().zip(&old_sources).filter(|(_, source)| {
+                if suffix {
+                    source.start >= b
+                } else {
+                    source.end <= a
+                }
+            });
+            let mut new_glyphs = new.glyphs.iter().zip(&new_sources).filter(|(_, source)| {
+                if suffix {
+                    source.start >= c
+                } else {
+                    source.end <= a
+                }
+            });
+            loop {
+                match (old_glyphs.next(), new_glyphs.next()) {
+                    (None, None) => break,
+                    (Some((og, os)), Some((ng, ns))) => {
+                        let (old_byte, new_byte, old_x, new_x) = if suffix {
+                            (b, c, old_right, new_right)
+                        } else {
+                            (0, 0, 0.0, 0.0)
+                        };
+                        if os.start - old_byte != ns.start - new_byte
+                            || os.end - old_byte != ns.end - new_byte
+                            || og.id != ng.id
+                            || og.x - old_x != ng.x - new_x
+                            || og.y != ng.y
+                            || og.advance != ng.advance
+                        {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        Some((
+            if range.kind == CaretRangeKind::Paste {
+                old_left
+            } else {
+                old_right
+            },
+            new_right,
+        ))
+    }
+
+    fn record_range_boundary(
+        &mut self,
+        before: &EditSnapshot,
+        origin: Option<SmoothCaretDestination>,
+        kind: CaretRangeKind,
+        text_engine: &mut dyn TextEngine,
+    ) {
+        let qualified = origin
+            .zip(self.range_destination())
+            .filter(|_| !self.smooth_caret.snap);
+        let Some((origin, destination)) = qualified else {
+            self.snap_smooth_caret();
+            return;
+        };
+        if self.has_active_selection() {
+            self.snap_smooth_caret();
+            return;
+        }
+        let a = match kind {
+            CaretRangeKind::WordDelete => destination.cursor,
+            CaretRangeKind::SelectionDelete => before.selection_anchor.min(before.selection_head),
+            CaretRangeKind::Paste => before.cursor_pos,
+        };
+        let b = match kind {
+            CaretRangeKind::WordDelete => before.cursor_pos,
+            CaretRangeKind::SelectionDelete => before.selection_anchor.max(before.selection_head),
+            CaretRangeKind::Paste => a,
+        };
+        let c = destination.cursor;
+        let selected = before.selection_anchor != before.selection_head;
+        if (kind == CaretRangeKind::SelectionDelete && (!selected || before.cursor_pos != b))
+            || (kind != CaretRangeKind::SelectionDelete && selected)
+        {
+            self.snap_smooth_caret();
+            return;
+        }
+        let direction = if kind == CaretRangeKind::Paste {
+            CaretBoundaryKind::Reveal
+        } else {
+            CaretBoundaryKind::Conceal
+        };
+        let existing = self.smooth_caret.boundary.as_ref();
+        let mut range = CaretRange {
+            kind,
+            old: a..b,
+            new: a..c,
+        };
+        let (source, static_origin) = if let Some(boundary) = existing {
+            let Some(previous) = boundary.range.as_ref() else {
+                self.snap_smooth_caret();
+                return;
+            };
+            if previous.kind != kind
+                || kind == CaretRangeKind::SelectionDelete
+                || boundary.destination != origin
+                || boundary.kind != direction
+            {
+                self.snap_smooth_caret();
+                return;
+            }
+            let Some(source) = boundary.old_source.as_deref() else {
+                self.snap_smooth_caret();
+                return;
+            };
+            match kind {
+                CaretRangeKind::WordDelete if b == previous.new.end => {
+                    range.old.end = previous.old.end;
+                }
+                CaretRangeKind::Paste if a == previous.new.end => {
+                    range.old = previous.old.clone();
+                    range.new.start = previous.new.start;
+                }
+                _ => {
+                    self.snap_smooth_caret();
+                    return;
+                }
+            }
+            (
+                source,
+                self.smooth_caret
+                    .projection
+                    .or(self.smooth_caret.range_origin),
+            )
+        } else {
+            (before.text.as_str(), self.smooth_caret.range_origin)
+        };
+        let Some(static_origin) = static_origin else {
+            self.snap_smooth_caret();
+            return;
+        };
+        if existing.is_none()
+            && (self.smooth_caret.handle.is_some()
+                || static_origin.destination != origin
+                || static_origin.x != origin.x)
+        {
+            self.snap_smooth_caret();
+            return;
+        }
+        let old_run = text_engine.shape(source, self.state.layout_cache.font_size());
+        let new_run = text_engine.shape(
+            self.state.document.text(),
+            self.state.layout_cache.font_size(),
+        );
+        let viewport_width = static_origin.space.geometry.rect.width - 2.0 * self.padding_x;
+        let joins = Self::range_runs_match(
+            &old_run,
+            &new_run,
+            &range,
+            text_engine.shaper(),
+            static_origin.space.geometry.scale_factor,
+            viewport_width,
+        );
+        let Some((old_join, new_join)) = joins else {
+            self.snap_smooth_caret();
+            return;
+        };
+        if new_join != destination.x || (existing.is_none() && old_join != origin.x) {
+            self.snap_smooth_caret();
+            return;
+        }
+        let binding = new_run.binding.as_ref().unwrap().clone();
+        if let Some(boundary) = self.smooth_caret.boundary.as_mut() {
+            if !boundary.pending {
+                boundary.origin = origin;
+            }
+            boundary.destination = destination;
+            boundary.pending = true;
+            boundary.range = Some(range);
+        } else {
+            self.smooth_caret.boundary = Some(CaretBoundary {
+                kind: direction,
+                old_source: Some(before.text.clone()),
+                source_revision: origin.revision,
+                origin,
+                destination,
+                binding,
+                metrics: [
+                    new_run.font_size,
+                    new_run.height,
+                    new_run.ascent,
+                    new_run.descent,
+                ],
+                pending: true,
+                range: Some(range),
             });
         }
         self.smooth_caret.pending = None;
@@ -850,7 +1276,11 @@ impl TextField {
         };
         let compatible = !self.smooth_caret.snap
             && destination == Some(boundary.destination)
-            && self.caret_boundary_origin() == destination
+            && if boundary.range.is_some() {
+                self.range_destination() == destination && !self.has_active_selection()
+            } else {
+                self.caret_boundary_origin() == destination
+            }
             && old.zip(space).is_some_and(|(old, space)| {
                 old.space == space && old.destination == expected_origin
             })
@@ -937,7 +1367,11 @@ impl TextField {
         };
         if self.smooth_caret.snap
             || boundary.pending
-            || self.caret_boundary_origin() != Some(boundary.destination)
+            || (if boundary.range.is_some() {
+                self.range_destination()
+            } else {
+                self.caret_boundary_origin()
+            }) != Some(boundary.destination)
             || projection.destination != boundary.destination
         {
             return false;
@@ -959,24 +1393,49 @@ impl TextField {
                 current.ascent,
                 current.descent,
             ] != boundary.metrics
-            || current.width != boundary.destination.x
+            || (boundary.range.is_none() && current.width != boundary.destination.x)
         {
             return false;
         }
-        let run = match boundary.kind {
-            CaretBoundaryKind::Reveal => current,
-            CaretBoundaryKind::Conceal => {
-                let Some(source) = boundary.old_source.as_deref() else {
-                    return false;
-                };
-                let old = cx.text_engine.shape(source, font_size);
-                if !Self::boundary_prefix_matches(&current, &old) {
-                    return false;
-                }
-                old
+        let old = boundary
+            .old_source
+            .as_deref()
+            .map(|source| cx.text_engine.shape(source, font_size));
+        if let Some(range) = boundary.range.as_ref() {
+            let Some(old) = old.as_ref() else {
+                return false;
+            };
+            if Self::range_runs_match(
+                old,
+                &current,
+                range,
+                cx.text_engine.shaper(),
+                cx.scale_factor,
+                viewport.width,
+            )
+            .map(|(_, new_join)| new_join)
+                != Some(boundary.destination.x)
+            {
+                return false;
             }
+        } else if boundary.kind == CaretBoundaryKind::Conceal
+            && !old
+                .as_ref()
+                .is_some_and(|old| Self::boundary_prefix_matches(&current, old))
+        {
+            return false;
+        }
+        let run = if boundary.kind == CaretBoundaryKind::Conceal {
+            old.as_ref().unwrap()
+        } else {
+            &current
         };
-        let text_x = if boundary.destination.x <= viewport.width {
+        let text_width = if boundary.range.is_some() {
+            current.width
+        } else {
+            boundary.destination.x
+        };
+        let text_x = if text_width <= viewport.width {
             viewport.x
         } else {
             viewport.x - self.state.scroll_x
@@ -998,7 +1457,7 @@ impl TextField {
             None,
         );
         cx.text_engine.draw(
-            &run,
+            run,
             text_x,
             text_top_y,
             cx.theme.colors.typography.primary,
@@ -1006,6 +1465,28 @@ impl TextField {
             cx.scene,
         );
         cx.scene.end_clip();
+        if boundary.range.is_some() {
+            // The complete current suffix joins the same physical edge. This
+            // changes only its draw origin; canonical layout is untouched.
+            cx.scene.begin_clip(
+                RectF::new(
+                    boundary_x,
+                    viewport.y,
+                    viewport.x + viewport.width - boundary_x,
+                    viewport.height,
+                ),
+                None,
+            );
+            cx.text_engine.draw(
+                &current,
+                boundary_x - boundary.destination.x,
+                text_top_y,
+                cx.theme.colors.typography.primary,
+                LAYER_CONTENT + 2,
+                cx.scene,
+            );
+            cx.scene.end_clip();
+        }
         if cx.has_capture() && self.blink_caret_visible.get() {
             let empty = cx.text_engine.shape("", font_size);
             cx.text_engine.draw_with_backgrounds(
@@ -2375,6 +2856,7 @@ impl Widget for TextField {
             return false;
         }
 
+        let range_event = self.range_event_kind(event);
         if self.smooth_caret_enabled {
             let boundary = self.has_active_selection()
                 || match event {
@@ -2416,11 +2898,14 @@ impl Widget for TextField {
                                         | KeyCode::Backspace
                                         | KeyCode::Delete
                                 ))
-                            || matches!(ke.key_code, KeyCode::Enter | KeyCode::Escape)
+                            || matches!(
+                                ke.key_code,
+                                KeyCode::Enter | KeyCode::Escape | KeyCode::Delete
+                            )
                     }
                     _ => false,
                 };
-            if boundary {
+            if boundary && range_event.is_none() {
                 self.snap_smooth_caret();
             }
         }
@@ -2588,6 +3073,7 @@ impl Widget for TextField {
                 if self.layout_dirty.get() {
                     self.rebuild_layout_cache_now(cx.text_engine());
                 }
+                let range_origin = range_event.and_then(|_| self.range_destination());
                 let boundaries = self.state.layout_cache.boundaries();
                 let eligible_navigation = self.smooth_caret_enabled
                     && !*is_repeat
@@ -2697,16 +3183,25 @@ impl Widget for TextField {
                             self.layout_dirty.set(true);
                             self.state.layout_cache.mark_stale();
                             self.rebuild_layout_cache_now(cx.text_engine());
-                            self.record_caret_boundary(
-                                &before,
-                                boundary_origin,
-                                CaretBoundaryKind::Conceal,
-                                !modifiers.shift
-                                    && !modifiers.ctrl
-                                    && !modifiers.alt
-                                    && !modifiers.meta,
-                                cx.text_engine(),
-                            );
+                            if let Some(kind) = range_event {
+                                self.record_range_boundary(
+                                    &before,
+                                    range_origin,
+                                    kind,
+                                    cx.text_engine(),
+                                );
+                            } else {
+                                self.record_caret_boundary(
+                                    &before,
+                                    boundary_origin,
+                                    CaretBoundaryKind::Conceal,
+                                    !modifiers.shift
+                                        && !modifiers.ctrl
+                                        && !modifiers.alt
+                                        && !modifiers.meta,
+                                    cx.text_engine(),
+                                );
+                            }
                             self.record_edit(before, edit_kind, timestamp);
                             cx.invalidate_layout();
                             self.fire_on_change();
@@ -2738,14 +3233,23 @@ impl Widget for TextField {
                             );
                         }
                         if before.text != self.state.document.text() {
-                            self.record_edit(before, edit_kind, timestamp);
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
                             self.state.layout_cache.mark_stale();
                             self.rebuild_layout_cache_now(cx.text_engine());
+                            if let Some(kind) = range_event {
+                                self.record_range_boundary(
+                                    &before,
+                                    range_origin,
+                                    kind,
+                                    cx.text_engine(),
+                                );
+                            } else {
+                                self.snap_smooth_caret();
+                            }
+                            self.record_edit(before, edit_kind, timestamp);
                             cx.invalidate_layout();
                             self.fire_on_change();
-                            self.snap_smooth_caret();
                         } else if before.selection_anchor != self.state.selection.anchor
                             || before.selection_head != self.state.selection.head
                         {
@@ -2905,6 +3409,7 @@ impl Widget for TextField {
                         if self.layout_dirty.get() {
                             self.rebuild_layout_cache_now(cx.text_engine());
                         }
+                        let range_origin = range_event.and_then(|_| self.range_destination());
                         let boundaries = self.state.layout_cache.boundaries();
                         delegate::perform_cut(
                             self.state.document.content_mut(),
@@ -2912,11 +3417,21 @@ impl Widget for TextField {
                             &mut self.state.cursor,
                             boundaries,
                         );
-                        self.record_edit(before, EditKind::Cut, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
                         self.rebuild_layout_cache_now(cx.text_engine());
+                        if let Some(kind) = range_event {
+                            self.record_range_boundary(
+                                &before,
+                                range_origin,
+                                kind,
+                                cx.text_engine(),
+                            );
+                        } else {
+                            self.snap_smooth_caret();
+                        }
+                        self.record_edit(before, EditKind::Cut, timestamp);
                         cx.invalidate_layout();
                         self.reset_caret_blink(cx);
                         self.fire_on_change();
@@ -2936,6 +3451,7 @@ impl Widget for TextField {
 
                         if !paste_text.is_empty() {
                             if !self.can_insert_text(&paste_text) {
+                                self.snap_smooth_caret();
                                 return true;
                             }
                             let before = self.capture_snapshot();
@@ -2944,6 +3460,7 @@ impl Widget for TextField {
                             if self.layout_dirty.get() {
                                 self.rebuild_layout_cache_now(cx.text_engine());
                             }
+                            let range_origin = range_event.and_then(|_| self.range_destination());
                             let boundaries = self.state.layout_cache.boundaries();
                             delegate::perform_paste(
                                 self.state.document.content_mut(),
@@ -2952,15 +3469,29 @@ impl Widget for TextField {
                                 boundaries,
                                 &paste_text,
                             );
-                            self.record_edit(before, EditKind::Paste, timestamp);
                             self.state.document.mark_modified();
                             self.reset_caret_blink(cx);
                             self.layout_dirty.set(true);
                             self.state.layout_cache.mark_stale();
                             self.rebuild_layout_cache_now(cx.text_engine());
+                            if let Some(kind) = range_event {
+                                self.record_range_boundary(
+                                    &before,
+                                    range_origin,
+                                    kind,
+                                    cx.text_engine(),
+                                );
+                            } else {
+                                self.snap_smooth_caret();
+                            }
+                            self.record_edit(before, EditKind::Paste, timestamp);
                             cx.invalidate_layout();
                             self.fire_on_change();
+                        } else {
+                            self.snap_smooth_caret();
                         }
+                    } else {
+                        self.snap_smooth_caret();
                     }
                     return true;
                 }
@@ -3890,6 +4421,238 @@ mod smooth_caret_tests {
         disabled.tick(0.010);
         assert!(disabled.field().smooth_caret.boundary.is_none());
         assert!(disabled.field().smooth_caret.handle.is_none());
+    }
+
+    #[test]
+    fn caret_boundary_range_smoke() {
+        // Reuse the already native-evaluated P6 owner smoke in this one vital pass.
+        caret_boundary_p6_smoke();
+
+        fn word_modifier() -> Modifiers {
+            if cfg!(target_os = "macos") {
+                Modifiers {
+                    alt: true,
+                    ..Modifiers::default()
+                }
+            } else {
+                Modifiers {
+                    ctrl: true,
+                    ..Modifiers::default()
+                }
+            }
+        }
+        fn command(
+            f: &mut Fixture,
+            key: &str,
+            clipboard: &mut crate::platform::clipboard::Clipboard,
+        ) {
+            let modifiers = if cfg!(target_os = "macos") {
+                Modifiers {
+                    meta: true,
+                    ..Modifiers::default()
+                }
+            } else {
+                Modifiers {
+                    ctrl: true,
+                    ..Modifiers::default()
+                }
+            };
+            let tree = &mut f.tree as *mut WidgetTree;
+            let mut cx = EventContext::new(
+                f.owner,
+                tree,
+                (f.now * 1000.0) as u64,
+                clipboard,
+                Some(&mut f.text),
+                None,
+                false,
+                false,
+                KeyboardAuthorityMode::Capture,
+            );
+            let field = f
+                .tree
+                .node_mut(f.field)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<TextField>()
+                .unwrap();
+            assert!(field.handle_event(
+                &mut cx,
+                &Event::Text(crate::core::event::TextInputEvent {
+                    text: key.into(),
+                    modifiers,
+                }),
+                EventPhase::Target
+            ));
+        }
+        fn select_forward(f: &mut Fixture) {
+            f.key(KeyCode::Home, Modifiers::default());
+            for _ in 0..4 {
+                f.key(KeyCode::Right, Modifiers::default());
+            }
+            for _ in 0..4 {
+                f.key(
+                    KeyCode::Right,
+                    Modifiers {
+                        shift: true,
+                        ..Modifiers::default()
+                    },
+                );
+            }
+        }
+        fn assert_join(f: &Fixture, left: &str, right: &str) {
+            fn collect(
+                nodes: &[SceneNode],
+                clip: Option<RectF>,
+                text: &mut Vec<(String, f32, RectF)>,
+                caret: &mut Option<f32>,
+            ) {
+                for node in nodes {
+                    match node {
+                        SceneNode::Clip(n) => collect(&n.children, Some(n.rect), text, caret),
+                        SceneNode::RetainedFragment(n) => collect(&n.children, clip, text, caret),
+                        SceneNode::Text(n) => {
+                            if !n.text.is_empty() {
+                                text.push((
+                                    n.text.clone(),
+                                    n.position.x,
+                                    clip.expect("range clip"),
+                                ));
+                                assert_eq!(n.z_index, LAYER_CONTENT + 2);
+                            }
+                            if let Some(bg) = n.backgrounds.last() {
+                                *caret = Some(n.position.x + bg.x_offset);
+                                assert_eq!(n.z_index, LAYER_CONTENT + 3);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let (mut runs, mut caret) = (Vec::new(), None);
+            collect(
+                &f.harness.local_fragment(f.owner).unwrap(),
+                None,
+                &mut runs,
+                &mut caret,
+            );
+            assert_eq!(runs.len(), 2, "two complementary complete-source draws");
+            assert_eq!(runs[0].0, left);
+            assert_eq!(runs[1].0, right);
+            let edge = caret.expect("one text-native caret");
+            assert_eq!(runs[0].2.x + runs[0].2.width, edge);
+            assert_eq!(runs[1].2.x, edge, "non-overlapping shared clip edge");
+            assert!(
+                (runs[1].1 + f.canonical_x() - edge).abs() < 0.001,
+                "surviving suffix joins the same physical caret edge"
+            );
+        }
+
+        let mut f = Fixture::new(true);
+        f.field_mut().set_text("abc def ghi");
+        f.tree.mark_layout_dirty(f.field);
+        f.tick(0.010);
+        f.tick(0.011); // fresh static origin after the preceding canonical Layout
+        let origin = f.canonical_x();
+        f.key(KeyCode::Backspace, word_modifier());
+        assert_eq!(f.field().text(), "abc def ", "word edit is immediate");
+        f.tick(0.020);
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, origin);
+        assert_join(&f, "abc def ghi", "abc def ");
+        f.tick(0.040);
+        let sampled = f.field().smooth_caret.projection.unwrap().x;
+        assert!(sampled < origin && sampled > f.canonical_x());
+        f.key_with_repeat(KeyCode::Backspace, word_modifier(), true);
+        assert_eq!(
+            f.field().text(),
+            "abc ",
+            "repeat edits without logical backlog"
+        );
+        f.tick(0.040);
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, sampled);
+        assert_eq!(
+            f.field()
+                .smooth_caret
+                .boundary
+                .as_ref()
+                .unwrap()
+                .old_source
+                .as_deref(),
+            Some("abc def ghi")
+        );
+        f.tick(0.100);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
+
+        f.field_mut().set_text("abc def xyz");
+        f.tree.mark_layout_dirty(f.field);
+        f.tick(0.110);
+        f.tick(0.111);
+        select_forward(&mut f);
+        f.tick(0.120); // selection is statically reconciled before deletion
+        let origin = f.canonical_x();
+        f.key(KeyCode::Delete, Modifiers::default());
+        assert_eq!(f.field().text(), "abc xyz");
+        assert_eq!(
+            f.field().state.selection.anchor,
+            f.field().state.selection.head
+        );
+        f.tick(0.130);
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, origin);
+        assert_join(&f, "abc def xyz", "abc xyz");
+        f.tick(0.160);
+        assert_join(&f, "abc def xyz", "abc xyz");
+        f.tick(0.190);
+        assert!(f.field().smooth_caret.boundary.is_none());
+
+        let mut clipboard = crate::platform::clipboard::Clipboard::new().expect("clipboard facade");
+        clipboard.use_memory_transport_for_test("untouched");
+        f.field_mut().set_text("abc def xyz");
+        f.tree.mark_layout_dirty(f.field);
+        f.tick(0.200);
+        f.tick(0.201);
+        select_forward(&mut f);
+        f.tick(0.210);
+        command(&mut f, "x", &mut clipboard);
+        assert_eq!(
+            clipboard.get_text().as_deref(),
+            Some("def "),
+            "Cut clipboard is immediate"
+        );
+        assert_eq!(f.field().text(), "abc xyz");
+        f.tick(0.220);
+        assert_join(&f, "abc def xyz", "abc xyz");
+        f.tick(0.280);
+
+        command(&mut f, "v", &mut clipboard);
+        assert_eq!(
+            f.field().text(),
+            "abc def xyz",
+            "Paste is immediately canonical"
+        );
+        assert_eq!(f.field().state.cursor.pos, 8);
+        f.tick(0.290);
+        assert_join(&f, "abc def xyz", "abc def xyz");
+        f.tick(0.320);
+        assert_join(&f, "abc def xyz", "abc def xyz");
+        f.tick(0.350);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
+
+        // A backward selection has no lawful right-end origin: preserve the edit, snap.
+        f.key(
+            KeyCode::Left,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        f.tick(0.360);
+        f.key(KeyCode::Backspace, Modifiers::default());
+        f.tick(0.370);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
     }
 
     #[test]

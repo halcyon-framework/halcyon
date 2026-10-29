@@ -111,6 +111,10 @@ No global cache clear, polling, hot swap or font-transfer worker is admitted.
 This scoped request mechanism qualifies Draft 092B's role-only wording without
 adopting its taxonomy or any unrelated Draft/Proposed text.
 
+For the explicitly opted-in HAL-101 §8.4.3 prototype only, the text owner may provide one crate-private ephemeral glyph-to-source-range qualification helper. It accepts a complete existing GlyphRun and the current scale and optional existing TextShaper, verifies the exact bound font backing/configuration including units-per-em, and shapes the entire source through existing shape_with_gap with that run's size and binding gap. It must reproduce the supplied run's glyph count/IDs/positions/advances, width and source-cluster table exactly before associating each raw shaping glyph cluster with its actual immutable source range. Missing/mismatched shaper or evidence refuses qualification. No font discovery, substitute face, public trait/schema field, retained glyph/source-attribution buffer or different shaping/spacing policy is admitted. The result is ephemeral and only qualifies the bounded TextField presentation; SceneGraph/Compile retain their complete logical text and actual face/backing contracts. This scoped addition adopts no unrelated Draft/Proposed typography authority.
+
+Attribution — 2026-10-29: the exact coordinated HAL-101 editing-range addition was explicitly accepted under delegated architectural review, with JC's retained final ownership/veto. This scoped addition does not alter unrelated authority status.
+
 Status: Implemented
 Author: JC
 Amended: 2026-09-13 — SPEC-HAL-359 requires explicit producer-owned Z on every visible draw.
