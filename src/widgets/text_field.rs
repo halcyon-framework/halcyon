@@ -1261,6 +1261,16 @@ impl TextField {
         self.smooth_caret.pending = None;
     }
 
+    fn range_duration(from: f32, target: f32) -> Option<f32> {
+        let distance = (target - from).abs();
+        if !distance.is_finite() || distance == 0.0 {
+            return None;
+        }
+        // P8 measures remaining logical travel from the current Timeline sample.
+        // Saturate before multiplication to preserve the finite upper bound.
+        Some((80.0 + 1.25 * distance.min(112.0)).clamp(100.0, 220.0) / 1000.0)
+    }
+
     fn update_caret_boundary(
         &mut self,
         cx: &mut UpdateContext,
@@ -1311,13 +1321,23 @@ impl TextField {
                     if let Some(handle) = self.smooth_caret.handle.take() {
                         cx.cancel_animation(handle);
                     }
-                    if let Ok(Some(handle)) =
-                        cx.try_start_animation(Animation::new(from, target, 0.060, Easing::EaseOut))
-                    {
-                        self.smooth_caret.handle = Some(handle);
-                        boundary.pending = false;
-                        x = Some(from);
-                        self.smooth_caret.boundary = Some(boundary);
+                    let duration = if boundary.range.is_some() {
+                        Self::range_duration(from, target)
+                    } else {
+                        Some(0.060)
+                    };
+                    if let Some(duration) = duration {
+                        if let Ok(Some(handle)) = cx.try_start_animation(Animation::new(
+                            from,
+                            target,
+                            duration,
+                            Easing::EaseOut,
+                        )) {
+                            self.smooth_caret.handle = Some(handle);
+                            boundary.pending = false;
+                            x = Some(from);
+                            self.smooth_caret.boundary = Some(boundary);
+                        }
                     }
                 } else if directed && !pending && !complete && self.smooth_caret.handle.is_some() {
                     x = Some(from);
@@ -4427,6 +4447,9 @@ mod smooth_caret_tests {
     fn caret_boundary_range_smoke() {
         // Reuse the already native-evaluated P6 owner smoke in this one vital pass.
         caret_boundary_p6_smoke();
+        assert_eq!(TextField::range_duration(0.0, 16.0), Some(0.100));
+        assert_eq!(TextField::range_duration(0.0, 64.0), Some(0.160));
+        assert_eq!(TextField::range_duration(0.0, 112.0), Some(0.220));
 
         fn word_modifier() -> Modifiers {
             if cfg!(target_os = "macos") {
@@ -4558,9 +4581,11 @@ mod smooth_caret_tests {
         f.key(KeyCode::Backspace, word_modifier());
         assert_eq!(f.field().text(), "abc def ", "word edit is immediate");
         f.tick(0.020);
+        let first = f.field().smooth_caret.handle.expect("bounded range leg");
         assert_eq!(f.field().smooth_caret.projection.unwrap().x, origin);
         assert_join(&f, "abc def ghi", "abc def ");
         f.tick(0.040);
+        assert_eq!(f.field().smooth_caret.handle, Some(first));
         let sampled = f.field().smooth_caret.projection.unwrap().x;
         assert!(sampled < origin && sampled > f.canonical_x());
         f.key_with_repeat(KeyCode::Backspace, word_modifier(), true);
@@ -4571,6 +4596,9 @@ mod smooth_caret_tests {
         );
         f.tick(0.040);
         assert_eq!(f.field().smooth_caret.projection.unwrap().x, sampled);
+        assert_ne!(f.field().smooth_caret.handle, Some(first));
+        let target = f.canonical_x();
+        let duration = TextField::range_duration(sampled, target).unwrap();
         assert_eq!(
             f.field()
                 .smooth_caret
@@ -4581,16 +4609,21 @@ mod smooth_caret_tests {
                 .as_deref(),
             Some("abc def ghi")
         );
-        f.tick(0.100);
+        f.tick(0.090);
+        let progress = 0.050 / f64::from(duration);
+        let eased = (1.0 - (1.0 - progress).powi(2)) as f32;
+        let expected = sampled + (target - sampled) * eased;
+        assert!((f.field().smooth_caret.projection.unwrap().x - expected).abs() < 0.001);
+        f.tick(0.261); // selected leg cannot outlive the 220 ms upper bound
         assert!(f.field().smooth_caret.handle.is_none());
         assert!(f.field().smooth_caret.boundary.is_none());
 
         f.field_mut().set_text("abc def xyz");
         f.tree.mark_layout_dirty(f.field);
-        f.tick(0.110);
-        f.tick(0.111);
+        f.tick(0.300);
+        f.tick(0.301);
         select_forward(&mut f);
-        f.tick(0.120); // selection is statically reconciled before deletion
+        f.tick(0.310); // selection is statically reconciled before deletion
         let origin = f.canonical_x();
         f.key(KeyCode::Delete, Modifiers::default());
         assert_eq!(f.field().text(), "abc xyz");
@@ -4598,22 +4631,22 @@ mod smooth_caret_tests {
             f.field().state.selection.anchor,
             f.field().state.selection.head
         );
-        f.tick(0.130);
+        f.tick(0.320);
         assert_eq!(f.field().smooth_caret.projection.unwrap().x, origin);
         assert_join(&f, "abc def xyz", "abc xyz");
-        f.tick(0.160);
+        f.tick(0.370);
         assert_join(&f, "abc def xyz", "abc xyz");
-        f.tick(0.190);
+        f.tick(0.541);
         assert!(f.field().smooth_caret.boundary.is_none());
 
         let mut clipboard = crate::platform::clipboard::Clipboard::new().expect("clipboard facade");
         clipboard.use_memory_transport_for_test("untouched");
         f.field_mut().set_text("abc def xyz");
         f.tree.mark_layout_dirty(f.field);
-        f.tick(0.200);
-        f.tick(0.201);
+        f.tick(0.600);
+        f.tick(0.601);
         select_forward(&mut f);
-        f.tick(0.210);
+        f.tick(0.610);
         command(&mut f, "x", &mut clipboard);
         assert_eq!(
             clipboard.get_text().as_deref(),
@@ -4621,9 +4654,9 @@ mod smooth_caret_tests {
             "Cut clipboard is immediate"
         );
         assert_eq!(f.field().text(), "abc xyz");
-        f.tick(0.220);
+        f.tick(0.620);
         assert_join(&f, "abc def xyz", "abc xyz");
-        f.tick(0.280);
+        f.tick(0.841);
 
         command(&mut f, "v", &mut clipboard);
         assert_eq!(
@@ -4632,11 +4665,11 @@ mod smooth_caret_tests {
             "Paste is immediately canonical"
         );
         assert_eq!(f.field().state.cursor.pos, 8);
-        f.tick(0.290);
+        f.tick(0.850);
         assert_join(&f, "abc def xyz", "abc def xyz");
-        f.tick(0.320);
+        f.tick(0.900);
         assert_join(&f, "abc def xyz", "abc def xyz");
-        f.tick(0.350);
+        f.tick(1.071);
         assert!(f.field().smooth_caret.handle.is_none());
         assert!(f.field().smooth_caret.boundary.is_none());
 
@@ -4648,9 +4681,9 @@ mod smooth_caret_tests {
                 ..Modifiers::default()
             },
         );
-        f.tick(0.360);
+        f.tick(1.080);
         f.key(KeyCode::Backspace, Modifiers::default());
-        f.tick(0.370);
+        f.tick(1.090);
         assert!(f.field().smooth_caret.handle.is_none());
         assert!(f.field().smooth_caret.boundary.is_none());
     }

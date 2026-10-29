@@ -313,7 +313,7 @@ mod stage_e_tests {
 
         for (node, (caption, enabled)) in fields
             .into_iter()
-            .zip([("Ordinary caret", false), ("Reveal / conceal · 60 ms", true)])
+            .zip([("Ordinary caret", false), ("Reveal / conceal · adaptive", true)])
         {
             let column = tree.parent(node).unwrap();
             let children = tree.children(column);
@@ -412,7 +412,7 @@ impl ShowcaseScreen {
         );
         [
             ("Ordinary caret", 0, false),
-            ("Reveal / conceal · 60 ms", 1, true),
+            ("Reveal / conceal · adaptive", 1, true),
         ]
         .map(|(caption, order, smooth)| {
             let column =
