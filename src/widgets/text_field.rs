@@ -26,6 +26,8 @@
 //
 // ============================================================================
 
+use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
+use crate::core::appearance::FrameworkAppearanceFacts;
 use crate::core::editing::{
     ClusterBoundary, Selection, TextCursor, WordBoundary, find_word_at, hit_test_x_y,
 };
@@ -42,7 +44,9 @@ use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
-use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::text_engine::{
+    GlyphRun, TextBinding, TextEngine, compute_control_text_baseline_y,
+};
 use crate::core::theme::{ControlChromeCategory, ControlChromeState};
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
@@ -166,6 +170,8 @@ pub struct TextField {
     state: TextFieldState,
     focused: bool,
     caret_animation_demand: Option<bool>,
+    smooth_caret_enabled: bool,
+    smooth_caret: SmoothCaret,
     hover: bool,
     /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_last_ms: Cell<u64>,
@@ -228,6 +234,55 @@ pub struct TextField {
     commit_pending: bool,
 }
 
+// HAL-101 §8.4.1: scalar presentation only; editing never reads these values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SmoothCaretDestination {
+    revision: u64,
+    cursor: usize,
+    x: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SmoothCaretSpace {
+    geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
+    facts: FrameworkAppearanceFacts,
+    metrics: [f32; 10],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SmoothCaretProjection {
+    destination: SmoothCaretDestination,
+    space: SmoothCaretSpace,
+    x: f32,
+}
+
+#[derive(Default)]
+struct SmoothCaret {
+    handle: Option<TransitionHandle>,
+    projection: Option<SmoothCaretProjection>,
+    pending: Option<SmoothCaretDestination>,
+    snap: bool,
+    boundary: Option<CaretBoundary>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaretBoundaryKind {
+    Reveal,
+    Conceal,
+}
+
+// HAL-101 §8.4.2: owned source and scalar intent only, never shaped output.
+struct CaretBoundary {
+    kind: CaretBoundaryKind,
+    old_source: Option<String>,
+    source_revision: u64,
+    origin: SmoothCaretDestination,
+    destination: SmoothCaretDestination,
+    binding: TextBinding,
+    metrics: [f32; 4],
+    pending: bool,
+}
+
 impl TextField {
     /// Select initial policy before mounting. Runtime changes use WidgetTree requests.
     pub fn with_enabled(mut self, enabled: bool) -> Self {
@@ -249,6 +304,7 @@ impl TextField {
     }
 
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool, read_only: bool) {
+        self.snap_smooth_caret();
         if !enabled || (!self.config.is_read_only && read_only) {
             delegate::handle_ime_cancel(
                 &mut self.state.ime_pre_composition_snapshot,
@@ -265,12 +321,33 @@ impl TextField {
         }
     }
 
+    /// Opt into HAL-101's visual caret and 60 ms end-edit reveal/conceal experiment.
+    /// Existing and embedded editors remain static by default.
+    pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
+        self.set_smooth_caret_prototype(enabled);
+        self
+    }
+
+    pub fn smooth_caret_prototype_enabled(&self) -> bool {
+        self.smooth_caret_enabled
+    }
+
+    /// Reconciliation and Timeline cancellation occur at the next ordinary Update.
+    pub fn set_smooth_caret_prototype(&mut self, enabled: bool) {
+        if self.smooth_caret_enabled != enabled {
+            self.smooth_caret_enabled = enabled;
+            self.snap_smooth_caret();
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
             state: TextFieldState::new(),
             focused: false,
             caret_animation_demand: None,
+            smooth_caret_enabled: false,
+            smooth_caret: SmoothCaret::default(),
             hover: false,
             blink_last_ms: Cell::new(0),
             blink_caret_visible: Cell::new(false),
@@ -347,6 +424,609 @@ impl TextField {
         self.on_escape_redirect = Some(target);
     }
 
+    fn snap_smooth_caret(&mut self) {
+        if !self.smooth_caret_enabled
+            && self.smooth_caret.handle.is_none()
+            && self.smooth_caret.projection.is_none()
+            && self.smooth_caret.pending.is_none()
+            && self.smooth_caret.boundary.is_none()
+        {
+            return;
+        }
+        self.smooth_caret.snap = true;
+        self.smooth_caret.pending = None;
+    }
+
+    fn smooth_destination(&self) -> Option<SmoothCaretDestination> {
+        let doc = &self.state.document;
+        let cache = &self.state.layout_cache;
+        if self.layout_dirty.get()
+            || cache.needs_rebuild(doc.version(), self.last_layout_width)
+            || !cache.is_fresh_for_doc_len(doc.len())
+            || self.has_active_selection()
+            || self.state.is_composing()
+        {
+            return None;
+        }
+        let cursor = self.state.cursor.pos;
+        let mut matching = cache.boundaries().iter().filter(|b| b.byte_start == cursor);
+        let x = matching.next()?.x_logical;
+        if matching.next().is_some() || !x.is_finite() {
+            return None;
+        }
+        Some(SmoothCaretDestination {
+            revision: doc.version(),
+            cursor,
+            x,
+        })
+    }
+
+    // Called only after qualified navigation changes a fresh canonical x.
+    fn record_smooth_destination(&mut self) {
+        if self.smooth_caret.boundary.is_some() {
+            self.snap_smooth_caret();
+            return;
+        }
+        if self.smooth_caret_enabled && !self.smooth_caret.snap {
+            match self.smooth_destination() {
+                Some(destination) => self.smooth_caret.pending = Some(destination),
+                None => self.snap_smooth_caret(),
+            }
+        }
+    }
+
+    fn smooth_space(
+        &self,
+        geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
+        facts: FrameworkAppearanceFacts,
+        theme: &crate::core::theme::Theme,
+    ) -> Option<SmoothCaretSpace> {
+        if !self.smooth_caret_enabled
+            || !self.config.is_enabled
+            || self.config.is_password
+            || self.embedded
+            || self.state.is_composing()
+            || self.has_active_selection()
+            || !facts.focused()
+            || !facts.keyboard_captured()
+            || !facts.window_active()
+            || !facts.interaction_domain_active()
+        {
+            return None;
+        }
+        let geom = theme.geometry.text_field;
+        let typography = &theme.typography;
+        let metrics = [
+            typography.input_font_size,
+            self.ascent,
+            self.descent,
+            geom.padding_x,
+            geom.padding_y,
+            typography.baseline_offset,
+            typography.caret_thickness,
+            typography.line_height,
+            self.state.scroll_x,
+            self.alignment_offset(),
+        ];
+        if metrics.iter().any(|v| !v.is_finite())
+            || self.state.layout_cache.font_size() != typography.input_font_size
+            || self.state.layout_cache.caret_thickness() != typography.caret_thickness
+            || self.padding_x != geom.padding_x
+        {
+            return None;
+        }
+        Some(SmoothCaretSpace {
+            geometry,
+            facts,
+            metrics,
+        })
+    }
+
+    fn update_smooth_caret(&mut self, cx: &mut UpdateContext) {
+        if !self.smooth_caret_enabled
+            && self.smooth_caret.handle.is_none()
+            && self.smooth_caret.projection.is_none()
+            && self.smooth_caret.boundary.is_none()
+        {
+            self.smooth_caret.pending = None;
+            self.smooth_caret.snap = false;
+            return;
+        }
+        let destination = self.smooth_destination();
+        let space = cx
+            .own_presentation_geometry()
+            .zip(cx.appearance_facts())
+            .zip(cx.theme())
+            .and_then(|((geometry, facts), theme)| self.smooth_space(geometry, facts, theme));
+        let old = self.smooth_caret.projection;
+        if let Some(boundary) = self.smooth_caret.boundary.take() {
+            self.update_caret_boundary(cx, boundary, destination, space, old);
+            return;
+        }
+        let pending = self.smooth_caret.pending.take();
+        let compatible = old
+            .zip(space)
+            .is_some_and(|(old, space)| old.space == space)
+            && old.zip(destination).is_some_and(|(old, destination)| {
+                old.destination.revision == destination.revision
+                    && (pending == Some(destination) || old.destination == destination)
+            });
+        let mut x = destination.map(|d| d.x);
+        if !self.smooth_caret.snap && compatible {
+            let old = old.unwrap();
+            let mut sampled = Some(old.x);
+            if let Some(handle) = self.smooth_caret.handle {
+                match cx.sample_animation::<f32>(handle) {
+                    Some(AnimationSample::Active(value)) if value.is_finite() => {
+                        sampled = Some(value)
+                    }
+                    Some(AnimationSample::Completed(value)) if value.is_finite() => {
+                        sampled = Some(value);
+                        self.smooth_caret.handle = None;
+                    }
+                    Some(AnimationSample::Cancelled)
+                    | Some(AnimationSample::Missing)
+                    | Some(AnimationSample::TypeMismatch)
+                    | None
+                    | Some(AnimationSample::Active(_))
+                    | Some(AnimationSample::Completed(_)) => {
+                        cx.cancel_animation(handle);
+                        self.smooth_caret.handle = None;
+                        sampled = None;
+                    }
+                }
+            }
+            if let (Some(from), Some(destination)) = (sampled, destination) {
+                x = Some(from);
+                if destination.x != old.destination.x {
+                    if let Some(handle) = self.smooth_caret.handle.take() {
+                        cx.cancel_animation(handle);
+                    }
+                    if from != destination.x {
+                        match cx.try_start_animation(Animation::new(
+                            from,
+                            destination.x,
+                            0.065,
+                            Easing::EaseOut,
+                        )) {
+                            Ok(Some(handle)) => self.smooth_caret.handle = Some(handle),
+                            Ok(None) | Err(_) => x = Some(destination.x),
+                        }
+                    } else {
+                        x = Some(destination.x);
+                    }
+                }
+            }
+        } else if let Some(handle) = self.smooth_caret.handle.take() {
+            cx.cancel_animation(handle);
+        }
+        self.smooth_caret.snap = false;
+        self.smooth_caret.projection =
+            destination
+                .zip(space)
+                .zip(x)
+                .map(|((destination, space), x)| SmoothCaretProjection {
+                    destination,
+                    space,
+                    x,
+                });
+        if old.map(|p| p.x) != self.smooth_caret.projection.map(|p| p.x) {
+            cx.invalidate_paint();
+        }
+    }
+
+    fn painted_caret_x(&self, cx: &PaintContext, rect: RectF, canonical: f32) -> f32 {
+        // No Timeline or motion-state write is permitted at this consuming gate.
+        // A failed boundary paint must never fall back to a detached moving caret.
+        if self.smooth_caret.boundary.is_some() {
+            return canonical;
+        }
+        let Some(projection) = self.smooth_caret.projection else {
+            return canonical;
+        };
+        if self.smooth_caret.snap
+            || self.smooth_caret.pending.is_some()
+            || self.smooth_destination() != Some(projection.destination)
+        {
+            return canonical;
+        }
+        let Some(geometry) = cx.own_presentation_geometry() else {
+            return canonical;
+        };
+        if geometry.rect != rect {
+            return canonical;
+        }
+        let space = cx
+            .appearance_facts()
+            .and_then(|facts| self.smooth_space(geometry, facts, cx.theme));
+        if space == Some(projection.space) {
+            projection.x
+        } else {
+            canonical
+        }
+    }
+
+    fn caret_boundary_origin(&self) -> Option<SmoothCaretDestination> {
+        if !self.smooth_caret_enabled
+            || self.smooth_caret.snap
+            || !self.config.is_enabled
+            || self.config.is_read_only
+            || self.config.is_password
+            || self.embedded
+            || self.text_align != TextAlign::Left
+            || self.state.layout_cache.line_count() != 1
+            || self.state.cursor.pos != self.state.document.len()
+            || !self
+                .state
+                .document
+                .text()
+                .bytes()
+                .all(|b| (0x20..=0x7e).contains(&b))
+        {
+            return None;
+        }
+        self.smooth_destination()
+    }
+
+    fn boundary_prefix_matches(short: &GlyphRun, long: &GlyphRun) -> bool {
+        let join = short.text.len();
+        if short.binding.is_none()
+            || short.binding != long.binding
+            || !long.text.starts_with(&short.text)
+            || short.glyphs.len() > long.glyphs.len()
+            || [short.font_size, short.height, short.ascent, short.descent]
+                != [long.font_size, long.height, long.ascent, long.descent]
+            || [
+                short.width,
+                long.width,
+                short.font_size,
+                short.height,
+                short.ascent,
+                short.descent,
+            ]
+            .iter()
+            .any(|v| !v.is_finite())
+            || short.width < 0.0
+            || long.width < short.width
+        {
+            return false;
+        }
+        for run in [short, long] {
+            let mut end = 0;
+            let mut x = 0.0;
+            for cluster in &run.clusters {
+                if cluster.source.start != end
+                    || cluster.source.end <= end
+                    || cluster.source.end > run.text.len()
+                    || cluster.direction != crate::core::text_shaper::TextDirection::LeftToRight
+                    || !cluster.x_start.is_finite()
+                    || !cluster.x_end.is_finite()
+                    || cluster.x_start != x
+                    || cluster.x_end < cluster.x_start
+                {
+                    return false;
+                }
+                end = cluster.source.end;
+                x = cluster.x_end;
+            }
+            if end != run.text.len()
+                || x != run.width
+                || run.glyphs.iter().any(|g| {
+                    !g.x.is_finite()
+                        || !g.y.is_finite()
+                        || !g.advance.is_finite()
+                        || g.advance < 0.0
+                })
+            {
+                return false;
+            }
+        }
+        if long
+            .clusters
+            .iter()
+            .any(|c| c.source.start < join && c.source.end > join)
+        {
+            return false;
+        }
+        let prefix_clusters = long.clusters.iter().take_while(|c| c.source.end <= join);
+        if !short.clusters.iter().eq(prefix_clusters)
+            || (long.text.len() > join
+                && !long
+                    .clusters
+                    .iter()
+                    .any(|c| c.source.start == join && c.x_start == short.width))
+        {
+            return false;
+        }
+        short
+            .glyphs
+            .iter()
+            .zip(&long.glyphs)
+            .all(|(a, b)| a.id == b.id && a.x == b.x && a.y == b.y && a.advance == b.advance)
+    }
+
+    fn record_caret_boundary(
+        &mut self,
+        before: &EditSnapshot,
+        origin: Option<SmoothCaretDestination>,
+        kind: CaretBoundaryKind,
+        allowed: bool,
+        text_engine: &mut dyn TextEngine,
+    ) {
+        let qualified = origin
+            .zip(self.caret_boundary_origin())
+            .filter(|(from, to)| {
+                allowed
+                    && before.selection_anchor == before.selection_head
+                    && before.cursor_pos == before.text.len()
+                    && before.text.bytes().all(|b| (0x20..=0x7e).contains(&b))
+                    && match kind {
+                        CaretBoundaryKind::Reveal => to.x > from.x,
+                        CaretBoundaryKind::Conceal => to.x < from.x,
+                    }
+            });
+        let Some((origin, destination)) = qualified else {
+            self.snap_smooth_caret();
+            return;
+        };
+        let old_run = text_engine.shape(&before.text, self.state.layout_cache.font_size());
+        let new_run = text_engine.shape(
+            self.state.document.text(),
+            self.state.layout_cache.font_size(),
+        );
+        let (short, long) = match kind {
+            CaretBoundaryKind::Reveal => (&old_run, &new_run),
+            CaretBoundaryKind::Conceal => (&new_run, &old_run),
+        };
+        if !Self::boundary_prefix_matches(short, long)
+            || old_run.width != origin.x
+            || new_run.width != destination.x
+        {
+            self.snap_smooth_caret();
+            return;
+        }
+        let Some(binding) = new_run.binding.as_ref() else {
+            self.snap_smooth_caret();
+            return;
+        };
+        if let Some(boundary) = self.smooth_caret.boundary.as_mut() {
+            if boundary.kind != kind
+                || boundary.destination != origin
+                || &boundary.binding != binding
+                || boundary
+                    .old_source
+                    .as_ref()
+                    .is_some_and(|source| !source.starts_with(self.state.document.text()))
+            {
+                self.snap_smooth_caret();
+                return;
+            }
+            if !boundary.pending {
+                boundary.origin = origin;
+            }
+            boundary.destination = destination;
+            boundary.pending = true;
+        } else {
+            if self.smooth_caret.handle.is_some()
+                || !self
+                    .smooth_caret
+                    .projection
+                    .is_some_and(|p| p.destination == origin && p.x == origin.x)
+            {
+                self.snap_smooth_caret();
+                return;
+            }
+            self.smooth_caret.boundary = Some(CaretBoundary {
+                kind,
+                old_source: (kind == CaretBoundaryKind::Conceal).then(|| before.text.clone()),
+                source_revision: origin.revision,
+                origin,
+                destination,
+                binding: binding.clone(),
+                metrics: [
+                    new_run.font_size,
+                    new_run.height,
+                    new_run.ascent,
+                    new_run.descent,
+                ],
+                pending: true,
+            });
+        }
+        self.smooth_caret.pending = None;
+    }
+
+    fn update_caret_boundary(
+        &mut self,
+        cx: &mut UpdateContext,
+        mut boundary: CaretBoundary,
+        destination: Option<SmoothCaretDestination>,
+        space: Option<SmoothCaretSpace>,
+        old: Option<SmoothCaretProjection>,
+    ) {
+        let expected_origin = if boundary.pending {
+            boundary.origin
+        } else {
+            boundary.destination
+        };
+        let compatible = !self.smooth_caret.snap
+            && destination == Some(boundary.destination)
+            && self.caret_boundary_origin() == destination
+            && old.zip(space).is_some_and(|(old, space)| {
+                old.space == space && old.destination == expected_origin
+            })
+            && boundary.source_revision <= boundary.destination.revision;
+        let pending = boundary.pending;
+        let mut x = destination.map(|d| d.x);
+        let mut sampled = old.map(|p| p.x);
+        let mut complete = false;
+        if compatible {
+            if let Some(handle) = self.smooth_caret.handle {
+                sampled = match cx.sample_animation::<f32>(handle) {
+                    Some(AnimationSample::Active(value)) if value.is_finite() => Some(value),
+                    Some(AnimationSample::Completed(value)) if value.is_finite() => {
+                        self.smooth_caret.handle = None;
+                        complete = true;
+                        Some(value)
+                    }
+                    _ => None,
+                };
+            }
+            if let Some(from) = sampled {
+                let target = boundary.destination.x;
+                let directed = match boundary.kind {
+                    CaretBoundaryKind::Reveal => from <= target,
+                    CaretBoundaryKind::Conceal => from >= target,
+                };
+                if directed && pending && from != target {
+                    if let Some(handle) = self.smooth_caret.handle.take() {
+                        cx.cancel_animation(handle);
+                    }
+                    if let Ok(Some(handle)) =
+                        cx.try_start_animation(Animation::new(from, target, 0.060, Easing::EaseOut))
+                    {
+                        self.smooth_caret.handle = Some(handle);
+                        boundary.pending = false;
+                        x = Some(from);
+                        self.smooth_caret.boundary = Some(boundary);
+                    }
+                } else if directed && !pending && !complete && self.smooth_caret.handle.is_some() {
+                    x = Some(from);
+                    self.smooth_caret.boundary = Some(boundary);
+                }
+            }
+        }
+        if self.smooth_caret.boundary.is_none() {
+            if let Some(handle) = self.smooth_caret.handle.take() {
+                cx.cancel_animation(handle);
+            }
+        }
+        self.smooth_caret.snap = false;
+        self.smooth_caret.pending = None;
+        self.smooth_caret.projection =
+            destination
+                .zip(space)
+                .zip(x)
+                .map(|((destination, space), x)| SmoothCaretProjection {
+                    destination,
+                    space,
+                    x,
+                });
+        if pending
+            || self.smooth_caret.boundary.is_none()
+            || old.map(|p| p.x) != self.smooth_caret.projection.map(|p| p.x)
+        {
+            cx.invalidate_paint();
+        }
+    }
+
+    fn paint_caret_boundary(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        viewport: RectF,
+        text_top_y: f32,
+        font_size: f32,
+        caret_height: f32,
+        caret_color: Color,
+    ) -> bool {
+        let Some(boundary) = self.smooth_caret.boundary.as_ref() else {
+            return false;
+        };
+        let Some(projection) = self.smooth_caret.projection else {
+            return false;
+        };
+        if self.smooth_caret.snap
+            || boundary.pending
+            || self.caret_boundary_origin() != Some(boundary.destination)
+            || projection.destination != boundary.destination
+        {
+            return false;
+        }
+        let Some(geometry) = cx.own_presentation_geometry() else {
+            return false;
+        };
+        let space = cx
+            .appearance_facts()
+            .and_then(|facts| self.smooth_space(geometry, facts, cx.theme));
+        if geometry.rect != rect || space != Some(projection.space) {
+            return false;
+        }
+        let current = cx.text_engine.shape(self.state.document.text(), font_size);
+        if current.binding.as_ref() != Some(&boundary.binding)
+            || [
+                current.font_size,
+                current.height,
+                current.ascent,
+                current.descent,
+            ] != boundary.metrics
+            || current.width != boundary.destination.x
+        {
+            return false;
+        }
+        let run = match boundary.kind {
+            CaretBoundaryKind::Reveal => current,
+            CaretBoundaryKind::Conceal => {
+                let Some(source) = boundary.old_source.as_deref() else {
+                    return false;
+                };
+                let old = cx.text_engine.shape(source, font_size);
+                if !Self::boundary_prefix_matches(&current, &old) {
+                    return false;
+                }
+                old
+            }
+        };
+        let text_x = if boundary.destination.x <= viewport.width {
+            viewport.x
+        } else {
+            viewport.x - self.state.scroll_x
+        };
+        let boundary_x = snap_to_physical(text_x + projection.x, cx.scale_factor);
+        if !boundary_x.is_finite()
+            || boundary_x < viewport.x
+            || boundary_x > viewport.x + viewport.width
+        {
+            return false;
+        }
+        cx.scene.begin_clip(
+            RectF::new(
+                viewport.x,
+                viewport.y,
+                boundary_x - viewport.x,
+                viewport.height,
+            ),
+            None,
+        );
+        cx.text_engine.draw(
+            &run,
+            text_x,
+            text_top_y,
+            cx.theme.colors.typography.primary,
+            LAYER_CONTENT + 2,
+            cx.scene,
+        );
+        cx.scene.end_clip();
+        if cx.has_capture() && self.blink_caret_visible.get() {
+            let empty = cx.text_engine.shape("", font_size);
+            cx.text_engine.draw_with_backgrounds(
+                &empty,
+                text_x,
+                text_top_y,
+                cx.theme.colors.typography.primary,
+                vec![TextBackgroundSpan {
+                    x_offset: boundary_x - text_x,
+                    y_offset: 0.0,
+                    width: cx.theme.typography.caret_thickness,
+                    height: caret_height,
+                    color: caret_color,
+                }],
+                LAYER_CONTENT + 3,
+                cx.scene,
+            );
+        }
+        true
+    }
+
     /// Fire the on_change callback with the current text.
     fn fire_on_change(&mut self) {
         if let Some(cb) = &mut self.on_change {
@@ -408,6 +1088,7 @@ impl TextField {
 
     /// Enable or disable SecureEntry password masking.
     pub fn set_password(&mut self, is_password: bool) {
+        self.snap_smooth_caret();
         if self.config.is_password != is_password {
             self.config.is_password = is_password;
             self.layout_dirty.set(true);
@@ -576,6 +1257,18 @@ impl TextField {
 
         // Draw text or placeholder with integrated selection/caret backgrounds
         let text = self.state.document.text();
+        if self.paint_caret_boundary(
+            cx,
+            rect,
+            text_viewport,
+            text_top_y,
+            font_size,
+            caret_height,
+            caret_color,
+        ) {
+            cx.scene.end_clip();
+            return;
+        }
         if !text.is_empty() {
             if self.layout_dirty.get() {
                 // Cache is stale (mutation between layout and paint, or a
@@ -721,7 +1414,8 @@ impl TextField {
                     }
 
                     if cx.has_capture() && self.blink_caret_visible.get() {
-                        let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
+                        let caret_x_logical =
+                            self.painted_caret_x(cx, rect, self.caret_x_from_boundaries(caret_idx));
                         backgrounds.push(TextBackgroundSpan {
                             x_offset: caret_x_logical,
                             y_offset: 0.0,
@@ -764,7 +1458,7 @@ impl TextField {
             if cx.has_capture() && self.blink_caret_visible.get() {
                 let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
-                    x_offset: 0.0,
+                    x_offset: self.painted_caret_x(cx, rect, 0.0),
                     y_offset: 0.0,
                     width: t.typography.caret_thickness,
                     height: caret_height,
@@ -786,7 +1480,7 @@ impl TextField {
             if cx.has_capture() && self.blink_caret_visible.get() {
                 let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
-                    x_offset: 0.0,
+                    x_offset: self.painted_caret_x(cx, rect, 0.0),
                     y_offset: 0.0,
                     width: t.typography.caret_thickness,
                     height: caret_height,
@@ -813,6 +1507,7 @@ impl TextField {
     /// When embedded, the TextField skips painting its own background and border,
     /// rendering only text, caret, and selection. The host control owns the outer shell.
     pub(crate) fn set_embedded(&mut self, embedded: bool) {
+        self.snap_smooth_caret();
         self.embedded = embedded;
     }
 
@@ -833,6 +1528,7 @@ impl TextField {
     /// Clear text content without requiring tree context.
     /// Preserves capture/focus state. For use by embedded hosts (e.g. TagInput).
     pub(crate) fn clear_document(&mut self) {
+        self.snap_smooth_caret();
         self.state.document.set_text("");
         self.state.cursor.pos = 0;
         self.state.selection.anchor = 0;
@@ -842,6 +1538,7 @@ impl TextField {
 
     /// Select all text in the field.
     pub fn select_all(&mut self) {
+        self.snap_smooth_caret();
         let text_len = self.state.document.text().len();
         crate::core::text_edit_delegate::select_all(
             &mut self.state.cursor,
@@ -852,6 +1549,7 @@ impl TextField {
 
     /// Replace the entire text content programmatically.
     pub fn set_text(&mut self, text: &str) {
+        self.snap_smooth_caret();
         let text = self.clamp_text_to_max_len(text);
         self.state.document.set_text(&text);
         self.state.cursor.pos = text.len();
@@ -960,6 +1658,7 @@ impl TextField {
             &self.layout_dirty,
         );
         if performed {
+            self.snap_smooth_caret();
             self.state.document.mark_modified();
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
             self.layout_dirty.set(true);
@@ -985,6 +1684,7 @@ impl TextField {
             &self.layout_dirty,
         );
         if performed {
+            self.snap_smooth_caret();
             self.state.document.mark_modified();
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
             self.layout_dirty.set(true);
@@ -1675,6 +2375,56 @@ impl Widget for TextField {
             return false;
         }
 
+        if self.smooth_caret_enabled {
+            let boundary = self.has_active_selection()
+                || match event {
+                    Event::Ime(_) => true,
+                    Event::Pointer(pe) => {
+                        pe.kind != PointerEventKind::Move
+                            || self.state.drag_mode != TextFieldDragMode::None
+                    }
+                    Event::Text(te) => te.modifiers.ctrl || te.modifiers.alt || te.modifiers.meta,
+                    Event::Key(ke) if ke.is_down => {
+                        // INV-101-SC-REPEAT: only the event's verified repeat flag qualifies.
+                        (ke.is_repeat
+                            && !(matches!(ke.key_code, KeyCode::Space | KeyCode::Backspace)
+                                && !ke.modifiers.shift
+                                && !ke.modifiers.ctrl
+                                && !ke.modifiers.alt
+                                && !ke.modifiers.meta
+                                && self.caret_boundary_origin().is_some())
+                            && matches!(
+                                ke.key_code,
+                                KeyCode::Space
+                                    | KeyCode::Left
+                                    | KeyCode::Right
+                                    | KeyCode::Home
+                                    | KeyCode::End
+                                    | KeyCode::Backspace
+                                    | KeyCode::Delete
+                            ))
+                            || ke.modifiers.ctrl
+                            || ke.modifiers.alt
+                            || ke.modifiers.meta
+                            || (ke.modifiers.shift
+                                && matches!(
+                                    ke.key_code,
+                                    KeyCode::Left
+                                        | KeyCode::Right
+                                        | KeyCode::Home
+                                        | KeyCode::End
+                                        | KeyCode::Backspace
+                                        | KeyCode::Delete
+                                ))
+                            || matches!(ke.key_code, KeyCode::Enter | KeyCode::Escape)
+                    }
+                    _ => false,
+                };
+            if boundary {
+                self.snap_smooth_caret();
+            }
+        }
+
         let policy = TextEditPolicy {
             enabled: self.config.is_enabled,
             read_only: self.config.is_read_only,
@@ -1831,6 +2581,7 @@ impl Widget for TextField {
                 key_code,
                 modifiers,
                 is_down: true,
+                is_repeat,
                 ..
             }) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
                 // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
@@ -1838,6 +2589,21 @@ impl Widget for TextField {
                     self.rebuild_layout_cache_now(cx.text_engine());
                 }
                 let boundaries = self.state.layout_cache.boundaries();
+                let eligible_navigation = self.smooth_caret_enabled
+                    && !*is_repeat
+                    && !modifiers.shift
+                    && !modifiers.ctrl
+                    && !modifiers.alt
+                    && !modifiers.meta
+                    && matches!(
+                        key_code,
+                        KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End
+                    );
+                let navigation_before = if eligible_navigation {
+                    self.smooth_destination()
+                } else {
+                    None
+                };
                 let mut cursor_moved = false;
 
                 match key_code {
@@ -1908,6 +2674,7 @@ impl Widget for TextField {
                     }
                     KeyCode::Backspace => {
                         let edit_kind = delegate::edit_kind_for_backspace(&self.state.selection);
+                        let boundary_origin = self.caret_boundary_origin();
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
                         if modifiers.alt || modifiers.ctrl {
@@ -1925,13 +2692,30 @@ impl Widget for TextField {
                                 boundaries,
                             );
                         }
-                        self.record_edit(before, edit_kind, timestamp);
-                        self.state.document.mark_modified();
-                        self.layout_dirty.set(true);
-                        self.state.layout_cache.mark_stale();
-                        self.rebuild_layout_cache_now(cx.text_engine());
-                        cx.invalidate_layout();
-                        self.fire_on_change();
+                        if before.text != self.state.document.text() {
+                            self.state.document.mark_modified();
+                            self.layout_dirty.set(true);
+                            self.state.layout_cache.mark_stale();
+                            self.rebuild_layout_cache_now(cx.text_engine());
+                            self.record_caret_boundary(
+                                &before,
+                                boundary_origin,
+                                CaretBoundaryKind::Conceal,
+                                !modifiers.shift
+                                    && !modifiers.ctrl
+                                    && !modifiers.alt
+                                    && !modifiers.meta,
+                                cx.text_engine(),
+                            );
+                            self.record_edit(before, edit_kind, timestamp);
+                            cx.invalidate_layout();
+                            self.fire_on_change();
+                        } else if before.selection_anchor != self.state.selection.anchor
+                            || before.selection_head != self.state.selection.head
+                            || *is_repeat
+                        {
+                            self.snap_smooth_caret();
+                        }
                         cursor_moved = true;
                     }
                     KeyCode::Delete => {
@@ -1953,21 +2737,32 @@ impl Widget for TextField {
                                 boundaries,
                             );
                         }
-                        self.record_edit(before, edit_kind, timestamp);
-                        self.state.document.mark_modified();
-                        self.layout_dirty.set(true);
-                        self.state.layout_cache.mark_stale();
-                        self.rebuild_layout_cache_now(cx.text_engine());
-                        cx.invalidate_layout();
-                        self.fire_on_change();
+                        if before.text != self.state.document.text() {
+                            self.record_edit(before, edit_kind, timestamp);
+                            self.state.document.mark_modified();
+                            self.layout_dirty.set(true);
+                            self.state.layout_cache.mark_stale();
+                            self.rebuild_layout_cache_now(cx.text_engine());
+                            cx.invalidate_layout();
+                            self.fire_on_change();
+                            self.snap_smooth_caret();
+                        } else if before.selection_anchor != self.state.selection.anchor
+                            || before.selection_head != self.state.selection.head
+                        {
+                            self.snap_smooth_caret();
+                        }
                         cursor_moved = true;
                     }
                     // Space is treated as text input (prevents activation fallback)
                     KeyCode::Space => {
                         if !self.can_insert_text(" ") {
+                            if *is_repeat {
+                                self.snap_smooth_caret();
+                            }
                             return true;
                         }
                         let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
+                        let boundary_origin = self.caret_boundary_origin();
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
                         delegate::perform_text_insert(
@@ -1977,13 +2772,30 @@ impl Widget for TextField {
                             boundaries,
                             " ",
                         );
-                        self.record_edit(before, edit_kind, timestamp);
-                        self.state.document.mark_modified();
-                        self.layout_dirty.set(true);
-                        self.state.layout_cache.mark_stale();
-                        self.rebuild_layout_cache_now(cx.text_engine());
-                        cx.invalidate_layout();
-                        self.fire_on_change();
+                        if before.text != self.state.document.text() {
+                            self.state.document.mark_modified();
+                            self.layout_dirty.set(true);
+                            self.state.layout_cache.mark_stale();
+                            self.rebuild_layout_cache_now(cx.text_engine());
+                            self.record_caret_boundary(
+                                &before,
+                                boundary_origin,
+                                CaretBoundaryKind::Reveal,
+                                !modifiers.shift
+                                    && !modifiers.ctrl
+                                    && !modifiers.alt
+                                    && !modifiers.meta,
+                                cx.text_engine(),
+                            );
+                            self.record_edit(before, edit_kind, timestamp);
+                            cx.invalidate_layout();
+                            self.fire_on_change();
+                        } else if before.selection_anchor != self.state.selection.anchor
+                            || before.selection_head != self.state.selection.head
+                            || *is_repeat
+                        {
+                            self.snap_smooth_caret();
+                        }
                         return true;
                     }
                     _ => {}
@@ -1991,6 +2803,16 @@ impl Widget for TextField {
 
                 if cursor_moved {
                     self.reset_caret_blink(cx);
+                    if eligible_navigation {
+                        match (navigation_before, self.smooth_destination()) {
+                            (Some(before), Some(after)) if before.revision == after.revision => {
+                                if before.x != after.x {
+                                    self.record_smooth_destination();
+                                }
+                            }
+                            _ => self.snap_smooth_caret(),
+                        }
+                    }
                 }
                 cursor_moved
             }
@@ -2165,6 +2987,7 @@ impl Widget for TextField {
                 if self.layout_dirty.get() {
                     self.rebuild_layout_cache_now(cx.text_engine());
                 }
+                let boundary_origin = self.caret_boundary_origin();
                 let boundaries = self.state.layout_cache.boundaries();
                 delegate::perform_text_insert(
                     self.state.document.content_mut(),
@@ -2173,14 +2996,32 @@ impl Widget for TextField {
                     boundaries,
                     &text_event.text,
                 );
-                self.record_edit(before, edit_kind, timestamp);
-                self.state.document.mark_modified();
-                self.reset_caret_blink(cx);
-                self.layout_dirty.set(true);
-                self.state.layout_cache.mark_stale();
-                self.rebuild_layout_cache_now(cx.text_engine());
-                self.fire_on_change();
-                cx.invalidate_layout();
+                if before.text != self.state.document.text() {
+                    self.state.document.mark_modified();
+                    self.reset_caret_blink(cx);
+                    self.layout_dirty.set(true);
+                    self.state.layout_cache.mark_stale();
+                    self.rebuild_layout_cache_now(cx.text_engine());
+                    self.record_caret_boundary(
+                        &before,
+                        boundary_origin,
+                        CaretBoundaryKind::Reveal,
+                        !text_event.modifiers.ctrl
+                            && !text_event.modifiers.alt
+                            && !text_event.modifiers.meta,
+                        cx.text_engine(),
+                    );
+                    self.record_edit(before, edit_kind, timestamp);
+                    self.fire_on_change();
+                    cx.invalidate_layout();
+                } else {
+                    if before.selection_anchor != self.state.selection.anchor
+                        || before.selection_head != self.state.selection.head
+                    {
+                        self.snap_smooth_caret();
+                    }
+                    self.reset_caret_blink(cx);
+                }
                 true
             }
             // SPEC-HAL-055 Stage 1.1: IME composition events
@@ -2260,6 +3101,7 @@ impl Widget for TextField {
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         self.caret_animation_demand = cx.appearance_facts().map(|facts| facts.keyboard_captured());
+        self.update_smooth_caret(cx);
     }
 
     fn needs_animation(&self) -> bool {
@@ -2267,6 +3109,7 @@ impl Widget for TextField {
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
+        self.snap_smooth_caret();
         tracing::info!("TextField: on_focus");
         self.focused = true;
         self.blink_caret_visible.set(true);
@@ -2274,6 +3117,7 @@ impl Widget for TextField {
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.snap_smooth_caret();
         tracing::info!("TextField: on_blur");
         self.focused = false;
         self.blink_caret_visible.set(false);
@@ -2300,6 +3144,7 @@ impl Widget for TextField {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.snap_smooth_caret();
         if self.select_all_on_capture {
             self.select_all();
         }
@@ -2308,6 +3153,7 @@ impl Widget for TextField {
     }
 
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        self.snap_smooth_caret();
         // SPEC-HAL-328 §3.2: capture release is the framework's domain.
         // This is the notification — the widget reacts to capture loss
         // without consulting Escape itself (framework already intercepted).
@@ -2752,5 +3598,730 @@ mod tests {
         ));
         assert_eq!((changes.get(), submits.get(), cancels.get()), (0, 0, 2));
         assert!(!router.continuous_frames_requested());
+    }
+}
+
+#[cfg(test)]
+mod smooth_caret_tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::event::{
+        FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, WindowId,
+    };
+    use crate::core::event_router::EventRouter;
+    use crate::core::icons::builtin_registry;
+    use crate::core::scene::SceneNode;
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::runtime::actions::ActionId;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use crate::widgets::{flex::Flex, label::Label};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    struct Fixture {
+        tree: WidgetTree,
+        root: NodeId,
+        field: NodeId,
+        peer: TreeWidgetId,
+        owner: TreeWidgetId,
+        theme: Theme,
+        text: FontManagerTextEngine,
+        router: EventRouter,
+        domains: InteractionDomains,
+        harness: RetainedSceneTestHarness,
+        time: Instant,
+        now: f64,
+        width: f32,
+    }
+
+    impl Fixture {
+        fn new(enabled: bool) -> Self {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let field = tree.add_child(
+                root,
+                Box::new(
+                    TextField::new()
+                        .with_text("abc")
+                        .with_smooth_caret_prototype(enabled),
+                ),
+                None,
+                0,
+            );
+            let peer_node = tree.add_child(root, Box::new(Label::new("Unchanged peer")), None, 1);
+            let owner = tree.node(field).unwrap().id;
+            let peer = tree.node(peer_node).unwrap().id;
+            let mut result = Self {
+                tree,
+                root,
+                field,
+                peer,
+                owner,
+                theme: Theme::default(),
+                text: FontManagerTextEngine::new(),
+                router: EventRouter::new(),
+                domains: InteractionDomains::new(),
+                harness: RetainedSceneTestHarness::new(),
+                time: Instant::now(),
+                now: 0.0,
+                width: 360.0,
+            };
+            result.tick(0.0);
+            result.router.request_focus_for_widget(
+                &mut result.tree,
+                owner,
+                result.domains.primary_state_mut(),
+            );
+            assert!(result.router.handle_engine_action(
+                &mut result.tree,
+                ActionId::ENTER_WIDGET,
+                Some(root),
+                result.domains.primary_state_mut(),
+                &mut result.text,
+                None,
+            ));
+            result.tick(0.001);
+            result
+        }
+
+        fn field(&self) -> &TextField {
+            self.tree
+                .node(self.field)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref()
+                .unwrap()
+        }
+
+        fn field_mut(&mut self) -> &mut TextField {
+            self.tree
+                .node_mut(self.field)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut()
+                .unwrap()
+        }
+
+        fn tick(&mut self, now: f64) {
+            self.now = now;
+            self.harness.advance_transition_time(now);
+            self.harness.frame_with_appearance(
+                &mut self.tree,
+                self.root,
+                Constraints::tight(Size::new(self.width, 90.0)),
+                &self.theme,
+                &mut self.text,
+                &builtin_registry(),
+                &self.domains,
+                WindowId::PRIMARY,
+            );
+        }
+
+        fn route(&mut self, event: FusedInputEvent) {
+            self.router.set_frame_time_ms((self.now * 1000.0) as u64);
+            self.router.route_input_event(
+                &mut self.tree,
+                event,
+                Some(self.root),
+                &mut self.text,
+                Some(self.harness.animation_context()),
+                self.domains.primary_state_mut(),
+                &mut BindingRegistry::new(),
+            );
+            // Distinct admissions must not imitate a Key/Text pair at one transport time.
+            self.time += std::time::Duration::from_nanos(1);
+        }
+
+        fn insert(&mut self, text: &str) {
+            self.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: self.time,
+                text: text.into(),
+                modifiers: Modifiers::default(),
+            });
+        }
+
+        fn key(&mut self, key_code: KeyCode, modifiers: Modifiers) {
+            self.key_with_repeat(key_code, modifiers, false);
+        }
+
+        fn key_with_repeat(&mut self, key_code: KeyCode, modifiers: Modifiers, repeat: bool) {
+            self.route(FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: self.time,
+                key_code,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                modifiers,
+                repeat,
+            });
+        }
+
+        fn painted_x(&self) -> f32 {
+            fn find(nodes: &[SceneNode]) -> Option<f32> {
+                for node in nodes {
+                    let found = match node {
+                        SceneNode::Text(text) => text.backgrounds.last().map(|b| b.x_offset),
+                        SceneNode::Clip(clip) => find(&clip.children),
+                        SceneNode::RetainedFragment(fragment) => find(&fragment.children),
+                        _ => None,
+                    };
+                    if found.is_some() {
+                        return found;
+                    }
+                }
+                None
+            }
+            find(&self.harness.local_fragment(self.owner).unwrap()).expect("actual painted caret")
+        }
+
+        fn canonical_x(&self) -> f32 {
+            self.field()
+                .caret_x_from_boundaries(self.field().state.cursor.pos)
+        }
+    }
+
+    #[test]
+    fn caret_boundary_p6_smoke() {
+        fn presentation(f: &Fixture) -> (String, f32, f32) {
+            fn collect(
+                nodes: &[SceneNode],
+                clip: Option<RectF>,
+                text: &mut Option<(String, f32)>,
+                caret: &mut Option<f32>,
+            ) {
+                for node in nodes {
+                    match node {
+                        SceneNode::Clip(n) => collect(&n.children, Some(n.rect), text, caret),
+                        SceneNode::RetainedFragment(n) => collect(&n.children, clip, text, caret),
+                        SceneNode::Text(n) => {
+                            if !n.text.is_empty() {
+                                let clip = clip.expect("actual nested whole-run clip");
+                                *text = Some((n.text.clone(), clip.x + clip.width));
+                                assert_eq!(n.z_index, LAYER_CONTENT + 2);
+                            }
+                            if let Some(background) = n.backgrounds.last() {
+                                *caret = Some(n.position.x + background.x_offset);
+                                assert_eq!(n.z_index, LAYER_CONTENT + 3);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let (mut text, mut caret) = (None, None);
+            collect(
+                &f.harness.local_fragment(f.owner).unwrap(),
+                None,
+                &mut text,
+                &mut caret,
+            );
+            let (source, edge) = text.expect("actual whole string");
+            (source, edge, caret.expect("separate text-native caret"))
+        }
+
+        let mut f = Fixture::new(true);
+        let origin = f.canonical_x();
+        f.insert("d");
+        assert_eq!(f.field().text(), "abcd", "logical insertion is immediate");
+        f.tick(0.010);
+        let first = f.field().smooth_caret.handle.expect("60 ms Timeline leg");
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, origin);
+        let (source, edge, caret) = presentation(&f);
+        assert_eq!(source, "abcd");
+        assert_eq!(edge, caret, "one physical clip/caret boundary");
+        f.tick(0.030);
+        let projection = f.field().smooth_caret.projection.unwrap();
+        assert!(projection.x > origin && projection.x < f.canonical_x());
+        assert_eq!(f.field().smooth_caret.handle, Some(first));
+        let (_, edge, caret) = presentation(&f);
+        assert_eq!(edge, caret);
+        // Use the nominal 60 ms deadline; adding an f32 duration to an f64
+        // start can round the subsequent elapsed subtraction just below it.
+        f.tick(0.070);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
+
+        f.key(KeyCode::Backspace, Modifiers::default());
+        assert_eq!(f.field().text(), "abc", "logical deletion is immediate");
+        f.tick(0.070);
+        assert_eq!(
+            presentation(&f).0,
+            "abcd",
+            "only owned old visual source persists"
+        );
+        f.tick(0.080);
+        let before_repeat = f.field().smooth_caret.projection.unwrap().x;
+        f.key_with_repeat(KeyCode::Backspace, Modifiers::default(), true);
+        assert_eq!(f.field().text(), "ab");
+        f.tick(0.080);
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, before_repeat);
+        assert_eq!(
+            f.field()
+                .smooth_caret
+                .boundary
+                .as_ref()
+                .unwrap()
+                .old_source
+                .as_deref(),
+            Some("abcd")
+        );
+        let (source, edge, caret) = presentation(&f);
+        assert_eq!(source, "abcd");
+        assert_eq!(edge, caret);
+        f.tick(0.140);
+        assert!(f.field().smooth_caret.boundary.is_none());
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert_eq!(f.painted_x(), f.canonical_x());
+
+        f.insert("é");
+        f.tick(0.140);
+        assert_eq!(f.field().text(), "abé");
+        assert!(
+            f.field().smooth_caret.boundary.is_none(),
+            "ambiguous prototype source snaps"
+        );
+        let mut disabled = Fixture::new(false);
+        disabled.insert("d");
+        disabled.tick(0.010);
+        assert!(disabled.field().smooth_caret.boundary.is_none());
+        assert!(disabled.field().smooth_caret.handle.is_none());
+    }
+
+    #[test]
+    fn smooth_caret_navigation_retargets_current_value_without_logical_backlog() {
+        let mut f = Fixture::new(true);
+        let from = f.painted_x();
+        f.key(KeyCode::Left, Modifiers::default());
+        assert_eq!(f.field().text(), "abc");
+        assert_eq!(f.field().state.cursor.pos, 2);
+        f.tick(0.010);
+        let peer = f.harness.local_fragment(f.peer).unwrap();
+        let first = f.field().smooth_caret.handle.expect("real Timeline leg");
+        let target = f.canonical_x();
+        assert_eq!(f.painted_x(), from, "same-frame exact from");
+        f.tick(0.0425);
+        let middle = from + (target - from) * 0.75;
+        assert!((f.painted_x() - middle).abs() < 0.001);
+        assert!(Arc::ptr_eq(
+            &peer,
+            &f.harness.local_fragment(f.peer).unwrap()
+        ));
+        f.key(KeyCode::Left, Modifiers::default());
+        f.key(KeyCode::Left, Modifiers::default());
+        assert_eq!(f.field().text(), "abc");
+        assert_eq!(f.field().state.cursor.pos, 0);
+        f.tick(0.0425);
+        let second = f.field().smooth_caret.handle.unwrap();
+        assert_ne!(first, second);
+        assert!(
+            (f.painted_x() - middle).abs() < 0.001,
+            "retarget from current sample"
+        );
+        let peer = f.harness.local_fragment(f.peer).unwrap();
+        f.tick(0.1065);
+        assert!(f.field().smooth_caret.handle.is_some());
+        assert_ne!(f.painted_x(), f.canonical_x());
+        // Timeline's public duration is f32, promoted to its f64 frame clock.
+        f.tick(0.0425 + f64::from(0.065_f32));
+        assert_eq!(f.painted_x(), f.canonical_x());
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.pending.is_none());
+        assert!(Arc::ptr_eq(
+            &peer,
+            &f.harness.local_fragment(f.peer).unwrap()
+        ));
+    }
+
+    #[test]
+    fn smooth_caret_disabled_and_rejected_input_preserve_existing_behavior() {
+        let mut static_field = Fixture::new(false);
+        static_field.key(KeyCode::Home, Modifiers::default());
+        static_field.tick(0.010);
+        assert_eq!(static_field.painted_x(), static_field.canonical_x());
+        assert!(static_field.field().smooth_caret.handle.is_none());
+        assert!(static_field.field().smooth_caret.projection.is_none());
+
+        for (navigation, no_op_navigation, no_op_delete) in [
+            (KeyCode::Home, KeyCode::Left, KeyCode::Backspace),
+            (KeyCode::End, KeyCode::Right, KeyCode::Delete),
+        ] {
+            let mut f = Fixture::new(true);
+            if navigation == KeyCode::End {
+                f.key(KeyCode::Home, Modifiers::default());
+                f.tick(0.005);
+            }
+            f.tick(0.075);
+            let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+            let changes_for_callback = changes.clone();
+            f.field_mut()
+                .set_on_change(move |_| changes_for_callback.set(changes_for_callback.get() + 1));
+            f.key(navigation, Modifiers::default());
+            f.tick(0.080);
+            let handle = f.field().smooth_caret.handle.unwrap();
+            let version = f.field().state.document.version();
+            f.field_mut().set_input_filter(|c| c != 'x');
+            f.field_mut().config.max_len_bytes = Some(3);
+            f.insert("x"); // Rejected by the filter.
+            f.insert(""); // Accepted empty insertion is still a semantic no-op.
+            f.key(KeyCode::Space, Modifiers::default()); // Rejected by max length.
+            f.key(no_op_navigation, Modifiers::default());
+            f.key(no_op_delete, Modifiers::default());
+            assert_eq!(f.field().state.document.version(), version);
+            assert_eq!(changes.get(), 0);
+            f.tick(0.090);
+            assert_eq!(f.field().smooth_caret.handle, Some(handle));
+            assert_eq!(f.field().text(), "abc");
+            f.tick(0.144);
+            assert_eq!(f.field().smooth_caret.handle, Some(handle));
+            assert_ne!(f.painted_x(), f.canonical_x());
+            f.tick(0.080 + f64::from(0.065_f32));
+            assert_eq!(f.painted_x(), f.canonical_x());
+            assert!(f.field().smooth_caret.handle.is_none());
+        }
+    }
+
+    #[test]
+    fn smooth_caret_verified_key_repeats_snap_with_immediate_editing() {
+        for (key, expected_text, expected_pos) in [
+            (KeyCode::Space, "a bc", 2),
+            (KeyCode::Left, "abc", 0),
+            (KeyCode::Right, "abc", 2),
+            (KeyCode::Home, "abc", 0),
+            (KeyCode::End, "abc", 3),
+            (KeyCode::Backspace, "bc", 0),
+            (KeyCode::Delete, "ac", 1),
+        ] {
+            for enabled in [false, true] {
+                let mut f = Fixture::new(enabled);
+                f.key(KeyCode::Home, Modifiers::default());
+                f.tick(0.005);
+                f.tick(0.075);
+                f.key(KeyCode::Right, Modifiers::default());
+                f.tick(0.080);
+                f.tick(0.090);
+                let old = f.field().smooth_caret.handle;
+                assert_eq!(old.is_some(), enabled);
+
+                f.key_with_repeat(key, Modifiers::default(), true);
+                assert_eq!(f.field().text(), expected_text);
+                assert_eq!(f.field().state.cursor.pos, expected_pos);
+                assert_eq!(f.field().smooth_caret.snap, enabled);
+                assert_eq!(f.field().smooth_caret.handle, old, "cancel only in Update");
+                assert!(f.field().smooth_caret.pending.is_none());
+
+                f.tick(0.100); // Before the old leg's 0.145 completion deadline.
+                assert_eq!(f.painted_x(), f.canonical_x());
+                assert!(f.field().smooth_caret.handle.is_none());
+                assert!(f.field().smooth_caret.pending.is_none());
+                if let Some(old) = old {
+                    assert!(matches!(
+                        f.harness.animation_context().sample::<f32>(old),
+                        AnimationSample::Cancelled
+                    ));
+                } else {
+                    assert!(f.field().smooth_caret.projection.is_none());
+                }
+                f.tick(0.110);
+                assert_eq!(f.painted_x(), f.canonical_x());
+                assert!(f.field().smooth_caret.handle.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn smooth_caret_equal_and_rejected_repeats_cancel_the_old_leg() {
+        for key in [KeyCode::Right, KeyCode::End, KeyCode::Space] {
+            let mut f = Fixture::new(true);
+            f.key(KeyCode::Home, Modifiers::default());
+            f.tick(0.005);
+            f.tick(0.075);
+            f.key(KeyCode::End, Modifiers::default());
+            f.tick(0.080);
+            let old = f.field().smooth_caret.handle.unwrap();
+            f.field_mut().config.max_len_bytes = Some(3);
+            f.key_with_repeat(key, Modifiers::default(), true);
+            assert_eq!(f.field().text(), "abc");
+            assert_eq!(f.field().state.cursor.pos, 3);
+            assert_eq!(f.field().smooth_caret.handle, Some(old));
+            f.tick(0.090);
+            assert_eq!(f.painted_x(), f.canonical_x());
+            assert!(f.field().smooth_caret.handle.is_none());
+            assert!(matches!(
+                f.harness.animation_context().sample::<f32>(old),
+                AnimationSample::Cancelled
+            ));
+        }
+
+        for key in [KeyCode::Backspace, KeyCode::Delete, KeyCode::Space] {
+            let mut f = Fixture::new(true);
+            f.field_mut().apply_availability_policy(true, true);
+            f.tick(0.010);
+            f.key(KeyCode::Left, Modifiers::default());
+            f.tick(0.020);
+            let old = f.field().smooth_caret.handle.unwrap();
+            f.key_with_repeat(key, Modifiers::default(), true);
+            assert_eq!(f.field().text(), "abc");
+            assert_eq!(f.field().state.cursor.pos, 2);
+            assert_eq!(f.field().smooth_caret.handle, Some(old));
+            f.tick(0.030);
+            assert_eq!(f.painted_x(), f.canonical_x());
+            assert!(f.field().smooth_caret.handle.is_none());
+            assert!(matches!(
+                f.harness.animation_context().sample::<f32>(old),
+                AnimationSample::Cancelled
+            ));
+        }
+    }
+
+    #[test]
+    fn smooth_caret_content_edit_batch_stays_static_until_a_new_navigation() {
+        let mut f = Fixture::new(true);
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.010);
+        let old = f.field().smooth_caret.handle.unwrap();
+        f.insert("e");
+        f.key(KeyCode::Home, Modifiers::default());
+        assert_eq!(f.field().text(), "abec");
+        assert_eq!(f.field().state.cursor.pos, 0);
+        f.tick(0.020);
+        assert_eq!(f.painted_x(), f.canonical_x());
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(matches!(
+            f.harness.animation_context().sample::<f32>(old),
+            AnimationSample::Cancelled
+        ));
+
+        f.key(KeyCode::Right, Modifiers::default());
+        f.tick(0.030);
+        assert!(f.field().smooth_caret.handle.is_some());
+        f.key(KeyCode::Delete, Modifiers::default());
+        f.key(KeyCode::End, Modifiers::default());
+        assert_eq!(f.field().text(), "aec");
+        assert_eq!(f.field().state.cursor.pos, 3);
+        f.tick(0.040);
+        assert_eq!(f.painted_x(), f.canonical_x());
+        assert!(f.field().smooth_caret.handle.is_none());
+
+        f.key_with_repeat(KeyCode::Space, Modifiers::default(), true);
+        f.tick(0.050);
+        assert_eq!(f.field().text(), "aec ");
+        assert_eq!(f.painted_x(), f.canonical_x());
+        assert!(f.field().smooth_caret.handle.is_none());
+        f.route(FusedInputEvent::KeyUp {
+            window_id: WindowId::PRIMARY,
+            time: f.time,
+            key_code: KeyCode::Space,
+            physical_key: PhysicalKeyCode::Unknown,
+            reservation: None,
+            modifiers: Modifiers::default(),
+        });
+        f.tick(0.060);
+        f.tick(0.070);
+        assert_eq!(f.painted_x(), f.canonical_x());
+        assert!(f.field().smooth_caret.handle.is_none());
+
+        let from = f.painted_x();
+        f.key(KeyCode::Left, Modifiers::default());
+        assert_eq!(f.field().state.cursor.pos, 3);
+        f.tick(0.080);
+        let next = f.field().smooth_caret.handle.unwrap();
+        assert_ne!(old, next);
+        assert_eq!(f.painted_x(), from);
+        f.tick(0.080 + f64::from(0.065_f32));
+        assert_eq!(f.painted_x(), f.canonical_x());
+        assert!(f.field().smooth_caret.handle.is_none());
+    }
+
+    #[test]
+    fn smooth_caret_geometry_change_snaps_first_paint_and_retires_next_update() {
+        let mut f = Fixture::new(true);
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.010);
+        assert!(f.field().smooth_caret.handle.is_some());
+        f.width = 280.0; // Canonical Layout discovers this after ordinary Update.
+        f.tick(0.030);
+        assert_eq!(f.painted_x(), f.canonical_x());
+        f.tick(0.035);
+        assert!(f.field().smooth_caret.handle.is_none());
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.050);
+        assert!(
+            f.field().smooth_caret.handle.is_some(),
+            "new qualified origin can animate"
+        );
+    }
+
+    #[test]
+    fn smooth_caret_selection_ime_configuration_and_capture_boundaries_cancel() {
+        let mut f = Fixture::new(true);
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.010);
+        f.key(
+            KeyCode::Left,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        f.insert("z"); // Selection boundary dominates later accepted input in the batch.
+        f.tick(0.020);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert_eq!(f.painted_x(), f.canonical_x());
+
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.030);
+        assert!(f.field().smooth_caret.handle.is_some());
+        // IME is delivered through its existing target EventContext, with real Capture held.
+        let tree_ptr = &mut f.tree as *mut WidgetTree;
+        let mut cx = EventContext::new(
+            f.owner,
+            tree_ptr,
+            30,
+            std::ptr::null_mut(),
+            Some(&mut f.text),
+            Some(f.harness.animation_context()),
+            false,
+            false,
+            KeyboardAuthorityMode::Capture,
+        );
+        assert!(f.tree.node_mut(f.field).unwrap().widget.handle_event(
+            &mut cx,
+            &Event::Ime(ImeEvent::PreEdit {
+                text: "候".into(),
+                cursor: None
+            }),
+            EventPhase::Target,
+        ));
+        drop(cx);
+        f.tick(0.040);
+        assert!(f.field().smooth_caret.handle.is_none());
+        f.field_mut().state.clear_composition();
+        f.tick(0.050);
+        f.key(KeyCode::Right, Modifiers::default());
+        f.tick(0.060);
+        assert!(f.field().smooth_caret.handle.is_some());
+        f.field_mut().set_smooth_caret_prototype(false);
+        f.tick(0.070);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.projection.is_none());
+
+        f.field_mut().set_smooth_caret_prototype(true);
+        f.tick(0.080);
+        assert!(
+            f.field().smooth_caret.handle.is_none(),
+            "re-enable never starts motion"
+        );
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.090);
+        assert!(f.field().smooth_caret.handle.is_some());
+        assert!(f.router.handle_engine_action(
+            &mut f.tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(f.root),
+            f.domains.primary_state_mut(),
+            &mut f.text,
+            None,
+        ));
+        f.tick(0.100);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(!f.tree.node(f.field).unwrap().widget.needs_animation());
+    }
+    #[test]
+    fn smooth_caret_read_only_denied_commands_still_snap_without_editing() {
+        let mut f = Fixture::new(true);
+        f.field_mut().apply_availability_policy(true, true);
+        f.tick(0.010);
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.020);
+        assert!(f.field().smooth_caret.handle.is_some());
+        f.route(FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: f.time,
+            text: "v".into(),
+            modifiers: Modifiers {
+                ctrl: true,
+                meta: true,
+                ..Modifiers::default()
+            },
+        });
+        f.tick(0.030);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert_eq!(f.field().text(), "abc");
+    }
+
+    #[test]
+    fn smooth_caret_unicode_and_empty_text_keep_immediate_cluster_editing() {
+        let mut f = Fixture::new(true);
+        for (text, expected, cursor, now) in [
+            ("é", "abcé", 5, 0.010),
+            ("a", "abcéa", 6, 0.020),
+            ("a", "abcéaa", 7, 0.030),
+        ] {
+            f.insert(text);
+            assert_eq!(f.field().text(), expected);
+            assert_eq!(f.field().state.cursor.pos, cursor);
+            f.tick(now);
+            assert_eq!(f.painted_x(), f.canonical_x());
+            assert!(f.field().smooth_caret.handle.is_none());
+        }
+        f.key(KeyCode::Backspace, Modifiers::default());
+        assert_eq!(f.field().text(), "abcéa");
+        assert_eq!(f.field().state.cursor.pos, 6);
+        f.tick(0.040);
+        assert_eq!(f.painted_x(), f.canonical_x());
+        assert!(f.field().smooth_caret.handle.is_none());
+        f.key_with_repeat(KeyCode::Backspace, Modifiers::default(), true);
+        assert_eq!(f.field().text(), "abcé");
+        assert_eq!(f.field().state.cursor.pos, 5);
+        f.tick(0.050);
+        assert_eq!(f.painted_x(), f.canonical_x());
+        assert!(f.field().smooth_caret.handle.is_none());
+        f.key_with_repeat(KeyCode::Backspace, Modifiers::default(), true);
+        assert_eq!(f.field().text(), "abc");
+        assert_eq!(f.field().state.cursor.pos, 3);
+        f.tick(0.060);
+        assert_eq!(f.painted_x(), f.canonical_x());
+        assert!(f.field().smooth_caret.handle.is_none());
+        for _ in 0..3 {
+            f.key(KeyCode::Backspace, Modifiers::default());
+        }
+        assert_eq!(f.field().text(), "");
+        assert_eq!(f.field().state.cursor.pos, 0);
+        f.tick(0.070);
+        assert_eq!(f.painted_x(), 0.0);
+        assert!(f.field().smooth_caret.handle.is_none());
+    }
+
+    #[test]
+    fn smooth_caret_scroll_and_password_snap_without_changing_logical_values() {
+        let mut f = Fixture::new(true);
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.010);
+        let before = (f.field().text().to_owned(), f.field().state.cursor.pos);
+        f.width = 25.0;
+        f.tick(0.020);
+        assert!(f.field().state.scroll_x > 0.0);
+        assert_eq!(
+            (f.field().text().to_owned(), f.field().state.cursor.pos),
+            before
+        );
+        f.tick(0.030);
+        assert!(f.field().smooth_caret.handle.is_none());
+
+        let mut f = Fixture::new(true);
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.010);
+        f.field_mut().set_password(true);
+        f.tree.mark_layout_dirty(f.field);
+        f.tick(0.020);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.projection.is_none());
+        assert_eq!(f.field().text(), "abc");
+        assert_eq!(f.field().state.cursor.pos, 2);
     }
 }
