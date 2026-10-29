@@ -337,8 +337,8 @@ impl TextField {
         }
     }
 
-    /// Opt into HAL-101's visual caret and 60 ms end-edit reveal/conceal experiment.
-    /// Existing and embedded editors remain static by default.
+    /// Enable qualified TextField motion, or select plain presentation with false.
+    /// Ordinary fields default to enabled; embedded/password exclusions still apply.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.set_smooth_caret_prototype(enabled);
         self
@@ -362,7 +362,7 @@ impl TextField {
             state: TextFieldState::new(),
             focused: false,
             caret_animation_demand: None,
-            smooth_caret_enabled: false,
+            smooth_caret_enabled: true,
             smooth_caret: SmoothCaret::default(),
             hover: false,
             blink_last_ms: Cell::new(0),
@@ -509,22 +509,27 @@ impl TextField {
         self.caret_space(geometry, facts, theme)
     }
 
+    fn motion_eligible(&self, facts: Option<FrameworkAppearanceFacts>) -> bool {
+        self.smooth_caret_enabled
+            && self.config.is_enabled
+            && !self.config.is_password
+            && !self.embedded
+            && !self.state.is_composing()
+            && facts.is_some_and(|facts| {
+                facts.focused()
+                    && facts.keyboard_captured()
+                    && facts.window_active()
+                    && facts.interaction_domain_active()
+            })
+    }
+
     fn caret_space(
         &self,
         geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
         facts: FrameworkAppearanceFacts,
         theme: &crate::core::theme::Theme,
     ) -> Option<SmoothCaretSpace> {
-        if !self.smooth_caret_enabled
-            || !self.config.is_enabled
-            || self.config.is_password
-            || self.embedded
-            || self.state.is_composing()
-            || !facts.focused()
-            || !facts.keyboard_captured()
-            || !facts.window_active()
-            || !facts.interaction_domain_active()
-        {
+        if !self.motion_eligible(Some(facts)) {
             return None;
         }
         let geom = theme.geometry.text_field;
@@ -577,14 +582,19 @@ impl TextField {
     }
 
     fn update_smooth_caret(&mut self, cx: &mut UpdateContext) {
-        if !self.smooth_caret_enabled
-            && self.smooth_caret.handle.is_none()
-            && self.smooth_caret.projection.is_none()
-            && self.smooth_caret.boundary.is_none()
-        {
-            self.smooth_caret.pending = None;
-            self.smooth_caret.snap = false;
-            self.smooth_caret.range_origin = None;
+        // Eligibility precedes all motion-specific document scans and geometry.
+        if !self.motion_eligible(cx.appearance_facts()) {
+            let old = std::mem::take(&mut self.smooth_caret);
+            let repaint = old.projection.is_some()
+                || old.boundary.is_some()
+                || old.pending.is_some()
+                || old.handle.is_some();
+            if let Some(handle) = old.handle {
+                cx.cancel_animation(handle);
+            }
+            if repaint {
+                cx.invalidate_paint();
+            }
             return;
         }
         let destination = self.smooth_destination();
@@ -686,6 +696,9 @@ impl TextField {
         let Some(projection) = self.smooth_caret.projection else {
             return canonical;
         };
+        if !self.motion_eligible(cx.appearance_facts()) {
+            return canonical;
+        }
         if self.smooth_caret.snap
             || self.smooth_caret.pending.is_some()
             || self.smooth_destination() != Some(projection.destination)
@@ -716,8 +729,12 @@ impl TextField {
             || self.config.is_password
             || self.embedded
             || self.text_align != TextAlign::Left
-            || self.state.layout_cache.line_count() != 1
             || self.state.cursor.pos != self.state.document.len()
+        {
+            return None;
+        }
+        let destination = self.smooth_destination()?;
+        if self.state.layout_cache.line_count() != 1
             || !self
                 .state
                 .document
@@ -727,7 +744,7 @@ impl TextField {
         {
             return None;
         }
-        self.smooth_destination()
+        Some(destination)
     }
 
     fn boundary_prefix_matches(short: &GlyphRun, long: &GlyphRun) -> bool {
@@ -1385,6 +1402,9 @@ impl TextField {
         let Some(projection) = self.smooth_caret.projection else {
             return false;
         };
+        if !self.motion_eligible(cx.appearance_facts()) {
+            return false;
+        }
         if self.smooth_caret.snap
             || boundary.pending
             || (if boundary.range.is_some() {
@@ -2876,7 +2896,13 @@ impl Widget for TextField {
             return false;
         }
 
-        let range_event = self.range_event_kind(event);
+        let range_event = if cx.keyboard_mode == KeyboardAuthorityMode::Capture
+            && matches!(event, Event::Key(_) | Event::Text(_))
+        {
+            self.range_event_kind(event)
+        } else {
+            None
+        };
         if self.smooth_caret_enabled {
             let boundary = self.has_active_selection()
                 || match event {
@@ -4189,18 +4215,17 @@ mod smooth_caret_tests {
 
     impl Fixture {
         fn new(enabled: bool) -> Self {
+            Self::with_field(
+                TextField::new()
+                    .with_text("abc")
+                    .with_smooth_caret_prototype(enabled),
+            )
+        }
+
+        fn with_field(field: TextField) -> Self {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
-            let field = tree.add_child(
-                root,
-                Box::new(
-                    TextField::new()
-                        .with_text("abc")
-                        .with_smooth_caret_prototype(enabled),
-                ),
-                None,
-                0,
-            );
+            let field = tree.add_child(root, Box::new(field), None, 0);
             let peer_node = tree.add_child(root, Box::new(Label::new("Unchanged peer")), None, 1);
             let owner = tree.node(field).unwrap().id;
             let peer = tree.node(peer_node).unwrap().id;
@@ -4441,6 +4466,112 @@ mod smooth_caret_tests {
         disabled.tick(0.010);
         assert!(disabled.field().smooth_caret.boundary.is_none());
         assert!(disabled.field().smooth_caret.handle.is_none());
+    }
+
+    #[test]
+    fn text_field_default_motion_smoke() {
+        caret_boundary_range_smoke(); // includes the unchanged P6 60 ms proof
+        smooth_caret_selection_ime_configuration_and_capture_boundaries_cancel();
+        assert!(TextField::default().smooth_caret_prototype_enabled());
+
+        // This is normal construction, with no per-instance true opt-in.
+        let mut f = Fixture::with_field(TextField::new().with_text("abc"));
+        assert!(f.field().smooth_caret_prototype_enabled());
+        f.insert("d");
+        assert_eq!(f.field().text(), "abcd");
+        f.tick(0.010);
+        assert!(f.field().smooth_caret.handle.is_some());
+        f.tick(0.070);
+        assert!(f.field().smooth_caret.handle.is_none());
+
+        let word = if cfg!(target_os = "macos") {
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            }
+        } else {
+            Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            }
+        };
+        f.key(KeyCode::Backspace, word);
+        assert_eq!(
+            f.field().text(),
+            "",
+            "default word editing remains immediate"
+        );
+        f.tick(0.080);
+        assert!(
+            f.field()
+                .smooth_caret
+                .boundary
+                .as_ref()
+                .unwrap()
+                .range
+                .is_some()
+        );
+        f.field_mut().set_smooth_caret_prototype(false);
+        f.tick(0.090);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
+        assert!(f.field().smooth_caret.projection.is_none());
+        assert!(f.field().smooth_caret.range_origin.is_none());
+        f.insert("x");
+        f.tick(0.100);
+        assert!(!f.field().smooth_caret_prototype_enabled());
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert_eq!(f.painted_x(), f.canonical_x());
+
+        f.field_mut().set_smooth_caret_prototype(true);
+        f.tick(0.110); // re-enable establishes a static origin
+        assert!(f.field().smooth_caret.handle.is_none());
+        let facts = f.field().smooth_caret.projection.unwrap().space.facts;
+        assert!(
+            !TextField::new()
+                .with_password(true)
+                .motion_eligible(Some(facts))
+        );
+        assert!(
+            !TextField::new()
+                .with_enabled(false)
+                .motion_eligible(Some(facts))
+        );
+        let mut embedded = TextField::new();
+        embedded.set_embedded(true);
+        assert!(!embedded.motion_eligible(Some(facts)));
+
+        f.key(KeyCode::Left, Modifiers::default());
+        f.tick(0.120);
+        assert!(f.field().smooth_caret.handle.is_some());
+        assert!(f.router.handle_engine_action(
+            &mut f.tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(f.root),
+            f.domains.primary_state_mut(),
+            &mut f.text,
+            None,
+        ));
+        f.tick(0.130);
+        assert!(
+            f.field().focused,
+            "Capture release deliberately retains focus"
+        );
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
+        assert!(f.field().smooth_caret.projection.is_none());
+        assert!(f.field().smooth_caret.range_origin.is_none());
+        assert!(!f.field().needs_animation());
+
+        // A legal property change leaves stale cache before Layout. Non-Capture
+        // Update must skip all motion geometry/scans and keep its state empty.
+        f.field_mut().set_text("normal field");
+        f.tree.mark_layout_dirty(f.field);
+        f.tick(0.140);
+        f.tick(0.150);
+        assert!(f.field().smooth_caret.projection.is_none());
+        assert!(f.field().smooth_caret.range_origin.is_none());
+        assert!(!f.field().needs_animation());
     }
 
     #[test]

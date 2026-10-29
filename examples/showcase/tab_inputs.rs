@@ -285,60 +285,6 @@ mod stage_e_tests {
             assert_eq!(tree.node(tip).unwrap().parent(), Some(root));
         }
     }
-    #[test]
-    fn smooth_caret_comparison_mounts_only_explicit_opt_in() {
-        use halcyon::widgets::text_field::TextField;
-
-        let mut app = AppContext::new(Theme::light());
-        let mut tree = WidgetTree::new();
-        let root = tree.create_root(Box::new(Flex::column()), None, 0);
-        let fields = ShowcaseScreen::add_caret_comparison(
-            &mut ScreenFrameContext {
-                app: &mut app,
-                tree: &mut tree,
-                parent_node: root,
-            },
-            root,
-            0,
-        );
-        assert_ne!(
-            tree.node(fields[0]).unwrap().id(),
-            tree.node(fields[1]).unwrap().id()
-        );
-        let columns = fields.map(|node| tree.parent(node).unwrap());
-        let row = tree.parent(columns[0]).unwrap();
-        assert_eq!(tree.parent(row), Some(root));
-        assert_eq!(tree.parent(columns[1]), Some(row));
-        assert_eq!(tree.children(row), columns.to_vec());
-
-        for (node, (caption, enabled)) in fields
-            .into_iter()
-            .zip([("Ordinary caret", false), ("Reveal / conceal · adaptive", true)])
-        {
-            let column = tree.parent(node).unwrap();
-            let children = tree.children(column);
-            assert_eq!(children.len(), 2);
-            assert_eq!(children[1], node);
-            let label = tree
-                .node(children[0])
-                .unwrap()
-                .widget()
-                .as_any()
-                .downcast_ref::<Label>()
-                .unwrap();
-            assert_eq!(label.text, caption);
-            let field = tree
-                .node(node)
-                .unwrap()
-                .widget()
-                .as_any()
-                .downcast_ref::<TextField>()
-                .unwrap();
-            assert_eq!(field.text(), "Halcyon");
-            assert_eq!(field.smooth_caret_prototype_enabled(), enabled);
-            assert!(field.capture_eligible());
-        }
-    }
 }
 
 impl ShowcaseScreen {
@@ -397,36 +343,6 @@ impl ShowcaseScreen {
             .tree
             .add_child(parent, Box::new(Tip::new(tip)), None, index as i16);
         cx.tree.add_child(t, widget, None, 0)
-    }
-
-    fn add_caret_comparison(
-        cx: &mut ScreenFrameContext<'_>,
-        parent: NodeId,
-        index: usize,
-    ) -> [NodeId; 2] {
-        let row = cx.tree.add_child(
-            parent,
-            Box::new(Flex::row().with_spacing(8.0)),
-            None,
-            index as i16,
-        );
-        [
-            ("Ordinary caret", 0, false),
-            ("Reveal / conceal · adaptive", 1, true),
-        ]
-        .map(|(caption, order, smooth)| {
-            let column =
-                cx.tree
-                    .add_child(row, Box::new(Flex::column().with_spacing(1.0)), None, order);
-            cx.tree.set_flex(column, FlexParams::flexible(1.0));
-            cx.tree
-                .add_child(column, Box::new(Label::new(caption)), None, 0);
-            let mut field = halcyon::widgets::text_field::TextField::new().with_text("Halcyon");
-            if smooth {
-                field = field.with_smooth_caret_prototype(true);
-            }
-            cx.tree.add_child(column, Box::new(field), None, 1)
-        })
     }
 
     pub(super) fn build_inputs_and_controls(
@@ -976,8 +892,6 @@ impl ShowcaseScreen {
             "Control endpoint address and port",
             Box::new(tf2),
         );
-
-        Self::add_caret_comparison(cx, text_col, 2);
 
         cx.tree
             .add_child(text_col, Box::new(Label::new("Operator secret")), None, 3);
