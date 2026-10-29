@@ -304,6 +304,8 @@ None, if implemented correctly.
 * Never trigger layout directly
 * Only state mutations cause layout changes
 
+HAL-101 section 2.5 child operations report child-owned text/layout/paint invalidation and host continuations report their own actual projection changes. No operation directly runs Layout/Paint. Changed geometry uses ordinary layout invalidation; a pure motion sample does not. Existing handled-event paint invalidation is not evidence of no-op clean output.
+
 ---
 
 ## 11. Tests Required
@@ -346,3 +348,5 @@ It directly fixes:
 * Resize bugs
 
 This becomes a foundational guarantee for all future work on Halcyon’s layout engine.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

@@ -133,6 +133,8 @@ All input events are routed as follows:
 **INV-WIN-INPUT-ISOLATION**
 Input MUST NOT cross window boundaries.
 
+HAL-101 section 2.5 executes only within the current actual interaction domain/window and its qualified tree. Every stage revalidates that scope. No default-domain fallback, foreign child/session or cross-window capture transfer is admitted; this clause does not activate deferred multi-window tree support.
+
 ---
 
 ## SECTION G — Navigation Cursor Semantics
@@ -327,3 +329,5 @@ These are not forgotten — they are declared out of scope for SPEC-HAL-151.
 The engine-level interaction domain isolation is complete. Cross-window input leakage is architecturally impossible given the current implementation.
 
 Any changes to multi-window interaction semantics require a new SPEC.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

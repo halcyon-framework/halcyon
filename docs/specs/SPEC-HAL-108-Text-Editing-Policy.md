@@ -352,6 +352,8 @@ If policy denies interaction entirely:
 * Widget MUST return `false`
 * No editor state may change
 
+Composite relation/session validation is additional authority qualification, not an alternative editing-policy function. The child applies the same centralized Allow/DeniedConsume/DeniedBubble decision immediately before mutation, preserving denied document/cursor/selection.
+
 ### 13.3 Constraints
 
 **INV-P5 — No hidden behavior**
@@ -476,3 +478,7 @@ Mounted canonical tests under both UiInteractionPolicy values SHALL use the
 public requests and this same production executor, covering cutoff preservation,
 capture/press cancellation, read-only commands/IME, next/None focus, fresh re-enable,
 obsolete mounts and first retained output/peer reuse.
+
+For HAL-101 section 2.5, current dispatch includes its bounded child operations and host continuations. Complete that dispatch before applying requested availability. Preserve the existing between-original-events cutoff and nonrecursive lifecycle-request rule; no later original input crosses pending policy settlement.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

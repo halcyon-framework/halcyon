@@ -72,6 +72,14 @@ SpinBox must not:
 
 All timing belongs outside.
 
+**INV-A4: Tree-owned text entry.** When direct text editing is supported, SpinBox uses the stable WidgetTree-owned TextField child and qualified engine session of HAL-101 section 2.4. SpinBox owns numeric value/domain, edit-start state and existing explicit parsing/commit/cancel/step behavior, never the child's Widget or editing state. Owned draft observations are not numeric authority. Runtime force-commit and draft replacement must use the explicit qualified owner boundary before emitting their result; no silent queue or stale draft is permitted. Numeric alignment, immediate exactly-once value emission and INV-A3's prohibition of animation toward numeric values remain. The separate motion extension remains inactive until jointly adopted.
+
+**INV-A4: Shared Value-Entry Text Presentation Only.** Only an already active SpinBox text-entry region may consume HAL-101 section 8.4.6 after its ownership admission. INV-A3 continues to prohibit debounce, delayed commits and animation toward numeric values; its timing exclusion permits only this existing engine-owned finite text/caret projection. Increment/decrement, numeric domain, parsing, alignment and exactly-once explicit emission remain unchanged. Centered text does not become eligible for left-aligned P6/P7 presentation.
+
+**FORBID-A4.** No numeric value smoothing, timing-dependent stepping, hidden commit or duplicated TextField engine.
+
+The closed host adapter preserves this widget's current command, resolver/value/tag, callback and clear/reset order under HAL-101 section 2.5; ordinary standalone TextField Enter/Cancel shall not replace host policy. Runtime child-dependent API calls require the scoped owner context; no no-context peer replacement or silently queued sync is admitted.
+
 ---
 
 ## Invariant Class B — Numeric Semantics
@@ -270,3 +278,5 @@ Those belong to higher-level abstractions.
 - Application owns meaning
 
 This SPEC locks SpinBox as a **mechanical control**, not a smart one.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under supervising Daedalus's coordinated adoption, with JC's final ownership and veto retained. [PROJECT-ENTRY](../../PROJECT-ENTRY.md#composite-textfield-coordinated-adoption--2026-10-29) records the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

@@ -799,15 +799,14 @@ embedded text editing. In Capture mode:
   treated as invalid input, 'j'/'k' are ignored
 - Backspace/Delete: edit text in embedded field
 
-The embedded TextField is NOT independently focusable.
-SpinBox manages it internally. text_engine must be
-available in on_capture_enter for the TextField's
-layout cache rebuild.
+The tree-owned TextField editing child is NOT independently focusable or capturable. SpinBox remains the actual Focus/Capture owner. Only the engine may delegate text entry to its current qualified child/session under HAL-101 section 2.4; it supplies the child's real geometry/context and existing text-engine capability. SpinBox owns numeric/mode commands and shall not own, borrow or manually manage a TextField Widget. This structural reconciliation does not change the currently admitted numeric-versus-direct-text command policy.
 
 **Enter in Capture (per-widget):**
 - Slider: no-op
 - SpinBox: commit parsed value, release capture
 - TimePicker: commit, release capture
+
+SpinBox numeric Up/Down stepping remains its non-direct-edit operation; an active direct text-edit session retains the existing TextField key handling. Slider's explicit value-editor Enter commits its current draft without introducing a Capture-release request; scalar Capture Enter remains otherwise governed by its existing policy.
 
 ### 11.4 Category D: Text-Input
 
@@ -832,6 +831,8 @@ before handling ANY keyboard input.
 - TextField (single-line): commit content, release capture
 - TextArea: insert newline, stay captured
 - TagInput: commit current tag, stay captured
+
+TagInput's HAL-101 section 2.4 text-entry child does not become a second Focus/Capture owner. TagInput retains its existing Category-D capture, tag/popup policy and command interception. Engine-mediated delegation executes text operations and settles an owned current result before dependent host actions in the same routed batch. The ordinary standalone TextField's Enter/cancel lifecycle cannot replace TagInput's existing semantics. Engine Escape ownership and existing capture-release rules remain unchanged.
 
 ### 11.5 Category E: Popup
 
@@ -864,6 +865,8 @@ decision based on focus_zone, not a framework mechanism.
 - ComboBox: commit highlighted option, close popup, release capture
 - DatePickerField: commit selected date, close popup, release capture
 - ColorPickerField: commit selected color, close popup, release capture
+
+ComboBox's HAL-101 section 2.4 text-entry child does not become a second Focus/Capture owner. ComboBox retains its existing Category-E capture, popup/resolver policy and command interception. Engine-mediated delegation executes text operations and settles an owned current result before dependent host actions in the same routed batch. The ordinary standalone TextField's Enter/cancel lifecycle cannot replace ComboBox's existing semantics. Engine Escape ownership and existing capture-release rules remain unchanged.
 
 ### 11.6 Category F: Display-Only
 
@@ -909,6 +912,8 @@ Where an interaction domain suspends capture, appearance MUST distinguish suspen
 Widget-local semantic focus/capture mirrors are forbidden. Owner-bound presentation values or Timeline handles are permitted only as derived visual state, stored and updated separately from interaction state under SPEC-HAL-142/142A. They MUST NOT become authority for routing, eligibility, member selection or capture lifetime.
 
 Existing local state for a genuinely different purpose, such as hover interpolation or caret presentation, may remain under its proper owner. Its name or visual effect does not make it a substitute for framework focus/capture truth.
+
+HAL-101 section 2.4 admits a separate engine-owned editing-delegation fact for one real tree-owned TextField child of ComboBox, SpinBox, Slider or TagInput. It qualifies the exact host Capture/domain, both concrete mounts and current editing session. It does not alter actual FrameworkAppearanceFacts, focus, mode or capture ownership. Child caret/blink/motion may consume only that qualified fact together with child-owned geometry and availability; the host supplies the one complete outer focus/Capture cue. Inactive, missing, stale or retired delegation cannot be treated as child Capture or repaired by a local boolean.
 
 ### 12.2 One coordinated, deterministic composition
 
@@ -1143,6 +1148,8 @@ receive text_engine. This is the root cause of SpinBox
 panic — handle_engine_action created EventContext without
 text_engine.
 
+HAL-101 sections 2.4-2.5 use one bounded engine-owned composite transaction. CurrentInput origin retains the original event/domain/window/time; ordinary prerequisite focus/Capture activation completes before a child operation that requires it, with remaining directives finalized after its admitted continuation sequence and no duplicate activation/notification. Lifecycle and OwnerProperty origins carry their actual cause and cannot synthesize input or require user Capture as a substitute for their own authority. Each child scope has its own real geometry/widget/animation/invalidation identity and separate engine-qualified delegated input authority; focus/keyboard/pointer requests retain the actual host owner. Actual child focus/Capture facts remain false. Required lifecycle text-engine access and exactly-once role notification remain. No nested EventRouter call, host handle_event replay or independent child tab/Capture owner is admitted.
+
 ---
 
 ## 14. Composite Widget Focus Targets
@@ -1160,6 +1167,8 @@ Composite-specific rules unchanged from prior versions of this section:
 - Virtualization must not destroy focus.
 
 (SPEC-HAL-184)
+
+The four HAL-101 section 2.4 hosts retain the sole actual Focus/Capture owner while the engine delegates only their authorized text-entry operation to the registered real child. Internal text delegation is not a child focus owner, another tab stop, copied host geometry or permission for peer access. Apply section 12.1's distinct delegation facts and one complete cue projection.
 
 ---
 
@@ -1377,3 +1386,5 @@ answer. The existing event/binding owner exposes typed reserved/unobserved
 classification so a consumer cannot count these as wrong physical responses or
 accept them as training bindings. Tab's widget-first law and conditional clipboard
 delivery remain unchanged. No mode, router, global hook, or polling is added.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under coordinated architectural adoption, with JC's final ownership and veto retained. The retained adoption record identifies the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

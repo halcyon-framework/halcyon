@@ -145,9 +145,7 @@ When the slider is not in edit mode, the value field is non-interactive
 and read-only. Pointer drag and keyboard adjustment continue to operate
 on the slider proper, independent of the value field.
 
-Value editing must reuse the embedded TextField infrastructure
-(SPEC-HAL-101, ComboBox pattern). It must not introduce a new text
-editing mechanism.
+Value editing must reuse one real WidgetTree-owned TextField child and the HAL-101 section 2.4 engine-owned session. The Slider retains its own committed scalar, domain, edit-start state and existing explicit commit/cancel policy, with only source-qualified owned draft observations. It shall not introduce or own another text editing mechanism.
 
 ---
 
@@ -160,6 +158,10 @@ If a value label exists:
 - not externally composed
 
 Same ownership model as SPEC-HAL-208 / 209.
+
+The host-painted value label remains non-Widget display content under this existing rule. The separate active text-entry child is a tree-owned editing role governed by section 2.4, not the optional display label. Its alignment and the numeric meaning/commit policy are unchanged. This clause does not activate the separate text-motion timing exception or admit centered P6/P7 content presentation.
+
+The closed host adapter preserves this widget's current command, resolver/value/tag, callback and clear/reset order under HAL-101 section 2.5; ordinary standalone TextField Enter/Cancel shall not replace host policy. Runtime child-dependent API calls require the scoped owner context; no no-context peer replacement or silently queued sync is admitted.
 
 ---
 
@@ -208,6 +210,10 @@ Slider must not own:
 - timers
 - clocks
 - easing logic tied to semantics
+
+**INV-E3: Shared Value-Entry Text Presentation Only.** Only an already active Slider text-entry region may consume HAL-101 section 8.4.6 after its ownership admission. This narrowly excepts INV-E1's time-based-state prohibition only for the existing bounded nonsemantic text/caret projection. INV-E2's prohibition of internal timers/clocks and semantic easing remains. Pointer/keyboard scalar adjustment, domain/clamp, label alignment, edit entry, immediate value emission and existing explicit commit/cancel policy are unchanged. Centered text does not become eligible for left-aligned P6/P7 presentation.
+
+**FORBID-E3.** No delayed value, scalar interpolation through the editor channel, new host clock, changed alignment or duplicate TextField engine.
 
 ---
 
@@ -306,3 +312,5 @@ Those are layered concerns.
 - Fully deterministic, binding-driven control
 
 This SPEC makes Slider a **safe, composable, high-precision primitive**.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

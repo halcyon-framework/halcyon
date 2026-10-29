@@ -142,6 +142,10 @@ This SPEC applies immediately to:
 * `ListViewContentContainer` (scroll_area wiring) if that wiring is not known at construction
 * Any future composite widget that references children/peers by `NodeId` and cannot know them at `new()`
 
+For HAL-101 section 2.4 only, engine construction/rebuild assembles the fixed TextField child role and completes its copied node relation before the first Layout seal. The host does not accept or retain the child's Widget value. Editing sessions never mutate sealed structural wiring. True composition replacement installs a new complete relation at the same lawful structural boundary; a stale registered child cannot be replaced or rebound beneath a live sealed host as if it were the old editor. This scoped clause creates no Layout-time installation permission and does not change the general Deferred invariants.
+
+The engine completes the closed four-host assembly after host installation and before first Layout, using owned props and separate borrows; on_mount does not acquire tree authority. Root/add/true-replacement paths participate, incomplete construction cannot become live, and sealed relations cannot be lazily repaired from input or Layout. Replacing an old host retires its registered editor association before successor binding.
+
 ---
 
 ## SECTION H — Compliance Notes
@@ -165,3 +169,5 @@ An implementation is compliant only if:
 * All such widgets seal on first layout automatically.
 * Reading before set and writing after seal hard-fail in release.
 * No placeholder fallbacks remain that allow the widget to “run” unwired.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

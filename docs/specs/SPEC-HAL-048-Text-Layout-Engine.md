@@ -115,6 +115,8 @@ For the motion-enabled HAL-101 §8.4.3 TextField presentation under §8.4.5 only
 
 Attribution — 2026-10-29: the exact coordinated HAL-101 editing-range addition was explicitly accepted under delegated architectural review, with JC's retained final ownership/veto. This scoped addition does not alter unrelated authority status.
 
+The existing crate-private ephemeral whole-string glyph-to-source qualification helper may additionally serve only the source-qualified composite text-entry presentation admitted by HAL-101 section 8.4.6. Its complete-string shaping, exact face/backing/configuration reproduction, actual immutable source-cluster attribution and refusal conditions remain unchanged. No retained glyph/source buffer, public text schema, substring shaping or renderer change is admitted. This permission is unavailable until the lawful editing ownership and session lifetime required by section 8.4.6 are expressly admitted.
+
 Status: Implemented
 Author: JC
 Amended: 2026-09-13 — SPEC-HAL-359 requires explicit producer-owned Z on every visible draw.
@@ -499,3 +501,5 @@ The current architecture supports these extensions without breaking changes.
 | FontManager | `src/platform/font_manager.rs` |
 | TextBlock widget | `src/widgets/text_block.rs` |
 | SceneGraph | `src/core/scene.rs` |
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under coordinated architectural adoption, with JC's final ownership and veto retained. The retained adoption record identifies the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

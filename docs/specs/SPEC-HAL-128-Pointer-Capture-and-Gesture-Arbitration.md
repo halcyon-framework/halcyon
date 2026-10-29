@@ -335,6 +335,8 @@ No cross-layer arbitration allowed.
 * synthesize pointer events
 * infer intent from velocity alone
 
+HAL-101 section 2.5's internal child operations are not new pointer events, gesture candidates, commits or terminals. Retain original pointer/session provenance, actual host pointer authority, text-region gating, guaranteed ordinary Up and single cancellation. Child selection geometry is real child-local geometry. No host/child stage changes winners, delivers a duplicate terminal or routes around the one arbiter.
+
 ---
 
 ## 10. Forbidden Behavior
@@ -904,3 +906,5 @@ It is a **stateful negotiation**.
 
 If gestures fight,
 the system has no authority — and no future.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under coordinated architectural adoption, with JC's final ownership and veto retained. The retained adoption record identifies the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

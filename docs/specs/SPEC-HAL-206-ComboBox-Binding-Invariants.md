@@ -39,6 +39,10 @@ All timing originates in the data/provider layer.
 ComboBox internal state is synchronous and deterministic.
 No timers, clocks, sleeps, or frame counters inside ComboBox.
 
+**INV-A5: Shared Text-Entry Presentation Only.** A qualified existing ComboBox text-entry region may consume only the shared HAL-101 section 8.4.6 presentation through its admitted owner. For this scope alone, INV-A2/A3's timing prohibition does not prohibit the existing engine Timeline's finite visual projection. ComboBox still owns no timer, clock, debounce, provider timing or semantic easing. Resolver inputs, explicit commit source, decisions, option identity and synchronous behavior remain unchanged. This is no ownership exception and no independent implementation authority.
+
+**FORBID-A5.** No animation of selected-value meaning, inferred commit, delayed resolver call, private time source or duplicated editing/presentation engine.
+
 ---
 
 ## Invariant Class B — Input & Commit Semantics
@@ -170,15 +174,21 @@ When no matches exist, highlighting must not render.
 
 ### INV-G1: Text Forwarding
 
-Text editing events are always forwarded to the TextField unless explicitly blocked by loading rules.
+Text editing events selected by the existing ComboBox policy are delivered exactly once through the engine-owned HAL-101 section 2.4 session to the registered TextField child unless explicitly blocked by existing loading rules. A complete owned current result settles before ComboBox's next dependent text/commit action. No host holds or calls a TextField Widget directly, and no host context impersonates child identity or geometry.
 
 ### INV-G2: Multi-Click Passthrough
 
 Pointer multi-click (double/triple) must reach TextField selection logic.
 
+The engine-mediated route preserves the original pointer/multiclick facts, actual child-local coordinates and text-region gating; it does not replay or synthesize the event.
+
 ### INV-G3: Space Passthrough
 
 ComboBox must never consume Space as a character input.
+
+Preserve Space passthrough through the same qualified route without duplicate character delivery; no input-provenance inference is admitted.
+
+The closed host adapter preserves this widget's current command, resolver/value/tag, callback and clear/reset order under HAL-101 section 2.5; ordinary standalone TextField Enter/Cancel shall not replace host policy. Runtime child-dependent API calls require the scoped owner context; no no-context peer replacement or silently queued sync is admitted.
 
 ---
 
@@ -196,3 +206,5 @@ ComboBox must not allocate per frame during steady-state interaction.
 
 No invariant may be violated to "improve UX" or "simplify behavior".
 New behavior requires new invariants.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

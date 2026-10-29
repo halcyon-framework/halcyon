@@ -332,6 +332,8 @@ a second Widget Update. Changed policy invalidates only its owner, old/new focus
 projections and required ancestor composition before retained reuse; equal or
 rejected requests stay clean and layout/unrelated LOCAL fragments survive.
 
+The narrowly admitted HAL-101 section 2.5 owner-property/factory collector and structural-manifest application execute at existing lawful App deferred/construction boundaries before affected Widget Update and appearance publication. They do not use Draft HAL-190/319 as authority or add a phase. Already accepted edits/results complete within their original transaction. Layout emits only a pure owned desired-role manifest; the next lawful Phase 2 requalifies and applies its exact current delta, and a stale or superseded manifest cannot install or rebind a role. Until that role is ready, gate ONLY its dependent input/publication; do not represent it as ready or replay input withheld before readiness. This gate MUST NOT defer the whole scene or block unrelated widgets, rendering, input or independent roles, including roles in the same owner/manifest. Their ordinary processing and publication continue. Ordinary child Update is exactly once; invalidation remains narrow and unrelated G1 publication/cutoff is unchanged.
+
 Cross-thread and asynchronous data enters through synchronized queues. Widgets and screens consume bounded/coalesced
 state during Halcyon's update authority. An attached receiver uses `needs_update`; `needs_animation` remains reserved for
 an actually unsettled visual effect. Update code reports the narrowest correct invalidation class and emits no paint
@@ -785,3 +787,5 @@ The 2026-08-23 same-frame Timeline-sampling additions are binding but are not
 claimed implemented by the versions above. At amendment time, live
 `UpdateContext` does not yet expose the SPEC-HAL-021 read-only sampling capability
 or the §8.14 same-frame custom-preparation proof.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under supervising Daedalus's coordinated adoption, with JC's final ownership and veto retained. [PROJECT-ENTRY](../../PROJECT-ENTRY.md#composite-textfield-coordinated-adoption--2026-10-29) records the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

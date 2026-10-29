@@ -51,32 +51,21 @@ TextField handles all text editing.
 
 **INV-276-ARCH2: Composition Pattern**
 
-TagInput owns the visual shell (border, background, the full control rect).
-Inside that rect:
-- **Chips** are rendered directly by TagInput (simple painted shapes with
-  hit regions for × removal). Chips are NOT child widgets.
-- **Embedded TextField** (borderless, background-transparent) occupies the
-  remaining rect after chips. TagInput calls `self.inline_input.paint(cx,
-  remaining_rect, &[])` and gets caret, selection, text scroll, undo for
-  free.
-
-This is the ComboBox pattern (line 761: `self.text_field.paint(cx,
-text_rect, &[])`) extended with a variable left inset from chips.
+TagInput owns the visual shell, host semantic policy, chips and ghost-completion projection. WidgetTree alone owns its one real TextField child for single-line text entry. The host retains a sealed copied relation and source-qualified owned observations, never a TextField Widget or child-state borrow. Engine traversal paints the child; TagInput shall not call inline_input.paint or render another input caret/text implementation.
 
 **INV-276-ARCH3: Rect Handoff**
 
-Every paint frame, TagInput computes `chip_x` (X position after last chip).
-The TextField gets `RectF::new(chip_x, rect.y, remaining_width, rect.height)`.
-As chips are added/removed, the TextField's rect shifts. The TextField
-doesn't know or care.
+Ordinary Layout arranges the real text-entry child in the remaining region after chips through the existing child layout/rect APIs. It does not create/remove the child, settle semantic commands or borrow child editing state. Paint consumes the actual child geometry; changed chip inset or incompatible source/geometry suppresses old motion canonically. No Paint-computed semantic region is published as pre-Update authority.
 
 **INV-276-ARCH4: Event Delegation**
 
-Keyboard events are handled by TagInput first. TagInput intercepts keys it
-owns (Enter, Down, Up, Escape). All other keys (characters, Home/End,
-Left/Right, Delete) are forwarded to
-`self.inline_input.handle_event(cx, event, phase)`. Text events are forwarded
-to the inline input, then `refilter_from_input()` is called.
+Existing TagInput policy owns its intercepted tag/popup commands. Text operations are delegated only through the engine-qualified section 2.4 session. Each operation's owned current result settles before refiltering, ghost recomputation, tag creation/toggle/clear, callback or next dependent event. Preserve original input provenance and current same-batch command order; no host direct handle_event call, child reference or next-frame value substitution is admitted.
+
+**INV-276-ARCH5: Shared Inline-Entry Presentation.** Only the current single-line inline text-entry region may consume HAL-101 section 8.4.6 after lawful ownership admission. TagInput continues to reuse the same editing/text presentation implementation and must not draw an independent caret or reshape substrings. Current chip layout and inline origin/viewport qualify every consuming Paint; changed chip inset, line arrangement, ghost completion or source association that cannot preserve the exact admitted presentation snaps canonically. Tag creation/selection, popup behavior, filter and ghost-completion semantics remain unchanged. This addition does not legalize a host-owned Widget or activate a multiline transition.
+
+**FORBID-276-ARCH5.** No transition across chip reflow, animation of ghost-completion or tag meaning, reused old session source, or new tag-specific editing engine.
+
+The closed host adapter preserves this widget's current command, resolver/value/tag, callback and clear/reset order under HAL-101 section 2.5; ordinary standalone TextField Enter/Cancel shall not replace host policy. Runtime child-dependent API calls require the scoped owner context; no no-context peer replacement or silently queued sync is admitted.
 
 ---
 
@@ -188,7 +177,7 @@ text) when moused over. Provides clear affordance that × is clickable.
 
 **INV-276-UI1: One Input, One Popup, Zero Zones**
 
-There is ONE text input field (embedded TextField) positioned after chips.
+There is ONE real WidgetTree-owned TextField child under HAL-101 section 2.4 positioned after chips.
 It simultaneously: accepts typed text, filters the popup, shows ghost
 completion, and creates custom tags on commit.
 
@@ -197,7 +186,7 @@ switching.
 
 **INV-276-UI2: On Capture Enter**
 
-1. `inline_input` receives `on_capture_enter()` — caret appears
+1. The engine admits the current delegated text session and notifies the real child under section 2.4; its qualified caret becomes available without creating independent child Focus/Capture. TagInput does not call the child's capture/focus callbacks directly.
 2. Popup opens (SelectOnly, Hybrid) or stays closed (FreeFormOnly)
 3. All items shown (no filter yet), first enabled item pre-highlighted
 4. User can immediately type or use arrow keys
@@ -373,9 +362,7 @@ only on popup close. Applications receive real-time selection updates.
 
 # 14. Caret and Animation
 
-**INV-276-AN1:** `needs_animation()` returns true when `in_capture` is true,
-when the inline_input needs animation (caret blink), or when a chip flash
-is active.
+**INV-276-AN1:** The host reports only its actual host-owned unsettled effects. The ordinary engine traversal separately observes the real child's Capture-qualified blink and admitted motion demand. Inactive delegation cannot sustain an invisible caret channel, and the host shall not invoke or duplicate child needs_animation/Update.
 
 **INV-276-AN2:** The engine's `animation_needed` recheck must run AFTER event
 routing to catch state changes from the current frame.
@@ -387,10 +374,7 @@ widgets (TagInput, ComboBox) paint their background via the path pipeline,
 which renders after the rect pipeline. A rect-pipeline caret would be
 buried under the path-pipeline background regardless of z_index.
 
-**INV-276-AN4:** TagInput MUST forward `reset_caret_blink_on_activity`
-to its inline_input on every intercepted key event (Enter, Down, Up,
-Backspace, etc.). Without this, the caret blink timer free-runs and
-the caret may land on "invisible" during navigation.
+**INV-276-AN4:** An intercepted host key may issue an owned caret-activity request through the same current engine-qualified session before the next dependent presentation. The child alone resets its blink through its lawful existing activity owner. No host calls a child method or supplies invented activity/Capture facts.
 
 **INV-276-AN5:** Chip flash on duplicate rejection. When a duplicate tag is
 rejected (INV-276-CR4), the existing chip's background turns `semantic.error`
@@ -541,7 +525,6 @@ pub struct TagInput {
     affordance_width: f32,
     scrollbar_v: ScrollbarV,
     chip_rects: Cell<Vec<ChipRect>>,
-    inline_input: TextField,           // embedded, borderless
     ghost_completion: Option<String>,   // visual only
     validation_error: bool,             // border turns semantic.error
     chip_flash: Option<(TagEntry, u64)>, // (entry, start_ms) — 200ms flash
@@ -553,6 +536,8 @@ pub struct TagInput {
     hovered_close: Option<TagEntry>,    // hover tracking for chip × buttons
 }
 ```
+
+The host stores a sealed copied child-role relation and source-qualified owned draft observations/configuration values under HAL-101 section 2.4. The TextField Widget/document/cursor/selection/cache/history/IME/presentation reside exclusively in the real tree child. This is a state-ownership contract, not a prescribed new Rust type or public schema.
 
 ---
 
@@ -632,3 +617,5 @@ TagInput::new()
 | F — Sovereignty | Preserved. No OS dependencies. |
 
 No permanent invariants weakened.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

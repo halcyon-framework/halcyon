@@ -233,10 +233,14 @@ Any of these require a separate SPEC and must not be implemented by extending Co
 | Option List Content | Adapter |
 | Popup Open/Close | ComboBox Widget |
 | Highlight Tracking | ComboBox Widget |
-| Input Text Buffer | ComboBox Widget |
+| Input Text Buffer | WidgetTree-owned TextField child; ComboBox retains only source-qualified owned draft observations. |
 | Signal Construction | ComboBox Widget |
-| Rendering | ComboBox Widget |
+| Rendering | ComboBox shell/popup and ordinary engine traversal of the tree-owned TextField child, under their respective owners. |
 | Keyboard Routing (popup) | Popup System |
+
+HAL-101 section 2.4 governs the fixed text-entry relation, engine-mediated operation/result ordering and runtime draft API boundary. ComboBox still constructs ResolverInput and owns popup/highlight policy; the resolver/adapter retain all existing semantic authority. Section 6.2's text preservation across close remains binding: retiring delegation or animation does not clear the buffer. A successful resolver command may reset the child only through the qualified engine-owned operation, without replacing a host-held Widget or retaining a child borrow.
+
+The closed host adapter preserves this widget's current command, resolver/value/tag, callback and clear/reset order under HAL-101 section 2.5; ordinary standalone TextField Enter/Cancel shall not replace host policy. Runtime child-dependent API calls require the scoped owner context; no no-context peer replacement or silently queued sync is admitted.
 
 Violations are forbidden.
 
@@ -253,3 +257,5 @@ The resolver is the sole authority on commit meaning. The widget can be audited 
 ## 12. Cross-References
 
 See SPEC-HAL-202 for derived composition analysis when ComboBox is embedded as an editor widget inside ListView, TreeView, or PropertyEditor.
+
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
