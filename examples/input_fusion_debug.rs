@@ -246,6 +246,55 @@ fn main() {
 
 fn log_fused_event(event: &FusedInputEvent) {
     match event {
+        FusedInputEvent::TouchDown {
+            window_id,
+            pointer_id,
+            pos,
+            button,
+            click_count,
+            ..
+        } => {
+            println!(
+                "[TouchDown] window={:?} pointer={:?} pos=({:.1}, {:.1}) button={:?} click_count={}",
+                window_id, pointer_id, pos.x, pos.y, button, click_count
+            );
+        }
+        FusedInputEvent::TouchMove {
+            window_id,
+            pointer_id,
+            pos,
+            delta,
+            buttons,
+            ..
+        } => {
+            println!(
+                "[TouchMove] window={:?} pointer={:?} pos=({:.1}, {:.1}) delta=({:.1}, {:.1}) buttons={:?}",
+                window_id, pointer_id, pos.x, pos.y, delta.0, delta.1, buttons
+            );
+        }
+        FusedInputEvent::TouchUp {
+            window_id,
+            pointer_id,
+            pos,
+            button,
+            ..
+        } => {
+            println!(
+                "[TouchUp] window={:?} pointer={:?} pos=({:.1}, {:.1}) button={:?}",
+                window_id, pointer_id, pos.x, pos.y, button
+            );
+        }
+        FusedInputEvent::TouchCancel {
+            window_id,
+            pointer_id,
+            pos,
+            ..
+        } => {
+            println!(
+                "[TouchCancel] window={:?} pointer={:?} pos=({:.1}, {:.1})",
+                window_id, pointer_id, pos.x, pos.y
+            );
+        }
         FusedInputEvent::RelativePointerMotion {
             lease_id,
             pointer_id,
