@@ -498,6 +498,7 @@ impl RangeSlider {
     fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
+        let (accent, accent_hover) = theme.track_accent_colors();
 
         let track_x = if self.aligned_parts.is_some() {
             crate::core::math::snap_to_physical(rect.x, cx.scale_factor)
@@ -558,11 +559,7 @@ impl RangeSlider {
                 theme.colors.borders.default
             } else {
                 let blend = self.hover_t.get().max(focus_emphasis);
-                theme
-                    .colors
-                    .accents
-                    .primary
-                    .lerp(theme.colors.accents.hover, blend)
+                accent.lerp(accent_hover, blend)
             };
             paint_track_fill(cx, fill_rect, track_radius, fill_color, self.disabled, 4);
         }
@@ -584,7 +581,6 @@ impl RangeSlider {
             let thumb_x = thumb_center_x - thumb_diameter * 0.5;
             let thumb_y = rect.y + (rect.height - thumb_diameter) * 0.5;
             let thumb_rect = RectF::new(thumb_x, thumb_y, thumb_diameter, thumb_diameter);
-            let is_active = self.handle_is_active(cx, handle);
             let painted_thumb = if enlarge_thumbs {
                 thumb_rect.expand(thumb_diameter * 0.125)
             } else {
@@ -592,18 +588,8 @@ impl RangeSlider {
             };
             let thumb_color = if self.disabled {
                 theme.colors.typography.muted
-            } else if is_active {
-                theme
-                    .colors
-                    .accents
-                    .primary
-                    .lerp(theme.colors.accents.hover, self.hover_t.get())
             } else {
-                theme
-                    .colors
-                    .borders
-                    .focus
-                    .lerp(theme.colors.accents.hover, self.hover_t.get())
+                accent.lerp(accent_hover, self.hover_t.get())
             };
 
             // Keep both material layers of the active handle above the other.
@@ -629,6 +615,7 @@ impl RangeSlider {
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.track_bar;
+        let (accent, accent_hover) = theme.track_accent_colors();
         let track_x = if self.aligned_parts.is_some() {
             crate::core::math::snap_to_physical(rect.x, cx.scale_factor)
         } else {
@@ -691,11 +678,7 @@ impl RangeSlider {
                 theme.colors.borders.default
             } else {
                 let blend = (ct * 0.4).max(focus_emphasis);
-                theme
-                    .colors
-                    .accents
-                    .primary
-                    .lerp(theme.colors.accents.hover, blend)
+                accent.lerp(accent_hover, blend)
             };
             paint_track_fill(cx, fill_rect, 0.0, fill_color, self.disabled, 3);
         }
@@ -717,7 +700,7 @@ impl RangeSlider {
             let handle_color = if self.disabled {
                 theme.colors.typography.muted
             } else if self.handle_is_active(cx, handle) {
-                theme.colors.accents.primary
+                accent
             } else {
                 rest_handle.lerp(hot_handle, anim_t)
             };

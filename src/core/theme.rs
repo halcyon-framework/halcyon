@@ -2203,6 +2203,25 @@ pub struct Theme {
 }
 
 impl Theme {
+    pub(crate) fn track_accent_colors(&self) -> (Color, Color) {
+        let defaults = if self.is_dark {
+            ColorSpec::dark()
+        } else {
+            ColorSpec::light()
+        };
+        let accents = self.colors.accents;
+        // Keep explicitly configured accent pairs intact. The default track
+        // material alone uses the reference's azure body and lighter blue sheen.
+        if accents.primary != defaults.accents.primary || accents.hover != defaults.accents.hover {
+            return (accents.primary, accents.hover);
+        }
+        if self.is_dark {
+            (Color::from_hex(0x4B9AFF), Color::from_hex(0x72B2FF))
+        } else {
+            (Color::from_hex(0x1D7DFC), Color::from_hex(0x3F93FC))
+        }
+    }
+
     pub(crate) fn input_chrome(&self, state: ControlChromeState) -> InputChrome {
         let (surface, edge, inner, affordance, focus, capture, selection) = if self.is_dark() {
             (

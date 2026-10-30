@@ -103,6 +103,7 @@ pub(crate) fn paint_track_fill(
             .push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
         return;
     }
+    let (_, sheen) = cx.theme.track_accent_colors();
     cx.scene.push_gradient_rect(
         rect,
         radius,
@@ -111,12 +112,15 @@ pub(crate) fn paint_track_fill(
             stops: vec![
                 ColorStop {
                     offset: 0.0,
-                    color: color.lighten(0.12),
+                    color: color.lerp(sheen, 0.35),
                 },
-                ColorStop { offset: 0.5, color },
+                ColorStop {
+                    offset: 0.4,
+                    color: color.lerp(sheen, 0.7),
+                },
                 ColorStop {
                     offset: 1.0,
-                    color: color.darken(0.16),
+                    color: color.darken(0.06),
                 },
             ],
             p0: (0.0, 0.0),
@@ -181,7 +185,7 @@ pub(crate) fn paint_track_thumb(
                         color: if pressed {
                             color.darken(0.10)
                         } else {
-                            color.lighten(0.28)
+                            color.lighten(0.08)
                         },
                     },
                     ColorStop {
@@ -893,6 +897,7 @@ impl Slider {
         }
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
+        let (accent, accent_hover) = theme.track_accent_colors();
 
         let _track_length = geom.track_length;
         let track_thickness = geom.track_thickness;
@@ -968,11 +973,7 @@ impl Slider {
                 theme.colors.borders.default
             } else {
                 let blend = self.hover_t.get().max(focus_emphasis);
-                theme
-                    .colors
-                    .accents
-                    .primary
-                    .lerp(theme.colors.accents.hover, blend)
+                accent.lerp(accent_hover, blend)
             };
             paint_track_fill(cx, fill_rect, bh * 0.5, fill_color, self.state.disabled, 4);
         }
@@ -991,18 +992,8 @@ impl Slider {
 
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted
-        } else if self.track_is_active(cx) {
-            theme
-                .colors
-                .accents
-                .primary
-                .lerp(theme.colors.accents.hover, self.hover_t.get())
         } else {
-            theme
-                .colors
-                .borders
-                .focus
-                .lerp(theme.colors.accents.hover, self.hover_t.get())
+            accent.lerp(accent_hover, self.hover_t.get())
         };
 
         paint_track_thumb(
@@ -1025,6 +1016,7 @@ impl Slider {
         }
         let theme = cx.theme;
         let geom = &theme.geometry.track_bar;
+        let (accent, accent_hover) = theme.track_accent_colors();
         let bar_height = geom.bar_height;
 
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
@@ -1094,11 +1086,7 @@ impl Slider {
                 theme.colors.borders.default
             } else {
                 let blend = self.hover_t.get().max(focus_emphasis);
-                theme
-                    .colors
-                    .accents
-                    .primary
-                    .lerp(theme.colors.accents.hover, blend)
+                accent.lerp(accent_hover, blend)
             };
             paint_track_fill(cx, fill_rect, 0.0, fill_color, self.state.disabled, 3);
         }
@@ -1110,7 +1098,7 @@ impl Slider {
         let handle_color = if self.state.disabled {
             theme.colors.typography.muted
         } else if self.track_is_active(cx) {
-            theme.colors.accents.primary
+            accent
         } else {
             theme.colors.borders.strong
         };
