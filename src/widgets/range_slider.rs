@@ -498,7 +498,8 @@ impl RangeSlider {
     fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
-        let (accent, accent_hover) = theme.track_accent_colors();
+        let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture());
+        let (rest_accent, rest_hover) = theme.track_accent_colors(false);
 
         let track_x = if self.aligned_parts.is_some() {
             crate::core::math::snap_to_physical(rect.x, cx.scale_factor)
@@ -588,8 +589,10 @@ impl RangeSlider {
             };
             let thumb_color = if self.disabled {
                 theme.colors.typography.muted
-            } else {
+            } else if cx.has_capture() && handle == self.focused_handle {
                 accent.lerp(accent_hover, self.hover_t.get())
+            } else {
+                rest_accent.lerp(rest_hover, self.hover_t.get())
             };
 
             // Keep both material layers of the active handle above the other.
@@ -615,7 +618,7 @@ impl RangeSlider {
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.track_bar;
-        let (accent, accent_hover) = theme.track_accent_colors();
+        let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture());
         let track_x = if self.aligned_parts.is_some() {
             crate::core::math::snap_to_physical(rect.x, cx.scale_factor)
         } else {
@@ -669,10 +672,8 @@ impl RangeSlider {
         let fill_width = high_x - low_x;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(low_x, bar_y, fill_width, bar_height);
-            // SPEC-HAL-328 §12.4 (amended): accent fill saturation reads the
-            // hoisted focus_emphasis at the top of the method. Existing hover
-            // contribution (center_hover_t * 0.4) is preserved; focus state
-            // dominates via .max() — jumps fill to full hover saturation.
+            // Keep existing center-hover/navigation emphasis within the palette
+            // already qualified for this owner's keyboard Capture.
             let ct = self.center_hover_t.get();
             let fill_color = if self.disabled {
                 theme.colors.borders.default
@@ -699,7 +700,7 @@ impl RangeSlider {
         ] {
             let handle_color = if self.disabled {
                 theme.colors.typography.muted
-            } else if self.handle_is_active(cx, handle) {
+            } else if cx.has_capture() && handle == self.focused_handle {
                 accent
             } else {
                 rest_handle.lerp(hot_handle, anim_t)

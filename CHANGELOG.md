@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Keyboard Capture accent hierarchy (0.227.16-beta)** — Use subdued neutral resting Slider/RangeSlider materials and reserve reference azure for the current keyboard-Capture owner. Keep navigation cues, modest hover and independent pointer press/drag treatment; identify the RangeSlider's keyboard handle and keep numeric-editor Capture on its host frame. Shared editor chrome now honors the configured Capture edge, replacing the default orange with theme-adapted azure while preserving explicit configurations and validation. Paint predicates use framework ownership; input semantics, geometry, clocks and TextArea content/motion remain unchanged. Native visual acceptance remains pending.
+
 - **Slider rail highlight placement (0.227.15-beta)** — Move the shared fill's lighting ridge one physical pixel inside its rounded coverage and derive every stop from the current accent, keeping the highlight distinct at full hover. Retain the blue core with a shaded lower edge, existing geometry and input behavior. Native visual acceptance remains pending.
 
 - **Lit Slider rail fill (0.227.14-beta)** — Light the shared Slider/RangeSlider fill across its thickness with a narrow highlight, blue core and shaded lower edge through the existing four-stop GPU gradient. Preserve the current hue, rounded coverage, geometry, input, disabled treatment and idle behavior. Native reference matching remains pending.

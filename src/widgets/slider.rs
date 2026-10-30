@@ -104,7 +104,7 @@ pub(crate) fn paint_track_fill(
         return;
     }
     // Put the lighting ridge inside the rounded coverage rather than on its
-    // anti-aliased edge. Derive every stop from the current blue so hover cannot
+    // anti-aliased edge. Derive every stop from the current color so hover cannot
     // flatten the highlight into the core.
     let highlight = (cx.one_px() / rect.height).min(0.25);
     cx.scene.push_gradient_rect(
@@ -904,7 +904,8 @@ impl Slider {
         }
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
-        let (accent, accent_hover) = theme.track_accent_colors();
+        let (accent, accent_hover) =
+            theme.track_accent_colors(cx.has_capture() && !self.value_editing);
 
         let _track_length = geom.track_length;
         let track_thickness = geom.track_thickness;
@@ -933,7 +934,7 @@ impl Slider {
         let thumb_diameter_snapped =
             snap_to_physical(rect.y + (rect.height + thumb_diameter) * 0.5, scale)
                 - thumb_y_snapped;
-        // Keep the cue outside the visible track, with the blue thumb touching
+        // Keep the cue outside the visible track, with the thumb touching
         // each visible endpoint. Label/value placement retains the outer slot.
         let cue_outset =
             Self::focus_cue_width(cx, false).max(Self::focus_cue_width(cx, true)) + 2.0 * one_px;
@@ -1023,7 +1024,8 @@ impl Slider {
         }
         let theme = cx.theme;
         let geom = &theme.geometry.track_bar;
-        let (accent, accent_hover) = theme.track_accent_colors();
+        let (accent, accent_hover) =
+            theme.track_accent_colors(cx.has_capture() && !self.value_editing);
         let bar_height = geom.bar_height;
 
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
@@ -1080,8 +1082,8 @@ impl Slider {
         let fill_x = t * bw;
         if fill_x > 0.0 {
             let fill_rect = RectF::new(bx, bar_y, fill_x, bar_height);
-            // SPEC-HAL-328 §12.4: accent fill saturates with focus / capture
-            // emphasis combined into the existing hover_t-driven blend.
+            // Existing hover/press and navigation emphasis modulate the palette
+            // already qualified for this owner's keyboard Capture.
             let focus_emphasis = if self.track_is_active(cx) {
                 1.0
             } else if !self.value_editing && cx.has_focus_cue() {
@@ -1128,6 +1130,8 @@ impl Slider {
 
     fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
+        let (accent, accent_hover) =
+            theme.track_accent_colors(cx.has_capture() && !self.value_editing);
         let body = self
             .layout_parts
             .expect("Slider must be laid out before Paint")
@@ -1137,9 +1141,8 @@ impl Slider {
         let track_x = rect.x + track_offset_x;
 
         let track_color = theme.colors.surfaces.content;
-        // SPEC-HAL-328 §12.4: the accent fill saturates from `accents.primary`
-        // toward `accents.hover` by an emphasis factor that combines the
-        // hover_t already driving the lerp with focus / capture state.
+        // Keyboard Capture selects its own palette; hover/press and navigation
+        // only modulate the current palette through the existing emphasis.
         // INV-FC-NO-NEW-GEOMETRY: same `fill_color` value used by the same
         // `push_radial_gauge` call — no new primitive.
         let focus_emphasis = if self.track_is_active(cx) {
@@ -1153,11 +1156,7 @@ impl Slider {
             theme.colors.borders.default
         } else {
             let blend = self.hover_t.get().max(focus_emphasis);
-            theme
-                .colors
-                .accents
-                .primary
-                .lerp(theme.colors.accents.hover, blend)
+            accent.lerp(accent_hover, blend)
         };
 
         let fill = self.thumb_render_t.get();

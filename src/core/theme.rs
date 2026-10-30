@@ -2053,7 +2053,7 @@ impl Default for FocusRingSpec {
             spread: 1.0,
             softness: 0.8,
             alpha: 0.35,
-            capture_color: Color::from_hex(0x4A90D9),
+            capture_color: Color::from_hex(0x4B9AFF),
             focused_width: 1.0,
             captured_width: 1.0,
         }
@@ -2066,7 +2066,7 @@ impl FocusRingSpec {
             Self::default()
         } else {
             Self {
-                capture_color: Color::from_hex(0xE8700A),
+                capture_color: Color::from_hex(0x1D7DFC),
                 ..Self::default()
             }
         }
@@ -2203,34 +2203,34 @@ pub struct Theme {
 }
 
 impl Theme {
-    pub(crate) fn track_accent_colors(&self) -> (Color, Color) {
+    /// The caller qualifies keyboard Capture for this exact paint owner/part.
+    pub(crate) fn track_accent_colors(&self, keyboard_captured: bool) -> (Color, Color) {
+        if keyboard_captured {
+            let capture = self.focus_ring.capture_color;
+            return (capture, capture.lighten(0.04));
+        }
         let defaults = if self.is_dark {
             ColorSpec::dark()
         } else {
             ColorSpec::light()
         };
         let accents = self.colors.accents;
-        // Keep explicitly configured accent pairs intact. The default track
-        // material alone uses the reference's azure body and lighter blue sheen.
+        // Explicit product accents remain controlling outside keyboard Capture.
         if accents.primary != defaults.accents.primary || accents.hover != defaults.accents.hover {
             return (accents.primary, accents.hover);
         }
         if self.is_dark {
-            (Color::from_hex(0x4B9AFF), Color::from_hex(0x72B2FF))
+            (Color::from_hex(0x929598), Color::from_hex(0xA1A5A8))
         } else {
-            (Color::from_hex(0x1D7DFC), Color::from_hex(0x3F93FC))
+            (Color::from_hex(0x727679), Color::from_hex(0x656A6F))
         }
     }
 
     pub(crate) fn input_chrome(&self, state: ControlChromeState) -> InputChrome {
-        let (surface, edge, inner, affordance, focus, capture, selection) = if self.is_dark() {
-            (
-                0x272829, 0x141516, 0x464749, 0x343537, 0x9b9d9f, 0xc0c1c2, 0x929598,
-            )
+        let (surface, edge, inner, affordance, focus, selection) = if self.is_dark() {
+            (0x272829, 0x141516, 0x464749, 0x343537, 0x9b9d9f, 0x929598)
         } else {
-            (
-                0xfafafa, 0x96989b, 0xe7e8e9, 0xe9eaeb, 0x55585b, 0x222528, 0x727679,
-            )
+            (0xfafafa, 0x96989b, 0xe7e8e9, 0xe9eaeb, 0x55585b, 0x727679)
         };
         let surface = Color::from_hex(surface);
         let affordance = Color::from_hex(affordance);
@@ -2240,12 +2240,12 @@ impl Theme {
             ControlValidationState::Neutral,
         );
         chrome.fill = Some(surface);
-        chrome.border_color = Color::from_hex(match state {
-            ControlChromeState::Captured => capture,
-            ControlChromeState::Focused => focus,
-            ControlChromeState::Disabled => inner,
-            _ => edge,
-        });
+        chrome.border_color = match state {
+            ControlChromeState::Captured => self.focus_ring.capture_color,
+            ControlChromeState::Focused => Color::from_hex(focus),
+            ControlChromeState::Disabled => Color::from_hex(inner),
+            _ => Color::from_hex(edge),
+        };
         chrome.focus_color = chrome.border_color;
         InputChrome {
             chrome,

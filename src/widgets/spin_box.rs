@@ -687,9 +687,9 @@ impl Widget for SpinBox {
         let disabled = self.state.disabled;
         let field_state = if disabled {
             ControlChromeState::Disabled
-        } else if self.editing || cx.has_capture() {
+        } else if cx.has_capture() {
             ControlChromeState::Captured
-        } else if cx.has_focus_cue() || (self.state.focused && cx.navigation_cue_eligible()) {
+        } else if cx.has_focus_cue() {
             ControlChromeState::Focused
         } else {
             ControlChromeState::Idle
@@ -714,16 +714,19 @@ impl Widget for SpinBox {
         let inc_w = br - inc_x;
 
         // Keep button frames outside the canonical numeric input surface.
-        let border_color = theme.control_chrome(
-            ControlChromeCategory::RecessedEditable,
-            field_state,
-            ControlValidationState::Neutral,
-        ).border_color;
+        let border_color = theme
+            .control_chrome(
+                ControlChromeCategory::RecessedEditable,
+                field_state,
+                ControlValidationState::Neutral,
+            )
+            .border_color;
         for button_rect in [
             RectF::new(dec_x, by, dec_w, bh),
             RectF::new(inc_x, by, inc_w, bh),
         ] {
-            cx.scene.push_border_rect(button_rect, border_color, one_px, 3, None);
+            cx.scene
+                .push_border_rect(button_rect, border_color, one_px, 3, None);
         }
 
         // --- Zone backgrounds ---
@@ -750,7 +753,10 @@ impl Widget for SpinBox {
             cx,
             RectF::new(rect.x + button_width, rect.y, value_width, rect.height),
             &field_style,
-            matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured),
+            matches!(
+                field_state,
+                ControlChromeState::Focused | ControlChromeState::Captured
+            ),
         );
 
         // SPEC-HAL-328: Focus ring is painted on the embedded value field only
@@ -901,7 +907,10 @@ impl Widget for SpinBox {
         }
 
         // Focus ring on the value field area only, not full widget
-        if !matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured) {
+        if !matches!(
+            field_state,
+            ControlChromeState::Focused | ControlChromeState::Captured
+        ) {
             let focus_t = self.focus_t.get();
             if focus_t > 0.001 {
                 cx.scene.push_border_rounded_rect(

@@ -189,7 +189,8 @@ impl Widget for DatePickerField {
         let radius = t.geometry.combo_box.radius;
 
         // Border color: focus/capture/default via control_border
-        let (border_color, border_width) = t.control_border(self.focused, self.in_capture, false);
+        let (border_color, border_width) =
+            t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
 
         // Background fill
         cx.scene.push_rounded_rect(
