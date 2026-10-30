@@ -103,9 +103,10 @@ pub(crate) fn paint_track_fill(
             .push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
         return;
     }
-    let (_, sheen) = cx.theme.track_accent_colors();
-    // Light the rail across its thickness, keeping the same rounded section
-    // along the entire filled length.
+    // Put the lighting ridge inside the rounded coverage rather than on its
+    // anti-aliased edge. Derive every stop from the current blue so hover cannot
+    // flatten the highlight into the core.
+    let highlight = (cx.one_px() / rect.height).min(0.25);
     cx.scene.push_gradient_rect(
         rect,
         radius,
@@ -114,11 +115,11 @@ pub(crate) fn paint_track_fill(
             stops: vec![
                 ColorStop {
                     offset: 0.0,
-                    color: color.lighten(0.18),
+                    color: color.darken(0.08),
                 },
                 ColorStop {
-                    offset: 0.2,
-                    color: color.lerp(sheen, 0.75),
+                    offset: highlight,
+                    color: color.lighten(0.28),
                 },
                 ColorStop {
                     offset: 0.58,
@@ -126,7 +127,7 @@ pub(crate) fn paint_track_fill(
                 },
                 ColorStop {
                     offset: 1.0,
-                    color: color.darken(0.18),
+                    color: color.darken(0.25),
                 },
             ],
             p0: (0.0, 0.0),
