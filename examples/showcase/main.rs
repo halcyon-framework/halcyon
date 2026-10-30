@@ -739,7 +739,7 @@ impl ShowcaseScreen {
         spawn_proc_sampler(proc_metrics.clone());
         Self {
             placeholder: Label::new(""),
-            current_section: Section::Display,
+            current_section: Section::InputsAndControls,
             tab_sink: tab_bar_sink(),
             breadcrumb_sink: breadcrumbs_sink(),
             binder: FormBinder::new(),
