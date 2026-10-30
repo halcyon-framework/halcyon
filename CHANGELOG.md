@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TagInput chips and typing geometry (0.227.11-beta)** — Add restrained chip depth through the existing GPU gradient path. Reserve bounded space for the real inline TextField, resolve visible chips and the clipped overflow badge during Layout, and clip content inside the host surface. Honor stretched allocation height so chips, text, popup and input regions share current geometry. Preserve tag creation, selection, callbacks, clipboard and host Capture. Focused routed/retained geometry checks pass; native visual review remains pending.
+
 - **Slider and RangeSlider material (0.227.10-beta)** — Share the existing GPU gradient path for recessed track wells, controlled blue active fills and raised thumb lighting with a pressed face. Preserve value/drag/keyboard semantics, alignment, numeric editing, Capture enlargement and focus cues; add no clock, shader, generated texture or continuing idle effect. Native visual review remains pending.
 
 - **TextArea frame visibility (0.227.9-beta)** — Keep the complete TextArea chrome above opaque section-container fills, with selection and glyphs strictly above the input surface. Restore the visible frame in composed layouts without changing colors, geometry, clipping, scrolling, overrides or input behavior.

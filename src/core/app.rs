@@ -21638,6 +21638,60 @@ mod cursor_application_tests {
     }
 
     #[test]
+    fn cursor_tag_chip_overflow_preserves_bounded_typing() {
+        for first in ["Rust", "A selected tag too wide to fit in the available control"] {
+            let tag = TagInput::new()
+                .with_items(vec![
+                    TagItem { id: 1, label: first.into(), group: None, enabled: true },
+                    TagItem { id: 2, label: "Graphics".into(), group: None, enabled: true },
+                    TagItem { id: 3, label: "Systems".into(), group: None, enabled: true },
+                ])
+                .with_selection(&[1, 2, 3])
+                .with_tag_creation(TagCreationMode::Hybrid);
+            let mut f = Fixture::new(Box::new(tag), UiInteractionPolicy::PointerDriven);
+            let host = f.tree.widget_id_for_node(f.root).unwrap();
+            let id = f.tree.composite_editor_id(host).unwrap();
+            let child = f.tree.find_by_id(id.child()).unwrap();
+            let bounds = f.tree.get_absolute_paint_rect(f.root).unwrap();
+            let input = f.tree.get_absolute_paint_rect(child).unwrap();
+            let text_right = bounds.right() - Theme::dark().geometry.combo_box.affordance_width;
+            assert!(input.x >= bounds.x && input.width >= 60.0, "{input:?}");
+            assert!(input.right() <= text_right, "child must not overrun its host: {input:?}");
+            let point = Point::new(input.x + input.width * 0.5, input.y + input.height * 0.5);
+            f.hover(point, CursorIcon::Text);
+            let time = Instant::now();
+            f.batch(vec![
+                button(point, PointerButton::Primary, RawButtonState::Pressed),
+                button(point, PointerButton::Primary, RawButtonState::Released),
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY, time, key_code: KeyCode::Character('q'),
+                    physical_key: PhysicalKeyCode::KeyQ, reservation: None, state: KeyState::Down,
+                    repeat: false, modifiers: Modifiers::default(),
+                },
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY, time, text: "q".into(),
+                    modifiers: Modifiers::default(),
+                },
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY, time, key_code: KeyCode::Character('q'),
+                    physical_key: PhysicalKeyCode::KeyQ, reservation: None, state: KeyState::Up,
+                    repeat: false, modifiers: Modifiers::default(),
+                },
+            ]);
+            assert_eq!(f.tree.composite_editor_snapshot(&id).unwrap().text, "q");
+            assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
+            assert_eq!(f.domains.primary_state().keyboard_mode,
+                crate::core::event::KeyboardAuthorityMode::Capture);
+            assert_eq!(f.tree.node(f.root).unwrap().widget().as_any()
+                .downcast_ref::<TagInput>().unwrap().committed_entries().len(), 3);
+            f.frame();
+            let painted_input = f.tree.get_absolute_paint_rect(child).unwrap();
+            assert!(painted_input.right() <= text_right && painted_input.width >= 60.0);
+            f.hover(Point::new(painted_input.x + painted_input.width * 0.5, point.y), CursorIcon::Text);
+        }
+    }
+
+    #[test]
     fn cursor_tag_inline_geometry_refreshes_through_layout_and_reuses_settled_retained_output() {
         let item = |label: &str| TagItem {
             id: 1,
@@ -21704,8 +21758,11 @@ mod cursor_application_tests {
                     &before,
                     &f.retained.local_fragment(owner).unwrap()
                 ));
-                f.hover(Point::new(80.0, 10.0), CursorIcon::Default);
-                f.hover(Point::new(250.0, 10.0), CursorIcon::Text);
+                let id = f.tree.composite_editor_id(owner).unwrap();
+                let child = f.tree.find_by_id(id.child()).unwrap();
+                let input = f.tree.get_absolute_paint_rect(child).unwrap();
+                f.hover(Point::new(input.x - 1.0, 10.0), CursorIcon::Default);
+                f.hover(Point::new(input.x + input.width * 0.5, 10.0), CursorIcon::Text);
                 f.frame();
                 let settled = f.retained.local_fragment(owner).unwrap();
                 f.frame();
@@ -21806,9 +21863,12 @@ mod cursor_application_tests {
         );
         f.frame();
         let owner = f.tree.widget_id_for_node(tag).unwrap();
+        let editor = f.tree.composite_editor_id(owner).unwrap();
+        assert_eq!(f.tree.composite_editor_snapshot(&editor).unwrap().text, "query");
         let mut glyphs = Vec::new();
         collect(&f.retained.local_fragment(owner).unwrap(), &mut glyphs);
-        assert_eq!(glyphs.len(), 2, "one chip and one inline editor text run");
+        collect(&f.retained.local_fragment(editor.child()).unwrap(), &mut glyphs);
+        assert_eq!(glyphs.len(), 2, "one host chip and one tree-owned editor text run");
         let theme = &f.app.context.theme;
         for (label, font_size) in [
             ("A", theme.typography.font_size),

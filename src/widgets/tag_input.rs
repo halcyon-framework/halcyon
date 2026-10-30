@@ -15,7 +15,10 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
+use crate::core::paint::{
+    ColorStop, GradientDef, GradientKind, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners,
+    TextBackgroundSpan,
+};
 use crate::core::paragraph::TextAlign;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -168,6 +171,8 @@ pub struct TagInput {
     inline_input: CompositeEditorState,
     inline_span: Option<(f32, f32)>,
     inline_cursor_rect: Option<RectF>,
+    visible_chip_count: usize,
+    overflow_badge_span: Option<(f32, f32)>,
     inline_layout_dirty: bool,
     /// Ghost completion suffix from highlighted item (visual only).
     ghost_completion: Option<String>,
@@ -508,6 +513,8 @@ impl TagInput {
             inline_input: Self::make_inline_input(),
             inline_span: None,
             inline_cursor_rect: None,
+            visible_chip_count: 0,
+            overflow_badge_span: None,
             inline_layout_dirty: true,
             ghost_completion: None,
             ghost_source: None,
@@ -1063,8 +1070,9 @@ impl Widget for TagInput {
         _children: &[NodeId],
     ) -> LayoutResult {
         let tf = &cx.theme.geometry.text_field;
-        self.control_height = tf.height;
-        self.last_layout_width = constraints.max_width;
+        let size = constraints.constrain(Size::new(constraints.max_width, tf.height));
+        self.control_height = size.height;
+        self.last_layout_width = size.width;
 
         let icon_slot = 22.0;
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
@@ -1088,11 +1096,31 @@ impl Widget for TagInput {
             || !self.inline_input.text().is_empty();
         self.inline_span = None;
         self.inline_cursor_rect = None;
-        if self.display_mode == TagDisplayMode::Chips && !placeholder && show_inline {
+        self.visible_chip_count = 0;
+        self.overflow_badge_span = None;
+        if self.display_mode == TagDisplayMode::Chips && !placeholder {
             let ms = &cx.theme.geometry.tag_input;
             let padding = cx.theme.geometry.text_field.padding_x;
             let right = (self.last_layout_width - self.affordance_width).max(0.0);
-            let max_x = right - padding;
+            let available = (right - 2.0 * padding).max(0.0);
+            // INV-276-ARCH3: the existing 60px typing allowance is bounded by
+            // actual allocation; neither chips nor the child may overrun it.
+            let typing_width = if show_inline {
+                60.0_f32.min(available)
+            } else {
+                0.0
+            };
+            let max_x = (right - padding - typing_width).max(padding);
+            let badge_width = if selection.is_empty() {
+                0.0
+            } else {
+                cx.text_engine
+                    .shape(
+                        &format!("+{}", selection.len()),
+                        cx.theme.typography.font_size,
+                    )
+                    .width
+            };
             let mut chip_x = padding;
             let mut chip_end = 0.0;
             let mut count = 0;
@@ -1104,27 +1132,52 @@ impl Widget for TagInput {
                     .width
                     + ms.chip_padding_x * 2.0
                     + ms.chip_close_size;
-                if chip_x + width > max_x && count > 0 {
+                let remaining = selection.len() - count - 1;
+                let reserve = if remaining > 0 {
+                    ms.chip_gap + badge_width
+                } else {
+                    0.0
+                };
+                if chip_x + width + reserve > max_x {
                     break;
                 }
                 chip_end = chip_x + width;
                 chip_x = chip_end + ms.chip_gap;
                 count += 1;
             }
-            let start = if count == 0 { 0.0 } else { chip_x - padding };
-            self.inline_span = Some((start, (max_x - start).max(60.0)));
-            let cursor_start = start.max(chip_end).max(0.0);
-            self.inline_cursor_rect = Some(RectF::new(
-                cursor_start,
-                0.0,
-                (right - cursor_start).max(0.0),
-                self.control_height,
-            ));
+            self.visible_chip_count = count;
+            if count < selection.len() {
+                let width = cx
+                    .text_engine
+                    .shape(
+                        &format!("+{}", selection.len() - count),
+                        cx.theme.typography.font_size,
+                    )
+                    .width;
+                let width = width.min((max_x - chip_x).max(0.0));
+                self.overflow_badge_span = Some((chip_x, width));
+                chip_end = chip_x + width;
+                chip_x = chip_end + ms.chip_gap;
+            }
+            if show_inline {
+                let start = if selection.is_empty() {
+                    0.0
+                } else {
+                    (chip_x - padding).max(chip_end).min(right)
+                };
+                self.inline_span = Some((start, (right - start).max(0.0)));
+                self.inline_cursor_rect = Some(RectF::new(
+                    start,
+                    0.0,
+                    (right - start).max(0.0),
+                    self.control_height,
+                ));
+            }
         }
         self.inline_layout_dirty = false;
 
         // Always layout inline_input
-        let (start, width) = self.inline_span.unwrap_or((0.0, constraints.max_width));
+        let (start, width) = self.inline_span.unwrap_or((0.0, size.width));
         self.inline_input.layout(
             cx,
             Constraints::tight(Size::new(width, self.control_height)),
@@ -1138,7 +1191,7 @@ impl Widget for TagInput {
         self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_v.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
 
-        LayoutResult::fit(Size::new(constraints.max_width, self.control_height))
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -1238,6 +1291,15 @@ impl Widget for TagInput {
         // ── Content area (left of affordance) ──
         let content_width = (rect.width - aw).max(0.0);
         let mut chip_rects_out: Vec<ChipRect> = Vec::new();
+        cx.scene.begin_clip(
+            RectF::new(
+                rect.x + text_padding,
+                body.y,
+                (content_width - 2.0 * text_padding).max(0.0),
+                body.height,
+            ),
+            None,
+        );
 
         let selection_ref = if self.popup_open {
             &self.working_order
@@ -1273,23 +1335,18 @@ impl Widget for TagInput {
         } else {
             match self.display_mode {
                 TagDisplayMode::Chips => {
-                    let chip_h = ms.chip_height;
+                    let chip_h = ms.chip_height.min(body.height);
                     let chip_y = rect.y + (rect.height - chip_h) / 2.0;
                     let mut chip_x = rect.x + text_padding;
-                    let max_x = rect.x + content_width - text_padding;
-                    let mut overflow_count = 0usize;
+                    let overflow_count =
+                        selection_ref.len().saturating_sub(self.visible_chip_count);
 
-                    for entry in selection_ref.iter() {
+                    for entry in selection_ref.iter().take(self.visible_chip_count) {
                         let label = self.label_for_entry(entry);
                         let label_run = cx.text_engine.shape(&label, font_size);
                         let close_w = ms.chip_close_size;
                         let chip_w =
                             ms.chip_padding_x + label_run.width + ms.chip_padding_x + close_w;
-
-                        if chip_x + chip_w > max_x && !chip_rects_out.is_empty() {
-                            overflow_count = selection_ref.len() - chip_rects_out.len();
-                            break;
-                        }
 
                         let chip_rect = RectF::new(chip_x, chip_y, chip_w, chip_h);
                         let flash_active = self.chip_flash.as_ref().map_or(false, |(fe, start)| {
@@ -1305,10 +1362,24 @@ impl Widget for TagInput {
                         } else {
                             style.affordance
                         };
-                        cx.scene.push_rounded_rect(
+                        cx.scene.push_gradient_rect(
                             chip_rect,
-                            chip_bg,
-                            RoundedCorners::uniform(chip_radius),
+                            chip_radius,
+                            &GradientDef {
+                                kind: GradientKind::Linear,
+                                stops: vec![
+                                    ColorStop {
+                                        offset: 0.0,
+                                        color: chip_bg.lighten(0.04),
+                                    },
+                                    ColorStop {
+                                        offset: 1.0,
+                                        color: chip_bg.darken(0.04),
+                                    },
+                                ],
+                                p0: (0.0, 0.0),
+                                p1: (0.0, 1.0),
+                            },
                             chip_layer,
                             None,
                         );
@@ -1399,6 +1470,13 @@ impl Widget for TagInput {
 
                     // Overflow badge
                     if overflow_count > 0 {
+                        let (badge_x, badge_width) = self
+                            .overflow_badge_span
+                            .expect("overflow badge requires Layout");
+                        cx.scene.begin_clip(
+                            RectF::new(rect.x + badge_x, body.y, badge_width, body.height),
+                            None,
+                        );
                         let badge_text = format!("+{}", overflow_count);
                         let badge_run = cx.text_engine.shape(&badge_text, font_size);
                         let baseline_y = chip_y
@@ -1411,13 +1489,14 @@ impl Widget for TagInput {
                         let badge_y = baseline_y - badge_run.ascent;
                         cx.scene.push_text_with_backgrounds(
                             &badge_run,
-                            chip_x,
+                            rect.x + badge_x,
                             badge_y,
                             t.colors.typography.muted,
                             vec![],
                             text_layer,
                             None,
                         );
+                        cx.scene.end_clip();
                     }
 
                     // ── Inline input — delegate to TextField (caret, selection, text) ──
@@ -1524,8 +1603,9 @@ impl Widget for TagInput {
             }
         }
 
+        cx.scene.end_clip();
         self.chip_rects.set(chip_rects_out);
-        // Keep the same frame visible over an oversized first chip.
+        // Keep the complete host frame above its clipped content.
         if edge > 0.0 {
             cx.scene.push_border_rounded_rect(
                 rect,
