@@ -17,13 +17,12 @@ use crate::core::layout::{
 };
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, RoundedCorners, TrackDisplayStyle};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::slider::SliderDomain;
+use crate::widgets::slider::{SliderDomain, paint_track_fill, paint_track_thumb, paint_track_well};
 
 // ============================================================================
 // Handle Identity
@@ -526,24 +525,10 @@ impl RangeSlider {
         let track_y = rect.y + (rect.height - track_thickness) * 0.5;
         let track_rect = RectF::new(track_x, track_y, track_length, track_thickness);
 
-        // Track colors
-        let track_bg = theme.colors.surfaces.content;
-        let track_border = theme.colors.borders.default;
-
         // Coordinate track emphasis with the current handle focus stroke.
         let focus_emphasis = if cx.has_focus_cue() { 1.0 } else { 0.0 };
 
-        // Track decoration
-        let stack = DecorationStack::background(track_bg, track_radius).with_border(
-            BorderStyle::new(geom.border_thickness, track_border, track_radius),
-        );
-        let deco_state = DecorationState {
-            focused: false,
-            focus_t: 0.0,
-            hover_t: 0.0,
-            draw_hover: false,
-        };
-        stack.paint(cx.scene, track_rect, deco_state, 2);
+        paint_track_well(cx, track_rect, track_radius, 1);
 
         // Anchor tick marks (below fill and thumbs)
         let usable = (track_length - thumb_diameter).max(0.0);
@@ -558,7 +543,7 @@ impl RangeSlider {
             let tick_h = track_thickness + 4.0;
             let tick_y = track_y - 2.0;
             let tick_rect = RectF::new(tick_cx - tick_w * 0.5, tick_y, tick_w, tick_h);
-            cx.scene.push_rect(tick_rect, anchor_color, 2, None);
+            cx.scene.push_rect(tick_rect, anchor_color, 3, None);
         }
 
         // Range fill between the two handles
@@ -579,13 +564,7 @@ impl RangeSlider {
                     .primary
                     .lerp(theme.colors.accents.hover, blend)
             };
-            cx.scene.push_rounded_rect(
-                fill_rect,
-                fill_color,
-                RoundedCorners::uniform(track_radius),
-                3,
-                None,
-            );
+            paint_track_fill(cx, fill_rect, track_radius, fill_color, self.disabled, 4);
         }
 
         // Determine which handle is active/focused for z-ordering
@@ -611,7 +590,6 @@ impl RangeSlider {
             } else {
                 thumb_rect
             };
-            let thumb_radius = painted_thumb.height * 0.5;
             let thumb_color = if self.disabled {
                 theme.colors.typography.muted
             } else if is_active {
@@ -628,18 +606,18 @@ impl RangeSlider {
                     .lerp(theme.colors.accents.hover, self.hover_t.get())
             };
 
-            let z = if handle == active_or_focused { 5 } else { 4 };
-            cx.scene.push_rounded_rect(
-                painted_thumb,
-                thumb_color,
-                RoundedCorners::uniform(thumb_radius),
-                z,
-                None,
-            );
+            // Keep both material layers of the active handle above the other.
+            let z = if handle == active_or_focused { 8 } else { 5 };
+            let pressed = matches!(self.drag_mode, Some(DragMode::CenterSlide { .. }))
+                || matches!(self.drag_mode, Some(DragMode::Handle(h)) if h == handle);
+            paint_track_thumb(cx, painted_thumb, thumb_color, pressed, self.disabled, z);
 
             if cx.has_focus_cue() && !self.disabled && handle == active_or_focused {
-                let ring_radius =
-                    theme.chrome_radius(ControlChromeCategory::TrackRange, thumb_radius, true);
+                let ring_radius = theme.chrome_radius(
+                    ControlChromeCategory::TrackRange,
+                    painted_thumb.height * 0.5,
+                    true,
+                );
                 self.paint_focus_cue(cx, thumb_rect, rect, ring_radius);
             }
         }
@@ -719,7 +697,7 @@ impl RangeSlider {
                     .primary
                     .lerp(theme.colors.accents.hover, blend)
             };
-            cx.scene.push_rect(fill_rect, fill_color, 3, None);
+            paint_track_fill(cx, fill_rect, 0.0, fill_color, self.disabled, 3);
         }
 
         // Edge handle tabs — simple vertical bars extending above/below the bar

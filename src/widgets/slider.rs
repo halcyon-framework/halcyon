@@ -17,7 +17,10 @@ use crate::core::layout::{
     ControlSideRequirements, LayoutResult, ResolvedControlParts,
 };
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_CONTENT, RoundedCorners, TrackDisplayStyle};
+use crate::core::paint::{
+    Color, ColorStop, GradientDef, GradientKind, LAYER_CONTENT, RoundedCorners, TrackDisplayStyle,
+    ZIndex,
+};
 use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
@@ -29,6 +32,179 @@ use crate::widgets::composite_edit_host::{
     CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation,
     CompositeHostStep,
 };
+
+// Shared paint-only material for the scalar and range controls. All coverage is
+// derived from their existing geometry; these gradients use the normal GPU path.
+pub(crate) fn paint_track_well(cx: &mut PaintContext, rect: RectF, radius: f32, z: ZIndex) {
+    let colors = &cx.theme.colors;
+    cx.scene.push_gradient_rect(
+        rect,
+        radius,
+        &GradientDef {
+            kind: GradientKind::Linear,
+            stops: vec![
+                ColorStop {
+                    offset: 0.0,
+                    color: colors.borders.shadow,
+                },
+                ColorStop {
+                    offset: 1.0,
+                    color: colors.borders.highlight,
+                },
+            ],
+            p0: (0.0, 0.0),
+            p1: (0.0, 1.0),
+        },
+        z,
+        cx.scene_key,
+    );
+    let edge = cx.one_px().min(rect.height * 0.5).min(rect.width * 0.5);
+    let inner = RectF::new(
+        rect.x + edge,
+        rect.y + edge,
+        (rect.width - 2.0 * edge).max(0.0),
+        (rect.height - 2.0 * edge).max(0.0),
+    );
+    if inner.width > 0.0 && inner.height > 0.0 {
+        cx.scene.push_gradient_rect(
+            inner,
+            (radius - edge).max(0.0),
+            &GradientDef {
+                kind: GradientKind::Linear,
+                stops: vec![
+                    ColorStop {
+                        offset: 0.0,
+                        color: colors.surfaces.content.lerp(colors.borders.shadow, 0.12),
+                    },
+                    ColorStop {
+                        offset: 1.0,
+                        color: colors.surfaces.content.lerp(colors.borders.highlight, 0.22),
+                    },
+                ],
+                p0: (0.0, 0.0),
+                p1: (0.0, 1.0),
+            },
+            z + 1,
+            None,
+        );
+    }
+}
+
+pub(crate) fn paint_track_fill(
+    cx: &mut PaintContext,
+    rect: RectF,
+    radius: f32,
+    color: Color,
+    disabled: bool,
+    z: ZIndex,
+) {
+    if disabled {
+        cx.scene
+            .push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
+        return;
+    }
+    cx.scene.push_gradient_rect(
+        rect,
+        radius,
+        &GradientDef {
+            kind: GradientKind::Linear,
+            stops: vec![
+                ColorStop {
+                    offset: 0.0,
+                    color: color.lighten(0.12),
+                },
+                ColorStop { offset: 0.5, color },
+                ColorStop {
+                    offset: 1.0,
+                    color: color.darken(0.16),
+                },
+            ],
+            p0: (0.0, 0.0),
+            p1: (1.0, 1.0),
+        },
+        z,
+        None,
+    );
+}
+
+pub(crate) fn paint_track_thumb(
+    cx: &mut PaintContext,
+    rect: RectF,
+    color: Color,
+    pressed: bool,
+    disabled: bool,
+    z: ZIndex,
+) {
+    let radius = rect.height * 0.5;
+    if disabled {
+        cx.scene
+            .push_rounded_rect(rect, color, RoundedCorners::uniform(radius), z, None);
+        return;
+    }
+    cx.scene.push_gradient_rect(
+        rect,
+        radius,
+        &GradientDef {
+            kind: GradientKind::Linear,
+            stops: vec![
+                ColorStop {
+                    offset: 0.0,
+                    color: color.darken(0.12),
+                },
+                ColorStop {
+                    offset: 1.0,
+                    color: color.darken(0.32),
+                },
+            ],
+            p0: (0.0, 0.0),
+            p1: (0.0, 1.0),
+        },
+        z,
+        None,
+    );
+    let edge = cx.one_px().min(radius);
+    let inner = RectF::new(
+        rect.x + edge,
+        rect.y + edge,
+        (rect.width - 2.0 * edge).max(0.0),
+        (rect.height - 2.0 * edge).max(0.0),
+    );
+    if inner.width > 0.0 && inner.height > 0.0 {
+        cx.scene.push_gradient_rect(
+            inner,
+            (radius - edge).max(0.0),
+            &GradientDef {
+                kind: GradientKind::Linear,
+                stops: vec![
+                    ColorStop {
+                        offset: 0.0,
+                        color: if pressed {
+                            color.darken(0.10)
+                        } else {
+                            color.lighten(0.28)
+                        },
+                    },
+                    ColorStop {
+                        offset: 0.45,
+                        color,
+                    },
+                    ColorStop {
+                        offset: 1.0,
+                        color: if pressed {
+                            color.lighten(0.12)
+                        } else {
+                            color.darken(0.10)
+                        },
+                    },
+                ],
+                p0: (0.0, 0.0),
+                p1: (0.0, 1.0),
+            },
+            z + 1,
+            None,
+        );
+    }
+}
 
 // ============================================================================
 // State & Events (SPEC-HAL-210)
@@ -775,29 +951,7 @@ impl Slider {
             0.0
         };
 
-        // Background fill
-        let track_bg = theme.colors.surfaces.content;
-        cx.scene.push_rect(snapped_track, track_bg, 2, cx.scene_key);
-
-        // Sunken border: shadow top-left, highlight bottom-right
-        let shadow = theme.colors.borders.shadow;
-        let highlight = theme.colors.borders.highlight;
-        cx.scene
-            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
-        cx.scene.push_rect(
-            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-            shadow,
-            3,
-            None,
-        );
-        cx.scene
-            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
-        cx.scene.push_rect(
-            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-            highlight,
-            3,
-            None,
-        );
+        paint_track_well(cx, snapped_track, bh * 0.5, 2);
 
         // Thumb (raised — circular, snapped position)
         let t = self.thumb_render_t.get();
@@ -820,7 +974,7 @@ impl Slider {
                     .primary
                     .lerp(theme.colors.accents.hover, blend)
             };
-            cx.scene.push_rect(fill_rect, fill_color, 4, None);
+            paint_track_fill(cx, fill_rect, bh * 0.5, fill_color, self.state.disabled, 4);
         }
         let thumb_rect = RectF::new(
             thumb_x_snapped,
@@ -834,7 +988,6 @@ impl Slider {
         } else {
             thumb_rect
         };
-        let thumb_radius = painted_thumb.height * 0.5;
 
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted
@@ -852,12 +1005,13 @@ impl Slider {
                 .lerp(theme.colors.accents.hover, self.hover_t.get())
         };
 
-        cx.scene.push_rounded_rect(
+        paint_track_thumb(
+            cx,
             painted_thumb,
             thumb_color,
-            RoundedCorners::uniform(thumb_radius),
+            self.state.active,
+            self.state.disabled,
             5,
-            None,
         );
 
         self.paint_focus_cue(cx, thumb_rect, rect);
@@ -946,7 +1100,7 @@ impl Slider {
                     .primary
                     .lerp(theme.colors.accents.hover, blend)
             };
-            cx.scene.push_rect(fill_rect, fill_color, 3, None);
+            paint_track_fill(cx, fill_rect, 0.0, fill_color, self.state.disabled, 3);
         }
 
         // Handle: vertical edge tab at value position

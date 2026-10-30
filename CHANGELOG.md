@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Slider and RangeSlider material (0.227.10-beta)** — Share the existing GPU gradient path for recessed track wells, controlled blue active fills and raised thumb lighting with a pressed face. Preserve value/drag/keyboard semantics, alignment, numeric editing, Capture enlargement and focus cues; add no clock, shader, generated texture or continuing idle effect. Native visual review remains pending.
+
 - **TextArea frame visibility (0.227.9-beta)** — Keep the complete TextArea chrome above opaque section-container fills, with selection and glyphs strictly above the input surface. Restore the visible frame in composed layouts without changing colors, geometry, clipping, scrolling, overrides or input behavior.
 
 - **Refined default TextArea material (0.227.8-beta)** — Reuse the neutral input surface, restrained layered frame, caret and selection treatment in both themes and all densities while preserving public theme overrides, viewport, glyph metrics, clipping, scrollbars and input policy. Defer post-edit caret visibility until Layout publishes current scroll dimensions, fixing the final-line Enter panic. Correct the existing stretched TagInput test to verify actual glyph baselines and containment instead of equating different-sized text-box tops.
