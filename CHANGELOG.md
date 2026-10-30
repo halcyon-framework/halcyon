@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Compact TagInput composition (0.227.18-beta)** — Refine TagInput-local chip heights, padding and rounding, lighter tonal surfaces and smaller remove/action marks. Use existing themed checkbox size/gap and shared optical baselines for balanced clipped popup rows, retaining row hit geometry, tag commands, host Capture, validation and the real inline TextField. Native visual review remains pending.
+
 - **Showcase initial tab (0.227.17-beta)** — Start on Inputs and Controls through the existing initial section value. Tab identity, selection, navigation and rebuild behavior are unchanged.
 
 - **Keyboard Capture accent hierarchy (0.227.16-beta)** — Use subdued neutral resting Slider/RangeSlider materials and reserve reference azure for the current keyboard-Capture owner. Keep navigation cues, modest hover and independent pointer press/drag treatment; identify the RangeSlider's keyboard handle and keep numeric-editor Capture on its host frame. Shared editor chrome now honors the configured Capture edge, replacing the default orange with theme-adapted azure while preserving explicit configurations and validation. Paint predicates use framework ownership; input semantics, geometry, clocks and TextArea content/motion remain unchanged. Native visual acceptance remains pending.

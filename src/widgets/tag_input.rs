@@ -1279,7 +1279,7 @@ impl Widget for TagInput {
                         affordance.width + inner_radius,
                         body.height,
                     ),
-                    style.affordance,
+                    bg_color.lerp(style.affordance, 0.25),
                     RoundedCorners::uniform(inner_radius),
                     LAYER_CONTENT + 1,
                     None,
@@ -1352,15 +1352,11 @@ impl Widget for TagInput {
                         let flash_active = self.chip_flash.as_ref().map_or(false, |(fe, start)| {
                             *fe == *entry && cx.frame_time_ms() - start < 200
                         });
-                        let chip_radius = t.chrome_radius(
-                            ControlChromeCategory::RaisedClickable,
-                            ms.chip_radius,
-                            false,
-                        );
+                        let chip_radius = ms.chip_radius.max(0.0).min(chip_h * 0.5);
                         let chip_bg = if flash_active {
                             t.colors.semantic.error
                         } else {
-                            style.affordance
+                            bg_color.lerp(style.affordance, 0.45)
                         };
                         cx.scene.push_gradient_rect(
                             chip_rect,
@@ -1386,7 +1382,7 @@ impl Widget for TagInput {
                         cx.scene.push_border_rounded_rect(
                             chip_rect,
                             t.colors.borders.subtle,
-                            t.borders.b1,
+                            cx.one_px(),
                             RoundedCorners::uniform(chip_radius),
                             detail_layer,
                             None,
@@ -1435,7 +1431,9 @@ impl Widget for TagInput {
                             t.colors.typography.muted
                         };
 
-                        let x_run = cx.text_engine.shape("\u{00D7}", font_size);
+                        let x_run = cx
+                            .text_engine
+                            .shape("\u{00D7}", font_size.min(close_w) * 0.8);
                         let baseline_y = chip_y
                             + crate::core::text_engine::compute_control_text_baseline_y(
                                 chip_h,
@@ -1622,7 +1620,7 @@ impl Widget for TagInput {
             return;
         }
 
-        let icon_size = 16.0;
+        let icon_size = 14.0;
         let icon_slot = 22.0;
         let aff_right = rect.x + rect.width;
         let indicator_color = if matches!(
@@ -1635,7 +1633,6 @@ impl Widget for TagInput {
         };
 
         // Hover/press background highlights for affordance regions
-        use crate::core::paint::Color;
         let combo_aw = t.geometry.combo_box.affordance_width;
 
         if self.show_action_icons() {
@@ -1721,22 +1718,12 @@ impl Widget for TagInput {
             height: rect.height,
         };
         let dd_color = match (self.pressed_icon, self.hovered_icon) {
-            (Some(AffordanceIcon::Dropdown), _) => Color::from_srgb(
-                indicator_color.r * 0.7,
-                indicator_color.g * 0.7,
-                indicator_color.b * 0.7,
-                indicator_color.a,
-            ),
-            (_, Some(AffordanceIcon::Dropdown)) => Color::from_srgb(
-                indicator_color.r + (1.0 - indicator_color.r) * 0.3,
-                indicator_color.g + (1.0 - indicator_color.g) * 0.3,
-                indicator_color.b + (1.0 - indicator_color.b) * 0.3,
-                indicator_color.a,
-            ),
+            (Some(AffordanceIcon::Dropdown), _) => indicator_color.darken(0.3),
+            (_, Some(AffordanceIcon::Dropdown)) => indicator_color.lighten(0.3),
             _ => indicator_color,
         };
-        let bar_width = (aff_rect.width * 0.45).round();
-        let bar_height = 1.5;
+        let bar_width = (aff_rect.width * 0.3).round().max(cx.one_px());
+        let bar_height = cx.one_px();
         let bar_x = aff_rect.x + (aff_rect.width - bar_width) / 2.0;
         let bar_radius = RoundedCorners::uniform(0.5);
         if self.popup_open {
@@ -1772,35 +1759,15 @@ impl Widget for TagInput {
         if self.show_action_icons() {
             let sel_base = t.colors.accents.primary;
             let sel_color = match (self.pressed_icon, self.hovered_icon) {
-                (Some(AffordanceIcon::SelectAll), _) => Color::from_srgb(
-                    sel_base.r * 0.7,
-                    sel_base.g * 0.7,
-                    sel_base.b * 0.7,
-                    sel_base.a,
-                ),
-                (_, Some(AffordanceIcon::SelectAll)) => Color::from_srgb(
-                    sel_base.r + (1.0 - sel_base.r) * 0.3,
-                    sel_base.g + (1.0 - sel_base.g) * 0.3,
-                    sel_base.b + (1.0 - sel_base.b) * 0.3,
-                    sel_base.a,
-                ),
+                (Some(AffordanceIcon::SelectAll), _) => sel_base.darken(0.3),
+                (_, Some(AffordanceIcon::SelectAll)) => sel_base.lighten(0.3),
                 _ => sel_base,
             };
 
             let clr_base = t.colors.semantic.error;
             let clr_color = match (self.pressed_icon, self.hovered_icon) {
-                (Some(AffordanceIcon::ClearAll), _) => Color::from_srgb(
-                    clr_base.r * 0.7,
-                    clr_base.g * 0.7,
-                    clr_base.b * 0.7,
-                    clr_base.a,
-                ),
-                (_, Some(AffordanceIcon::ClearAll)) => Color::from_srgb(
-                    clr_base.r + (1.0 - clr_base.r) * 0.3,
-                    clr_base.g + (1.0 - clr_base.g) * 0.3,
-                    clr_base.b + (1.0 - clr_base.b) * 0.3,
-                    clr_base.a,
-                ),
+                (Some(AffordanceIcon::ClearAll), _) => clr_base.darken(0.3),
+                (_, Some(AffordanceIcon::ClearAll)) => clr_base.lighten(0.3),
                 _ => clr_base,
             };
 
@@ -1841,6 +1808,7 @@ impl Widget for TagInput {
         let t = cx.theme;
         let font_size = t.typography.font_size;
         let text_padding = t.geometry.text_field.padding_x;
+        let ms = &t.geometry.tag_input;
         let list_colors = &t.colors.list;
 
         let popup_body_height = visible_rows as f32 * ROW_HEIGHT;
@@ -1878,7 +1846,7 @@ impl Widget for TagInput {
             LAYER_OVERLAY + 5,
             None,
         );
-        let bg_run = cx.text_engine.shape(" ", font_size);
+        cx.scene.begin_clip(popup_rect, None);
 
         // Item rows
         let row_base_y = popup_rect.y;
@@ -1886,7 +1854,14 @@ impl Widget for TagInput {
             let label = "No matches";
             let run = cx.text_engine.shape(label, font_size);
             let text_x = popup_rect.x + text_padding;
-            let text_y = row_base_y + (ROW_HEIGHT - run.height) / 2.0;
+            let text_y = row_base_y
+                + crate::core::text_engine::compute_control_text_baseline_y(
+                    ROW_HEIGHT,
+                    run.ascent,
+                    run.descent,
+                    t.typography.baseline_offset,
+                )
+                - run.ascent;
             let bgs = vec![TextBackgroundSpan {
                 x_offset: -text_padding,
                 y_offset: -(text_y - row_base_y),
@@ -1915,7 +1890,14 @@ impl Widget for TagInput {
                     PopupRow::GroupHeader(group_name) => {
                         let run = cx.text_engine.shape(group_name, font_size);
                         let text_x = popup_rect.x + text_padding;
-                        let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
+                        let text_y = row_y
+                            + crate::core::text_engine::compute_control_text_baseline_y(
+                                ROW_HEIGHT,
+                                run.ascent,
+                                run.descent,
+                                t.typography.baseline_offset,
+                            )
+                            - run.ascent;
                         let bgs = vec![TextBackgroundSpan {
                             x_offset: -text_padding,
                             y_offset: -(text_y - row_y),
@@ -1955,10 +1937,27 @@ impl Widget for TagInput {
 
                         let label_run = cx.text_engine.shape(label, font_size);
                         let text_x = popup_rect.x + text_padding;
-                        let text_y = row_y + (ROW_HEIGHT - label_run.height) / 2.0;
-                        let label_x = text_x + font_size + bg_run.width;
+                        let text_y = row_y
+                            + crate::core::text_engine::compute_control_text_baseline_y(
+                                ROW_HEIGHT,
+                                label_run.ascent,
+                                label_run.descent,
+                                t.typography.baseline_offset,
+                            )
+                            - label_run.ascent;
+                        let check_size = ms
+                            .checkbox_size
+                            .max(0.0)
+                            .min(ROW_HEIGHT - 2.0 * cx.one_px());
+                        let check_rect = RectF::new(
+                            text_x,
+                            row_y + (ROW_HEIGHT - check_size) / 2.0,
+                            check_size,
+                            check_size,
+                        );
+                        let label_x = check_rect.right() + ms.checkbox_gap;
 
-                        let check_color = if !enabled {
+                        let check_color = if !enabled || (at_limit && !checked) {
                             t.colors.typography.muted
                         } else if checked {
                             t.colors.accents.primary
@@ -1991,18 +1990,22 @@ impl Widget for TagInput {
                         );
 
                         // Keep checkbox state independent of the label font's symbol coverage.
-                        let check_size = font_size * 0.75;
-                        let check_rect = RectF::new(
-                            text_x + (font_size - check_size) / 2.0,
-                            row_y + (ROW_HEIGHT - check_size) / 2.0,
-                            check_size,
-                            check_size,
-                        );
                         let border_width = cx.one_px();
-                        cx.scene.push_border_rect(
+                        let check_radius = t.geometry.checkbox.radius.min(check_size * 0.5);
+                        if checked {
+                            cx.scene.push_rounded_rect(
+                                check_rect,
+                                check_color,
+                                RoundedCorners::uniform(check_radius),
+                                POPUP_TEXT_LAYER + 1,
+                                None,
+                            );
+                        }
+                        cx.scene.push_border_rounded_rect(
                             check_rect,
                             check_color,
                             border_width,
+                            RoundedCorners::uniform(check_radius),
                             POPUP_TEXT_LAYER + 1,
                             None,
                         );
@@ -2013,7 +2016,7 @@ impl Widget for TagInput {
                                     check_rect.x,
                                     check_rect.y,
                                     check_size,
-                                    check_color,
+                                    t.colors.typography.inverse,
                                     POPUP_TEXT_LAYER + 2,
                                 );
                             }
@@ -2060,6 +2063,7 @@ impl Widget for TagInput {
                 None,
             );
         }
+        cx.scene.end_clip();
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
