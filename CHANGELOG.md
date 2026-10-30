@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Lit Slider rail fill (0.227.14-beta)** — Light the shared Slider/RangeSlider fill across its thickness with a narrow highlight, blue core and shaded lower edge through the existing four-stop GPU gradient. Preserve the current hue, rounded coverage, geometry, input, disabled treatment and idle behavior. Native reference matching remains pending.
+
 - **Reference-blue Slider accents (0.227.13-beta)** — Give default Slider and RangeSlider tracks and thumbs the supplied light reference's azure color family, with a lighter blue sheen through the existing three-stop GPU gradient. Keep explicit accent pairs, neutral input chrome, geometry, value editing, disabled state, Capture and focus cues. Adapt the same color family to dark surfaces; add no animation or idle repaint demand. Native visual matching remains pending.
 
 - **Password TextField presentation safety (0.227.12-beta)** — Immediately discard ordinary reveal/conceal visual sources when password masking is enabled, then cancel their animation at the lawful Update. Render the static masked caret through the existing text pipeline above mask glyphs, sharing ordinary input chrome without retaining or animating password text. Preserve logical editing, mask geometry, Capture, IME and clipboard policy. Native visual review remains pending.

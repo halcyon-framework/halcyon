@@ -104,6 +104,8 @@ pub(crate) fn paint_track_fill(
         return;
     }
     let (_, sheen) = cx.theme.track_accent_colors();
+    // Light the rail across its thickness, keeping the same rounded section
+    // along the entire filled length.
     cx.scene.push_gradient_rect(
         rect,
         radius,
@@ -112,19 +114,23 @@ pub(crate) fn paint_track_fill(
             stops: vec![
                 ColorStop {
                     offset: 0.0,
-                    color: color.lerp(sheen, 0.35),
+                    color: color.lighten(0.18),
                 },
                 ColorStop {
-                    offset: 0.4,
-                    color: color.lerp(sheen, 0.7),
+                    offset: 0.2,
+                    color: color.lerp(sheen, 0.75),
+                },
+                ColorStop {
+                    offset: 0.58,
+                    color,
                 },
                 ColorStop {
                     offset: 1.0,
-                    color: color.darken(0.06),
+                    color: color.darken(0.18),
                 },
             ],
             p0: (0.0, 0.0),
-            p1: (1.0, 1.0),
+            p1: (0.0, 1.0),
         },
         z,
         None,
