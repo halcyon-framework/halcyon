@@ -1664,6 +1664,13 @@ impl TextField {
     /// Enable or disable SecureEntry password masking.
     pub fn set_password(&mut self, is_password: bool) {
         self.snap_smooth_caret();
+        if is_password {
+            // SecureEntry must not retain an ordinary reveal/conceal source.
+            // Keep only the scalar handle until its lawful Update cancellation.
+            self.smooth_caret.boundary = None;
+            self.smooth_caret.projection = None;
+            self.smooth_caret.range_origin = None;
+        }
         if self.config.is_password != is_password {
             self.config.is_password = is_password;
             self.layout_dirty.set(true);
@@ -1900,16 +1907,21 @@ impl TextField {
                             text_x + self.caret_x_from_boundaries(caret_idx),
                             cx.scale_factor,
                         );
-                        cx.scene.push_rect(
-                            RectF::new(
-                                caret_x,
-                                text_top_y,
-                                t.typography.caret_thickness,
-                                caret_height,
-                            ),
+                        let caret_run = cx.text_engine.shape("", font_size);
+                        cx.text_engine.draw_with_backgrounds(
+                            &caret_run,
+                            caret_x,
+                            text_top_y,
                             caret_color,
+                            vec![TextBackgroundSpan {
+                                x_offset: 0.0,
+                                y_offset: 0.0,
+                                width: t.typography.caret_thickness,
+                                height: caret_height,
+                                color: caret_color,
+                            }],
                             TEXT_FIELD_CARET_LAYER,
-                            None,
+                            cx.scene,
                         );
                     }
                 } else {
@@ -5443,6 +5455,96 @@ mod smooth_caret_tests {
         f.tick(0.070);
         assert_eq!(f.painted_x(), 0.0);
         assert!(f.field().smooth_caret.handle.is_none());
+    }
+
+    #[test]
+    fn password_mode_discards_plaintext_projection_and_uses_masked_text_caret() {
+        fn check(nodes: &[SceneNode], masks: &mut usize, caret: &mut Option<f32>) {
+            for node in nodes {
+                match node {
+                    SceneNode::Text(text) => {
+                        assert!(
+                            text.text.is_empty() || text.text == PASSWORD_MASK_TEXT,
+                            "SecureEntry scene must contain only masks and empty caret runs"
+                        );
+                        if text.text == PASSWORD_MASK_TEXT {
+                            *masks += 1;
+                        }
+                        if text.z_index == TEXT_FIELD_CARET_LAYER {
+                            assert!(text.text.is_empty());
+                            assert_eq!(text.backgrounds.len(), 1);
+                            *caret = Some(text.position.x + text.backgrounds[0].x_offset);
+                        }
+                    }
+                    SceneNode::Clip(clip) => check(&clip.children, masks, caret),
+                    SceneNode::RetainedFragment(fragment) => {
+                        check(&fragment.children, masks, caret)
+                    }
+                    SceneNode::Layer(layer) => check(&layer.children, masks, caret),
+                    _ => {}
+                }
+            }
+        }
+        let mut f = Fixture::new(true);
+        f.key(KeyCode::Backspace, Modifiers::default());
+        f.tick(0.010);
+        assert_eq!(
+            f.field()
+                .smooth_caret
+                .boundary
+                .as_ref()
+                .unwrap()
+                .old_source
+                .as_deref(),
+            Some("abc")
+        );
+        let handle = f.field().smooth_caret.handle;
+        assert!(handle.is_some());
+        f.field_mut().set_password(true);
+        assert!(
+            f.field().smooth_caret.boundary.is_none(),
+            "discard owned visual text before Update"
+        );
+        assert!(f.field().smooth_caret.projection.is_none());
+        assert!(f.field().smooth_caret.range_origin.is_none());
+        assert_eq!(
+            f.field().smooth_caret.handle,
+            handle,
+            "Update retains cancellation ownership"
+        );
+        f.tree.mark_layout_dirty(f.field);
+        f.tick(0.020);
+        assert_eq!(f.field().text(), "ab");
+        assert_eq!(f.field().state.cursor.pos, 2);
+        assert!(f.field().smooth_caret.handle.is_none());
+        let mut masks = 0;
+        let mut caret = None;
+        check(
+            &f.harness.local_fragment(f.owner).unwrap(),
+            &mut masks,
+            &mut caret,
+        );
+        assert_eq!(masks, 2);
+        let rect = f.tree.get_absolute_paint_rect(f.field).unwrap();
+        let expected = snap_to_physical(
+            rect.x
+                + f.theme.geometry.text_field.padding_x
+                + f.field()
+                    .caret_x_from_boundaries(f.field().state.cursor.pos)
+                - f.field().state.scroll_x,
+            1.0,
+        );
+        assert_eq!(caret, Some(expected));
+        f.insert("é🙂");
+        f.tick(0.030);
+        assert_eq!(f.field().text(), "abé🙂");
+        assert!(f.field().smooth_caret.boundary.is_none());
+        assert!(f.field().smooth_caret.handle.is_none());
+        check(
+            &f.harness.local_fragment(f.owner).unwrap(),
+            &mut 0,
+            &mut None,
+        );
     }
 
     #[test]

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Password TextField presentation safety (0.227.12-beta)** — Immediately discard ordinary reveal/conceal visual sources when password masking is enabled, then cancel their animation at the lawful Update. Render the static masked caret through the existing text pipeline above mask glyphs, sharing ordinary input chrome without retaining or animating password text. Preserve logical editing, mask geometry, Capture, IME and clipboard policy. Native visual review remains pending.
+
 - **TagInput chips and typing geometry (0.227.11-beta)** — Add restrained chip depth through the existing GPU gradient path. Reserve bounded space for the real inline TextField, resolve visible chips and the clipped overflow badge during Layout, and clip content inside the host surface. Honor stretched allocation height so chips, text, popup and input regions share current geometry. Preserve tag creation, selection, callbacks, clipboard and host Capture. Focused routed/retained geometry checks pass; native visual review remains pending.
 
 - **Slider and RangeSlider material (0.227.10-beta)** — Share the existing GPU gradient path for recessed track wells, controlled blue active fills and raised thumb lighting with a pressed face. Preserve value/drag/keyboard semantics, alignment, numeric editing, Capture enlargement and focus cues; add no clock, shader, generated texture or continuing idle effect. Native visual review remains pending.
