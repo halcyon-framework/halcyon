@@ -1365,3 +1365,26 @@ Stage E establishes that:
 * No viewport-based clamping or geometry correction
 * Pointer events do not trigger ensure_caret_visible
 * Click behavior is logically consistent regardless of scroll animation state
+
+---
+
+## 17. Qualified same-line visual caret projection
+
+**INV-109-MOTION-SCOPE.** This presentation is optional and disabled by default. Its only interpolated operation is an actually accepted, non-repeat, unmodified Left, Right, Home or End navigation that changes canonical x, preserves a collapsed selection, preserves the document revision and remains on the same current visual line. The affected visual-line source, excluding its terminating newline, MUST be printable ASCII with unambiguous current cluster attribution. All logical operations remain immediate.
+
+**INV-109-MOTION-SPACE.** Eligibility requires the enabled current concrete mounted instance, genuine current Focus and keyboard Capture, active window and interaction domain, no active composition, fresh current cache/source binding; unchanged visual-line identity, font metrics, scale, wrapping width, viewport, clipping, scrollbar gutters and auto-height origin; settled existing horizontal and vertical scroll presentation; and both complete endpoint caret rectangles inside the actual text viewport. The existing layout cache owns destination x/y/height. The existing ScrollContainer and reveal rules remain authoritative.
+
+**INV-109-MOTION-TIME.** One eligible leg uses the existing engine Timeline, Once, 65 ms and EaseOut. A concrete mounted TextArea owns at most one pending destination and one active handle. Retargeting starts from its currently qualified displayed x and replaces the previous leg; it creates no queue. Equal or rejected ordinary navigation does not start, restart or cancel an otherwise qualified leg.
+
+**INV-109-MOTION-PHASE.** Event handling may record bounded owned intent. Only ordinary engine Update starts, samples, cancels and publishes the immutable projection. Paint is read-only. A later Layout or current Paint qualification failure suppresses an obsolete projection immediately; the next lawful Update cancels its handle. No new clock, phase, second Update or layout mutation is admitted.
+
+**INV-109-MOTION-SNAP.** Accepted content mutation, IME activity, noncollapsed selection, pointer placement or drag, verified repeat, modified navigation, vertical/page/cross-line navigation, scrolling, drag autoscroll, geometry/cache/source change, Focus, Capture, window/domain or availability loss and concrete-instance retirement are canonical snap boundaries. A snap dominates every navigation destination in the same pre-Update batch. A new leg requires later separately qualified navigation after reconciliation. Restoration never revives an old leg.
+
+**INV-109-MOTION-PAINT.** As a scoped exception to B.VIS1, D.5 and D.CARET1, only the qualified content-space caret x may use the published projection. Canonical y, width and height remain unchanged. The existing content-to-viewport transform, actual viewport clip, paint order and caret layer remain in force; text and selection are unchanged. No viewport-edge proxy, clamping or mixed scroll mapping is permitted.
+
+**INV-109-MOTION-LIFETIME.** The existing concrete-mount-qualified animation owner retires predecessor handles on replacement/removal, preserves ownership across same-instance layout take/restore and cannot cancel a successor's handle. New motion demand exists only while an eligible leg is unsettled. Disabled, non-Capture, unavailable and otherwise ineligible paths perform no motion allocation, additional shaping or motion-source scan. Existing blink and ScrollContainer demand remain independent.
+
+**FORBID-109-MOTION-EXPANSION.** This subsection does not admit content reveal/conceal, animated text or selection, transient prior text, TextField P6/P7/P8 reuse, substring reshaping, new text APIs, renderer changes, multiline range animation, inferred TextInput repeat or changes to another widget.
+
+
+Adopted 2026-10-30 by the supervising technical reviewer under JC's explicit TextArea motion decision; JC retains final ownership and veto. The coordinated HAL-107 §10.2 and HAL-108 §13.3 additions and this section are Binding within this exact optional presentation scope. HAL-002/002A, TextField content-presentation scope, unrelated SPEC statuses, G1 and PM-016 are unchanged. Normative adoption does not establish compilation, executed conformance or native visual acceptance.

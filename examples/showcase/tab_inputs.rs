@@ -909,6 +909,7 @@ impl ShowcaseScreen {
         );
 
         let ta = halcyon::widgets::text_area::TextArea::new()
+            .with_smooth_caret_prototype(true)
             .with_text("[session]\nprofile = \"canary\"\nmax_inflight = 128\ntimeout_ms = 2500\ntrace_sample = 0.10\nrollback_on_error = true")
             .with_min_height(88.0);
         Self::add_tipped(cx, text_col, 5, "Session profile (TOML)", Box::new(ta));

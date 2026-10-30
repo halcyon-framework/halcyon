@@ -56,6 +56,8 @@
 //
 // ============================================================================
 
+use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
+use crate::core::appearance::FrameworkAppearanceFacts;
 use crate::core::editing::{
     Selection,
     TextCursor,
@@ -261,6 +263,47 @@ pub struct TextArea {
     last_frame_dt: Cell<f32>,
     // INV-TEXT-GEOM-PHASE: Last layout width for synchronous rebuild
     last_layout_width: f32,
+    smooth_caret_enabled: bool,
+    smooth_caret: AreaSmoothCaret,
+    motion_font: Option<crate::core::text_engine::TextGenerationLease>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AreaCaretDestination {
+    revision: u64,
+    cursor: usize,
+    line: usize,
+    start: usize,
+    end: usize,
+    font: u64,
+    x: f32,
+    y: f32,
+    height: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AreaCaretSpace {
+    geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
+    facts: FrameworkAppearanceFacts,
+    viewport: RectF,
+    auto_height: bool,
+    line: (usize, usize, usize, u64),
+    metrics: [f32; 17],
+}
+
+struct AreaCaretProjection {
+    destination: AreaCaretDestination,
+    space: AreaCaretSpace,
+    font: crate::core::text_engine::TextGenerationLease,
+    x: f32,
+}
+
+#[derive(Default)]
+struct AreaSmoothCaret {
+    handle: Option<TransitionHandle>,
+    projection: Option<AreaCaretProjection>,
+    pending: Option<AreaCaretDestination>,
+    snap: bool,
 }
 
 impl TextArea {
@@ -323,6 +366,9 @@ impl TextArea {
     }
 
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool, read_only: bool) {
+        if enabled != self.config.is_enabled || read_only != self.config.is_read_only {
+            self.snap_smooth_caret();
+        }
         if !enabled || (!self.config.is_read_only && read_only) {
             delegate::handle_ime_cancel(
                 &mut self.state.ime_pre_composition_snapshot,
@@ -387,6 +433,9 @@ impl TextArea {
             last_frame_dt: Cell::new(1.0 / 60.0),
             // INV-TEXT-GEOM-PHASE: Default to infinite width until first layout
             last_layout_width: f32::INFINITY,
+            smooth_caret_enabled: false,
+            smooth_caret: AreaSmoothCaret::default(),
+            motion_font: None,
         }
     }
 
@@ -464,6 +513,7 @@ impl TextArea {
     /// SPEC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
     /// Callers must provide tree context to ensure layout invalidation.
     pub fn set_text(&mut self, text: impl Into<String>, tree: &mut WidgetTree, node_id: NodeId) {
+        self.snap_smooth_caret();
         self.state.document.set_text(text);
         let len = self.state.document.len();
         if self.state.cursor.pos > len {
@@ -578,6 +628,8 @@ impl TextArea {
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
         cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
+        self.motion_font = self.smooth_caret_enabled
+            .then(|| text_engine.presentation_text_generation()).flatten();
         self.layout_dirty.set(false);
         self.request_focus_visibility_update();
     }
@@ -1428,6 +1480,267 @@ impl TextArea {
     }
 }
 
+impl TextArea {
+    /// Opt into HAL-109 §17 same-line navigation presentation. Default: off.
+    pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
+        self.smooth_caret_enabled = enabled;
+        self
+    }
+
+    pub fn smooth_caret_prototype_enabled(&self) -> bool {
+        self.smooth_caret_enabled
+    }
+
+    fn snap_smooth_caret(&mut self) {
+        if self.smooth_caret_enabled || self.smooth_caret.handle.is_some() {
+            self.smooth_caret.snap = true;
+            self.smooth_caret.pending = None;
+        }
+    }
+
+    fn motion_eligible(&self, facts: Option<FrameworkAppearanceFacts>) -> bool {
+        self.smooth_caret_enabled
+            && self.config.is_enabled
+            && !self.state.is_composing()
+            && !self.has_active_selection()
+            && facts.is_some_and(|f| f.focused() && f.keyboard_captured()
+                && f.window_active() && f.interaction_domain_active())
+    }
+
+    fn motion_idle(&self) -> bool {
+        self.config.is_enabled && !self.layout_dirty.get() && !self.state.is_composing()
+            && !self.has_active_selection() && !self.needs_focus_visibility_update.get()
+            && !self.scrollbar_v_dragging && !self.scrollbar_h_dragging
+            && self.state.drag_mode == TextAreaDragMode::None
+            && self.auto_scroll_velocity_x.get() == 0.0 && self.auto_scroll_velocity_y.get() == 0.0
+            && {
+                let scroll = self.state.scroll.borrow();
+                scroll.target_offset() == scroll.visual_offset() && !scroll.needs_animation()
+            }
+    }
+
+    fn motion_geometry_eligible(
+        &self, geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
+        theme: &crate::core::theme::Theme,
+    ) -> bool {
+        self.motion_idle()
+            && geometry.rect.width == self.layout_rect.width
+            && geometry.rect.height == self.layout_rect.height
+            && geometry.scale_factor.is_finite() && geometry.scale_factor > 0.0
+            && geometry.cumulative_scroll.0.is_finite() && geometry.cumulative_scroll.1.is_finite()
+            && [geometry.rect, geometry.viewport, geometry.root_viewport, geometry.clip, self.text_viewport()]
+                .iter().all(|r| [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite())
+                    && r.width > 0.0 && r.height > 0.0)
+            && self.state.layout_cache.font_size() == theme.typography.input_font_size
+            && self.padding == theme.padding.m && self.gutter_gap == theme.spacing.xxs
+            && self.caret_thickness == theme.typography.caret_thickness
+    }
+
+    // INV-109-MOTION-SCOPE: exact current cache evidence, never prefix shaping.
+    fn smooth_destination(&self) -> Option<AreaCaretDestination> {
+        let doc = &self.state.document;
+        let cache = &self.state.layout_cache;
+        if self.layout_dirty.get() || self.has_active_selection() || self.state.is_composing()
+            || cache.needs_rebuild(doc.version(), self.last_layout_width)
+            || !cache.is_fresh_for_doc_len(doc.len())
+        {
+            return None;
+        }
+        let cursor = self.state.cursor.pos;
+        let boundaries = cache.boundaries();
+        let index = boundaries.binary_search_by_key(&cursor, |b| b.byte_start).ok()?;
+        let boundary = &boundaries[index];
+        if index.checked_sub(1).is_some_and(|i| boundaries[i].byte_start == cursor)
+            || boundaries.get(index + 1).is_some_and(|b| b.byte_start == cursor)
+        {
+            return None;
+        }
+        let line = cache.lines().get(boundary.line_index)?;
+        let first = line.runs.first()?;
+        let start = first.range.start;
+        let end = line.runs.last()?.range.end;
+        if cursor < start || cursor > end
+            || !doc.text().get(start..end)?.bytes().all(|b| (b' '..=b'~').contains(&b))
+        {
+            return None;
+        }
+        let mut next = start;
+        for run in &line.runs {
+            if run.range.start != next || run.range.end < next || run.font_id != first.font_id
+                || run.glyphs.len() != run.range.len()
+                || run.glyphs.iter().enumerate().any(|(i, g)| g.cluster as usize != i
+                    || !g.advance.is_finite() || g.advance < 0.0)
+            {
+                return None;
+            }
+            next = run.range.end;
+        }
+        let y = cache.line_y(boundary.line_index);
+        let height = self.caret_height();
+        if ![boundary.x_logical, y, height].iter().all(|v| v.is_finite()) || height <= 0.0 {
+            return None;
+        }
+        Some(AreaCaretDestination {
+            revision: doc.version(), cursor, line: boundary.line_index,
+            start, end, font: first.font_id, x: boundary.x_logical, y, height,
+        })
+    }
+
+    fn smooth_space(
+        &self,
+        geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
+        facts: FrameworkAppearanceFacts,
+        theme: &crate::core::theme::Theme,
+        destination: AreaCaretDestination,
+    ) -> Option<AreaCaretSpace> {
+        if !self.motion_eligible(Some(facts))
+            || self.scrollbar_v_dragging || self.scrollbar_h_dragging
+            || self.state.drag_mode != TextAreaDragMode::None
+            || self.auto_scroll_velocity_x.get() != 0.0 || self.auto_scroll_velocity_y.get() != 0.0
+            || self.needs_focus_visibility_update.get()
+            || geometry.rect.width != self.layout_rect.width
+            || geometry.rect.height != self.layout_rect.height
+        {
+            return None;
+        }
+        let scroll = self.state.scroll.borrow();
+        let offset = scroll.visual_offset();
+        if offset != scroll.target_offset() || scroll.needs_animation() {
+            return None;
+        }
+        let viewport = self.text_viewport();
+        let cache = &self.state.layout_cache;
+        if [geometry.rect, geometry.viewport, geometry.root_viewport, geometry.clip, viewport]
+            .iter().any(|r| ![r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite())
+                || r.width <= 0.0 || r.height <= 0.0)
+            || !geometry.cumulative_scroll.0.is_finite()
+            || !geometry.cumulative_scroll.1.is_finite()
+        { return None; }
+        let metrics = [self.ascent, self.descent, self.padding, self.gutter_gap,
+            self.caret_thickness, self.last_layout_width, self.visual_content_origin_y.get(),
+            offset.0, offset.1, cache.font_size(), cache.line_height(),
+            cache.content_width(), cache.content_height(), destination.y, destination.height,
+            self.scrollbar_v.config.thickness, theme.typography.line_height];
+        if metrics.iter().any(|v| !v.is_finite())
+            || cache.font_size() != theme.typography.input_font_size
+            || self.padding != theme.padding.m || self.gutter_gap != theme.spacing.xxs
+            || self.caret_thickness != theme.typography.caret_thickness
+            || geometry.scale_factor <= 0.0 || !geometry.scale_factor.is_finite()
+            || viewport.width <= 0.0 || viewport.height <= 0.0
+        {
+            return None;
+        }
+        Some(AreaCaretSpace {
+            geometry, facts, viewport, auto_height: self.is_auto_height_mode(),
+            line: (destination.line, destination.start, destination.end, destination.font), metrics,
+        })
+    }
+
+    fn caret_inside_space(space: AreaCaretSpace, x: f32) -> bool {
+        let viewport = space.viewport;
+        let origin = space.geometry.rect;
+        let left = origin.x + viewport.x;
+        let top = origin.y + viewport.y;
+        let raw_scroll_y = if space.auto_height {
+            space.metrics[6]
+        } else { space.metrics[8] };
+        let scale = space.geometry.scale_factor;
+        let scroll_x = (space.metrics[7] * scale).round() / scale;
+        let scroll_y = (raw_scroll_y * scale).round() / scale;
+        let caret_x = left + x - scroll_x;
+        let caret_y = top + space.metrics[13] - scroll_y;
+        let clip = space.geometry.clip;
+        let root = space.geometry.root_viewport;
+        caret_x.is_finite() && caret_y.is_finite()
+            && caret_x >= left.max(clip.left()).max(root.left())
+            && caret_x + space.metrics[4] <= (left + viewport.width).min(clip.right()).min(root.right())
+            && caret_y >= top.max(clip.top()).max(root.top())
+            && caret_y + space.metrics[14] <= (top + viewport.height).min(clip.bottom()).min(root.bottom())
+    }
+
+    fn update_smooth_caret(&mut self, cx: &mut UpdateContext) {
+        // INV-109-MOTION-LIFETIME: excluded paths never scan motion source.
+        if !self.motion_eligible(cx.appearance_facts()) {
+            let old = std::mem::take(&mut self.smooth_caret);
+            if let Some(handle) = old.handle { cx.cancel_animation(handle); }
+            if old.projection.is_some() { cx.invalidate_paint(); }
+            return;
+        }
+        let geometry = cx.own_presentation_geometry().zip(cx.theme())
+            .filter(|(g, t)| self.motion_geometry_eligible(*g, t)).map(|(g, _)| g);
+        let destination = geometry.and_then(|_| self.smooth_destination());
+        let space = destination.zip(geometry)
+            .zip(cx.appearance_facts()).zip(cx.theme())
+            .and_then(|(((d, g), f), t)| self.smooth_space(g, f, t, d))
+            .filter(|s| destination.is_some_and(|d| Self::caret_inside_space(*s, d.x)));
+        let old = self.smooth_caret.projection.take();
+        let pending = self.smooth_caret.pending.take();
+        let compatible = old.as_ref().zip(space).is_some_and(|(p, s)| p.space == s)
+            && old.as_ref().zip(destination).is_some_and(|(p, d)|
+                p.destination.revision == d.revision && (pending == Some(d) || p.destination == d))
+            && old.as_ref().zip(self.motion_font.as_ref()).is_some_and(|(p, f)| p.font.same_generation(f));
+        let mut x = destination.map(|d| d.x);
+        if !self.smooth_caret.snap && compatible {
+            let previous = old.as_ref().unwrap();
+            let mut from = Some(previous.x);
+            if let Some(handle) = self.smooth_caret.handle {
+                from = match cx.sample_animation::<f32>(handle) {
+                    Some(AnimationSample::Active(v)) if v.is_finite() => Some(v),
+                    Some(AnimationSample::Completed(v)) if v.is_finite() => {
+                        self.smooth_caret.handle = None;
+                        Some(v)
+                    }
+                    _ => { cx.cancel_animation(handle); self.smooth_caret.handle = None; None }
+                };
+            }
+            if let (Some(from), Some(d)) = (from, destination) {
+                x = Some(from);
+                if d.x != previous.destination.x {
+                    if let Some(handle) = self.smooth_caret.handle.take() { cx.cancel_animation(handle); }
+                    if from != d.x {
+                        match cx.try_start_animation(Animation::new(from, d.x, 0.065, Easing::EaseOut)) {
+                            Ok(Some(handle)) => self.smooth_caret.handle = Some(handle),
+                            _ => x = Some(d.x),
+                        }
+                    }
+                }
+            }
+        } else if let Some(handle) = self.smooth_caret.handle.take() {
+            cx.cancel_animation(handle);
+        }
+        self.smooth_caret.snap = false;
+        self.smooth_caret.projection = destination.zip(space).zip(x)
+            .zip(self.motion_font.as_ref()).map(|(((destination, space), x), font)|
+                AreaCaretProjection { destination, space, x, font: font.clone() });
+        if old.as_ref().map(|p| p.x) != self.smooth_caret.projection.as_ref().map(|p| p.x) {
+            cx.invalidate_paint();
+        }
+    }
+
+    fn painted_caret_x(&self, cx: &PaintContext, rect: RectF, canonical: f32) -> f32 {
+        if !self.motion_eligible(cx.appearance_facts()) || self.smooth_caret.snap
+            || self.smooth_caret.pending.is_some()
+        { return canonical; }
+        let Some(projection) = self.smooth_caret.projection.as_ref() else { return canonical; };
+        let Some(geometry) = cx.own_presentation_geometry()
+            .filter(|g| g.rect == rect && self.motion_geometry_eligible(*g, cx.theme))
+        else { return canonical; };
+        let destination = self.smooth_destination();
+        if destination != Some(projection.destination) { return canonical; }
+        let space = Some(geometry)
+            .zip(cx.appearance_facts()).zip(destination)
+            .and_then(|((g, f), d)| self.smooth_space(g, f, cx.theme, d));
+        if space != Some(projection.space)
+            || !Self::caret_inside_space(projection.space, projection.destination.x)
+            || !Self::caret_inside_space(projection.space, projection.x)
+            || !cx.text_engine.presentation_text_generation()
+                .is_some_and(|font| projection.font.same_generation(&font))
+        { return canonical; }
+        projection.x
+    }
+
+}
+
 impl Default for TextArea {
     fn default() -> Self {
         Self::new()
@@ -1451,6 +1764,7 @@ impl Widget for TextArea {
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         self.caret_animation_demand = cx.appearance_facts().map(|facts| facts.keyboard_captured());
         if !self.config.is_enabled {
+            self.update_smooth_caret(cx);
             return;
         }
         let scroll_before = self.state.scroll.borrow().visual_offset();
@@ -1494,6 +1808,7 @@ impl Widget for TextArea {
                 self.blink_accumulated_secs.set(accumulated);
             }
         }
+        self.update_smooth_caret(cx);
     }
 
     fn layout(
@@ -1602,6 +1917,8 @@ impl Widget for TextArea {
 
         if needs_rebuild || cache_uninitialized {
             cache.rebuild(doc.text(), doc_version, layout_width, cx.text_engine);
+            self.motion_font = self.smooth_caret_enabled
+                .then(|| cx.text_engine.presentation_text_generation()).flatten();
             self.layout_dirty.set(false);
 
             // DEBUG: Post-rebuild validation
@@ -1997,7 +2314,8 @@ impl Widget for TextArea {
         // Rendered after all text nodes so it appears above glyphs
         let caret_emitted = cx.has_capture() && self.blink_caret_visible.get();
         if caret_emitted {
-            let (_, caret_x) = self.caret_position(self.state.cursor.pos);
+            let (_, canonical_x) = self.caret_position(self.state.cursor.pos);
+            let caret_x = self.painted_caret_x(cx, rect, canonical_x);
             let caret_y = self.caret_content_y();
             let caret_top = caret_y - scroll_y;
             let caret_h = self.caret_height();
@@ -2062,6 +2380,31 @@ impl Widget for TextArea {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        let observe = phase == EventPhase::Target && self.smooth_caret_enabled;
+        let revision = self.state.document.version();
+        let scroll_before = self.state.scroll.borrow().target_offset();
+        let navigation = observe && cx.keyboard_mode == KeyboardAuthorityMode::Capture
+            && matches!(event, Event::Key(k) if k.is_down && !k.is_repeat
+                && !k.modifiers.shift && !k.modifiers.ctrl && !k.modifiers.alt && !k.modifiers.meta
+                && matches!(k.key_code, KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End));
+        let snap = observe && match event {
+            Event::Ime(_) => true,
+            Event::Key(k) if k.is_down => k.is_repeat
+                || (matches!(k.key_code, KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End
+                    | KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) && !navigation),
+            Event::Pointer(p) => matches!(p.kind, PointerEventKind::DoubleClick | PointerEventKind::TripleClick)
+                || (matches!(p.kind, PointerEventKind::Down) && p.button == Some(PointerButton::Primary))
+                || self.state.drag_mode != TextAreaDragMode::None
+                || self.scrollbar_v_dragging || self.scrollbar_h_dragging,
+            _ => false,
+        };
+        if snap { self.snap_smooth_caret(); }
+        // No source scan before the original centralized editing-policy decision.
+        let before = if navigation && !self.smooth_caret.snap {
+            self.smooth_caret.pending.or_else(|| self.smooth_caret.projection.as_ref().map(|p| p.destination))
+                .filter(|d| d.revision == revision && d.cursor == self.state.cursor.pos)
+        } else { None };
+        let handled = (|| {
         if phase != EventPhase::Target {
             return false;
         }
@@ -3112,6 +3455,22 @@ impl Widget for TextArea {
             }
             _ => false,
         }
+        })();
+        if observe {
+            if revision != self.state.document.version() || self.has_active_selection()
+                || scroll_before != self.state.scroll.borrow().target_offset() {
+                self.snap_smooth_caret();
+            } else if navigation && handled && !self.smooth_caret.snap && before.is_some() && self.motion_idle() {
+                match (before, self.smooth_destination()) {
+                    (Some(a), Some(b)) if a.revision == b.revision && a.line == b.line
+                        && a.start == b.start && a.end == b.end && a.font == b.font => {
+                        if a.x != b.x { self.smooth_caret.pending = Some(b); }
+                    }
+                    _ => self.snap_smooth_caret(),
+                }
+            }
+        }
+        handled
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -3125,6 +3484,7 @@ impl Widget for TextArea {
     fn needs_animation(&self) -> bool {
         (self.config.is_enabled && self.caret_animation_demand.unwrap_or(self.focused))
             || (self.config.is_enabled && self.state.scroll.borrow().needs_animation())
+            || self.smooth_caret.handle.is_some()
     }
 
     fn wants_scroll(&self) -> bool {
@@ -3139,6 +3499,7 @@ impl Widget for TextArea {
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.snap_smooth_caret();
         self.focused = false;
         self.blink_caret_visible.set(false);
         self.state.drag_mode = TextAreaDragMode::None;
@@ -3187,6 +3548,7 @@ impl Widget for TextArea {
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.snap_smooth_caret();
         // Keep focused — capture release doesn't blur
     }
 
@@ -4293,3 +4655,257 @@ mod tests {
         assert!(text_area.layout_rect.height.is_finite());
     }
 }
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::event::{FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, WindowId};
+    use crate::core::event_router::EventRouter;
+    use crate::core::icons::builtin_registry;
+    use crate::core::scene::SceneNode;
+    use crate::core::theme::Theme;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::runtime::actions::ActionId;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use crate::widgets::{flex::Flex, label::Label};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    struct Fixture {
+        tree: WidgetTree,
+        root: NodeId,
+        node: NodeId,
+        owner: TreeWidgetId,
+        peer: TreeWidgetId,
+        text: FontManagerTextEngine,
+        router: EventRouter,
+        domains: InteractionDomains,
+        harness: RetainedSceneTestHarness,
+        time: Instant,
+        now: f64,
+        width: f32,
+    }
+
+    impl Fixture {
+        fn new(enabled: bool) -> Self {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let node = tree.add_child(root, Box::new(TextArea::new()
+                .with_text("abcd\nnext").with_fixed_height(90.0)
+                .with_smooth_caret_prototype(enabled)), None, 0);
+            let peer = tree.add_child(root, Box::new(Label::new("Unchanged peer")), None, 0);
+            let mut f = Self {
+                owner: tree.widget_id_for_node(node).unwrap(),
+                peer: tree.widget_id_for_node(peer).unwrap(),
+                tree, root, node, text: FontManagerTextEngine::new(),
+                router: EventRouter::new(), domains: InteractionDomains::new(),
+                harness: RetainedSceneTestHarness::new(), time: Instant::now(),
+                now: 0.0, width: 360.0,
+            };
+            f.tick(0.0);
+            f.capture();
+            f
+        }
+
+        fn area(&self) -> &TextArea {
+            self.tree.node(self.node).unwrap().widget().as_any().downcast_ref().unwrap()
+        }
+
+        fn tick(&mut self, now: f64) {
+            self.now = now;
+            self.harness.advance_transition_time(now);
+            self.harness.frame_with_appearance(
+                &mut self.tree, self.root, Constraints::tight(Size::new(self.width, 140.0)),
+                &Theme::default(), &mut self.text, &builtin_registry(), &self.domains,
+                WindowId::PRIMARY,
+            );
+        }
+
+        fn capture(&mut self) {
+            if self.domains.primary_state().keyboard_mode == KeyboardAuthorityMode::Capture {
+                assert!(self.router.handle_engine_action(&mut self.tree, ActionId::RELEASE_CAPTURE,
+                    Some(self.root), self.domains.primary_state_mut(), &mut self.text, None));
+            }
+            self.router.request_focus_for_widget(&mut self.tree, self.owner, self.domains.primary_state_mut());
+            assert!(self.router.handle_engine_action(&mut self.tree, ActionId::ENTER_WIDGET,
+                Some(self.root), self.domains.primary_state_mut(), &mut self.text, None));
+            self.tick(self.now + 0.001);
+        }
+
+        fn route(&mut self, event: FusedInputEvent) {
+            self.router.set_frame_time_ms((self.now * 1000.0) as u64);
+            self.router.route_input_event(&mut self.tree, event, Some(self.root), &mut self.text,
+                Some(self.harness.animation_context()), self.domains.primary_state_mut(),
+                &mut BindingRegistry::new());
+            self.time += Duration::from_nanos(1);
+        }
+
+        fn key(&mut self, key_code: KeyCode, repeat: bool, modifiers: Modifiers) {
+            self.route(FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY, time: self.time, key_code,
+                physical_key: PhysicalKeyCode::Unknown, reservation: None, modifiers, repeat,
+            });
+        }
+
+        fn insert(&mut self) {
+            let time = self.time;
+            self.route(FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY, time, key_code: KeyCode::Character('5'),
+                physical_key: PhysicalKeyCode::Digit5, reservation: None,
+                modifiers: Modifiers::default(), repeat: false,
+            });
+            self.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY, time, text: "5".into(),
+                modifiers: Modifiers::default(),
+            });
+        }
+
+        fn canonical_x(&self) -> f32 {
+            self.area().caret_position(self.area().state.cursor.pos).1
+        }
+
+        fn painted_x(&self) -> f32 {
+            fn find(nodes: &[SceneNode], clip: Option<RectF>) -> Option<(RectF, RectF)> {
+                for node in nodes {
+                    let found = match node {
+                        SceneNode::Rect(n) if n.z_index == crate::core::paint::LAYER_OVERLAY =>
+                            Some((n.rect, clip.expect("caret inside actual text viewport clip"))),
+                        SceneNode::Clip(n) => find(&n.children, Some(n.rect)),
+                        SceneNode::RetainedFragment(n) => find(&n.children, clip),
+                        _ => None,
+                    };
+                    if found.is_some() { return found; }
+                }
+                None
+            }
+            let local = self.harness.local_fragment(self.owner).unwrap();
+            let (caret, clip) = find(&local, None).expect("real captured TextArea caret");
+            assert!(caret.left() >= clip.left() && caret.right() <= clip.right());
+            assert!(caret.top() >= clip.top() && caret.bottom() <= clip.bottom());
+            let viewport = self.area().text_viewport_from_rect(
+                self.tree.get_absolute_paint_rect(self.node).unwrap());
+            caret.x - viewport.x
+        }
+    }
+
+    #[test]
+    fn textarea_same_line_motion_routed_retained_owner() {
+        let mut f = Fixture::new(true);
+        assert!(f.area().smooth_caret_prototype_enabled());
+        let source = f.area().text().to_owned();
+        let peer = f.harness.local_fragment(f.peer).unwrap();
+        let start = f.canonical_x();
+        f.key(KeyCode::Right, false, Modifiers::default());
+        assert_eq!(f.area().state.cursor.pos, 1, "logical navigation is immediate");
+        assert_eq!(f.area().text(), source);
+        let destination = f.canonical_x();
+        f.tick(0.010);
+        assert!(f.area().smooth_caret.handle.is_some());
+        assert_eq!(f.painted_x(), start, "same-frame start is the current static caret");
+        f.tick(0.0425);
+        let middle = f.painted_x();
+        assert!(middle > start && middle < destination);
+        f.tick(0.07500001);
+        assert_eq!(f.painted_x(), destination);
+        assert!(f.area().smooth_caret.handle.is_none());
+        assert!(Arc::ptr_eq(&peer, &f.harness.local_fragment(f.peer).unwrap()));
+
+        f.key(KeyCode::Right, false, Modifiers::default());
+        f.tick(0.080);
+        f.tick(0.100);
+        let displayed = f.painted_x();
+        let old = f.area().smooth_caret.handle.unwrap();
+        f.key(KeyCode::Right, false, Modifiers::default());
+        f.tick(0.100);
+        assert_eq!(f.painted_x(), displayed, "retarget has no jump or backlog");
+        assert_ne!(f.area().smooth_caret.handle, Some(old));
+        assert!(!f.harness.animation_context().is_active(old));
+
+        f.key(KeyCode::End, false, Modifiers::default());
+        f.tick(0.200);
+        let handle = f.area().smooth_caret.handle;
+        f.key(KeyCode::End, false, Modifiers::default());
+        f.tick(0.200);
+        assert_eq!(f.area().smooth_caret.handle, handle, "no-op must not restart/cancel");
+        f.insert();
+        f.key(KeyCode::Left, false, Modifiers::default());
+        assert_eq!(f.area().text(), "abcd5\nnext");
+        f.tick(0.210);
+        assert!(f.area().smooth_caret.handle.is_none(), "content snap dominates same-batch navigation");
+        assert_eq!(f.painted_x(), f.canonical_x());
+        f.tick(0.211);
+        f.key(KeyCode::Left, false, Modifiers::default());
+        f.tick(0.220);
+        assert!(f.area().smooth_caret.handle.is_some());
+        f.key(KeyCode::Left, true, Modifiers::default());
+        f.tick(0.230);
+        assert!(f.area().smooth_caret.handle.is_none());
+        assert_eq!(f.painted_x(), f.canonical_x());
+
+        f.key(KeyCode::Right, false, Modifiers::default());
+        f.tick(0.240);
+        assert!(f.area().smooth_caret.handle.is_some());
+        f.width = 250.0;
+        f.tree.mark_layout_dirty(f.root);
+        f.tick(0.250);
+        assert_eq!(f.painted_x(), f.canonical_x(), "first changed-geometry paint suppresses old projection");
+        f.tick(0.251);
+        assert!(f.area().smooth_caret.handle.is_none());
+        f.key(KeyCode::End, false, Modifiers::default());
+        f.tick(0.300);
+        f.tick(0.366);
+        f.key(KeyCode::Right, false, Modifiers::default());
+        f.tick(0.370);
+        assert_eq!(f.area().smooth_destination().unwrap().line, 1);
+        assert!(f.area().smooth_caret.handle.is_none(), "cross-line navigation is static");
+        f.key(KeyCode::Right, false, Modifiers { shift: true, ..Modifiers::default() });
+        f.tick(0.371);
+        assert!(f.area().has_active_selection());
+        assert!(f.area().smooth_caret.handle.is_none());
+
+        f.key(KeyCode::Left, false, Modifiers::default());
+        f.tick(0.372);
+        f.tick(0.373);
+        f.key(KeyCode::Right, false, Modifiers::default());
+        f.tick(0.380);
+        assert!(f.area().smooth_caret.handle.is_some());
+        assert!(f.router.handle_engine_action(&mut f.tree, ActionId::RELEASE_CAPTURE,
+            Some(f.root), f.domains.primary_state_mut(), &mut f.text, None));
+        f.tick(0.381);
+        assert!(f.area().focused, "real Capture release preserves Focus");
+        assert!(f.area().smooth_caret.handle.is_none());
+        assert!(!f.area().needs_animation());
+
+        f.capture();
+        f.key(KeyCode::Right, false, Modifiers::default());
+        f.tick(0.400);
+        let retired = f.area().smooth_caret.handle.unwrap();
+        f.tree.mark_layout_dirty(f.root);
+        f.tick(0.410);
+        assert_eq!(f.area().smooth_caret.handle, Some(retired), "same-instance layout lease preserves owner");
+        f.tree.replace_widget_only(f.node, Box::new(TextArea::new()
+            .with_text("wxyz\nnext").with_fixed_height(90.0).with_smooth_caret_prototype(true)));
+        assert_eq!(f.tree.widget_id_for_node(f.node), Some(f.owner));
+        f.tick(0.412);
+        assert!(!f.harness.animation_context().is_active(retired));
+        f.capture();
+        f.tick(0.414);
+        f.key(KeyCode::Right, false, Modifiers::default());
+        f.tick(0.420);
+        let successor = f.area().smooth_caret.handle.unwrap();
+        assert_ne!(successor, retired);
+        f.tick(0.430);
+        assert_eq!(f.area().smooth_caret.handle, Some(successor));
+
+        let mut plain = Fixture::new(false);
+        assert!(!TextArea::new().smooth_caret_prototype_enabled());
+        plain.key(KeyCode::Right, false, Modifiers::default());
+        plain.tick(0.010);
+        assert_eq!(plain.painted_x(), plain.canonical_x());
+        assert!(plain.area().smooth_caret.handle.is_none());
+        assert!(plain.area().smooth_caret.projection.is_none());
+        assert!(plain.area().motion_font.is_none());
+    }
+}
+

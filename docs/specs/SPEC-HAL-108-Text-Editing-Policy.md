@@ -365,6 +365,11 @@ Policy enforcement MUST NOT:
 * depend on widget type
 * depend on platform beyond modifier classification already present in `event.rs`
 
+**INV-108-PRESENTATION-SEPARATION.** The optional HAL-109 §17 TextArea presentation selector controls visual projection only. The centralized editing-policy decision remains unchanged and MUST run before the existing logical operation. Geometry and cache qualification occur separately after that decision; they cannot allow a denied operation, change Allow/DeniedConsume/DeniedBubble, alter events or postpone logical editing. Disabling presentation preserves the existing editing and rendering behavior.
+
+**FORBID-108-PRESENTATION-POLICY.** No presentation selector, animation state or geometry result may become an editing-policy input or substitute for genuine Focus, keyboard Capture or availability.
+
+
 ### 13.4 Test Harness Invariants
 
 **INV-H1 — Feature gate**

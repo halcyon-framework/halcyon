@@ -181,6 +181,11 @@ Selection rendering MUST use cluster boundaries from the cache.
 * Caret X position derived from `visual_cluster_for_pos`
 * Caret visibility logic MUST NOT mutate selection
 
+**INV-107-TA-PROJECTION.** Solely for the qualified TextArea presentation defined by HAL-109 §17, the canonical caret destination MUST continue to derive from the current editing substrate and current visual-cluster boundary. A separately qualified immutable painted-x projection MAY interpolate toward that destination. This exception changes only the painted caret x; it grants no alternative cursor, selection, hit-test, navigation, preferred-x or scroll authority. Outside that qualification, the canonical caret is painted under the existing rules.
+
+**FORBID-107-TA-PROJECTION.** No projected coordinate may feed editing, hit testing, selection, wrapping, reveal or scroll decisions. No stale boundary, inferred character width, prefix shaping or render readback may establish a destination.
+
+
 ---
 
 ## 11. Explicitly Forbidden Operations
