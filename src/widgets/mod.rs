@@ -25,6 +25,7 @@ pub mod checkbox;
 pub mod color_picker;
 pub mod color_picker_field;
 pub mod combo_box;
+pub(crate) mod composite_edit_host;
 pub mod console;
 pub mod container;
 pub mod control_alignment_group;

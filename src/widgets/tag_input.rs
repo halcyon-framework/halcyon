@@ -8,18 +8,25 @@
 use std::cell::Cell;
 use std::collections::HashSet;
 
+use crate::core::composite_text_edit::{
+    CompositeEditOperation, CompositeEditOutcome, CompositeEditReply, CompositeEditorId,
+};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
+use crate::core::paragraph::TextAlign;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::composite_edit_host::{
+    CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation,
+    CompositeHostStep,
+};
 use crate::widgets::scrollbar::ScrollbarV;
-use crate::widgets::text_field::TextField;
 
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
@@ -158,12 +165,13 @@ pub struct TagInput {
     // Chip rects for × hit-testing (rebuilt each paint)
     chip_rects: Cell<Vec<ChipRect>>,
     /// Inline text field — used for all modes when captured.
-    inline_input: TextField,
+    inline_input: CompositeEditorState,
     inline_span: Option<(f32, f32)>,
     inline_cursor_rect: Option<RectF>,
     inline_layout_dirty: bool,
     /// Ghost completion suffix from highlighted item (visual only).
     ghost_completion: Option<String>,
+    ghost_source: Option<(Option<u64>, Option<u64>, String)>,
     /// Validation error state (border turns red).
     validation_error: bool,
     /// Chip flash animation: (entry, start_ms).
@@ -182,7 +190,293 @@ pub struct TagInput {
     hovered_close: Option<TagEntry>,
 }
 
+pub(crate) enum CompositeTagContinuation {
+    Entry,
+    Retire {
+        handled: bool,
+    },
+    Key {
+        code: KeyCode,
+    },
+    Input {
+        refilter: bool,
+        clear_validation: bool,
+        force_handled: bool,
+    },
+    Clear {
+        refilter: bool,
+        emitted: bool,
+    },
+    Create {
+        refilter: bool,
+    },
+    Split {
+        text: String,
+    },
+}
+
 impl TagInput {
+    /// Select shared text-entry presentation before mounting this control.
+    pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
+        self.inline_input
+            .set_initial_motion(enabled)
+            .expect("composite presentation is a construction property");
+        self
+    }
+    pub(crate) fn composite_seed(&self) -> CompositeEditorSeed {
+        let mut seed = self.inline_input.construction_seed();
+        seed.palette = crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
+        seed
+    }
+    pub(crate) fn composite_id(&self) -> Option<&CompositeEditorId> {
+        self.inline_input.id.as_ref()
+    }
+    pub(crate) fn composite_bind(&mut self, id: CompositeEditorId, child: NodeId) -> bool {
+        self.inline_input.bind(id, child)
+    }
+    pub(crate) fn composite_active(&self) -> bool {
+        self.in_capture && self.can_interact() && self.inline_span.is_some()
+    }
+    pub(crate) fn composite_visible(&self) -> bool {
+        self.inline_span.is_some()
+    }
+    pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
+        crate::core::text_edit_policy::TextEditPolicy {
+            enabled: self.can_interact(),
+            read_only: false,
+        }
+    }
+    pub(crate) fn composite_observe(&mut self, reply: &CompositeEditReply) -> bool {
+        let applied = self.inline_input.absorb(reply);
+        if applied && self.ghost_completion.is_some() {
+            self.set_ghost_completion(self.ghost_completion.clone());
+        }
+        applied
+    }
+    pub(crate) fn composite_presentation_revision(&self) -> u64 {
+        self.inline_input.presentation_revision()
+    }
+    fn set_ghost_completion(&mut self, ghost: Option<String>) {
+        let source = ghost.as_ref().map(|_| {
+            let id = self
+                .highlighted_index
+                .and_then(|index| self.filtered_ids.get(index))
+                .copied();
+            let label = id
+                .and_then(|id| self.items.iter().find(|item| item.id == id))
+                .map(|item| item.label.clone())
+                .unwrap_or_default();
+            (
+                self.inline_input
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.revision),
+                id,
+                label,
+            )
+        });
+        if self.ghost_completion != ghost || self.ghost_source != source {
+            self.inline_input.change_presentation_source();
+            self.ghost_completion = ghost;
+            self.ghost_source = source;
+        }
+    }
+    pub(crate) fn composite_set_items(&mut self, items: Vec<TagItem>) {
+        self.items = items;
+        self.refilter_from_input();
+    }
+    pub(crate) fn composite_set_policy(&mut self, policy: TagInputPolicy) {
+        self.policy = policy;
+        self.popup_open = false;
+        self.refilter_from_input();
+    }
+    fn request_inline(
+        &self,
+        cx: &mut EventContext,
+        operation: CompositeEditOperation,
+        continuation: CompositeTagContinuation,
+    ) -> bool {
+        cx.request_composite_edit(operation, CompositeHostContinuation::Tag(continuation))
+            .is_ok()
+    }
+    fn final_clear(refilter: bool, emitted: bool) -> CompositeHostStep {
+        CompositeHostStep::Final {
+            operation: CompositeEditOperation::ClearAfterTagCommand,
+            continuation: CompositeHostContinuation::Tag(CompositeTagContinuation::Clear {
+                refilter,
+                emitted,
+            }),
+        }
+    }
+    fn final_input(refilter: bool, force_handled: bool) -> CompositeHostStep {
+        CompositeHostStep::Final {
+            operation: CompositeEditOperation::ForwardCurrentInput,
+            continuation: CompositeHostContinuation::Tag(CompositeTagContinuation::Input {
+                refilter,
+                clear_validation: false,
+                force_handled,
+            }),
+        }
+    }
+    pub(crate) fn resume_composite(
+        &mut self,
+        cx: &mut EventContext,
+        continuation: CompositeTagContinuation,
+        reply: CompositeEditReply,
+    ) -> CompositeHostStep {
+        if let CompositeTagContinuation::Retire { handled } = continuation {
+            return CompositeHostStep::Done { handled };
+        }
+        if !self.composite_observe(&reply) {
+            return CompositeHostStep::Done {
+                handled: reply.handled,
+            };
+        }
+        match continuation {
+            CompositeTagContinuation::Entry => {
+                if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
+                    self.open_popup();
+                }
+                CompositeHostStep::Done { handled: true }
+            }
+            CompositeTagContinuation::Key { code } => self.resume_inline_key(cx, code),
+            CompositeTagContinuation::Input {
+                refilter,
+                clear_validation,
+                force_handled,
+            } => {
+                if refilter {
+                    self.refilter_from_input();
+                }
+                if clear_validation {
+                    self.validation_error = false;
+                }
+                CompositeHostStep::Done {
+                    handled: force_handled || reply.handled,
+                }
+            }
+            CompositeTagContinuation::Clear { refilter, .. } => {
+                if refilter {
+                    self.refilter_from_input();
+                }
+                CompositeHostStep::Done { handled: true }
+            }
+            CompositeTagContinuation::Create { refilter } => {
+                if self.try_create_tag() {
+                    Self::final_clear(refilter, true)
+                } else {
+                    CompositeHostStep::Done { handled: true }
+                }
+            }
+            CompositeTagContinuation::Split { text } => {
+                let delimiters = [
+                    if self.trigger_keys.comma { ',' } else { '\0' },
+                    if self.trigger_keys.tab { '\t' } else { '\0' },
+                ];
+                for segment in text.split(|c| delimiters.contains(&c)) {
+                    let trimmed = segment.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Some(item) = self
+                        .items
+                        .iter()
+                        .find(|item| item.label.eq_ignore_ascii_case(trimmed) && item.enabled)
+                    {
+                        let entry = TagEntry::Item(item.id);
+                        if !self.working_set.contains(&entry) {
+                            self.working_set.insert(entry.clone());
+                            self.working_order.push(entry);
+                        }
+                    } else if matches!(
+                        self.tag_creation_mode,
+                        TagCreationMode::Hybrid | TagCreationMode::FreeFormOnly
+                    ) {
+                        let entry = TagEntry::Custom(trimmed.to_owned());
+                        if self.allow_duplicate_tags || !self.working_set.contains(&entry) {
+                            self.working_set.insert(entry.clone());
+                            self.working_order.push(entry);
+                        }
+                    }
+                }
+                self.committed_set = self.working_set.clone();
+                self.committed_order = self.working_order.clone();
+                self.fire_on_change();
+                Self::final_clear(true, true)
+            }
+            CompositeTagContinuation::Retire { .. } => unreachable!(),
+        }
+    }
+
+    fn resume_inline_key(&mut self, cx: &mut EventContext, code: KeyCode) -> CompositeHostStep {
+        match code {
+            KeyCode::Enter => self.handle_enter(cx),
+            KeyCode::Tab => {
+                if self.popup_open {
+                    self.close_popup_commit();
+                }
+                CompositeHostStep::Final {
+                    operation: CompositeEditOperation::RetireDelegation,
+                    continuation: CompositeHostContinuation::Tag(
+                        CompositeTagContinuation::Retire { handled: false },
+                    ),
+                }
+            }
+            KeyCode::Down => {
+                if self.popup_open {
+                    self.highlight_next_enabled();
+                    self.ensure_highlight_visible();
+                    self.recompute_ghost();
+                } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
+                    self.open_popup();
+                }
+                CompositeHostStep::Done { handled: true }
+            }
+            KeyCode::Up => {
+                if self.popup_open {
+                    self.highlight_prev_enabled();
+                    self.ensure_highlight_visible();
+                    self.recompute_ghost();
+                } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
+                    self.open_popup();
+                    if let Some(index) = self.filtered_ids.iter().rposition(|id| {
+                        self.items.iter().any(|item| item.id == *id && item.enabled)
+                    }) {
+                        self.highlighted_index = Some(index);
+                        self.ensure_highlight_visible();
+                    }
+                }
+                CompositeHostStep::Done { handled: true }
+            }
+            KeyCode::Backspace if self.inline_input.text().is_empty() => {
+                CompositeHostStep::Done { handled: true }
+            }
+            KeyCode::Backspace | KeyCode::Delete => Self::final_input(true, true),
+            KeyCode::Home | KeyCode::End | KeyCode::Left | KeyCode::Right => {
+                Self::final_input(false, true)
+            }
+            KeyCode::PageDown if self.popup_open => {
+                self.highlighted_index = Some(
+                    (self.highlighted_index.unwrap_or(0) + self.visible_rows())
+                        .min(self.filtered_ids.len().saturating_sub(1)),
+                );
+                self.ensure_highlight_visible();
+                self.recompute_ghost();
+                CompositeHostStep::Done { handled: true }
+            }
+            KeyCode::PageUp if self.popup_open => {
+                self.highlighted_index = Some(
+                    self.highlighted_index
+                        .unwrap_or(0)
+                        .saturating_sub(self.visible_rows()),
+                );
+                self.ensure_highlight_visible();
+                self.recompute_ghost();
+                CompositeHostStep::Done { handled: true }
+            }
+            _ => Self::final_input(false, false),
+        }
+    }
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -216,6 +510,7 @@ impl TagInput {
             inline_cursor_rect: None,
             inline_layout_dirty: true,
             ghost_completion: None,
+            ghost_source: None,
             validation_error: false,
             chip_flash: None,
             last_frame_ms: 0,
@@ -296,15 +591,20 @@ impl TagInput {
 
     // ── Setters ──
 
-    pub fn set_items(&mut self, items: Vec<TagItem>) {
-        self.items = items;
-        self.refilter_from_input();
+    pub fn set_items(&mut self, items: Vec<TagItem>) -> Result<(), CompositeEditOutcome> {
+        if self.inline_input.id.is_some() {
+            return Err(CompositeEditOutcome::OwnerContextRequired);
+        }
+        self.composite_set_items(items);
+        Ok(())
     }
 
-    pub fn set_policy(&mut self, policy: TagInputPolicy) {
-        self.policy = policy;
-        self.popup_open = false;
-        self.refilter_from_input();
+    pub fn set_policy(&mut self, policy: TagInputPolicy) -> Result<(), CompositeEditOutcome> {
+        if self.inline_input.id.is_some() {
+            return Err(CompositeEditOutcome::OwnerContextRequired);
+        }
+        self.composite_set_policy(policy);
+        Ok(())
     }
 
     // ── Selection API ──
@@ -328,10 +628,8 @@ impl TagInput {
 
     // ── Internal ──
 
-    fn make_inline_input() -> TextField {
-        let mut tf = TextField::new();
-        tf.set_embedded(true);
-        tf
+    fn make_inline_input() -> CompositeEditorState {
+        CompositeEditorState::new(TextAlign::Left, CompositeEditorFilter::Any)
     }
 
     /// Refilter popup items based on inline input text.
@@ -383,7 +681,7 @@ impl TagInput {
     fn recompute_ghost(&mut self) {
         let query = self.inline_input.text();
         if query.is_empty() {
-            self.ghost_completion = None;
+            self.set_ghost_completion(None);
             return;
         }
         if let Some(idx) = self.highlighted_index {
@@ -393,20 +691,20 @@ impl TagInput {
                     if item.label.to_lowercase().starts_with(&query.to_lowercase()) {
                         let suffix: String =
                             item.label.chars().skip(query.chars().count()).collect();
-                        self.ghost_completion = if suffix.is_empty() {
+                        self.set_ghost_completion(if suffix.is_empty() {
                             None
                         } else {
                             Some(suffix)
-                        };
+                        });
                         return;
                     }
                 }
             }
         }
-        self.ghost_completion = None;
+        self.set_ghost_completion(None);
     }
 
-    fn toggle_item(&mut self, id: u64) {
+    fn toggle_item(&mut self, id: u64) -> bool {
         let entry = TagEntry::Item(id);
         if self.working_set.contains(&entry) {
             self.working_set.remove(&entry);
@@ -414,12 +712,12 @@ impl TagInput {
         } else {
             if let Some(max) = self.max_selections {
                 if self.working_set.len() >= max {
-                    return;
+                    return false;
                 }
             }
             if let Some(item) = self.items.iter().find(|it| it.id == id) {
                 if !item.enabled {
-                    return;
+                    return false;
                 }
             }
             self.working_set.insert(entry.clone());
@@ -429,6 +727,7 @@ impl TagInput {
         self.committed_set = self.working_set.clone();
         self.committed_order = self.working_order.clone();
         self.fire_on_change();
+        true
     }
 
     fn commit(&mut self) {
@@ -481,14 +780,14 @@ impl TagInput {
         self.inline_layout_dirty = true;
         // Toggle/create already committed immediately — nothing extra to commit
         self.popup_open = false;
-        self.ghost_completion = None;
+        self.set_ghost_completion(None);
     }
 
     fn close_popup_revert(&mut self) {
         self.inline_layout_dirty = true;
         // Toggle/create already committed immediately — nothing to revert
         self.popup_open = false;
-        self.ghost_completion = None;
+        self.set_ghost_completion(None);
     }
 
     fn visible_rows(&self) -> usize {
@@ -610,23 +909,23 @@ impl TagInput {
         self.committed_set = self.working_set.clone();
         self.committed_order = self.working_order.clone();
         self.fire_on_change();
-        self.inline_input.clear_document();
         self.validation_error = false;
         true
     }
 
     /// Handle Enter key — unified for all modes.
-    fn handle_enter(&mut self, cx: &mut EventContext) {
+    fn handle_enter(&mut self, cx: &mut EventContext) -> CompositeHostStep {
         let input_text = self.inline_input.text().trim().to_string();
 
         if let Some(idx) = self.highlighted_index {
             // Highlighted item → toggle it
-            if idx < self.filtered_ids.len() {
+            let emitted = if idx < self.filtered_ids.len() {
                 let id = self.filtered_ids[idx];
-                self.toggle_item(id);
-            }
-            self.inline_input.clear_document();
-            self.refilter_from_input();
+                self.toggle_item(id)
+            } else {
+                false
+            };
+            return Self::final_clear(true, emitted);
         } else if !input_text.is_empty() {
             // No highlight — check case-insensitive exact match against items
             let exact = self
@@ -636,14 +935,15 @@ impl TagInput {
                 .map(|item| item.id);
 
             if let Some(id) = exact {
-                self.toggle_item(id);
-                self.inline_input.clear_document();
-                self.refilter_from_input();
+                let emitted = self.toggle_item(id);
+                return Self::final_clear(true, emitted);
             } else if matches!(
                 self.tag_creation_mode,
                 TagCreationMode::Hybrid | TagCreationMode::FreeFormOnly
             ) {
-                self.try_create_tag();
+                if self.try_create_tag() {
+                    return Self::final_clear(true, true);
+                }
                 self.refilter_from_input();
             }
         } else {
@@ -653,6 +953,7 @@ impl TagInput {
             }
             cx.release_keyboard_capture();
         }
+        CompositeHostStep::Done { handled: true }
     }
 
     fn build_popup_rows(&self) -> Vec<PopupRow> {
@@ -823,13 +1124,13 @@ impl Widget for TagInput {
         self.inline_layout_dirty = false;
 
         // Always layout inline_input
-        let inline_constraints = Constraints {
-            min_width: 0.0,
-            max_width: constraints.max_width,
-            min_height: 0.0,
-            max_height: self.control_height,
-        };
-        self.inline_input.layout(cx, inline_constraints, &[]);
+        let (start, width) = self.inline_span.unwrap_or((0.0, constraints.max_width));
+        self.inline_input.layout(
+            cx,
+            Constraints::tight(Size::new(width, self.control_height)),
+            start,
+            0.0,
+        );
 
         // Sync scrollbar config
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
@@ -1132,13 +1433,7 @@ impl Widget for TagInput {
                             .inline_span
                             .expect("inline editor geometry requires Layout");
                         let tf_start = rect.x + start;
-                        let input_rect = RectF::new(tf_start, rect.y, width, rect.height);
-                        self.inline_input.paint_with_value_colors(
-                            cx,
-                            input_rect,
-                            style.caret,
-                            style.selection,
-                        );
+                        let _ = width; // The ordinary child traversal paints this exact Layout-owned region.
 
                         // Ghost completion (muted suffix after typed text)
                         if let Some(ref ghost) = self.ghost_completion {
@@ -1742,151 +2037,41 @@ impl Widget for TagInput {
         if self.in_capture {
             match event {
                 Event::Key(ke) if ke.is_down => {
-                    // Reset caret to visible on any user activity
-                    self.inline_input.reset_caret_blink_on_activity(cx);
-                    match ke.key_code {
-                        KeyCode::Enter => {
-                            self.handle_enter(cx);
-                            return true;
-                        }
-                        KeyCode::Tab => {
-                            if self.popup_open {
-                                self.close_popup_commit();
-                            }
-                            self.inline_input.on_capture_leave(cx);
-                            return false; // propagate Tab
-                        }
-                        KeyCode::Down => {
-                            if self.popup_open {
-                                self.highlight_next_enabled();
-                                self.ensure_highlight_visible();
-                                self.recompute_ghost();
-                            } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
-                                self.open_popup();
-                            }
-                            return true;
-                        }
-                        KeyCode::Up => {
-                            if self.popup_open {
-                                self.highlight_prev_enabled();
-                                self.ensure_highlight_visible();
-                                self.recompute_ghost();
-                            } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
-                                self.open_popup();
-                                if !self.filtered_ids.is_empty() {
-                                    for (i, &id) in self.filtered_ids.iter().enumerate().rev() {
-                                        if let Some(item) = self.items.iter().find(|it| it.id == id)
-                                        {
-                                            if item.enabled {
-                                                self.highlighted_index = Some(i);
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    self.ensure_highlight_visible();
-                                }
-                            }
-                            return true;
-                        }
-                        KeyCode::Backspace => {
-                            if !self.inline_input.text().is_empty() {
-                                self.inline_input.handle_event(cx, event, phase);
-                                self.refilter_from_input();
-                            }
-                            // Empty input: backspace is a no-op. Tags removed via × only.
-                            return true;
-                        }
-                        KeyCode::Delete => {
-                            self.inline_input.handle_event(cx, event, phase);
-                            self.refilter_from_input();
-                            return true;
-                        }
-                        KeyCode::Home | KeyCode::End | KeyCode::Left | KeyCode::Right => {
-                            self.inline_input.handle_event(cx, event, phase);
-                            return true;
-                        }
-                        KeyCode::PageDown if self.popup_open => {
-                            let visible = self.visible_rows();
-                            let last = self.filtered_ids.len().saturating_sub(1);
-                            let idx = self.highlighted_index.unwrap_or(0);
-                            self.highlighted_index = Some((idx + visible).min(last));
-                            self.ensure_highlight_visible();
-                            self.recompute_ghost();
-                            return true;
-                        }
-                        KeyCode::PageUp if self.popup_open => {
-                            let visible = self.visible_rows();
-                            let idx = self.highlighted_index.unwrap_or(0);
-                            self.highlighted_index = Some(idx.saturating_sub(visible));
-                            self.ensure_highlight_visible();
-                            self.recompute_ghost();
-                            return true;
-                        }
-                        _ => {
-                            // SPEC-HAL-176: a character KeyDown must NOT be reported
-                            // handled here. The embedded TextField inserts characters
-                            // from the paired Event::Text, and the framework swallows
-                            // that Text (swallow_text_at) whenever this KeyDown is
-                            // reported handled. Return the field's own result: false for
-                            // a character key (TextField has no Key arm for Character) so
-                            // the paired Text survives and inserts; true for Space, which
-                            // TextField consumes so its duplicate Text is suppressed.
-                            // Matches a standalone TextField.
-                            return self.inline_input.handle_event(cx, event, phase);
-                        }
-                    }
+                    // Activity and the exact current draft settle before host commands.
+                    return self.request_inline(
+                        cx,
+                        CompositeEditOperation::ObserveAndActivity,
+                        CompositeTagContinuation::Key { code: ke.key_code },
+                    );
                 }
                 Event::Text(te) => {
-                    // Paste splitting: split on configured delimiters
                     let has_delimiter = (self.trigger_keys.comma && te.text.contains(','))
                         || (self.trigger_keys.tab && te.text.contains('\t'));
                     if has_delimiter && te.text.len() > 1 {
-                        let delimiters: &[char] = &[
-                            if self.trigger_keys.comma { ',' } else { '\0' },
-                            if self.trigger_keys.tab { '\t' } else { '\0' },
-                        ];
-                        for segment in te.text.split(|c: char| delimiters.contains(&c)) {
-                            let trimmed = segment.trim();
-                            if trimmed.is_empty() {
-                                continue;
-                            }
-                            let exact = self.items.iter().find(|item| {
-                                item.label.eq_ignore_ascii_case(trimmed) && item.enabled
-                            });
-                            if let Some(item) = exact {
-                                let entry = TagEntry::Item(item.id);
-                                if !self.working_set.contains(&entry) {
-                                    self.working_set.insert(entry.clone());
-                                    self.working_order.push(entry);
-                                }
-                            } else if matches!(
-                                self.tag_creation_mode,
-                                TagCreationMode::Hybrid | TagCreationMode::FreeFormOnly
-                            ) {
-                                let entry = TagEntry::Custom(trimmed.to_string());
-                                if self.allow_duplicate_tags || !self.working_set.contains(&entry) {
-                                    self.working_set.insert(entry.clone());
-                                    self.working_order.push(entry);
-                                }
-                            }
-                        }
-                        self.committed_set = self.working_set.clone();
-                        self.committed_order = self.working_order.clone();
-                        self.fire_on_change();
-                        self.inline_input.clear_document();
-                        self.refilter_from_input();
-                        return true;
+                        return self.request_inline(
+                            cx,
+                            CompositeEditOperation::ObserveAndActivity,
+                            CompositeTagContinuation::Split {
+                                text: te.text.clone(),
+                            },
+                        );
                     }
-                    // Single comma trigger
                     if self.trigger_keys.comma && te.text == "," {
-                        self.try_create_tag();
-                        return true;
+                        return self.request_inline(
+                            cx,
+                            CompositeEditOperation::ObserveAndActivity,
+                            CompositeTagContinuation::Create { refilter: false },
+                        );
                     }
-                    // Normal text input
-                    self.inline_input.handle_event(cx, event, phase);
-                    self.refilter_from_input();
-                    self.validation_error = false;
-                    return true;
+                    return self.request_inline(
+                        cx,
+                        CompositeEditOperation::ForwardCurrentInput,
+                        CompositeTagContinuation::Input {
+                            refilter: true,
+                            clear_validation: true,
+                            force_handled: true,
+                        },
+                    );
                 }
                 _ => {}
             }
@@ -2110,16 +2295,10 @@ impl Widget for TagInput {
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
-        self.inline_input.on_focus(_cx);
-        // Restore inline capture if we're still in capture mode (window refocus)
-        if self.in_capture {
-            self.inline_input.on_capture_enter(_cx);
-        }
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
-        self.inline_input.on_blur(_cx);
         // Do NOT set in_capture = false or close popup here.
         // Framework calls on_capture_leave separately for real capture exit.
     }
@@ -2144,7 +2323,7 @@ impl Widget for TagInput {
     }
 
     fn needs_animation(&self) -> bool {
-        self.in_capture || self.inline_input.needs_animation() || self.chip_flash.is_some()
+        self.chip_flash.is_some()
     }
 
     fn needs_update(&self) -> bool {
@@ -2168,20 +2347,28 @@ impl Widget for TagInput {
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.inline_layout_dirty = true;
         self.in_capture = true;
-        self.inline_input.on_capture_enter(_cx);
-        if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
-            self.open_popup();
-        }
+        self.request_inline(
+            _cx,
+            CompositeEditOperation::SeedForEntry {
+                text: self.inline_input.text().to_owned(),
+                select_all: false,
+            },
+            CompositeTagContinuation::Entry,
+        );
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.inline_layout_dirty = true;
         self.in_capture = false;
-        self.inline_input.on_capture_leave(_cx);
+        self.request_inline(
+            _cx,
+            CompositeEditOperation::RetireDelegation,
+            CompositeTagContinuation::Retire { handled: true },
+        );
         if self.popup_open {
             self.close_popup_commit();
         }
-        self.ghost_completion = None;
+        self.set_ghost_completion(None);
     }
 
     fn debug_type_name(&self) -> &'static str {

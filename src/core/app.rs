@@ -1518,6 +1518,9 @@ fn update_widget_recursive(
         cx.begin_widget_update_for_owner(owner);
         cx.prepare_flat_viewport3d_source(tree, owner);
         cx.set_appearance_facts(appearance.map(|snapshot| snapshot.for_owner(owner)));
+        cx.set_composite_delegation(
+            appearance.and_then(|snapshot| tree.composite_delegation(owner, snapshot)),
+        );
         let mut geometry = tree.own_presentation_geometry(node_id, scale_factor);
         if let Some(transitions) = layout_transitions.filter(|transitions| transitions.has_active())
         {
@@ -5452,6 +5455,9 @@ struct RetainedPaintEnvironment<'a> {
 impl RetainedPaintEnvironment<'_> {
     fn build_fragment(&mut self, node_id: NodeId, depth: usize) -> Option<RetainedWidgetScene> {
         let node = self.tree.node(node_id)?;
+        if !self.tree.composite_child_presentation_visible(node.id) {
+            return None;
+        }
 
         #[cfg(debug_assertions)]
         debug_assert!(
@@ -6060,6 +6066,10 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
         Some(n) => n,
         None => return,
     };
+
+    if !cx.tree.composite_child_presentation_visible(node.id) {
+        return;
+    }
 
     // DEBUG: INV-PAINT-REQUIRES-LAYOUT-EPOCH assertion.
     // Reused geometry may originate in an earlier completed layout epoch.
@@ -7298,7 +7308,12 @@ fn run_ui_loop_with_cursor_output<F>(
 
         // Apply bound control writes in the same post-route phase as the native
         // application loop before retained screen state is updated or rebuilt.
-        app_root.flush_pending_actions_all(&mut widget_tree);
+        app_root.flush_pending_actions_with_composite_editors(
+            &mut widget_tree,
+            &mut event_router,
+            interaction_domains.primary_state_mut(),
+            text_engine.as_mut(),
+        );
 
         // 7. SPEC-HAL-018 Stage 9: Process queued navigation commands
         //    Screens/modals can queue navigation via ScreenContext helpers (nav_push_screen, etc.)
@@ -7429,6 +7444,14 @@ fn run_ui_loop_with_cursor_output<F>(
             event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes, domain_state);
             event_router.ensure_focus_within_active_scope(&mut widget_tree, domain_state);
         }
+
+        let composite_frame_time = event_router.frame_time_ms();
+        widget_tree.process_composite_choice_work(
+            &mut event_router,
+            interaction_domains.primary_state_mut(),
+            text_engine.as_mut(),
+            composite_frame_time,
+        );
 
         if widget_tree.has_pending_widget_availability() {
             crate::core::widget_availability::apply_pending_widget_availability(
@@ -8006,6 +8029,24 @@ impl AppContext {
 /// Shortcuts are accessed through `AppRoot` directly.
 ///
 /// Stage 44: Now includes optional tree access for directive polling in handle_input.
+struct CompositeEditorScreenResources<'a> {
+    router: &'a mut EventRouter,
+    domain: &'a mut crate::core::event::InteractionDomainState,
+    text_engine: &'a mut dyn crate::core::text_engine::TextEngine,
+    frame_time_ms: u64,
+}
+
+impl CompositeEditorScreenResources<'_> {
+    fn reborrow(&mut self) -> CompositeEditorScreenResources<'_> {
+        CompositeEditorScreenResources {
+            router: &mut *self.router,
+            domain: &mut *self.domain,
+            text_engine: &mut *self.text_engine,
+            frame_time_ms: self.frame_time_ms,
+        }
+    }
+}
+
 pub struct ScreenContext<'a> {
     pub app: &'a mut AppContext,
     pub screens: &'a mut ScreenStack,
@@ -8013,9 +8054,35 @@ pub struct ScreenContext<'a> {
     /// Stage 44: Widget tree access for directive polling.
     /// Only available in handle_input (None during lifecycle methods).
     pub tree: Option<&'a mut WidgetTree>,
+    composite_editors: Option<CompositeEditorScreenResources<'a>>,
 }
 
 impl ScreenContext<'_> {
+    /// Synchronous qualified operations during the engine's post-route flush.
+    /// Other callbacks return WrongPhase; tree access is suspended in the closure.
+    pub fn with_composite_editors<R>(
+        &mut self,
+        apply: impl FnOnce(&mut crate::core::composite_text_edit::CompositeEditorOwnerContext<'_>) -> R,
+    ) -> Result<R, crate::core::composite_text_edit::CompositeEditOutcome> {
+        use crate::core::composite_text_edit::{CompositeEditOutcome, CompositeEditorOwnerContext};
+        let resources = self
+            .composite_editors
+            .as_mut()
+            .ok_or(CompositeEditOutcome::WrongPhase)?;
+        let tree = self.tree.take().ok_or(CompositeEditOutcome::Unavailable)?;
+        let mut owner = CompositeEditorOwnerContext {
+            tree: &mut *tree,
+            router: &mut *resources.router,
+            domain: &mut *resources.domain,
+            text_engine: &mut *resources.text_engine,
+            frame_time_ms: resources.frame_time_ms,
+        };
+        let result = apply(&mut owner);
+        drop(owner);
+        self.tree = Some(tree);
+        Ok(result)
+    }
+
     pub fn request_widget_enabled(
         &mut self,
         node: NodeId,
@@ -8041,6 +8108,22 @@ impl ScreenContext<'_> {
 
 // SPEC-HAL-018 Stage 9: Navigation helper methods for ScreenContext
 impl<'a> ScreenContext<'a> {
+    /// Construct the ordinary screen context from its application-owned borrows.
+    /// This does not grant the engine's post-route composite editor capability.
+    pub fn new(
+        app: &'a mut AppContext,
+        screens: &'a mut ScreenStack,
+        modals: &'a mut ModalStack,
+        tree: Option<&'a mut WidgetTree>,
+    ) -> Self {
+        Self {
+            app,
+            screens,
+            modals,
+            tree,
+            composite_editors: None,
+        }
+    }
     /// Queue a push_screen navigation command.
     ///
     /// The screen will be pushed onto the stack by AppRoot::process_nav_queue()
@@ -8874,6 +8957,7 @@ impl AppRoot {
         if let Some(mut old_top) = self.screens.pop() {
             {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -8892,6 +8976,7 @@ impl AppRoot {
         if let Some(mut new_top) = self.screens.pop() {
             {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -8913,6 +8998,7 @@ impl AppRoot {
         let mut popped = self.screens.pop()?;
         {
             let mut cx = ScreenContext {
+                composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
@@ -8925,6 +9011,7 @@ impl AppRoot {
         if let Some(mut new_top) = self.screens.pop() {
             {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -8951,6 +9038,7 @@ impl AppRoot {
         let old = if let Some(mut old_screen) = self.screens.pop() {
             {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -8970,6 +9058,7 @@ impl AppRoot {
         if let Some(mut new_top) = self.screens.pop() {
             {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -8990,6 +9079,7 @@ impl AppRoot {
     pub fn clear_screens(&mut self) {
         for mut screen in self.screens.drain_reverse() {
             let mut cx = ScreenContext {
+                composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
@@ -9014,6 +9104,7 @@ impl AppRoot {
         // 1. Call on_enter before adding to stack
         {
             let mut cx = ScreenContext {
+                composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
@@ -9049,6 +9140,7 @@ impl AppRoot {
             self.overlay_root.pop_top_modal();
 
             let mut cx = ScreenContext {
+                composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
@@ -9083,6 +9175,7 @@ impl AppRoot {
             self.overlay_root.pop_top_modal();
 
             let mut cx = ScreenContext {
+                composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
@@ -9120,6 +9213,7 @@ impl AppRoot {
         if let Some(mut screen) = self.screens.pop() {
             {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -9513,6 +9607,7 @@ impl AppRoot {
 
             // 1. Global shortcuts get first crack
             let mut cx = ScreenContext {
+                composite_editors: None,
                 app: &mut self.context,
                 screens: &mut self.screens,
                 modals: &mut self.modals,
@@ -9667,6 +9762,7 @@ impl AppRoot {
         if let Some(mut entry) = self.modals.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -9703,6 +9799,7 @@ impl AppRoot {
         if let Some(mut entry) = self.screens.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -9772,6 +9869,56 @@ impl AppRoot {
     ///
     /// Order: modal (if any), then base screen.
     pub fn flush_pending_actions_all(&mut self, tree: &mut WidgetTree) {
+        self.flush_pending_actions_inner(tree, None);
+    }
+
+    fn flush_pending_actions_with_composite_editors(
+        &mut self,
+        tree: &mut WidgetTree,
+        router: &mut EventRouter,
+        domain: &mut crate::core::event::InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        let frame_time_ms = router.frame_time_ms();
+        self.flush_pending_actions_inner(
+            tree,
+            Some(CompositeEditorScreenResources {
+                router,
+                domain,
+                text_engine,
+                frame_time_ms,
+            }),
+        );
+    }
+
+    fn flush_pending_startup_modal_actions(&mut self, tree: &mut WidgetTree) {
+        self.flush_pending_startup_modal_actions_inner(tree, None);
+    }
+
+    fn flush_pending_startup_modal_actions_with_composite_editors(
+        &mut self,
+        tree: &mut WidgetTree,
+        router: &mut EventRouter,
+        domain: &mut crate::core::event::InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        let frame_time_ms = router.frame_time_ms();
+        self.flush_pending_startup_modal_actions_inner(
+            tree,
+            Some(CompositeEditorScreenResources {
+                router,
+                domain,
+                text_engine,
+                frame_time_ms,
+            }),
+        );
+    }
+
+    fn flush_pending_actions_inner(
+        &mut self,
+        tree: &mut WidgetTree,
+        mut resources: Option<CompositeEditorScreenResources<'_>>,
+    ) {
         // 1. Modal flush (if any)
         if let Some(mut entry) = self.modals.pop_entry() {
             {
@@ -9780,6 +9927,7 @@ impl AppRoot {
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                     tree: Some(tree),
+                    composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
                 entry.screen.flush_pending_actions(&mut cx);
             }
@@ -9799,6 +9947,7 @@ impl AppRoot {
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                     tree: Some(tree),
+                    composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
                 entry.screen.flush_pending_actions(&mut cx);
             }
@@ -9814,7 +9963,11 @@ impl AppRoot {
         self.sync_menu_host(tree);
     }
 
-    fn flush_pending_startup_modal_actions(&mut self, tree: &mut WidgetTree) {
+    fn flush_pending_startup_modal_actions_inner(
+        &mut self,
+        tree: &mut WidgetTree,
+        mut resources: Option<CompositeEditorScreenResources<'_>>,
+    ) {
         for index in (0..self.modals.stack.len().saturating_sub(1)).rev() {
             let mut entry = self.modals.stack.remove(index);
             {
@@ -9823,6 +9976,7 @@ impl AppRoot {
                     screens: &mut self.screens,
                     modals: &mut self.modals,
                     tree: Some(tree),
+                    composite_editors: resources.as_mut().map(|r| r.reborrow()),
                 };
                 entry.screen.flush_pending_actions(&mut cx);
             }
@@ -9856,6 +10010,7 @@ impl AppRoot {
         if let Some(mut entry) = self.modals.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -9877,6 +10032,7 @@ impl AppRoot {
         if let Some(mut entry) = self.screens.pop_entry() {
             let handled = {
                 let mut cx = ScreenContext {
+                    composite_editors: None,
                     app: &mut self.context,
                     screens: &mut self.screens,
                     modals: &mut self.modals,
@@ -10440,6 +10596,7 @@ mod app_root_toast_tests {
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
         let binding_cx = ScreenContext {
+            composite_editors: None,
             app: &mut app,
             screens: &mut screens,
             modals: &mut modals,
@@ -17565,9 +17722,15 @@ impl App {
                         // actions (e.g., column auto-size) without affecting continuous
                         // smoothing paths like drag-resize.
                         if !primary_visible {
-                            app_root.flush_pending_startup_modal_actions(&mut widget_tree);
+                            app_root.flush_pending_startup_modal_actions_with_composite_editors(
+                                &mut widget_tree, &mut event_router,
+                                interaction_domains.primary_state_mut(), renderer.text_engine_mut(),
+                            );
                         }
-                        app_root.flush_pending_actions_all(&mut widget_tree);
+                        app_root.flush_pending_actions_with_composite_editors(
+                            &mut widget_tree, &mut event_router,
+                            interaction_domains.primary_state_mut(), renderer.text_engine_mut(),
+                        );
 
                         let next_density = if scale_geometry_pending {
                             platform_density
@@ -18044,6 +18207,12 @@ impl App {
                         // This allows authority owners to mutate their state in response to
                         // child widget intents, with changes reflected in the upcoming layout.
                         run_deferred_mutation_phase(&mut widget_tree);
+
+                        let composite_frame_time = event_router.frame_time_ms();
+                        widget_tree.process_composite_choice_work(
+                            &mut event_router, interaction_domains.primary_state_mut(),
+                            renderer.text_engine_mut(), composite_frame_time,
+                        );
 
                         // SPEC-HAL-319 + SPEC-HAL-002 §3.8/§4.2:
                         // Apply pending composition actions (Phase 2 — Deferred Mutations).
@@ -20262,6 +20431,1212 @@ mod cursor_application_tests {
             }
         }
     }
+    enum CompositeTestAction {
+        ReplaceText(String),
+        SetTagItems(Vec<TagItem>),
+    }
+
+    struct CompositeActionScreen {
+        host: ScreenHost,
+        target: crate::utils::id::TreeWidgetId,
+        action: Option<CompositeTestAction>,
+        receipt: Rc<
+            std::cell::RefCell<
+                Option<
+                    Result<
+                        crate::core::composite_text_edit::CompositeEditReply,
+                        crate::core::composite_text_edit::CompositeEditOutcome,
+                    >,
+                >,
+            >,
+        >,
+    }
+
+    impl Screen for CompositeActionScreen {
+        fn build<'a>(&'a mut self, _cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            &mut self.host
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            if self.action.is_none() {
+                return;
+            }
+            let result = cx
+                .with_composite_editors(|owners| {
+                    let id = owners.resolve(self.target)?;
+                    Ok(match self.action.take().expect("one requested operation") {
+                        CompositeTestAction::ReplaceText(text) => owners.replace_text(&id, text),
+                        CompositeTestAction::SetTagItems(items) => owners.set_tag_items(&id, items),
+                    })
+                })
+                .and_then(|result| result);
+            *self.receipt.borrow_mut() = Some(result);
+        }
+    }
+
+    impl Fixture {
+        fn queue_composite_action(
+            &mut self,
+            action: CompositeTestAction,
+        ) -> Rc<
+            std::cell::RefCell<
+                Option<
+                    Result<
+                        crate::core::composite_text_edit::CompositeEditReply,
+                        crate::core::composite_text_edit::CompositeEditOutcome,
+                    >,
+                >,
+            >,
+        > {
+            let receipt = Rc::new(std::cell::RefCell::new(None));
+            self.app.push_screen(Box::new(CompositeActionScreen {
+                host: ScreenHost::new(),
+                target: self.tree.widget_id_for_node(self.root).unwrap(),
+                action: Some(action),
+                receipt: Rc::clone(&receipt),
+            }));
+            receipt
+        }
+
+        fn flush_composite_actions(&mut self) {
+            self.app.flush_pending_actions_with_composite_editors(
+                &mut self.tree,
+                &mut self.router,
+                self.domains.primary_state_mut(),
+                &mut self.text,
+            );
+        }
+    }
+
+    #[test]
+    fn composite_editor_public_owner_scope_is_postroute_and_needs_no_user_capture() {
+        use crate::core::composite_text_edit::CompositeEditOutcome;
+        let mut f = Fixture::new(
+            Box::new(TagInput::new()),
+            UiInteractionPolicy::PointerDriven,
+        );
+        let receipt =
+            f.queue_composite_action(CompositeTestAction::ReplaceText("owned draft".into()));
+        f.app.flush_pending_actions_all(&mut f.tree);
+        assert!(matches!(
+            receipt.borrow().as_ref().unwrap(),
+            Err(CompositeEditOutcome::WrongPhase)
+        ));
+        f.assert_no_capture();
+        f.flush_composite_actions();
+        let receipt = receipt.borrow();
+        let reply = receipt.as_ref().unwrap().as_ref().unwrap();
+        assert!(reply.applied());
+        assert_eq!(reply.snapshot.as_ref().unwrap().text, "owned draft");
+        assert_eq!(reply.stage, 1);
+        let id = reply.id.as_ref().unwrap();
+        assert_eq!(
+            f.tree.composite_editor_snapshot(id).unwrap().text,
+            "owned draft"
+        );
+        f.assert_no_capture();
+    }
+
+    #[test]
+    fn numeric_editor_surface_uses_canonical_textfield_chrome() {
+        use crate::core::paint::{TrackDisplayStyle, ZIndex};
+        use crate::core::scene::{Color, SceneNode};
+        use crate::widgets::{ControlAlignmentGroup, groupbox::GroupBox};
+
+        fn render(f: &mut Fixture, theme: &Theme, constraints: Constraints) {
+            // This fixture mounts with the dark theme. Explicit theme replacement
+            // must invalidate every local paint fragment, including nested hosts.
+            let nodes: Vec<_> = f.tree.iter_nodes().map(|(id, _)| id).collect();
+            for node in nodes {
+                f.tree.mark_paint_dirty(node);
+            }
+            f.tree.mark_layout_dirty(f.root);
+            f.retained.frame_with_appearance(
+                &mut f.tree, f.root, constraints, theme, &mut f.text,
+                &crate::core::icon::IconRegistry::new(&[]), &f.domains, WindowId::PRIMARY,
+            );
+        }
+        fn snapped(rect: RectF) -> RectF {
+            RectF::new(rect.x.round(), rect.y.round(),
+                rect.right().round() - rect.x.round(), rect.bottom().round() - rect.y.round())
+        }
+        fn surface(f: &Fixture, node: NodeId, rect: RectF) -> Vec<(RectF, Color, f32, ZIndex)> {
+            let rect = snapped(rect);
+            let owner = f.tree.widget_id_for_node(node).unwrap();
+            let local = f.retained.local_fragment(owner).unwrap();
+            let result: Vec<_> = local.iter().filter_map(|node| {
+                let (bounds, color, radius, z) = match node {
+                    SceneNode::RoundedRect(node) => (node.rect, node.color, node.radius, node.z_index),
+                    SceneNode::Rect(node) => (node.rect, node.color, 0.0, node.z_index),
+                    _ => return None,
+                };
+                (z >= 2 && z <= 4 && bounds.left() >= rect.left() && bounds.right() <= rect.right()
+                    && bounds.top() >= rect.top() && bounds.bottom() <= rect.bottom())
+                    .then_some((RectF::new(bounds.x - rect.x, bounds.y - rect.y,
+                        bounds.width, bounds.height), color, radius, z))
+            }).collect();
+            assert!(!result.is_empty(), "region={rect:?}, host={:?}, kinds={:?}, shapes={:?}",
+                f.tree.get_absolute_paint_rect(node),
+                local.iter().take(16).map(SceneNode::kind).collect::<Vec<_>>(),
+                local.iter().take(16).filter_map(|node| match node {
+                    SceneNode::Rect(node) => Some((node.rect, node.z_index)),
+                    SceneNode::RoundedRect(node) => Some((node.rect, node.z_index)),
+                    _ => None,
+                }).collect::<Vec<_>>());
+            result
+        }
+        fn click(f: &mut Fixture, rect: RectF) {
+            let point = Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+            f.batch(vec![
+                button(point, PointerButton::Primary, RawButtonState::Pressed),
+                button(point, PointerButton::Primary, RawButtonState::Released),
+            ]);
+        }
+        for dark in [false, true] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            // Both the Calibration alignment path and direct GroupBox stretch
+            // must give the real editor and the host painter the same region.
+            let cases: Vec<(Box<dyn Widget>, bool, bool)> = vec![
+                (Box::new(SpinBox::new().with_value(7)), false, true),
+                (Box::new(Slider::new(0.0, 100.0).with_value(7.0).with_value_display()), true, true),
+                (Box::new(Slider::new(0.0, 100.0).with_value(7.0).with_value_display()), false, false),
+                (Box::new(Slider::new(0.0, 100.0).with_value(7.0).with_value_display()
+                    .with_label("Level")), false, false),
+                (Box::new(Slider::new(0.0, 100.0).with_value(7.0).with_value_display()
+                    .with_display_style(TrackDisplayStyle::Bar)), false, false),
+                (Box::new(Slider::new(0.0, 100.0).with_value(7.0).with_value_display()
+                    .with_value_field_side(ValueFieldSide::Left)), false, false),
+                (Box::new(Slider::new(0.0, 100.0).with_value(7.0).with_value_display()
+                    .with_display_style(TrackDisplayStyle::Radial)), false, false),
+            ];
+            for (widget, aligned, grouped) in cases {
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(GroupBox::new(NodeId(0), "Numeric")), None, 0);
+                let group = if grouped {
+                    tree.add_child(root, Box::new(ControlAlignmentGroup::column()), None, 0)
+                } else { root };
+                let control = tree.add_child(group, widget, None, 0);
+                tree.set_control_alignment_member(control, aligned);
+                tree.replace_widget_only(root, Box::new(GroupBox::new(
+                    if grouped { group } else { control }, "Numeric",
+                )));
+                let mut f = Fixture::from_tree(tree, root, UiInteractionPolicy::PointerDriven);
+                let host = f.tree.widget_id_for_node(control).unwrap();
+                let id = f.tree.composite_editor_id(host).unwrap();
+                let child = f.tree.find_by_id(id.child()).unwrap();
+                let mut constraints = Constraints::loose(Size::new(300.0, 120.0));
+                render(&mut f, &theme, constraints);
+                let mut field = f.tree.get_absolute_paint_rect(child).unwrap();
+                let mut bounds = f.tree.get_absolute_paint_rect(control).unwrap();
+                if !grouped {
+                    assert_eq!(bounds.width, 300.0 - 2.0 * bounds.x,
+                        "GroupBox must pass its final stretched width through child Layout");
+                }
+                let mut plain = Fixture::new(
+                    Box::new(TextField::new().with_text("5")), UiInteractionPolicy::PointerDriven,
+                );
+                let physical_field = snapped(field);
+                let field_constraints = Constraints::tight(Size::new(physical_field.width, physical_field.height));
+                render(&mut plain, &theme, field_constraints);
+                let reference = plain.rect();
+                let baseline = surface(&plain, plain.root, reference);
+                assert_eq!(baseline.len(), 3);
+                assert!(baseline.first().unwrap().3 > 1, "input stays above GroupBox panel fill");
+                assert_eq!(surface(&f, control, field), baseline,
+                    "idle numeric region must use the actual ordinary TextField recipe");
+                f.retained.frame_with_appearance(
+                    &mut f.tree, f.root, constraints, &theme, &mut f.text,
+                    &crate::core::icon::IconRegistry::new(&[]), &f.domains, WindowId::PRIMARY,
+                );
+                assert_eq!(f.tree.get_absolute_paint_rect(child), Some(field));
+                assert_eq!(surface(&f, control, field), baseline,
+                    "retained reuse cannot move the numeric surface away from its child");
+
+                click(&mut f, field);
+                assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
+                assert_eq!(f.domains.primary_state().keyboard_mode,
+                    crate::core::event::KeyboardAuthorityMode::Capture);
+                assert_ne!(id.child(), host);
+                render(&mut f, &theme, constraints);
+                click(&mut plain, reference);
+                render(&mut plain, &theme, field_constraints);
+                assert_eq!(surface(&f, control, field), surface(&plain, plain.root, reference),
+                    "captured numeric region must keep the canonical surface");
+                assert_eq!(f.tree.get_absolute_paint_rect(child), Some(field));
+                assert_eq!(f.tree.get_absolute_paint_rect(control), Some(bounds));
+
+                // The shared palette is presentation only: real paired input
+                // edits the selected child draft without committing its numeric value.
+                let time = Instant::now();
+                f.batch(vec![
+                    RawInputEvent::Key {
+                        window_id: WindowId::PRIMARY, time,
+                        key_code: KeyCode::Character('5'), physical_key: PhysicalKeyCode::Digit5,
+                        reservation: None, state: KeyState::Down, repeat: false,
+                        modifiers: Modifiers::default(),
+                    },
+                    RawInputEvent::TextInput {
+                        window_id: WindowId::PRIMARY, time, text: "5".into(),
+                        modifiers: Modifiers::default(),
+                    },
+                ]);
+                assert_eq!(f.tree.composite_editor_snapshot(&id).unwrap().text, "5");
+                let widget = f.tree.node(control).unwrap().widget();
+                if let Some(spin) = widget.as_any().downcast_ref::<SpinBox>() {
+                    assert_eq!(spin.value(), 7);
+                } else {
+                    assert_eq!(widget.as_any().downcast_ref::<Slider>().unwrap().value(), 7.0);
+                }
+                constraints = Constraints::loose(Size::new(420.0, 120.0));
+                render(&mut f, &theme, constraints);
+                let resized = f.tree.get_absolute_paint_rect(child).unwrap();
+                assert_eq!(resized.width, field.width);
+                assert_eq!(resized.height, field.height);
+                field = resized;
+                bounds = f.tree.get_absolute_paint_rect(control).unwrap();
+                assert!(field.x >= bounds.x && field.right() <= bounds.right());
+                assert_eq!(surface(&f, control, field), surface(&plain, plain.root, reference),
+                    "resize must update child Layout and host surface together");
+                assert_eq!(f.domains.primary_state().keyboard_mode,
+                    crate::core::event::KeyboardAuthorityMode::Capture);
+                let child_scene = f.retained.local_fragment(id.child()).unwrap();
+                let geom = theme.geometry.text_field;
+                assert!(child_scene.iter().any(|node| match node {
+                    SceneNode::Clip(clip) => clip.rect == RectF::new(
+                        field.x + geom.padding_x, field.y + geom.padding_y,
+                        field.width - 2.0 * geom.padding_x, field.height - 2.0 * geom.padding_y,
+                    ),
+                    _ => false,
+                }), "the real child's text clip must follow the same current region");
+                let text = child_scene.iter().find_map(|node| {
+                    let SceneNode::Clip(clip) = node else { return None };
+                    clip.children.iter().find_map(|node| match node {
+                        SceneNode::Text(text) if text.text == "5" => Some(text),
+                        _ => None,
+                    })
+                }).unwrap();
+                assert!(surface(&f, control, field).last().unwrap().3 < text.z_index,
+                    "input surface must be strictly below glyphs, including a separate child");
+                let caret = text.backgrounds.first().unwrap();
+                let expected_caret: Color = theme.input_chrome(
+                    crate::core::theme::ControlChromeState::Captured).caret.into();
+                assert_eq!(caret.color, expected_caret);
+            }
+        }
+    }
+
+    #[test]
+    fn composite_editor_slider_value_has_one_retained_painter() {
+        use crate::core::layout::{Alignment, ControlTrailingOrder};
+        use crate::core::scene::SceneNode;
+        use crate::widgets::slider::SliderLabelSide;
+        use crate::widgets::{ControlAlignmentGroup, flex::Flex, range_slider::RangeSlider};
+        use crate::widgets::tooltip_host::TooltipHost;
+
+        fn count_text(nodes: &[SceneNode], expected: &str) -> usize {
+            nodes.iter().map(|node| match node {
+                SceneNode::Text(text) => usize::from(text.text == expected),
+                SceneNode::RetainedFragment(fragment) => count_text(&fragment.children, expected),
+                SceneNode::Clip(clip) => count_text(&clip.children, expected),
+                SceneNode::Layer(layer) => count_text(&layer.children, expected),
+                SceneNode::Scroll(scroll) => count_text(&scroll.children, expected),
+                _ => 0,
+            }).sum()
+        }
+        fn render(f: &mut Fixture) -> Vec<SceneNode> {
+            f.retained.frame_with_appearance(
+                &mut f.tree,
+                f.root,
+                Constraints::loose(Size::new(420.0, 300.0)),
+                &Theme::dark(),
+                &mut f.text,
+                &crate::core::icon::IconRegistry::new(&[]),
+                &f.domains,
+                WindowId::PRIMARY,
+            );
+            // A clean frame correctly returns no newly built scene. Inspect
+            // its authoritative retained composition, including cache hits.
+            let owner = f.tree.widget_id_for_node(f.root).unwrap();
+            f.retained.cache.entries.get(&owner).unwrap().composed.to_vec()
+        }
+        fn assert_values(nodes: &[SceneNode], changed: bool) {
+            assert_eq!(count_text(nodes, "42.0"), if changed { 1 } else { 2 });
+            assert_eq!(count_text(nodes, "75.0"), 2);
+            assert_eq!(count_text(nodes, "13.0"), usize::from(changed));
+            assert_eq!(count_text(nodes, "Range"), 1);
+        }
+
+        // Match Calibration's two aligned orders and TooltipHost wrappers.
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0,
+        );
+        let mut sliders = Vec::new();
+        for (order, side) in [
+            (ControlTrailingOrder::ValueThenLabel, SliderLabelSide::Right),
+            (ControlTrailingOrder::LabelThenValue, SliderLabelSide::Left),
+        ] {
+            let group = tree.add_child(
+                root,
+                Box::new(ControlAlignmentGroup::column().with_trailing_order(order)),
+                None, 0,
+            );
+            for (label, value) in [("Overlay alpha", 42.0), ("Thermal cap", 75.0)] {
+                let tip = tree.add_child(group, Box::new(TooltipHost::new(label)), None, 0);
+                let slider = tree.add_child(
+                    tip,
+                    Box::new(Slider::new(0.0, 100.0)
+                        .with_value(value)
+                        .with_label(label)
+                        .with_label_side(side)
+                        .with_value_display()
+                        .with_value_field_side(ValueFieldSide::Right)),
+                    None, 0,
+                );
+                tree.set_control_alignment_member(tip, true);
+                sliders.push(slider);
+            }
+        }
+        let range = tree.add_child(
+            root,
+            Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_label("Range")),
+            None, 0,
+        );
+        assert!(tree.children(range).is_empty());
+        let mut f = Fixture::from_tree(tree, root, UiInteractionPolicy::PointerDriven);
+        assert_values(&render(&mut f), false);
+        assert_values(&render(&mut f), false);
+
+        // The inactive child's construction-time 42.0 must never overprint a
+        // later host value, even while retained fragments can be reused.
+        let slider = sliders[0];
+        f.tree.node_mut(slider).unwrap().widget_mut().as_any_mut()
+            .downcast_mut::<Slider>().unwrap().set_value(13.0);
+        f.tree.mark_paint_dirty(slider);
+        assert_values(&render(&mut f), true);
+
+        let host = f.tree.widget_id_for_node(slider).unwrap();
+        let id = f.tree.composite_editor_id(host).unwrap();
+        let child = f.tree.find_by_id(id.child()).unwrap();
+        let region = f.tree.get_absolute_paint_rect(child).unwrap();
+        let point = Point::new(region.x + region.width * 0.5, region.y + region.height * 0.5);
+        f.batch(vec![
+            button(point, PointerButton::Primary, RawButtonState::Pressed),
+            button(point, PointerButton::Primary, RawButtonState::Released),
+        ]);
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
+        assert_eq!(f.tree.composite_editor_snapshot(&id).unwrap().text, "13.0");
+        assert_values(&render(&mut f), true);
+        assert!(f.retained.local_fragment(id.child()).is_some());
+
+        f.batch(vec![RawInputEvent::Key {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code: KeyCode::Enter,
+            physical_key: PhysicalKeyCode::Enter,
+            reservation: None,
+            state: KeyState::Down,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }]);
+        assert!(!f.tree.composite_child_presentation_visible(id.child()));
+        assert_values(&render(&mut f), true);
+        assert_values(&render(&mut f), true);
+    }
+
+    #[test]
+    fn composite_editor_long_input_keeps_caret_in_retained_text_viewport() {
+        use crate::core::layout::Alignment;
+        use crate::core::scene::{SceneNode, TextNode};
+        use crate::widgets::flex::Flex;
+
+        fn render(f: &mut Fixture, width: f32) {
+            f.retained.frame_with_appearance(
+                &mut f.tree,
+                f.root,
+                Constraints::loose(Size::new(width, 120.0)),
+                &Theme::dark(),
+                &mut f.text,
+                &crate::core::icon::IconRegistry::new(&[]),
+                &f.domains,
+                WindowId::PRIMARY,
+            );
+        }
+        fn matching_text(
+            nodes: &[SceneNode],
+            expected: &str,
+            clips: &mut Vec<RectF>,
+            found: &mut Vec<(TextNode, Vec<RectF>)>,
+        ) {
+            for node in nodes {
+                match node {
+                    SceneNode::Text(text) if text.text == expected => {
+                        found.push((text.clone(), clips.clone()));
+                    }
+                    SceneNode::RetainedFragment(fragment) => {
+                        matching_text(&fragment.children, expected, clips, found);
+                    }
+                    SceneNode::Clip(clip) => {
+                        clips.push(clip.rect);
+                        matching_text(&clip.children, expected, clips, found);
+                        clips.pop();
+                    }
+                    SceneNode::Layer(layer) => {
+                        matching_text(&layer.children, expected, clips, found);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        fn assert_viewport(f: &Fixture, child: NodeId, expected: &str, at_end: bool, captured: bool) {
+            let theme = Theme::dark();
+            let rect = f.tree.get_absolute_paint_rect(child).unwrap();
+            let geom = theme.geometry.text_field;
+            let viewport = RectF::new(
+                rect.x + geom.padding_x,
+                rect.y + geom.padding_y,
+                rect.width - 2.0 * geom.padding_x,
+                rect.height - 2.0 * geom.padding_y,
+            );
+            let field = f.tree.node(child).unwrap().widget().as_any()
+                .downcast_ref::<TextField>().unwrap();
+            assert_eq!(field.text(), expected);
+            assert_eq!(field.cursor_pos(), if at_end { expected.len() } else { 0 });
+            assert!(field.scroll_x_for_test().is_finite());
+            assert!(field.scroll_x_for_test() >= 0.0);
+            if at_end {
+                assert!(field.scroll_x_for_test() > 0.0, "long text must scroll");
+            } else {
+                assert_eq!(field.scroll_x_for_test(), 0.0);
+            }
+            let owner = f.tree.widget_id_for_node(f.root).unwrap();
+            let scene = &f.retained.cache.entries.get(&owner).unwrap().composed;
+            let mut found = Vec::new();
+            matching_text(scene, expected, &mut Vec::new(), &mut found);
+            assert_eq!(found.len(), 1, "one current whole-string painter");
+            let (text, clips) = &found[0];
+            assert!(clips.iter().any(|clip| *clip == viewport),
+                "current text viewport must bound text and caret: {clips:?} / {viewport:?}");
+            assert_eq!(text.backgrounds.len(), usize::from(captured),
+                "Capture owns caret: source={expected:?}, at_end={at_end}, viewport={viewport:?}, focus={:?}, mode={:?}, selection={}..{}, animation={}",
+                f.domains.primary_state().focus_manager.focused(),
+                f.domains.primary_state().keyboard_mode,
+                field.selection().anchor, field.selection().head, field.needs_animation());
+            if captured {
+                let caret = &text.backgrounds[0];
+                let x = text.position.x + caret.x_offset;
+                assert!(x >= viewport.x - 0.5, "caret left edge {x} / {viewport:?}");
+                assert!(x + caret.width <= viewport.x + viewport.width + 0.5,
+                    "complete caret must remain visible: {x} / {viewport:?}");
+            }
+            if at_end {
+                assert!(text.position.x < viewport.x, "full source is scrolled under clip");
+            }
+        }
+        fn navigation(f: &mut Fixture, code: KeyCode, physical: PhysicalKeyCode, repeat: bool) {
+            f.batch(vec![RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: code,
+                physical_key: physical,
+                reservation: None,
+                state: KeyState::Down,
+                repeat,
+                modifiers: Modifiers::default(),
+            }]);
+        }
+
+        // Actual Connection Profile seeds and Runtime Endpoint options. Input
+        // crosses the real physical-key/TextInput seam, never direct child dispatch.
+        let cases: Vec<(&str, Box<dyn Widget>, &str)> = vec![
+            ("alias", Box::new(TextField::new()
+                .with_text("edge-router-07.ops.local")
+                .with_placeholder("host or service alias")), "edge-router-07.ops.local"),
+            ("endpoint", Box::new(TextField::new()
+                .with_text("10.42.18.77:9443")
+                .with_placeholder("control endpoint")), "10.42.18.77:9443"),
+            ("ComboBox", Box::new(ComboBox::simple(vec![
+                "ops-gpu-17".into(), "ops-gpu-18".into(),
+                "staging-gpu-03".into(), "local-sim".into(),
+            ])), ""),
+        ];
+        for (name, widget, seed) in cases {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Flex::column().with_align_items(Alignment::Stretch)), None, 0,
+            );
+            let control = tree.add_child(root, widget, None, 0);
+            let sibling = tree.add_child(root,
+                Box::new(TextField::new().with_text("independent")), None, 1);
+            let mut f = Fixture::from_tree(tree, root, UiInteractionPolicy::PointerDriven);
+            let host = f.tree.widget_id_for_node(control).unwrap();
+            let relation = f.tree.composite_editor_id(host).ok();
+            let child = relation.as_ref().map_or(control, |id| {
+                f.tree.find_by_id(id.child()).unwrap()
+            });
+            let rect = f.tree.get_absolute_paint_rect(child).unwrap();
+            let point = Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+            f.batch(vec![
+                button(point, PointerButton::Primary, RawButtonState::Pressed),
+                button(point, PointerButton::Primary, RawButtonState::Released),
+            ]);
+            // Open-popup Home/End belong to ComboBox option navigation, not
+            // delegated text editing. Its actual initial draft is already empty.
+            if relation.is_none() {
+                navigation(&mut f, KeyCode::End, PhysicalKeyCode::End, false);
+            }
+            render(&mut f, 300.0);
+            let mut expected = seed.to_owned();
+            for _ in 0..80 {
+                let time = Instant::now();
+                f.batch(vec![
+                    RawInputEvent::Key {
+                        window_id: WindowId::PRIMARY, time,
+                        key_code: KeyCode::Character('5'),
+                        physical_key: PhysicalKeyCode::Digit5,
+                        reservation: None, state: KeyState::Down, repeat: false,
+                        modifiers: Modifiers::default(),
+                    },
+                    RawInputEvent::TextInput {
+                        window_id: WindowId::PRIMARY, time,
+                        text: "5".into(), modifiers: Modifiers::default(),
+                    },
+                    RawInputEvent::Key {
+                        window_id: WindowId::PRIMARY, time: Instant::now(),
+                        key_code: KeyCode::Character('5'),
+                        physical_key: PhysicalKeyCode::Digit5,
+                        reservation: None, state: KeyState::Up, repeat: false,
+                        modifiers: Modifiers::default(),
+                    },
+                ]);
+                expected.push('5');
+                render(&mut f, 300.0);
+                let field = f.tree.node(child).unwrap().widget().as_any()
+                    .downcast_ref::<TextField>().unwrap();
+                assert_eq!(field.text(), expected, "{name}: each paired input inserts once");
+            }
+            assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
+            assert_eq!(f.domains.primary_state().keyboard_mode,
+                crate::core::event::KeyboardAuthorityMode::Capture);
+            if let Some(id) = &relation {
+                assert_ne!(id.child(), host);
+                assert_eq!(f.tree.composite_editor_snapshot(id).unwrap().text, expected);
+            }
+            assert_viewport(&f, child, &expected, true, true);
+            for width in [112.0, 300.0] {
+                f.tree.mark_layout_dirty(f.root);
+                render(&mut f, width);
+                assert_viewport(&f, child, &expected, true, true);
+            }
+            if relation.is_none() {
+                navigation(&mut f, KeyCode::Home, PhysicalKeyCode::Home, false);
+                render(&mut f, 300.0);
+                assert_viewport(&f, child, &expected, false, true);
+                navigation(&mut f, KeyCode::End, PhysicalKeyCode::End, false);
+                render(&mut f, 300.0);
+                assert_viewport(&f, child, &expected, true, true);
+            }
+            navigation(&mut f, KeyCode::Backspace, PhysicalKeyCode::Backspace, true);
+            expected.pop();
+            render(&mut f, 300.0);
+            assert_viewport(&f, child, &expected, true, true);
+
+            // Captured blink intentionally repaints under the existing owner.
+            // A real sibling click retires this Capture; its clipped long text
+            // must then survive actual local-fragment reuse without an old caret.
+            if relation.is_some() {
+                // Retire the popup through its existing engine Escape owner;
+                // its outside-dismiss gesture must not be mistaken for a click-through.
+                navigation(&mut f, KeyCode::Escape, PhysicalKeyCode::Escape, false);
+                assert_eq!(f.domains.primary_state().keyboard_mode,
+                    crate::core::event::KeyboardAuthorityMode::Navigation);
+                render(&mut f, 300.0);
+            }
+            let rect = f.tree.get_absolute_paint_rect(sibling).unwrap();
+            let point = Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+            f.batch(vec![
+                button(point, PointerButton::Primary, RawButtonState::Pressed),
+                button(point, PointerButton::Primary, RawButtonState::Released),
+            ]);
+            assert_eq!(f.domains.primary_state().focus_manager.focused(),
+                f.tree.widget_id_for_node(sibling));
+            render(&mut f, 300.0);
+            render(&mut f, 300.0);
+            let child_owner = f.tree.widget_id_for_node(child).unwrap();
+            let local = f.retained.cache.entries.get(&child_owner).unwrap().local.clone();
+            render(&mut f, 300.0);
+            assert!(Arc::ptr_eq(&local,
+                &f.retained.cache.entries.get(&child_owner).unwrap().local));
+            assert_viewport(&f, child, &expected, true, false);
+        }
+    }
+
+    #[test]
+    fn composite_editor_default_navigation_reaches_retained_paint() {
+        use crate::core::scene::SceneNode;
+
+        fn tick(f: &mut Fixture, time: f64) {
+            f.router.set_frame_time_ms((time * 1000.0) as u64);
+            f.retained.advance_transition_time(time);
+            f.frame();
+        }
+        fn navigation(f: &mut Fixture, code: KeyCode, physical: PhysicalKeyCode, repeat: bool) {
+            let time = Instant::now();
+            f.batch(vec![
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY, time, key_code: code,
+                    physical_key: physical, reservation: None, state: KeyState::Down,
+                    repeat, modifiers: Modifiers::default(),
+                },
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY, time, key_code: code,
+                    physical_key: physical, reservation: None, state: KeyState::Up,
+                    repeat: false, modifiers: Modifiers::default(),
+                },
+            ]);
+        }
+        fn caret(nodes: &[SceneNode]) -> Option<f32> {
+            nodes.iter().find_map(|node| match node {
+                SceneNode::Text(text) if text.text == "45" => {
+                    assert_eq!(text.backgrounds.len(), 1, "one collapsed, captured caret");
+                    Some(text.position.x + text.backgrounds[0].x_offset)
+                }
+                SceneNode::Clip(clip) => caret(&clip.children),
+                SceneNode::RetainedFragment(fragment) => caret(&fragment.children),
+                SceneNode::Layer(layer) => caret(&layer.children),
+                _ => None,
+            })
+        }
+        let cases: Vec<(&str, Box<dyn Widget>)> = vec![
+            ("SpinBox", Box::new(SpinBox::new().with_value(7))),
+            ("Slider", Box::new(Slider::new(0.0, 100.0).with_value(7.0).with_value_display())),
+            ("ComboBox", Box::new(ComboBox::simple(Vec::new()))),
+            ("TagInput", Box::new(TagInput::new().with_tag_creation(TagCreationMode::FreeFormOnly))),
+        ];
+        for (name, widget) in cases {
+            // No opt-in builder or fabricated child Focus/Capture is involved.
+            let mut f = Fixture::new(widget, UiInteractionPolicy::PointerDriven);
+            let host = f.tree.widget_id_for_node(f.root).unwrap();
+            let id = f.tree.composite_editor_id(host).unwrap();
+            let child = f.tree.find_by_id(id.child()).unwrap();
+            assert!(f.tree.node(child).unwrap().widget().as_any()
+                .downcast_ref::<TextField>().unwrap().smooth_caret_prototype_enabled());
+            let region = f.tree.get_absolute_paint_rect(child).unwrap();
+            let point = Point::new(region.x + region.width * 0.5, region.y + region.height * 0.5);
+            f.batch(vec![
+                button(point, PointerButton::Primary, RawButtonState::Pressed),
+                button(point, PointerButton::Primary, RawButtonState::Released),
+            ]);
+            tick(&mut f, 0.0);
+            for (ch, physical) in [('4', PhysicalKeyCode::Digit4), ('5', PhysicalKeyCode::Digit5)] {
+                let time = Instant::now();
+                f.batch(vec![
+                    RawInputEvent::Key {
+                        window_id: WindowId::PRIMARY, time, key_code: KeyCode::Character(ch),
+                        physical_key: physical, reservation: None, state: KeyState::Down,
+                        repeat: false, modifiers: Modifiers::default(),
+                    },
+                    RawInputEvent::TextInput {
+                        window_id: WindowId::PRIMARY, time, text: ch.to_string(),
+                        modifiers: Modifiers::default(),
+                    },
+                    RawInputEvent::Key {
+                        window_id: WindowId::PRIMARY, time, key_code: KeyCode::Character(ch),
+                        physical_key: physical, reservation: None, state: KeyState::Up,
+                        repeat: false, modifiers: Modifiers::default(),
+                    },
+                ]);
+            }
+            tick(&mut f, 0.100); // reconcile content/selection boundaries before navigation
+            tick(&mut f, 0.200); // an admitted reveal starts at Update, then settles after 60 ms
+            let before = f.tree.composite_editor_snapshot(&id).unwrap();
+            assert_eq!(before.text, "45", "{name}");
+            assert_eq!(before.selection_anchor, before.selection_focus);
+            let x0 = caret(&f.retained.local_fragment(id.child()).unwrap()).unwrap();
+            navigation(&mut f, KeyCode::Left, PhysicalKeyCode::ArrowLeft, false);
+            let moved = f.tree.composite_editor_snapshot(&id).unwrap();
+            assert_eq!(moved.text, before.text);
+            assert_eq!(moved.revision, before.revision);
+            assert_eq!(moved.selection_focus, 1, "logical cursor moves immediately: {name}");
+            tick(&mut f, 0.200);
+            let start = caret(&f.retained.local_fragment(id.child()).unwrap()).unwrap();
+            tick(&mut f, 0.2325);
+            let middle = caret(&f.retained.local_fragment(id.child()).unwrap()).unwrap();
+            tick(&mut f, 0.266);
+            let end = caret(&f.retained.local_fragment(id.child()).unwrap()).unwrap();
+            assert_eq!(start, x0, "start frame preserves current qualified display: {name}");
+            assert!(end < middle && middle < start,
+                "default navigation must reach Paint through the real child: {name}: {start}/{middle}/{end}");
+            assert!((middle - (start + (end - start) * 0.75)).abs() <= 1.0,
+                "65 ms EaseOut midpoint: {name}");
+            assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(host));
+            assert_ne!(host, id.child());
+            assert_eq!(f.domains.primary_state().keyboard_mode,
+                crate::core::event::KeyboardAuthorityMode::Capture);
+
+            // Verified repeat remains a canonical static boundary, with no old leg replay.
+            navigation(&mut f, KeyCode::Right, PhysicalKeyCode::ArrowRight, true);
+            tick(&mut f, 0.267);
+            assert_eq!(caret(&f.retained.local_fragment(id.child()).unwrap()), Some(x0), "{name}");
+            let widget = f.tree.node(f.root).unwrap().widget();
+            if let Some(spin) = widget.as_any().downcast_ref::<SpinBox>() {
+                assert_eq!(spin.value(), 7);
+            } else if let Some(slider) = widget.as_any().downcast_ref::<Slider>() {
+                assert_eq!(slider.value(), 7.0);
+            }
+            if name == "Slider" {
+                let previous = f.tree.composite_editor_snapshot(&id).unwrap();
+                navigation(&mut f, KeyCode::Escape, PhysicalKeyCode::Escape, false);
+                assert_eq!(f.domains.primary_state().keyboard_mode,
+                    crate::core::event::KeyboardAuthorityMode::Navigation);
+                assert_eq!(f.tree.composite_editor_snapshot(&id).unwrap().text, "45",
+                    "engine Escape preserves the uncommitted draft");
+                f.batch(vec![
+                    button(point, PointerButton::Secondary, RawButtonState::Pressed),
+                    button(point, PointerButton::Secondary, RawButtonState::Released),
+                ]);
+                assert_eq!(f.domains.primary_state().keyboard_mode,
+                    crate::core::event::KeyboardAuthorityMode::Navigation,
+                    "a secondary press cannot acquire text-entry authority");
+                tick(&mut f, 0.280);
+                f.batch(vec![
+                    button(point, PointerButton::Primary, RawButtonState::Pressed),
+                    button(point, PointerButton::Primary, RawButtonState::Released),
+                ]);
+                assert_eq!(f.domains.primary_state().keyboard_mode,
+                    crate::core::event::KeyboardAuthorityMode::Capture);
+                let entered = f.tree.composite_editor_snapshot(&id).unwrap();
+                assert_eq!(entered.text, "45");
+                assert!(entered.session > previous.session,
+                    "re-entry is a new qualified session, not an old motion leg");
+                let a = entered.selection_anchor.min(entered.selection_focus);
+                let b = entered.selection_anchor.max(entered.selection_focus);
+                let expected = format!("{}5{}", &entered.text[..a], &entered.text[b..]);
+                let time = Instant::now();
+                f.batch(vec![
+                    RawInputEvent::Key {
+                        window_id: WindowId::PRIMARY, time,
+                        key_code: KeyCode::Character('5'), physical_key: PhysicalKeyCode::Digit5,
+                        reservation: None, state: KeyState::Down, repeat: false,
+                        modifiers: Modifiers::default(),
+                    },
+                    RawInputEvent::TextInput {
+                        window_id: WindowId::PRIMARY, time, text: "5".into(),
+                        modifiers: Modifiers::default(),
+                    },
+                    RawInputEvent::Key {
+                        window_id: WindowId::PRIMARY, time,
+                        key_code: KeyCode::Character('5'), physical_key: PhysicalKeyCode::Digit5,
+                        reservation: None, state: KeyState::Up, repeat: false,
+                        modifiers: Modifiers::default(),
+                    },
+                ]);
+                assert_eq!(f.tree.composite_editor_snapshot(&id).unwrap().text, expected,
+                    "the original re-entry pointer and later paired typing execute once");
+                assert_eq!(f.tree.node(f.root).unwrap().widget().as_any()
+                    .downcast_ref::<Slider>().unwrap().value(), 7.0);
+            }
+        }
+    }
+
+    #[test]
+    fn composite_editor_platform_key_text_pair_preserves_printable_typing() {
+        let cases: Vec<(&str, Box<dyn Widget>)> = vec![
+            ("ComboBox", Box::new(ComboBox::simple(Vec::new()))),
+            ("SpinBox", Box::new(SpinBox::new().with_value(7))),
+            (
+                "Slider",
+                Box::new(Slider::new(0.0, 100.0).with_value(7.0).with_value_display()),
+            ),
+            (
+                "TagInput",
+                Box::new(TagInput::new().with_tag_creation(TagCreationMode::FreeFormOnly)),
+            ),
+            ("TextField", Box::new(TextField::new())),
+        ];
+        let mut failures = Vec::new();
+        for (name, widget) in cases {
+            let mut f = Fixture::new(widget, UiInteractionPolicy::PointerDriven);
+            let host = f.tree.widget_id_for_node(f.root).unwrap();
+            let relation = f.tree.composite_editor_id(host).ok();
+            let text_node = relation
+                .as_ref()
+                .map_or(f.root, |id| f.tree.find_by_id(id.child()).unwrap());
+            let region = f.tree.get_absolute_paint_rect(text_node).unwrap();
+            let point = Point::new(
+                region.x + region.width * 0.5,
+                region.y + region.height * 0.5,
+            );
+            f.batch(vec![
+                button(point, PointerButton::Primary, RawButtonState::Pressed),
+                button(point, PointerButton::Primary, RawButtonState::Released),
+            ]);
+            assert_eq!(
+                f.domains.primary_state().focus_manager.focused(),
+                Some(host),
+                "{name}"
+            );
+            assert_eq!(
+                f.domains.primary_state().keyboard_mode,
+                crate::core::event::KeyboardAuthorityMode::Capture,
+                "{name}"
+            );
+
+            // The native adapter gives the physical KeyDown and its TextInput
+            // the same timestamp. A child request is not key consumption.
+            let time = Instant::now();
+            f.batch(vec![
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    key_code: KeyCode::Character('5'),
+                    physical_key: PhysicalKeyCode::Digit5,
+                    reservation: None,
+                    state: KeyState::Down,
+                    repeat: false,
+                    modifiers: Modifiers::default(),
+                },
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    text: "5".into(),
+                    modifiers: Modifiers::default(),
+                },
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    key_code: KeyCode::Character('5'),
+                    physical_key: PhysicalKeyCode::Digit5,
+                    reservation: None,
+                    state: KeyState::Up,
+                    repeat: false,
+                    modifiers: Modifiers::default(),
+                },
+            ]);
+            let text = if let Some(id) = &relation {
+                f.tree.composite_editor_snapshot(id).unwrap().text
+            } else {
+                f.tree
+                    .node(text_node)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<TextField>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            };
+            if text != "5" {
+                failures.push(format!("{name}: expected 5, got {text:?}"));
+            }
+            assert_eq!(
+                f.domains.primary_state().focus_manager.focused(),
+                Some(host),
+                "{name}"
+            );
+            assert_eq!(
+                f.domains.primary_state().keyboard_mode,
+                crate::core::event::KeyboardAuthorityMode::Capture,
+                "{name}"
+            );
+            if let Some(id) = relation {
+                // Space is actually consumed by the child KeyDown. Its paired
+                // text must still be suppressed, so it is inserted only once.
+                if matches!(name, "ComboBox" | "TagInput") {
+                    let time = Instant::now();
+                    f.batch(vec![
+                        RawInputEvent::Key {
+                            window_id: WindowId::PRIMARY,
+                            time,
+                            key_code: KeyCode::Space,
+                            physical_key: PhysicalKeyCode::Space,
+                            reservation: None,
+                            state: KeyState::Down,
+                            repeat: false,
+                            modifiers: Modifiers::default(),
+                        },
+                        RawInputEvent::TextInput {
+                            window_id: WindowId::PRIMARY,
+                            time,
+                            text: " ".into(),
+                            modifiers: Modifiers::default(),
+                        },
+                        RawInputEvent::Key {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            key_code: KeyCode::Space,
+                            physical_key: PhysicalKeyCode::Space,
+                            reservation: None,
+                            state: KeyState::Up,
+                            repeat: false,
+                            modifiers: Modifiers::default(),
+                        },
+                    ]);
+                    assert_eq!(
+                        f.tree.composite_editor_snapshot(&id).unwrap().text,
+                        "5 ",
+                        "{name}"
+                    );
+                }
+                let appearance = FrameworkAppearanceSnapshot::capture(
+                    &f.domains,
+                    WindowId::PRIMARY,
+                    &f.tree,
+                )
+                .unwrap();
+                assert!(!appearance.for_owner(id.child()).focused(), "{name}");
+                assert!(!appearance.for_owner(id.child()).keyboard_captured(), "{name}");
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("; "));
+    }
+
+    #[test]
+    fn composite_editor_first_combo_pointer_activates_host_before_original_input() {
+        let mut f = Fixture::new(
+            Box::new(ComboBox::simple(Vec::new())),
+            UiInteractionPolicy::PointerDriven,
+        );
+        let host = f.tree.widget_id_for_node(f.root).unwrap();
+        let id = f.tree.composite_editor_id(host).unwrap();
+        let before = f.tree.composite_editor_snapshot(&id).unwrap();
+        let point = Point::new(30.0, 10.0);
+        f.batch(vec![
+            button(point, PointerButton::Primary, RawButtonState::Pressed),
+            button(point, PointerButton::Primary, RawButtonState::Released),
+            RawInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                text: "Z".into(),
+                modifiers: Modifiers::default(),
+            },
+        ]);
+        let after = f.tree.composite_editor_snapshot(&id).unwrap();
+        assert_eq!(after.text, "Z");
+        assert_eq!(after.session, before.session + 1);
+        let child = f.tree.find_by_id(id.child()).unwrap();
+        assert!(!f.tree.node(child).unwrap().widget.needs_animation());
+        f.frame();
+        let appearance =
+            FrameworkAppearanceSnapshot::capture(&f.domains, WindowId::PRIMARY, &f.tree).unwrap();
+        let actual_child_facts = appearance.for_owner(id.child());
+        assert!(!actual_child_facts.focused());
+        assert!(!actual_child_facts.keyboard_captured());
+        let delegation = f
+            .tree
+            .composite_delegation(id.child(), &appearance)
+            .unwrap();
+        assert_eq!(delegation.host, host);
+        assert!(delegation.host_facts.keyboard_captured());
+        // The canonical frame's real child Update enabled its blink demand from
+        // delegation while the child's actual ownership facts remain false.
+        assert!(f.tree.node(child).unwrap().widget.needs_animation());
+        assert_eq!(
+            f.domains.primary_state().focus_manager.focused(),
+            Some(host)
+        );
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            crate::core::event::KeyboardAuthorityMode::Capture
+        );
+        assert_ne!(
+            f.domains.primary_state().focus_manager.focused(),
+            Some(id.child())
+        );
+    }
+
+    #[test]
+    fn composite_editor_numeric_router_commits_preserve_callbacks_and_capture_policy() {
+        for is_spin_box in [true, false] {
+            let changes = Rc::new(Cell::new(0));
+            let changed_value = Rc::new(Cell::new(0.0_f64));
+            let commits = Rc::new(Cell::new(0));
+            let on_change_count = Rc::clone(&changes);
+            let on_change_value = Rc::clone(&changed_value);
+            let widget: Box<dyn Widget> = if is_spin_box {
+                let mut spin = SpinBox::new().with_value(7).on_value_changed(move |value| {
+                    on_change_count.set(on_change_count.get() + 1);
+                    on_change_value.set(value as f64);
+                });
+                let on_commit_count = Rc::clone(&commits);
+                spin.set_on_commit(move |value| {
+                    assert_eq!(value, 42);
+                    on_commit_count.set(on_commit_count.get() + 1);
+                });
+                Box::new(spin)
+            } else {
+                Box::new(
+                    Slider::new(0.0, 100.0)
+                        .with_value(7.0)
+                        .with_value_display()
+                        .on_value_changed(move |value| {
+                            on_change_count.set(on_change_count.get() + 1);
+                            on_change_value.set(value as f64);
+                        }),
+                )
+            };
+            let mut f = Fixture::new(widget, UiInteractionPolicy::PointerDriven);
+            let host = f.tree.widget_id_for_node(f.root).unwrap();
+            let id = f.tree.composite_editor_id(host).unwrap();
+            let child = f.tree.find_by_id(id.child()).unwrap();
+            let region = f.tree.get_absolute_paint_rect(child).unwrap();
+            let point = Point::new(
+                region.x + region.width * 0.5,
+                region.y + region.height * 0.5,
+            );
+            f.batch(vec![
+                button(point, PointerButton::Primary, RawButtonState::Pressed),
+                button(point, PointerButton::Primary, RawButtonState::Released),
+            ]);
+            assert_eq!(
+                f.domains.primary_state().focus_manager.focused(),
+                Some(host)
+            );
+            assert_eq!(
+                f.domains.primary_state().keyboard_mode,
+                crate::core::event::KeyboardAuthorityMode::Capture
+            );
+            let entry = f.tree.composite_editor_snapshot(&id).unwrap();
+            assert_eq!(entry.text, if is_spin_box { "7" } else { "7.0" });
+            assert_eq!(
+                (
+                    entry.selection_anchor.min(entry.selection_focus),
+                    entry.selection_anchor.max(entry.selection_focus)
+                ),
+                (0, entry.text.len())
+            );
+            assert_eq!(changes.get(), 0);
+            f.batch(vec![
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    text: "42".into(),
+                    modifiers: Modifiers::default(),
+                },
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    key_code: KeyCode::Enter,
+                    physical_key: PhysicalKeyCode::Unknown,
+                    reservation: None,
+                    state: KeyState::Down,
+                    repeat: false,
+                    modifiers: Modifiers::default(),
+                },
+            ]);
+            let final_value = if is_spin_box {
+                f.tree
+                    .node(f.root)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<SpinBox>()
+                    .unwrap()
+                    .value() as f64
+            } else {
+                f.tree
+                    .node(f.root)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<Slider>()
+                    .unwrap()
+                    .value() as f64
+            };
+            assert_eq!(final_value, 42.0);
+            assert_eq!(changed_value.get(), 42.0);
+            assert_eq!(changes.get(), 1);
+            assert_eq!(commits.get(), if is_spin_box { 1 } else { 0 });
+            let applied = f.tree.composite_editor_snapshot(&id).unwrap();
+            assert_eq!(applied.text, "42");
+            assert!(applied.revision > entry.revision);
+            assert_eq!(
+                f.domains.primary_state().focus_manager.focused(),
+                Some(host)
+            );
+            assert_ne!(
+                f.domains.primary_state().focus_manager.focused(),
+                Some(id.child())
+            );
+            assert_eq!(
+                f.domains.primary_state().keyboard_mode,
+                if is_spin_box {
+                    crate::core::event::KeyboardAuthorityMode::Navigation
+                } else {
+                    crate::core::event::KeyboardAuthorityMode::Capture
+                }
+            );
+            f.frame();
+            assert!(!f.tree.node(child).unwrap().widget.needs_animation());
+        }
+    }
+
+    #[test]
+    fn composite_editor_routed_text_then_enter_has_current_result_and_one_callback() {
+        let callbacks = Rc::new(Cell::new(0));
+        let observed = Rc::clone(&callbacks);
+        let tag = TagInput::new()
+            .with_tag_creation(TagCreationMode::FreeFormOnly)
+            .on_change(move |entries| {
+                assert_eq!(entries.len(), 1);
+                observed.set(observed.get() + 1);
+            });
+        let mut f = Fixture::new(Box::new(tag), UiInteractionPolicy::PointerDriven);
+        let host = f.tree.widget_id_for_node(f.root).unwrap();
+        let id = f.tree.composite_editor_id(host).unwrap();
+        let text = |value: &str| RawInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            text: value.into(),
+            modifiers: Modifiers::default(),
+        };
+        f.batch(vec![text("uncaptured")]);
+        assert_eq!(f.tree.composite_editor_snapshot(&id).unwrap().text, "");
+        let point = Point::new(100.0, 10.0);
+        f.batch(vec![
+            button(point, PointerButton::Primary, RawButtonState::Pressed),
+            button(point, PointerButton::Primary, RawButtonState::Released),
+        ]);
+        assert_eq!(
+            f.domains.primary_state().focus_manager.focused(),
+            Some(host)
+        );
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            crate::core::event::KeyboardAuthorityMode::Capture
+        );
+        let before = f.tree.composite_editor_snapshot(&id).unwrap();
+        f.batch(vec![
+            text("newtag"),
+            RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Enter,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                state: KeyState::Down,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            },
+        ]);
+        let after = f.tree.composite_editor_snapshot(&id).unwrap();
+        assert_eq!(callbacks.get(), 1);
+        assert_eq!(after.text, "");
+        assert!(after.revision > before.revision);
+        assert_eq!(
+            f.domains.primary_state().focus_manager.focused(),
+            Some(host)
+        );
+        assert_ne!(
+            f.domains.primary_state().focus_manager.focused(),
+            Some(id.child())
+        );
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            crate::core::event::KeyboardAuthorityMode::Capture
+        );
+    }
+
     #[test]
     fn cursor_tag_inline_geometry_refreshes_through_layout_and_reuses_settled_retained_output() {
         let item = |label: &str| TagItem {
@@ -20310,14 +21685,20 @@ mod cursor_application_tests {
                 &f.retained.local_fragment(owner).unwrap()
             ));
             if policy == TagInputPolicy::Full {
-                f.tree
-                    .node_mut(f.root)
-                    .unwrap()
-                    .widget
-                    .as_any_mut()
-                    .downcast_mut::<TagInput>()
-                    .unwrap()
-                    .set_items(vec![item("A considerably longer chip")]);
+                let receipt =
+                    f.queue_composite_action(CompositeTestAction::SetTagItems(vec![item(
+                        "A considerably longer chip",
+                    )]));
+                f.flush_composite_actions();
+                assert!(
+                    receipt
+                        .borrow()
+                        .as_ref()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .applied()
+                );
                 f.frame();
                 assert!(!Arc::ptr_eq(
                     &before,

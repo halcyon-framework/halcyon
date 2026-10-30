@@ -415,7 +415,12 @@ pub trait CellEditorFactory {
         on_commit: Box<dyn Fn(String)>,
     ) -> Box<dyn Widget>;
 
-    fn sync_combo_box_editor(&self, widget: &mut dyn Widget, spec: &ComboBoxCellEditorSpec);
+    fn sync_combo_box_editor(
+        &self,
+        owner: &mut crate::core::composite_text_edit::CompositeEditorOwnerContext<'_>,
+        target: &crate::core::composite_text_edit::CompositeEditorId,
+        spec: ComboBoxCellEditorSpec,
+    ) -> crate::core::composite_text_edit::CompositeEditReply;
 
     fn create_editor(
         &self,

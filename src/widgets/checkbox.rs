@@ -1130,12 +1130,7 @@ mod tests {
         let mut app = AppContext::new(theme.clone());
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
-        let screen = ScreenContext {
-            app: &mut app,
-            screens: &mut screens,
-            modals: &mut modals,
-            tree: None,
-        };
+        let screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
         let take_binding = |binder: &mut FormBinder| {
             let mut value = None;
             binder.bind(&screen, |binding| value = binding.bool("checked").take());
@@ -1530,12 +1525,7 @@ mod tests {
         let mut app = AppContext::new(theme.clone());
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
-        let screen = ScreenContext {
-            app: &mut app,
-            screens: &mut screens,
-            modals: &mut modals,
-            tree: None,
-        };
+        let screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
         let take_binding = |binder: &mut FormBinder| {
             let mut value = None;
             binder.bind(&screen, |binding| value = binding.bool("checked").take());
@@ -2103,12 +2093,7 @@ mod tests {
         let mut app = AppContext::new(theme.clone());
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
-        let screen = ScreenContext {
-            app: &mut app,
-            screens: &mut screens,
-            modals: &mut modals,
-            tree: None,
-        };
+        let screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
         let take_binding = |binder: &mut FormBinder| {
             let mut value = None;
             binder.bind(&screen, |binding| value = binding.bool("checked").take());

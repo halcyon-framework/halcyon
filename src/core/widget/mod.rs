@@ -138,6 +138,17 @@ impl<'a> LayoutContext<'a> {
         self.current_node
     }
 
+    /// Publish pure desired-role data; the next ordinary deferred owner cut
+    /// qualifies and applies structure. Layout never installs an editor.
+    pub(crate) fn publish_composite_choice_manifest(
+        &mut self,
+        manifest: crate::engines::cell_mechanics::CompositeChoiceManifest,
+    ) {
+        if let Some(owner) = self.current_node {
+            self.tree.record_composite_choice_manifest(owner, manifest);
+        }
+    }
+
     /// SPEC-HAL-328 §3.1: Defer focus to the current widget. Processed after
     /// layout completes by the engine's `deferred_focus` handler — see
     /// `src/core/app.rs` post-build_scene block, which calls
@@ -1005,6 +1016,13 @@ impl<'a> PaintContext<'a> {
         Some(self.appearance?.for_owner(owner))
     }
 
+    pub(crate) fn composite_delegation(
+        &self,
+    ) -> Option<crate::core::composite_text_edit::CompositeDelegationFacts> {
+        let child = self.tree.widget_id_for_node(self.current_node?)?;
+        self.tree.composite_delegation(child, self.appearance?)
+    }
+
     pub(crate) fn set_appearance_snapshot(
         &mut self,
         appearance: Option<&'a FrameworkAppearanceSnapshot>,
@@ -1609,7 +1627,62 @@ impl<'a> PaintContext<'a> {
 
 /// Context provided during event handling (SPEC-HAL-009)
 /// Allows widgets to request pointer capture and keyboard focus
+#[derive(Clone, Copy)]
+pub(crate) struct EventContextEffects {
+    pub(crate) capture_requested: Option<crate::core::event::PointerButton>,
+    pub(crate) capture_mode: crate::core::event::CaptureMode,
+    pub(crate) focus_requested: bool,
+    pub(crate) focus_redirect: Option<TreeWidgetId>,
+    pub(crate) keyboard_capture_requested: bool,
+    pub(crate) keyboard_capture_release_requested: bool,
+    pub(crate) release_capture: bool,
+    pub(crate) gesture_commit: bool,
+    pub(crate) continuous_frames: bool,
+    pub(crate) cursor: Option<crate::core::event::CursorIcon>,
+}
+
+impl EventContextEffects {
+    pub(crate) fn empty() -> Self {
+        Self {
+            capture_requested: None,
+            capture_mode: crate::core::event::CaptureMode::Hard,
+            focus_requested: false,
+            focus_redirect: None,
+            keyboard_capture_requested: false,
+            keyboard_capture_release_requested: false,
+            release_capture: false,
+            gesture_commit: false,
+            continuous_frames: false,
+            cursor: None,
+        }
+    }
+
+    pub(crate) fn merge(&mut self, other: Self) {
+        if other.capture_requested.is_some() {
+            self.capture_requested = other.capture_requested;
+            self.capture_mode = other.capture_mode;
+        }
+        self.focus_requested |= other.focus_requested;
+        if other.focus_redirect.is_some() {
+            self.focus_redirect = other.focus_redirect;
+        }
+        self.keyboard_capture_requested |= other.keyboard_capture_requested;
+        self.keyboard_capture_release_requested |= other.keyboard_capture_release_requested;
+        self.release_capture |= other.release_capture;
+        self.gesture_commit |= other.gesture_commit;
+        self.continuous_frames |= other.continuous_frames;
+        if other.cursor.is_some() {
+            self.cursor = other.cursor;
+        }
+    }
+}
+
 pub struct EventContext<'a> {
+    composite_request: Option<crate::core::composite_text_edit::CompositeEditRequest>,
+    composite_authority: Option<crate::core::composite_text_edit::CompositeEditorId>,
+    composite_origin: Option<crate::core::composite_text_edit::CompositeEditOrigin>,
+    composite_host_capture: bool,
+    composite_local_position: Option<(f32, f32)>,
     availability_transition: bool,
     availability_owner: TreeWidgetId,
     pub widget_id: TreeWidgetId,
@@ -1758,6 +1831,11 @@ impl<'a> EventContext<'a> {
             ctrl_double_tap_active,
             keyboard_mode,
             focus_entry_direction: None,
+            composite_request: None,
+            composite_authority: None,
+            composite_origin: None,
+            composite_host_capture: false,
+            composite_local_position: None,
         }
     }
 
@@ -1815,7 +1893,92 @@ impl<'a> EventContext<'a> {
             ctrl_double_tap_active: false,
             keyboard_mode: crate::core::event::KeyboardAuthorityMode::Navigation,
             focus_entry_direction: None,
+            composite_request: None,
+            composite_authority: None,
+            composite_origin: None,
+            composite_host_capture: false,
+            composite_local_position: None,
         }
+    }
+
+    /// Request pointer capture for drag operations (hard capture by default)
+    pub(crate) fn request_composite_edit(
+        &mut self,
+        operation: crate::core::composite_text_edit::CompositeEditOperation,
+        continuation: crate::widgets::composite_edit_host::CompositeHostContinuation,
+    ) -> Result<(), crate::core::composite_text_edit::CompositeEditOutcome> {
+        if self.composite_request.is_some() || self.composite_authority.is_some() {
+            return Err(crate::core::composite_text_edit::CompositeEditOutcome::Reentrant);
+        }
+        self.composite_request = Some(crate::core::composite_text_edit::CompositeEditRequest {
+            operation,
+            continuation,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn take_composite_edit(
+        &mut self,
+    ) -> Option<crate::core::composite_text_edit::CompositeEditRequest> {
+        self.composite_request.take()
+    }
+
+    pub(crate) fn take_dispatch_effects(&mut self) -> EventContextEffects {
+        EventContextEffects {
+            capture_requested: self.capture_requested,
+            capture_mode: self.capture_mode_requested,
+            focus_requested: self.focus_requested,
+            focus_redirect: self.focus_redirect,
+            keyboard_capture_requested: self.keyboard_capture_requested,
+            keyboard_capture_release_requested: self.keyboard_capture_release_requested,
+            release_capture: self.release_capture,
+            gesture_commit: self.take_pending_gesture_commit(),
+            continuous_frames: self.request_continuous_frames,
+            cursor: self.cursor_requested,
+        }
+    }
+
+    pub(crate) fn set_composite_edit_authority(
+        &mut self,
+        id: &crate::core::composite_text_edit::CompositeEditorId,
+        origin: crate::core::composite_text_edit::CompositeEditOrigin,
+        host_has_capture: bool,
+    ) {
+        self.composite_authority = Some(id.clone());
+        self.composite_origin = Some(origin);
+        self.composite_host_capture = host_has_capture;
+    }
+
+    pub(crate) fn composite_edit_authority(
+        &self,
+    ) -> Option<(
+        &crate::core::composite_text_edit::CompositeEditorId,
+        crate::core::composite_text_edit::CompositeEditOrigin,
+        bool,
+    )> {
+        Some((
+            self.composite_authority.as_ref()?,
+            self.composite_origin?,
+            self.composite_host_capture,
+        ))
+    }
+
+    pub(crate) fn composite_edit_origin(
+        &self,
+    ) -> Option<crate::core::composite_text_edit::CompositeEditOrigin> {
+        self.composite_origin
+    }
+
+    pub(crate) fn composite_edit_has_capture(&self) -> bool {
+        self.composite_host_capture
+    }
+
+    pub(crate) fn set_composite_local_position(&mut self, position: Option<(f32, f32)>) {
+        self.composite_local_position = position;
+    }
+
+    pub(crate) fn composite_local_position(&self) -> Option<(f32, f32)> {
+        self.composite_local_position
     }
 
     /// Request pointer capture for drag operations (hard capture by default)
@@ -2459,6 +2622,7 @@ impl<'a> EventContext<'a> {
 pub(crate) use crate::core::widget_tree::OwnedWidgetPresentationGeometry;
 
 pub struct UpdateContext<'a> {
+    composite_delegation: Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
     /// Animation capability — start/cancel transitions.
     animation: Option<crate::core::animation::AnimationContext<'a>>,
     animation_owner: Option<crate::core::animation::AnimationOwnerId>,
@@ -2478,6 +2642,7 @@ pub struct UpdateContext<'a> {
 impl<'a> UpdateContext<'a> {
     pub fn new(animation: Option<crate::core::animation::AnimationContext<'a>>) -> Self {
         Self {
+            composite_delegation: None,
             animation,
             animation_owner: None,
             animation_mount: None,
@@ -2498,6 +2663,7 @@ impl<'a> UpdateContext<'a> {
         theme: &'a Theme,
     ) -> Self {
         Self {
+            composite_delegation: None,
             animation,
             animation_owner: None,
             animation_mount: None,
@@ -2521,6 +2687,7 @@ impl<'a> UpdateContext<'a> {
         mount: crate::core::widget_tree::WidgetAnimationMount<'b>,
     ) -> UpdateContext<'b> {
         UpdateContext {
+            composite_delegation: self.composite_delegation,
             animation: self
                 .animation
                 .as_mut()
@@ -2541,6 +2708,19 @@ impl<'a> UpdateContext<'a> {
 
     pub(crate) fn own_presentation_geometry(&self) -> Option<OwnedWidgetPresentationGeometry> {
         self.own_geometry
+    }
+
+    pub(crate) fn set_composite_delegation(
+        &mut self,
+        facts: Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
+    ) {
+        self.composite_delegation = facts;
+    }
+
+    pub(crate) fn composite_delegation(
+        &self,
+    ) -> Option<crate::core::composite_text_edit::CompositeDelegationFacts> {
+        self.composite_delegation
     }
 
     pub(crate) fn set_own_presentation_geometry(
@@ -2730,6 +2910,7 @@ impl<'a> UpdateContext<'a> {
     }
 
     pub(crate) fn begin_widget_update(&mut self) {
+        self.composite_delegation = None;
         self.animation_owner = None;
         self.animation_mount = None;
         self.own_geometry = None;
@@ -2742,6 +2923,7 @@ impl<'a> UpdateContext<'a> {
     }
 
     pub(crate) fn begin_widget_update_for_owner(&mut self, owner: TreeWidgetId) {
+        self.composite_delegation = None;
         self.animation_owner = Some(crate::core::animation::AnimationOwnerId::new(owner.0));
         self.animation_mount = None;
         self.own_geometry = None;
@@ -2807,6 +2989,13 @@ impl FocusIndicatorGeometry {
 /// support trait. Both `as_any` and `as_any_mut` return `self`; there is no
 /// automatic blanket implementation of this prerequisite.
 pub trait Widget: Any + sealed::WidgetDowncast {
+    /// Closed data-owner bridge for the admitted composite choice path.
+    fn composite_choice_owner_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::engines::cell_mechanics::CompositeChoiceOwner> {
+        None
+    }
+
     /// Compute layout given constraints.
     ///
     /// SPEC-HAL-086 Stage 2: Returns LayoutResult containing both:

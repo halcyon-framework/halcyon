@@ -9,6 +9,7 @@ pub mod animation;
 pub mod app;
 pub mod appearance;
 pub mod authority;
+pub mod composite_text_edit;
 pub mod deferred_wiring;
 pub mod drag_drop;
 pub mod editing;

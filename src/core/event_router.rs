@@ -89,7 +89,16 @@ enum RelativePointerExit {
 ///
 /// INV-151-DOMAIN-ISOLATION: Interaction state MUST NOT leak between domains.
 /// INV-151-SINGLE-DOMAIN-PER-EVENT: Each event routes to exactly one domain.
+#[derive(Clone, Copy)]
+enum CompositeLifecycle {
+    Focus,
+    Blur,
+    CaptureEnter,
+    CaptureLeave,
+}
+
 pub struct EventRouter {
+    composite_transaction_active: bool,
     /// SPEC-HAL-128 Stage 3: Gesture arbiter for commit decisions (stateless)
     gesture_arbiter: GestureArbiter,
     /// SPEC-HAL-101 Stage-4: Current frame time in ms for caret blinking
@@ -149,6 +158,7 @@ pub struct EventRouter {
 impl EventRouter {
     pub fn new() -> Self {
         Self {
+            composite_transaction_active: false,
             gesture_arbiter: GestureArbiter::new(),
             frame_time_ms: 0,
             clipboard: crate::platform::clipboard::Clipboard::new(),
@@ -601,6 +611,10 @@ impl EventRouter {
     /// SPEC-HAL-101 Stage-4: Set the current frame time before routing events.
     pub fn set_frame_time_ms(&mut self, frame_time_ms: u64) {
         self.frame_time_ms = frame_time_ms;
+    }
+
+    pub(crate) fn frame_time_ms(&self) -> u64 {
+        self.frame_time_ms
     }
 
     /// Take the pending focus reveal widget ID (if any).
@@ -1534,336 +1548,415 @@ impl EventRouter {
         route_origin: PointerRouteOrigin,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
-        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        mut animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) -> bool {
+        use crate::core::composite_text_edit::{CompositeEditOrigin, CompositeEditOutcome};
         use crate::core::widget::EventContext;
-
-        // SPEC-HAL-079 Phase-2: Assert we're in Routing phase for widget dispatch
         self.assert_routing_phase();
-
-        // SPEC-HAL-026: Get tree pointer before mutable borrow of node
-        let tree_ptr = tree as *mut WidgetTree;
-        // SPEC-HAL-056: Get clipboard pointer
-        let clipboard_ptr = self.clipboard_ptr();
-
-        // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Check if widget has scroll authority.
-        // has_capture is true if:
-        // 1. Widget has pointer capture, OR
-        // 2. Widget is scroll_capture_owner AND this is a scroll event
+        let Some(node_id) = tree.find_node_by_widget_id(widget_id) else {
+            return false;
+        };
         let pointer_id = match event {
-            Event::Pointer(pointer) => pointer.id,
+            Event::Pointer(p) => p.id,
             _ => PointerId::MOUSE,
         };
-        let is_scroll_event = matches!(event, Event::Pointer(pe) if matches!(pe.kind, PointerEventKind::Scroll { .. }));
+        let is_scroll =
+            matches!(event, Event::Pointer(p) if matches!(p.kind, PointerEventKind::Scroll { .. }));
         let has_capture = domain_state
             .pointer_capture_manager
             .current_capture(pointer_id)
             == Some(widget_id)
-            || (is_scroll_event && domain_state.scroll_capture_owner == Some(widget_id));
-
-        let mut relative_release = None;
-        let handled_result = if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-            if let Some(node) = tree.node_mut(node_id) {
-                if matches!(event, Event::Pointer(pointer) if pointer.pointer_type == PointerType::Touch)
-                    && !node.widget.accepts_touch_pointer_input()
-                {
-                    return false;
-                }
-                if matches!(event, Event::Pointer(_)) {
-                    tracing::debug!(
-                        "DISPATCH: TreeWidgetId({:?}) receiving event in {:?} phase",
-                        widget_id.0,
-                        phase
-                    );
-                }
-                // SPEC-HAL-154: Centralized event guard (debug-only).
-                crate::core::deferred_wiring::assert_sealed_for_phase(
-                    node.widget.as_ref(),
-                    "event",
-                );
-
-                let mut cx = EventContext::new(
-                    widget_id,
-                    tree_ptr,
-                    self.frame_time_ms,
-                    clipboard_ptr,
-                    // INV-TEXT-GEOM-PHASE: Convert raw pointer to borrowed reference for EventContext.
-                    // SAFETY: text_engine_ptr is valid for the duration of route_input_event,
-                    // and EventContext does not outlive this scope.
-                    text_engine_ptr.map(|p| unsafe { &mut *p }),
-                    animation, // SPEC-HAL-021: Animation capability for handle_event
-                    has_capture,
-                    self.is_ctrl_double_tap_active(),
-                    domain_state.keyboard_mode,
-                );
-                cx.set_pointer_route_origin(route_origin);
-                let handled = node.widget.handle_event(&mut cx, event, phase);
-
-                // Process capture/focus requests from widget
-                // SPEC-HAL-128: Use new PointerCaptureManager alongside legacy PointerCapture
-                // SPEC-HAL-079: Support CaptureMode (Soft vs Hard)
-                if let Some(button) = cx.is_capture_requested() {
-                    // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture request MUST be in Routing phase
-                    #[cfg(debug_assertions)]
-                    debug_assert!(
-                        self.current_phase.get() == Some(InputPipelinePhase::Routing),
-                        "INV-079-NO-CAPTURE-OUTSIDE-ROUTING: capture request outside Routing phase"
-                    );
-                    // INV-PC1: Explicit capture request from widget
-                    let mode = cx.capture_mode_requested();
-                    if let Err(e) = domain_state
-                        .pointer_capture_manager
-                        .request_capture_with_mode(pointer_id, widget_id, mode)
-                    {
-                        tracing::warn!(
-                            "SPEC-HAL-128: Capture request denied for {:?}: {:?}",
-                            widget_id.0,
-                            e
-                        );
-                    } else if pointer_id == PointerId::MOUSE {
-                        // Keep legacy pointer_capture in sync
-                        domain_state.pointer_capture.capture(widget_id, button);
-                    }
-                }
-                if cx.is_release_requested() {
-                    // INV-079-WIDGET-RELEASE-IN-ROUTING: Widget-explicit release in Routing phase
-                    #[cfg(debug_assertions)]
-                    debug_assert!(
-                        self.current_phase.get() == Some(InputPipelinePhase::Routing),
-                        "INV-079-WIDGET-RELEASE-IN-ROUTING: widget release outside Routing phase"
-                    );
-                    let active_relative_binding = domain_state
-                        .relative_pointer_authority
-                        .as_ref()
-                        .and_then(|authority| authority.active())
-                        .map(|activation| activation.binding())
-                        .filter(|binding| {
-                            binding.pointer_id() == pointer_id
-                                && binding.capture_owner() == widget_id
-                        });
-                    if let Some(binding) = active_relative_binding {
-                        relative_release = Some(
-                            if matches!(
-                                event,
-                                Event::Pointer(PointerEvent {
-                                    kind: PointerEventKind::Up,
-                                    button: Some(button),
-                                    ..
-                                }) if *button == binding.pointer_button()
-                            ) {
-                                RelativePointerExit::Completed
-                            } else {
-                                RelativePointerExit::Cancelled(
-                                    RelativePointerCancellationReason::ExplicitSemanticCancel,
-                                )
-                            },
-                        );
-                    } else {
-                        // INV-PC3: Explicit release from widget
-                        domain_state
-                            .pointer_capture_manager
-                            .release_capture(pointer_id, widget_id);
-                        if pointer_id == PointerId::MOUSE {
-                            domain_state.pointer_capture.release();
-                        }
-                        self.restore_hidden_cursor_for_widget(widget_id);
-                    }
-                }
-                if let Some(redirect_id) = cx.focus_redirect() {
-                    // Cross-widget focus transfer with proper lifecycle.
+            || (is_scroll && domain_state.scroll_capture_owner == Some(widget_id));
+        let tree_ptr = tree as *mut WidgetTree;
+        let clipboard = self.clipboard_ptr();
+        // End the complete host context and Widget borrow before child lookup.
+        let (mut handled, mut request, mut effects) = {
+            let Some(node) = tree.node_mut(node_id) else {
+                return false;
+            };
+            if matches!(event, Event::Pointer(p) if p.pointer_type == PointerType::Touch)
+                && !node.widget.accepts_touch_pointer_input()
+            {
+                return false;
+            }
+            crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "event");
+            let mut cx = EventContext::new(
+                widget_id,
+                tree_ptr,
+                self.frame_time_ms,
+                clipboard,
+                text_engine_ptr.map(|p| unsafe { &mut *p }),
+                animation.as_mut().map(|a| a.reborrow()),
+                has_capture,
+                self.is_ctrl_double_tap_active(),
+                domain_state.keyboard_mode,
+            );
+            cx.set_pointer_route_origin(route_origin);
+            let handled = node.widget.handle_event(&mut cx, event, phase);
+            (
+                handled,
+                cx.take_composite_edit(),
+                cx.take_dispatch_effects(),
+            )
+        };
+        if request.is_some() {
+            // Only ordinary prerequisite host activation precedes child work.
+            // Explicit exit and redirect retain precedence.
+            if effects.focus_redirect.is_none() && !effects.keyboard_capture_release_requested {
+                if effects.focus_requested {
                     self.request_focus_with_text_engine(
                         tree,
-                        redirect_id,
+                        widget_id,
                         domain_state,
-                        cx.try_text_engine().is_some().then(|| cx.text_engine()),
+                        text_engine_ptr.map(|p| unsafe { &mut *p }),
                     );
-
-                    // Adjust keyboard mode for the target widget.
-                    if let Some(target_node) = tree.find_node_by_widget_id(redirect_id) {
-                        let eligible = tree
-                            .node(target_node)
-                            .map_or(false, |n| n.widget.capture_eligible());
-                        if eligible {
-                            // Target supports Capture — enter it.
-                            domain_state.keyboard_mode =
-                                crate::core::event::KeyboardAuthorityMode::Capture;
-                            let tree_ptr2 = tree as *mut WidgetTree;
-                            let clipboard_ptr2 = self.clipboard_ptr();
-                            if let Some(tnode) = tree.node_mut(target_node) {
-                                let mut cx2 = EventContext::new(
-                                    redirect_id,
-                                    tree_ptr2,
-                                    self.frame_time_ms,
-                                    clipboard_ptr2,
-                                    cx.try_text_engine().is_some().then(|| cx.text_engine()),
-                                    None,
-                                    false,
-                                    false,
-                                    domain_state.keyboard_mode,
-                                );
-                                tnode.widget.on_capture_enter(&mut cx2);
-                                tree.mark_paint_dirty(target_node);
-                            }
-                        } else {
-                            // Target doesn't support Capture — release to Navigation.
-                            if domain_state.keyboard_mode
-                                == crate::core::event::KeyboardAuthorityMode::Capture
-                            {
-                                domain_state.keyboard_mode =
-                                    crate::core::event::KeyboardAuthorityMode::Navigation;
-                                // on_capture_leave for the OLD widget is handled by
-                                // request_focus_for_widget's on_blur callback — the
-                                // old widget clears its internal capture state there.
-                            }
-                        }
-                    }
-                } else if cx.is_focus_requested() {
-                    domain_state.focus_manager.set_focus(Some(widget_id));
+                    effects.focus_requested = false;
                 }
-                if cx.is_keyboard_capture_requested() {
-                    // SPEC-HAL-176 INV-176-MODE-2: A request_keyboard_capture
-                    // when the domain is ALREADY in Capture is not a
-                    // transition. Skip on_capture_enter to avoid spurious
-                    // re-entries that break widgets with embedded sub-widgets
-                    // (e.g., ComboBox + TextField: TextField's Pointer Down
-                    // requests capture, and without this guard the parent's
-                    // on_capture_enter re-fires and may resurrect transient
-                    // state like a closing popup).
-                    if domain_state.keyboard_mode
-                        != crate::core::event::KeyboardAuthorityMode::Capture
-                    {
-                        // Widget requested direct Capture entry on click.
-                        // Only honour if the widget is capture_eligible.
-                        let eligible = tree
-                            .node(node_id)
-                            .map_or(false, |n| n.widget.capture_eligible());
-                        if eligible {
-                            domain_state.keyboard_mode =
-                                crate::core::event::KeyboardAuthorityMode::Capture;
-                            // Notify widget it entered Capture
-                            let tree_ptr2 = tree as *mut WidgetTree;
-                            let clipboard_ptr2 = self.clipboard_ptr();
-                            if let Some(node) = tree.node_mut(node_id) {
-                                let mut cx2 = EventContext::new(
+                let pointer_entry = phase == EventPhase::Target
+                    && route_origin != PointerRouteOrigin::Overlay
+                    && !has_capture
+                    && matches!(event, Event::Pointer(p) if p.kind == PointerEventKind::Down && p.button == Some(PointerButton::Primary));
+                if domain_state.focus_manager.focused() == Some(widget_id)
+                    && domain_state.keyboard_mode != KeyboardAuthorityMode::Capture
+                    && (effects.keyboard_capture_requested || pointer_entry)
+                    && tree
+                        .node(node_id)
+                        .is_some_and(|n| n.widget.capture_eligible())
+                {
+                    domain_state.keyboard_mode = KeyboardAuthorityMode::Capture;
+                    let entry = self.invoke_composite_lifecycle(
+                        tree,
+                        widget_id,
+                        CompositeLifecycle::CaptureEnter,
+                        domain_state,
+                        text_engine_ptr,
+                        false,
+                        true,
+                    );
+                    effects.keyboard_capture_requested = false;
+                    self.continuous_frames_requested = true;
+                    if let Some(entry) = entry {
+                        request = match crate::widgets::composite_edit_host::combine_entry_request(
+                            entry,
+                            request.take().expect("current composite request"),
+                        ) {
+                            Ok(combined) => Some(combined),
+                            Err((outcome, current)) => {
+                                tracing::error!(?outcome, "invalid composite entry combination");
+                                let reply = self.resume_composite_failure(
+                                    tree,
                                     widget_id,
-                                    tree_ptr2,
-                                    self.frame_time_ms,
-                                    clipboard_ptr2,
-                                    cx.try_text_engine().is_some().then(|| cx.text_engine()),
-                                    None,
-                                    false,
-                                    false,
-                                    domain_state.keyboard_mode,
+                                    current,
+                                    outcome,
+                                    domain_state,
+                                    text_engine_ptr,
+                                    &mut animation,
+                                    &mut effects,
                                 );
-                                node.widget.on_capture_enter(&mut cx2);
-                                tree.mark_paint_dirty(node_id);
+                                handled = reply.handled;
+                                None
                             }
-                            tracing::debug!(
-                                "SPEC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
-                                widget_id
-                            );
-                        }
+                        };
                     }
                 }
+            }
+            if let Some(request) = request {
+                match tree.composite_editor_id(widget_id) {
+                    Ok(id) => {
+                        let reply = self.run_composite_request(
+                            tree,
+                            &id,
+                            request,
+                            CompositeEditOrigin::CurrentInput,
+                            Some(event),
+                            route_origin,
+                            domain_state,
+                            text_engine_ptr,
+                            &mut animation,
+                            &mut effects,
+                        );
+                        // Request admission was only provisional. The completed
+                        // transaction decides consumption, including whether a
+                        // paired native TextInput must be suppressed.
+                        handled = reply.handled;
+                    }
+                    Err(outcome) => {
+                        let reply = self.resume_composite_failure(
+                            tree,
+                            widget_id,
+                            request,
+                            outcome,
+                            domain_state,
+                            text_engine_ptr,
+                            &mut animation,
+                            &mut effects,
+                        );
+                        handled = reply.handled || outcome == CompositeEditOutcome::DeniedConsume;
+                    }
+                }
+            }
+        }
+        self.finish_widget_dispatch(
+            tree,
+            node_id,
+            widget_id,
+            event,
+            phase,
+            route_origin,
+            text_engine_ptr,
+            domain_state,
+            has_capture,
+            handled,
+            effects,
+        )
+    }
 
-                if cx.is_keyboard_capture_release_requested() {
+    #[allow(clippy::too_many_arguments)]
+    fn finish_widget_dispatch<'te>(
+        &mut self,
+        tree: &mut WidgetTree,
+        node_id: NodeId,
+        widget_id: TreeWidgetId,
+        event: &Event,
+        phase: EventPhase,
+        route_origin: PointerRouteOrigin,
+        text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
+        domain_state: &mut InteractionDomainState,
+        has_capture: bool,
+        handled: bool,
+        effects: crate::core::widget::EventContextEffects,
+    ) -> bool {
+        let pointer_id = match event {
+            Event::Pointer(p) => p.id,
+            _ => PointerId::MOUSE,
+        };
+        let mut relative_release = None;
+        // Process capture/focus requests from widget
+        // SPEC-HAL-128: Use new PointerCaptureManager alongside legacy PointerCapture
+        // SPEC-HAL-079: Support CaptureMode (Soft vs Hard)
+        if let Some(button) = effects.capture_requested {
+            // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture request MUST be in Routing phase
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                self.current_phase.get() == Some(InputPipelinePhase::Routing),
+                "INV-079-NO-CAPTURE-OUTSIDE-ROUTING: capture request outside Routing phase"
+            );
+            // INV-PC1: Explicit capture request from widget
+            let mode = effects.capture_mode;
+            if let Err(e) = domain_state
+                .pointer_capture_manager
+                .request_capture_with_mode(pointer_id, widget_id, mode)
+            {
+                tracing::warn!(
+                    "SPEC-HAL-128: Capture request denied for {:?}: {:?}",
+                    widget_id.0,
+                    e
+                );
+            } else if pointer_id == PointerId::MOUSE {
+                // Keep legacy pointer_capture in sync
+                domain_state.pointer_capture.capture(widget_id, button);
+            }
+        }
+        if effects.release_capture {
+            // INV-079-WIDGET-RELEASE-IN-ROUTING: Widget-explicit release in Routing phase
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                self.current_phase.get() == Some(InputPipelinePhase::Routing),
+                "INV-079-WIDGET-RELEASE-IN-ROUTING: widget release outside Routing phase"
+            );
+            let active_relative_binding = domain_state
+                .relative_pointer_authority
+                .as_ref()
+                .and_then(|authority| authority.active())
+                .map(|activation| activation.binding())
+                .filter(|binding| {
+                    binding.pointer_id() == pointer_id && binding.capture_owner() == widget_id
+                });
+            if let Some(binding) = active_relative_binding {
+                relative_release = Some(
+                    if matches!(
+                        event,
+                        Event::Pointer(PointerEvent {
+                            kind: PointerEventKind::Up,
+                            button: Some(button),
+                            ..
+                        }) if *button == binding.pointer_button()
+                    ) {
+                        RelativePointerExit::Completed
+                    } else {
+                        RelativePointerExit::Cancelled(
+                            RelativePointerCancellationReason::ExplicitSemanticCancel,
+                        )
+                    },
+                );
+            } else {
+                // INV-PC3: Explicit release from widget
+                domain_state
+                    .pointer_capture_manager
+                    .release_capture(pointer_id, widget_id);
+                if pointer_id == PointerId::MOUSE {
+                    domain_state.pointer_capture.release();
+                }
+                self.restore_hidden_cursor_for_widget(widget_id);
+            }
+        }
+        if let Some(redirect_id) = effects.focus_redirect {
+            // Cross-widget focus transfer with proper lifecycle.
+            self.request_focus_with_text_engine(
+                tree,
+                redirect_id,
+                domain_state,
+                text_engine_ptr.map(|p| unsafe { &mut *p }),
+            );
+
+            // Adjust keyboard mode for the target widget.
+            if let Some(target_node) = tree.find_node_by_widget_id(redirect_id) {
+                let eligible = tree
+                    .node(target_node)
+                    .map_or(false, |n| n.widget.capture_eligible());
+                if eligible {
+                    // Target supports Capture — enter it.
+                    domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
+                    self.invoke_composite_lifecycle(
+                        tree,
+                        redirect_id,
+                        CompositeLifecycle::CaptureEnter,
+                        domain_state,
+                        text_engine_ptr,
+                        false,
+                        false,
+                    );
+                } else {
+                    // Target doesn't support Capture — release to Navigation.
                     if domain_state.keyboard_mode
                         == crate::core::event::KeyboardAuthorityMode::Capture
                     {
                         domain_state.keyboard_mode =
                             crate::core::event::KeyboardAuthorityMode::Navigation;
-                        let tree_ptr2 = tree as *mut WidgetTree;
-                        let clipboard_ptr2 = self.clipboard_ptr();
-                        if let Some(node) = tree.node_mut(node_id) {
-                            let mut cx2 = EventContext::new(
-                                widget_id,
-                                tree_ptr2,
-                                self.frame_time_ms,
-                                clipboard_ptr2,
-                                cx.try_text_engine().is_some().then(|| cx.text_engine()),
-                                None,
-                                false,
-                                false,
-                                domain_state.keyboard_mode,
-                            );
-                            node.widget.on_capture_leave(&mut cx2);
-                            self.process_lifecycle_requests(widget_id, &cx2, domain_state);
-                            tree.mark_paint_dirty(node_id);
-                        }
-                        // SPEC-HAL-328 §15: framework guarantees a continuous
-                        // frame on mode transition.
-                        self.continuous_frames_requested = true;
+                        // on_capture_leave for the OLD widget is handled by
+                        // request_focus_for_widget's on_blur callback — the
+                        // old widget clears its internal capture state there.
                     }
                 }
-
-                // Pointer edit intent follows target directives so entry cannot
-                // preempt a control's toggle or undo an explicit capture release.
-                if phase == EventPhase::Target
-                    && route_origin != PointerRouteOrigin::Overlay
-                    && !has_capture
-                    && matches!(event, Event::Pointer(pe) if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary))
-                    && domain_state.keyboard_mode
-                        == crate::core::event::KeyboardAuthorityMode::Navigation
-                    && domain_state.focus_manager.focused() == Some(widget_id)
-                    && cx.focus_redirect().is_none()
-                    && !cx.is_keyboard_capture_release_requested()
-                    && tree
-                        .node(node_id)
-                        .is_some_and(|n| n.widget.capture_eligible())
-                {
-                    self.handle_engine_action(
+            }
+        } else if effects.focus_requested {
+            domain_state.focus_manager.set_focus(Some(widget_id));
+        }
+        if effects.keyboard_capture_requested {
+            // SPEC-HAL-176 INV-176-MODE-2: A request_keyboard_capture
+            // when the domain is ALREADY in Capture is not a
+            // transition. Skip on_capture_enter to avoid spurious
+            // re-entries that break widgets with embedded sub-widgets
+            // (e.g., ComboBox + TextField: TextField's Pointer Down
+            // requests capture, and without this guard the parent's
+            // on_capture_enter re-fires and may resurrect transient
+            // state like a closing popup).
+            if domain_state.keyboard_mode != crate::core::event::KeyboardAuthorityMode::Capture {
+                // Widget requested direct Capture entry on click.
+                // Only honour if the widget is capture_eligible.
+                let eligible = tree
+                    .node(node_id)
+                    .map_or(false, |n| n.widget.capture_eligible());
+                if eligible {
+                    domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
+                    // Notify widget it entered Capture
+                    self.invoke_composite_lifecycle(
                         tree,
-                        crate::runtime::actions::ActionId::ENTER_WIDGET,
-                        None,
+                        widget_id,
+                        CompositeLifecycle::CaptureEnter,
                         domain_state,
-                        cx.text_engine(),
-                        None,
+                        text_engine_ptr,
+                        false,
+                        false,
+                    );
+                    tracing::debug!(
+                        "SPEC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
+                        widget_id
                     );
                 }
-
-                // SPEC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
-                // Commit requests are collected during dispatch and resolved once per pointer
-                // after all widgets have processed the event (priority-based arbitration).
-                if cx.take_pending_gesture_commit() {
-                    if let Some(candidate) = domain_state
-                        .gesture_registry
-                        .get_candidate_for_widget(pointer_id, widget_id)
-                    {
-                        let candidate_id = candidate.candidate_id;
-                        domain_state
-                            .gesture_registry
-                            .push_commit_request(pointer_id, candidate_id);
-                    } else {
-                        tracing::warn!(
-                            "SPEC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found",
-                            widget_id.0
-                        );
-                    }
-                }
-
-                // Stage 42G: Check if continuous frames were requested.
-                // INV-42G-3: Propagate to event router for app frame scheduling.
-                if cx.continuous_frames_requested() {
-                    self.continuous_frames_requested = true;
-                }
-
-                // INV-CURSOR-EPHEMERAL: Propagate cursor request to event router.
-                // Last widget to request wins.
-                if let Some(cursor) = cx.cursor_requested() {
-                    self.record_cursor_request(widget_id, cursor, domain_state);
-                }
-
-                if handled {
-                    tree.mark_paint_dirty(node_id);
-                }
-
-                handled
-            } else {
-                false
             }
-        } else {
-            false
-        };
+        }
+
+        if effects.keyboard_capture_release_requested {
+            if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
+                self.invoke_composite_lifecycle(
+                    tree,
+                    widget_id,
+                    CompositeLifecycle::CaptureLeave,
+                    domain_state,
+                    text_engine_ptr,
+                    false,
+                    false,
+                );
+                // SPEC-HAL-328 §15: framework guarantees a continuous
+                // frame on mode transition.
+                self.continuous_frames_requested = true;
+            }
+        }
+
+        // Pointer edit intent follows target directives so entry cannot
+        // preempt a control's toggle or undo an explicit capture release.
+        if phase == EventPhase::Target
+            && route_origin != PointerRouteOrigin::Overlay
+            && !has_capture
+            && matches!(event, Event::Pointer(pe) if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary))
+            && domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Navigation
+            && domain_state.focus_manager.focused() == Some(widget_id)
+            && effects.focus_redirect.is_none()
+            && !effects.keyboard_capture_release_requested
+            && tree
+                .node(node_id)
+                .is_some_and(|n| n.widget.capture_eligible())
+        {
+            self.handle_engine_action(
+                tree,
+                crate::runtime::actions::ActionId::ENTER_WIDGET,
+                None,
+                domain_state,
+                text_engine_ptr
+                    .map(|p| unsafe { &mut *p })
+                    .expect("routed pointer entry requires text engine"),
+                None,
+            );
+        }
+
+        // SPEC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
+        // Commit requests are collected during dispatch and resolved once per pointer
+        // after all widgets have processed the event (priority-based arbitration).
+        if effects.gesture_commit {
+            if let Some(candidate) = domain_state
+                .gesture_registry
+                .get_candidate_for_widget(pointer_id, widget_id)
+            {
+                let candidate_id = candidate.candidate_id;
+                domain_state
+                    .gesture_registry
+                    .push_commit_request(pointer_id, candidate_id);
+            } else {
+                tracing::warn!(
+                    "SPEC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found",
+                    widget_id.0
+                );
+            }
+        }
+
+        // Stage 42G: Check if continuous frames were requested.
+        // INV-42G-3: Propagate to event router for app frame scheduling.
+        if effects.continuous_frames {
+            self.continuous_frames_requested = true;
+        }
+
+        // INV-CURSOR-EPHEMERAL: Propagate cursor request to event router.
+        // Last widget to request wins.
+        if let Some(cursor) = effects.cursor {
+            self.record_cursor_request(widget_id, cursor, domain_state);
+        }
+
+        if handled {
+            tree.mark_paint_dirty(node_id);
+        }
+
         if let Some(exit) = relative_release {
             self.terminate_relative_pointer(
                 Some(tree),
@@ -1872,7 +1965,436 @@ impl EventRouter {
                 self.relative_window_facts.get(),
             );
         }
-        handled_result
+        handled
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resume_composite_failure<'te>(
+        &mut self,
+        tree: &mut WidgetTree,
+        owner: TreeWidgetId,
+        request: crate::core::composite_text_edit::CompositeEditRequest,
+        outcome: crate::core::composite_text_edit::CompositeEditOutcome,
+        state: &mut InteractionDomainState,
+        text_engine: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
+        animation: &mut Option<crate::core::animation::AnimationContext<'_>>,
+        effects: &mut crate::core::widget::EventContextEffects,
+    ) -> crate::core::composite_text_edit::CompositeEditReply {
+        let mut reply = crate::core::composite_text_edit::CompositeEditReply::failure(outcome);
+        let tree_ptr = tree as *mut WidgetTree;
+        let clipboard = self.clipboard_ptr();
+        if let Some(node) = tree
+            .find_node_by_widget_id(owner)
+            .and_then(|node| tree.node_mut(node))
+        {
+            let mut cx = crate::core::widget::EventContext::new(
+                owner,
+                tree_ptr,
+                self.frame_time_ms,
+                clipboard,
+                text_engine.map(|p| unsafe { &mut *p }),
+                animation.as_mut().map(|a| a.reborrow()),
+                false,
+                false,
+                state.keyboard_mode,
+            );
+            if let crate::widgets::composite_edit_host::CompositeHostStep::Done { handled } =
+                crate::widgets::composite_edit_host::resume(
+                    node.widget.as_mut(),
+                    &mut cx,
+                    request.continuation,
+                    reply.clone(),
+                )
+            {
+                reply.handled = handled;
+            }
+            effects.merge(cx.take_dispatch_effects());
+        }
+        reply
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_composite_child_scope<'te>(
+        &mut self,
+        tree: &mut WidgetTree,
+        id: &crate::core::composite_text_edit::CompositeEditorId,
+        operation: crate::core::composite_text_edit::CompositeEditOperation,
+        origin: crate::core::composite_text_edit::CompositeEditOrigin,
+        event: Option<&Event>,
+        route_origin: PointerRouteOrigin,
+        state: &mut InteractionDomainState,
+        text_engine: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
+        animation: &mut Option<crate::core::animation::AnimationContext<'_>>,
+        effects: &mut crate::core::widget::EventContextEffects,
+    ) -> crate::core::composite_text_edit::CompositeEditReply {
+        use crate::core::composite_text_edit::{
+            CompositeEditOrigin, CompositeEditOutcome, CompositeEditReply,
+        };
+        if let Err(error) = tree.validate_composite_editor(id) {
+            return CompositeEditReply::failure_for(id, error);
+        }
+        let host_capture = state.focus_manager.focused() == Some(id.host())
+            && state.keyboard_mode == KeyboardAuthorityMode::Capture;
+        if origin == CompositeEditOrigin::CurrentInput
+            && (!host_capture
+                || effects.keyboard_capture_release_requested
+                || effects.focus_redirect.is_some())
+        {
+            return CompositeEditReply::failure_for(id, CompositeEditOutcome::DeniedBubble);
+        }
+        let Some(child) = tree.composite_child(id) else {
+            return CompositeEditReply::failure_for(id, CompositeEditOutcome::Retired);
+        };
+        let position = match event {
+            Some(Event::Pointer(pointer)) => tree.get_absolute_paint_rect(child).map(|rect| {
+                let scroll = tree.cumulative_scroll_offset(child);
+                (
+                    pointer.global_pos.0 - rect.x + scroll.0,
+                    pointer.global_pos.1 - rect.y + scroll.1,
+                )
+            }),
+            _ => None,
+        };
+        let tree_ptr = tree as *mut WidgetTree;
+        let pointer = event.and_then(|event| {
+            if let Event::Pointer(p) = event {
+                Some(p.id)
+            } else {
+                None
+            }
+        });
+        let has_pointer_capture = pointer
+            .is_some_and(|p| state.pointer_capture_manager.current_capture(p) == Some(id.host()));
+        let mut cx = crate::core::widget::EventContext::new(
+            id.child(),
+            tree_ptr,
+            self.frame_time_ms,
+            self.clipboard_ptr(),
+            text_engine.map(|p| unsafe { &mut *p }),
+            animation.as_mut().map(|a| a.reborrow()),
+            has_pointer_capture,
+            self.is_ctrl_double_tap_active(),
+            state.keyboard_mode,
+        );
+        cx.set_pointer_route_origin(route_origin);
+        cx.set_composite_edit_authority(id, origin, host_capture);
+        cx.set_composite_local_position(position);
+        let reply = tree.run_composite_child(id, operation, &mut cx, event);
+        effects.merge(cx.take_dispatch_effects());
+        debug_assert!(
+            cx.take_composite_edit().is_none(),
+            "a subordinate TextField cannot stage another composite"
+        );
+        reply
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_composite_request<'te>(
+        &mut self,
+        tree: &mut WidgetTree,
+        id: &crate::core::composite_text_edit::CompositeEditorId,
+        mut request: crate::core::composite_text_edit::CompositeEditRequest,
+        origin: crate::core::composite_text_edit::CompositeEditOrigin,
+        event: Option<&Event>,
+        route_origin: PointerRouteOrigin,
+        state: &mut InteractionDomainState,
+        text_engine: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
+        animation: &mut Option<crate::core::animation::AnimationContext<'_>>,
+        effects: &mut crate::core::widget::EventContextEffects,
+    ) -> crate::core::composite_text_edit::CompositeEditReply {
+        use crate::core::composite_text_edit::{
+            CompositeEditOutcome, CompositeEditReply, CompositeEditRequest,
+        };
+        use crate::widgets::composite_edit_host::{self, CompositeHostStep};
+        if self.composite_transaction_active {
+            return CompositeEditReply::failure_for(id, CompositeEditOutcome::Reentrant);
+        }
+        self.composite_transaction_active = true;
+        let result = (|| {
+            let mut action_emitted = false;
+            let mut last_session = None;
+            for crossing in 1..=2 {
+                let mut reply = self.run_composite_child_scope(
+                    tree,
+                    id,
+                    request.operation,
+                    origin,
+                    event,
+                    route_origin,
+                    state,
+                    text_engine,
+                    animation,
+                    effects,
+                );
+                reply.id = Some(id.clone());
+                if reply.session.is_some() {
+                    last_session = reply.session;
+                } else {
+                    reply.session = last_session;
+                }
+                reply.stage = crossing;
+                reply.host_action_already_emitted = action_emitted;
+                if let Err(error) = tree.validate_composite_editor(id) {
+                    reply.outcome = error;
+                    reply.snapshot = None;
+                    return reply;
+                }
+                let Some(host) = tree.find_node_by_widget_id(id.host()) else {
+                    reply.outcome = CompositeEditOutcome::Retired;
+                    return reply;
+                };
+                let tree_ptr = tree as *mut WidgetTree;
+                let clipboard = self.clipboard_ptr();
+                // No child borrow or child context survives this boundary.
+                let (step, host_effects, extra_request) = {
+                    let Some(node) = tree.node_mut(host) else {
+                        let mut failure =
+                            CompositeEditReply::failure_for(id, CompositeEditOutcome::Retired);
+                        failure.session = last_session;
+                        failure.stage = crossing;
+                        failure.host_action_already_emitted = action_emitted;
+                        return failure;
+                    };
+                    let mut cx = crate::core::widget::EventContext::new(
+                        id.host(),
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard,
+                        text_engine.map(|p| unsafe { &mut *p }),
+                        animation.as_mut().map(|a| a.reborrow()),
+                        false,
+                        self.is_ctrl_double_tap_active(),
+                        state.keyboard_mode,
+                    );
+                    cx.set_pointer_route_origin(route_origin);
+                    let step = composite_edit_host::resume(
+                        node.widget.as_mut(),
+                        &mut cx,
+                        request.continuation,
+                        reply.clone(),
+                    );
+                    (step, cx.take_dispatch_effects(), cx.take_composite_edit())
+                };
+                effects.merge(host_effects);
+                if extra_request.is_some() {
+                    reply.outcome = CompositeEditOutcome::Reentrant;
+                    return reply;
+                }
+                match step {
+                    CompositeHostStep::Done { handled } => {
+                        reply.handled |= handled;
+                        return reply;
+                    }
+                    CompositeHostStep::Final {
+                        operation,
+                        continuation,
+                    } if crossing == 1 => {
+                        action_emitted =
+                            composite_edit_host::continuation_has_emitted_action(&continuation);
+                        request = CompositeEditRequest {
+                            operation,
+                            continuation,
+                        };
+                    }
+                    CompositeHostStep::Final { .. } => {
+                        reply.outcome = CompositeEditOutcome::Reentrant;
+                        return reply;
+                    }
+                }
+            }
+            unreachable!("the final composite continuation terminates")
+        })();
+        self.composite_transaction_active = false;
+        result
+    }
+
+    pub(crate) fn run_composite_owner_operation(
+        &mut self,
+        tree: &mut WidgetTree,
+        id: &crate::core::composite_text_edit::CompositeEditorId,
+        operation: crate::core::composite_text_edit::CompositeEditOperation,
+        state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        frame_time_ms: u64,
+    ) -> crate::core::composite_text_edit::CompositeEditReply {
+        use crate::core::composite_text_edit::{
+            CompositeEditOrigin, CompositeEditOutcome, CompositeEditReply,
+        };
+        if self.composite_transaction_active {
+            return CompositeEditReply::failure_for(id, CompositeEditOutcome::Reentrant);
+        }
+        self.frame_time_ms = frame_time_ms;
+        self.composite_transaction_active = true;
+        let mut effects = crate::core::widget::EventContextEffects::empty();
+        let reply = self.run_composite_child_scope(
+            tree,
+            id,
+            operation,
+            CompositeEditOrigin::OwnerProperty,
+            None,
+            PointerRouteOrigin::Regular,
+            state,
+            Some(text_engine as *mut _),
+            &mut None,
+            &mut effects,
+        );
+        if tree.validate_composite_editor(id).is_ok() {
+            if let Some(node) = tree
+                .find_node_by_widget_id(id.host())
+                .and_then(|host| tree.node_mut(host))
+            {
+                crate::widgets::composite_edit_host::observe(node.widget.as_mut(), &reply);
+            }
+        }
+        self.composite_transaction_active = false;
+        self.settle_composite_lifecycle_effects(
+            tree,
+            id.host(),
+            effects,
+            state,
+            Some(text_engine as *mut _),
+        );
+        reply
+    }
+
+    pub(crate) fn run_composite_owner_request(
+        &mut self,
+        tree: &mut WidgetTree,
+        id: &crate::core::composite_text_edit::CompositeEditorId,
+        request: crate::core::composite_text_edit::CompositeEditRequest,
+        state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        frame_time_ms: u64,
+    ) -> crate::core::composite_text_edit::CompositeEditReply {
+        self.frame_time_ms = frame_time_ms;
+        let mut effects = crate::core::widget::EventContextEffects::empty();
+        let reply = self.run_composite_request(
+            tree,
+            id,
+            request,
+            crate::core::composite_text_edit::CompositeEditOrigin::OwnerProperty,
+            None,
+            PointerRouteOrigin::Regular,
+            state,
+            Some(text_engine as *mut _),
+            &mut None,
+            &mut effects,
+        );
+        self.settle_composite_lifecycle_effects(
+            tree,
+            id.host(),
+            effects,
+            state,
+            Some(text_engine as *mut _),
+        );
+        reply
+    }
+
+    fn settle_composite_lifecycle_effects<'te>(
+        &mut self,
+        tree: &mut WidgetTree,
+        owner: TreeWidgetId,
+        effects: crate::core::widget::EventContextEffects,
+        state: &mut InteractionDomainState,
+        text_engine: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
+    ) {
+        if effects.release_capture {
+            state
+                .pointer_capture_manager
+                .release_capture(PointerId::MOUSE, owner);
+            if state.pointer_capture.captured_widget == Some(owner) {
+                state.pointer_capture.release();
+            }
+            self.restore_hidden_cursor_for_widget(owner);
+        }
+        if effects.continuous_frames {
+            self.continuous_frames_requested = true;
+        }
+        if let Some(cursor) = effects.cursor {
+            self.record_cursor_request(owner, cursor, state);
+        }
+        if effects.keyboard_capture_release_requested
+            && state.focus_manager.focused() == Some(owner)
+            && state.keyboard_mode == KeyboardAuthorityMode::Capture
+        {
+            state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+            self.invoke_composite_lifecycle(
+                tree,
+                owner,
+                CompositeLifecycle::CaptureLeave,
+                state,
+                text_engine,
+                false,
+                false,
+            );
+            self.continuous_frames_requested = true;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn invoke_composite_lifecycle<'te>(
+        &mut self,
+        tree: &mut WidgetTree,
+        owner: TreeWidgetId,
+        kind: CompositeLifecycle,
+        state: &mut InteractionDomainState,
+        text_engine: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
+        availability: bool,
+        defer_entry: bool,
+    ) -> Option<crate::core::composite_text_edit::CompositeEditRequest> {
+        let node_id = tree.find_node_by_widget_id(owner)?;
+        let tree_ptr = tree as *mut WidgetTree;
+        let clipboard = self.clipboard_ptr();
+        let (request, mut effects) = {
+            let node = tree.node_mut(node_id)?;
+            let mut cx = crate::core::widget::EventContext::new(
+                owner,
+                tree_ptr,
+                self.frame_time_ms,
+                clipboard,
+                text_engine.map(|p| unsafe { &mut *p }),
+                None,
+                false,
+                false,
+                state.keyboard_mode,
+            );
+            if availability {
+                cx.set_availability_transition();
+            }
+            match kind {
+                CompositeLifecycle::Focus => {
+                    cx.set_focus_entry_direction(self.pending_focus_entry_direction.take());
+                    node.widget.on_focus(&mut cx);
+                }
+                CompositeLifecycle::Blur => node.widget.on_blur(&mut cx),
+                CompositeLifecycle::CaptureEnter => node.widget.on_capture_enter(&mut cx),
+                CompositeLifecycle::CaptureLeave => node.widget.on_capture_leave(&mut cx),
+            }
+            (cx.take_composite_edit(), cx.take_dispatch_effects())
+        };
+        tree.mark_paint_dirty(node_id);
+        if defer_entry {
+            self.settle_composite_lifecycle_effects(tree, owner, effects, state, text_engine);
+            return request;
+        }
+        if let Some(request) = request {
+            if let Ok(id) = tree.composite_editor_id(owner) {
+                self.run_composite_request(
+                    tree,
+                    &id,
+                    request,
+                    crate::core::composite_text_edit::CompositeEditOrigin::Lifecycle,
+                    None,
+                    PointerRouteOrigin::Regular,
+                    state,
+                    text_engine,
+                    &mut None,
+                    &mut effects,
+                );
+            }
+        }
+        self.settle_composite_lifecycle_effects(tree, owner, effects, state, text_engine);
+        None
     }
 
     /// Route event directly to a specific widget (for captured pointer or focused keys)
@@ -2959,10 +3481,8 @@ impl EventRouter {
         tree: &mut WidgetTree,
         widget_id: TreeWidgetId,
         domain_state: &mut InteractionDomainState,
-        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+        mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
-        use crate::core::widget::EventContext;
-
         if tree
             .find_node_by_widget_id(widget_id)
             .and_then(|node| tree.node(node))
@@ -2995,90 +3515,53 @@ impl EventRouter {
             self.pending_focus_reveal = None;
         }
 
-        let tree_ptr = tree as *mut WidgetTree;
-        let clipboard_ptr = self.clipboard_ptr();
-
         // Release Capture when focus moves away from a Capture-mode widget
         if old_focus.is_some()
             && domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture
         {
             domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
             if let Some(old_id) = old_focus {
-                if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
-                    if let Some(node) = tree.node_mut(node_id) {
-                        let mut cx = EventContext::new(
-                            old_id,
-                            tree_ptr,
-                            self.frame_time_ms,
-                            clipboard_ptr,
-                            text_engine,
-                            None,
-                            false,
-                            false,
-                            domain_state.keyboard_mode,
-                        );
-                        node.widget.on_capture_leave(&mut cx);
-                        self.process_lifecycle_requests(old_id, &cx, domain_state);
-                        tree.mark_paint_dirty(node_id);
-                    }
+                if tree.find_node_by_widget_id(old_id).is_some() {
+                    self.invoke_composite_lifecycle(
+                        tree,
+                        old_id,
+                        CompositeLifecycle::CaptureLeave,
+                        domain_state,
+                        text_engine.as_deref_mut().map(|engine| engine as *mut _),
+                        false,
+                        false,
+                    );
                 }
             }
         }
 
         // Call on_blur on old focused widget
         if let Some(old_id) = old_focus {
-            if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
-                if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx = EventContext::new(
-                        old_id,
-                        tree_ptr,
-                        self.frame_time_ms,
-                        clipboard_ptr,
-                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                        None, // SPEC-HAL-021 Stage 2.5: Animation not needed for blur
-                        false, // Capture not relevant for lifecycle callbacks
-                        false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
-                        domain_state.keyboard_mode,
-                    );
-                    node.widget.on_blur(&mut cx);
-                    self.process_lifecycle_requests(old_id, &cx, domain_state);
-                    tree.mark_paint_dirty(node_id);
-                    tracing::debug!(
-                        "SPEC-HAL-038: on_blur called for TreeWidgetId({:?})",
-                        old_id.0
-                    );
-                }
+            if tree.find_node_by_widget_id(old_id).is_some() {
+                self.invoke_composite_lifecycle(
+                    tree,
+                    old_id,
+                    CompositeLifecycle::Blur,
+                    domain_state,
+                    text_engine.as_deref_mut().map(|engine| engine as *mut _),
+                    false,
+                    false,
+                );
             }
         }
 
         // Call on_focus on new focused widget
         if let Some(new_id) = new_focus {
-            if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
-                if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx = EventContext::new(
-                        new_id,
-                        tree_ptr,
-                        self.frame_time_ms,
-                        clipboard_ptr,
-                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                        None, // SPEC-HAL-021 Stage 2.5: Animation not needed for focus
-                        false, // Capture not relevant for lifecycle callbacks
-                        false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
-                        domain_state.keyboard_mode,
-                    );
-                    // SPEC-HAL-326 §12.x INV-F9: Consume the one-shot directional
-                    // entry tag. The directional `request_focus_for_widget_directional`
-                    // wrapper sets this before calling us. Non-directional callers
-                    // leave it as None. We `take()` it so subsequent focus changes
-                    // start clean.
-                    cx.set_focus_entry_direction(self.pending_focus_entry_direction.take());
-                    node.widget.on_focus(&mut cx);
-                    tree.mark_paint_dirty(node_id);
-                    tracing::debug!(
-                        "SPEC-HAL-038: on_focus called for TreeWidgetId({:?})",
-                        new_id.0
-                    );
-                }
+            if tree.find_node_by_widget_id(new_id).is_some() {
+                self.invoke_composite_lifecycle(
+                    tree,
+                    new_id,
+                    CompositeLifecycle::Focus,
+                    domain_state,
+                    text_engine.as_deref_mut().map(|engine| engine as *mut _),
+                    false,
+                    false,
+                );
             }
 
             // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY (SPEC-HAL-038):
@@ -3166,10 +3649,8 @@ impl EventRouter {
         widget_id: TreeWidgetId,
         node_id: crate::core::widget_tree::NodeId,
         domain_state: &mut InteractionDomainState,
-        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+        mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
-        use crate::core::widget::EventContext;
-
         if !tree
             .node(node_id)
             .is_some_and(|node| node.id == widget_id && node.widget.capture_eligible())
@@ -3178,24 +3659,15 @@ impl EventRouter {
         }
 
         domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
-
-        let tree_ptr = tree as *mut WidgetTree;
-        let clipboard_ptr = self.clipboard_ptr();
-        if let Some(node) = tree.node_mut(node_id) {
-            let mut cx = EventContext::new(
-                widget_id,
-                tree_ptr,
-                self.frame_time_ms,
-                clipboard_ptr,
-                text_engine,
-                None,
-                false,
-                false,
-                domain_state.keyboard_mode,
-            );
-            node.widget.on_capture_enter(&mut cx);
-            tree.mark_paint_dirty(node_id);
-        }
+        self.invoke_composite_lifecycle(
+            tree,
+            widget_id,
+            CompositeLifecycle::CaptureEnter,
+            domain_state,
+            text_engine.as_deref_mut().map(|engine| engine as *mut _),
+            false,
+            false,
+        );
         // SPEC-HAL-328 §15: framework guarantees a continuous frame on
         // pointer-initiated capture entry.
         self.continuous_frames_requested = true;
@@ -3216,58 +3688,35 @@ impl EventRouter {
         &mut self,
         tree: &mut WidgetTree,
         domain_state: &mut InteractionDomainState,
-        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+        mut text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
     ) {
-        use crate::core::widget::EventContext;
-
-        let clipboard_ptr = self.clipboard_ptr();
         if let Some(old_id) = domain_state.focus_manager.clear_focus() {
-            let tree_ptr = tree as *mut WidgetTree;
-
             // Release Capture mode when focus is cleared (e.g. window deactivation)
             if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
                 domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
-                if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
-                    if let Some(node) = tree.node_mut(node_id) {
-                        let mut cx = EventContext::new(
-                            old_id,
-                            tree_ptr,
-                            self.frame_time_ms,
-                            clipboard_ptr,
-                            text_engine,
-                            None,
-                            false,
-                            false,
-                            domain_state.keyboard_mode,
-                        );
-                        node.widget.on_capture_leave(&mut cx);
-                        self.process_lifecycle_requests(old_id, &cx, domain_state);
-                        tree.mark_paint_dirty(node_id);
-                    }
+                if tree.find_node_by_widget_id(old_id).is_some() {
+                    self.invoke_composite_lifecycle(
+                        tree,
+                        old_id,
+                        CompositeLifecycle::CaptureLeave,
+                        domain_state,
+                        text_engine.as_deref_mut().map(|engine| engine as *mut _),
+                        false,
+                        false,
+                    );
                 }
             }
 
-            if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
-                if let Some(node) = tree.node_mut(node_id) {
-                    let mut cx = EventContext::new(
-                        old_id,
-                        tree_ptr,
-                        self.frame_time_ms,
-                        clipboard_ptr,
-                        None,
-                        None,  // SPEC-HAL-021 Stage 2.5: Animation not needed for blur
-                        false, // Capture not relevant for lifecycle callbacks
-                        false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
-                        domain_state.keyboard_mode,
-                    );
-                    node.widget.on_blur(&mut cx);
-                    self.process_lifecycle_requests(old_id, &cx, domain_state);
-                    tree.mark_paint_dirty(node_id);
-                    tracing::debug!(
-                        "SPEC-HAL-038: on_blur called for TreeWidgetId({:?}) (focus cleared)",
-                        old_id.0
-                    );
-                }
+            if tree.find_node_by_widget_id(old_id).is_some() {
+                self.invoke_composite_lifecycle(
+                    tree,
+                    old_id,
+                    CompositeLifecycle::Blur,
+                    domain_state,
+                    text_engine.as_deref_mut().map(|engine| engine as *mut _),
+                    false,
+                    false,
+                );
             }
             // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: Clear pending focus reveal when focus is cleared.
             // The reveal target is no longer valid since focus has been cleared.
@@ -3348,37 +3797,18 @@ impl EventRouter {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
         availability: bool,
     ) {
-        use crate::core::widget::EventContext;
-
         let Some(focused_id) = domain_state.focus_manager.focused() else {
             return;
         };
-        let Some(node_id) = tree.find_node_by_widget_id(focused_id) else {
-            return;
-        };
-        let tree_ptr = tree as *mut WidgetTree;
-        let clipboard_ptr = self.clipboard_ptr();
-        if let Some(node) = tree.node_mut(node_id) {
-            let mut cx = EventContext::new(
-                focused_id,
-                tree_ptr,
-                self.frame_time_ms,
-                clipboard_ptr,
-                Some(unsafe {
-                    &mut *(text_engine as *mut dyn crate::core::text_engine::TextEngine)
-                }),
-                None,
-                false,
-                false,
-                domain_state.keyboard_mode,
-            );
-            if availability {
-                cx.set_availability_transition();
-            }
-            node.widget.on_capture_leave(&mut cx);
-            self.process_lifecycle_requests(focused_id, &cx, domain_state);
-            tree.mark_paint_dirty(node_id);
-        }
+        self.invoke_composite_lifecycle(
+            tree,
+            focused_id,
+            CompositeLifecycle::CaptureLeave,
+            domain_state,
+            Some(text_engine as *mut _),
+            availability,
+            false,
+        );
     }
 
     pub(crate) fn physical_keyboard_capture_owner(
@@ -4107,29 +4537,18 @@ impl EventRouter {
                 };
 
                 if is_capture {
-                    use crate::core::widget::EventContext;
                     // Enter capture mode
                     domain_state.keyboard_mode = KeyboardAuthorityMode::Capture;
                     // Notify widget it entered Capture
-                    let tree_ptr = tree as *mut WidgetTree;
-                    let clipboard_ptr = self.clipboard_ptr();
-                    if let Some(node) = tree.node_mut(node_id) {
-                        let mut cx = EventContext::new(
-                            focused_id,
-                            tree_ptr,
-                            self.frame_time_ms,
-                            clipboard_ptr,
-                            Some(unsafe {
-                                &mut *(text_engine as *mut dyn crate::core::text_engine::TextEngine)
-                            }),
-                            None,
-                            false,
-                            false,
-                            domain_state.keyboard_mode,
-                        );
-                        node.widget.on_capture_enter(&mut cx);
-                        tree.mark_paint_dirty(node_id);
-                    }
+                    self.invoke_composite_lifecycle(
+                        tree,
+                        focused_id,
+                        CompositeLifecycle::CaptureEnter,
+                        domain_state,
+                        Some(text_engine as *mut _),
+                        false,
+                        false,
+                    );
                     // SPEC-HAL-328 §15: framework guarantees a continuous frame
                     // on mode transition.
                     self.continuous_frames_requested = true;
@@ -6356,23 +6775,15 @@ impl EventRouter {
                                     if eligible {
                                         domain_state.keyboard_mode =
                                             crate::core::event::KeyboardAuthorityMode::Capture;
-                                        let tree_ptr = tree as *mut WidgetTree;
-                                        let clipboard_ptr = self.clipboard_ptr();
-                                        if let Some(node) = tree.node_mut(node_id) {
-                                            let mut cx = crate::core::widget::EventContext::new(
-                                                new_id,
-                                                tree_ptr,
-                                                self.frame_time_ms,
-                                                clipboard_ptr,
-                                                text_engine_ptr.map(|p| unsafe { &mut *p }),
-                                                None,
-                                                false,
-                                                false,
-                                                domain_state.keyboard_mode,
-                                            );
-                                            node.widget.on_capture_enter(&mut cx);
-                                            tree.mark_paint_dirty(node_id);
-                                        }
+                                        self.invoke_composite_lifecycle(
+                                            tree,
+                                            new_id,
+                                            CompositeLifecycle::CaptureEnter,
+                                            domain_state,
+                                            text_engine_ptr,
+                                            false,
+                                            false,
+                                        );
                                     }
                                 }
                             }

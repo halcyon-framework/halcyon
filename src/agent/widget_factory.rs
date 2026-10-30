@@ -197,7 +197,8 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
                 .or(first_label);
 
             if let Some(val) = default_value {
-                cb.set_input_text(val);
+                cb.set_input_text(val)
+                    .expect("unmounted ComboBox accepts initial text");
             }
 
             Some(Box::new(cb))

@@ -96,40 +96,21 @@ impl CellEditorFactory for DefaultCellEditorFactory {
         _cell_key: (u64, ColumnId),
         on_commit: Box<dyn Fn(String)>,
     ) -> Box<dyn Widget> {
-        let captured_options = spec.options.clone();
         let mut cb = ComboBox::simple_with_values(spec.options.clone());
         cb.set_text_input_enabled(false);
-        cb.set_input_text(spec.current_value.clone());
-        cb.set_on_committed(move |committed| {
-            let value = match committed {
-                CommittedValue::ExistingOption(id) => captured_options
-                    .get(id.raw() as usize)
-                    .map(|(_, value)| value.clone()),
-                CommittedValue::CustomValue(text) => Some(text.clone()),
-            };
-            if let Some(value) = value {
-                on_commit(value);
-            }
-        });
+        cb.set_input_text(spec.current_value.clone())
+            .expect("new ComboBox accepts construction props before mounting");
+        cb.set_factory_value_callback(on_commit);
         Box::new(cb)
     }
 
-    fn sync_combo_box_editor(&self, widget: &mut dyn Widget, spec: &ComboBoxCellEditorSpec) {
-        if let Some(cb) = widget.as_any_mut().downcast_mut::<ComboBox>() {
-            let options: Vec<(OptionId, &str, &str)> = spec
-                .options
-                .iter()
-                .enumerate()
-                .map(|(i, (label, value))| {
-                    (OptionId::from_raw(i as u64), label.as_str(), value.as_str())
-                })
-                .collect();
-            cb.set_options_with_values(&options);
-            if cb.input_text() != spec.current_value {
-                cb.set_input_text(spec.current_value.clone());
-            }
-            cb.set_text_input_enabled(false);
-        }
+    fn sync_combo_box_editor(
+        &self,
+        owner: &mut crate::core::composite_text_edit::CompositeEditorOwnerContext<'_>,
+        target: &crate::core::composite_text_edit::CompositeEditorId,
+        spec: ComboBoxCellEditorSpec,
+    ) -> crate::core::composite_text_edit::CompositeEditReply {
+        owner.sync_combo_box(target, spec)
     }
 
     /// SPEC-HAL-260A §6.3: mount-on-demand. Given a `PropertyValue`, returns
@@ -282,7 +263,8 @@ fn make_combo_box(
         .collect();
     cb.set_options(&opts);
     if selected < options.len() {
-        cb.set_input_text(options[selected].clone());
+        cb.set_input_text(options[selected].clone())
+            .expect("new ComboBox accepts construction props before mounting");
     }
     let options_for_commit = options;
     let on_exit_commit = on_exit.clone();
@@ -371,4 +353,186 @@ fn make_keybind_editor(
         .on_cancel(move || {
             on_exit_cancel(EditExitReason::Cancel, None);
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::time::Instant;
+
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::event::{
+        FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PhysicalKeyCode, WindowId,
+    };
+    use crate::core::event_router::EventRouter;
+    use crate::core::icon::IconRegistry;
+    use crate::core::layout::Constraints;
+    use crate::core::math::Size;
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::runtime::actions::ActionId;
+    use crate::runtime::binding_registry::BindingRegistry;
+
+    #[test]
+    fn composite_editor_factory_commit_uses_current_mapping_and_one_callback_slot() {
+        let values = Rc::new(RefCell::new(Vec::new()));
+        let observed = Rc::clone(&values);
+        let factory = DefaultCellEditorFactory::new();
+        let widget = factory.create_combo_box_editor(
+            &ComboBoxCellEditorSpec {
+                current_value: "Same".into(),
+                options: vec![("Same".into(), "old".into())],
+            },
+            (1, ColumnId::new()),
+            Box::new(move |value| observed.borrow_mut().push(value)),
+        );
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(widget, None, 0);
+        let owner = tree.node(root).unwrap().id();
+        tree.node_mut(root)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ComboBox>()
+            .unwrap()
+            .set_options_with_values(&[(OptionId::from_raw(0), "Same", "new")]);
+
+        let mut engine = FontManagerTextEngine::new();
+        let mut scene = RetainedSceneTestHarness::new();
+        scene.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(240.0, 40.0)),
+            &Theme::dark(),
+            &mut engine,
+            &IconRegistry::new(&[]),
+        );
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut bindings = BindingRegistry::new();
+        router.request_focus_with_text_engine(&mut tree, owner, &mut domain, Some(&mut engine));
+
+        // Removing the highlighted option must preserve the resolver's refusal:
+        // no stale initial mapping, child reset, callback, or Capture release.
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut domain,
+            &mut engine,
+            None,
+        ));
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Down,
+                physical_key: PhysicalKeyCode::ArrowDown,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+            Some(root),
+            &mut engine,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        let editor = tree.composite_editor_id(owner).unwrap();
+        let before_rejection = tree.composite_editor_snapshot(&editor).unwrap();
+        tree.node_mut(root)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ComboBox>()
+            .unwrap()
+            .set_options_with_values(&[]);
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Enter,
+                physical_key: PhysicalKeyCode::Enter,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+            Some(root),
+            &mut engine,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        assert_eq!(
+            tree.composite_editor_snapshot(&editor).unwrap(),
+            before_rejection
+        );
+        assert!(values.borrow().is_empty());
+        assert_eq!(
+            domain.keyboard_mode,
+            crate::core::event::KeyboardAuthorityMode::Capture
+        );
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        let combo = tree
+            .node_mut(root)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ComboBox>()
+            .unwrap();
+        assert!(combo.take_committed().is_none());
+        combo.set_options_with_values(&[(OptionId::from_raw(0), "Same", "new")]);
+
+        let public_calls = Rc::new(Cell::new(0));
+        for commit in 0..2 {
+            if commit == 1 {
+                let calls = Rc::clone(&public_calls);
+                tree.node_mut(root)
+                    .unwrap()
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<ComboBox>()
+                    .unwrap()
+                    .set_on_committed(move |_| calls.set(calls.get() + 1));
+            }
+            if domain.keyboard_mode != crate::core::event::KeyboardAuthorityMode::Capture {
+                assert!(router.handle_engine_action(
+                    &mut tree,
+                    ActionId::ENTER_WIDGET,
+                    Some(root),
+                    &mut domain,
+                    &mut engine,
+                    None,
+                ));
+            }
+            for (key_code, physical_key) in [
+                (KeyCode::Down, PhysicalKeyCode::ArrowDown),
+                (KeyCode::Enter, PhysicalKeyCode::Enter),
+            ] {
+                router.route_input_event(
+                    &mut tree,
+                    FusedInputEvent::KeyDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        key_code,
+                        physical_key,
+                        reservation: None,
+                        modifiers: Modifiers::default(),
+                        repeat: false,
+                    },
+                    Some(root),
+                    &mut engine,
+                    None,
+                    &mut domain,
+                    &mut bindings,
+                );
+            }
+        }
+        assert_eq!(&*values.borrow(), &["new".to_owned()]);
+        assert_eq!(public_calls.get(), 1);
+    }
 }

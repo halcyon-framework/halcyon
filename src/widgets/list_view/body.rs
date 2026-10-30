@@ -27,14 +27,16 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::engines::cell_source::ComboBoxCellEditorSpec;
-use crate::engines::cell_source::PropertyValue;
+use crate::core::widget_tree::{NodeId, WidgetKey};
+use crate::engines::cell_mechanics::{
+    CompositeChoiceManifest, CompositeChoiceOwner, CompositeChoiceRole, CompositeChoiceRoleKey,
+    CompositeChoiceSettlement, CompositeChoiceWork,
+};
 use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
-use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource};
+use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
@@ -112,6 +114,8 @@ pub struct ListViewBody<S: DataSource> {
     viewport_height: f32,
     /// Cached content height from last layout.
     content_height: f32,
+    /// Current Layout's pure requested editor roles; never evidence of readiness.
+    choice_role_keys: HashSet<CompositeChoiceRoleKey>,
 }
 
 impl<S: DataSource> ListViewBody<S> {
@@ -130,6 +134,7 @@ impl<S: DataSource> ListViewBody<S> {
             first_sorted: 0,
             viewport_height: 0.0,
             content_height: 0.0,
+            choice_role_keys: HashSet::new(),
         }
     }
 
@@ -391,7 +396,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
             }
         }
 
-        let visible_rows = {
+        let (visible_rows, choice_manifest) = {
             let mut core = self.core.borrow_mut();
             let visible = core.visible_rows_for_viewport(available_height);
             core.realize_visible_cells(&visible);
@@ -418,7 +423,6 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                 }
             }
 
-            let combo_options = core.combo_box_options.clone();
             let enabled_combo_cells = enabled_bool_cells.clone();
             let core_rc = self.core.clone();
             core.cms.reconcile_always_mounted_editors_with(
@@ -439,42 +443,68 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                     }
                 },
             );
-            let core_rc = self.core.clone();
-            core.cms.reconcile_always_mounted_combo_box_editors_with(
-                cx,
-                body_node,
-                &visible,
-                move |node_id, column_id, _slot_idx, cell| {
-                    let options = combo_options.get(&column_id)?;
-                    if !enabled_combo_cells.contains(&(node_id, column_id)) {
-                        return None;
-                    }
-                    let PropertyValue::String(current_value) = &cell.value else {
-                        return None;
-                    };
-                    Some(ComboBoxCellEditorSpec {
-                        current_value: current_value.clone(),
-                        options: options.clone(),
-                    })
-                },
-                move |node_id, column_id, value| {
-                    let mut core = core_rc.borrow_mut();
-                    let row_id = RowId::from_raw(node_id);
-                    if core
-                        .adapter
-                        .commit_cell(row_id, column_id, CellValue::String(value))
+            // Discovery is pure owned Layout output. The next ordinary Phase 2
+            // revalidates and installs/removes/synchronizes these exact roles.
+            let row_height = core.cms.hts().row_height();
+            let scroll_y = core.cms.hts().scroll_offset() as f32;
+            let first_sorted = if row_height > 0.0 {
+                (scroll_y / row_height).floor() as usize
+            } else {
+                0
+            };
+            let slots: Vec<_> = core
+                .cms
+                .hts()
+                .column_layout()
+                .body_slots()
+                .map(|slot| (slot.column_id, slot.x, slot.width))
+                .collect();
+            let padding = cx.theme.list_geom.padding_x;
+            let mut roles = Vec::new();
+            for (vi, row) in visible.iter().enumerate() {
+                for (slot_idx, (column_id, x, width)) in slots.iter().enumerate() {
+                    if !core.combo_box_options.contains_key(column_id)
+                        || !enabled_combo_cells.contains(&(row.node_id, *column_id))
+                        || matches!(
+                            core.realized_cell_value_state(row.node_id, *column_id),
+                            ValueState::Ready(value) if !matches!(value, CellValue::String(_))
+                        )
                     {
-                        core.sync_data_source();
+                        continue;
                     }
-                },
-            );
+                    roles.push(CompositeChoiceRole {
+                        key: CompositeChoiceRoleKey {
+                            row_id: row.node_id,
+                            column_id: *column_id,
+                        },
+                        widget_key: WidgetKey::U64(
+                            ((row.node_id & 0x0000_FFFF_FFFF_FFFF) << 16)
+                                | ((slot_idx as u64 & 0x3FFF) << 2)
+                                | 0b10,
+                        ),
+                        rect: RectF::new(
+                            *x + padding,
+                            (first_sorted + vi) as f32 * row_height,
+                            (*width - padding * 2.0).max(0.0),
+                            row_height,
+                        ),
+                    });
+                }
+            }
+            core.cms.layout_composite_choices(cx, &roles);
+            let manifest = CompositeChoiceManifest {
+                provider_revision: core.adapter.order_revision(),
+                roles,
+            };
             if let Some(dragged_column_id) = core.dragged_column_id {
                 core.cms
                     .park_always_mounted_editors_for_column(cx, dragged_column_id);
             }
-            visible
+            (visible, manifest)
         };
 
+        self.choice_role_keys = choice_manifest.roles.iter().map(|role| role.key).collect();
+        cx.publish_composite_choice_manifest(choice_manifest);
         self.visible_rows = visible_rows;
         self.first_sorted = self
             .visible_rows
@@ -563,9 +593,49 @@ impl<S: DataSource + 'static> WidgetDowncast for ListViewBody<S> {
     }
 }
 
+impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
+    fn collect_composite_choice_work(
+        &mut self,
+        manifest: Option<CompositeChoiceManifest>,
+    ) -> Vec<CompositeChoiceWork> {
+        if manifest
+            .as_ref()
+            .is_none_or(|manifest| manifest.roles.is_empty())
+            && !self.core.borrow().cms.has_composite_choice_roles()
+        {
+            return Vec::new();
+        }
+        let core = self.core.clone();
+        let on_commit = Rc::new(move |role: CompositeChoiceRoleKey, value: String| {
+            let mut core = core.borrow_mut();
+            if core.adapter.commit_cell(
+                RowId::from_raw(role.row_id),
+                role.column_id,
+                CellValue::String(value),
+            ) {
+                core.sync_data_source();
+            }
+        });
+        self.core
+            .borrow_mut()
+            .collect_composite_choice_work(manifest, on_commit)
+    }
+
+    fn settle_composite_choice_work(&mut self, settlement: CompositeChoiceSettlement) {
+        self.core
+            .borrow_mut()
+            .cms
+            .settle_composite_choice(settlement);
+    }
+}
+
 impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     fn id(&self) -> WidgetInternalId {
         self.id
+    }
+
+    fn composite_choice_owner_mut(&mut self) -> Option<&mut dyn CompositeChoiceOwner> {
+        Some(self)
     }
 
     fn needs_viewport_constraint(&self) -> bool {
@@ -776,7 +846,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         .cms
                         .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
                     {
-                        if !core
+                        if !self.choice_role_keys.contains(&CompositeChoiceRoleKey {
+                            row_id: row_projection.row_id.raw(),
+                            column_id: slot.column_id,
+                        }) && !core
                             .cms
                             .has_always_mounted_editor(row_projection.row_id.raw(), slot.column_id)
                         {
@@ -866,7 +939,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .cms
                     .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
                 {
-                    if !core
+                    if !self.choice_role_keys.contains(&CompositeChoiceRoleKey {
+                        row_id: row_projection.row_id.raw(),
+                        column_id: slot.column_id,
+                    }) && !core
                         .cms
                         .has_always_mounted_editor(row_projection.row_id.raw(), slot.column_id)
                     {

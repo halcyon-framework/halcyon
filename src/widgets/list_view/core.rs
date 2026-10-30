@@ -12,8 +12,11 @@ use crate::core::ordered_selection::{
 };
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::Widget;
-use crate::engines::cell_mechanics::CellMechanicsSubstrate;
-use crate::engines::cell_source::{Cell as DataCell, PropertyValue};
+use crate::engines::cell_mechanics::{
+    CellMechanicsSubstrate, CompositeChoiceManifest, CompositeChoiceReadiness,
+    CompositeChoiceRoleKey, CompositeChoiceWork,
+};
+use crate::engines::cell_source::{Cell as DataCell, ComboBoxCellEditorSpec, PropertyValue};
 use crate::engines::hierarchical::{NodeMeta, VisibleRow};
 use crate::model::tabular::column::{ColumnModel, ColumnScrollDomain};
 use crate::model::tabular::row_heights::RowHeights;
@@ -982,6 +985,70 @@ impl<S: DataSource> ListViewCore<S> {
             .realize_cell_values_with(visible_rows, |row_id, column_id| {
                 cells.remove(&(row_id, column_id)).unwrap_or(None)
             });
+    }
+
+    /// Collect owned choice work at the engine's deferred boundary, before Layout.
+    /// Reads the provider directly: display placeholders are never editor values.
+    pub(crate) fn collect_composite_choice_work(
+        &mut self,
+        manifest: Option<CompositeChoiceManifest>,
+        on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, String)>,
+    ) -> Vec<CompositeChoiceWork> {
+        if manifest
+            .as_ref()
+            .is_none_or(|manifest| manifest.roles.is_empty())
+            && !self.cms.has_composite_choice_roles()
+        {
+            return Vec::new();
+        }
+        self.sync_data_source();
+        let revision = self.adapter.order_revision();
+        let visible_columns: HashSet<_> = self
+            .cms
+            .hts()
+            .column_model()
+            .columns()
+            .iter()
+            .filter(|column| column.visible)
+            .map(|column| column.id)
+            .collect();
+        let adapter = &self.adapter;
+        let options = &self.combo_box_options;
+        self.cms.collect_composite_choices(
+            manifest,
+            revision,
+            |role| {
+                if !visible_columns.contains(&role.column_id) {
+                    return Err(CompositeChoiceReadiness::Stale);
+                }
+                let Some(options) = options.get(&role.column_id) else {
+                    return Err(CompositeChoiceReadiness::PolicyDenied);
+                };
+                let row = RowId::from_raw(role.row_id);
+                let capabilities = adapter.capabilities(row, role.column_id);
+                if !(capabilities.visible
+                    && capabilities.readable
+                    && capabilities.editable
+                    && capabilities.committable)
+                {
+                    return Err(CompositeChoiceReadiness::PolicyDenied);
+                }
+                match adapter.read_cell(row, role.column_id) {
+                    ValueState::Ready(CellValue::String(current_value)) => {
+                        Ok(ComboBoxCellEditorSpec {
+                            current_value,
+                            options: options.clone(),
+                        })
+                    }
+                    ValueState::Ready(_) => Err(CompositeChoiceReadiness::WrongType),
+                    ValueState::Pending => Err(CompositeChoiceReadiness::Pending),
+                    ValueState::Denied { .. } => Err(CompositeChoiceReadiness::Denied),
+                    ValueState::Error { .. } => Err(CompositeChoiceReadiness::Error),
+                    ValueState::Missing => Err(CompositeChoiceReadiness::Missing),
+                }
+            },
+            on_commit,
+        )
     }
 
     pub fn realized_cell_value_state(

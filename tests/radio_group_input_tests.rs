@@ -125,12 +125,7 @@ fn radio_group_input_hover_preserves_semantics_and_emission() {
     let mut app = AppContext::new(theme);
     let mut screens = ScreenStack::new();
     let mut modals = ModalStack::new();
-    let screen = ScreenContext {
-        app: &mut app,
-        screens: &mut screens,
-        modals: &mut modals,
-        tree: None,
-    };
+    let screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
     for (x, y, changed) in [
         (1.0, row_height / 2.0, true),
         (content_width - 1.0, row_height / 2.0, false),
@@ -230,12 +225,7 @@ fn radio_group_input_short_label_ignores_stretched_row_whitespace() {
     let mut app = AppContext::new(theme);
     let mut screens = ScreenStack::new();
     let mut modals = ModalStack::new();
-    let screen = ScreenContext {
-        app: &mut app,
-        screens: &mut screens,
-        modals: &mut modals,
-        tree: None,
-    };
+    let screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
     let before = group.state().clone();
     for (x, y) in [
         (short_width, row_height / 2.0),
@@ -328,12 +318,7 @@ fn radio_group_input_widget_metric_rows_gaps_and_clipped_bounds() {
     let mut app = AppContext::new(theme.clone());
     let mut screens = ScreenStack::new();
     let mut modals = ModalStack::new();
-    let screen = ScreenContext {
-        app: &mut app,
-        screens: &mut screens,
-        modals: &mut modals,
-        tree: None,
-    };
+    let screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
     let mut cx = EventContext::new(
         TreeWidgetId(1),
         &mut tree,
@@ -512,12 +497,7 @@ fn radio_group_input_widget_release_outside_and_capture_cancel_preserve_selectio
     let mut app = AppContext::new(Theme::dark());
     let mut screens = ScreenStack::new();
     let mut modals = ModalStack::new();
-    let screen_cx = ScreenContext {
-        app: &mut app,
-        screens: &mut screens,
-        modals: &mut modals,
-        tree: None,
-    };
+    let screen_cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
     let mut tree = WidgetTree::new();
     let mut cx = EventContext::new(
         TreeWidgetId(1),

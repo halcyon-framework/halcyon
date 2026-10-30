@@ -28,6 +28,10 @@
 
 use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
 use crate::core::appearance::FrameworkAppearanceFacts;
+
+// Above input chrome; the separate caret uses the reserved system-overlay band.
+const TEXT_FIELD_TEXT_LAYER: crate::core::paint::ZIndex = LAYER_CONTENT + 3;
+const TEXT_FIELD_CARET_LAYER: crate::core::paint::ZIndex = crate::core::paint::LAYER_OVERLAY;
 use crate::core::editing::{
     ClusterBoundary, Selection, TextCursor, WordBoundary, find_word_at, hit_test_x_y,
 };
@@ -191,6 +195,10 @@ pub struct TextField {
     last_layout_width: f32,
     // When true, skip painting background/border (hosted inside ComboBox or similar)
     embedded: bool,
+    /// A real, protected WidgetTree child; never an independently focused editor.
+    composite_role: bool,
+    composite_input_palette: bool,
+    composite_delegation: Option<crate::core::composite_text_edit::CompositeDelegationFacts>,
     /// Called when Enter is pressed during editing.
     on_submit: Option<Box<dyn FnMut(&str)>>,
     /// Called when Escape is pressed during editing.
@@ -246,6 +254,7 @@ struct SmoothCaretDestination {
 struct SmoothCaretSpace {
     geometry: crate::core::widget::OwnedWidgetPresentationGeometry,
     facts: FrameworkAppearanceFacts,
+    delegation: Option<(u64, u64, u64)>,
     metrics: [f32; 10],
 }
 
@@ -375,6 +384,9 @@ impl TextField {
             padding_x: 6.0, // Default Regular density padding_x, synced from theme in layout()
             last_layout_width: Self::SINGLE_LINE_LAYOUT_WIDTH, // INV-TEXT-GEOM-PHASE
             embedded: false,
+            composite_role: false,
+            composite_input_palette: false,
+            composite_delegation: None,
             on_submit: None,
             on_cancel: None,
             start_captured: false,
@@ -509,18 +521,46 @@ impl TextField {
         self.caret_space(geometry, facts, theme)
     }
 
+    fn text_capture(&self, cx: &PaintContext) -> bool {
+        if self.composite_role {
+            cx.composite_delegation().is_some()
+        } else {
+            cx.has_capture()
+        }
+    }
+
+    fn text_selection_visible(&self, cx: &PaintContext) -> bool {
+        if self.composite_role {
+            cx.composite_delegation().is_some()
+        } else {
+            self.focused
+        }
+    }
+
+    fn event_text_active(&self, cx: &EventContext) -> bool {
+        if self.composite_role {
+            cx.composite_edit_authority().is_some() && cx.composite_edit_has_capture()
+        } else {
+            self.focused
+        }
+    }
+
     fn motion_eligible(&self, facts: Option<FrameworkAppearanceFacts>) -> bool {
         self.smooth_caret_enabled
             && self.config.is_enabled
             && !self.config.is_password
-            && !self.embedded
+            && (!self.embedded || (self.composite_role && self.composite_delegation.is_some()))
             && !self.state.is_composing()
-            && facts.is_some_and(|facts| {
-                facts.focused()
-                    && facts.keyboard_captured()
-                    && facts.window_active()
-                    && facts.interaction_domain_active()
-            })
+            && self
+                .composite_delegation
+                .map(|delegation| delegation.host_facts)
+                .or(facts)
+                .is_some_and(|facts| {
+                    facts.focused()
+                        && facts.keyboard_captured()
+                        && facts.window_active()
+                        && facts.interaction_domain_active()
+                })
     }
 
     fn caret_space(
@@ -556,6 +596,9 @@ impl TextField {
         Some(SmoothCaretSpace {
             geometry,
             facts,
+            delegation: self
+                .composite_delegation
+                .map(|facts| (facts.relation, facts.session, facts.presentation_revision)),
             metrics,
         })
     }
@@ -688,6 +731,9 @@ impl TextField {
     }
 
     fn painted_caret_x(&self, cx: &PaintContext, rect: RectF, canonical: f32) -> f32 {
+        if self.composite_role && cx.composite_delegation() != self.composite_delegation {
+            return canonical;
+        }
         // No Timeline or motion-state write is permitted at this consuming gate.
         // A failed boundary paint must never fall back to a detached moving caret.
         if self.smooth_caret.boundary.is_some() {
@@ -727,7 +773,7 @@ impl TextField {
             || !self.config.is_enabled
             || self.config.is_read_only
             || self.config.is_password
-            || self.embedded
+            || (self.embedded && !self.composite_role)
             || self.text_align != TextAlign::Left
             || self.state.cursor.pos != self.state.document.len()
         {
@@ -920,7 +966,7 @@ impl TextField {
             || !self.config.is_enabled
             || self.config.is_read_only
             || self.config.is_password
-            || self.embedded
+            || (self.embedded && !self.composite_role)
             || self.text_align != TextAlign::Left
             || self.state.cursor.pos != self.state.selection.head
         {
@@ -1396,6 +1442,9 @@ impl TextField {
         caret_height: f32,
         caret_color: Color,
     ) -> bool {
+        if self.composite_role && cx.composite_delegation() != self.composite_delegation {
+            return false;
+        }
         let Some(boundary) = self.smooth_caret.boundary.as_ref() else {
             return false;
         };
@@ -1501,7 +1550,7 @@ impl TextField {
             text_x,
             text_top_y,
             cx.theme.colors.typography.primary,
-            LAYER_CONTENT + 2,
+            TEXT_FIELD_TEXT_LAYER,
             cx.scene,
         );
         cx.scene.end_clip();
@@ -1522,12 +1571,12 @@ impl TextField {
                 boundary_x - boundary.destination.x,
                 text_top_y,
                 cx.theme.colors.typography.primary,
-                LAYER_CONTENT + 2,
+                TEXT_FIELD_TEXT_LAYER,
                 cx.scene,
             );
             cx.scene.end_clip();
         }
-        if cx.has_capture() && self.blink_caret_visible.get() {
+        if self.text_capture(cx) && self.blink_caret_visible.get() {
             let empty = cx.text_engine.shape("", font_size);
             cx.text_engine.draw_with_backgrounds(
                 &empty,
@@ -1541,7 +1590,7 @@ impl TextField {
                     height: caret_height,
                     color: caret_color,
                 }],
-                LAYER_CONTENT + 3,
+                TEXT_FIELD_CARET_LAYER,
                 cx.scene,
             );
         }
@@ -1558,7 +1607,7 @@ impl TextField {
     /// SPEC-HAL-101 Stage-4: Update caret blink state using frame time.
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
         delegate::update_caret_blink(
-            self.focused,
+            self.event_text_active(cx),
             &self.blink_last_ms,
             &self.blink_caret_visible,
             cx.frame_time_ms(),
@@ -1567,9 +1616,14 @@ impl TextField {
     }
 
     /// SPEC-HAL-101 Stage-4C: Update caret blink from raw frame time.
-    fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
+    fn update_caret_blink_from_frame_time(
+        &self,
+        now_ms: u64,
+        blink_interval_ms: u64,
+        active: bool,
+    ) {
         delegate::update_caret_blink(
-            self.focused,
+            active,
             &self.blink_last_ms,
             &self.blink_caret_visible,
             now_ms,
@@ -1580,7 +1634,7 @@ impl TextField {
     /// Reset caret to visible on user activity.
     /// Called from event handlers (NOT paint phase) - no guard needed.
     pub(crate) fn reset_caret_blink_on_activity(&self, cx: &EventContext) {
-        if self.focused {
+        if self.event_text_active(cx) {
             delegate::reset_caret_blink(
                 &self.blink_last_ms,
                 &self.blink_caret_visible,
@@ -1645,7 +1699,11 @@ impl TextField {
         caret_color: Color,
         selection_color: Color,
     ) {
-        self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
+        self.update_caret_blink_from_frame_time(
+            cx.frame_time_ms(),
+            530,
+            self.text_selection_visible(cx),
+        );
 
         self.cached_paint_rect_width.set(rect.width);
 
@@ -1653,7 +1711,7 @@ impl TextField {
         let geom = t.geometry.text_field;
         let chrome_state = if !self.config.is_enabled {
             ControlChromeState::Disabled
-        } else if cx.has_capture() {
+        } else if self.text_capture(cx) {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
             ControlChromeState::Focused
@@ -1664,68 +1722,8 @@ impl TextField {
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
-            let chrome = style.chrome;
-            let bg_color = chrome.fill.unwrap_or(t.colors.surfaces.content);
-
-            // SPEC-HAL-332 ControlChrome: recessed/editable inputs use a flat
-            // border-shift shell, not a sculpted highlight/shadow bevel.
-            let scale = cx.scale_factor;
-            let one_px = cx.one_px();
-            let bx = snap_to_physical(rect.x, scale);
-            let by = snap_to_physical(rect.y, scale);
-            let br = snap_to_physical(rect.x + rect.width, scale);
-            let bb = snap_to_physical(rect.y + rect.height, scale);
-            let bw = br - bx;
-            let bh = bb - by;
-            let snapped = RectF::new(bx, by, bw, bh);
-
-            let edge_thick = if cx.has_focus_cue() || cx.has_capture() {
-                // Snap the focus-border width to a whole number of physical
-                // pixels so all four edges land on the pixel grid and rasterize
-                // crisply and evenly. A raw logical width is fractional in
-                // physical pixels at non-integer DPI scales, which smears the
-                // vertical edges and makes the sides look uneven (the resting
-                // border avoids this by using `one_px`).
-                (chrome.border_width * scale).round().max(1.0) / scale
-            } else {
-                one_px
-            };
-
-            let radius =
-                t.chrome_radius(ControlChromeCategory::RecessedEditable, geom.radius, false);
-            cx.scene.push_rounded_rect(
-                snapped,
-                chrome.border_color,
-                RoundedCorners::uniform(radius),
-                2,
-                None,
-            );
-            let inset_rect = RectF::new(
-                bx + edge_thick,
-                by + edge_thick,
-                (bw - edge_thick * 2.0).max(0.0),
-                (bh - edge_thick * 2.0).max(0.0),
-            );
-            cx.scene.push_rounded_rect(
-                inset_rect,
-                style.inner_edge,
-                RoundedCorners::uniform((radius - edge_thick).max(0.0)),
-                3,
-                cx.scene_key,
-            );
-            let inset = edge_thick + one_px;
-            cx.scene.push_rounded_rect(
-                RectF::new(
-                    bx + inset,
-                    by + inset,
-                    (bw - 2.0 * inset).max(0.0),
-                    (bh - 2.0 * inset).max(0.0),
-                ),
-                bg_color,
-                RoundedCorners::uniform((radius - inset).max(0.0)),
-                4,
-                None,
-            );
+            let emphasized = cx.has_focus_cue() || self.text_capture(cx);
+            paint_input_surface(cx, rect, &style, emphasized);
         }
 
         let padding_x = geom.padding_x;
@@ -1824,7 +1822,7 @@ impl TextField {
                             fresh_text_x + index as f32 * mask_advance,
                             fresh_text_top_y,
                             t.colors.typography.primary,
-                            LAYER_CONTENT + 2,
+                            TEXT_FIELD_TEXT_LAYER,
                             cx.scene,
                         );
                     }
@@ -1837,7 +1835,7 @@ impl TextField {
                         fresh_text_x,
                         fresh_text_top_y,
                         t.colors.typography.primary,
-                        LAYER_CONTENT + 2,
+                        TEXT_FIELD_TEXT_LAYER,
                         cx.scene,
                     );
                 }
@@ -1853,7 +1851,9 @@ impl TextField {
                     let text_x = snap_to_physical(align_x_for(text_width), cx.scale_factor);
                     let mut backgrounds = Vec::new();
 
-                    if self.focused && self.state.selection.anchor != self.state.selection.head {
+                    if self.text_selection_visible(cx)
+                        && self.state.selection.anchor != self.state.selection.head
+                    {
                         let sel_start = self.state.selection.anchor.min(self.state.selection.head);
                         let sel_end = self.state.selection.anchor.max(self.state.selection.head);
                         let x0_logical = self.x_for_selection_start(sel_start);
@@ -1878,7 +1878,7 @@ impl TextField {
                             text_top_y,
                             t.colors.typography.primary,
                             backgrounds,
-                            LAYER_CONTENT + 2,
+                            TEXT_FIELD_TEXT_LAYER,
                             cx.scene,
                         );
                     }
@@ -1895,7 +1895,7 @@ impl TextField {
                         );
                     }
 
-                    if cx.has_capture() && self.blink_caret_visible.get() {
+                    if self.text_capture(cx) && self.blink_caret_visible.get() {
                         let caret_x = snap_to_physical(
                             text_x + self.caret_x_from_boundaries(caret_idx),
                             cx.scale_factor,
@@ -1908,7 +1908,7 @@ impl TextField {
                                 caret_height,
                             ),
                             caret_color,
-                            LAYER_CONTENT + 4,
+                            TEXT_FIELD_CARET_LAYER,
                             None,
                         );
                     }
@@ -1917,7 +1917,9 @@ impl TextField {
                     let text_x = align_x_for(text_width);
                     let mut backgrounds = Vec::new();
 
-                    if self.focused && self.state.selection.anchor != self.state.selection.head {
+                    if self.text_selection_visible(cx)
+                        && self.state.selection.anchor != self.state.selection.head
+                    {
                         let sel_start = self.state.selection.anchor.min(self.state.selection.head);
                         let sel_end = self.state.selection.anchor.max(self.state.selection.head);
                         let x0_logical = self.x_for_selection_start(sel_start);
@@ -1934,7 +1936,7 @@ impl TextField {
                         }
                     }
 
-                    if cx.has_capture() && self.blink_caret_visible.get() {
+                    if self.text_capture(cx) && self.blink_caret_visible.get() {
                         let caret_x_logical =
                             self.painted_caret_x(cx, rect, self.caret_x_from_boundaries(caret_idx));
                         backgrounds.push(TextBackgroundSpan {
@@ -1953,7 +1955,7 @@ impl TextField {
                         text_top_y,
                         t.colors.typography.primary,
                         backgrounds,
-                        LAYER_CONTENT + 2,
+                        TEXT_FIELD_TEXT_LAYER,
                         cx.scene,
                     );
                 }
@@ -1970,13 +1972,13 @@ impl TextField {
                     placeholder_x,
                     text_top_y,
                     color,
-                    LAYER_CONTENT + 2,
+                    TEXT_FIELD_TEXT_LAYER,
                     cx.scene,
                 );
             }
 
             // Draw caret via text pipeline for cross-pipeline z-order
-            if cx.has_capture() && self.blink_caret_visible.get() {
+            if self.text_capture(cx) && self.blink_caret_visible.get() {
                 let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
                     x_offset: self.painted_caret_x(cx, rect, 0.0),
@@ -1992,13 +1994,13 @@ impl TextField {
                     text_top_y,
                     t.colors.typography.primary,
                     caret_bg,
-                    LAYER_CONTENT + 2,
+                    TEXT_FIELD_TEXT_LAYER,
                     cx.scene,
                 );
             }
         } else {
             // No text and no placeholder - just draw caret if captured
-            if cx.has_capture() && self.blink_caret_visible.get() {
+            if self.text_capture(cx) && self.blink_caret_visible.get() {
                 let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
                     x_offset: self.painted_caret_x(cx, rect, 0.0),
@@ -2014,7 +2016,7 @@ impl TextField {
                     text_top_y,
                     t.colors.typography.primary,
                     caret_bg,
-                    LAYER_CONTENT + 2,
+                    TEXT_FIELD_TEXT_LAYER,
                     cx.scene,
                 );
             }
@@ -2030,6 +2032,114 @@ impl TextField {
     pub(crate) fn set_embedded(&mut self, embedded: bool) {
         self.snap_smooth_caret();
         self.embedded = embedded;
+    }
+
+    pub(crate) fn from_composite_seed(
+        seed: crate::widgets::composite_edit_host::CompositeEditorSeed,
+    ) -> Self {
+        use crate::widgets::composite_edit_host::CompositeEditorFilter;
+        let mut field = Self::new().with_text(seed.text).with_text_align(seed.align);
+        field.set_smooth_caret_prototype(seed.smooth_caret_enabled);
+        field.composite_input_palette = seed.palette
+            == crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
+        field.embedded = true;
+        field.composite_role = true;
+        if let Some(placeholder) = seed.placeholder {
+            field.set_placeholder(placeholder);
+        }
+        match seed.filter {
+            CompositeEditorFilter::Any => {}
+            CompositeEditorFilter::Integer => {
+                field.set_input_filter(|ch| ch.is_ascii_digit() || ch == '-')
+            }
+            CompositeEditorFilter::Decimal => {
+                field.set_input_filter(|ch| ch.is_ascii_digit() || matches!(ch, '-' | '.'))
+            }
+        }
+        field
+    }
+
+    pub(crate) fn composite_snapshot(
+        &self,
+        id: crate::core::composite_text_edit::CompositeEditorId,
+        session: u64,
+    ) -> crate::core::composite_text_edit::CompositeEditSnapshot {
+        crate::core::composite_text_edit::CompositeEditSnapshot {
+            id,
+            session,
+            text: self.text().to_owned(),
+            revision: self.state.document.version(),
+            cursor: self.state.cursor.pos,
+            selection_anchor: self.state.selection.anchor,
+            selection_focus: self.state.selection.head,
+        }
+    }
+
+    pub(crate) fn run_composite_operation(
+        &mut self,
+        operation: crate::core::composite_text_edit::CompositeEditOperation,
+        cx: &mut EventContext,
+        event: Option<&Event>,
+    ) -> (crate::core::composite_text_edit::CompositeEditOutcome, bool) {
+        use crate::core::composite_text_edit::{
+            CompositeEditOperation as Op, CompositeEditOutcome as Outcome,
+        };
+        let forward = matches!(
+            operation,
+            Op::ForwardCurrentInput | Op::SeedForEntryThenCurrentInput { .. }
+        );
+        match operation {
+            Op::SeedForEntry { text, select_all }
+            | Op::SeedForEntryThenCurrentInput { text, select_all }
+            | Op::ResetAfterResolverCommit { text, select_all } => {
+                self.set_text(&text);
+                if select_all {
+                    self.select_all();
+                }
+                self.reset_caret_blink_on_activity(cx);
+            }
+            Op::ClearAfterTagCommand => self.clear_document(),
+            Op::ObserveAndActivity => self.reset_caret_blink_on_activity(cx),
+            Op::RetireDelegation => {
+                self.snap_smooth_caret();
+                self.composite_delegation = None;
+                self.state.drag_mode = TextFieldDragMode::None;
+                self.state.clear_composition();
+                self.state.undo_history.resume();
+                self.blink_caret_visible.set(false);
+            }
+            Op::ForwardCurrentInput => {}
+        }
+        if !forward {
+            return (Outcome::Applied, true);
+        }
+        let Some(event) = event else {
+            return (Outcome::WrongPhase, false);
+        };
+        use crate::core::text_edit_policy::{
+            PolicyDecision, TextEditPolicy, decide_text_edit_policy,
+        };
+        match decide_text_edit_policy(
+            &TextEditPolicy {
+                enabled: self.config.is_enabled,
+                read_only: self.config.is_read_only,
+            },
+            event,
+        ) {
+            PolicyDecision::DenyConsume => return (Outcome::DeniedConsume, true),
+            PolicyDecision::DenyBubble => return (Outcome::DeniedBubble, false),
+            PolicyDecision::Allow => {}
+        }
+        // Enter/Cancel are host operations. A child must never substitute its
+        // standalone submit/release behavior for a composite continuation.
+        if matches!(event, Event::Key(key) if matches!(key.key_code, KeyCode::Enter | KeyCode::Escape))
+        {
+            return (Outcome::DeniedBubble, false);
+        }
+        (
+            Outcome::Applied,
+            self.handle_event(cx, event, EventPhase::Target),
+        )
     }
 
     pub fn text(&self) -> &str {
@@ -2717,6 +2827,77 @@ mod config_enforcement_tests {
     }
 }
 
+/// The ordinary TextField surface, also used by tree-owned numeric editor hosts.
+/// This paints chrome only; callers retain geometry and Focus/Capture authority.
+pub(crate) fn paint_input_surface(
+    cx: &mut PaintContext,
+    rect: RectF,
+    style: &crate::core::theme::InputChrome,
+    emphasized: bool,
+) {
+    let chrome = style.chrome;
+    let scale = cx.scale_factor;
+    let one_px = cx.one_px();
+    let bx = snap_to_physical(rect.x, scale);
+    let by = snap_to_physical(rect.y, scale);
+    let br = snap_to_physical(rect.right(), scale);
+    let bb = snap_to_physical(rect.bottom(), scale);
+    let bw = br - bx;
+    let bh = bb - by;
+    let edge_thick = if emphasized {
+        (chrome.border_width * scale).round().max(1.0) / scale
+    } else {
+        one_px
+    };
+    let radius = cx.theme.chrome_radius(
+        ControlChromeCategory::RecessedEditable,
+        cx.theme.geometry.text_field.radius,
+        false,
+    );
+    cx.scene.push_rounded_rect(
+        RectF::new(bx, by, bw, bh),
+        chrome.border_color,
+        RoundedCorners::uniform(radius),
+        LAYER_CONTENT,
+        None,
+    );
+    cx.scene.push_rounded_rect(
+        RectF::new(
+            bx + edge_thick,
+            by + edge_thick,
+            (bw - edge_thick * 2.0).max(0.0),
+            (bh - edge_thick * 2.0).max(0.0),
+        ),
+        style.inner_edge,
+        RoundedCorners::uniform((radius - edge_thick).max(0.0)),
+        LAYER_CONTENT + 1,
+        cx.scene_key,
+    );
+    let inset = edge_thick + one_px;
+    cx.scene.push_rounded_rect(
+        RectF::new(
+            bx + inset,
+            by + inset,
+            (bw - 2.0 * inset).max(0.0),
+            (bh - 2.0 * inset).max(0.0),
+        ),
+        chrome.fill.unwrap_or(cx.theme.colors.surfaces.content),
+        RoundedCorners::uniform((radius - inset).max(0.0)),
+        LAYER_CONTENT + 2,
+        None,
+    );
+    if emphasized {
+        cx.scene.push_border_rounded_rect(
+            RectF::new(bx, by, bw, bh),
+            chrome.border_color,
+            edge_thick,
+            RoundedCorners::uniform(radius),
+            crate::core::paint::LAYER_FOCUS + 1,
+            None,
+        );
+    }
+}
+
 impl Default for TextField {
     fn default() -> Self {
         Self::new()
@@ -2873,7 +3054,10 @@ impl Widget for TextField {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let (caret, selection) = if self.embedded {
+        let (caret, selection) = if self.composite_input_palette {
+            let style = cx.theme.input_chrome(ControlChromeState::Idle);
+            (style.caret, style.selection)
+        } else if self.embedded {
             (
                 cx.theme.colors.accents.primary,
                 cx.theme.colors.accents.muted,
@@ -2970,7 +3154,10 @@ impl Widget for TextField {
             if let Event::Pointer(pe) = event {
                 if cx.widget_global_rect().is_some_and(|rect| {
                     RectF::new(0.0, 0.0, rect.width, rect.height).contains(
-                        crate::core::math::Point::new(pe.local_pos.0, pe.local_pos.1),
+                        crate::core::math::Point::new(
+                            cx.composite_local_position().unwrap_or(pe.local_pos).0,
+                            cx.composite_local_position().unwrap_or(pe.local_pos).1,
+                        ),
                     )
                 }) {
                     cx.request_cursor(crate::core::event::CursorIcon::Text);
@@ -2992,7 +3179,9 @@ impl Widget for TextField {
                             return false;
                         }
                         cx.request_keyboard_capture();
-                        self.focused = true;
+                        if !self.composite_role {
+                            self.focused = true;
+                        }
 
                         // Request pointer capture for drag
                         cx.capture_pointer(PointerButton::Primary);
@@ -3006,7 +3195,10 @@ impl Widget for TextField {
                         let boundaries = self.state.layout_cache.boundaries();
                         let scroll_x = self.state.scroll_x;
                         let align_offset = self.alignment_offset();
-                        let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
+                        let x_logical = cx.composite_local_position().unwrap_or(pe.local_pos).0
+                            - padding_x
+                            - align_offset
+                            + scroll_x;
                         let hit_pos = self.hit_test_text_x(boundaries, x_logical);
 
                         // SPEC-HAL-107 §6.7: Selection reset rules
@@ -3039,7 +3231,10 @@ impl Widget for TextField {
                             let boundaries = self.state.layout_cache.boundaries();
                             let scroll_x = self.state.scroll_x;
                             let align_offset = self.alignment_offset();
-                            let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
+                            let x_logical = cx.composite_local_position().unwrap_or(pe.local_pos).0
+                                - padding_x
+                                - align_offset
+                                + scroll_x;
                             let hit_pos = self.hit_test_text_x(boundaries, x_logical);
 
                             // Update selection: anchor stays, head follows mouse
@@ -3076,7 +3271,10 @@ impl Widget for TextField {
                         let text = self.state.document.text();
                         let scroll_x = self.state.scroll_x;
                         let align_offset = self.alignment_offset();
-                        let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
+                        let x_logical = cx.composite_local_position().unwrap_or(pe.local_pos).0
+                            - padding_x
+                            - align_offset
+                            + scroll_x;
                         let hit_pos = self.hit_test_text_x(boundaries, x_logical);
                         let word = self.double_click_selection(boundaries, text, hit_pos);
 
@@ -3120,6 +3318,7 @@ impl Widget for TextField {
                     self.rebuild_layout_cache_now(cx.text_engine());
                 }
                 let range_origin = range_event.and_then(|_| self.range_destination());
+                let cursor_before = self.state.cursor.pos;
                 let boundaries = self.state.layout_cache.boundaries();
                 let eligible_navigation = self.smooth_caret_enabled
                     && !*is_repeat
@@ -3352,6 +3551,11 @@ impl Widget for TextField {
                 }
 
                 if cursor_moved {
+                    if self.state.cursor.pos != cursor_before {
+                        // HAL-101 §7: Layout owns scroll/reveal settlement. A
+                        // changed logical caret must reach it before retained Paint.
+                        cx.invalidate_layout();
+                    }
                     self.reset_caret_blink(cx);
                     if eligible_navigation {
                         match (navigation_before, self.smooth_destination()) {
@@ -3673,11 +3877,28 @@ impl Widget for TextField {
     }
 
     fn focusable(&self) -> bool {
-        self.config.is_enabled
+        self.config.is_enabled && !self.composite_role
+    }
+
+    fn paints_own_focus_indicator(&self) -> bool {
+        true
+    }
+
+    fn hit_testable(&self) -> bool {
+        !self.composite_role
     }
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
-        self.caret_animation_demand = cx.appearance_facts().map(|facts| facts.keyboard_captured());
+        let delegation = cx.composite_delegation();
+        if self.composite_role && self.composite_delegation != delegation {
+            self.snap_smooth_caret();
+        }
+        self.composite_delegation = delegation;
+        self.caret_animation_demand = if self.composite_role {
+            Some(self.composite_delegation.is_some())
+        } else {
+            cx.appearance_facts().map(|facts| facts.keyboard_captured())
+        };
         self.update_smooth_caret(cx);
     }
 
@@ -3717,7 +3938,7 @@ impl Widget for TextField {
     }
 
     fn capture_eligible(&self) -> bool {
-        self.config.is_enabled
+        self.config.is_enabled && !self.composite_role
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
@@ -4378,11 +4599,11 @@ mod smooth_caret_tests {
                             if !n.text.is_empty() {
                                 let clip = clip.expect("actual nested whole-run clip");
                                 *text = Some((n.text.clone(), clip.x + clip.width));
-                                assert_eq!(n.z_index, LAYER_CONTENT + 2);
+                                assert_eq!(n.z_index, TEXT_FIELD_TEXT_LAYER);
                             }
                             if let Some(background) = n.backgrounds.last() {
                                 *caret = Some(n.position.x + background.x_offset);
-                                assert_eq!(n.z_index, LAYER_CONTENT + 3);
+                                assert_eq!(n.z_index, TEXT_FIELD_CARET_LAYER);
                             }
                         }
                         _ => {}
@@ -4673,11 +4894,11 @@ mod smooth_caret_tests {
                                     n.position.x,
                                     clip.expect("range clip"),
                                 ));
-                                assert_eq!(n.z_index, LAYER_CONTENT + 2);
+                                assert_eq!(n.z_index, TEXT_FIELD_TEXT_LAYER);
                             }
                             if let Some(bg) = n.backgrounds.last() {
                                 *caret = Some(n.position.x + bg.x_offset);
-                                assert_eq!(n.z_index, LAYER_CONTENT + 3);
+                                assert_eq!(n.z_index, TEXT_FIELD_CARET_LAYER);
                             }
                         }
                         _ => {}

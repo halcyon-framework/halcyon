@@ -762,12 +762,7 @@ mod tests {
         let mut app = AppContext::new(theme.clone());
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
-        let screen = ScreenContext {
-            app: &mut app,
-            screens: &mut screens,
-            modals: &mut modals,
-            tree: None,
-        };
+        let screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
         binder.bind(&screen, |binding| {
             assert_eq!(binding.selection("choice").take(), Some(Some(ids[1].0)))
         });
@@ -1490,12 +1485,7 @@ mod tests {
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
         binder.bind(
-            &ScreenContext {
-                app: &mut app,
-                screens: &mut screens,
-                modals: &mut modals,
-                tree: None,
-            },
+            &ScreenContext::new(&mut app, &mut screens, &mut modals, None),
             |binding| assert_eq!(binding.selection("choice").take(), None),
         );
     }

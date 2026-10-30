@@ -85,10 +85,14 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             0,
         );
         let mut choice = ComboBox::simple(vec!["Choice".into()]);
-        choice.set_input_text("Choice".into());
+        choice
+            .set_input_text("Choice".into())
+            .expect("unmounted initial text");
         let combo = tree.add_child(root, Box::new(choice), None, 0);
         let mut choice = ComboBox::simple(vec!["Static choice".into()]);
-        choice.set_input_text("Static choice".into());
+        choice
+            .set_input_text("Static choice".into())
+            .expect("unmounted initial text");
         choice.set_text_input_enabled(false);
         let selection = tree.add_child(root, Box::new(choice), None, 0);
         let area = tree.add_child(
@@ -449,10 +453,14 @@ fn standard_inputs_preserve_metrics_and_routed_ownership() {
                 field.set_on_change(move |_| observed.set(observed.get() + 1));
                 let field = tree.add_child(root, Box::new(field), None, 0);
                 let mut combo = ComboBox::simple(vec!["Canary".into(), "Stable".into()]);
-                combo.set_input_text("Canary".into());
+                combo
+                    .set_input_text("Canary".into())
+                    .expect("unmounted initial text");
                 let editable = tree.add_child(root, Box::new(combo), None, 0);
                 let mut combo = ComboBox::simple(vec!["Canary".into(), "Stable".into()]);
-                combo.set_input_text("Stable".into());
+                combo
+                    .set_input_text("Stable".into())
+                    .expect("unmounted initial text");
                 combo.set_text_input_enabled(false);
                 let selection = tree.add_child(root, Box::new(combo), None, 0);
                 let peer = tree.add_child(root, Box::new(Label::new("Unchanged peer")), None, 0);

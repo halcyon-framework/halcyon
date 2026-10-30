@@ -1041,12 +1041,12 @@ mod tests {
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
         let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
         {
-            let mut cx = ScreenContext {
-                app: &mut app.context,
-                screens: &mut app.screens,
-                modals: &mut app.modals,
-                tree: Some(&mut tree),
-            };
+            let mut cx = ScreenContext::new(
+                &mut app.context,
+                &mut app.screens,
+                &mut app.modals,
+                Some(&mut tree),
+            );
             cx.nav_open_modal(Box::new(dialog));
         }
         app.process_nav_queue();

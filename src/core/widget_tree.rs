@@ -324,6 +324,9 @@ pub struct WidgetNode {
     pub(crate) first_child: Option<NodeId>,
     pub(crate) next_sibling: Option<NodeId>,
     concrete_mount: ConcreteWidgetMount,
+    /// HAL-101 internal role: mutable access requires its qualified engine owner.
+    pub(crate) composite_editor_child: bool,
+    pub(crate) widget_layout_lease: bool,
     rect: RectF, // Relative to parent, in logical pixels (SPEC-HAL-141: private)
     pub z_order: i16,
     /// Flex layout parameters for this node
@@ -413,6 +416,10 @@ impl WidgetNode {
     /// }
     /// ```
     pub fn widget_mut(&mut self) -> &mut dyn Widget {
+        assert!(
+            !self.composite_editor_child,
+            "HAL-101: a registered composite editor is writable only through CompositeEditorOwnerContext"
+        );
         self.widget.as_mut()
     }
 
@@ -445,6 +452,8 @@ impl WidgetNode {
             first_child: None,
             next_sibling: None,
             concrete_mount: ConcreteWidgetMount::unattached(),
+            composite_editor_child: false,
+            widget_layout_lease: false,
             rect: RectF::zero(),
             z_order,
             flex: FlexParams::default(),
@@ -505,6 +514,8 @@ pub struct WidgetTree {
     pending_widget_availability: Option<Vec<PendingWidgetAvailability>>,
     availability_targets: HashMap<TreeWidgetId, bool>,
     pending_sdf_requests: Option<Box<HashMap<TreeWidgetId, CapturedButtonSdfRequest>>>,
+    pub(crate) composite_editors:
+        Option<Box<crate::core::composite_text_edit::CompositeEditorRegistry>>,
     geometry_lifetime: Rc<()>,
     geometry_sequence: u64,
     geometry_origins: HashMap<TreeWidgetId, u64>,
@@ -994,6 +1005,7 @@ impl WidgetTree {
             pending_widget_availability: None,
             availability_targets: HashMap::new(),
             pending_sdf_requests: None,
+            composite_editors: None,
             geometry_lifetime: Rc::new(()),
             geometry_sequence: 0,
             geometry_origins: HashMap::new(),
@@ -1172,6 +1184,7 @@ impl WidgetTree {
         #[cfg(debug_assertions)]
         debug_assert!(self.verify_tree_widget_id(widget_id));
 
+        self.assemble_composite_editor(node_id);
         node_id
     }
 
@@ -1255,6 +1268,7 @@ impl WidgetTree {
         #[cfg(debug_assertions)]
         debug_assert!(self.verify_tree_widget_id(widget_id));
 
+        self.assemble_composite_editor(node_id);
         node_id
     }
 
@@ -1264,6 +1278,7 @@ impl WidgetTree {
     /// for EventRouter to clean up gesture/capture state. Call drain_pending_removals()
     /// after tree modifications to get the list and notify EventRouter.
     pub fn remove_node(&mut self, node_id: NodeId) {
+        self.retire_composite_editor(node_id);
         self.record_geometry_origin(node_id);
         if let Some(parent) = self.node(node_id).and_then(|n| n.parent) {
             self.mark_layout_dirty(parent);
@@ -1318,6 +1333,7 @@ impl WidgetTree {
         let mut to_remove = vec![node_id];
 
         while let Some(current_id) = to_remove.pop() {
+            self.retire_composite_editor(current_id);
             self.retire_control_subtree_affordances(current_id);
             self.control_subtree_orders.remove(&current_id);
             // SPEC-HAL-131A Stage 14: Unregister from typed index
@@ -3174,6 +3190,11 @@ impl WidgetTree {
 
         // Now take mutable borrow and extract widget
         let node = self.nodes.get_mut(node_id.0)?.as_mut()?;
+        assert!(
+            !node.widget_layout_lease,
+            "HAL-101 nested Widget layout lease"
+        );
+        node.widget_layout_lease = true;
         let rect = node.rect;
         let widget = std::mem::replace(&mut node.widget, Box::new(DummyWidget));
 
@@ -3214,6 +3235,7 @@ impl WidgetTree {
 
             // Update widget and rect, but keep the same tree-managed node.id
             node.widget = widget;
+            node.widget_layout_lease = false;
             node.rect = rect;
             // id_to_node mapping stays unchanged since node.id doesn't change
         }
@@ -3234,6 +3256,7 @@ impl WidgetTree {
         if self.node(node_id).is_none() {
             return;
         }
+        self.retire_composite_editor(node_id);
         self.record_geometry_origin(node_id);
         let concrete_mount = self.allocate_concrete_mount();
         let is_custom_render_participant = widget.custom_render_admission().is_some();
@@ -3261,6 +3284,8 @@ impl WidgetTree {
             node.concrete_mount.retire();
             node.widget.on_unmount();
             node.widget = widget;
+            node.composite_editor_child = false;
+            node.widget_layout_lease = false;
             node.concrete_mount = concrete_mount;
             node.widget.on_mount();
         }
@@ -3282,6 +3307,7 @@ impl WidgetTree {
         if is_custom_render_participant {
             self.custom_render_participant_nodes.push(node_id);
         }
+        self.assemble_composite_editor(node_id);
     }
 
     // ========================================================================

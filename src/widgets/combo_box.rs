@@ -4,7 +4,7 @@
 //! for its popup. All matching, filtering, ranking, and commit policy logic lives
 //! in the `SelectionResolver` (via `ResolverHandle`), never in this widget.
 //!
-//! Text editing is delegated to an internal `TextField` (owned, not in the widget tree).
+//! Text editing is delegated to the registered WidgetTree-owned TextField child.
 //! ComboBox owns focus, intercepts popup keys, and forwards all text-editing events
 //! to the TextField. TextField handles caret, selection, clipboard, undo, IME.
 //!
@@ -17,10 +17,14 @@ use crate::core::layout::{Constraints, LayoutResult};
 
 // Existing empty-input minimum; alignment measurement is independent of the query.
 const MIN_TEXT_AREA: f32 = 60.0;
+use crate::core::composite_text_edit::{
+    CompositeEditOperation, CompositeEditOutcome, CompositeEditReply, CompositeEditorId,
+};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{
     LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan, ZIndex,
 };
+use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState};
 use crate::core::widget::{
@@ -37,8 +41,11 @@ use crate::model::selection_resolver::{
 use crate::renderer::path::{Path, StrokeParams};
 use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::composite_edit_host::{
+    CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation,
+    CompositeHostStep,
+};
 use crate::widgets::scrollbar::ScrollbarV;
-use crate::widgets::text_field::TextField;
 use std::cell::Cell;
 
 // Popup geometry constants.
@@ -448,8 +455,8 @@ pub struct ComboBox {
     snapshot: OptionSnapshot,
     // Resolver (opaque, widget calls resolve() only)
     resolver: ResolverHandle,
-    // Internal TextField for text editing (owned, not in widget tree)
-    text_field: TextField,
+    // Sealed real-child relation and owned canonical draft observation.
+    text_field: CompositeEditorState,
     // Popup-transient state
     highlighted_id: Option<OptionId>,
     popup_open: Cell<bool>,
@@ -495,6 +502,8 @@ pub struct ComboBox {
     // Computed from best candidate after search intent. Rendered in muted color
     // after the typed text. Disappears when no candidate, popup closes, or conflicting input.
     ghost_completion: Option<String>,
+    // Exact current auxiliary-source qualifier, never a text editing model.
+    ghost_source: Option<(Option<u64>, Option<u64>, String)>,
     // Async search loading state. When true: popup closed, input bg = loading,
     // nav keys no-op, Enter commits only if allow_custom_value.
     // Set externally via set_loading(). Cleared when results arrive.
@@ -516,7 +525,7 @@ pub struct ComboBox {
     focus_anim: Cell<Option<TransitionHandle>>,
     /// Fired in `attempt_commit` when a value commits via the resolver.
     /// Argument: the committed value (`ExistingOption` or `CustomValue`).
-    on_committed: Option<Box<dyn Fn(&CommittedValue)>>,
+    on_committed: Option<CommitCallback>,
     /// Fired in `close_without_commit` when the popup closes without a
     /// commit (Escape, blur, focus-loss). Suppressed when a commit is
     /// already pending in `committed_latch` to avoid double-fire during
@@ -524,7 +533,192 @@ pub struct ComboBox {
     on_cancelled: Option<Box<dyn Fn()>>,
 }
 
+enum CommitCallback {
+    Public(Box<dyn Fn(&CommittedValue)>),
+    FactoryCurrent(Box<dyn Fn(String)>),
+}
+
+pub(crate) enum CompositeComboContinuation {
+    Input { search: bool },
+    Resolve { source: CommitSource },
+    Commit { value: CommittedValue },
+    Entry,
+    Observe,
+    Retire,
+}
+
 impl ComboBox {
+    /// Select shared text-entry presentation before mounting this control.
+    pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
+        self.text_field
+            .set_initial_motion(enabled)
+            .expect("composite presentation is a construction property");
+        self
+    }
+    pub(crate) fn composite_seed(&self) -> CompositeEditorSeed {
+        let mut seed = self.text_field.construction_seed();
+        seed.palette = crate::widgets::composite_edit_host::CompositeEditorPalette::InputChrome;
+        seed
+    }
+    pub(crate) fn composite_id(&self) -> Option<&CompositeEditorId> {
+        self.text_field.id.as_ref()
+    }
+    pub(crate) fn composite_bind(&mut self, id: CompositeEditorId, child: NodeId) -> bool {
+        self.text_field.bind(id, child)
+    }
+    pub(crate) fn composite_active(&self) -> bool {
+        self.in_capture
+            && self.text_input_enabled
+            && matches!(self.focus_zone, PopupFocusZone::TextInput)
+    }
+    pub(crate) fn composite_visible(&self) -> bool {
+        self.text_input_enabled
+    }
+    pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
+        crate::core::text_edit_policy::TextEditPolicy {
+            enabled: self.text_input_enabled,
+            read_only: false,
+        }
+    }
+    pub(crate) fn composite_observe(&mut self, reply: &CompositeEditReply) -> bool {
+        let applied = self.text_field.absorb(reply);
+        if applied && self.ghost_completion.is_some() {
+            self.set_ghost_completion(self.ghost_completion.clone());
+        }
+        applied
+    }
+    pub(crate) fn composite_presentation_revision(&self) -> u64 {
+        self.text_field.presentation_revision()
+    }
+
+    fn set_ghost_completion(&mut self, ghost: Option<String>) {
+        let source = ghost.as_ref().map(|_| {
+            let label = self
+                .highlighted_id
+                .and_then(|id| {
+                    self.snapshot
+                        .items
+                        .iter()
+                        .find(|(item_id, _)| *item_id == id)
+                })
+                .map(|(_, label)| label.clone())
+                .unwrap_or_default();
+            (
+                self.text_field
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.revision),
+                self.highlighted_id.map(|id| id.raw()),
+                label,
+            )
+        });
+        if self.ghost_completion != ghost || self.ghost_source != source {
+            self.text_field.change_presentation_source();
+            self.ghost_completion = ghost;
+            self.ghost_source = source;
+        }
+    }
+    pub(crate) fn composite_sync_options(
+        &mut self,
+        spec: &crate::engines::cell_source::ComboBoxCellEditorSpec,
+    ) -> bool {
+        let equal = self.snapshot.items.len() == spec.options.len()
+            && (self.option_values.is_empty()
+                || self.option_values.len() == self.snapshot.items.len())
+            && self
+                .snapshot
+                .items
+                .iter()
+                .zip(&spec.options)
+                .enumerate()
+                .all(|(index, ((id, label), (next_label, next_value)))| {
+                    let value = self
+                        .option_values
+                        .iter()
+                        .find(|(value_id, _)| value_id == id)
+                        .map(|(_, value)| value.as_str())
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or(label);
+                    *id == OptionId::from_raw(index as u64)
+                        && label == next_label
+                        && value
+                            == if next_value.is_empty() {
+                                next_label.as_str()
+                            } else {
+                                next_value.as_str()
+                            }
+                });
+        if equal {
+            return false;
+        }
+        let options: Vec<_> = spec
+            .options
+            .iter()
+            .enumerate()
+            .map(|(index, (label, value))| {
+                (
+                    OptionId::from_raw(index as u64),
+                    label.as_str(),
+                    value.as_str(),
+                )
+            })
+            .collect();
+        self.set_options_with_values(&options);
+        true
+    }
+    pub(crate) fn composite_disable_input(&mut self) -> bool {
+        let changed = self.text_input_enabled;
+        self.text_input_enabled = false;
+        changed
+    }
+    fn forward_text(&self, cx: &mut EventContext, search: bool) -> bool {
+        cx.request_composite_edit(
+            CompositeEditOperation::ForwardCurrentInput,
+            CompositeHostContinuation::Combo(CompositeComboContinuation::Input { search }),
+        )
+        .is_ok()
+    }
+    pub(crate) fn resume_composite(
+        &mut self,
+        cx: &mut EventContext,
+        continuation: CompositeComboContinuation,
+        reply: CompositeEditReply,
+    ) -> CompositeHostStep {
+        if matches!(continuation, CompositeComboContinuation::Retire) {
+            return CompositeHostStep::Done { handled: true };
+        }
+        if !self.composite_observe(&reply) {
+            return CompositeHostStep::Done {
+                handled: reply.handled,
+            };
+        }
+        match continuation {
+            CompositeComboContinuation::Input { search } => {
+                if reply.handled && search {
+                    if self.popup_open.get() {
+                        self.focus_zone = PopupFocusZone::TextInput;
+                    }
+                    self.handle_search_intent(SearchIntent {
+                        query: self.text_field.text().to_owned(),
+                        origin: SearchIntentOrigin::KeyAction,
+                    });
+                    self.ensure_highlight_visible();
+                }
+                CompositeHostStep::Done {
+                    handled: reply.handled,
+                }
+            }
+            CompositeComboContinuation::Resolve { source } => self.resolve_commit(source, cx),
+            CompositeComboContinuation::Commit { value } => {
+                self.finish_commit(value, cx);
+                CompositeHostStep::Done { handled: true }
+            }
+            CompositeComboContinuation::Entry | CompositeComboContinuation::Observe => {
+                CompositeHostStep::Done { handled: true }
+            }
+            CompositeComboContinuation::Retire => unreachable!(),
+        }
+    }
     fn set_popup_open(&mut self, open: bool, animated: bool) {
         if self.popup_open.replace(open) != open {
             self.popup_presentation.snap_requested = !animated;
@@ -553,8 +747,7 @@ impl ComboBox {
     }
 
     pub fn new(resolver: ResolverHandle) -> Self {
-        let mut text_field = TextField::new();
-        text_field.set_embedded(true);
+        let text_field = CompositeEditorState::new(TextAlign::Left, CompositeEditorFilter::Any);
         Self {
             id: WidgetInternalId::new(),
             snapshot: OptionSnapshot::empty(),
@@ -583,6 +776,7 @@ impl ComboBox {
             scrollbar_v: ScrollbarV::new(),
             option_press_active: false,
             ghost_completion: None,
+            ghost_source: None,
             loading: false,
             popup_presentation: PopupPresentation::default(),
             widest_option_px: Cell::new(0.0),
@@ -799,7 +993,7 @@ impl ComboBox {
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
         self.scrollbar_v = ScrollbarV::new();
-        self.ghost_completion = None;
+        self.set_ghost_completion(None);
         // Apply data-layer highlight hint if present
         if let Some(id) = hint {
             self.highlighted_id = Some(id);
@@ -813,9 +1007,8 @@ impl ComboBox {
     /// Set the display text shown in the ComboBox input area.
     /// Used by consumers (e.g. PropertyEditor) to project an initial
     /// selection's label so the closed control shows the current value.
-    pub fn set_input_text(&mut self, text: String) {
-        self.text_field = TextField::new().with_text(text);
-        self.text_field.set_embedded(true);
+    pub fn set_input_text(&mut self, text: String) -> Result<(), CompositeEditOutcome> {
+        self.text_field.set_initial_text(text)
     }
 
     /// One-shot retrieval: returns and clears latch.
@@ -883,14 +1076,14 @@ impl ComboBox {
                 self.highlighted_id = None;
                 self.highlight_from_hover = false;
             }
-            self.ghost_completion = None;
+            self.set_ghost_completion(None);
         } else {
             if !self.snapshot.items.is_empty() && !self.text_field.text().is_empty() {
                 self.set_popup_open(true, false);
                 self.popup_scroll_row = 0;
             }
             let query = self.text_field.text().to_owned();
-            self.ghost_completion = self.compute_ghost_completion(&query);
+            self.set_ghost_completion(self.compute_ghost_completion(&query));
         }
     }
 
@@ -938,11 +1131,18 @@ impl ComboBox {
             self.set_popup_open(false, true);
         }
 
-        self.ghost_completion = self.compute_ghost_completion(&intent.query);
+        self.set_ghost_completion(self.compute_ghost_completion(&intent.query));
     }
 
     /// Single auditable commit function. Called only on explicit user action.
     fn attempt_commit(&mut self, source: CommitSource, cx: &mut EventContext) {
+        let _ = cx.request_composite_edit(
+            CompositeEditOperation::ObserveAndActivity,
+            CompositeHostContinuation::Combo(CompositeComboContinuation::Resolve { source }),
+        );
+    }
+
+    fn resolve_commit(&mut self, source: CommitSource, cx: &mut EventContext) -> CompositeHostStep {
         let decision = {
             let entries: Vec<OptionEntry<'_>> = self
                 .snapshot
@@ -967,9 +1167,7 @@ impl ComboBox {
 
         match decision {
             ResolverDecision::Commit(value) => {
-                // Write committed value back into TextField display.
-                // TEMPORARY: Fresh TextField avoids stale cursor/selection causing char boundary panics.
-                // Long-term: mutate existing document via "replace all" edit op to preserve undo history.
+                // Reset the real child before publishing the resolver commit.
                 let display_text = match &value {
                     CommittedValue::ExistingOption(id) => self
                         .snapshot
@@ -980,44 +1178,53 @@ impl ComboBox {
                     CommittedValue::CustomValue(text) => Some(text.clone()),
                 };
                 if let Some(text) = display_text {
-                    self.text_field = TextField::new().with_text(text);
-                    self.text_field.set_embedded(true);
-                    if self.focused && self.text_input_enabled {
-                        self.text_field.on_focus(cx);
-                    }
-                    // The fresh TextField's cache is marked stale by
-                    // `with_text` and its `last_layout_width` is 0. The
-                    // framework will re-layout on the next frame, but
-                    // paint may run first — rebuild the cache NOW with
-                    // the same content width paint will see (cached from
-                    // the most recent layout pass), so paint's
-                    // `boundaries()` read does not trip `assert_fresh`.
-                    let text_width =
-                        (self.last_layout_width.get() - self.affordance_width).max(0.0);
-                    self.text_field.rebuild_layout_cache(
-                        text_width,
-                        self.input_font_size,
-                        cx.text_engine(),
-                    );
-                    cx.invalidate_layout();
+                    return CompositeHostStep::Final {
+                        operation: CompositeEditOperation::ResetAfterResolverCommit {
+                            text,
+                            select_all: false,
+                        },
+                        continuation: CompositeHostContinuation::Combo(
+                            CompositeComboContinuation::Commit { value },
+                        ),
+                    };
                 }
-                self.committed_latch = Some(value);
-                self.set_popup_open(false, true);
-                self.highlighted_id = None;
-                self.highlight_from_hover = false;
-                self.popup_scroll_row = 0;
-                self.scrollbar_v = ScrollbarV::new();
-                self.option_press_active = false;
-                self.ghost_completion = None;
-                // SPEC-HAL-328 §3.8: widget-initiated capture release on commit.
-                cx.release_keyboard_capture();
-                if let Some(cb) = self.on_committed.as_ref() {
-                    // committed_latch was just set above; unwrap is safe.
-                    cb(self.committed_latch.as_ref().unwrap());
-                }
+                self.finish_commit(value, cx);
             }
-            ResolverDecision::Reject(_) => {
-                // No fallback. No retry. No state mutation.
+            ResolverDecision::Reject(_) => {}
+        }
+        CompositeHostStep::Done { handled: true }
+    }
+
+    fn finish_commit(&mut self, value: CommittedValue, cx: &mut EventContext) {
+        self.committed_latch = Some(value);
+        self.set_popup_open(false, true);
+        self.highlighted_id = None;
+        self.highlight_from_hover = false;
+        self.popup_scroll_row = 0;
+        self.scrollbar_v = ScrollbarV::new();
+        self.option_press_active = false;
+        self.set_ghost_completion(None);
+        // SPEC-HAL-328 §3.8: widget-initiated capture release on commit.
+        cx.release_keyboard_capture();
+        if let Some(cb) = self.on_committed.as_ref() {
+            // The one callback slot fires at the original commit point. Factory
+            // values come from the current mapping, never construction captures.
+            let committed = self.committed_latch.as_ref().unwrap();
+            match cb {
+                CommitCallback::Public(cb) => cb(committed),
+                CommitCallback::FactoryCurrent(cb) => {
+                    let value = match committed {
+                        CommittedValue::ExistingOption(id) => self
+                            .option_values
+                            .iter()
+                            .find(|(option_id, _)| option_id == id)
+                            .map(|(_, value)| value.clone()),
+                        CommittedValue::CustomValue(text) => Some(text.clone()),
+                    };
+                    if let Some(value) = value {
+                        cb(value);
+                    }
+                }
             }
         }
     }
@@ -1034,7 +1241,7 @@ impl ComboBox {
         self.popup_scroll_row = 0;
         self.scrollbar_v = ScrollbarV::new();
         self.option_press_active = false;
-        self.ghost_completion = None;
+        self.set_ghost_completion(None);
         // TextField text PRESERVED (control-surface state, not popup-transient)
         // Fire on_cancelled only when the popup was actually open AND no
         // commit is pending — avoids double-fire during post-commit tear-down.
@@ -1265,7 +1472,11 @@ impl ComboBox {
     /// internal resolver. The argument is the committed value
     /// (`ExistingOption` or `CustomValue`).
     pub fn set_on_committed<F: Fn(&CommittedValue) + 'static>(&mut self, f: F) {
-        self.on_committed = Some(Box::new(f));
+        self.on_committed = Some(CommitCallback::Public(Box::new(f)));
+    }
+
+    pub(crate) fn set_factory_value_callback<F: Fn(String) + 'static>(&mut self, f: F) {
+        self.on_committed = Some(CommitCallback::FactoryCurrent(Box::new(f)));
     }
 
     /// Set the callback fired when the popup closes without a commit
@@ -1333,7 +1544,7 @@ impl Widget for ComboBox {
             max_width: (constraints.max_width - affordance_width).max(0.0),
             ..constraints
         };
-        let result = self.text_field.layout(cx, text_constraints, &[]);
+        let result = self.text_field.layout(cx, text_constraints, 0.0, 0.0);
         self.control_height = result.size.height;
 
         // ComboBox natural width: measure widest option to determine
@@ -1393,7 +1604,7 @@ impl Widget for ComboBox {
         // (boundaries, content_width, etc.) cannot find a stale cache.
         let field_width = (natural_width - affordance_width).max(0.0);
         let field_constraints = Constraints::tight(Size::new(field_width, result.size.height));
-        self.text_field.layout(cx, field_constraints, &[]);
+        self.text_field.layout(cx, field_constraints, 0.0, 0.0);
 
         // Sync scrollbar config from theme (INV-SCROLLBAR-GEOM-1: canonical sync point)
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
@@ -1559,11 +1770,7 @@ impl Widget for ComboBox {
             width: (rect.width - aw).max(0.0),
             ..rect
         };
-        if self.text_input_enabled {
-            // Embedded TextField renders text/caret/selection, no border/bg.
-            self.text_field
-                .paint_with_value_colors(cx, text_rect, style.caret, style.selection);
-        } else {
+        if !self.text_input_enabled {
             let padding_x = t.geometry.text_field.padding_x;
             let text_viewport = RectF::new(
                 text_rect.x + padding_x,
@@ -2085,19 +2292,7 @@ impl Widget for ComboBox {
                         if !self.text_input_enabled {
                             return true;
                         }
-                        let handled = self.text_field.handle_event(cx, event, phase);
-                        if handled {
-                            if self.popup_open.get() {
-                                self.focus_zone = PopupFocusZone::TextInput;
-                            }
-                            let intent = SearchIntent {
-                                query: self.text_field.text().to_owned(),
-                                origin: SearchIntentOrigin::KeyAction,
-                            };
-                            self.handle_search_intent(intent);
-                            self.ensure_highlight_visible();
-                        }
-                        handled
+                        self.forward_text(cx, true)
                     }
                 }
             }
@@ -2147,7 +2342,7 @@ impl Widget for ComboBox {
                 }
 
                 // Default: forward to TextField for text input
-                self.text_field.handle_event(cx, event, phase)
+                self.forward_text(cx, false)
             }
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
@@ -2184,7 +2379,7 @@ impl Widget for ComboBox {
                                 self.set_popup_open(false, true);
                                 self.highlighted_id = None;
                                 self.highlight_from_hover = false;
-                                self.ghost_completion = None;
+                                self.set_ghost_completion(None);
                             } else if self.has_popup_content() {
                                 self.set_popup_open(true, true);
                                 self.popup_scroll_row = 0;
@@ -2198,7 +2393,7 @@ impl Widget for ComboBox {
                             // Click on text area with popup open — close popup, position cursor
                             self.close_without_commit();
                             if self.text_input_enabled {
-                                self.text_field.handle_event(cx, event, phase);
+                                self.forward_text(cx, false);
                             }
                             if self.text_input_enabled {
                                 cx.request_focus();
@@ -2208,7 +2403,7 @@ impl Widget for ComboBox {
                         } else {
                             if self.text_input_enabled {
                                 // Click on text area — forward to TextField for cursor positioning
-                                self.text_field.handle_event(cx, event, phase);
+                                self.forward_text(cx, false);
                             }
                             if !self.popup_open.get() && self.has_popup_content() {
                                 self.set_popup_open(true, true);
@@ -2359,7 +2554,7 @@ impl Widget for ComboBox {
                         && local_x < (self.last_layout_width.get() - self.affordance_width)
                         && self.text_input_enabled
                     {
-                        self.text_field.handle_event(cx, event, phase)
+                        self.forward_text(cx, false)
                     } else {
                         false
                     }
@@ -2373,7 +2568,7 @@ impl Widget for ComboBox {
                     if !self.text_input_enabled {
                         return true;
                     }
-                    self.text_field.handle_event(cx, event, phase)
+                    self.forward_text(cx, false)
                 } else {
                     false
                 }
@@ -2381,7 +2576,7 @@ impl Widget for ComboBox {
             // Forward key-up, IME, and other events to TextField
             _ => {
                 if self.text_input_enabled {
-                    self.text_field.handle_event(cx, event, phase)
+                    self.forward_text(cx, false)
                 } else {
                     false
                 }
@@ -2429,9 +2624,10 @@ impl Widget for ComboBox {
         if self.popup_open.get() {
             self.close_without_commit();
         }
-        if self.text_input_enabled {
-            self.text_field.on_blur(cx);
-        }
+        let _ = cx.request_composite_edit(
+            CompositeEditOperation::RetireDelegation,
+            CompositeHostContinuation::Combo(CompositeComboContinuation::Retire),
+        );
         let anim = Animation {
             from: self.focus_t.get(),
             to: 0.0,
@@ -2450,7 +2646,6 @@ impl Widget for ComboBox {
         self.loading
             || self.popup_presentation.animation.is_some()
             || self.popup_presentation.target_open != self.popup_open.get()
-            || (self.text_input_enabled && self.text_field.needs_animation())
     }
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
@@ -2474,7 +2669,13 @@ impl Widget for ComboBox {
         self.in_capture = true;
         // SPEC-HAL-328 Category E: activate the embedded TextField now.
         if self.text_input_enabled {
-            self.text_field.on_focus(cx);
+            let _ = cx.request_composite_edit(
+                CompositeEditOperation::SeedForEntry {
+                    text: self.text_field.text().to_owned(),
+                    select_all: false,
+                },
+                CompositeHostContinuation::Combo(CompositeComboContinuation::Entry),
+            );
         } else {
             self.focus_zone = PopupFocusZone::OptionList;
         }
@@ -2488,9 +2689,10 @@ impl Widget for ComboBox {
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.in_capture = false;
         // SPEC-HAL-328 Category E: deactivate the embedded TextField.
-        if self.text_input_enabled {
-            self.text_field.on_blur(cx);
-        }
+        let _ = cx.request_composite_edit(
+            CompositeEditOperation::RetireDelegation,
+            CompositeHostContinuation::Combo(CompositeComboContinuation::Retire),
+        );
         if self.popup_open.get() {
             self.close_without_commit();
         }
@@ -3187,7 +3389,9 @@ mod text_z_order_tests {
                         ComboBox::simple(vec!["Alpha".into(), "Beta".into(), "Gamma".into()]);
                     combo.set_text_input_enabled(editable);
                     if !editable {
-                        combo.set_input_text(long_input.clone());
+                        combo
+                            .set_input_text(long_input.clone())
+                            .expect("unmounted initial text");
                     }
                     let node = tree.add_child(root, Box::new(combo), None, 0);
                     let owner = tree.node(node).unwrap().id;

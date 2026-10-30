@@ -701,12 +701,7 @@ mod tests {
         };
 
         {
-            let mut cx = ScreenContext {
-                app: &mut app,
-                screens: &mut screens,
-                modals: &mut modals,
-                tree: None,
-            };
+            let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
             assert!(screen.handle_input(&event, &mut cx));
         }
 

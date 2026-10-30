@@ -9952,7 +9952,9 @@ fn button_default_row_matches_fields_and_contains_theme_font() {
     button.text = None;
     let field = tree.add_child(root, Box::new(TextField::new().with_text("Field")), None, 0);
     let mut combo = ComboBox::simple(vec!["Choice".into()]);
-    combo.set_input_text("Choice".into());
+    combo
+        .set_input_text("Choice".into())
+        .expect("unmounted initial text");
     let combo = tree.add_child(root, Box::new(combo), None, 0);
     let spin = tree.add_child(root, Box::new(SpinBox::new().with_value(75)), None, 0);
     let controls = [standalone, child_button, field, combo, spin];

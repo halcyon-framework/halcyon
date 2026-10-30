@@ -2473,12 +2473,7 @@ mod tests {
             let mut app = AppContext::new(Theme::dark());
             let mut screens = ScreenStack::new();
             let mut modals = ModalStack::new();
-            let binding_cx = ScreenContext {
-                app: &mut app,
-                screens: &mut screens,
-                modals: &mut modals,
-                tree: None,
-            };
+            let binding_cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
             let mut controls = Viewport3DControlState {
                 fly: true,
                 orthographic: false,
