@@ -269,9 +269,16 @@ impl Widget for GroupBox {
         // CRITICAL: Always give child INFINITY height so it reports true intrinsic size.
         // GroupBox wraps to content - it should never constrain child height.
         // This fixes width-dependent height changes (FlowGrid rewrap during resize).
+        let content_width = (constraints.max_width - padding.left - padding.right).max(0.0);
+        // The stretched allocation must reach child Layout before it lays out
+        // descendants; set_child_rect alone cannot resize their geometry.
         let inner_constraints = Constraints::new(
-            0.0,
-            (constraints.max_width - padding.left - padding.right).max(0.0),
+            if content_width.is_finite() {
+                content_width
+            } else {
+                0.0
+            },
+            content_width,
             0.0,
             f32::INFINITY,
         );
