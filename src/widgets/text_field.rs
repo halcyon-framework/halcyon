@@ -232,6 +232,8 @@ pub struct TextField {
     /// Paint normalizes it to a whole physical-pixel advance so every mask
     /// glyph is realized at the same horizontal subpixel phase.
     password_mask_advance: Cell<f32>,
+    /// Scalar text-owner font identity, qualified during active password Layout.
+    password_mask_font_id: Option<u64>,
     /// Set true before `on_submit` fires and `release_keyboard_capture` is
     /// called from the Enter handler. Read by `on_capture_leave` to skip
     /// firing `on_cancel` on the commit path (avoiding double-dispatch).
@@ -256,6 +258,8 @@ struct SmoothCaretSpace {
     facts: FrameworkAppearanceFacts,
     delegation: Option<(u64, u64, u64)>,
     metrics: [f32; 10],
+    mask_advance: Option<f32>,
+    mask_font_id: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -272,7 +276,28 @@ struct SmoothCaret {
     pending: Option<SmoothCaretDestination>,
     snap: bool,
     boundary: Option<CaretBoundary>,
+    mask_boundary: Option<PasswordMaskBoundary>,
     range_origin: Option<SmoothCaretProjection>,
+}
+
+// Password presentation never carries a document, String, TextBinding or glyph run.
+#[derive(Clone, Copy)]
+struct PasswordMaskOrigin {
+    destination: SmoothCaretDestination,
+    count: usize,
+    previous_byte: usize,
+    advance: f32,
+}
+
+#[derive(Clone, Copy)]
+struct PasswordMaskBoundary {
+    kind: CaretBoundaryKind,
+    origin: SmoothCaretDestination,
+    destination: SmoothCaretDestination,
+    old_count: usize,
+    new_count: usize,
+    advance: f32,
+    pending: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,7 +372,7 @@ impl TextField {
     }
 
     /// Enable qualified TextField motion, or select plain presentation with false.
-    /// Ordinary fields default to enabled; embedded/password exclusions still apply.
+    /// Ordinary fields default to enabled; password motion uses only qualified masks.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.set_smooth_caret_prototype(enabled);
         self
@@ -398,6 +423,7 @@ impl TextField {
             text_align: TextAlign::Left,
             cached_paint_rect_width: Cell::new(0.0),
             password_mask_advance: Cell::new(0.0),
+            password_mask_font_id: None,
             commit_pending: false,
         }
     }
@@ -458,6 +484,7 @@ impl TextField {
             && self.smooth_caret.projection.is_none()
             && self.smooth_caret.pending.is_none()
             && self.smooth_caret.boundary.is_none()
+            && self.smooth_caret.mask_boundary.is_none()
         {
             return;
         }
@@ -466,7 +493,7 @@ impl TextField {
     }
 
     fn smooth_destination(&self) -> Option<SmoothCaretDestination> {
-        if self.has_active_selection() {
+        if self.has_active_selection() || (self.config.is_password && self.embedded) {
             return None;
         }
         self.active_caret_destination()
@@ -483,8 +510,21 @@ impl TextField {
             return None;
         }
         let cursor = self.state.cursor.pos;
-        let mut matching = cache.boundaries().iter().filter(|b| b.byte_start == cursor);
-        let x = matching.next()?.x_logical;
+        let mut matching = cache
+            .boundaries()
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.byte_start == cursor);
+        let (index, boundary) = matching.next()?;
+        let x = if self.config.is_password {
+            let advance = self.password_mask_advance.get();
+            if !advance.is_finite() || advance <= 0.0 {
+                return None;
+            }
+            index as f32 * advance
+        } else {
+            boundary.x_logical
+        };
         if matching.next().is_some() || !x.is_finite() {
             return None;
         }
@@ -497,7 +537,7 @@ impl TextField {
 
     // Called only after qualified navigation changes a fresh canonical x.
     fn record_smooth_destination(&mut self) {
-        if self.smooth_caret.boundary.is_some() {
+        if self.smooth_caret.boundary.is_some() || self.smooth_caret.mask_boundary.is_some() {
             self.snap_smooth_caret();
             return;
         }
@@ -548,7 +588,7 @@ impl TextField {
     fn motion_eligible(&self, facts: Option<FrameworkAppearanceFacts>) -> bool {
         self.smooth_caret_enabled
             && self.config.is_enabled
-            && !self.config.is_password
+            && (!self.config.is_password || !self.embedded)
             && (!self.embedded || (self.composite_role && self.composite_delegation.is_some()))
             && !self.state.is_composing()
             && self
@@ -570,6 +610,9 @@ impl TextField {
         theme: &crate::core::theme::Theme,
     ) -> Option<SmoothCaretSpace> {
         if !self.motion_eligible(Some(facts)) {
+            return None;
+        }
+        if self.config.is_password && self.password_mask_font_id.is_none() {
             return None;
         }
         let geom = theme.geometry.text_field;
@@ -600,6 +643,15 @@ impl TextField {
                 .composite_delegation
                 .map(|facts| (facts.relation, facts.session, facts.presentation_revision)),
             metrics,
+            mask_advance: self
+                .config
+                .is_password
+                .then_some(self.password_mask_advance.get()),
+            mask_font_id: if self.config.is_password {
+                self.password_mask_font_id
+            } else {
+                None
+            },
         })
     }
 
@@ -630,6 +682,7 @@ impl TextField {
             let old = std::mem::take(&mut self.smooth_caret);
             let repaint = old.projection.is_some()
                 || old.boundary.is_some()
+                || old.mask_boundary.is_some()
                 || old.pending.is_some()
                 || old.handle.is_some();
             if let Some(handle) = old.handle {
@@ -647,6 +700,10 @@ impl TextField {
             .zip(cx.theme())
             .and_then(|((geometry, facts), theme)| self.smooth_space(geometry, facts, theme));
         let old = self.smooth_caret.projection;
+        if let Some(boundary) = self.smooth_caret.mask_boundary.take() {
+            self.update_password_mask_boundary(cx, boundary, destination, space, old);
+            return;
+        }
         if let Some(boundary) = self.smooth_caret.boundary.take() {
             let old = if boundary.range.is_some() {
                 old.or(self.smooth_caret.range_origin)
@@ -736,7 +793,7 @@ impl TextField {
         }
         // No Timeline or motion-state write is permitted at this consuming gate.
         // A failed boundary paint must never fall back to a detached moving caret.
-        if self.smooth_caret.boundary.is_some() {
+        if self.smooth_caret.boundary.is_some() || self.smooth_caret.mask_boundary.is_some() {
             return canonical;
         }
         let Some(projection) = self.smooth_caret.projection else {
@@ -765,6 +822,290 @@ impl TextField {
         } else {
             canonical
         }
+    }
+
+    fn password_mask_origin(&self) -> Option<PasswordMaskOrigin> {
+        if !self.config.is_password
+            || self.embedded
+            || !self.smooth_caret_enabled
+            || self.smooth_caret.snap
+            || !self.config.is_enabled
+            || self.config.is_read_only
+            || self.state.cursor.pos != self.state.document.len()
+        {
+            return None;
+        }
+        let destination = self.smooth_destination()?;
+        let cache = &self.state.layout_cache;
+        if cache.line_count() != 1 {
+            return None;
+        }
+        let count = self.password_cluster_count();
+        let boundaries = cache.boundaries();
+        if boundaries.first()?.byte_start != 0
+            || boundaries.get(count)?.byte_start != destination.cursor
+        {
+            return None;
+        }
+        Some(PasswordMaskOrigin {
+            destination,
+            count,
+            previous_byte: boundaries.get(count.saturating_sub(1))?.byte_start,
+            advance: self.password_mask_advance.get(),
+        })
+    }
+
+    fn record_password_mask_boundary(
+        &mut self,
+        before: Option<PasswordMaskOrigin>,
+        kind: CaretBoundaryKind,
+        allowed: bool,
+    ) {
+        let pair = before.zip(self.password_mask_origin());
+        let Some((before, after)) = pair.filter(|(before, after)| {
+            allowed
+                && self.smooth_caret.boundary.is_none()
+                && before.advance == after.advance
+                && before.destination.revision < after.destination.revision
+                && match kind {
+                    CaretBoundaryKind::Reveal => {
+                        before.count.checked_add(1) == Some(after.count)
+                            && self
+                                .state
+                                .layout_cache
+                                .boundaries()
+                                .get(before.count)
+                                .is_some_and(|b| b.byte_start == before.destination.cursor)
+                    }
+                    CaretBoundaryKind::Conceal => {
+                        after.count.checked_add(1) == Some(before.count)
+                            && after.destination.cursor == before.previous_byte
+                    }
+                }
+        }) else {
+            self.snap_smooth_caret();
+            return;
+        };
+        if let Some(boundary) = self.smooth_caret.mask_boundary.as_mut() {
+            if boundary.kind != kind
+                || boundary.destination != before.destination
+                || boundary.advance != after.advance
+            {
+                self.snap_smooth_caret();
+                return;
+            }
+            if !boundary.pending {
+                boundary.origin = before.destination;
+            }
+            boundary.destination = after.destination;
+            boundary.new_count = after.count;
+            boundary.pending = true;
+        } else {
+            if self.smooth_caret.handle.is_some() {
+                // A navigation caret can still be inside fully visible masks.
+                // It is not a coherent reveal/conceal edge for a new edit.
+                self.snap_smooth_caret();
+                return;
+            }
+            self.smooth_caret.mask_boundary = Some(PasswordMaskBoundary {
+                kind,
+                origin: before.destination,
+                destination: after.destination,
+                old_count: before.count,
+                new_count: after.count,
+                advance: after.advance,
+                pending: true,
+            });
+        }
+        self.smooth_caret.pending = None;
+        self.smooth_caret.range_origin = None;
+    }
+
+    fn update_password_mask_boundary(
+        &mut self,
+        cx: &mut UpdateContext,
+        mut boundary: PasswordMaskBoundary,
+        destination: Option<SmoothCaretDestination>,
+        space: Option<SmoothCaretSpace>,
+        old: Option<SmoothCaretProjection>,
+    ) {
+        let pending = boundary.pending;
+        let expected = if pending {
+            boundary.origin
+        } else {
+            boundary.destination
+        };
+        let compatible = !self.smooth_caret.snap
+            && destination == Some(boundary.destination)
+            && self.password_mask_origin().is_some_and(|current| {
+                current.count == boundary.new_count && current.advance == boundary.advance
+            })
+            && old
+                .zip(space)
+                .is_some_and(|(old, space)| old.space == space && old.destination == expected);
+        let mut x = destination.map(|d| d.x);
+        if compatible {
+            let mut sampled = old.map(|p| p.x);
+            let mut complete = false;
+            if let Some(handle) = self.smooth_caret.handle {
+                sampled = match cx.sample_animation::<f32>(handle) {
+                    Some(AnimationSample::Active(value)) if value.is_finite() => Some(value),
+                    Some(AnimationSample::Completed(value)) if value.is_finite() => {
+                        self.smooth_caret.handle = None;
+                        complete = true;
+                        Some(value)
+                    }
+                    _ => None,
+                };
+            }
+            if let Some(from) = sampled {
+                let target = boundary.destination.x;
+                let directed = match boundary.kind {
+                    CaretBoundaryKind::Reveal => from <= target,
+                    CaretBoundaryKind::Conceal => from >= target,
+                };
+                if directed && pending && from != target {
+                    if let Some(handle) = self.smooth_caret.handle.take() {
+                        cx.cancel_animation(handle);
+                    }
+                    if let Ok(Some(handle)) =
+                        cx.try_start_animation(Animation::new(from, target, 0.060, Easing::EaseOut))
+                    {
+                        self.smooth_caret.handle = Some(handle);
+                        boundary.pending = false;
+                        self.smooth_caret.mask_boundary = Some(boundary);
+                        x = Some(from);
+                    }
+                } else if directed && !pending && !complete && self.smooth_caret.handle.is_some() {
+                    self.smooth_caret.mask_boundary = Some(boundary);
+                    x = Some(from);
+                }
+            }
+        }
+        if self.smooth_caret.mask_boundary.is_none() {
+            if let Some(handle) = self.smooth_caret.handle.take() {
+                cx.cancel_animation(handle);
+            }
+        }
+        self.smooth_caret.snap = false;
+        self.smooth_caret.pending = None;
+        self.smooth_caret.projection =
+            destination
+                .zip(space)
+                .zip(x)
+                .map(|((destination, space), x)| SmoothCaretProjection {
+                    destination,
+                    space,
+                    x,
+                });
+        if pending
+            || self.smooth_caret.mask_boundary.is_none()
+            || old.map(|p| p.x) != self.smooth_caret.projection.map(|p| p.x)
+        {
+            cx.invalidate_paint();
+        }
+    }
+
+    fn paint_password_mask_boundary(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        viewport: RectF,
+        text_top_y: f32,
+        font_size: f32,
+        caret_height: f32,
+        caret_color: Color,
+    ) -> bool {
+        if !self.config.is_password || self.embedded {
+            return false;
+        }
+        let Some(boundary) = self.smooth_caret.mask_boundary else {
+            return false;
+        };
+        let Some(projection) = self.smooth_caret.projection else {
+            return false;
+        };
+        if !self.motion_eligible(cx.appearance_facts())
+            || self.smooth_caret.snap
+            || boundary.pending
+        {
+            return false;
+        }
+        // Match the existing mask painter's physical-pixel advance before its
+        // consuming gate. No password source is shaped or stored by this path.
+        let advance = Self::password_mask_advance_for_scale(
+            cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0,
+            cx.scale_factor,
+        );
+        self.password_mask_advance.set(advance);
+        let run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
+        let font_id = run.binding.as_ref().map(|binding| binding.face().font_id());
+        if font_id.is_none() || font_id != projection.space.mask_font_id {
+            return false;
+        }
+        if !self.password_mask_origin().is_some_and(|current| {
+            current.destination == boundary.destination
+                && current.count == boundary.new_count
+                && current.advance == boundary.advance
+        }) || projection.destination != boundary.destination
+        {
+            return false;
+        }
+        let Some(geometry) = cx.own_presentation_geometry() else {
+            return false;
+        };
+        let space = cx
+            .appearance_facts()
+            .and_then(|facts| self.smooth_space(geometry, facts, cx.theme));
+        if geometry.rect != rect || space != Some(projection.space) {
+            return false;
+        }
+        let text_x = snap_to_physical(
+            viewport.x + self.alignment_offset() - self.state.scroll_x,
+            cx.scale_factor,
+        );
+        let edge = snap_to_physical(text_x + projection.x, cx.scale_factor);
+        if !edge.is_finite() || edge < viewport.x || edge > viewport.right() {
+            return false;
+        }
+        cx.scene.begin_clip(
+            RectF::new(viewport.x, viewport.y, edge - viewport.x, viewport.height),
+            None,
+        );
+        let count = match boundary.kind {
+            CaretBoundaryKind::Reveal => boundary.new_count,
+            CaretBoundaryKind::Conceal => boundary.old_count,
+        };
+        for index in 0..count {
+            cx.text_engine.draw(
+                &run,
+                text_x + index as f32 * advance,
+                text_top_y,
+                cx.theme.colors.typography.primary,
+                TEXT_FIELD_TEXT_LAYER,
+                cx.scene,
+            );
+        }
+        cx.scene.end_clip();
+        if self.text_capture(cx) && self.blink_caret_visible.get() {
+            let empty = cx.text_engine.shape("", font_size);
+            cx.text_engine.draw_with_backgrounds(
+                &empty,
+                edge,
+                text_top_y,
+                caret_color,
+                vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: cx.theme.typography.caret_thickness,
+                    height: caret_height,
+                    color: caret_color,
+                }],
+                TEXT_FIELD_CARET_LAYER,
+                cx.scene,
+            );
+        }
+        true
     }
 
     fn caret_boundary_origin(&self) -> Option<SmoothCaretDestination> {
@@ -1442,6 +1783,9 @@ impl TextField {
         caret_height: f32,
         caret_color: Color,
     ) -> bool {
+        if self.config.is_password {
+            return false;
+        }
         if self.composite_role && cx.composite_delegation() != self.composite_delegation {
             return false;
         }
@@ -1664,6 +2008,8 @@ impl TextField {
     /// Enable or disable SecureEntry password masking.
     pub fn set_password(&mut self, is_password: bool) {
         self.snap_smooth_caret();
+        self.smooth_caret.mask_boundary = None;
+        self.password_mask_font_id = None;
         if is_password {
             // SecureEntry must not retain an ordinary reveal/conceal source.
             // Keep only the scalar handle until its lawful Update cancellation.
@@ -1783,7 +2129,15 @@ impl TextField {
 
         // Draw text or placeholder with integrated selection/caret backgrounds
         let text = self.state.document.text();
-        if self.paint_caret_boundary(
+        if self.paint_password_mask_boundary(
+            cx,
+            rect,
+            text_viewport,
+            text_top_y,
+            font_size,
+            caret_height,
+            caret_color,
+        ) || self.paint_caret_boundary(
             cx,
             rect,
             text_viewport,
@@ -1903,10 +2257,18 @@ impl TextField {
                     }
 
                     if self.text_capture(cx) && self.blink_caret_visible.get() {
-                        let caret_x = snap_to_physical(
-                            text_x + self.caret_x_from_boundaries(caret_idx),
-                            cx.scale_factor,
-                        );
+                        let canonical = self.caret_x_from_boundaries(caret_idx);
+                        let font_id = mask_run
+                            .binding
+                            .as_ref()
+                            .map(|binding| binding.face().font_id());
+                        let projected =
+                            if font_id.is_some() && font_id == self.password_mask_font_id {
+                                self.painted_caret_x(cx, rect, canonical)
+                            } else {
+                                canonical
+                            };
+                        let caret_x = snap_to_physical(text_x + projected, cx.scale_factor);
                         let caret_run = cx.text_engine.shape("", font_size);
                         cx.text_engine.draw_with_backgrounds(
                             &caret_run,
@@ -2991,6 +3353,21 @@ impl Widget for TextField {
         self.descent = metrics.descent;
         self.password_mask_advance
             .set(cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0);
+        self.password_mask_font_id = if self.config.is_password
+            && !self.embedded
+            && self.smooth_caret_enabled
+            && self.config.is_enabled
+            && !self.state.is_composing()
+            && self.caret_animation_demand == Some(true)
+        {
+            cx.text_engine
+                .shape(PASSWORD_MASK_TEXT, font_size)
+                .binding
+                .as_ref()
+                .map(|binding| binding.face().font_id())
+        } else {
+            None
+        };
 
         // Text viewport width (inside padding)
         let max_width = constraints.max_width;
@@ -3066,19 +3443,13 @@ impl Widget for TextField {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let (caret, selection) = if self.composite_input_palette {
-            let style = cx.theme.input_chrome(ControlChromeState::Idle);
-            (style.caret, style.selection)
-        } else if self.embedded {
-            (
-                cx.theme.colors.accents.primary,
-                cx.theme.colors.accents.muted,
-            )
+        let style = cx.theme.input_chrome(ControlChromeState::Idle);
+        let caret = if self.embedded && !self.composite_input_palette {
+            cx.theme.colors.accents.primary
         } else {
-            let style = cx.theme.input_chrome(ControlChromeState::Idle);
-            (style.caret, style.selection)
+            style.caret
         };
-        self.paint_with_value_colors(cx, rect, caret, selection);
+        self.paint_with_value_colors(cx, rect, caret, style.selection);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -3116,7 +3487,8 @@ impl Widget for TextField {
                                 && !ke.modifiers.ctrl
                                 && !ke.modifiers.alt
                                 && !ke.modifiers.meta
-                                && self.caret_boundary_origin().is_some())
+                                && (self.caret_boundary_origin().is_some()
+                                    || self.password_mask_origin().is_some()))
                             && matches!(
                                 ke.key_code,
                                 KeyCode::Space
@@ -3418,6 +3790,7 @@ impl Widget for TextField {
                     KeyCode::Backspace => {
                         let edit_kind = delegate::edit_kind_for_backspace(&self.state.selection);
                         let boundary_origin = self.caret_boundary_origin();
+                        let mask_origin = self.password_mask_origin();
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
                         if modifiers.alt || modifiers.ctrl {
@@ -3440,7 +3813,16 @@ impl Widget for TextField {
                             self.layout_dirty.set(true);
                             self.state.layout_cache.mark_stale();
                             self.rebuild_layout_cache_now(cx.text_engine());
-                            if let Some(kind) = range_event {
+                            if self.config.is_password {
+                                self.record_password_mask_boundary(
+                                    mask_origin,
+                                    CaretBoundaryKind::Conceal,
+                                    !modifiers.shift
+                                        && !modifiers.ctrl
+                                        && !modifiers.alt
+                                        && !modifiers.meta,
+                                );
+                            } else if let Some(kind) = range_event {
                                 self.record_range_boundary(
                                     &before,
                                     range_origin,
@@ -3524,6 +3906,7 @@ impl Widget for TextField {
                         }
                         let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                         let boundary_origin = self.caret_boundary_origin();
+                        let mask_origin = self.password_mask_origin();
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
                         delegate::perform_text_insert(
@@ -3538,16 +3921,27 @@ impl Widget for TextField {
                             self.layout_dirty.set(true);
                             self.state.layout_cache.mark_stale();
                             self.rebuild_layout_cache_now(cx.text_engine());
-                            self.record_caret_boundary(
-                                &before,
-                                boundary_origin,
-                                CaretBoundaryKind::Reveal,
-                                !modifiers.shift
-                                    && !modifiers.ctrl
-                                    && !modifiers.alt
-                                    && !modifiers.meta,
-                                cx.text_engine(),
-                            );
+                            if self.config.is_password {
+                                self.record_password_mask_boundary(
+                                    mask_origin,
+                                    CaretBoundaryKind::Reveal,
+                                    !modifiers.shift
+                                        && !modifiers.ctrl
+                                        && !modifiers.alt
+                                        && !modifiers.meta,
+                                );
+                            } else {
+                                self.record_caret_boundary(
+                                    &before,
+                                    boundary_origin,
+                                    CaretBoundaryKind::Reveal,
+                                    !modifiers.shift
+                                        && !modifiers.ctrl
+                                        && !modifiers.alt
+                                        && !modifiers.meta,
+                                    cx.text_engine(),
+                                );
+                            }
                             self.record_edit(before, edit_kind, timestamp);
                             cx.invalidate_layout();
                             self.fire_on_change();
@@ -3781,6 +4175,7 @@ impl Widget for TextField {
                     self.rebuild_layout_cache_now(cx.text_engine());
                 }
                 let boundary_origin = self.caret_boundary_origin();
+                let mask_origin = self.password_mask_origin();
                 let boundaries = self.state.layout_cache.boundaries();
                 delegate::perform_text_insert(
                     self.state.document.content_mut(),
@@ -3795,15 +4190,25 @@ impl Widget for TextField {
                     self.layout_dirty.set(true);
                     self.state.layout_cache.mark_stale();
                     self.rebuild_layout_cache_now(cx.text_engine());
-                    self.record_caret_boundary(
-                        &before,
-                        boundary_origin,
-                        CaretBoundaryKind::Reveal,
-                        !text_event.modifiers.ctrl
-                            && !text_event.modifiers.alt
-                            && !text_event.modifiers.meta,
-                        cx.text_engine(),
-                    );
+                    if self.config.is_password {
+                        self.record_password_mask_boundary(
+                            mask_origin,
+                            CaretBoundaryKind::Reveal,
+                            !text_event.modifiers.ctrl
+                                && !text_event.modifiers.alt
+                                && !text_event.modifiers.meta,
+                        );
+                    } else {
+                        self.record_caret_boundary(
+                            &before,
+                            boundary_origin,
+                            CaretBoundaryKind::Reveal,
+                            !text_event.modifiers.ctrl
+                                && !text_event.modifiers.alt
+                                && !text_event.modifiers.meta,
+                            cx.text_engine(),
+                        );
+                    }
                     self.record_edit(before, edit_kind, timestamp);
                     self.fire_on_change();
                     cx.invalidate_layout();
@@ -3955,6 +4360,11 @@ impl Widget for TextField {
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.snap_smooth_caret();
+        if self.config.is_password && !self.embedded && self.smooth_caret_enabled {
+            // Resolve the constant mask's font through the existing Layout
+            // owner before admitting presentation. Capture alone is paint-only.
+            _cx.invalidate_layout();
+        }
         if self.select_all_on_capture {
             self.select_all();
         }
@@ -4426,7 +4836,7 @@ mod smooth_caret_tests {
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
     use crate::runtime::actions::ActionId;
     use crate::runtime::binding_registry::BindingRegistry;
-    use crate::widgets::{flex::Flex, label::Label};
+    use crate::widgets::{combo_box::ComboBox, flex::Flex, label::Label};
     use std::sync::Arc;
     use std::time::Instant;
 
@@ -4456,9 +4866,13 @@ mod smooth_caret_tests {
         }
 
         fn with_field(field: TextField) -> Self {
+            Self::with_widget(Box::new(field))
+        }
+
+        fn with_widget(widget: Box<dyn Widget>) -> Self {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
-            let field = tree.add_child(root, Box::new(field), None, 0);
+            let field = tree.add_child(root, widget, None, 0);
             let peer_node = tree.add_child(root, Box::new(Label::new("Unchanged peer")), None, 1);
             let owner = tree.node(field).unwrap().id;
             let peer = tree.node(peer_node).unwrap().id;
@@ -4592,6 +5006,111 @@ mod smooth_caret_tests {
             self.field()
                 .caret_x_from_boundaries(self.field().state.cursor.pos)
         }
+    }
+
+    #[test]
+    fn composite_combo_box_default_typing_keeps_textfield_motion() {
+        fn combo() -> Fixture {
+            let mut f = Fixture::with_widget(Box::new(ComboBox::simple(vec![
+                "prod-eu-west-gpu".into(),
+                "prod-us-east-gpu".into(),
+                "staging-hil".into(),
+                "bench-lab".into(),
+                "local-sim".into(),
+            ])));
+            let host = f.field;
+            f.field = f
+                .tree
+                .children(host)
+                .into_iter()
+                .find(|child| {
+                    f.tree
+                        .node(*child)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .is::<TextField>()
+                })
+                .expect("real tree-owned ComboBox TextField child");
+            assert!(f.field().smooth_caret_enabled);
+            assert!(f.field().composite_delegation.is_some());
+            f
+        }
+
+        fn type_character(f: &mut Fixture, character: char) {
+            let time = f.time;
+            f.route(FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time,
+                key_code: KeyCode::Character(character),
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            });
+            f.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time,
+                text: character.to_string(),
+                modifiers: Modifiers::default(),
+            });
+        }
+
+        let mut f = combo();
+        type_character(&mut f, 'z');
+        f.tick(0.010);
+        f.tick(0.080);
+        let origin = f.canonical_x();
+        type_character(&mut f, 'z');
+        assert_eq!(f.field().text(), "zz");
+        f.tick(0.090);
+        assert!(
+            f.field().smooth_caret.handle.is_some(),
+            "qualified ComboBox insertion"
+        );
+        assert!(f.field().smooth_caret.boundary.is_some());
+        f.tick(0.120);
+        let x = f.field().smooth_caret.projection.unwrap().x;
+        assert!(x > origin && x < f.canonical_x());
+
+        fn painted_boundary(
+            nodes: &[SceneNode],
+            clip: Option<RectF>,
+            edge: &mut Option<f32>,
+            caret: &mut Option<f32>,
+        ) {
+            for node in nodes {
+                match node {
+                    SceneNode::Clip(n) => painted_boundary(&n.children, Some(n.rect), edge, caret),
+                    SceneNode::RetainedFragment(n) => {
+                        painted_boundary(&n.children, clip, edge, caret)
+                    }
+                    SceneNode::Text(n) => {
+                        if n.text == "zz" {
+                            let clip = clip.expect("qualified whole-run reveal clip");
+                            *edge = Some(clip.x + clip.width);
+                        }
+                        if n.z_index == TEXT_FIELD_CARET_LAYER {
+                            *caret = n.backgrounds.last().map(|b| n.position.x + b.x_offset);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let child = f.tree.node(f.field).unwrap().id;
+        let (mut edge, mut caret) = (None, None);
+        painted_boundary(
+            &f.harness.local_fragment(child).unwrap(),
+            None,
+            &mut edge,
+            &mut caret,
+        );
+        assert_eq!(
+            edge, caret,
+            "actual child paint shares the moving reveal/caret edge"
+        );
+        assert!(edge.is_some());
     }
 
     #[test]
@@ -4760,11 +5279,10 @@ mod smooth_caret_tests {
         f.tick(0.110); // re-enable establishes a static origin
         assert!(f.field().smooth_caret.handle.is_none());
         let facts = f.field().smooth_caret.projection.unwrap().space.facts;
-        assert!(
-            !TextField::new()
-                .with_password(true)
-                .motion_eligible(Some(facts))
-        );
+        let mut password = TextField::new().with_password(true);
+        assert!(password.motion_eligible(Some(facts)));
+        password.embedded = true;
+        assert!(!password.motion_eligible(Some(facts)));
         assert!(
             !TextField::new()
                 .with_enabled(false)
@@ -5548,6 +6066,186 @@ mod smooth_caret_tests {
     }
 
     #[test]
+    fn password_mask_motion_keeps_scalar_source_and_shared_paint_boundary() {
+        fn check(f: &Fixture, moving: bool) {
+            fn walk(
+                nodes: &[SceneNode],
+                clip: Option<RectF>,
+                edge: &mut Option<f32>,
+                caret: &mut Option<f32>,
+            ) {
+                for node in nodes {
+                    match node {
+                        SceneNode::Text(text) => {
+                            assert!(
+                                text.text.is_empty() || text.text == PASSWORD_MASK_TEXT,
+                                "password scene contains only the constant mask and empty caret run"
+                            );
+                            if text.text == PASSWORD_MASK_TEXT {
+                                let clip = clip.unwrap();
+                                *edge = Some(clip.right());
+                            }
+                            if text.z_index == TEXT_FIELD_CARET_LAYER {
+                                *caret = text
+                                    .backgrounds
+                                    .last()
+                                    .map(|b| text.position.x + b.x_offset);
+                            }
+                        }
+                        SceneNode::Clip(n) => walk(&n.children, Some(n.rect), edge, caret),
+                        SceneNode::RetainedFragment(n) => walk(&n.children, clip, edge, caret),
+                        SceneNode::Layer(n) => walk(&n.children, clip, edge, caret),
+                        _ => {}
+                    }
+                }
+            }
+            assert!(
+                f.field().smooth_caret.boundary.is_none(),
+                "no ordinary old-source channel"
+            );
+            assert!(f.field().smooth_caret.range_origin.is_none());
+            let (mut edge, mut caret) = (None, None);
+            walk(
+                &f.harness.local_fragment(f.owner).unwrap(),
+                None,
+                &mut edge,
+                &mut caret,
+            );
+            assert!(caret.is_some());
+            if moving {
+                assert_eq!(edge, caret, "mask ink and caret share the actual clip edge");
+            }
+        }
+        let mut f = Fixture::with_field(TextField::new().with_text("qxv").with_password(true));
+        // Capture's first Layout qualifies the font; the next ordinary Update
+        // establishes its static projection before any eligible operation.
+        f.tick(0.002);
+        assert!(f.field().password_mask_font_id.is_some());
+        assert!(f.field().smooth_caret.projection.is_some());
+        let origin = f.canonical_x();
+        let time = f.time;
+        f.route(FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time,
+            key_code: KeyCode::Character('a'),
+            physical_key: PhysicalKeyCode::Unknown,
+            reservation: None,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        });
+        f.route(FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time,
+            text: "a".into(),
+            modifiers: Modifiers::default(),
+        });
+        assert_eq!(f.field().text(), "qxva");
+        f.tick(0.010);
+        let boundary = f.field().smooth_caret.mask_boundary.unwrap();
+        assert_eq!((boundary.old_count, boundary.new_count), (3, 4));
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, origin);
+        check(&f, true);
+        f.tick(0.040);
+        let x = f.field().smooth_caret.projection.unwrap().x;
+        assert!(x > origin && x < f.canonical_x());
+        check(&f, true);
+        f.tick(0.071);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.mask_boundary.is_none());
+        check(&f, false);
+
+        f.key(KeyCode::Backspace, Modifiers::default());
+        assert_eq!(f.field().text(), "qxv");
+        f.tick(0.080);
+        let first = f.field().smooth_caret.handle.unwrap();
+        f.tick(0.100);
+        check(&f, true);
+        f.key_with_repeat(KeyCode::Backspace, Modifiers::default(), true);
+        f.key_with_repeat(KeyCode::Backspace, Modifiers::default(), true);
+        assert_eq!(f.field().text(), "q");
+        f.tick(0.110);
+        let boundary = f.field().smooth_caret.mask_boundary.unwrap();
+        assert_eq!((boundary.old_count, boundary.new_count), (4, 1));
+        assert_ne!(f.field().smooth_caret.handle.unwrap(), first);
+        check(&f, true);
+        f.tick(0.171);
+        assert!(f.field().smooth_caret.handle.is_none());
+
+        f.key(KeyCode::Home, Modifiers::default());
+        assert_eq!(f.field().state.cursor.pos, 0);
+        f.tick(0.200);
+        assert!(f.field().smooth_caret.handle.is_some());
+        f.tick(0.2325);
+        let x = f.field().smooth_caret.projection.unwrap().x;
+        assert!(x > 0.0 && x < origin / 3.0);
+        check(&f, false);
+        f.tick(0.266);
+        assert!(f.field().smooth_caret.handle.is_none());
+
+        f.key(KeyCode::End, Modifiers::default());
+        f.tick(0.280);
+        assert!(f.field().smooth_caret.handle.is_some());
+        f.insert("b");
+        assert_eq!(f.field().text(), "qb");
+        f.tick(0.281);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.mask_boundary.is_none());
+        check(&f, false);
+        f.key(KeyCode::Home, Modifiers::default());
+        f.tick(0.282);
+        assert!(f.field().smooth_caret.handle.is_some());
+        assert!(f.router.handle_engine_action(
+            &mut f.tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(f.root),
+            f.domains.primary_state_mut(),
+            &mut f.text,
+            None
+        ));
+        f.tick(0.290);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.mask_boundary.is_none());
+        assert!(f.field().smooth_caret.projection.is_none());
+
+        let mut plain = Fixture::with_field(
+            TextField::new()
+                .with_text("qxv")
+                .with_password(true)
+                .with_smooth_caret_prototype(false),
+        );
+        plain.insert("a");
+        plain.tick(0.010);
+        assert!(plain.field().smooth_caret.handle.is_none());
+        assert!(plain.field().smooth_caret.mask_boundary.is_none());
+        check(&plain, false);
+
+        let mut ambiguous =
+            Fixture::with_field(TextField::new().with_text("qxv").with_password(true));
+        ambiguous.insert("ab");
+        ambiguous.tick(0.010);
+        assert_eq!(ambiguous.field().text(), "qxvab");
+        assert!(ambiguous.field().smooth_caret.handle.is_none());
+        assert!(ambiguous.field().smooth_caret.mask_boundary.is_none());
+        check(&ambiguous, false);
+
+        let mut last = Fixture::with_field(TextField::new().with_text("q").with_password(true));
+        last.tick(0.002);
+        last.key(KeyCode::Backspace, Modifiers::default());
+        assert!(last.field().text().is_empty());
+        last.tick(0.010);
+        let boundary = last.field().smooth_caret.mask_boundary.unwrap();
+        assert_eq!((boundary.old_count, boundary.new_count), (1, 0));
+        check(&last, true);
+        last.tick(0.071);
+        assert!(last.field().smooth_caret.handle.is_none());
+        last.insert("a");
+        last.tick(0.080);
+        let boundary = last.field().smooth_caret.mask_boundary.unwrap();
+        assert_eq!((boundary.old_count, boundary.new_count), (0, 1));
+        check(&last, true);
+    }
+
+    #[test]
     fn smooth_caret_scroll_and_password_snap_without_changing_logical_values() {
         let mut f = Fixture::new(true);
         f.key(KeyCode::Left, Modifiers::default());
@@ -5570,7 +6268,7 @@ mod smooth_caret_tests {
         f.tree.mark_layout_dirty(f.field);
         f.tick(0.020);
         assert!(f.field().smooth_caret.handle.is_none());
-        assert!(f.field().smooth_caret.projection.is_none());
+        assert!(f.field().smooth_caret.mask_boundary.is_none());
         assert_eq!(f.field().text(), "abc");
         assert_eq!(f.field().state.cursor.pos, 2);
     }

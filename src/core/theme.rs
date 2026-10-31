@@ -2227,10 +2227,22 @@ impl Theme {
     }
 
     pub(crate) fn input_chrome(&self, state: ControlChromeState) -> InputChrome {
-        let (surface, edge, inner, affordance, focus, selection) = if self.is_dark() {
-            (0x272829, 0x141516, 0x464749, 0x343537, 0x9b9d9f, 0x929598)
+        let (surface, edge, inner, affordance, focus) = if self.is_dark() {
+            (0x272829, 0x141516, 0x464749, 0x343537, 0x9b9d9f)
         } else {
-            (0xfafafa, 0x96989b, 0xe7e8e9, 0xe9eaeb, 0x55585b, 0x727679)
+            (0xfafafa, 0x96989b, 0xe7e8e9, 0xe9eaeb, 0x55585b)
+        };
+        let default_selection = if self.is_dark() {
+            ColorSpec::dark().accents.muted
+        } else {
+            ColorSpec::light().accents.muted
+        };
+        // Text selection shares the configured azure accent across editor hosts.
+        // An explicit selection tint remains authoritative, independently of Capture.
+        let selection = if self.colors.accents.muted != default_selection {
+            self.colors.accents.muted
+        } else {
+            self.focus_ring.capture_color
         };
         let surface = Color::from_hex(surface);
         let affordance = Color::from_hex(affordance);
@@ -2252,7 +2264,7 @@ impl Theme {
             inner_edge: Color::from_hex(inner),
             affordance,
             browsing: surface.lerp(affordance, 0.5),
-            selection: Color::from_hex(selection),
+            selection,
             caret: self.colors.typography.primary,
         }
     }
