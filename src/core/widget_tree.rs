@@ -1490,7 +1490,9 @@ impl WidgetTree {
         scale_factor: f32,
     ) -> Option<OwnedWidgetPresentationGeometry> {
         let node = self.node(node_id)?;
-        if node.layout_epoch == 0 || !scale_factor.is_finite() || scale_factor <= 0.0 {
+        // Completed constraints are recorded in every build profile; layout_epoch
+        // is debug-only paint diagnostics, not production readiness.
+        if node.last_constraints.is_none() || !scale_factor.is_finite() || scale_factor <= 0.0 {
             return None;
         }
         let finite = |r: RectF| {
@@ -4513,6 +4515,58 @@ mod tests {
         );
         assert!(tree.concrete_mount(owner).is_none());
         assert!(!tree.owns_mount_tree(&foreign_token));
+    }
+
+    #[test]
+    fn presentation_geometry_requires_completed_layout_and_survives_cached_frames() {
+        use crate::core::app::RetainedSceneTestHarness;
+        use crate::core::theme::Theme;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::widgets::{flex::Flex, label::Label};
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let child = tree.add_child(root, Box::new(Label::new("completed layout")), None, 0);
+        for node in [root, child] {
+            assert!(tree.own_presentation_geometry(node, 1.0).is_none());
+        }
+
+        let theme = Theme::default();
+        let mut text = FontManagerTextEngine::new();
+        let icons = crate::core::icons::builtin_registry();
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut frame = |tree: &mut WidgetTree| {
+            harness.frame(
+                tree,
+                root,
+                Constraints::tight(Size::new(240.0, 100.0)),
+                &theme,
+                &mut text,
+                &icons,
+            )
+        };
+        frame(&mut tree);
+        let completed = [root, child].map(|node| {
+            tree.own_presentation_geometry(node, 1.0)
+                .expect("actual layout must publish presentation geometry")
+        });
+
+        let cached_frame = frame(&mut tree);
+        assert!(!cached_frame.scene_built);
+        for (node, before) in [root, child].into_iter().zip(completed) {
+            let after = tree
+                .own_presentation_geometry(node, 1.0)
+                .expect("unchanged completed layout remains ready without restamping");
+            assert_eq!(
+                (after.rect, after.viewport, after.clip, after.root_viewport),
+                (
+                    before.rect,
+                    before.viewport,
+                    before.clip,
+                    before.root_viewport
+                )
+            );
+        }
     }
 
     #[test]
