@@ -298,6 +298,35 @@ These are documentary ideal oracles, not tests executed by this Draft. Source/ge
 
 10. **Coherent replacement/capacity/no-use.** A new full-chain source needs all levels/reservations, including still-leased prior generations. Over-budget, stale or cross-context content refuses without mixed levels or role loss. A compatible old front stays wholly old; retired/incompatible target withdraws. No-mip, absent-role, no-view and unused-V2 paths do no unrequested chain generation/work.
 
+11. **Nonconstant multiscale source and explicit-level witness.** The §12.2 temporal fixture SHALL be this deterministic1024×1024 Opaque RGBA8 sRGB source. For integer texel coordinates0<=x,y<1024, all three RGB bytes equal c(x,y) and A=255:
+
+```text
+signed_bit_k(t) = 2*((floor(t/2^k) mod 2))-1
+c(x,y) = 128
+       + 24*signed_bit_0(x) + 20*signed_bit_2(x)
+       + 16*signed_bit_4(x) + 12*signed_bit_6(x) + 8*signed_bit_8(x)
+       + 16*signed_bit_1(y) + 12*signed_bit_3(y)
+       + 8*signed_bit_5(y) + 4*signed_bit_7(y)
+```
+
+The nine independent signed-bit terms have total magnitude120, giving the exact attainable byte range[8,248]; no source clamp is needed. Generate the COMPLETE chain by §4's recursive area filter over the preceding stored level and §5's linear-light sRGB encoding/nearest-ties-even quantization. The fixture's authored V2 sampler is MAG Linear, MIN LinearMipLinear, U/V ClampToEdge, anisotropy1. These are nine distinct spatial scales, not a constant-color source or a replacement for the unchanged checker gate.
+
+An independent source-byte oracle follows the original pixel(101,307) through level-L coordinates(floor(101/2^L),floor(307/2^L)):
+
+| L | Level coordinates | Expected encoded R=G=B byte |
+|---:|---|---:|
+| 0 | (101,307) | 168 |
+| 1 | (50,153) | 147 |
+| 2 | (25,76) | 132 |
+| 3 | (12,38) | 115 |
+| 4 | (6,19) | 127 |
+| 5 | (3,9) | 144 |
+| 6 | (1,4) | 136 |
+| 7 | (0,2) | 125 |
+| 8 | (0,1) | 129 |
+
+Thus levels0..8 have nonidentical neighboring responses in this witness; levels9/10 need not be distinct. The byte sequence is a documentary generator oracle, not an executed producer or GPU result. The alternating checker in case9 becomes constant after level1: it proves linear-light generation independently, but cannot alone discriminate later LOD selection.
+
 ## 12. Exact future quality, native and performance acceptance
 
 ### 12.1 Sampling-stage numeric gate
@@ -310,9 +339,22 @@ Observe the texture-sampling stage before material factors/lighting/tone/output 
 
 ### 12.2 Temporal sampling gate
 
-Record before execution the exact opaque texture/source chain, geometry, UV/camera/projection sequence, ROI, frame identities/reprojection mapping, baseline and a predeclared reference with >=16 area samples per evaluated footprint. Reference positions/weights, source/color/filter domain, error computation and percentile estimator must be fixed in that owner-reviewed measurement record, not chosen after output is seen.
+The required source is §11 case11's NONCONSTANT multiscale1024² Opaque fixture, its exact complete role-correct chain and the authored Linear/LinearMipLinear/ClampToEdge/anisotropy1 sampler. A constant source or the post-level1 constant checker cannot substitute for this temporal LOD proof.
 
-For the120-frame controlled camera/UV footprint sweep, the95th-percentile per-pixel REPROJECTED LINEAR error relative to that reference SHALL be<=.05. Identify exactly the evaluated pixels/frames and valid correspondence; missing/out-of-domain observations cannot silently be counted as perfect samples.
+Record before execution the exact opaque texture/source chain, geometry, UV/camera/projection sequence, ROI, frame identities/reprojection mapping, baseline and a predeclared supersampled reference with >=16 independent area samples per evaluated footprint. Reference positions/weights, source/color/filter domain, error computation and percentile estimator must be fixed in that owner-reviewed measurement record, not chosen after output is seen.
+
+For each frame f=0..119, the prescribed NOMINAL isotropic source-texel footprint and LOD are:
+
+```text
+lambda_f = 8*f/119
+p_f = 2^lambda_f
+```
+
+This sweeps footprint1..256, crossing all eight adjacent mip boundaries and the fractional mip ranges. Before execution, the future test owner SHALL predeclare geometry/UV/camera and the actual ROI with qualified derivatives producing and observing those nominal footprints, exact reference-space UV positions/weights and observation stage. Evidence SHALL identify each frame's actual derivative footprint in that ROI; a requested camera path or nominal lambda alone is not observation. Missing/unqualified frames or absent LOD transitions fail or leave the proof UNVERIFIED, never become zero-error samples. Do not relabel lambda from requested exposure or choose a different path/ROI after observing output.
+
+For the120-frame controlled camera/UV footprint sweep, the95th-percentile per-pixel REPROJECTED LINEAR RGB error relative to that reference SHALL be<=.05. Identify exactly the evaluated pixels/frames and valid correspondence; missing/out-of-domain observations cannot silently be counted as perfect samples.
+
+The same fixture additionally requires actual GPU explicit-level sampling checked against independent source mip bytes at least at ALL levels0,1,2,3,4,5,6,7,8, and real gradient samples at both integer and fractional nominal LOD. Compare in the source role's correct color domain BEFORE material factors/lighting/tone/output, or use independently qualified source-bound reconstruction of that stage. Explicit-level probes remain test oracles, not replacements for §8's production gradient rule. A fixed-LOD, constant-source or no-change sweep cannot pass even if its aggregate error is low. The predeclared >=16-area-sample reference,120-frame duration, p95<=.05 criterion and separate JC native judgment remain mandatory.
 
 This numerical sampling criterion does not certify Mask silhouette, normal variance, optical exactness, complete PBR illumination or subjective beauty. A cosmetic pixel/style golden is not the acceptance method.
 

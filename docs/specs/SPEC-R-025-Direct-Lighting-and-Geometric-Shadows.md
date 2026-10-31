@@ -203,7 +203,20 @@ V_shadow = count(passing nine comparisons) / 9
 
 N_geometric and L must be actually qualified unit directions; guard dot/normal domain and proper face/source attribution. This is receiver bias only, not a new arbitrary raster depth bias. A normal valid dot in[-1,1] bounds the additive bias by33/65536 before min1. The model is a declared finite geometric-shadow approximation; it does not prove exact ray visibility or absence of acne/leaks.
 
-The selected count-of-nine rule requires nine Boolean comparison observations. A hardware comparison call using additional bilinear filtering can return a fractional result; it must not be silently called one Boolean pass or hide extra taps. Concrete pinned compiler/sampler lowering must prove the selected nine-comparison semantics. This document selects no alternate comparison/filter algorithm or public WGSL entry.
+The selected count-of-nine rule requires exactly nine independent Boolean point-depth comparison observations, each returning0 or1 at LOD0, followed by their sum divided by9. At each prescribed directional/spot grid tap or §7.3 point-cube tap, one qualified comparison-sampling observation supplies one Boolean. The normalized point tap retains its explicit per-tap cube-face lookup and face-axis depth reference; no tap is relocated or re-anchored.
+
+Both proposed group3/b3 and group3/b5 SHALL use this SAME exact comparison-sampler state:
+
+| Sampler property | Required proposed value |
+|---|---|
+| compare | GreaterEqual: depth_ref=z_compare versus the stored reverse-Z texel |
+| magFilter / minFilter / mipmapFilter | Nearest / Nearest / Nearest |
+| addressModeU / addressModeV / addressModeW | ClampToEdge / ClampToEdge / ClampToEdge |
+| minLOD / maxLOD (lodMinClamp / lodMaxClamp) | 0 / 0 |
+| maxAnisotropy | 1 |
+| Bind-group sampler category | Comparison, not arbitrary filtering or noncomparison |
+
+The Depth32Float2D-array and cube-array maps remain single-mip. No bilinear comparison filtering, hidden hardware multi-tap PCF, second spatial filter or sampler-driven fractional result may stand in for a Boolean. ClampToEdge is fixed sampler state, not permission to admit an out-of-map tap or fabricate lit visibility; §7.2 coverage/refusal remains authoritative. The [WebGPU §7.1.1 sampler contract](https://www.w3.org/TR/webgpu/) distinguishes comparison from filtering; descriptor names alone do not prove the actual observation. Concrete pinned Naga25/wgpu25/Device/backend evidence SHALL establish this exact point-comparison behavior before implementation conformance is claimed. No alternate comparison/filter algorithm, manual-depth-read replacement, fallback or public WGSL entry is selected.
 
 ### 7.2 Qualification and contact truth
 
@@ -295,9 +308,9 @@ This is a DISTINCT opt-in PBR layout, not current source, a legacy layout change
 | group3/b0 | DirectLightBlock, read-only uniform,608-byte payload |
 | group3/b1 | ShadowTransformBlock, read-only uniform,1984-byte payload |
 | group3/b2 | Depth32Float2D-array view,7 layers,1024², sample1 |
-| group3/b3 | Comparison sampler, GreaterEqual receiver rule; exact nine-test proof required |
+| group3/b3 | Comparison sampler with exact §7.1 state: GreaterEqual, mag/min/mipmap Nearest, U/V/W ClampToEdge, LOD0/0, maxAnisotropy1; nine Boolean point-test proof required |
 | group3/b4 | Depth32FloatCube-array view,4 cubes/24 layers,512², sample1 |
-| group3/b5 | Comparison sampler, same comparison contract and point-cut gate |
+| group3/b5 | Comparison sampler with the SAME exact §7.1 state as b3; original point-face/near/coverage qualification and Boolean point-test proof required |
 
 DirectLightBlock layout:
 
@@ -371,8 +384,8 @@ The source integration owner supplies truthful issuer/domain/combination evidenc
 **INV-R025-COVERAGE.** Conservative current cascade/cone/cube/near and PCF coverage includes relevant off-camera casters and all potentially lit visible receivers before work.  
 **FORBID-R025-COVERAGE.** No camera-only caster source, clipped/out-of-map lit fallback, missing far shadows or guessed target aspect/DPR.
 
-**INV-R025-PCF.** Nine Boolean comparisons/bias define visibility; point taps use the fixed base receiver's X/Y/Z-tie-owned six-chart frame, exact U table and B=T×q, with unchanged weights and ordinary cross-face lookup.  
-**FORBID-R025-PCF.** No extra hardware filter/kernel, global sphere-continuity claim, tap re-anchoring/clamp/drop/reflection/reorientation, hidden seam blend/history, other pole exclusion or false zero-seam quality claim.
+**INV-R025-PCF.** Exactly nine independent Boolean LOD0 point comparisons/bias define visibility through the SAME §7.1 GreaterEqual/Nearest/ClampToEdge/LOD0/anisotropy1 comparison state at b3 and b5; point taps use the fixed base receiver's X/Y/Z-tie-owned six-chart frame, exact U table and B=T×q, with unchanged weights and ordinary cross-face lookup.  
+**FORBID-R025-PCF.** No fractional result substituted for a Boolean, bilinear comparison filtering, extra hardware filter/kernel or second spatial filter, global sphere-continuity claim, tap re-anchoring/clamp/drop/reflection/reorientation, hidden seam blend/history, other pole exclusion or false zero-seam quality claim.
 
 **INV-R025-ABI.** Distinct profile group3/b0–5 has exact608/1984-byte blocks, fixed source/map indices, explicit zero unused data and actual stage/Device qualification.  
 **FORBID-R025-ABI.** No legacy/group2 field reuse, public WGSL/raw GPU escape, unidentified slots, unguarded indexing or automatic future fifth group.
@@ -424,6 +437,7 @@ No test/source/shader/GPU work is executed in this unit.
 | Source / CPU geometry/context | Calibration/range/RGB/r/cone boundaries, explicit invalid/missing/stale refusal, d0/R support, current source units and representability; full radiance certificate, not an isolated cap. |
 | Math / appearance/raster | Exact R-024 response/direct/AO/emission partition; spot center/penumbra/outside cubic, directional split order/endpoints, guarded normalization/grazing cases; actual f32 margins. |
 | Projection / raster/backend | HAL-355 winding/reverse-Z/Greater/clear0 and GreaterEqual bias, point1/666 versus radial1/999, all six frame centers/12 edge ties/8 corners/opposites, base-frame preservation and cross-face taps, atlas discontinuities, near-cap/cascade/target coverage. |
+| Point comparison / raster/backend | For adjacent stored depth texels0.25 and0.75 with depth_ref0.5, §7.1 point observations SHALL return1 and0 respectively. A LINEAR compare can mix those tests to a fractional value (e.g.0.5 at the midpoint), which is not one admitted Boolean. At an exact nearest-texel edge tie either Boolean may be selected, never a fractional result. Validate both b3/b5 states, 2D/spot and cross-face point taps, and exactly nine independent0/1 observations summed/9 on the pinned compiler/Device/backend; no executed proof is claimed here. |
 | ABI / context/backend | Reflect608/1984, all fields/zero slots,31 matrix/layer/cube indices, exact sampler nine-test semantics, all-zero group3 absence and aggregate Device/stage/layer/format/limit validation in Naga25/wgpu25. |
 | Shadow source / viewport | Off-camera opaque/mask occluders, material alpha cutoff/texture change, moving furniture/light invalidation, no old map with fresh source; view-only directional versus unchanged local-light reuse. |
 | Resource/lifetime | Entire fixed pools,2592 per live slot plus real overhead/in-flight history,31 face/draw bounds/9 per light, refusal without downgrade, target collapse/retirement/mount/device failures and original last-good provenance. |
