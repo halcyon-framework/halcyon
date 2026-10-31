@@ -589,7 +589,7 @@ impl RangeSlider {
             };
             let thumb_color = if self.disabled {
                 theme.colors.typography.muted
-            } else if cx.has_capture() && handle == self.focused_handle {
+            } else if cx.has_capture() && handle == active_or_focused {
                 accent.lerp(accent_hover, self.hover_t.get())
             } else {
                 rest_accent.lerp(rest_hover, self.hover_t.get())
@@ -693,6 +693,10 @@ impl RangeSlider {
         // Handle colors: dark contrasting color, brighter on hover
         let rest_handle = theme.colors.borders.strong;
         let hot_handle = theme.colors.typography.primary;
+        let active_or_focused = match self.drag_mode {
+            Some(DragMode::Handle(handle)) => handle,
+            _ => self.focused_handle,
+        };
 
         for (handle, handle_x, anim_t) in [
             (RangeHandle::Low, low_x, lt),
@@ -700,7 +704,7 @@ impl RangeSlider {
         ] {
             let handle_color = if self.disabled {
                 theme.colors.typography.muted
-            } else if cx.has_capture() && handle == self.focused_handle {
+            } else if cx.has_capture() && handle == active_or_focused {
                 accent
             } else {
                 rest_handle.lerp(hot_handle, anim_t)
@@ -720,10 +724,6 @@ impl RangeSlider {
         }
 
         if cx.has_focus_cue() && !self.disabled {
-            let active_or_focused = match self.drag_mode {
-                Some(DragMode::Handle(h)) => h,
-                _ => self.focused_handle,
-            };
             let focus_x = match active_or_focused {
                 RangeHandle::Low => low_x,
                 RangeHandle::High => high_x,

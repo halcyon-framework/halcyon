@@ -23,8 +23,10 @@ use crate::core::paragraph::TextAlign;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
+use crate::renderer::path::{Path, StrokeParams};
 use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::combo_box::PopupGeometry;
 use crate::widgets::composite_edit_host::{
     CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation,
     CompositeHostStep,
@@ -802,6 +804,25 @@ impl TagInput {
         self.popup_rows.len().min(max_rows)
     }
 
+    fn popup_geometry(&self, rect: RectF) -> Option<PopupGeometry> {
+        if !self.popup_open {
+            return None;
+        }
+        let rows = self.visible_rows();
+        if rows == 0 && self.inline_input.text().is_empty() {
+            return None;
+        }
+        Some(PopupGeometry::from_rects(
+            rect,
+            RectF::new(
+                rect.x,
+                rect.bottom(),
+                rect.width,
+                rows.max(1) as f32 * ROW_HEIGHT,
+            ),
+        ))
+    }
+
     fn max_scroll_row(&self) -> usize {
         self.filtered_ids.len().saturating_sub(self.visible_rows())
     }
@@ -853,9 +874,14 @@ impl TagInput {
         }
     }
 
-    fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
+    fn popup_row_hit(&self, local_x: f32, local_y: f32) -> Option<usize> {
         let popup_top = self.control_height;
-        if local_y < popup_top {
+        let popup_bottom = popup_top + self.visible_rows() as f32 * ROW_HEIGHT;
+        if !(local_x >= 0.0
+            && local_x < self.last_layout_width
+            && local_y >= popup_top
+            && local_y < popup_bottom)
+        {
             return None;
         }
         let local_row = ((local_y - popup_top) / ROW_HEIGHT) as usize;
@@ -1240,32 +1266,89 @@ impl Widget for TagInput {
             (rect.width - inset * 2.0).max(0.0),
             (rect.height - inset * 2.0).max(0.0),
         );
-        cx.scene.push_rounded_rect(
-            rect,
-            style.chrome.border_color,
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT - 2,
-            None,
-        );
-        cx.scene.push_rounded_rect(
-            RectF::new(
-                rect.x + edge,
-                rect.y + edge,
-                (rect.width - edge * 2.0).max(0.0),
-                (rect.height - edge * 2.0).max(0.0),
-            ),
-            style.inner_edge,
-            RoundedCorners::uniform((radius - edge).max(0.0)),
-            LAYER_CONTENT - 1,
-            None,
-        );
-        cx.scene.push_rounded_rect(
-            body,
-            bg_color,
-            RoundedCorners::uniform((radius - inset).max(0.0)),
-            LAYER_CONTENT,
-            None,
-        );
+        let joined = self
+            .popup_geometry(rect)
+            .map(|geometry| geometry.snapped(cx.scale_factor));
+        if let Some(geometry) = joined {
+            let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
+            let edge = if cx.has_capture() || cx.has_focus_cue() {
+                (style.chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
+            } else {
+                cx.one_px()
+            };
+            cx.scene.begin_clip(geometry.control, None);
+            cx.scene.push_path(
+                geometry.fill_outline(radius, edge),
+                bg_color,
+                LAYER_CONTENT - 2,
+                None,
+            );
+            cx.scene.push_stroked_path(
+                geometry.outline(radius, edge),
+                StrokeParams {
+                    width: edge.min(geometry.popup.height),
+                    ..Default::default()
+                },
+                style.chrome.border_color,
+                LAYER_CONTENT - 1,
+                None,
+            );
+            let inner_edge = if self.validation_error { cx.one_px() } else { 0.0 };
+            if inner_edge > 0.0 {
+                cx.scene.push_stroked_path(
+                    geometry.outline(radius, edge * 2.0 + inner_edge),
+                    StrokeParams {
+                        width: inner_edge,
+                        ..Default::default()
+                    },
+                    style.inner_edge,
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
+            if let Some(divider) = geometry.input_divider(edge + inner_edge, cx.one_px()) {
+                let mut path = Path::new();
+                path.move_to(divider.x, divider.y);
+                path.line_to(divider.right(), divider.y);
+                path.line_to(divider.right(), divider.bottom());
+                path.line_to(divider.x, divider.bottom());
+                path.close();
+                cx.scene.push_path(
+                    path,
+                    t.input_chrome(ControlChromeState::Idle).chrome.border_color,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+            }
+            cx.scene.end_clip();
+        } else {
+            cx.scene.push_rounded_rect(
+                rect,
+                style.chrome.border_color,
+                RoundedCorners::uniform(radius),
+                LAYER_CONTENT - 2,
+                None,
+            );
+            cx.scene.push_rounded_rect(
+                RectF::new(
+                    rect.x + edge,
+                    rect.y + edge,
+                    (rect.width - edge * 2.0).max(0.0),
+                    (rect.height - edge * 2.0).max(0.0),
+                ),
+                style.inner_edge,
+                RoundedCorners::uniform((radius - edge).max(0.0)),
+                LAYER_CONTENT - 1,
+                None,
+            );
+            cx.scene.push_rounded_rect(
+                body,
+                bg_color,
+                RoundedCorners::uniform((radius - inset).max(0.0)),
+                LAYER_CONTENT,
+                None,
+            );
+        }
         if aw > 0.0 {
             let left = (rect.right() - aw).max(body.x);
             let affordance = RectF::new(left, body.y, (body.right() - left).max(0.0), body.height);
@@ -1603,8 +1686,9 @@ impl Widget for TagInput {
 
         cx.scene.end_clip();
         self.chip_rects.set(chip_rects_out);
-        // Keep the complete host frame above its clipped content.
-        if edge > 0.0 {
+        // The joined shell already owns the open input/popup perimeter.
+        // Only the closed field needs this foreground border above its content.
+        if joined.is_none() && edge > 0.0 {
             cx.scene.push_border_rounded_rect(
                 rect,
                 style.chrome.border_color,
@@ -1796,14 +1880,10 @@ impl Widget for TagInput {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
-        if !self.popup_open {
+        let Some(hit_geometry) = self.popup_geometry(rect) else {
             return;
-        }
-        let visible_rows = self.visible_rows();
-        if visible_rows == 0 && self.inline_input.text().is_empty() {
-            return;
-        }
-        let visible_rows = visible_rows.max(1);
+        };
+        let visible_rows = self.visible_rows().max(1);
 
         let t = cx.theme;
         let font_size = t.typography.font_size;
@@ -1812,14 +1892,8 @@ impl Widget for TagInput {
         let list_colors = &t.colors.list;
 
         let popup_body_height = visible_rows as f32 * ROW_HEIGHT;
-        let popup_height = popup_body_height;
 
-        let popup_rect = RectF {
-            x: rect.x,
-            y: rect.y + rect.height,
-            width: rect.width,
-            height: popup_height,
-        };
+        let popup_rect = hit_geometry.popup;
 
         // Backdrop
         cx.register_overlay_hit_region(OverlayHitRegion {
@@ -1835,18 +1909,30 @@ impl Widget for TagInput {
             widget_id: tree_widget_id,
         });
 
-        cx.scene
-            .push_rect(popup_rect, list_colors.row_background, LAYER_OVERLAY, None);
-        cx.scene.push_border_rect(
-            popup_rect,
-            t.tag_input_chrome(ControlChromeState::Idle, false)
-                .chrome
-                .border_color,
-            1.0,
-            LAYER_OVERLAY + 5,
+        let state = if cx.has_capture() {
+            ControlChromeState::Captured
+        } else if cx.has_focus_cue() {
+            ControlChromeState::Focused
+        } else {
+            ControlChromeState::Idle
+        };
+        let style = t.tag_input_chrome(state, self.validation_error);
+        let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
+        let edge = if cx.has_capture() || cx.has_focus_cue() {
+            (style.chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
+        } else {
+            cx.one_px()
+        };
+        let geometry = hit_geometry.snapped(cx.scale_factor);
+        let corners = geometry.corners(geometry.popup, radius, edge);
+        let popup_background = t.colors.surfaces.content;
+        cx.scene.begin_clip(geometry.popup, Some(corners));
+        cx.scene.push_path(
+            geometry.fill_outline(radius, edge),
+            popup_background,
+            LAYER_OVERLAY,
             None,
         );
-        cx.scene.begin_clip(popup_rect, None);
 
         // Item rows
         let row_base_y = popup_rect.y;
@@ -1867,7 +1953,7 @@ impl Widget for TagInput {
                 y_offset: -(text_y - row_base_y),
                 width: popup_rect.width,
                 height: ROW_HEIGHT,
-                color: list_colors.row_background,
+                color: popup_background,
             }];
             cx.scene.push_text_with_backgrounds(
                 &run,
@@ -1925,9 +2011,9 @@ impl Widget for TagInput {
                             item_index.is_some() && self.highlighted_index == item_index;
 
                         let bg_color = if highlighted && enabled {
-                            t.colors.accents.background
+                            style.affordance
                         } else {
-                            list_colors.row_background
+                            popup_background
                         };
 
                         let at_limit = self
@@ -1976,7 +2062,7 @@ impl Widget for TagInput {
                         let label_color = if !enabled || (at_limit && !checked) {
                             t.colors.typography.muted
                         } else {
-                            t.colors.typography.primary
+                            list_colors.text
                         };
 
                         cx.scene.push_text_with_backgrounds(
@@ -2060,6 +2146,31 @@ impl Widget for TagInput {
                 ),
                 self.scrollbar_v.thumb_color(&t.colors),
                 LAYER_OVERLAY + 4,
+                None,
+            );
+        }
+        cx.scene.end_clip();
+        cx.scene.begin_clip(geometry.popup, None);
+        cx.scene.push_stroked_path(
+            geometry.outline(radius, edge),
+            StrokeParams {
+                width: edge.min(geometry.popup.height),
+                ..Default::default()
+            },
+            style.chrome.border_color,
+            LAYER_OVERLAY + 5,
+            None,
+        );
+        if self.validation_error {
+            let inner_edge = cx.one_px();
+            cx.scene.push_stroked_path(
+                geometry.outline(radius, edge * 2.0 + inner_edge),
+                StrokeParams {
+                    width: inner_edge,
+                    ..Default::default()
+                },
+                style.inner_edge,
+                LAYER_OVERLAY + 6,
                 None,
             );
         }
@@ -2283,7 +2394,7 @@ impl Widget for TagInput {
                         }
 
                         // Row hit — toggle item (preserve filter + highlight)
-                        if let Some(item_index) = self.popup_row_hit(local_y) {
+                        if let Some(item_index) = self.popup_row_hit(local_x, local_y) {
                             let id = self.filtered_ids[item_index];
                             self.toggle_item(id);
                             self.highlighted_index = Some(item_index);
@@ -2327,7 +2438,7 @@ impl Widget for TagInput {
                     }
                     // Popup item hover
                     if self.popup_open {
-                        if let Some(item_index) = self.popup_row_hit(local_y) {
+                        if let Some(item_index) = self.popup_row_hit(local_x, local_y) {
                             if self.highlighted_index != Some(item_index) {
                                 self.highlighted_index = Some(item_index);
                                 self.recompute_ghost();
@@ -2457,5 +2568,194 @@ impl Widget for TagInput {
 
     fn debug_type_name(&self) -> &'static str {
         "TagInput"
+    }
+}
+
+#[cfg(test)]
+mod pointer_hit_tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::event::{
+        FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, PointerButtonsState,
+        PointerDevice, WindowId,
+    };
+    use crate::core::event_router::EventRouter;
+    use crate::core::icon::IconRegistry;
+    use crate::core::layout::EdgeInsets;
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use crate::widgets::flex::Flex;
+    use std::time::Instant;
+
+    #[test]
+    fn dropdown_pointer_bounds_tag_preserves_keyboard_and_ghost() {
+        fn tag(tree: &WidgetTree, node: NodeId) -> &TagInput {
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref()
+                .unwrap()
+        }
+        fn pointer(kind: PointerEventKind, pos: Point) -> FusedInputEvent {
+            match kind {
+                PointerEventKind::Down => FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: 1,
+                },
+                PointerEventKind::Up => FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                },
+                PointerEventKind::Move => FusedInputEvent::PointerMove {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    delta: (0.0, 0.0),
+                    device: PointerDevice::Mouse,
+                    buttons: PointerButtonsState::default(),
+                },
+                _ => unreachable!(),
+            }
+        }
+
+        let mut control = TagInput::new().with_items(
+            (0..10)
+                .map(|i| TagItem {
+                    id: i + 1,
+                    label: format!("Alpine {i}"),
+                    group: Some("Group".into()),
+                    enabled: i != 2,
+                })
+                .collect(),
+        );
+        control.open_popup();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets {
+                top: 12.0,
+                left: 40.0,
+                right: 80.0,
+                bottom: 0.0,
+            })),
+            None,
+            0,
+        );
+        let node = tree.add_child(root, Box::new(control), None, 0);
+        let mut engine = FontManagerTextEngine::new();
+        RetainedSceneTestHarness::new().frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(360.0, 360.0)),
+            &Theme::light(),
+            &mut engine,
+            &IconRegistry::new(&[]),
+        );
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
+        let popup = tag(&tree, node).popup_geometry(rect).unwrap().popup;
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        let mut bindings = BindingRegistry::new();
+        let mut send = |tree: &mut WidgetTree, event| {
+            router.route_input_event(
+                tree,
+                event,
+                Some(root),
+                &mut engine,
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+        };
+        let input = Point::new(rect.x + 3.0, rect.y + rect.height * 0.5);
+        send(&mut tree, pointer(PointerEventKind::Down, input));
+        send(&mut tree, pointer(PointerEventKind::Up, input));
+        send(
+            &mut tree,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Character('a'),
+                physical_key: PhysicalKeyCode::KeyA,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+        );
+        send(
+            &mut tree,
+            FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                text: "a".into(),
+                modifiers: Modifiers::default(),
+            },
+        );
+        send(
+            &mut tree,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Down,
+                physical_key: PhysicalKeyCode::ArrowDown,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+        );
+        assert_eq!(tag(&tree, node).highlighted_index, Some(1));
+        assert_eq!(
+            tag(&tree, node).ghost_completion.as_deref(),
+            Some("lpine 1")
+        );
+        let target = Point::new(popup.x + 20.0, popup.y + ROW_HEIGHT * 4.5);
+        for outside in [
+            Point::new(popup.x - 1.0, target.y),
+            Point::new(popup.right(), target.y),
+            Point::new(target.x, popup.y - 1.0),
+            Point::new(target.x, popup.bottom()),
+        ] {
+            send(&mut tree, pointer(PointerEventKind::Move, outside));
+            assert_eq!(tag(&tree, node).highlighted_index, Some(1));
+            assert_eq!(
+                tag(&tree, node).ghost_completion.as_deref(),
+                Some("lpine 1")
+            );
+            assert!(tag(&tree, node).committed_set.is_empty());
+        }
+        let header = Point::new(target.x, popup.y + ROW_HEIGHT * 0.5);
+        send(&mut tree, pointer(PointerEventKind::Down, header));
+        let disabled = Point::new(target.x, popup.y + ROW_HEIGHT * 3.5);
+        send(&mut tree, pointer(PointerEventKind::Down, disabled));
+        assert!(tag(&tree, node).committed_set.is_empty());
+        send(&mut tree, pointer(PointerEventKind::Move, target));
+        assert_eq!(tag(&tree, node).highlighted_index, Some(3));
+        assert_eq!(
+            tag(&tree, node).ghost_completion.as_deref(),
+            Some("lpine 3")
+        );
+        send(&mut tree, pointer(PointerEventKind::Down, target));
+        assert_eq!(tag(&tree, node).committed_ids(), vec![4]);
+        send(
+            &mut tree,
+            pointer(PointerEventKind::Up, Point::new(popup.right(), target.y)),
+        );
+        assert_eq!(tag(&tree, node).committed_ids(), vec![4]);
+        assert!(tag(&tree, node).popup_open);
+        send(
+            &mut tree,
+            pointer(PointerEventKind::Down, Point::new(popup.right(), target.y)),
+        );
+        assert_eq!(tag(&tree, node).committed_ids(), vec![4]);
+        assert!(!tag(&tree, node).popup_open);
     }
 }

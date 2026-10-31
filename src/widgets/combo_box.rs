@@ -133,13 +133,21 @@ impl PopupPresentation {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct PopupGeometry {
-    control: RectF,
-    popup: RectF,
+pub(super) struct PopupGeometry {
+    pub(super) control: RectF,
+    pub(super) popup: RectF,
     full_height: f32,
 }
 
 impl PopupGeometry {
+    pub(super) fn from_rects(control: RectF, popup: RectF) -> Self {
+        Self {
+            control,
+            popup,
+            full_height: popup.height,
+        }
+    }
+
     fn direction(from: Point, to: Point) -> Point {
         let axis = |delta: f32| if delta == 0.0 { 0.0 } else { delta.signum() };
         Point::new(axis(to.x - from.x), axis(to.y - from.y))
@@ -175,7 +183,7 @@ impl PopupGeometry {
         }
     }
 
-    fn snapped(self, scale: f32) -> Self {
+    pub(super) fn snapped(self, scale: f32) -> Self {
         fn snap(rect: RectF, scale: f32) -> RectF {
             let x = snap_to_physical(rect.x, scale);
             let y = snap_to_physical(rect.y, scale);
@@ -193,7 +201,7 @@ impl PopupGeometry {
         }
     }
 
-    fn input_divider(self, edge: f32, thickness: f32) -> Option<RectF> {
+    pub(super) fn input_divider(self, edge: f32, thickness: f32) -> Option<RectF> {
         let thickness = thickness.min(self.control.height).min(self.popup.height);
         let left = self.control.x.max(self.popup.x) + edge;
         let right = self.control.right().min(self.popup.right()) - edge;
@@ -282,7 +290,7 @@ impl PopupGeometry {
             .collect()
     }
 
-    fn corners(self, rect: RectF, radius: f32, width: f32) -> RoundedCorners {
+    pub(super) fn corners(self, rect: RectF, radius: f32, width: f32) -> RoundedCorners {
         let corners = self.outline_corners(radius, width);
         let half_width = width.min(self.control.height).min(self.popup.height) * 0.5;
         let at = |x, y| {
@@ -300,7 +308,7 @@ impl PopupGeometry {
     }
 
     /// One union boundary, partitioned only by the existing main/overlay clips.
-    fn outline(self, radius: f32, width: f32) -> Path {
+    pub(super) fn outline(self, radius: f32, width: f32) -> Path {
         let corners: Vec<_> = self
             .outline_corners(radius, width)
             .into_iter()
@@ -309,7 +317,7 @@ impl PopupGeometry {
         Self::rounded_path(&corners)
     }
 
-    fn fill_outline(self, radius: f32, width: f32) -> Path {
+    pub(super) fn fill_outline(self, radius: f32, width: f32) -> Path {
         let half_width = width.min(self.control.height).min(self.popup.height) * 0.5;
         let corners: Vec<_> = self
             .outline_corners(radius, width)
@@ -1373,17 +1381,21 @@ impl ComboBox {
         self.snapshot.items.len() > self.visible_rows()
     }
 
-    /// Compute which item index the pointer is over, if any. `local_y` is in
-    /// control-local space; the popup's local top comes from `popup_local_rect`
+    /// Compute which item index the pointer is over, if any. The position is in
+    /// control-local space; the popup bounds come from `popup_local_rect`
     /// (set in `paint_overlay`), so this resolves rows whether the popup opened
     /// below the control or flipped above it. Points over the control surface
     /// fall outside the row range and return `None`.
-    fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
-        let popup_top = self.popup_local_rect.get().y;
-        if local_y < popup_top {
+    fn popup_row_hit(&self, local_x: f32, local_y: f32) -> Option<usize> {
+        let popup_rect = self.popup_local_rect.get();
+        if !(local_x >= popup_rect.x
+            && local_x < popup_rect.right()
+            && local_y >= popup_rect.y
+            && local_y < popup_rect.bottom())
+        {
             return None;
         }
-        let local_row = ((local_y - popup_top) / ROW_HEIGHT) as usize;
+        let local_row = ((local_y - popup_rect.y) / ROW_HEIGHT) as usize;
         if local_row >= self.visible_rows() {
             return None;
         }
@@ -2473,7 +2485,7 @@ impl Widget for ComboBox {
                                 return true;
                             }
                         }
-                        if let Some(row_index) = self.popup_row_hit(local_y) {
+                        if let Some(row_index) = self.popup_row_hit(local_x, local_y) {
                             // Press on option row — highlight only, commit deferred to PointerUp
                             // (Button press/release semantics: visual state on Down, activate on Up)
                             self.highlighted_id = Some(self.snapshot.items[row_index].0);
@@ -2494,8 +2506,8 @@ impl Widget for ComboBox {
                     if !self.popup_open.get() {
                         return false;
                     }
-                    let (_, local_y) = pe.local_pos;
-                    if let Some(row_index) = self.popup_row_hit(local_y) {
+                    let (local_x, local_y) = pe.local_pos;
+                    if let Some(row_index) = self.popup_row_hit(local_x, local_y) {
                         let new_id = self.snapshot.items[row_index].0;
                         if self.highlighted_id != Some(new_id) {
                             self.highlighted_id = Some(new_id);
@@ -2538,9 +2550,9 @@ impl Widget for ComboBox {
                     if pe.button != Some(PointerButton::Primary) {
                         return true;
                     }
-                    let (_, local_y) = pe.local_pos;
+                    let (local_x, local_y) = pe.local_pos;
                     if self.popup_open.get() {
-                        if let Some(row_index) = self.popup_row_hit(local_y) {
+                        if let Some(row_index) = self.popup_row_hit(local_x, local_y) {
                             self.highlighted_id = Some(self.snapshot.items[row_index].0);
                             self.attempt_commit(CommitSource::Selection, cx);
                         }
@@ -2708,6 +2720,173 @@ mod text_z_order_tests {
     use crate::core::theme::Theme;
     use crate::core::widget_tree::WidgetTree;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    #[test]
+    fn dropdown_pointer_bounds_combo_hover_and_captured_release() {
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, PointerButtonsState,
+            PointerDevice, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::layout::EdgeInsets;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::flex::Flex;
+        use std::time::Instant;
+
+        fn combo(tree: &WidgetTree, node: NodeId) -> &ComboBox {
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref()
+                .unwrap()
+        }
+        fn pointer(kind: PointerEventKind, pos: Point) -> FusedInputEvent {
+            match kind {
+                PointerEventKind::Down => FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: 1,
+                },
+                PointerEventKind::Up => FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                },
+                PointerEventKind::Move => FusedInputEvent::PointerMove {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    delta: (0.0, 0.0),
+                    device: PointerDevice::Mouse,
+                    buttons: PointerButtonsState::default(),
+                },
+                _ => unreachable!(),
+            }
+        }
+
+        let mut control = ComboBox::simple(vec![
+            "Alpha option with a wide popup label".into(),
+            "Beta".into(),
+            "Gamma".into(),
+        ]);
+        control.set_text_input_enabled(false);
+        control.set_close_on_text_click(false);
+        control.open_popup();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets {
+                top: 200.0,
+                left: 220.0,
+                right: 20.0,
+                bottom: 0.0,
+            })),
+            None,
+            0,
+        );
+        let node = tree.add_child(root, Box::new(control), None, 0);
+        let mut engine = FontManagerTextEngine::new();
+        RetainedSceneTestHarness::new().frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(360.0, 260.0)),
+            &Theme::light(),
+            &mut engine,
+            &IconRegistry::new(&[]),
+        );
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
+        let local_popup = combo(&tree, node).popup_local_rect.get();
+        assert!(local_popup.y < 0.0, "exercise an above-anchor popup");
+        assert!(local_popup.x < 0.0 && local_popup.width > rect.width);
+        let popup = RectF::new(
+            rect.x + local_popup.x,
+            rect.y + local_popup.y,
+            local_popup.width,
+            local_popup.height,
+        );
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        let mut bindings = BindingRegistry::new();
+        let mut send = |tree: &mut WidgetTree, event| {
+            router.route_input_event(
+                tree,
+                event,
+                Some(root),
+                &mut engine,
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+        };
+        let input = Point::new(rect.x + 3.0, rect.y + rect.height * 0.5);
+        send(&mut tree, pointer(PointerEventKind::Down, input));
+        send(&mut tree, pointer(PointerEventKind::Up, input));
+        send(
+            &mut tree,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Home,
+                physical_key: PhysicalKeyCode::Home,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+        );
+        let keyboard_id = combo(&tree, node).highlighted_id;
+        assert_eq!(keyboard_id, Some(combo(&tree, node).snapshot.items[0].0));
+        assert!(!combo(&tree, node).highlight_from_hover);
+        let second = Point::new(popup.x + 20.0, popup.y + ROW_HEIGHT * 1.5);
+        for outside in [
+            Point::new(popup.x - 1.0, second.y),
+            Point::new(popup.right(), second.y),
+            Point::new(second.x, popup.y - 1.0),
+            Point::new(second.x, popup.bottom()),
+        ] {
+            send(&mut tree, pointer(PointerEventKind::Move, outside));
+            assert_eq!(combo(&tree, node).highlighted_id, keyboard_id);
+            assert!(!combo(&tree, node).highlight_from_hover);
+            assert!(matches!(
+                combo(&tree, node).focus_zone,
+                PopupFocusZone::OptionList
+            ));
+        }
+        let second_id = combo(&tree, node).snapshot.items[1].0;
+        for outside_x in [popup.x - 1.0, popup.right()] {
+            // Enter from a different row: same-row motion preserves press/keyboard ownership.
+            send(
+                &mut tree,
+                pointer(
+                    PointerEventKind::Move,
+                    Point::new(second.x, popup.y + ROW_HEIGHT * 0.5),
+                ),
+            );
+            send(&mut tree, pointer(PointerEventKind::Move, second));
+            assert_eq!(combo(&tree, node).highlighted_id, Some(second_id));
+            assert!(combo(&tree, node).highlight_from_hover);
+            let outside = Point::new(outside_x, second.y);
+            send(&mut tree, pointer(PointerEventKind::Move, outside));
+            assert_eq!(combo(&tree, node).highlighted_id, None);
+            send(&mut tree, pointer(PointerEventKind::Down, second));
+            assert!(combo(&tree, node).option_press_active);
+            send(&mut tree, pointer(PointerEventKind::Up, outside));
+            assert!(!combo(&tree, node).option_press_active);
+            assert!(combo(&tree, node).committed_latch.is_none());
+            assert!(combo(&tree, node).popup_open.get());
+        }
+        send(&mut tree, pointer(PointerEventKind::Down, second));
+        send(&mut tree, pointer(PointerEventKind::Up, second));
+        assert_eq!(
+            combo(&tree, node).committed_value_string().as_deref(),
+            Some("Beta")
+        );
+        assert!(!combo(&tree, node).popup_open.get());
+    }
 
     fn collect<'a>(
         nodes: &'a [SceneNode],

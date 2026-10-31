@@ -18,7 +18,9 @@ use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::date_time::{CalendarView, CivilDateBounds, DateTimeSelectionState};
 use crate::model::date_value::DateValue;
 use crate::model::time_value::{TimeDisplayMode, TimeValue};
+use crate::renderer::path::StrokeParams;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::widgets::combo_box::PopupGeometry;
 use crate::widgets::scrollbar::ScrollbarV;
 
 pub use crate::model::date_time::{
@@ -155,25 +157,19 @@ struct PopupPlacement {
 }
 
 impl PopupPlacement {
-    fn new(anchor: RectF, scroll: (f32, f32), viewport: (f32, f32), size: Size, gap: f32) -> Self {
+    fn new(anchor: RectF, scroll: (f32, f32), viewport: (f32, f32), size: Size) -> Self {
         let anchor_window = RectF::new(
             anchor.x - scroll.0,
             anchor.y - scroll.1,
             anchor.width,
             anchor.height,
         );
-        let (slot, above) = compute_popup_rect(
+        let (window, _) = compute_popup_rect(
             anchor_window,
             size.width,
-            size.height + gap,
+            size.height,
             viewport.0,
             viewport.1,
-        );
-        let window = RectF::new(
-            slot.x,
-            slot.y + if above { 0.0 } else { gap },
-            size.width,
-            size.height,
         );
         let paint = RectF::new(
             window.x + scroll.0,
@@ -186,6 +182,20 @@ impl PopupPlacement {
             window,
             anchor_window,
         }
+    }
+
+    fn chrome_geometry(&self, anchor: RectF, scale: f32) -> PopupGeometry {
+        let mut geometry = PopupGeometry::from_rects(anchor, self.paint).snapped(scale);
+        // Both clip scopes share the same physical attachment edge, including
+        // above-placement subtraction at fractional device scales.
+        if self.paint.y < anchor.y {
+            geometry.popup.height = geometry.control.y - geometry.popup.y;
+        } else {
+            let bottom = geometry.popup.bottom();
+            geometry.popup.y = geometry.control.bottom();
+            geometry.popup.height = bottom - geometry.popup.y;
+        }
+        geometry
     }
 }
 
@@ -1100,6 +1110,15 @@ impl DateTimePicker {
             .push_text_with_backgrounds(&run, x, y, color, vec![], z, None);
     }
 
+    fn popup_placement(&self, cx: &PaintContext, rect: RectF) -> PopupPlacement {
+        PopupPlacement::new(
+            rect,
+            cx.cumulative_scroll_offset_for_paint(),
+            cx.viewport_size(),
+            self.geometry.size,
+        )
+    }
+
     fn translated(rect: RectF, origin: RectF) -> RectF {
         RectF::new(
             rect.x + origin.x,
@@ -1381,21 +1400,54 @@ impl Widget for DateTimePicker {
             theme.geometry.text_field.radius,
             false,
         );
-        cx.scene.push_rounded_rect(
-            rect,
-            style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT,
-            cx.scene_key,
-        );
-        cx.scene.push_border_rounded_rect(
-            rect,
-            style.chrome.border_color,
-            style.chrome.border_width,
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT + 1,
-            None,
-        );
+        if self.popup_open {
+            let placement = self.popup_placement(cx, rect);
+            let geometry = placement.chrome_geometry(rect, cx.scale_factor);
+            let edge = (style.chrome.border_width * cx.scale_factor).round().max(1.0)
+                / cx.scale_factor;
+            cx.scene.begin_clip(geometry.control, None);
+            cx.scene.push_path(
+                geometry.fill_outline(radius, edge),
+                style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
+                LAYER_CONTENT,
+                cx.scene_key,
+            );
+            cx.scene.push_stroked_path(
+                geometry.outline(radius, edge),
+                StrokeParams {
+                    width: edge.min(geometry.popup.height),
+                    ..Default::default()
+                },
+                style.chrome.border_color,
+                LAYER_CONTENT + 1,
+                None,
+            );
+            if let Some(divider) = geometry.input_divider(edge, cx.one_px()) {
+                cx.scene.push_rect(
+                    divider,
+                    theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
+                    LAYER_CONTENT + 2,
+                    None,
+                );
+            }
+            cx.scene.end_clip();
+        } else {
+            cx.scene.push_rounded_rect(
+                rect,
+                style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
+                RoundedCorners::uniform(radius),
+                LAYER_CONTENT,
+                cx.scene_key,
+            );
+            cx.scene.push_border_rounded_rect(
+                rect,
+                style.chrome.border_color,
+                style.chrome.border_width,
+                RoundedCorners::uniform(radius),
+                LAYER_CONTENT + 1,
+                None,
+            );
+        }
         let affordance_width = theme.geometry.combo_box.affordance_width;
         let padding = theme.geometry.text_field.padding_x;
         let text_rect = RectF::new(
@@ -1446,13 +1498,7 @@ impl Widget for DateTimePicker {
             return;
         }
         let (viewport_width, viewport_height) = cx.viewport_size();
-        let placement = PopupPlacement::new(
-            rect,
-            cx.cumulative_scroll_offset_for_paint(),
-            (viewport_width, viewport_height),
-            self.geometry.size,
-            cx.theme.geometry.time_picker.popup_padding * 0.5,
-        );
+        let placement = self.popup_placement(cx, rect);
         let popup = placement.paint;
         self.popup_rect.set(placement.window);
         cx.register_overlay_hit_region(OverlayHitRegion {
@@ -1476,47 +1522,31 @@ impl Widget for DateTimePicker {
             theme.geometry.combo_box.radius,
             false,
         );
-        let elevation = theme.shadows.elevation[1];
-        for (offset, blur, alpha) in [
-            (
-                elevation.near_offset_y,
-                elevation.near_blur,
-                elevation.near_alpha,
-            ),
-            (
-                elevation.far_offset_y,
-                elevation.far_blur,
-                elevation.far_alpha,
-            ),
-        ] {
-            cx.paint_drop_shadow_spread(
-                popup,
-                radius,
-                (0.0, offset),
-                blur,
-                0.0,
-                Color::from_srgb(0.0, 0.0, 0.0, alpha),
-                LAYER_OVERLAY,
-            );
-        }
-        // Strict overlay ladder: theme shadow < surface < row fills < edges < text.
-        cx.scene.push_rounded_rect(
-            popup,
-            style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
-            RoundedCorners::uniform(radius),
+        let chrome_style = theme.input_chrome(if cx.has_capture() {
+            ControlChromeState::Captured
+        } else if cx.has_focus_cue() {
+            ControlChromeState::Focused
+        } else {
+            ControlChromeState::Idle
+        });
+        let chrome_radius = theme.chrome_radius(
+            ControlChromeCategory::RecessedEditable,
+            theme.geometry.text_field.radius,
+            false,
+        );
+        let edge = (chrome_style.chrome.border_width * cx.scale_factor).round().max(1.0)
+            / cx.scale_factor;
+        let geometry = placement.chrome_geometry(rect, cx.scale_factor);
+        let corners = geometry.corners(geometry.popup, chrome_radius, edge);
+        // A separate popup shadow would cross the joined attachment. The
+        // existing overlay scope carries only this part of the shared shell.
+        cx.scene.begin_clip(geometry.popup, Some(corners));
+        cx.scene.push_path(
+            geometry.fill_outline(chrome_radius, edge),
+            chrome_style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
             LAYER_OVERLAY + 1,
             None,
         );
-        cx.scene.push_border_rounded_rect(
-            popup,
-            theme.colors.borders.default,
-            cx.one_px(),
-            RoundedCorners::uniform(radius),
-            LAYER_OVERLAY + 3,
-            None,
-        );
-        cx.scene
-            .begin_clip(popup, Some(RoundedCorners::uniform(radius)));
         let fill_z = LAYER_OVERLAY + 2;
         let text_z = LAYER_OVERLAY + 4;
         let padding = theme.geometry.time_picker.popup_padding;
@@ -1873,6 +1903,18 @@ impl Widget for DateTimePicker {
                 text_z,
             );
         }
+        cx.scene.end_clip();
+        cx.scene.begin_clip(geometry.popup, None);
+        cx.scene.push_stroked_path(
+            geometry.outline(chrome_radius, edge),
+            StrokeParams {
+                width: edge.min(geometry.popup.height),
+                ..Default::default()
+            },
+            chrome_style.chrome.border_color,
+            LAYER_OVERLAY + 3,
+            None,
+        );
         cx.scene.end_clip();
     }
 
@@ -3020,6 +3062,7 @@ mod tests {
             pollster::block_on(WgpuRenderer::new_headless()).expect("real text owner required");
         let theme = Theme::light();
         let icons = crate::core::icons::builtin_registry();
+        let mut opened_above_and_below = [false; 2];
         for (viewport_height, scroll_y) in [(600.0, 0.0), (600.0, 116.0), (700.0, 116.0)] {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(
@@ -3133,6 +3176,14 @@ mod tests {
             assert!(popup.contains_point(point.x, point.y));
             assert!(popup.x >= 0.0 && popup.right() <= 900.0);
             assert!(popup.y >= 0.0 && popup.bottom() <= viewport_height);
+            let anchor_top = anchor.y - offset.1;
+            if popup.y < anchor_top {
+                assert_eq!(popup.bottom(), anchor_top);
+                opened_above_and_below[0] = true;
+            } else {
+                assert_eq!(popup.y, anchor_top + anchor.height);
+                opened_above_and_below[1] = true;
+            }
             route(
                 &mut tree,
                 &mut renderer,
@@ -3171,6 +3222,7 @@ mod tests {
             assert_eq!(control.working(), DateTimeSelection::Date(date(3)));
             assert_eq!(control.value(), DateTimeSelection::Date(date(2)));
         }
+        assert_eq!(opened_above_and_below, [true, true]);
     }
 
     #[test]
