@@ -2072,6 +2072,223 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
     paint(&mut tree, &mut renderer, &labels, &labels[1..3]);
 }
 
+#[test]
+fn date_time_picker_routed_draft_commit_and_overlay_execute() {
+    use crate::core::event::InteractionDomains;
+    use crate::model::date_time::{DateTimeSelection, DateTimeValue};
+    use crate::model::date_value::DateValue;
+    use crate::model::time_value::{TimeDisplayMode, TimeValue};
+    use crate::widgets::date_time_picker::DateTimePicker;
+
+    const W: u32 = 900;
+    const H: u32 = 560;
+    let (mut renderer, compositor, surface) = setup_with_size_and_scale(W, H, 1.0)
+        .expect("date/time picker owner proof requires a real adapter and readback");
+    let date = |day| DateValue::new(2026, 11, day).unwrap();
+    let point = |day, hour| DateTimeValue::new(date(day), TimeValue::new(hour, 7, None)).unwrap();
+    let values = [
+        DateTimeSelection::Date(date(2)),
+        DateTimeSelection::Time(TimeValue::new(9, 7, None)),
+        DateTimeSelection::DateTime(point(2, 9)),
+        DateTimeSelection::DateRange {
+            start: date(2),
+            end: date(4),
+        },
+        DateTimeSelection::DateTimeRange {
+            start: point(2, 9),
+            end: point(4, 11),
+        },
+    ];
+    let theme = Theme::light();
+    let icons = builtin_registry();
+    let constraints = Constraints::tight(Size::new(W as f32, H as f32));
+    for value in values {
+        let commits = Rc::new(Cell::new(0));
+        let received = Rc::clone(&commits);
+        let picker = DateTimePicker::new(value)
+            .unwrap()
+            .with_steps(1, 15)
+            .unwrap()
+            .with_display_mode(TimeDisplayMode::H12)
+            .on_commit(move |_| received.set(received.get() + 1));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let node = tree.add_child(root, Box::new(picker), None, 0);
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let mut frame =
+            |tree: &mut WidgetTree, renderer: &mut WgpuRenderer, domains: &InteractionDomains| {
+                harness.frame_with_appearance(
+                    tree,
+                    root,
+                    constraints,
+                    &theme,
+                    renderer.text_engine_mut(),
+                    &icons,
+                    domains,
+                    WindowId::PRIMARY,
+                )
+            };
+        frame(&mut tree, &mut renderer, &domains);
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
+        let mut dispatch = |tree: &mut WidgetTree,
+                            renderer: &mut WgpuRenderer,
+                            domains: &mut InteractionDomains,
+                            event: FusedInputEvent| {
+            // app.rs dispatch_engine_action owns Capture Escape before ordinary
+            // EventRouter delivery. Exercise that same engine handler here;
+            // this retained/GPU fixture is not a native App::run proof.
+            if matches!(
+                &event,
+                FusedInputEvent::KeyDown {
+                    key_code: KeyCode::Escape,
+                    ..
+                }
+            ) {
+                assert!(router.handle_engine_action(
+                    tree,
+                    crate::runtime::actions::ActionId::RELEASE_CAPTURE,
+                    Some(root),
+                    domains.primary_state_mut(),
+                    renderer.text_engine_mut(),
+                    None,
+                ));
+                return;
+            }
+            router.route_input_event(
+                tree,
+                event,
+                Some(root),
+                renderer.text_engine_mut(),
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+        };
+        let pointer_down = |pos| FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        };
+        let key = |key_code| FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code,
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+            reservation: None,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        };
+        let trigger = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        dispatch(
+            &mut tree,
+            &mut renderer,
+            &mut domains,
+            pointer_down(trigger),
+        );
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        assert_eq!(
+            domains.primary_state().focus_manager.focused(),
+            Some(tree.node(node).unwrap().id)
+        );
+        let open = frame(&mut tree, &mut renderer, &domains);
+        let mut apply = None;
+        visit_scene_nodes(&open.scene_root, &mut |node| {
+            if let SceneNode::Text(text) = node {
+                if text.text == "Apply" {
+                    assert_eq!(text.z_index, LAYER_OVERLAY + 4);
+                    apply = Some(Point::new(
+                        text.position.x + 2.0,
+                        text.position.y + theme.typography.font_size / 2.0,
+                    ));
+                }
+            }
+        });
+        assert!(
+            apply.is_some(),
+            "routed capture must realize the popup for {value:?}"
+        );
+        let mut scene = control_order_scene(&open);
+        scene.clear_color = theme.colors.surfaces.base0.into();
+        let output = render_scene_at_scale(&mut renderer, &compositor, surface, scene, 1.0);
+        assert_eq!(output.len(), W as usize * H as usize * 4);
+
+        // Route an actual edit, then Escape: the working selection survives but
+        // neither the committed value nor the application callback changes.
+        dispatch(
+            &mut tree,
+            &mut renderer,
+            &mut domains,
+            key(if value.mode().has_date() {
+                KeyCode::Right
+            } else {
+                KeyCode::Down
+            }),
+        );
+        let working = tree
+            .node(node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<DateTimePicker>()
+            .unwrap()
+            .working();
+        assert_ne!(working, value);
+        dispatch(&mut tree, &mut renderer, &mut domains, key(KeyCode::Escape));
+        let closed = frame(&mut tree, &mut renderer, &domains);
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        assert_eq!(commits.get(), 0);
+        let picker = tree
+            .node(node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<DateTimePicker>()
+            .unwrap();
+        assert_eq!(picker.value(), value);
+        assert_eq!(picker.working(), working);
+        visit_scene_nodes(&closed.scene_root, &mut |node| {
+            if let SceneNode::Text(text) = node {
+                assert_ne!(text.text, "Apply");
+            }
+        });
+        dispatch(
+            &mut tree,
+            &mut renderer,
+            &mut domains,
+            pointer_down(trigger),
+        );
+        frame(&mut tree, &mut renderer, &domains);
+        dispatch(&mut tree, &mut renderer, &mut domains, key(KeyCode::Enter));
+        assert_eq!(
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<DateTimePicker>()
+                .unwrap()
+                .value(),
+            working
+        );
+        assert_eq!(commits.get(), 1);
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+    }
+}
+
 struct ComboListSource {
     rows: Vec<RowId>,
 }

@@ -13,15 +13,8 @@ use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::ControlChromeState;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-pub use crate::model::time_value::TimeValue;
+pub use crate::model::time_value::{TimeDisplayMode, TimeValue};
 use crate::utils::id::WidgetInternalId;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TimeDisplayMode {
-    #[default]
-    H24,
-    H12,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TimeColumn {

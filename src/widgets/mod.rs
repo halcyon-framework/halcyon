@@ -35,6 +35,7 @@ pub use control_caption::ControlCaption;
 pub mod context_menu;
 pub mod date_picker;
 pub mod date_picker_field;
+pub mod date_time_picker;
 pub mod dialog;
 pub mod disclosure_indicator;
 pub mod disclosure_toggle;
@@ -158,6 +159,7 @@ pub use tooltip_host::TooltipHost;
 
 // SPEC-HAL-238: DatePickerField (Trigger + Anchored Popup)
 pub use date_picker_field::DatePickerField;
+pub use date_time_picker::DateTimePicker;
 
 // SPEC-HAL-329: KeybindEditor (Single-Stroke Capture, Category K)
 pub use keybind_editor::{ConflictInfo, KeybindEditor};

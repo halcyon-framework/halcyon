@@ -1,6 +1,14 @@
 // SPEC-HAL-334 §3.2: TimeValue — timezone-neutral civil time of day.
 // Relocated verbatim from widgets/time_picker.rs. Semantics per SPEC-HAL-273.
 
+/// Construction-time presentation; stored time is always 24-hour civil time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimeDisplayMode {
+    #[default]
+    H24,
+    H12,
+}
+
 /// Time of day value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeValue {

@@ -12,10 +12,14 @@ use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
+use halcyon::model::date_time::{DateTimeSelection, DateTimeValue};
+use halcyon::model::date_value::DateValue;
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
+use halcyon::model::time_value::TimeValue;
 use halcyon::prelude::*;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
 use halcyon::widgets::container::Container;
+use halcyon::widgets::date_time_picker::DateTimePicker;
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::flow_grid::FlowGrid;
 use halcyon::widgets::gauge::{
@@ -47,6 +51,77 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::tip::Tip;
+
+fn schedule_point_available(value: DateTimeValue) -> bool {
+    let seconds = value.time.hour as u32 * 3600
+        + value.time.minute as u32 * 60
+        + value.time.second.unwrap_or(0) as u32;
+    halcyon::model::time::day_of_week(value.date) < 5
+        && (9 * 3600..18 * 3600).contains(&seconds)
+        && !(12 * 3600..13 * 3600).contains(&seconds)
+}
+
+fn schedule_range_available(selection: DateTimeSelection) -> bool {
+    match selection {
+        DateTimeSelection::DateRange { start, end } => {
+            let length =
+                halcyon::model::time::epoch_days(end) - halcyon::model::time::epoch_days(start) + 1;
+            let first_weekday = halcyon::model::time::day_of_week(start) as i64;
+            length > 0 && first_weekday < 5 && first_weekday + length <= 5
+        }
+        DateTimeSelection::DateTimeRange { start, end } => {
+            let seconds = |value: DateTimeValue| {
+                value.time.hour as u32 * 3600
+                    + value.time.minute as u32 * 60
+                    + value.time.second.unwrap_or(0) as u32
+            };
+            let from = seconds(start);
+            let to = seconds(end);
+            start.date == end.date
+                && halcyon::model::time::day_of_week(start.date) < 5
+                && from >= 9 * 3600
+                && to <= 18 * 3600
+                && from < to
+                && !(from < 13 * 3600 && 12 * 3600 < to)
+        }
+        _ => false,
+    }
+}
+
+fn schedule_picker(selection: DateTimeSelection) -> DateTimePicker {
+    let mode = selection.mode();
+    let mut picker = DateTimePicker::new(selection)
+        .expect("Showcase contains a complete valid civil selection")
+        .with_steps(1, 15)
+        .expect("valid Showcase selection increments")
+        .with_first_day_of_week(true);
+    if mode.has_date() {
+        picker = picker
+            .with_year_bounds(2020, 2035)
+            .expect("explicit Showcase civil selection bounds");
+    }
+    if mode.has_time() {
+        if !mode.has_date() {
+            picker = picker
+                .with_reference_date(DateValue::new(2026, 10, 30).unwrap())
+                .expect("valid explicit Showcase date context")
+                .with_unavailable_time_slots(
+                    halcyon::widgets::date_time_picker::UnavailableTimeSlotVisibility::Hide,
+                );
+        }
+        picker = picker
+            .with_date_time_availability(schedule_point_available)
+            .expect("Showcase time policies have a complete date context");
+    } else {
+        picker = picker.with_date_availability(|date| halcyon::model::time::day_of_week(date) < 5);
+    }
+    if mode.is_range() {
+        picker = picker
+            .with_range_availability(schedule_range_available)
+            .expect("range policy is attached only to range mode");
+    }
+    picker
+}
 
 #[cfg(test)]
 mod stage_e_tests {
@@ -952,7 +1027,9 @@ impl ShowcaseScreen {
         );
         cx.tree
             .add_child(sd_col, Box::new(Label::new("Deploy date")), None, 0);
-        let dpf = halcyon::widgets::date_picker_field::DatePickerField::new();
+        let dpf = schedule_picker(DateTimeSelection::Date(
+            DateValue::new(2026, 10, 30).expect("valid Showcase deployment date"),
+        ));
         cx.tree.add_child(sd_col, Box::new(dpf), None, 1);
 
         // Schedule Time — copy of tab_inputs.rs:333-349
@@ -974,9 +1051,7 @@ impl ShowcaseScreen {
         );
         cx.tree
             .add_child(cutover_tip, Box::new(Label::new("Cutover")), None, 0);
-        let tp = halcyon::widgets::time_picker::TimePicker::new(
-            halcyon::widgets::time_picker::TimeValue::new(14, 30, None),
-        );
+        let tp = schedule_picker(DateTimeSelection::Time(TimeValue::new(14, 30, None)));
         Self::add_tipped(cx, st_col, 1, "Scheduled cutover time", Box::new(tp));
 
         // Theme Color — copy of tab_inputs.rs:351-366
@@ -1001,6 +1076,39 @@ impl ShowcaseScreen {
         let cpf = halcyon::widgets::color_picker_field::ColorPickerField::new()
             .with_color(Color::from_hex(0xE3A322));
         Self::add_tipped(cx, tc_col, 1, "Severity indicator color", Box::new(cpf));
+
+        let start = DateValue::new(2026, 11, 2).expect("valid Showcase range start");
+        let end = DateValue::new(2026, 11, 6).expect("valid Showcase range end");
+        let start_time = DateTimeValue::new(start, TimeValue::new(9, 7, None))
+            .expect("valid off-step Showcase time");
+        for (index, (label, value, tip)) in [
+            (
+                "Date + time",
+                DateTimeSelection::DateTime(start_time),
+                "Working days, 09:00–18:00; 12:00–13:00 occupied. Existing 09:07 is preserved with 15-minute choices.",
+            ),
+            (
+                "Date range",
+                DateTimeSelection::DateRange { start, end },
+                "Inclusive dates. Choose Start or End independently; Apply confirms the complete available range.",
+            ),
+            (
+                "Date + time range",
+                DateTimeSelection::DateTimeRange {
+                    start: start_time,
+                    end: DateTimeValue::new(start, TimeValue::new(11, 30, None))
+                        .expect("valid Showcase range endpoint"),
+                },
+                "End is excluded. The application checks the entire interval, including occupied time.",
+            ),
+        ].into_iter().enumerate() {
+            let column = Self::add_tipped(
+                cx, pickers_col, index + 1, tip,
+                Box::new(Flex::column().with_spacing(1.0)),
+            );
+            cx.tree.add_child(column, Box::new(Label::new(label)), None, 0);
+            cx.tree.add_child(column, Box::new(schedule_picker(value)), None, 1);
+        }
 
         // ─── GroupBox: Classification ───
         let tags_box = cx.tree.add_child(
