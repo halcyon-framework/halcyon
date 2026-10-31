@@ -587,9 +587,10 @@ impl RangeSlider {
             } else {
                 thumb_rect
             };
+            // Keyboard Capture belongs to the whole range, including both endpoints.
             let thumb_color = if self.disabled {
                 theme.colors.typography.muted
-            } else if cx.has_capture() && handle == active_or_focused {
+            } else if cx.has_capture() {
                 accent.lerp(accent_hover, self.hover_t.get())
             } else {
                 rest_accent.lerp(rest_hover, self.hover_t.get())
@@ -704,7 +705,7 @@ impl RangeSlider {
         ] {
             let handle_color = if self.disabled {
                 theme.colors.typography.muted
-            } else if cx.has_capture() && handle == active_or_focused {
+            } else if cx.has_capture() {
                 accent
             } else {
                 rest_handle.lerp(hot_handle, anim_t)

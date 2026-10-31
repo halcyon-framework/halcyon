@@ -62,6 +62,26 @@ fn collect_presentation(
                 presentation.thumbs.push((thumb.rect, thumb.color));
                 presentation.thumb_clips.push(clips.clone());
             }
+            SceneNode::GradientRect(thumb) if thumb.z_index == 5 || thumb.z_index == 8 => {
+                let base_color = nodes
+                    .iter()
+                    .find_map(|node| match node {
+                        SceneNode::GradientRect(body)
+                            if body.z_index == thumb.z_index + 1
+                                && thumb.rect.contains(body.rect.center()) =>
+                        {
+                            body.gradient
+                                .stops
+                                .iter()
+                                .find(|stop| stop.offset == 0.45)
+                                .map(|stop| stop.color.into())
+                        }
+                        _ => None,
+                    })
+                    .expect("the thumb's material retains its canonical base-color stop");
+                presentation.thumbs.push((thumb.rect, base_color));
+                presentation.thumb_clips.push(clips.clone());
+            }
             SceneNode::Rect(handle) if handle.z_index == 4 => {
                 presentation.bar_handles.push((handle.rect, handle.color));
             }
@@ -269,8 +289,8 @@ fn indicators(presentation: &Presentation, style: TrackDisplayStyle) -> Vec<(Rec
     result
 }
 
-// HAL328 / HAL275: round-thumb size projects widget activity; color still
-// identifies the keyboard target. Capture uses no separate halo.
+// HAL328 / HAL275: Capture belongs to the range and colors both endpoints.
+// Navigation still identifies its current target; Capture uses no separate halo.
 #[test]
 fn range_slider_focus_appearance_capture_enlarges_both_round_thumbs() {
     let theme = Theme::dark();
@@ -319,11 +339,10 @@ fn range_slider_focus_appearance_capture_enlarges_both_round_thumbs() {
                     assert!(active[i].0.width > idle[i].0.width);
                     assert!(active[i].0.height > idle[i].0.height);
                 } else {
-                    assert_eq!(idle[i], active[i]);
+                    assert_eq!(idle[i].0, active[i].0);
                 }
+                assert_eq!(active[i].1, theme.track_accent_colors(true).0.into());
             }
-            assert_eq!(active[selected].1, theme.colors.accents.primary.into());
-            assert_eq!(active[1 - selected].1, idle[1 - selected].1);
         }
     }
 }
@@ -373,8 +392,12 @@ fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
                     );
                     assert_eq!(active[i].0.width, active[i].0.height);
                 }
-                let selected = if pressed == RangeHandle::Low { 0 } else { 1 };
-                assert_eq!(active[selected].1, theme.colors.accents.primary.into());
+                let expected = theme
+                    .track_accent_colors(mode == Some(KeyboardAuthorityMode::Capture))
+                    .0;
+                for (_, color) in &active {
+                    assert_eq!(*color, expected.into());
+                }
                 assert!(dragging.cues.is_empty());
                 assert_eq!(indicators(&released, style), idle);
             }
