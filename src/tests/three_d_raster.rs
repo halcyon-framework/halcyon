@@ -13,6 +13,364 @@ use crate::three_d::{
 
 const EXTENT: [u32; 2] = [64, 64];
 
+#[cfg(target_os = "macos")]
+#[test]
+fn r028_metal_timestamp_query_adapter_capability_preflight() {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::PRIMARY,
+        ..Default::default()
+    });
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .expect("UNVERIFIED R028 timestamp capability: selected adapter required");
+    let info = adapter.get_info();
+    let features = adapter.features();
+    let supported = features.contains(wgpu::Features::TIMESTAMP_QUERY);
+    std::io::Write::write_fmt(
+        &mut std::io::stderr(),
+        format_args!(
+            "R028 timestamp capability: {info:?}; features={features:?}; TIMESTAMP_QUERY={supported}; no Device/QuerySet created\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(info.name, "Apple M4 Max");
+    assert_eq!(info.backend, wgpu::Backend::Metal);
+    assert!(supported, "R028 hardware timestamp capability BLOCK");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn r028_actual_metal_isolated_five_role_gpu_timestamp_ratio_n1_n4() {
+    use super::three_d_context::r028_fixture as producer;
+    use crate::three_d::mip_sampling::{MipMin3D, MipRole3D, SamplingFamily3D};
+    use crate::three_d::pbr::{
+        MaterialPacketSource3D, MaterialSceneSource3D, PbrGeometrySource3D, PbrMaterialSource3D,
+        PbrRoleBinding3D, PbrUnitDirection3D, PbrVertexSource3D,
+    };
+    use crate::three_d::{SamplerAddressMode::ClampToEdge, SamplerFilterMode::Linear};
+
+    // Frozen R028 §12.4 scope: 1920x1080; 16x9 tiles of120²;864 vertices;
+    // all five original1024² roles; same controlled sample_surface and factors;
+    // A=full LinearMipLinear, B=single-level Linear, MAG Linear/clamp/anisotropy1;
+    // 30 paired warmups then120 measured pairs, AB/BA alternating;
+    // isolated per-pass submissions completed before the next; query resolve
+    // after completion; hardware timestamps, no depth/resolve/BRDF/tone/compositor;
+    // p95 nearest-rank114 (index113); median mean(indices59,60); ratio<=1.5.
+    // Untimed source probes: all144 tile centers at local pixel60,60 and30,30;
+    // UV/gradient tolerance1e-6; sampled output tolerance.004 (signed normal.008).
+    let original = producer::multiscale().provenance.original.clone();
+    let roles = [
+        MipRole3D::OpaqueBase,
+        MipRole3D::Normal,
+        MipRole3D::MetallicRoughness,
+        MipRole3D::Occlusion,
+        MipRole3D::Emissive,
+    ];
+    let pixels: [Vec<u8>; 5] = std::array::from_fn(|role| {
+        original
+            .chunks_exact(4)
+            .flat_map(|p| {
+                let c = p[0];
+                match role {
+                    0 => [c, c, c, 255],
+                    1 => [c, 255 - c, 128 + c / 2, 255],
+                    2 => [255 - c, c, 255 - c, 255],
+                    3 => [c, 255 - c, c, 255],
+                    4 => [255 - c, c, 64 + c / 2, 255],
+                    _ => unreachable!(),
+                }
+            })
+            .collect()
+    });
+    let chains: [Vec<_>; 2] = [true, false].map(|full| {
+        roles
+            .into_iter()
+            .enumerate()
+            .map(|(r, role)| {
+                producer::produce(
+                    role,
+                    1024,
+                    1024,
+                    pixels[r].clone(),
+                    30001 + r as u64,
+                    1,
+                    full,
+                )
+            })
+            .collect()
+    });
+    for r in 0..5 {
+        assert_eq!(
+            chains[0][r].provenance.original,
+            chains[1][r].provenance.original
+        );
+        assert_eq!(chains[0][r].level_bytes(0), chains[1][r].level_bytes(0));
+        assert_eq!(chains[0][r].levels.len(), 11);
+        assert_eq!(chains[1][r].levels.len(), 1);
+        assert!(pixels[r].chunks_exact(4).any(|p| p != &pixels[r][..4]));
+    }
+    let mut vertices = Vec::with_capacity(864);
+    for row in 0..9 {
+        for column in 0..16 {
+            let left = -16.0 / 9.0 + f64::from(column) * 2.0 / 9.0;
+            let right = -16.0 / 9.0 + f64::from(column + 1) * 2.0 / 9.0;
+            let top = 1.0 - f64::from(row) * 2.0 / 9.0;
+            let bottom = 1.0 - f64::from(row + 1) * 2.0 / 9.0;
+            for (x, y, u, v) in [
+                (left, bottom, 0.0, 1.0),
+                (right, bottom, 1.0, 1.0),
+                (right, top, 1.0, 0.0),
+                (left, bottom, 0.0, 1.0),
+                (right, top, 1.0, 0.0),
+                (left, top, 0.0, 0.0),
+            ] {
+                vertices.push(PbrVertexSource3D {
+                    position: LocalPoint3::try_new(x as f32, y as f32, 0.0).unwrap(),
+                    normal: PbrUnitDirection3D::try_new([0.0, 0.0, 1.0]).unwrap(),
+                    uv0: Some(TextureCoordinate2::try_new(u, v).unwrap()),
+                    color: None,
+                    tangent: Some((PbrUnitDirection3D::try_new([1.0, 0.0, 0.0]).unwrap(), -1.0)),
+                });
+            }
+        }
+    }
+    assert_eq!(vertices.len(), 864);
+    let placement = ModelPlacement3::try_new(
+        WorldPoint3::origin(),
+        Orientation3::identity(),
+        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
+    )
+    .unwrap();
+    let view = ViewDescriptor3::new(
+        RigidPose3::new(
+            WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(),
+            Orientation3::identity(),
+        ),
+        OrthographicProjection::try_new(2.0, 0.0, 10.0)
+            .unwrap()
+            .into(),
+    );
+    let mut ratios = Vec::new();
+    for n in [1, 4] {
+        let (renderer, available, format_features) =
+            pollster::block_on(WgpuRenderer::new_headless_timestamp_for_test())
+                .expect("R028 actual timestamp-enabled test Device required");
+        let adapter = renderer.headless_adapter_for_test();
+        let gpu = renderer.gpu_resources();
+        assert_eq!(gpu.device.features(), wgpu::Features::TIMESTAMP_QUERY);
+        let context = Context3D::new(gpu.clone()).unwrap();
+        let geometry = context
+            .register_pbr_geometry(
+                PbrGeometrySource3D::try_new(vertices.clone(), GeometryIndices::Unindexed).unwrap(),
+                None,
+            )
+            .unwrap();
+        let mut policies = Vec::new();
+        let mut scenes = Vec::new();
+        let mut role_leases = Vec::new();
+        for variant in 0..2 {
+            let mut material = PbrMaterialSource3D::defaults(32000 + variant as u64, 1);
+            material.sampling = SamplingFamily3D::V2;
+            material.emissive_rgb = [1.0; 3];
+            let mut samplers = Vec::new();
+            for role in 0..5 {
+                let source = chains[variant][role].clone();
+                let sampler = producer::sampler(
+                    &source,
+                    31000 + variant as u64 * 10 + role as u64,
+                    if variant == 0 {
+                        MipMin3D::LinearMipLinear
+                    } else {
+                        MipMin3D::Linear
+                    },
+                    Linear,
+                    ClampToEdge,
+                    ClampToEdge,
+                );
+                let t = context.register_mip_chain(source, None).unwrap();
+                let s = context.register_mip_sampler(sampler, None).unwrap();
+                role_leases.push((
+                    context.lease_mip_chain(&t).unwrap(),
+                    context.lease_mip_sampler(&s).unwrap(),
+                ));
+                material.roles[role] = Some(PbrRoleBinding3D::V2 {
+                    texture: t,
+                    sampler: s,
+                });
+                samplers.push(sampler);
+            }
+            policies.push(samplers);
+            let material = context.register_pbr_material(material, None).unwrap();
+            let revision = variant as u64 + 1;
+            let snapshot = context
+                .admit_material_snapshot(
+                    StructuralRevision::new(revision),
+                    vec![MaterialPacketSource3D::PbrMaterial {
+                        geometry: geometry.clone(),
+                        material,
+                        raster: RasterMode::SingleSided,
+                        stable_ordinal: 0,
+                    }],
+                )
+                .unwrap();
+            let model = context
+                .admit_material_model(
+                    snapshot.clone(),
+                    ModelRevision::new(revision),
+                    vec![placement],
+                )
+                .unwrap();
+            scenes.push(Arc::new(MaterialSceneSource3D {
+                snapshot,
+                model,
+                hdr: crate::three_d::hdr::HdrSource3D {
+                    identity: 33000,
+                    revision,
+                    exposure_ev: 0.0,
+                    maximum_rgb: [1.0; 3],
+                },
+                samples: n,
+                direct: None,
+                indirect: None,
+                observe: false,
+            }));
+        }
+        let scenes: [Arc<MaterialSceneSource3D>; 2] = scenes.try_into().ok().unwrap();
+        let benchmark = context.r028_isolated_sampling_for_test(&scenes, view, format_features);
+        assert_eq!(benchmark.initial_texture_upload_batches, 10);
+        let mut max_sample_error = 0.0f64;
+        let mut footprint_range = [f64::INFINITY, f64::NEG_INFINITY];
+        for variant in 0..2 {
+            let observations = benchmark.observe(variant);
+            assert_eq!(observations.len(), 288);
+            for (index, o) in observations.iter().enumerate() {
+                assert!(o.iter().flatten().all(|v| v.is_finite()));
+                let pixel = if index % 2 == 0 { 60.5 } else { 30.5 };
+                let expected_uv = pixel / 120.0;
+                assert_eq!(o[1][3], 1.0, "missing tile source observation");
+                assert!(
+                    (f64::from(o[1][0]) - expected_uv).abs() <= 1e-6,
+                    "N{n} variant{variant} probe{index}: UV={:?}, expected={expected_uv}",
+                    o[1]
+                );
+                assert!(
+                    (f64::from(o[1][1]) - expected_uv).abs() <= 1e-6,
+                    "N{n} variant{variant} probe{index}: UV={:?}, expected={expected_uv}",
+                    o[1]
+                );
+                for (actual, expected) in o[0].into_iter().zip([1.0 / 120.0, 0.0, 0.0, 1.0 / 120.0])
+                {
+                    assert!((f64::from(actual) - expected).abs() <= 1e-6);
+                }
+                let footprint = 1024.0
+                    * f64::from(o[0][0])
+                        .hypot(f64::from(o[0][1]))
+                        .max(f64::from(o[0][2]).hypot(f64::from(o[0][3])));
+                footprint_range[0] = footprint_range[0].min(footprint);
+                footprint_range[1] = footprint_range[1].max(footprint);
+                let lod = footprint.log2() as f32;
+                let sampled: Vec<_> = (0..5)
+                    .map(|role| {
+                        r028_reference_sample(
+                            &chains[variant][role],
+                            policies[variant][role],
+                            [o[1][0], o[1][1]],
+                            lod,
+                        )
+                    })
+                    .collect();
+                let expected_fields = [
+                    [sampled[0][0], sampled[0][1], sampled[0][2]],
+                    [
+                        2.0 * sampled[1][0] - 1.0,
+                        2.0 * sampled[1][1] - 1.0,
+                        2.0 * sampled[1][2] - 1.0,
+                    ],
+                    [sampled[2][2], sampled[2][1], sampled[3][0]],
+                    [sampled[4][0], sampled[4][1], sampled[4][2]],
+                ];
+                for (field, expected) in [2, 3, 4, 5].into_iter().zip(expected_fields) {
+                    for c in 0..3 {
+                        let error = (f64::from(o[field][c]) - expected[c]).abs();
+                        assert!(
+                            error <= if field == 3 { 0.008 } else { 0.004 },
+                            "role{field} actual{:?} expected{expected:?}",
+                            o[field]
+                        );
+                        max_sample_error = max_sample_error.max(error);
+                    }
+                }
+                for c in 0..3 {
+                    let mr = [
+                        sampled[2][2],
+                        sampled[2][1],
+                        (sampled[2][2] + sampled[2][1]) * 0.5,
+                    ][c];
+                    let expected =
+                        (sampled[0][c] + sampled[1][c] + mr + sampled[3][0] + sampled[4][c]) * 0.2;
+                    assert!((f64::from(o[6][c]) - expected).abs() <= 0.004);
+                    assert!((0.0..=1.0).contains(&o[6][c]));
+                }
+                assert_eq!(o[6][3], 1.0);
+            }
+            for field in [2, 3, 4, 5, 6] {
+                assert_ne!(
+                    observations[0][field], observations[1][field],
+                    "constant role/output at untimed UV probes"
+                );
+            }
+            assert_ne!(
+                observations[0][4][2], observations[1][4][2],
+                "AO must materially vary"
+            );
+        }
+        let usage = context.resource_usage().unwrap();
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R028 GPU PREDECLARED N{n}: {adapter:?}; adapter_features={available:?}; enabled={:?}; period_ns={}; target1920x1080 Rgba16Float noDepth/noResolve; tiles16x9/864vertices; footprint={footprint_range:?}; untimed_role_max_error={max_sample_error}; fullChains27962020B/baseOnly20971520B; initial_texture_upload_batches={} levels60; initial_geometry_upload_batches={}; initial_uniform_upload_bytes={}; attachment_bytes={}; query/readback_payload_bytes={}; usage={usage:?}; warm_pairs30 measured_pairs120 alternatingAB/BA; p95rank114 ratioLimit1.5; queryWindow=fixedRaster+fiveSampleGrad+shortALU+attachment\n",
+            gpu.device.features(), benchmark.timestamp_period_ns, benchmark.initial_texture_upload_batches,
+            benchmark.initial_geometry_upload_batches, benchmark.initial_uniform_upload_bytes, benchmark.attachment_bytes, benchmark.buffer_bytes,
+        )).unwrap();
+        // All source uploads and both actual untimed draws are complete. The
+        // benchmark's remaining methods encode draws/query operations only.
+        let (ticks, ns) = benchmark.measure();
+        assert_eq!(context.resource_usage().unwrap(), usage);
+        for pair in 0..120 {
+            let q = (pair + 30) * 4;
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R028 GPU N{n} pair={pair:03} order={} ticks={:?} A_full_ns={:.3} B_single_ns={:.3}\n",
+                if pair % 2 == 0 { "AB" } else { "BA" }, &ticks[q..q+4], ns[0][pair], ns[1][pair],
+            )).unwrap();
+        }
+        let statistics = ns.map(|mut values| {
+            assert!(values.into_iter().all(|v| v.is_finite() && v > 0.0));
+            values.sort_by(f64::total_cmp);
+            [
+                values[0],
+                (values[59] + values[60]) * 0.5,
+                values[113],
+                values[119],
+            ]
+        });
+        let ratio = statistics[0][2] / statistics[1][2];
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R028 GPU RESULT N{n}: queries600 warm_pairs30 measured_pairs120; A_ns[min,median,p95,max]={:?}; B_ns[min,median,p95,max]={:?}; p95_ratio={ratio:.12} threshold1.5 outcome={}; warm_measure_texture_uploads=0; first_tick={} last_tick={}\n",
+            statistics[0], statistics[1], if ratio <= 1.5 { "PASS" } else { "FAIL" }, ticks[0], ticks[599],
+        )).unwrap();
+        ratios.push((n, ratio));
+        drop(benchmark);
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+        assert_eq!(role_leases.len(), 10);
+    }
+    assert!(
+        ratios.iter().all(|(_, ratio)| *ratio <= 1.5),
+        "R028 isolated GPU measured FAIL; no source/workload/threshold tuning authorized: {ratios:?}"
+    );
+}
+
 pub(super) fn r028_reference_sample(
     source: &crate::three_d::mip_sampling::MipChainSource3D,
     policy: crate::three_d::mip_sampling::MipSamplerSource3D,

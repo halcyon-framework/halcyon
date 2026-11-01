@@ -3421,6 +3421,574 @@ impl PbrProgram3D {
     }
 }
 
+// Fixed R028 §12.4 instrumentation only. No production entry/layout is changed.
+#[cfg(test)]
+const R028_ISOLATED_WGSL: &str = r#"
+fn isolated_color(s:Surface)->vec3<f32> {
+ return (s.base + (s.normal_sample+vec3(1.0))*0.5
+  + vec3(s.metallic,s.roughness,(s.metallic+s.roughness)*0.5)
+  + vec3(s.ao) + s.emission)*0.2;
+}
+@fragment fn r028_isolated(i:FragmentIn)->@location(0) vec4<f32> {
+ let sampled=sample_surface(i);
+ return vec4(isolated_color(sampled.value),1.0);
+}
+struct IsolatedObservation {
+ dxdy:vec4<f32>, uv:vec4<f32>, base:vec4<f32>, normal:vec4<f32>,
+ mr_ao:vec4<f32>, emission:vec4<f32>, output_color:vec4<f32>
+}
+@group(3) @binding(0) var<storage,read_write> isolated_observations:array<IsolatedObservation>;
+@fragment fn r028_isolated_observe(i:FragmentIn)->@location(0) vec4<f32> {
+ let sampled=sample_surface(i); let s=sampled.value;
+ let result=vec4(isolated_color(s),1.0);
+ let p=vec2<u32>(i.clip.xy); let local=p%vec2(120u);
+ let center=all(local==vec2(60u)); let other=all(local==vec2(30u));
+ if center || other {
+  let index=((p.y/120u)*16u+p.x/120u)*2u+select(1u,0u,center);
+  isolated_observations[index]=IsolatedObservation(vec4(sampled.dx,sampled.dy),
+   vec4(i.uv0,0.0,1.0),vec4(s.base,s.alpha),vec4(s.normal_sample,1.0),
+   vec4(s.metallic,s.roughness,s.ao,1.0),vec4(s.emission,1.0),result);
+ }
+ return result;
+}
+"#;
+
+#[cfg(test)]
+struct R028IsolatedResources {
+    scenes: [MaterialGpuRetention3D; 2],
+    packed: [MaterialFrameBytes3D; 2],
+    _module: wgpu::ShaderModule,
+    pipeline: wgpu::RenderPipeline,
+    observe_pipeline: wgpu::RenderPipeline,
+    view: wgpu::TextureView,
+    _texture: wgpu::Texture,
+    observation_binding: wgpu::BindGroup,
+    observations: wgpu::Buffer,
+    observation_readback: wgpu::Buffer,
+    queries: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    timing_readback: wgpu::Buffer,
+    _module_charge: super::context::ShaderModuleResidency,
+    _pipeline_charges: [ControlledPipelineResidency; 2],
+    _storage: DynamicStorageLease3D,
+    _target: super::context::TargetBudgetLease3D,
+}
+
+#[cfg(test)]
+pub(crate) struct R028IsolatedSamplingForTest<'a> {
+    context: &'a Context3D,
+    gpu: GpuResources,
+    resources: Option<R028IsolatedResources>,
+    pub(crate) initial_texture_upload_batches: usize,
+    pub(crate) initial_geometry_upload_batches: usize,
+    pub(crate) initial_uniform_upload_bytes: u64,
+    pub(crate) attachment_bytes: u64,
+    pub(crate) timestamp_period_ns: f64,
+    pub(crate) buffer_bytes: u64,
+}
+
+#[cfg(test)]
+impl Context3D {
+    pub(crate) fn r028_isolated_sampling_for_test(
+        &self,
+        sources: &[Arc<super::pbr::MaterialSceneSource3D>; 2],
+        view: ViewDescriptor3,
+        format_features: wgpu::TextureFormatFeatures,
+    ) -> R028IsolatedSamplingForTest<'_> {
+        R028IsolatedSamplingForTest::new(self, sources, view, format_features)
+    }
+}
+
+#[cfg(test)]
+impl Drop for R028IsolatedSamplingForTest<'_> {
+    fn drop(&mut self) {
+        if let Some(resources) = self.resources.take() {
+            // Same existing Queue-safe custody pattern: no Context/Device/Queue
+            // strong owner enters the completion closure.
+            self.gpu
+                .queue
+                .on_submitted_work_done(move || drop(resources));
+        }
+    }
+}
+
+#[cfg(test)]
+impl<'a> R028IsolatedSamplingForTest<'a> {
+    pub(crate) fn new(
+        context: &'a Context3D,
+        sources: &[Arc<super::pbr::MaterialSceneSource3D>; 2],
+        view: ViewDescriptor3,
+        format_features: wgpu::TextureFormatFeatures,
+    ) -> Self {
+        const PIXELS: u64 = 1920 * 1080;
+        const OBSERVATION_BYTES: u64 = 144 * 2 * 112;
+        const QUERY_COUNT: u32 = (30 + 120) * 4;
+        const QUERY_BYTES: u64 = QUERY_COUNT as u64 * 8;
+        let gpu = context.gpu_resources().unwrap();
+        assert_eq!(gpu.device.features(), wgpu::Features::TIMESTAMP_QUERY);
+        let samples = sources[0].samples;
+        assert!(matches!(samples, 1 | 4));
+        assert_eq!(sources[1].samples, samples);
+        assert!(
+            format_features
+                .allowed_usages
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+        );
+        assert!(format_features.flags.sample_count_supported(samples));
+        let limits = gpu.device.limits();
+        assert!(limits.max_texture_dimension_2d >= 1920);
+        assert!(QUERY_COUNT <= wgpu::QUERY_SET_MAX_QUERIES);
+        assert!(QUERY_BYTES <= limits.max_buffer_size);
+        assert!(OBSERVATION_BYTES <= u64::from(limits.max_storage_buffer_binding_size));
+        let period = f64::from(gpu.queue.get_timestamp_period());
+        assert!(period.is_finite() && period > 0.0);
+        let attachment_bytes = PIXELS
+            .checked_mul(8)
+            .unwrap()
+            .checked_mul(u64::from(samples))
+            .unwrap();
+        validate_budget(
+            PolicyBudget3D::SingleTargetAttachmentBytes,
+            attachment_bytes,
+            context.limits().policy.max_single_target_attachment_bytes,
+        )
+        .unwrap();
+        let target = context
+            .reserve_target_budget(PIXELS, attachment_bytes)
+            .unwrap();
+        let shader = format!(
+            "{}{}",
+            super::mip_sampling::shader_source(),
+            R028_ISOLATED_WGSL
+        );
+        let buffer_bytes = 2 * OBSERVATION_BYTES + 3 * QUERY_BYTES;
+        let storage = context
+            .reserve_dynamic_storage(
+                buffer_bytes,
+                0,
+                1,
+                2 * OBSERVATION_BYTES
+                    + QUERY_BYTES
+                    + shader.len() as u64
+                    + std::mem::size_of::<R028IsolatedResources>() as u64,
+            )
+            .unwrap();
+        let mut retained = Vec::new();
+        let mut packed = Vec::new();
+        let mut texture_uploads = 0;
+        let mut geometry_uploads = 0;
+        let mut uniform_upload_bytes = 0;
+        for source in sources {
+            source.validate(context).unwrap();
+            assert!(source.direct.is_none() && source.indirect.is_none() && !source.observe);
+            let MaterialScenePreparation3D::New(mut prepared) = prepare_material_scene(
+                context,
+                source.clone(),
+                view,
+                WorldPoint3::origin(),
+                (1920, 1080),
+                None,
+            )
+            .unwrap() else {
+                panic!("isolated benchmark requires two complete prepared sources")
+            };
+            let state = prepared.retained.take().unwrap();
+            assert_eq!(state.draws.len(), 1);
+            let draw = &state.draws[0];
+            let MaterialGeometry3D::Pbr { gpu: mesh, .. } = &draw.geometry else {
+                panic!()
+            };
+            assert_eq!(mesh.vertex_count, 864);
+            assert!(mesh.index.is_none() && mesh.face.is_none());
+            let material = draw._material.as_ref().unwrap();
+            assert_eq!(material.data.source.sampling, SamplingFamily3D::V2);
+            assert!(material.data.source.roles.iter().all(Option::is_some));
+            assert_eq!(material.data.source.base_rgba, [1.0; 4]);
+            assert_eq!(material.data.source.emissive_rgb, [1.0; 3]);
+            if let Some(uploads) = prepared.uploads.take() {
+                texture_uploads += uploads.mips.len();
+                geometry_uploads += uploads.geometry.len();
+                uploads.commit(&gpu.queue);
+            }
+            // Same static writes as PreparedMaterialScene3D::encode, before
+            // any observation/warmup. The timed path never writes uniforms.
+            gpu.queue
+                .write_buffer(&state.uniforms.view, 0, &prepared.packed.view);
+            gpu.queue
+                .write_buffer(&state.uniforms.objects, 0, &prepared.packed.objects);
+            gpu.queue
+                .write_buffer(&state.uniforms.materials, 0, &prepared.packed.materials);
+            uniform_upload_bytes += (prepared.packed.view.len()
+                + prepared.packed.objects.len()
+                + prepared.packed.materials.len()) as u64;
+            packed.push(MaterialFrameBytes3D {
+                view: prepared.packed.view.clone(),
+                objects: prepared.packed.objects.clone(),
+                materials: prepared.packed.materials.clone(),
+                object_offsets: prepared.packed.object_offsets.clone(),
+                material_offsets: prepared.packed.material_offsets.clone(),
+            });
+            retained.push(state);
+        }
+        assert_eq!(packed[0].view, packed[1].view);
+        assert_eq!(packed[0].objects, packed[1].objects);
+        assert_eq!(packed[0].materials, packed[1].materials);
+        let scenes: [MaterialGpuRetention3D; 2] = retained.try_into().ok().unwrap();
+        let packed: [MaterialFrameBytes3D; 2] = packed.try_into().ok().unwrap();
+        let program = &scenes[0]._programs[0];
+        let reservation = context.reserve_controlled_shader_module().unwrap();
+        let ir = naga::front::wgsl::parse_str(&shader).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&ir)
+        .unwrap();
+        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("R028 exact sample_surface isolated instrumentation"),
+                source: wgpu::ShaderSource::Wgsl(shader.into()),
+            });
+        let module_charge = reservation.commit_one();
+        let observation_layout =
+            gpu.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("R028 untimed source-stage samples only"),
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: NonZeroU64::new(OBSERVATION_BYTES),
+                        },
+                        count: None,
+                    }],
+                });
+        let layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("R028 isolated sampling groups0–2"),
+                bind_group_layouts: &[
+                    &program.layouts[0],
+                    &program.layouts[1],
+                    &program.layouts[2],
+                ],
+                push_constant_ranges: &[],
+            });
+        let observed_layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("R028 untimed observations, absent from timed pipeline"),
+                bind_group_layouts: &[
+                    &program.layouts[0],
+                    &program.layouts[1],
+                    &program.layouts[2],
+                    &observation_layout,
+                ],
+                push_constant_ranges: &[],
+            });
+        let create_pipeline = |layout: &wgpu::PipelineLayout, entry: &str| {
+            let mut charge = context
+                .raster_gpu()
+                .unwrap()
+                .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)
+                .unwrap();
+            const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+                0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm8x4, 4 => Float32x4
+            ];
+            let pipeline = gpu
+                .device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("R028 isolated identical five-role sampling pipeline"),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("pbr_vertex"),
+                        buffers: &[wgpu::VertexBufferLayout {
+                            array_stride: 52,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &ATTRIBUTES,
+                        }],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(entry),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba16Float,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: Some(wgpu::Face::Back),
+                        ..Default::default()
+                    },
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        mask: !0,
+                        alpha_to_coverage_enabled: false,
+                    },
+                    multiview: None,
+                    cache: None,
+                });
+            charge.commit();
+            (pipeline, charge)
+        };
+        let (pipeline, pipeline_charge) = create_pipeline(&layout, "r028_isolated");
+        let (observe_pipeline, observe_charge) =
+            create_pipeline(&observed_layout, "r028_isolated_observe");
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("R028 isolated1920x1080 Rgba16Float scratch; no depth/resolve/front"),
+            size: wgpu::Extent3d {
+                width: 1920,
+                height: 1080,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let target_view = texture.create_view(&Default::default());
+        let buffer = |label, size, usage| {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let observations = buffer(
+            "R028 untimed288 source observations",
+            OBSERVATION_BYTES,
+            wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+        );
+        let observation_readback = buffer(
+            "R028 untimed observation readback",
+            OBSERVATION_BYTES,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        );
+        let observation_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("R028 untimed readback only"),
+            layout: &observation_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: observations.as_entire_binding(),
+            }],
+        });
+        let queries = gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("R028600 real pass-boundary GPU timestamps"),
+            ty: wgpu::QueryType::Timestamp,
+            count: QUERY_COUNT,
+        });
+        let resolve = buffer(
+            "R028 timestamp resolve",
+            QUERY_BYTES,
+            wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+        );
+        let timing_readback = buffer(
+            "R028 timestamp readback outside query windows",
+            QUERY_BYTES,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        );
+        assert!(pollster::block_on(gpu.device.pop_error_scope()).is_none());
+        Self {
+            context,
+            gpu,
+            initial_texture_upload_batches: texture_uploads,
+            initial_geometry_upload_batches: geometry_uploads,
+            initial_uniform_upload_bytes: uniform_upload_bytes,
+            attachment_bytes,
+            timestamp_period_ns: period,
+            buffer_bytes,
+            resources: Some(R028IsolatedResources {
+                scenes,
+                packed,
+                _module: module,
+                pipeline,
+                observe_pipeline,
+                view: target_view,
+                _texture: texture,
+                observation_binding,
+                observations,
+                observation_readback,
+                queries,
+                resolve,
+                timing_readback,
+                _module_charge: module_charge,
+                _pipeline_charges: [pipeline_charge, observe_charge],
+                _storage: storage,
+                _target: target,
+            }),
+        }
+    }
+
+    fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        variant: usize,
+        observe: bool,
+        first_query: Option<u32>,
+    ) {
+        let r = self.resources.as_ref().unwrap();
+        let s = &r.scenes[variant];
+        let packed = &r.packed[variant];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("R028 fixed raster/five texture samples/short ALU/attachment only"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &r.view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: first_query.map(|q| wgpu::RenderPassTimestampWrites {
+                query_set: &r.queries,
+                beginning_of_pass_write_index: Some(q),
+                end_of_pass_write_index: Some(q + 1),
+            }),
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(if observe {
+            &r.observe_pipeline
+        } else {
+            &r.pipeline
+        });
+        pass.set_viewport(0.0, 0.0, 1920.0, 1080.0, 0.0, 1.0);
+        pass.set_scissor_rect(0, 0, 1920, 1080);
+        pass.set_bind_group(0, s.uniforms.pbr_view.as_ref().unwrap(), &[0]);
+        pass.set_bind_group(
+            1,
+            s.uniforms.pbr_objects.as_ref().unwrap(),
+            &[packed.object_offsets[0]],
+        );
+        pass.set_bind_group(2, &s.draws[0].binding, &[packed.material_offsets[0]]);
+        if observe {
+            pass.set_bind_group(3, &r.observation_binding, &[]);
+        }
+        let MaterialGeometry3D::Pbr { gpu: mesh, .. } = &s.draws[0].geometry else {
+            panic!()
+        };
+        pass.set_vertex_buffer(0, mesh.vertex.slice(..));
+        pass.draw(0..864, 0..1);
+    }
+
+    fn read(&self, buffer: &wgpu::Buffer) -> Vec<u8> {
+        let (send, receive) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                send.send(result).unwrap();
+            });
+        self.gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        receive.recv().unwrap().unwrap();
+        let bytes = buffer.slice(..).get_mapped_range().to_vec();
+        buffer.unmap();
+        bytes
+    }
+
+    pub(crate) fn observe(&self, variant: usize) -> Vec<[[f32; 4]; 7]> {
+        let r = self.resources.as_ref().unwrap();
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        encoder.clear_buffer(&r.observations, 0, None);
+        self.encode(&mut encoder, variant, true, None);
+        encoder.copy_buffer_to_buffer(
+            &r.observations,
+            0,
+            &r.observation_readback,
+            0,
+            144 * 2 * 112,
+        );
+        self.gpu.queue.submit([encoder.finish()]);
+        self.read(&r.observation_readback)
+            .chunks_exact(112)
+            .map(bytemuck::pod_read_unaligned)
+            .collect()
+    }
+
+    pub(crate) fn measure(&self) -> (Vec<u64>, [[f64; 120]; 2]) {
+        let r = self.resources.as_ref().unwrap();
+        let before = self.context.resource_usage().unwrap();
+        let execute_pairs = |range: std::ops::Range<u32>| {
+            for pair in range {
+                let order = if pair % 2 == 0 { [0, 1] } else { [1, 0] };
+                for (within, variant) in order.into_iter().enumerate() {
+                    // Isolate pass windows. This CPU wait is synchronization,
+                    // never a timer; only the two hardware samples give time.
+                    let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+                    self.encode(
+                        &mut encoder,
+                        variant,
+                        false,
+                        Some(pair * 4 + within as u32 * 2),
+                    );
+                    self.gpu.queue.submit([encoder.finish()]);
+                    self.gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                }
+            }
+        };
+        execute_pairs(0..30);
+        assert_eq!(self.context.resource_usage().unwrap(), before);
+        execute_pairs(30..150);
+        // All counters, including the last pass end, exist before the separate
+        // untimed resolve/copy/readback submission.
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        encoder.resolve_query_set(&r.queries, 0..600, &r.resolve, 0);
+        encoder.copy_buffer_to_buffer(&r.resolve, 0, &r.timing_readback, 0, 600 * 8);
+        self.gpu.queue.submit([encoder.finish()]);
+        let bytes = self.read(&r.timing_readback);
+        let ticks: Vec<u64> = bytes
+            .chunks_exact(8)
+            .map(bytemuck::pod_read_unaligned)
+            .collect();
+        assert_eq!(ticks.len(), 600);
+        let first_inversion = ticks.windows(2).enumerate().find(|(_, w)| w[1] < w[0]);
+        assert!(
+            first_inversion.is_none(),
+            "nonmonotone GPU timestamps: first_inversion={first_inversion:?}; positive_pass_intervals={}/300; first_ticks={:?}; last_ticks={:?}; period_ns={}",
+            ticks
+                .chunks_exact(2)
+                .filter(|w| w[0] > 0 && w[1] > w[0])
+                .count(),
+            &ticks[..8],
+            &ticks[592..],
+            self.timestamp_period_ns,
+        );
+        let mut result = [[0.0; 120]; 2];
+        for pair in 0..150 {
+            let order = if pair % 2 == 0 { [0, 1] } else { [1, 0] };
+            for (within, variant) in order.into_iter().enumerate() {
+                let start = ticks[pair * 4 + within * 2];
+                let end = ticks[pair * 4 + within * 2 + 1];
+                assert!(
+                    start > 0 && end > start,
+                    "missing/nonpositive hardware timestamp"
+                );
+                let ns = (end - start) as f64 * self.timestamp_period_ns;
+                assert!(ns.is_finite() && ns > 0.0);
+                if pair >= 30 {
+                    result[variant][pair - 30] = ns;
+                }
+            }
+        }
+        assert_eq!(self.context.resource_usage().unwrap(), before);
+        (ticks, result)
+    }
+}
+
 #[cfg(test)]
 const PBR_OBSERVATION_WGSL: &str = r#"
 struct BrdfProbe { base:vec4<f32>, mr:vec4<f32>, N:vec4<f32>, V:vec4<f32>, L:vec4<f32> }

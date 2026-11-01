@@ -1649,6 +1649,59 @@ impl WgpuRenderer {
         Some(renderer)
     }
 
+    /// Instrumentation-only Device; ordinary/native/headless constructors stay feature-free.
+    #[cfg(test)]
+    pub(crate) async fn new_headless_timestamp_for_test()
+    -> Result<(Self, wgpu::Features, wgpu::TextureFormatFeatures), String> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..Default::default()
+        });
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        let info = adapter.get_info();
+        let features = adapter.features();
+        if info.name != "Apple M4 Max"
+            || info.backend != wgpu::Backend::Metal
+            || !features.contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            return Err(format!(
+                "R028 timestamp Device BLOCK: {info:?}, {features:?}"
+            ));
+        }
+        let format = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
+        let use_cpu_fallback = should_use_cpu_fallback(&adapter);
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_features: wgpu::Features::TIMESTAMP_QUERY,
+                required_limits: wgpu::Limits::default(),
+                memory_hints: Default::default(),
+                label: Some("R028 test-only hardware timestamp Device"),
+                trace: Default::default(),
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        assert_eq!(device.features(), wgpu::Features::TIMESTAMP_QUERY);
+        let mut renderer = Self::init_core(
+            instance,
+            Arc::new(device),
+            Arc::new(queue),
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+            wgpu::PresentMode::AutoVsync,
+            wgpu::CompositeAlphaMode::Auto,
+            use_cpu_fallback,
+            1.0,
+        );
+        renderer.headless_adapter_info = Some(info);
+        Ok((renderer, features, format))
+    }
+
     /// Shared initialization core: creates all pipelines, buffers, bind groups, and subsystems.
     ///
     /// Both `new()` and `new_headless()` delegate here after adapter/device creation.
