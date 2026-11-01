@@ -1012,16 +1012,9 @@ impl Viewport3D {
         if !model.matches_snapshot(&snapshot) {
             return Err(ModelStateError::StructuralIdentityMismatch.into());
         }
-        let gpu = context.gpu_resources()?;
-        let view_lease = context.reserve_view()?;
-        #[cfg(test)]
-        audit::record_viewport();
-        Ok(Self {
-            id: WidgetInternalId::new(),
+        Self::new_with_semantic_source(
             context,
-            admission: CustomRenderAdmission::from_gpu_resources(&gpu),
-            _view_lease: view_lease,
-            requested: RequestedSemanticState {
+            RequestedSemanticState {
                 view_revision,
                 view,
                 sample_count,
@@ -1031,12 +1024,78 @@ impl Viewport3D {
                     kind: request_kind,
                 },
             },
+        )
+    }
+
+    fn new_with_semantic_source(
+        context: Arc<Context3D>,
+        requested: RequestedSemanticState,
+    ) -> Result<Self, Viewport3DError> {
+        let gpu = context.gpu_resources()?;
+        let view_lease = context.reserve_view()?;
+        #[cfg(test)]
+        audit::record_viewport();
+        Ok(Self {
+            id: WidgetInternalId::new(),
+            context,
+            admission: CustomRenderAdmission::from_gpu_resources(&gpu),
+            _view_lease: view_lease,
+            requested,
             next_request_serial: Some(1),
             targets: HashMap::new(),
             current_prepared_surface: None,
             flat_viewport3d_writer: None,
             #[cfg(test)]
             hdr_writer: None,
+        })
+    }
+
+    /// HAL-370 checked ordinary UNLINKED material writer. No Legacy snapshot or
+    /// model is constructed or used as authority for this source family.
+    pub fn new_pbr(
+        context: Arc<Context3D>,
+        source: super::material_api::PbrScene3D,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+    ) -> Result<Self, super::material_api::PbrSourceError3D> {
+        source.0.validate(&context)?;
+        let sample_count = SampleCount3D::try_new(source.0.samples)?;
+        Ok(Self::new_with_semantic_source(
+            context,
+            RequestedSemanticState {
+                view_revision,
+                view,
+                sample_count,
+                source: RequestedSource3D::Material(source.0),
+            },
+        )?)
+    }
+
+    /// The original exclusive-writer guard executes before any request or
+    /// target mutation, including on equal-content linked/domain requests.
+    pub fn request_pbr_scene(
+        &mut self,
+        source: super::material_api::PbrScene3D,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+    ) -> Result<bool, super::material_api::PbrSourceError3D> {
+        Ok(self.set_material_source(source.0, view_revision, view)?)
+    }
+
+    pub fn pbr_failure(
+        &self,
+        surface_id: SurfaceId,
+    ) -> Option<super::material_api::PbrSourceError3D> {
+        let target = self.targets.get(&surface_id)?;
+        if let Some(error) = &target.material_failure {
+            return Some(error.clone().into());
+        }
+        target.hdr_failure.as_ref().map(|(_, error)| match error {
+            HdrError3D::Context(e) => super::material_api::PbrSourceError3D::Context(e.clone()),
+            HdrError3D::Source(e) | HdrError3D::Target(e) => {
+                super::material_api::PbrSourceError3D::Output(e)
+            }
+            HdrError3D::Shader(e) => super::material_api::PbrSourceError3D::Gpu(e.clone()),
         })
     }
 

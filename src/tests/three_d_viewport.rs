@@ -556,6 +556,547 @@ fn r028_certified_negative_blue_metal_n1_n4() {
     }
 }
 
+fn consumer_pbr_geometry(context: &Context3D) -> crate::three_d::PbrGeometry3D {
+    use crate::three_d as api;
+    let id = api::PbrOriginalIdentity3D {
+        source: 97000,
+        revision: 1,
+        node: 0,
+        mesh: 0,
+        primitive: 0,
+    };
+    let positions = [
+        [-1.0, -1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+    ];
+    let uv = [
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [0.0, 1.0],
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+    ];
+    context
+        .admit_pbr_geometry(
+            api::PbrGeometryDescriptor3D {
+                original: api::PbrOriginalGeometry3D {
+                    identity: id,
+                    vertices: (0..6)
+                        .map(|j| api::PbrOriginalVertex3D {
+                            position: positions[j],
+                            normal: [0.8, 0.0, 0.6],
+                            uv0: Some(uv[j]),
+                            color: Some([255; 4]),
+                        })
+                        .collect(),
+                    indices: GeometryIndices::Unindexed,
+                    signed_tangents: Arc::from([[-0.6, 0.0, 0.8, 1.0]; 6]),
+                    tangent_provenance: api::PbrTangentProvenance3D::Authored,
+                },
+                render: (0..6)
+                    .map(|j| api::PbrVertex3D {
+                        position: positions[j],
+                        normal: [0.8, 0.0, 0.6],
+                        uv0: uv[j],
+                        color: [255; 4],
+                        tangent: [-0.6, 0.0, 0.8, 1.0],
+                    })
+                    .collect(),
+                render_indices: GeometryIndices::Unindexed,
+                render_vertex_sources: Arc::from([0, 1, 2, 3, 4, 5]),
+                triangles: (0..2)
+                    .map(|triangle| api::PbrTriangleCertificate3D {
+                        original: id,
+                        triangle,
+                        certificate_identity: 97001 + triangle as u64,
+                        certificate_revision: 1,
+                        frame: api::PbrFrameCertificate3D::AuthoredSmooth {
+                            separator: [0.0, -1.0, 0.0],
+                            lower: [0.9; 9],
+                        },
+                    })
+                    .collect(),
+                mapped: true,
+                maximum_certificate_bytes: 65536,
+                maximum_verification_items: 1000,
+            },
+            None,
+        )
+        .unwrap()
+}
+
+fn consumer_pbr_source(
+    context: &Context3D,
+    geometry: &crate::three_d::PbrGeometry3D,
+    n: u32,
+    negative: bool,
+    revision: u64,
+) -> crate::three_d::PbrScene3D {
+    use crate::three_d as api;
+    let pixel = if negative {
+        [255, 128, 127, 255]
+    } else {
+        [128, 128, 255, 255]
+    };
+    let original: Arc<[u8]> = pixel.repeat(4).into();
+    let mut bytes = original.to_vec();
+    bytes.extend(pixel);
+    let bytes: Arc<[u8]> = bytes.into();
+    let input = Arc::new(api::PbrMipChainDescriptor3D {
+        role: api::PbrMipRole3D::Normal,
+        format: api::TextureFormat3D::Rgba8Unorm,
+        levels: Arc::from([
+            api::PbrMipLevel3D {
+                width: 2,
+                height: 2,
+                offset: 0,
+                bytes: 16,
+            },
+            api::PbrMipLevel3D {
+                width: 1,
+                height: 1,
+                offset: 16,
+                bytes: 4,
+            },
+        ]),
+        provenance: api::PbrMipProvenance3D {
+            image_identity: 97100 + u64::from(negative),
+            content_revision: 1,
+            producer_identity: 97110,
+            producer_revision: 1,
+            generator_identity: 97111,
+            generator_revision: 1,
+            generator: api::PbrMipGenerator3D::RecursiveStoredAreaR028V1,
+            origin: api::PbrImageOrigin3D::TopLeft,
+            uv_set: 0,
+            work: 4,
+            error_bound: 0.5,
+            original,
+            derived: Arc::downgrade(&bytes),
+        },
+        texels: bytes,
+    });
+    let policy = api::PbrMipSamplerDescriptor3D {
+        identity: 97120,
+        revision: 1,
+        image_identity: input.provenance.image_identity,
+        image_revision: 1,
+        u: api::SamplerAddressMode::ClampToEdge,
+        v: api::SamplerAddressMode::ClampToEdge,
+        mag: api::SamplerFilterMode::Linear,
+        min: api::PbrMipMin3D::LinearMipLinear,
+        extent: [2, 2],
+    };
+    let sampler = context.admit_pbr_mip_sampler(policy, None).unwrap();
+    let texture = if negative {
+        context
+            .admit_pbr_certified_normal_chain(
+                input.clone(),
+                &sampler,
+                1.0,
+                api::PbrNormalCertificate3D {
+                    identity: 97130,
+                    revision: 1,
+                    source: input,
+                    sampler: sampler.clone(),
+                    policy,
+                    normal_scale_bits: 1.0f32.to_bits(),
+                    cells: 25,
+                    maximum_work: 1_000_000,
+                    maximum_metadata_bytes: 65536,
+                    default: api::PbrNormalWitness3D {
+                        direction: [1.0, 0.0, 0.0],
+                        lower: 0.9,
+                    },
+                    exceptions: Arc::from([]),
+                },
+                None,
+            )
+            .unwrap()
+    } else {
+        context.admit_pbr_mip_chain(input, None).unwrap()
+    };
+    let mut material =
+        api::PbrMaterialDescriptor3D::new(97200, revision, api::PbrSamplingFamily3D::V2);
+    material.base_rgba = [0.5, 0.5, 0.5, 1.0];
+    material.metallic = 0.0;
+    material.roughness = 1.0;
+    material.roles.normal = Some(api::PbrRoleBinding3D::V2 { texture, sampler });
+    let material = context.admit_pbr_material(material, None).unwrap();
+    let snapshot = context
+        .admit_pbr_snapshot(
+            StructuralRevision::new(revision),
+            vec![api::PbrDrawPacket3D {
+                geometry: geometry.clone(),
+                material,
+                raster: RasterMode::SingleSided,
+                stable_ordinal: 0,
+            }],
+        )
+        .unwrap();
+    let model = context
+        .admit_pbr_model(
+            &snapshot,
+            ModelRevision::new(revision),
+            vec![r024_identity()],
+        )
+        .unwrap();
+    let direct = api::PbrDirectSource3D::capture(
+        api::PbrDirectDescriptor3D {
+            identity: 97300,
+            revision,
+            meters_per_scene_unit: 1.0,
+            directional: Some(api::PbrDirectionalLight3D {
+                surface_to_source: [0.0, 0.0, 1.0],
+                irradiance: [1.0; 3],
+                shadow_far_m: 8.0,
+            }),
+            points: Arc::from([]),
+            spots: Arc::from([]),
+        },
+        &snapshot,
+        &model,
+    )
+    .unwrap();
+    // r=1 bounds f*cos<=2 for every source shading normal; E=1, emission=G=0.
+    context
+        .admit_pbr_scene(api::PbrSceneDescriptor3D {
+            snapshot,
+            model,
+            hdr: api::PbrHdrSource3D {
+                identity: 97400,
+                revision,
+                exposure_ev: 0.0,
+                maximum_rgb: [4.0; 3],
+            },
+            samples: SampleCount3D::try_new(n).unwrap(),
+            direct: Some(direct),
+            indirect: None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn pbr_unlinked_material_source_metal_n1_n4() {
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("public consumer proof requires real Metal");
+    let adapter = renderer.headless_adapter_for_test().clone();
+    assert_eq!(adapter.backend, wgpu::Backend::Metal);
+    assert_eq!(adapter.name, "Apple M4 Max");
+    let gpu = renderer.gpu_resources();
+    for n in [1, 4] {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        let geometry = consumer_pbr_geometry(&context);
+        let rect = RectF::new(0.0, 0.0, 34.0, 34.0);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(surface, (34, 34), 1.0)
+            .unwrap();
+        let metrics = active_metrics_for_surface(surface, 32, 32, 1.0);
+        let positive = consumer_pbr_source(&context, &geometry, n, false, 1);
+        let negative = consumer_pbr_source(&context, &geometry, n, true, 2);
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            positive.clone(),
+            Viewport3DViewRevision::new(1),
+            r025_view(),
+        )
+        .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        let positive_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+        viewport
+            .request_pbr_scene(
+                negative.clone(),
+                Viewport3DViewRevision::new(1),
+                r025_view(),
+            )
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        let negative_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+        // Only the original normal role changes. The r=1 diffuse-dominant test
+        // frame maps negative-BLUE +X toward +Z, giving more sourced direct light.
+        // Finite radiance4 implies tone<=4/5; no image/look golden is used.
+        for k in 0..3 {
+            assert!(
+                positive_pixel[k] > 0.0
+                    && negative_pixel[k] > positive_pixel[k]
+                    && negative_pixel[k] <= 0.8
+            );
+        }
+        assert_eq!(positive_pixel[3], 1.0);
+        assert_eq!(negative_pixel[3], 1.0);
+        let status = viewport.status_for(surface).unwrap();
+        assert!(status.requested().is_none() && status.committed().is_none());
+        let committed = status.pbr_committed().unwrap();
+        assert!(committed.source().same_identity(&negative));
+        assert_eq!(committed.model_revision(), ModelRevision::new(2));
+        assert_eq!(
+            committed.target_key().color_format(),
+            wgpu::TextureFormat::Rgba16Float
+        );
+        let front = viewport.target_texture_id_for_test(surface).unwrap();
+        let audit = custom_render_audit::snapshot();
+        let usage = context.resource_usage().unwrap();
+        assert!(
+            !viewport
+                .request_pbr_scene(
+                    negative.clone(),
+                    Viewport3DViewRevision::new(1),
+                    r025_view()
+                )
+                .unwrap()
+        );
+        assert!(
+            !viewport
+                .prepare_custom_render(&metrics)
+                .front_publication_changed
+        );
+        assert_eq!(custom_render_audit::snapshot(), audit);
+        assert_eq!(context.resource_usage().unwrap(), usage);
+        assert!(
+            viewport
+                .request_pbr_scene(positive, Viewport3DViewRevision::new(1), r025_view())
+                .is_err()
+        );
+        assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+        let bad_view = ViewDescriptor3::new(
+            RigidPose3::new(
+                WorldPoint3::try_new(1.0e300, 0.0, 2.0).unwrap(),
+                Orientation3::identity(),
+            ),
+            crate::three_d::OrthographicProjection::try_new(2.0, 0.1, 10.0)
+                .unwrap()
+                .into(),
+        );
+        viewport
+            .request_pbr_scene(negative.clone(), Viewport3DViewRevision::new(2), bad_view)
+            .unwrap();
+        viewport.prepare_custom_render(&metrics);
+        assert_eq!(
+            viewport.status_for(surface).unwrap().state(),
+            Viewport3DLifecycleState::FailedWithLastGood
+        );
+        assert!(viewport.pbr_failure(surface).is_some());
+        assert!(
+            viewport
+                .status_for(surface)
+                .unwrap()
+                .pbr_committed()
+                .unwrap()
+                .source()
+                .same_identity(&negative)
+        );
+        assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+        let withdrawal =
+            viewport.prepare_custom_render(&active_metrics_for_surface(surface, 34, 34, 1.0));
+        assert!(
+            withdrawal.front_publication_changed && withdrawal.presentation_binding().is_none()
+        );
+        assert!(
+            viewport
+                .status_for(surface)
+                .unwrap()
+                .pbr_committed()
+                .is_none()
+        );
+        viewport
+            .request_pbr_scene(
+                negative.clone(),
+                Viewport3DViewRevision::new(3),
+                r025_view(),
+            )
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
+            None,
+            0,
+        );
+        let child = tree.add_child(root, Box::new(viewport), None, 0);
+        tree.replace_widget_only(
+            root,
+            Box::new(
+                Panel::new(child)
+                    .with_padding(0.0)
+                    .with_background(crate::core::paint::Color::WHITE),
+            ),
+        );
+        let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(34.0, 34.0)),
+            &Theme::default(),
+            &mut FontManagerTextEngine::new(),
+            &IconRegistry::new(&[]),
+            CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(34, 34), 1.0).unwrap(),
+        );
+        let viewport = tree_viewport(&tree, child);
+        let admission = viewport.custom_render_admission().unwrap();
+        let mut bindings = CustomRenderPresentationBindings::default();
+        bindings
+            .publish_for_target(
+                surface,
+                admission.presentation_id(),
+                admission
+                    .presentation_binding(viewport.target_texture_id_for_test(surface).unwrap()),
+            )
+            .unwrap();
+        let mut scene = SceneGraph::new();
+        scene.root = frame.scene_root;
+        let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+            &std::collections::HashMap::from([(surface, scene)]),
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            &bindings,
+            |_| 1.0,
+            0,
+        );
+        renderer.drain_pending_image_registrations();
+        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
+        let decode = |b: u8| {
+            let x = f64::from(b) / 255.0;
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        for k in 0..3 {
+            assert!(
+                (decode(image[k].saturating_sub(1))..=decode(image[k].saturating_add(1)))
+                    .contains(&f64::from(negative_pixel[k]))
+            );
+        }
+        assert_eq!(image[3], 255);
+        std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("PUBLIC PBR consumer {adapter:?} N{n}: B/original source, old normal FP16{positive_pixel:?}, certified BLUE127 FP16{negative_pixel:?}, ordinary WHITE Image{image:?}; warm=0, typed source2/2, compatible original-front retention and incompatible withdrawal\n")).unwrap();
+        drop(compiled);
+        drop(tree);
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+    }
+}
+
+#[test]
+fn pbr_unlinked_material_source_rejects_domain_owner_before_mutation() {
+    use crate::three_d::{
+        DomainComposition3Descriptor, DomainContent3Descriptor, DomainContentId3,
+        DomainContentPlacement3, DomainEmbedding3, DomainFrame3Descriptor, DomainState3Descriptor,
+        DomainStateRevision3, LocalDomain3Descriptor, LocalDomainId3, LocalDomainKind3,
+        PbrSourceError3D,
+    };
+    let renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("domain-writer boundary requires the actual Device");
+    let context = Arc::new(Context3D::new(renderer.gpu_resources()).unwrap());
+    let geometry = context.register_geometry(geometry(false)).unwrap();
+    let appearance = context
+        .register_appearance(
+            AppearanceSourceDescriptor::try_new_with_mode(
+                constant_source([1.0, 0.0, 0.0]),
+                GeometrySemantics::NONE,
+                AppearanceMode::Opaque,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let domain = LocalDomainId3::new(97600);
+    let content = DomainContentId3::new(97601);
+    let composition = context
+        .admit_domain_composition(DomainComposition3Descriptor::new(
+            StructuralRevision::new(1),
+            vec![LocalDomain3Descriptor::new(
+                domain,
+                LocalDomainKind3::Spatial3,
+                vec![DomainContent3Descriptor::new(
+                    content,
+                    vec![DrawPacketDescriptor::new(
+                        geometry.handle().clone(),
+                        appearance.handle().clone(),
+                        RasterMode::SingleSided,
+                        1,
+                    )],
+                )],
+            )],
+        ))
+        .unwrap();
+    let state = context
+        .admit_domain_state(
+            &composition,
+            DomainState3Descriptor::new(
+                domain,
+                DomainStateRevision3::new(1),
+                DomainEmbedding3::identity(),
+                vec![(content, DomainContentPlacement3::identity())],
+            ),
+        )
+        .unwrap();
+    let frame = context
+        .admit_domain_frame(
+            &composition,
+            DomainFrame3Descriptor::new(ModelRevision::new(1), vec![state]),
+        )
+        .unwrap();
+    let mut viewport = Viewport3D::new_domain_composition(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        r025_view(),
+        frame.clone(),
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let metrics = active_metrics(97602, 32, 32, 1.0);
+    viewport.prepare_custom_render(&metrics);
+    let old = viewport.status_for(metrics.surface_id).unwrap().clone();
+    assert_eq!(old.state(), Viewport3DLifecycleState::Committed);
+    let source_geometry = consumer_pbr_geometry(&context);
+    let source = consumer_pbr_source(&context, &source_geometry, 1, true, 1);
+    let before = context.resource_usage().unwrap();
+    let audit = custom_render_audit::snapshot();
+    for _ in 0..2 {
+        assert!(matches!(
+            viewport
+                .request_pbr_scene(source.clone(), Viewport3DViewRevision::new(1), r025_view(),),
+            Err(PbrSourceError3D::Association(_))
+        ));
+    }
+    let status = viewport.status_for(metrics.surface_id).unwrap();
+    assert_eq!(status.state(), old.state());
+    assert!(status.pbr_requested().is_none() && status.pbr_committed().is_none());
+    assert_eq!(
+        status.requested().unwrap().request_serial(),
+        old.requested().unwrap().request_serial(),
+    );
+    assert_eq!(
+        status.committed().unwrap().request_serial(),
+        old.committed().unwrap().request_serial(),
+    );
+    assert!(
+        status
+            .committed()
+            .unwrap()
+            .snapshot()
+            .same_identity(composition.render_snapshot())
+    );
+    assert!(
+        viewport
+            .current_prepared_target()
+            .unwrap()
+            .committed_domain_ray(domain, 0.5, 0.5)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(context.resource_usage().unwrap(), before);
+    assert_eq!(custom_render_audit::snapshot(), audit);
+}
+
 #[test]
 fn r028_actual_1024_five_role_gradient8_source_stage_roi_and_fp16_n1_n4() {
     use super::three_d_context::r028_fixture as producer;
@@ -2215,6 +2756,209 @@ pub(super) mod r026_fixture {
             s.indirect = Some(attach(context, s, e, bits & 4 != 0, 1));
         }
         scene
+    }
+}
+
+#[test]
+fn pbr_unlinked_material_source_all_eight_presence_rows_n1_n4() {
+    use crate::three_d as api;
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("public eight-row proof requires real Metal");
+    let adapter = renderer.headless_adapter_for_test().clone();
+    assert_eq!(adapter.backend, wgpu::Backend::Metal);
+    assert_eq!(adapter.name, "Apple M4 Max");
+    let gpu = renderer.gpu_resources();
+    let evidence = |id| api::PbrProducerEvidence3D {
+        original_identity: id,
+        original_revision: 1,
+        producer_identity: 98000,
+        producer_revision: 1,
+        evidence_identity: id,
+        world_identity: 26,
+        original_handedness: Some(api::PbrOriginalHandedness3D::Right),
+        handedness_correction: None,
+        original_to_world: Some(Orientation3::identity()),
+        integration_work: 16384,
+        absolute_error_bound: 1.0,
+    };
+    for n in [1, 4] {
+        for bits in 0..8u8 {
+            let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+            let geometry = consumer_pbr_geometry(&context);
+            let seed = consumer_pbr_source(&context, &geometry, n, false, 1);
+            let snapshot = seed.snapshot();
+            let model = seed.model();
+            let direct = if bits & 1 != 0 { seed.direct() } else { None };
+            let environment = if bits & 2 != 0 {
+                // Existing independently source-tested analytic field L(w)=a+.125X,
+                // cosine/GGX preintegration and numerical LUT; no invented assets.
+                let assets = r026_fixture::assets(glam::DVec3::X, 0.125, [0.25, 0.5, 0.75]);
+                let input = api::PbrEnvironmentInput3D::capture(
+                    evidence(98100),
+                    Arc::from(
+                        "analytic L(w)=a+.125X; existing source-tested cosine/GGX integrations",
+                    ),
+                    Arc::from([0.25, 0.5, 0.75, 0.125, 1.0, 0.0, 0.0]),
+                    Arc::from([2.0 / 3.0, 1.0 - 2.0f64.ln()]),
+                    assets,
+                );
+                let mut handles = Vec::new();
+                for (j, role) in [
+                    api::PbrEnvironmentRole3D::Diffuse,
+                    api::PbrEnvironmentRole3D::Specular,
+                    api::PbrEnvironmentRole3D::BrdfLut,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    handles.push(
+                        context
+                            .admit_pbr_environment_asset(&input, 98110 + j as u64, 1, role, None)
+                            .unwrap(),
+                    );
+                }
+                let sampler = context
+                    .register_sampler(api::Sampler3D::LINEAR_CLAMP)
+                    .unwrap();
+                assert!(
+                    context
+                        .admit_pbr_environment(
+                            &input,
+                            [Some(handles[0].clone()), None, Some(handles[2].clone())],
+                            Some(sampler.handle().clone())
+                        )
+                        .is_err()
+                );
+                Some(
+                    context
+                        .admit_pbr_environment(
+                            &input,
+                            std::array::from_fn(|j| Some(handles[j].clone())),
+                            Some(sampler.handle().clone()),
+                        )
+                        .unwrap(),
+                )
+            } else {
+                None
+            };
+            let gi = if bits & 4 != 0 {
+                // Six finite independent WORLD patches share the stated toy operator
+                // T(x)=x/4: exactly L1=T(L0), L2=T(L1), storedG=L1+L2 (no L0).
+                let l0 = [1.0f64, 0.5, 0.25];
+                let first = [l0.map(|v| v / 4.0); 6];
+                let second = first.map(|v| v.map(|v| v / 4.0));
+                let lobes = std::array::from_fn(|j| {
+                    std::array::from_fn(|k| (first[j][k] + second[j][k]) as f32)
+                });
+                let input = api::PbrTransportInput3D::capture(
+                    evidence(98200),
+                    Arc::from("finite six-WORLD-lobe toy T(x)=x/4 applied twice"),
+                    Arc::from([0.25, 1.0, 0.5, 0.25]),
+                    first,
+                    second,
+                );
+                let g = context
+                    .admit_pbr_gi(
+                        api::PbrGiDescriptor3D {
+                            identity: 98210,
+                            revision: 1,
+                            packet: 0,
+                            patch: 1,
+                            evidence: input,
+                            dependencies: api::PbrGiDependencies3D {
+                                snapshot: snapshot.clone(),
+                                model: model.clone(),
+                                direct: direct.clone(),
+                                environment: environment.clone(),
+                                visibility_revision: 1,
+                            },
+                            transport_source: 98220,
+                            first_transport: 98221,
+                            second_transport: 98222,
+                            lobes,
+                        },
+                        None,
+                    )
+                    .unwrap();
+                Some(Arc::from([Some(g)]))
+            } else {
+                None
+            };
+            let indirect = if bits & 6 != 0 {
+                Some(
+                    context
+                        .capture_pbr_indirect(api::PbrIndirectDescriptor3D {
+                            identity: 98300,
+                            revision: 1,
+                            world_identity: 26,
+                            environment,
+                            gi,
+                            visibility_revision: 1,
+                        })
+                        .unwrap(),
+                )
+            } else {
+                None
+            };
+            // Even the full role maxima with r=1,c=.5 give diffuse<2608, spec<=4096,
+            // direct<=2, emission0;60000 is a conservative ALL-sample source bound.
+            let source = context
+                .admit_pbr_scene(api::PbrSceneDescriptor3D {
+                    snapshot,
+                    model,
+                    hdr: api::PbrHdrSource3D {
+                        identity: 98400,
+                        revision: 2,
+                        exposure_ev: 0.0,
+                        maximum_rgb: [60000.0; 3],
+                    },
+                    samples: SampleCount3D::try_new(n).unwrap(),
+                    direct,
+                    indirect,
+                })
+                .unwrap();
+            assert_eq!(
+                source.presence(),
+                (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)
+            );
+            let mut viewport = Viewport3D::new_pbr(
+                context.clone(),
+                source.clone(),
+                Viewport3DViewRevision::new(1),
+                r025_view(),
+            )
+            .unwrap();
+            let metrics = active_metrics(98400 + u64::from(bits), 16, 16, 1.0);
+            r024_prepare(&mut viewport, &metrics);
+            let pixel = read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu);
+            assert!(pixel.iter().all(|v| v.is_finite()));
+            assert_eq!(pixel[3], 1.0);
+            if bits == 0 {
+                assert_eq!(pixel, [0.0, 0.0, 0.0, 1.0]);
+            } else {
+                assert!(pixel[..3].iter().all(|v| *v > 0.0 && *v <= 1.0));
+            }
+            assert!(
+                viewport
+                    .status_for(metrics.surface_id)
+                    .unwrap()
+                    .pbr_committed()
+                    .unwrap()
+                    .source()
+                    .same_identity(&source)
+            );
+            let audit = custom_render_audit::snapshot();
+            let usage = context.resource_usage().unwrap();
+            viewport.prepare_custom_render(&metrics);
+            assert_eq!(custom_render_audit::snapshot(), audit);
+            assert_eq!(context.resource_usage().unwrap(), usage);
+            std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("PUBLIC PBR D/E/G bits{bits:03b} N{n} {adapter:?}: FP16={pixel:?}; exact world/transport source, warm=0\n")).unwrap();
+            viewport.on_unmount();
+            drop(viewport);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), (0, 0));
+        }
     }
 }
 
@@ -9380,6 +10124,53 @@ mod flat_viewport3d_transfer_tests {
     };
     use crate::utils::id::WidgetInternalId;
     use crate::widgets::{label::Label, screen_host::ScreenHost};
+
+    #[test]
+    fn pbr_unlinked_material_source_rejects_active_g1_before_mutation() {
+        let mut fixture = Fixture::new(1);
+        let candidate = fixture.candidate(1, 1, 0.0);
+        fixture.plan(candidate);
+        fixture.active_frame(0.0);
+        let geometry = consumer_pbr_geometry(&fixture.context);
+        let source = consumer_pbr_source(&fixture.context, &geometry, 1, true, 1);
+        let before = fixture.status();
+        let serial = before.requested().unwrap().request_serial();
+        let key = before.committed().unwrap().target_key();
+        let usage = fixture.context.resource_usage().unwrap();
+        let audit = custom_render_audit::snapshot();
+        let viewport = fixture
+            .tree
+            .node_mut(fixture.target)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Viewport3D>()
+            .unwrap();
+        for _ in 0..2 {
+            assert!(matches!(
+                viewport.request_pbr_scene(
+                    source.clone(),
+                    Viewport3DViewRevision::new(1),
+                    view_at(0.0)
+                ),
+                Err(crate::three_d::PbrSourceError3D::Association(_))
+            ));
+        }
+        let after = fixture.status();
+        assert_eq!(after.state(), before.state());
+        assert_eq!(after.requested().unwrap().request_serial(), serial);
+        assert_eq!(after.committed().unwrap().target_key(), key);
+        assert!(
+            after
+                .requested()
+                .unwrap()
+                .snapshot()
+                .same_identity(before.requested().unwrap().snapshot())
+        );
+        assert!(after.pbr_requested().is_none() && after.pbr_committed().is_none());
+        assert_eq!(fixture.context.resource_usage().unwrap(), usage);
+        assert_eq!(custom_render_audit::snapshot(), audit);
+    }
 
     #[derive(Clone)]
     struct Candidate {

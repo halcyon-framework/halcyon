@@ -5,14 +5,16 @@ mod context;
 pub(crate) mod direct_shadow;
 mod domain;
 mod geometry;
-// S2 proof owner only. No public profile/source admission is exposed.
+// Numerical/output owners remain private; checked consumer input is adapted by
+// material_api. Backend/source qualification and S3 acceptance stay separate.
 #[allow(dead_code)]
 pub(crate) mod hdr;
 #[allow(dead_code)]
 pub(crate) mod indirect;
 #[allow(dead_code)]
 pub(crate) mod mip_sampling;
-// Separately authorized private S2 material/geometry proof. No public admission.
+// Source math is not a public programmable-shader surface.
+mod material_api;
 pub(crate) mod math;
 mod navigation;
 #[allow(dead_code)]
@@ -299,6 +301,21 @@ pub use domain::{
     PlanarDomainHit3, PlanarRayAccess3, PlanarRaySide3,
 };
 pub(crate) use geometry::{CanonicalGeometryBytes, CanonicalIndexFormat};
+pub use material_api::{
+    PbrAlphaMode3D, PbrDirectDescriptor3D, PbrDirectSource3D, PbrDirectionalLight3D, PbrDrawPacket3D,
+    PbrEnvironment3D, PbrEnvironmentAsset3D, PbrEnvironmentInput3D, PbrEnvironmentRole3D,
+    PbrFrameCertificate3D, PbrGeometry3D, PbrGeometryDescriptor3D, PbrGi3D, PbrGiDependencies3D,
+    PbrGiDescriptor3D, PbrHdrSource3D, PbrImageOrigin3D, PbrIndirectDescriptor3D, PbrIndirectSource3D,
+    PbrMaterial3D, PbrMaterialDescriptor3D, PbrMaterialRoles3D, PbrMipChain3D, PbrMipChainDescriptor3D,
+    PbrMipGenerator3D, PbrMipLevel3D, PbrMipMin3D, PbrMipProvenance3D, PbrMipRole3D, PbrMipSampler3D,
+    PbrMipSamplerDescriptor3D, PbrModelState3D, PbrNormalBox3D, PbrNormalCell3D, PbrNormalCertificate3D,
+    PbrNormalException3D, PbrNormalWitness3D, PbrOriginalGeometry3D, PbrOriginalHandedness3D,
+    PbrOriginalIdentity3D, PbrOriginalVertex3D, PbrPointLight3D, PbrProducerEvidence3D, PbrRequiredRoles3D,
+    PbrRoleBinding3D, PbrSamplingFamily3D, PbrScene3D, PbrSceneDescriptor3D, PbrSmoothSingularity3D,
+    PbrSnapshot3D, PbrSourceError3D, PbrSourceReflectionAxis3D, PbrSourceResult3D, PbrSpotLight3D,
+    PbrTangentProvenance3D, PbrTextureRole3D, PbrTransportInput3D, PbrTriangleCertificate3D, PbrVertex3D,
+    PbrViewportTuple3D,
+};
 pub use math::{
     LocalPoint3, LocalRay3, LocalVector3, Math3DError, ModelPlacement3, Orientation3,
     OrthographicProjection, PerspectiveFar, PerspectiveProjection, PositiveScale3, Projection3,

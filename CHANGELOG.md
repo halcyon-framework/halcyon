@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Typed unlinked PBR consumer ingress (0.228.0-beta)** — Add checked, strongly typed public source and resource inputs for original/certified A/B/C geometry, all five V1/V2 material roles, and complete V2 normal mip chains bound to their authored sampler and exact normal scale. Capture independent source generations, D/E/G and HDR in immutable complete scenes, expose truthful requested/committed status, and publish through the existing unlinked Viewport3D FP16/Image writer. Reject linked-G1 and domain-owned requests before mutation; preserve compatible original last-good fronts, incompatible-target withdrawal, legacy rendering and ordinary 2D behavior. This is the verified S2 consumer API candidate; original Vera asset-to-Metal qualification, S3 acceptance and native/visual S4 remain separate.
+
 - **Compact TagInput composition (0.227.18-beta)** — Refine TagInput-local chip heights, padding and rounding, lighter tonal surfaces and smaller remove/action marks. Use existing themed checkbox size/gap and shared optical baselines for balanced clipped popup rows, retaining row hit geometry, tag commands, host Capture, validation and the real inline TextField. Native visual review remains pending.
 
 - **Showcase initial tab (0.227.17-beta)** — Start on Inputs and Controls through the existing initial section value. Tab identity, selection, navigation and rebuild behavior are unchanged.

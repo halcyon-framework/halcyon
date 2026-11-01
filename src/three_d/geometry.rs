@@ -600,6 +600,13 @@ pub(crate) struct PbrOriginalGeometry3D {
 /// approximate barycentric numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PbrSmoothSingularity3D {
+    /// Four source-selected rays, indices0..2 NORMAL and3..5 TANGENT. Exact
+    /// signed cofactors prove a positive dependence with both source families.
+    MixedCone {
+        generators: [u8; 4],
+        reverse_coefficients: bool,
+        antiparallel: bool,
+    },
     VertexInCone {
         normal_vertex: bool,
         vertex: u8,
@@ -1178,6 +1185,67 @@ fn verify_singularity(
         })
     };
     let passed = match w {
+        PbrSmoothSingularity3D::MixedCone {
+            generators,
+            reverse_coefficients,
+            antiparallel,
+        } => {
+            if generators
+                .iter()
+                .enumerate()
+                .any(|(i, x)| *x >= 6 || generators[..i].contains(x))
+                || !generators.iter().any(|x| *x < 3)
+                || !generators.iter().any(|x| *x >= 3)
+            {
+                return Err(certificate_error(
+                    0,
+                    "invalid mixed-cone original generators",
+                ));
+            }
+            let rays = generators.map(|j| {
+                if j < 3 {
+                    normals[usize::from(j)]
+                } else {
+                    tangents[usize::from(j - 3)].map(|x| if antiparallel { x } else { -x })
+                }
+            });
+            let mut normal_ray = [FrameInterval::point(0.0); 3];
+            let mut tangent_ray = [FrameInterval::point(0.0); 3];
+            for i in 0..4 {
+                let others: [usize; 3] = match i {
+                    0 => [1, 2, 3],
+                    1 => [0, 2, 3],
+                    2 => [0, 1, 3],
+                    _ => [0, 1, 2],
+                };
+                let mut coefficient =
+                    exact_source_determinant(rays[others[0]], rays[others[1]], rays[others[2]])?;
+                if (i % 2 == 1) != reverse_coefficients {
+                    coefficient = coefficient.neg();
+                }
+                if coefficient.lo <= 0.0 {
+                    return Err(certificate_error(
+                        0,
+                        "mixed-cone cofactor is not strictly positive",
+                    ));
+                }
+                let value = frame_scale(frame_points(rays[i])?, coefficient)?;
+                let target = if generators[i] < 3 {
+                    &mut normal_ray
+                } else {
+                    &mut tangent_ray
+                };
+                for k in 0..3 {
+                    target[k] = target[k].add(value[k])?;
+                }
+            }
+            // The alternating-cofactor identity is EXACT for the original f32
+            // columns. Separately certify each positive source sum is nonzero;
+            // normalization then gives independent convex weights and the same
+            // parallel/antiparallel ray, not a rounded residual-as-zero test.
+            normal_ray.iter().any(|v| v.lo > 0.0 || v.hi < 0.0)
+                && tangent_ray.iter().any(|v| v.lo > 0.0 || v.hi < 0.0)
+        }
         PbrSmoothSingularity3D::VertexInCone {
             normal_vertex,
             vertex,
