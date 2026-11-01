@@ -142,6 +142,13 @@ impl MipChainSource3D {
             .is_some_and(|l| l.width == 1 && l.height == 1)
     }
     pub(crate) fn validate(&self) -> Result<(), PbrError3D> {
+        self.validate_structure()?;
+        if self.role == MipRole3D::Normal && self.texels.chunks_exact(4).any(|x| x[2] < 128) {
+            return Err(error("normal chain", "blue below128 in supplied level"));
+        }
+        Ok(())
+    }
+    fn validate_structure(&self) -> Result<(), PbrError3D> {
         let p = &self.provenance;
         if [
             p.image_identity,
@@ -211,9 +218,6 @@ impl MipChainSource3D {
                 "base bytes disagree with original role source",
             ));
         }
-        if self.role == MipRole3D::Normal && self.texels.chunks_exact(4).any(|x| x[2] < 128) {
-            return Err(error("normal chain", "blue below128 in supplied level"));
-        }
         Ok(())
     }
     pub(crate) fn level_bytes(&self, i: usize) -> Result<&[u8], PbrError3D> {
@@ -236,6 +240,8 @@ pub(crate) struct MipChainHandle3D(pub(super) ControlledResourceKey3D);
 struct ChainData3D {
     source: Arc<MipChainSource3D>,
     gpu: Mutex<Weak<MipGpu3D>>,
+    negative_normal: bool,
+    normal: Option<Arc<VerifiedNormalDomain3D>>,
 }
 #[derive(Clone)]
 pub(crate) struct MipChainLease3D {
@@ -323,6 +329,14 @@ impl Context3D {
         previous: Option<&MipChainHandle3D>,
     ) -> Result<MipChainHandle3D, PbrError3D> {
         source.validate()?;
+        self.insert_mip_chain(source, previous, None)
+    }
+    fn insert_mip_chain(
+        &self,
+        source: MipChainSource3D,
+        previous: Option<&MipChainHandle3D>,
+        normal: Option<Arc<VerifiedNormalDomain3D>>,
+    ) -> Result<MipChainHandle3D, PbrError3D> {
         let l = source.levels[0];
         if l.width > self.limits().hard.max_texture_dimension_2d
             || l.height > self.limits().hard.max_texture_dimension_2d
@@ -347,13 +361,35 @@ impl Context3D {
         if let Some(old) = previous {
             let old = self.lease_mip_chain(old)?;
             if old.source.provenance.image_identity != source.provenance.image_identity
-                || source.provenance.content_revision <= old.source.provenance.content_revision
+                || (normal.is_none()
+                    && source.provenance.content_revision <= old.source.provenance.content_revision)
+                || source.provenance.content_revision < old.source.provenance.content_revision
                 || source.role != old.source.role
             {
                 return Err(error(
                     "chain successor",
                     "original image/role must persist and content revision advance",
                 ));
+            }
+            if let Some(next) = &normal {
+                if source.provenance.content_revision == old.source.provenance.content_revision
+                    && !same_normal_source(&source, &old.source)
+                {
+                    return Err(error(
+                        "normal successor",
+                        "changed original/chain behind unchanged content revision",
+                    ));
+                }
+                if let Some(prior) = &old.data.normal {
+                    if next.certificate.identity == prior.certificate.identity
+                        && next.certificate.revision <= prior.certificate.revision
+                    {
+                        return Err(error(
+                            "normal successor",
+                            "certificate revision must advance independently",
+                        ));
+                    }
+                }
             }
         }
         let bytes = (source.texels.len() as u64)
@@ -371,12 +407,17 @@ impl Context3D {
                         + std::mem::size_of::<MipGpu3D>()) as u64,
                 )
             })
+            .and_then(|b| b.checked_add(normal.as_ref().map_or(0, |p| p.metadata_bytes)))
             .ok_or(error("chain bytes", "CPU descriptor overflow"))?;
+        let negative_normal =
+            source.role == MipRole3D::Normal && source.texels.chunks_exact(4).any(|p| p[2] < 128);
         Ok(MipChainHandle3D(self.register_controlled_source(
             ControlledResourceKind3D::MaterialMipChain,
             Arc::new(ChainData3D {
                 source: Arc::new(source),
                 gpu: Mutex::new(Weak::new()),
+                negative_normal,
+                normal,
             }),
             bytes,
             previous.map(|p| &p.0),
@@ -464,6 +505,7 @@ impl Context3D {
         if !source._ownership.belongs_to(self) {
             return Err(super::Context3DError::ContextMismatch.into());
         }
+        source.check_normal_capture()?;
         let mut cache = source
             .data
             .gpu
@@ -614,6 +656,15 @@ impl Context3D {
     }
 }
 pub(crate) fn validate_pair(t: &MipChainLease3D, s: &MipSamplerLease3D) -> Result<(), PbrError3D> {
+    t.check_normal_capture()?;
+    if let Some(proof) = &t.data.normal {
+        if proof.sampler.handle != s.handle || proof.sampler.source != s.source {
+            return Err(error(
+                "normal sampler",
+                "certified sampler generation/policy does not match",
+            ));
+        }
+    }
     if t.source.provenance.image_identity != s.source.image_identity
         || t.source.provenance.content_revision != s.source.image_revision
     {
@@ -632,6 +683,951 @@ pub(crate) fn validate_pair(t: &MipChainLease3D, s: &MipSamplerLease3D) -> Resul
         return Err(error("role sampler chain", "mip MIN requires every level"));
     }
     Ok(())
+}
+
+impl MipChainLease3D {
+    fn check_normal_capture(&self) -> Result<(), PbrError3D> {
+        if !Arc::ptr_eq(&self.source, &self.data.source) {
+            return Err(error(
+                "normal source",
+                "lease source is not the captured resource referent",
+            ));
+        }
+        if self.data.negative_normal && self.data.normal.is_none() {
+            return Err(error(
+                "normal source",
+                "negative BLUE has no checked source capture",
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn validate_normal_material(
+        &self,
+        sampler: &MipSamplerLease3D,
+        scale: f32,
+    ) -> Result<(), PbrError3D> {
+        validate_pair(self, sampler)?;
+        if let Some(proof) = &self.data.normal {
+            if proof.certificate.normal_scale_bits != scale.to_bits() {
+                return Err(error(
+                    "normal scale",
+                    "material bits differ from the certified original scale",
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn normal_domain_summary(&self) -> Option<NormalDomainSummary3D> {
+        self.data.normal.as_ref().map(|p| p.summary)
+    }
+}
+
+/// Version1 of a finite correlated-domain SOURCE certificate. These values
+/// never become shader inputs. Branch/cell coordinates name the independently
+/// enumerated joint partition; nearest point/tie branches have explicit choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct NormalCell3D {
+    pub(crate) mag: bool,
+    pub(crate) linear: bool,
+    pub(crate) lower: u32,
+    pub(crate) upper: u32,
+    pub(crate) u: u32,
+    pub(crate) v: u32,
+    pub(crate) u_choice: u8,
+    pub(crate) v_choice: u8,
+}
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NormalWitness3D {
+    /// Mathematical unit interpretation of this finite nonzero direction;
+    /// actual normalization is enclosed, not asserted exact in binary64.
+    pub(crate) direction: [f64; 3],
+    pub(crate) lower: f64,
+}
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NormalBox3D {
+    /// Octree Morton prefix, at most20 levels/60 bits, in u,v,fractional LOD.
+    pub(crate) path: u64,
+    pub(crate) depth: u8,
+    pub(crate) witness: NormalWitness3D,
+}
+#[derive(Debug, Clone)]
+pub(crate) struct NormalException3D {
+    pub(crate) cell: NormalCell3D,
+    /// Sorted, prefix-free complete partition of this cell, not sample points.
+    pub(crate) leaves: Arc<[NormalBox3D]>,
+}
+#[derive(Clone)]
+pub(crate) struct NormalDomainCertificate3D {
+    pub(crate) identity: u64,
+    pub(crate) revision: u64,
+    pub(crate) source: Arc<MipChainSource3D>,
+    pub(crate) sampler: MipSamplerHandle3D,
+    pub(crate) policy: MipSamplerSource3D,
+    pub(crate) normal_scale_bits: u32,
+    pub(crate) cells: u64,
+    pub(crate) maximum_work: u64,
+    pub(crate) maximum_metadata_bytes: u64,
+    pub(crate) default: NormalWitness3D,
+    pub(crate) exceptions: Arc<[NormalException3D]>,
+    pub(crate) digest: [u8; 32],
+}
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NormalDomainSummary3D {
+    pub(crate) cells: u64,
+    pub(crate) leaves: u64,
+    pub(crate) work: u64,
+    pub(crate) minimum_projection: f64,
+    pub(crate) maximum_interval_width: f64,
+}
+struct VerifiedNormalDomain3D {
+    certificate: Arc<NormalDomainCertificate3D>,
+    sampler: MipSamplerLease3D,
+    summary: NormalDomainSummary3D,
+    metadata_bytes: u64,
+}
+
+fn same_normal_source(a: &MipChainSource3D, b: &MipChainSource3D) -> bool {
+    a.role == b.role
+        && a.format == b.format
+        && Arc::ptr_eq(&a.levels, &b.levels)
+        && Arc::ptr_eq(&a.texels, &b.texels)
+        && Arc::ptr_eq(&a.provenance, &b.provenance)
+}
+
+impl NormalDomainCertificate3D {
+    /// Deterministic SOURCE-body digest, not an issuer or a proof generator.
+    /// Admission separately recomputes every supplied inequality and coverage.
+    pub(crate) fn computed_digest(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"R028 common-UV domain corners v1");
+        let p = &self.source.provenance;
+        let (slot, generation) = self.sampler.0.slot_generation();
+        for n in [
+            self.identity,
+            self.revision,
+            p.image_identity,
+            p.content_revision,
+            p.producer_identity,
+            p.producer_revision,
+            p.generator_identity,
+            p.generator_revision,
+            p.work,
+            p.error_bound.to_bits(),
+            u64::from(p.uv_set),
+            u64::from(slot),
+            generation,
+            self.policy.identity,
+            self.policy.revision,
+            self.policy.image_identity,
+            self.policy.image_revision,
+            u64::from(self.policy.extent[0]),
+            u64::from(self.policy.extent[1]),
+            self.policy.u as u64,
+            self.policy.v as u64,
+            self.policy.mag as u64,
+            self.policy.min as u64,
+            u64::from(self.normal_scale_bits),
+            self.cells,
+            self.maximum_work,
+            self.maximum_metadata_bytes,
+        ] {
+            h.update(n.to_le_bytes());
+        }
+        for level in self.source.levels.iter() {
+            for n in [
+                u64::from(level.width),
+                u64::from(level.height),
+                level.offset,
+                level.bytes,
+            ] {
+                h.update(n.to_le_bytes());
+            }
+        }
+        h.update(&p.original);
+        h.update(&self.source.texels);
+        let witness = |h: &mut Sha256, w: NormalWitness3D| {
+            for x in w.direction.into_iter().chain([w.lower]) {
+                h.update(x.to_bits().to_le_bytes());
+            }
+        };
+        witness(&mut h, self.default);
+        h.update((self.exceptions.len() as u64).to_le_bytes());
+        for e in self.exceptions.iter() {
+            let c = e.cell;
+            for x in [
+                c.mag as u64,
+                c.linear as u64,
+                u64::from(c.lower),
+                u64::from(c.upper),
+                u64::from(c.u),
+                u64::from(c.v),
+                u64::from(c.u_choice),
+                u64::from(c.v_choice),
+                e.leaves.len() as u64,
+            ] {
+                h.update(x.to_le_bytes());
+            }
+            for leaf in e.leaves.iter() {
+                h.update(leaf.path.to_le_bytes());
+                h.update([leaf.depth]);
+                witness(&mut h, leaf.witness);
+            }
+        }
+        h.finalize().into()
+    }
+    fn metadata_bytes(&self) -> Result<u64, PbrError3D> {
+        let mut bytes = (std::mem::size_of::<Self>()
+            + std::mem::size_of::<VerifiedNormalDomain3D>()
+            + std::mem::size_of::<MipChainSource3D>()
+            + 12 * std::mem::size_of::<usize>()) as u64;
+        bytes = bytes
+            .checked_add(
+                (self.exceptions.len() as u64)
+                    .checked_mul(std::mem::size_of::<NormalException3D>() as u64)
+                    .ok_or(error(
+                        "normal certificate bytes",
+                        "exception storage overflow",
+                    ))?,
+            )
+            .ok_or(error("normal certificate bytes", "storage overflow"))?;
+        for e in self.exceptions.iter() {
+            bytes = bytes
+                .checked_add(
+                    (e.leaves.len() as u64)
+                        .checked_mul(std::mem::size_of::<NormalBox3D>() as u64)
+                        .and_then(|x| x.checked_add((2 * std::mem::size_of::<usize>()) as u64))
+                        .ok_or(error("normal certificate bytes", "leaf storage overflow"))?,
+                )
+                .ok_or(error("normal certificate bytes", "storage overflow"))?;
+        }
+        if bytes > self.maximum_metadata_bytes {
+            return Err(error(
+                "normal certificate bytes",
+                "declared retained storage bound exceeded",
+            ));
+        }
+        Ok(bytes)
+    }
+}
+
+impl Context3D {
+    pub(crate) fn register_certified_normal_chain(
+        &self,
+        source: MipChainSource3D,
+        sampler: &MipSamplerHandle3D,
+        normal_scale: f32,
+        certificate: Arc<NormalDomainCertificate3D>,
+        previous: Option<&MipChainHandle3D>,
+    ) -> Result<MipChainHandle3D, PbrError3D> {
+        source.validate_structure()?;
+        let s = self.lease_mip_sampler(sampler)?;
+        if source.role != MipRole3D::Normal
+            || source.format != TextureFormat3D::Rgba8Unorm
+            || !normal_scale.is_finite()
+            || !(-1024.0..=1024.0).contains(&normal_scale)
+            || certificate.identity == 0
+            || certificate.revision == 0
+            || certificate.normal_scale_bits != normal_scale.to_bits()
+            || certificate.sampler != *sampler
+            || certificate.policy != s.source
+            || !same_normal_source(&source, &certificate.source)
+        {
+            return Err(error(
+                "normal certificate association",
+                "wrong role/source/sampler/scale or missing certificate generation",
+            ));
+        }
+        let base = source.levels[0];
+        if s.source.image_identity != source.provenance.image_identity
+            || s.source.image_revision != source.provenance.content_revision
+            || s.source.extent != [base.width, base.height]
+            || s.source.min.uses_mips() && !source.complete()
+        {
+            return Err(error(
+                "normal sampler",
+                "image/extent/complete-chain association mismatch",
+            ));
+        }
+        if base.width > self.limits().hard.max_texture_dimension_2d
+            || base.height > self.limits().hard.max_texture_dimension_2d
+        {
+            return Err(error(
+                "normal Device extent",
+                "exceeds actual Device dimensions",
+            ));
+        }
+        super::pbr::budget(
+            self,
+            super::PolicyBudget3D::TextureDimension2D,
+            u64::from(base.width.max(base.height)),
+            u64::from(self.limits().policy.max_texture_dimension_2d),
+        )?;
+        super::pbr::budget(
+            self,
+            super::PolicyBudget3D::TextureBytes,
+            source.texels.len() as u64,
+            self.limits().policy.max_texture_bytes,
+        )?;
+        let metadata_bytes = certificate.metadata_bytes()?;
+        // Bound the two joint-axis vectors and branch vector BEFORE allocating
+        // verifier scratch; fixed-size scalar/corner arithmetic stays on stack.
+        let workspace = (u64::from(base.width) + u64::from(base.height))
+            .checked_mul(2)
+            .and_then(|x| x.checked_add(8))
+            .and_then(|x| x.checked_mul(std::mem::size_of::<NormalFraction3D>() as u64))
+            .and_then(|x| {
+                x.checked_add(
+                    (source.levels.len() as u64 + 2) * std::mem::size_of::<NormalBranch3D>() as u64,
+                )
+            })
+            .ok_or(error("normal verification workspace", "size overflow"))?;
+        let scratch = self.reserve_dynamic_storage(0, 0, 0, workspace)?;
+        let summary = verify_normal_domain(&source, &s.source, normal_scale, &certificate)?;
+        drop(scratch);
+        self.insert_mip_chain(
+            source,
+            previous,
+            Some(Arc::new(VerifiedNormalDomain3D {
+                certificate,
+                sampler: s,
+                summary,
+                metadata_bytes,
+            })),
+        )
+    }
+}
+
+struct NormalWork3D {
+    used: u64,
+    maximum: u64,
+}
+impl NormalWork3D {
+    fn take(&mut self, n: u64) -> Result<(), PbrError3D> {
+        self.used = self
+            .used
+            .checked_add(n)
+            .ok_or(error("normal verification work", "counter overflow"))?;
+        if self.used > self.maximum {
+            return Err(error(
+                "normal verification work",
+                "declared finite bound exceeded",
+            ));
+        }
+        Ok(())
+    }
+}
+fn normal_cell_error(c: NormalCell3D, cause: &'static str) -> PbrError3D {
+    PbrError3D::NormalCertificate {
+        levels: [c.lower, c.upper],
+        cell: [c.u, c.v, u32::from(c.u_choice), u32::from(c.v_choice)],
+        mag: c.mag,
+        cause,
+    }
+}
+
+/// Exact rational breakpoints. Address periods reduce to [0,1]; Mirror's other
+/// half is its affine reflection, and Clamp tails equal the two endpoints.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NormalFraction3D {
+    n: u64,
+    d: u64,
+}
+impl NormalFraction3D {
+    fn new(n: u64, d: u64) -> Self {
+        let (mut a, mut b) = (n, d);
+        while b != 0 {
+            let r = a % b;
+            a = b;
+            b = r;
+        }
+        Self { n: n / a, d: d / a }
+    }
+    fn interval(self) -> Interval {
+        Interval::point(self.n as f64)
+            .div(Interval::point(self.d as f64))
+            .expect("positive finite bounded grid denominator")
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct NormalBranch3D {
+    mag: bool,
+    linear: bool,
+    lower: u32,
+    upper: u32,
+}
+fn normal_grid(a: u32, b: u32, linear: bool) -> Result<Vec<NormalFraction3D>, PbrError3D> {
+    let capacity = usize::try_from(u64::from(a) + u64::from(b) + 4)
+        .map_err(|_| error("normal grid", "unaddressable grid"))?;
+    let mut v = Vec::new();
+    v.try_reserve_exact(capacity)
+        .map_err(|_| error("normal grid", "bounded grid allocation unavailable"))?;
+    v.extend([NormalFraction3D::new(0, 1), NormalFraction3D::new(1, 1)]);
+    for w in [a, b] {
+        if linear {
+            for j in 0..w {
+                v.push(NormalFraction3D::new(
+                    2 * u64::from(j) + 1,
+                    2 * u64::from(w),
+                ));
+            }
+        } else {
+            for j in 1..w {
+                v.push(NormalFraction3D::new(u64::from(j), u64::from(w)));
+            }
+        }
+    }
+    // Equal fractions have identical reduced representations. In-place sorting
+    // therefore preserves the canonical grid without uncharged merge scratch.
+    v.sort_unstable_by(|x, y| {
+        (u128::from(x.n) * u128::from(y.d)).cmp(&(u128::from(y.n) * u128::from(x.d)))
+    });
+    v.dedup();
+    Ok(v)
+}
+fn normal_address(i: i64, w: u32, mode: SamplerAddressMode) -> i64 {
+    let w = i64::from(w);
+    match mode {
+        SamplerAddressMode::ClampToEdge => i.clamp(0, w - 1),
+        SamplerAddressMode::Repeat => i.rem_euclid(w),
+        SamplerAddressMode::MirrorRepeat => {
+            let j = i.rem_euclid(2 * w);
+            if j < w { j } else { 2 * w - 1 - j }
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct NormalAxis3D {
+    lo: NormalFraction3D,
+    hi: NormalFraction3D,
+    index: [i64; 2],
+}
+fn normal_mid_index(lo: NormalFraction3D, hi: NormalFraction3D, w: u32, linear: bool) -> i64 {
+    let n =
+        (i128::from(lo.n) * i128::from(hi.d) + i128::from(hi.n) * i128::from(lo.d)) * i128::from(w);
+    let d = 2 * i128::from(lo.d) * i128::from(hi.d);
+    if linear {
+        (2 * n - d).div_euclid(2 * d) as i64
+    } else {
+        n.div_euclid(d) as i64
+    }
+}
+fn normal_axis(
+    grid: &[NormalFraction3D],
+    state: usize,
+    levels: [u32; 2],
+    linear: bool,
+    mode: SamplerAddressMode,
+    same_level: bool,
+) -> ([NormalAxis3D; 4], usize) {
+    let zero = NormalFraction3D::new(0, 1);
+    let mut out = [NormalAxis3D {
+        lo: zero,
+        hi: zero,
+        index: [0; 2],
+    }; 4];
+    if linear || state % 2 == 1 {
+        let i = if linear { state } else { state / 2 };
+        let lo = grid[i];
+        let hi = grid[i + 1];
+        out[0] = NormalAxis3D {
+            lo,
+            hi,
+            index: levels.map(|w| normal_mid_index(lo, hi, w, linear)),
+        };
+        return (out, 1);
+    }
+    let f = grid[state / 2];
+    let mut choices = [[0i64; 2]; 2];
+    let mut counts = [1usize; 2];
+    for k in 0..2 {
+        let n = u128::from(f.n) * u128::from(levels[k]);
+        let d = u128::from(f.d);
+        let j = (n / d) as i64;
+        choices[k][0] = normal_address(j, levels[k], mode);
+        if n % d == 0 {
+            let other = normal_address(j - 1, levels[k], mode);
+            if other != choices[k][0] {
+                choices[k][1] = other;
+                counts[k] = 2;
+            }
+        }
+        choices[k][..counts[k]].sort();
+    }
+    let mut count = 0;
+    for a in 0..counts[0] {
+        for b in 0..counts[1] {
+            if same_level && a != b {
+                continue;
+            }
+            out[count] = NormalAxis3D {
+                lo: f,
+                hi: f,
+                index: [choices[0][a], choices[1][b]],
+            };
+            count += 1;
+        }
+    }
+    (out, count)
+}
+fn normal_texel(
+    source: &MipChainSource3D,
+    level: u32,
+    x: i64,
+    y: i64,
+    policy: &MipSamplerSource3D,
+    scale: f32,
+) -> Result<[Interval; 3], PbrError3D> {
+    let l = source.levels[level as usize];
+    let x = normal_address(x, l.width, policy.u) as usize;
+    let y = normal_address(y, l.height, policy.v) as usize;
+    let p = &source.level_bytes(level as usize)?[(y * l.width as usize + x) * 4..][..4];
+    let mut q = [Interval::point(0.0); 3];
+    for k in 0..3 {
+        q[k] = Interval::point(f64::from(2 * i32::from(p[k]) - 255))
+            .div(Interval::point(255.0))
+            .expect("nonzero byte denominator");
+        if k < 2 {
+            q[k] = q[k].mul(Interval::point(f64::from(scale)));
+        }
+    }
+    Ok(q)
+}
+fn normal_level_corner(
+    source: &MipChainSource3D,
+    branch: NormalBranch3D,
+    level_index: usize,
+    u: Interval,
+    v: Interval,
+    x: NormalAxis3D,
+    y: NormalAxis3D,
+    policy: &MipSamplerSource3D,
+    scale: f32,
+) -> Result<[Interval; 3], PbrError3D> {
+    let level = if level_index == 0 {
+        branch.lower
+    } else {
+        branch.upper
+    };
+    let l = source.levels[level as usize];
+    let bx = x.index[level_index];
+    let by = y.index[level_index];
+    if !branch.linear {
+        return normal_texel(source, level, bx, by, policy, scale);
+    }
+    let tx = u
+        .mul(Interval::point(f64::from(l.width)))
+        .sub(Interval::point(0.5 + bx as f64));
+    let ty = v
+        .mul(Interval::point(f64::from(l.height)))
+        .sub(Interval::point(0.5 + by as f64));
+    // Intersection with the known ideal cell weight range tightens numerical
+    // enclosures; no source coordinate or GPU result is clamped or altered.
+    let tx = Interval {
+        lo: tx.lo.max(0.0),
+        hi: tx.hi.min(1.0),
+    };
+    let ty = Interval {
+        lo: ty.lo.max(0.0),
+        hi: ty.hi.min(1.0),
+    };
+    if !tx.finite() || !ty.finite() || tx.lo > tx.hi || ty.lo > ty.hi {
+        return Err(error(
+            "normal domain corner",
+            "joint-cell weights not enclosed",
+        ));
+    }
+    let a = normal_texel(source, level, bx, by, policy, scale)?;
+    let b = normal_texel(source, level, bx + 1, by, policy, scale)?;
+    let c = normal_texel(source, level, bx, by + 1, policy, scale)?;
+    let d = normal_texel(source, level, bx + 1, by + 1, policy, scale)?;
+    let one = Interval::point(1.0);
+    Ok(std::array::from_fn(|k| {
+        a[k].mul(one.sub(tx))
+            .mul(one.sub(ty))
+            .add(b[k].mul(tx).mul(one.sub(ty)))
+            .add(c[k].mul(one.sub(tx)).mul(ty))
+            .add(d[k].mul(tx).mul(ty))
+    }))
+}
+fn normal_witness(w: NormalWitness3D) -> Result<[Interval; 3], PbrError3D> {
+    if !w.lower.is_finite()
+        || w.lower < (1.0f64 / 510.0).next_up()
+        || w.direction.iter().any(|x| !x.is_finite())
+    {
+        return Err(error(
+            "normal witness",
+            "nonfinite witness or insufficient claimed lower bound",
+        ));
+    }
+    let m = w.direction.into_iter().map(f64::abs).fold(0.0, f64::max);
+    if m == 0.0 {
+        return Err(error("normal witness", "zero direction"));
+    }
+    let v = w.direction.map(|x| {
+        Interval::point(x)
+            .div(Interval::point(m))
+            .expect("positive witness magnitude")
+    });
+    let squared = v
+        .into_iter()
+        .map(|x| x.mul(x))
+        .fold(Interval::point(0.0), |a, b| a.add(b));
+    let length = Interval {
+        lo: squared.lo.max(0.0).sqrt().next_down(),
+        hi: squared.hi.sqrt().next_up(),
+    };
+    if !length.finite() || length.lo <= 0.0 {
+        return Err(error("normal witness", "unit interpretation not enclosed"));
+    }
+    let h = v.map(|x| x.div(length).expect("positive enclosed unit denominator"));
+    if h.iter().any(|x| !x.finite()) {
+        return Err(error("normal witness", "nonfinite unit enclosure"));
+    }
+    Ok(h)
+}
+fn normal_moment_bytes(
+    source: &MipChainSource3D,
+    work: &mut NormalWork3D,
+) -> Result<(), PbrError3D> {
+    for level in 1..source.levels.len() {
+        let p = source.levels[level - 1];
+        let c = source.levels[level];
+        let parent = source.level_bytes(level - 1)?;
+        let child = source.level_bytes(level)?;
+        for y in 0..c.height {
+            for x in 0..c.width {
+                let (pw, ph, cw, ch) = (
+                    u64::from(p.width),
+                    u64::from(p.height),
+                    u64::from(c.width),
+                    u64::from(c.height),
+                );
+                let x0 = u64::from(x) * pw / cw;
+                let x1 = (u64::from(x + 1) * pw).div_ceil(cw);
+                let y0 = u64::from(y) * ph / ch;
+                let y1 = (u64::from(y + 1) * ph).div_ceil(ch);
+                let mut sums = [0u128; 4];
+                for j in y0..y1 {
+                    for i in x0..x1 {
+                        work.take(1)?;
+                        let dx = ((i + 1) * cw).min(u64::from(x + 1) * pw)
+                            - (i * cw).max(u64::from(x) * pw);
+                        let dy = ((j + 1) * ch).min(u64::from(y + 1) * ph)
+                            - (j * ch).max(u64::from(y) * ph);
+                        let weight = u128::from(dx) * u128::from(dy);
+                        let offset = (j as usize * p.width as usize + i as usize) * 4;
+                        for k in 0..4 {
+                            sums[k] += weight * u128::from(parent[offset + k]);
+                        }
+                    }
+                }
+                let denominator = u128::from(pw) * u128::from(ph);
+                let offset = (y as usize * c.width as usize + x as usize) * 4;
+                for k in 0..4 {
+                    let q = sums[k] / denominator;
+                    let rem = sums[k] % denominator;
+                    let byte = if 2 * rem > denominator || 2 * rem == denominator && q % 2 == 1 {
+                        q + 1
+                    } else {
+                        q
+                    };
+                    if u128::from(child[offset + k]) != byte {
+                        return Err(error(
+                            "normal first moments",
+                            "stored child is not the exact recursive area/ties-even result",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+fn normal_box_bounds(leaf: NormalBox3D) -> Result<[[f64; 2]; 3], PbrError3D> {
+    if leaf.depth > 20 || leaf.path >> (3 * u32::from(leaf.depth)) != 0 {
+        return Err(error("normal subdivision", "invalid bounded Morton prefix"));
+    }
+    let mut at = [0u32; 3];
+    for d in (0..leaf.depth).rev() {
+        let octant = (leaf.path >> (3 * u32::from(d))) & 7;
+        for k in 0..3 {
+            at[k] = 2 * at[k] + ((octant >> k) & 1) as u32;
+        }
+    }
+    let den = f64::from(1u32 << leaf.depth);
+    Ok(at.map(|x| [f64::from(x) / den, f64::from(x + 1) / den]))
+}
+fn check_normal_box(
+    source: &MipChainSource3D,
+    policy: &MipSamplerSource3D,
+    scale: f32,
+    key: NormalCell3D,
+    x: NormalAxis3D,
+    y: NormalAxis3D,
+    leaf: NormalBox3D,
+    h: [Interval; 3],
+    summary: &mut NormalDomainSummary3D,
+    work: &mut NormalWork3D,
+) -> Result<(), PbrError3D> {
+    let bounds = normal_box_bounds(leaf)?;
+    let branch = NormalBranch3D {
+        mag: key.mag,
+        linear: key.linear,
+        lower: key.lower,
+        upper: key.upper,
+    };
+    let fraction = |a: NormalFraction3D, b: NormalFraction3D, t: f64| {
+        a.interval()
+            .add(b.interval().sub(a.interval()).mul(Interval::point(t)))
+    };
+    for i in 0..8 {
+        work.take(1)?;
+        let u = fraction(x.lo, x.hi, bounds[0][i & 1]);
+        let v = fraction(y.lo, y.hi, bounds[1][(i >> 1) & 1]);
+        let rho = Interval::point(bounds[2][(i >> 2) & 1]);
+        let a = normal_level_corner(source, branch, 0, u, v, x, y, policy, scale)?;
+        let b = normal_level_corner(source, branch, 1, u, v, x, y, policy, scale)?;
+        let q = std::array::from_fn::<_, 3, _>(|k| {
+            a[k].mul(Interval::point(1.0).sub(rho)).add(b[k].mul(rho))
+        });
+        let projection = (0..3).fold(Interval::point(0.0), |sum, k| sum.add(h[k].mul(q[k])));
+        if !projection.finite()
+            || q.iter().any(|x| !x.finite())
+            || projection.lo < leaf.witness.lower
+        {
+            return Err(normal_cell_error(
+                key,
+                "real common-UV/LOD corner projection is not certified",
+            ));
+        }
+        summary.minimum_projection = summary.minimum_projection.min(projection.lo);
+        summary.maximum_interval_width = summary
+            .maximum_interval_width
+            .max(projection.hi - projection.lo);
+    }
+    summary.leaves = summary
+        .leaves
+        .checked_add(1)
+        .ok_or(error("normal coverage", "leaf count overflow"))?;
+    Ok(())
+}
+fn verify_normal_domain(
+    source: &MipChainSource3D,
+    policy: &MipSamplerSource3D,
+    scale: f32,
+    certificate: &NormalDomainCertificate3D,
+) -> Result<NormalDomainSummary3D, PbrError3D> {
+    let mut work = NormalWork3D {
+        used: 0,
+        maximum: certificate.maximum_work,
+    };
+    work.take(source.texels.len() as u64)?;
+    work.take(source.provenance.original.len() as u64)?;
+    work.take(certificate.metadata_bytes()?)?;
+    if certificate.digest != certificate.computed_digest() {
+        return Err(error(
+            "normal certificate digest",
+            "source/body digest mismatch",
+        ));
+    }
+    normal_moment_bytes(source, &mut work)?;
+    let default_h = normal_witness(certificate.default)?;
+    if certificate
+        .exceptions
+        .windows(2)
+        .any(|e| e[0].cell >= e[1].cell)
+    {
+        return Err(error(
+            "normal coverage",
+            "exception cells are unordered or duplicated",
+        ));
+    }
+    let mut branches = Vec::new();
+    branches
+        .try_reserve_exact(source.levels.len() + 2)
+        .map_err(|_| error("normal branches", "bounded allocation unavailable"))?;
+    let levels = source.levels.len() as u32;
+    branches.push(NormalBranch3D {
+        mag: true,
+        linear: policy.mag == SamplerFilterMode::Linear,
+        lower: 0,
+        upper: 0,
+    });
+    let linear = policy.min.within() == wgpu::FilterMode::Linear;
+    if !policy.min.uses_mips() {
+        branches.push(NormalBranch3D {
+            mag: false,
+            linear,
+            lower: 0,
+            upper: 0,
+        });
+    } else if policy.min.between() == wgpu::FilterMode::Linear && levels > 1 {
+        for l in 0..levels - 1 {
+            branches.push(NormalBranch3D {
+                mag: false,
+                linear,
+                lower: l,
+                upper: l + 1,
+            });
+        }
+    } else {
+        for l in 0..levels {
+            branches.push(NormalBranch3D {
+                mag: false,
+                linear,
+                lower: l,
+                upper: l,
+            });
+        }
+    }
+    branches.sort_unstable();
+    let mut exception = 0usize;
+    let mut summary = NormalDomainSummary3D {
+        cells: 0,
+        leaves: 0,
+        work: 0,
+        minimum_projection: f64::INFINITY,
+        maximum_interval_width: 0.0,
+    };
+    for branch in branches {
+        let lo = source.levels[branch.lower as usize];
+        let hi = source.levels[branch.upper as usize];
+        let us = normal_grid(lo.width, hi.width, branch.linear)?;
+        let vs = normal_grid(lo.height, hi.height, branch.linear)?;
+        let nu = if branch.linear {
+            us.len() - 1
+        } else {
+            2 * us.len() - 1
+        };
+        let nv = if branch.linear {
+            vs.len() - 1
+        } else {
+            2 * vs.len() - 1
+        };
+        for u in 0..nu {
+            let (xs, nx) = normal_axis(
+                &us,
+                u,
+                [lo.width, hi.width],
+                branch.linear,
+                policy.u,
+                branch.lower == branch.upper,
+            );
+            for v in 0..nv {
+                let (ys, ny) = normal_axis(
+                    &vs,
+                    v,
+                    [lo.height, hi.height],
+                    branch.linear,
+                    policy.v,
+                    branch.lower == branch.upper,
+                );
+                for a in 0..nx {
+                    for b in 0..ny {
+                        work.take(1)?;
+                        let key = NormalCell3D {
+                            mag: branch.mag,
+                            linear: branch.linear,
+                            lower: branch.lower,
+                            upper: branch.upper,
+                            u: u as u32,
+                            v: v as u32,
+                            u_choice: a as u8,
+                            v_choice: b as u8,
+                        };
+                        summary.cells = summary
+                            .cells
+                            .checked_add(1)
+                            .ok_or(error("normal coverage", "cell count overflow"))?;
+                        if summary.cells > certificate.cells {
+                            return Err(normal_cell_error(
+                                key,
+                                "declared complete cell count is too small",
+                            ));
+                        }
+                        if certificate
+                            .exceptions
+                            .get(exception)
+                            .is_some_and(|e| e.cell < key)
+                        {
+                            return Err(normal_cell_error(
+                                key,
+                                "exception names an unreachable/unexamined cell",
+                            ));
+                        }
+                        if let Some(e) = certificate
+                            .exceptions
+                            .get(exception)
+                            .filter(|e| e.cell == key)
+                        {
+                            let mut at = 0u64;
+                            for &leaf in e.leaves.iter() {
+                                normal_box_bounds(leaf)?;
+                                let shift = 3 * (20 - u32::from(leaf.depth));
+                                let start = leaf.path << shift;
+                                let end = start.checked_add(1u64 << shift).ok_or(
+                                    normal_cell_error(key, "subdivision coverage overflow"),
+                                )?;
+                                if start != at {
+                                    return Err(normal_cell_error(
+                                        key,
+                                        "subdivision has a gap, overlap or unordered prefix",
+                                    ));
+                                }
+                                at = end;
+                                check_normal_box(
+                                    source,
+                                    policy,
+                                    scale,
+                                    key,
+                                    xs[a],
+                                    ys[b],
+                                    leaf,
+                                    normal_witness(leaf.witness)?,
+                                    &mut summary,
+                                    &mut work,
+                                )?;
+                            }
+                            if at != 1u64 << 60 {
+                                return Err(normal_cell_error(key, "subdivision is incomplete"));
+                            }
+                            exception += 1;
+                        } else {
+                            let leaf = NormalBox3D {
+                                path: 0,
+                                depth: 0,
+                                witness: certificate.default,
+                            };
+                            check_normal_box(
+                                source,
+                                policy,
+                                scale,
+                                key,
+                                xs[a],
+                                ys[b],
+                                leaf,
+                                default_h,
+                                &mut summary,
+                                &mut work,
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if summary.cells != certificate.cells
+        || exception != certificate.exceptions.len()
+        || !summary.minimum_projection.is_finite()
+    {
+        return Err(error(
+            "normal coverage",
+            "incomplete or surplus source domain records",
+        ));
+    }
+    summary.work = work.used;
+    Ok(summary)
 }
 
 /// Closed material-resource sum: V1 handles never become V2 chain handles.
@@ -1059,6 +2055,7 @@ pub(crate) fn sample_probe_for_test(
     sampler: &MipSamplerLease3D,
     queries: &[[[f32; 4]; 2]],
 ) -> Result<Vec<[f32; 4]>, PbrError3D> {
+    validate_pair(chain, sampler)?;
     const SHADER: &str = r#"
     struct Query {uv_lod_mode:vec4<f32>,gradients:vec4<f32>}
     @group(0) @binding(0) var image:texture_2d<f32>;

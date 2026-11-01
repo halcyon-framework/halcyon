@@ -139,6 +139,13 @@ pub(crate) enum PbrError3D {
         field: &'static str,
         cause: &'static str,
     },
+    #[error("R028 normal domain {levels:?} cell{cell:?} MAG{mag}: {cause}")]
+    NormalCertificate {
+        levels: [u32; 2],
+        cell: [u32; 4],
+        mag: bool,
+        cause: &'static str,
+    },
     #[error("R026 {field}: {cause}")]
     Indirect {
         field: &'static str,
@@ -484,6 +491,9 @@ impl Context3D {
                                 cause: "wrong V2 source role/Mask generation semantics",
                             });
                         }
+                        if role == PbrRole3D::Normal {
+                            texture.validate_normal_material(&sampler, source.normal_scale)?;
+                        }
                         (
                             MaterialTextureLease3D::V2(texture),
                             MaterialSamplerLease3D::V2(sampler),
@@ -502,6 +512,7 @@ impl Context3D {
                     });
                 }
                 if role == PbrRole3D::Normal
+                    && matches!(texture, MaterialTextureLease3D::V1(_))
                     && texture
                         .descriptor()
                         .texels()

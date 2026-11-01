@@ -67,6 +67,29 @@ pub(super) mod r028_fixture {
         revision: u64,
         full: bool,
     ) -> MipChainSource3D {
+        let source = produce_bytes(role, w, h, original, image, revision, full);
+        source.validate().unwrap();
+        source
+    }
+    pub fn normal_candidate(
+        w: u32,
+        h: u32,
+        original: Vec<u8>,
+        image: u64,
+        revision: u64,
+        full: bool,
+    ) -> MipChainSource3D {
+        produce_bytes(MipRole3D::Normal, w, h, original, image, revision, full)
+    }
+    fn produce_bytes(
+        role: MipRole3D,
+        w: u32,
+        h: u32,
+        original: Vec<u8>,
+        image: u64,
+        revision: u64,
+        full: bool,
+    ) -> MipChainSource3D {
         assert_eq!(original.len(), w as usize * h as usize * 4);
         assert!(w > 0 && h > 0);
         let original: Arc<[u8]> = original.into();
@@ -182,7 +205,6 @@ pub(super) mod r028_fixture {
             texels: raw,
             provenance,
         };
-        source.validate().unwrap();
         source
     }
     pub fn checker(role: MipRole3D, n: u32, image: u64) -> MipChainSource3D {
@@ -239,6 +261,602 @@ pub(super) mod r028_fixture {
             extent: [source.levels[0].width, source.levels[0].height],
         }
     }
+}
+
+pub(super) mod r028_normal_fixture {
+    use crate::three_d::mip_sampling::*;
+    use crate::three_d::{SamplerAddressMode as Address, SamplerFilterMode};
+    use std::sync::Arc;
+
+    pub fn constant(image: u64, w: u32, h: u32) -> MipChainSource3D {
+        super::r028_fixture::normal_candidate(
+            w,
+            h,
+            [255, 128, 127, 255].repeat((w * h) as usize),
+            image,
+            1,
+            true,
+        )
+    }
+    pub fn correlated(image: u64) -> MipChainSource3D {
+        // A and -A occupy diagonal corners. C has Y+Z=2. Thus a real
+        // bilinear response can vanish in Y+Z only at A/-A, where X=+/-1.
+        // The stored1x1 first moment has positive Y+Z as well. This is a
+        // complete source argument, not a conclusion from rendered averages.
+        super::r028_fixture::normal_candidate(
+            2,
+            2,
+            vec![
+                255, 128, 127, 255, 128, 255, 255, 255, 128, 255, 255, 255, 0, 127, 128, 255,
+            ],
+            image,
+            1,
+            true,
+        )
+    }
+    fn address(i: i64, w: u32, a: Address) -> i64 {
+        let w = i64::from(w);
+        match a {
+            Address::ClampToEdge => i.clamp(0, w - 1),
+            Address::Repeat => i.rem_euclid(w),
+            Address::MirrorRepeat => {
+                let q = i.rem_euclid(2 * w);
+                if q < w { q } else { 2 * w - 1 - q }
+            }
+        }
+    }
+    fn axes(a: u32, b: u32, linear: bool, mode: Address, same: bool) -> u64 {
+        let mut points = vec![(0u64, 1u64), (1, 1)];
+        for w in [a, b] {
+            if linear {
+                for k in 0..w {
+                    points.push((2 * u64::from(k) + 1, 2 * u64::from(w)));
+                }
+            } else {
+                for k in 1..w {
+                    points.push((u64::from(k), u64::from(w)));
+                }
+            }
+        }
+        points.sort_by(|x, y| {
+            (u128::from(x.0) * u128::from(y.1)).cmp(&(u128::from(y.0) * u128::from(x.1)))
+        });
+        points.dedup_by(|x, y| {
+            u128::from(x.0) * u128::from(y.1) == u128::from(y.0) * u128::from(x.1)
+        });
+        let intervals = (points.len() - 1) as u64;
+        if linear {
+            return intervals;
+        }
+        let mut total = intervals;
+        for (n, d) in points {
+            let choices = |w| {
+                let k = n * u64::from(w);
+                let i = (k / d) as i64;
+                if k % d == 0 && address(i, w, mode) != address(i - 1, w, mode) {
+                    2u64
+                } else {
+                    1
+                }
+            };
+            total += if same {
+                choices(a)
+            } else {
+                choices(a) * choices(b)
+            };
+        }
+        total
+    }
+    pub fn cells(source: &MipChainSource3D, s: MipSamplerSource3D) -> u64 {
+        let linear = matches!(
+            s.min,
+            MipMin3D::Linear | MipMin3D::LinearMipNearest | MipMin3D::LinearMipLinear
+        );
+        let mut pairs = vec![(0usize, 0usize, s.mag == SamplerFilterMode::Linear)];
+        if !s.min.uses_mips() {
+            pairs.push((0, 0, linear));
+        } else if matches!(
+            s.min,
+            MipMin3D::NearestMipLinear | MipMin3D::LinearMipLinear
+        ) && source.levels.len() > 1
+        {
+            for l in 0..source.levels.len() - 1 {
+                pairs.push((l, l + 1, linear));
+            }
+        } else {
+            for l in 0..source.levels.len() {
+                pairs.push((l, l, linear));
+            }
+        }
+        pairs
+            .into_iter()
+            .map(|(l, h, linear)| {
+                let a = source.levels[l];
+                let b = source.levels[h];
+                axes(a.width, b.width, linear, s.u, l == h)
+                    * axes(a.height, b.height, linear, s.v, l == h)
+            })
+            .sum()
+    }
+    pub fn certificate(
+        source: &MipChainSource3D,
+        sampler: &MipSamplerHandle3D,
+        policy: MipSamplerSource3D,
+        scale: f32,
+        default: [f64; 3],
+    ) -> NormalDomainCertificate3D {
+        let mut c = NormalDomainCertificate3D {
+            identity: 88001,
+            revision: 1,
+            source: Arc::new(source.clone()),
+            sampler: sampler.clone(),
+            policy,
+            normal_scale_bits: scale.to_bits(),
+            cells: cells(source, policy),
+            maximum_work: 1_000_000,
+            maximum_metadata_bytes: 65_536,
+            default: NormalWitness3D {
+                direction: default,
+                lower: 0.003,
+            },
+            exceptions: Arc::from([]),
+            digest: [0; 32],
+        };
+        c.digest = c.computed_digest();
+        c
+    }
+    pub fn correlated_certificate(
+        source: &MipChainSource3D,
+        sampler: &MipSamplerHandle3D,
+        policy: MipSamplerSource3D,
+    ) -> NormalDomainCertificate3D {
+        assert_eq!(policy.min, MipMin3D::LinearMipLinear);
+        assert_eq!(policy.mag, SamplerFilterMode::Linear);
+        assert_eq!(policy.u, Address::ClampToEdge);
+        assert_eq!(policy.v, Address::ClampToEdge);
+        assert_eq!(&source.level_bytes(1).unwrap()[..4], &[128, 191, 191, 255]);
+        let mut c = certificate(source, sampler, policy, 1.0, [0.0, 1.0, 1.0]);
+        let mut exceptions = Vec::new();
+        for (mag, grid) in [
+            (false, vec![0.0f64, 0.25, 0.5, 0.75, 1.0]),
+            (true, vec![0.0f64, 0.25, 0.75, 1.0]),
+        ] {
+            for u in 0..grid.len() - 1 {
+                for v in 0..grid.len() - 1 {
+                    let key = NormalCell3D {
+                        mag,
+                        linear: true,
+                        lower: 0,
+                        upper: if mag { 0 } else { 1 },
+                        u: u as u32,
+                        v: v as u32,
+                        u_choice: 0,
+                        v_choice: 0,
+                    };
+                    let depth = if mag && u == 1 && v == 1 { 1 } else { 0 };
+                    let mut leaves = Vec::new();
+                    for path in 0..if depth == 0 { 1 } else { 8 } {
+                        let cu = (grid[u] + grid[u + 1]) * 0.5
+                            + if depth == 0 {
+                                0.0
+                            } else {
+                                if path & 1 == 0 { -0.125 } else { 0.125 }
+                            };
+                        let cv = (grid[v] + grid[v + 1]) * 0.5
+                            + if depth == 0 {
+                                0.0
+                            } else {
+                                if path & 2 == 0 { -0.125 } else { 0.125 }
+                            };
+                        let x = ((cu - 0.25) / 0.5).clamp(0.0, 1.0);
+                        let y = ((cv - 0.25) / 0.5).clamp(0.0, 1.0);
+                        let weight_a = (1.0 - x) * (1.0 - y);
+                        let weight_b = x * y;
+                        let sign = if weight_a >= weight_b { 1.0 } else { -1.0 };
+                        leaves.push(NormalBox3D {
+                            path,
+                            depth,
+                            witness: NormalWitness3D {
+                                direction: [sign, 1.0, 1.0],
+                                lower: 0.1,
+                            },
+                        });
+                    }
+                    exceptions.push(NormalException3D {
+                        cell: key,
+                        leaves: leaves.into(),
+                    });
+                }
+            }
+        }
+        exceptions.sort_by_key(|e| e.cell);
+        c.exceptions = exceptions.into();
+        assert_eq!(c.cells, 25);
+        c.digest = c.computed_digest();
+        c
+    }
+}
+
+#[test]
+fn r028_certified_negative_blue_chain_material_boundary() {
+    use crate::three_d::mip_sampling::*;
+    use crate::three_d::pbr::*;
+    use r028_normal_fixture as f;
+    use std::sync::Arc;
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let source = f::constant(88010, 2, 2);
+    assert!(source.validate().is_err());
+    assert!(context.register_mip_chain(source.clone(), None).is_err());
+    let mut ordinal = 0;
+    for min in [
+        MipMin3D::Nearest,
+        MipMin3D::Linear,
+        MipMin3D::NearestMipNearest,
+        MipMin3D::LinearMipNearest,
+        MipMin3D::NearestMipLinear,
+        MipMin3D::LinearMipLinear,
+    ] {
+        for mag in [SamplerFilterMode::Nearest, SamplerFilterMode::Linear] {
+            for u in [
+                SamplerAddressMode::ClampToEdge,
+                SamplerAddressMode::Repeat,
+                SamplerAddressMode::MirrorRepeat,
+            ] {
+                for v in [
+                    SamplerAddressMode::ClampToEdge,
+                    SamplerAddressMode::Repeat,
+                    SamplerAddressMode::MirrorRepeat,
+                ] {
+                    ordinal += 1;
+                    let policy = r028_fixture::sampler(&source, 88020 + ordinal, min, mag, u, v);
+                    let sampler = context.register_mip_sampler(policy, None).unwrap();
+                    let cert = f::certificate(&source, &sampler, policy, 1.0, [1.0, 0.0, 0.0]);
+                    let chain = context
+                        .register_certified_normal_chain(
+                            source.clone(),
+                            &sampler,
+                            1.0,
+                            Arc::new(cert),
+                            None,
+                        )
+                        .unwrap();
+                    let mut material = PbrMaterialSource3D::defaults(90000 + ordinal, 1);
+                    material.sampling = SamplingFamily3D::V2;
+                    material.roles[1] = Some(PbrRoleBinding3D::V2 {
+                        texture: chain.clone(),
+                        sampler: sampler.clone(),
+                    });
+                    context
+                        .register_pbr_material(material.clone(), None)
+                        .unwrap();
+                    material.normal_scale = 0.0;
+                    assert!(context.register_pbr_material(material, None).is_err());
+                }
+            }
+        }
+    }
+    assert_eq!(ordinal, 108);
+    let source = f::correlated(88100);
+    let policy = r028_fixture::sampler(
+        &source,
+        88101,
+        MipMin3D::LinearMipLinear,
+        SamplerFilterMode::Linear,
+        SamplerAddressMode::ClampToEdge,
+        SamplerAddressMode::ClampToEdge,
+    );
+    let sampler = context.register_mip_sampler(policy, None).unwrap();
+    let cert = f::correlated_certificate(&source, &sampler, policy);
+    let valid = context
+        .register_certified_normal_chain(
+            source.clone(),
+            &sampler,
+            1.0,
+            Arc::new(cert.clone()),
+            None,
+        )
+        .unwrap();
+    let summary = context
+        .lease_mip_chain(&valid)
+        .unwrap()
+        .normal_domain_summary()
+        .unwrap();
+    assert_eq!(summary.cells, 25);
+    assert!(summary.minimum_projection >= 0.1);
+    for case in 0..8 {
+        let mut bad = cert.clone();
+        match case {
+            0 => bad.cells -= 1,
+            1 => {
+                let mut e = bad.exceptions.to_vec();
+                let middle = e.iter_mut().find(|e| e.leaves.len() == 8).unwrap();
+                middle.leaves = middle.leaves[..7].to_vec().into();
+                bad.exceptions = e.into();
+            }
+            2 => {
+                let mut e = bad.exceptions.to_vec();
+                Arc::make_mut(&mut e[0].leaves)[0].witness.lower = 2.0;
+                bad.exceptions = e.into();
+            }
+            3 => bad.maximum_work = 0,
+            4 => bad.maximum_metadata_bytes = 1,
+            5 => bad.policy.min = MipMin3D::Linear,
+            6 => bad.normal_scale_bits = (-0.0f32).to_bits(),
+            _ => bad.revision = 0,
+        }
+        bad.digest = bad.computed_digest();
+        let before = context.resource_usage().unwrap();
+        assert!(
+            context
+                .register_certified_normal_chain(source.clone(), &sampler, 1.0, Arc::new(bad), None)
+                .is_err(),
+            "case{case}"
+        );
+        assert_eq!(context.resource_usage().unwrap(), before);
+    }
+    let mut forged = cert.clone();
+    forged.digest[0] ^= 1;
+    assert!(
+        context
+            .register_certified_normal_chain(source.clone(), &sampler, 1.0, Arc::new(forged), None)
+            .is_err()
+    );
+    let mut alias = context.lease_mip_chain(&valid).unwrap();
+    alias.source = Arc::new(source.clone());
+    assert!(validate_pair(&alias, &context.lease_mip_sampler(&sampler).unwrap()).is_err());
+    for kind in 0..4 {
+        let mut changed = policy;
+        changed.identity += 100 + kind;
+        match kind {
+            0 => changed.min = MipMin3D::Linear,
+            1 => changed.mag = SamplerFilterMode::Nearest,
+            2 => changed.u = SamplerAddressMode::Repeat,
+            _ => changed.v = SamplerAddressMode::MirrorRepeat,
+        }
+        let replacement = context.register_mip_sampler(changed, None).unwrap();
+        let mut m = PbrMaterialSource3D::defaults(91500 + kind, 1);
+        m.sampling = SamplingFamily3D::V2;
+        m.roles[1] = Some(PbrRoleBinding3D::V2 {
+            texture: valid.clone(),
+            sampler: replacement,
+        });
+        assert!(context.register_pbr_material(m, None).is_err());
+    }
+    for kind in 0..4 {
+        let mut bad = source.clone();
+        match kind {
+            0 => {
+                let mut levels = bad.levels.to_vec();
+                levels.pop();
+                bad.levels = levels.into();
+            }
+            1 => bad.role = MipRole3D::MetallicRoughness,
+            2 => Arc::make_mut(&mut bad.provenance).generator_identity = 0,
+            _ => {
+                let mut bytes = bad.texels.to_vec();
+                let last = bytes.len() - 2;
+                bytes[last] ^= 1;
+                bad.texels = bytes.into();
+                Arc::make_mut(&mut bad.provenance).derived = Arc::downgrade(&bad.texels);
+            }
+        }
+        let mut c = cert.clone();
+        c.source = Arc::new(bad.clone());
+        c.digest = c.computed_digest();
+        assert!(
+            context
+                .register_certified_normal_chain(bad, &sampler, 1.0, Arc::new(c), None)
+                .is_err()
+        );
+    }
+    let other_sampler = context.register_mip_sampler(policy, None).unwrap();
+    let mut m = PbrMaterialSource3D::defaults(91000, 1);
+    m.sampling = SamplingFamily3D::V2;
+    m.roles[1] = Some(PbrRoleBinding3D::V2 {
+        texture: valid.clone(),
+        sampler: other_sampler,
+    });
+    assert!(context.register_pbr_material(m, None).is_err());
+    assert!(
+        context
+            .register_certified_normal_chain(
+                source.clone(),
+                &sampler,
+                1.0,
+                Arc::new(cert.clone()),
+                Some(&valid)
+            )
+            .is_err()
+    );
+    let mut next = cert.clone();
+    next.revision += 1;
+    next.digest = next.computed_digest();
+    let held = context.lease_mip_chain(&valid).unwrap();
+    let before = context.resource_usage().unwrap();
+    let successor = context
+        .register_certified_normal_chain(
+            source.clone(),
+            &sampler,
+            1.0,
+            Arc::new(next),
+            Some(&valid),
+        )
+        .unwrap();
+    assert!(context.lease_mip_chain(&valid).is_err());
+    assert!(
+        context
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes
+            > before.retained_cpu_descriptor_bytes
+    );
+    drop(held);
+    context.retire_mip_chain(&successor).unwrap();
+    let foreign =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    assert!(
+        foreign
+            .register_certified_normal_chain(
+                source.clone(),
+                &sampler,
+                1.0,
+                Arc::new(cert.clone()),
+                None
+            )
+            .is_err()
+    );
+    let mut changed = source.clone();
+    Arc::make_mut(&mut changed.provenance).content_revision += 1;
+    assert!(
+        context
+            .register_certified_normal_chain(changed, &sampler, 1.0, Arc::new(cert), None)
+            .is_err()
+    );
+    // A reachable exact zero, not merely a failed arbitrary raw hull: at
+    // scale0,u=.5 the two BLUE127/128 texels have equal linear weights.
+    let zero = r028_fixture::normal_candidate(
+        2,
+        1,
+        vec![128, 128, 127, 255, 128, 128, 128, 255],
+        88200,
+        1,
+        true,
+    );
+    let p = r028_fixture::sampler(
+        &zero,
+        88201,
+        MipMin3D::LinearMipLinear,
+        SamplerFilterMode::Linear,
+        SamplerAddressMode::Repeat,
+        SamplerAddressMode::MirrorRepeat,
+    );
+    let s = context.register_mip_sampler(p, None).unwrap();
+    let z = f::certificate(&zero, &s, p, 0.0, [0.0, 0.0, 1.0]);
+    assert!(
+        context
+            .register_certified_normal_chain(zero, &s, 0.0, Arc::new(z), None)
+            .is_err()
+    );
+    // Exact signed-zero association remains significant even though either
+    // source scale is mathematically0 and this constant negative Z is nonzero.
+    let source = f::constant(88300, 3, 5);
+    let p = r028_fixture::sampler(
+        &source,
+        88301,
+        MipMin3D::LinearMipLinear,
+        SamplerFilterMode::Linear,
+        SamplerAddressMode::Repeat,
+        SamplerAddressMode::MirrorRepeat,
+    );
+    let s = context.register_mip_sampler(p, None).unwrap();
+    let c = f::certificate(&source, &s, p, 0.0, [0.0, 0.0, -1.0]);
+    let h = context
+        .register_certified_normal_chain(source, &s, 0.0, Arc::new(c), None)
+        .unwrap();
+    let mut m = PbrMaterialSource3D::defaults(88302, 1);
+    m.sampling = SamplingFamily3D::V2;
+    m.normal_scale = -0.0;
+    m.roles[1] = Some(PbrRoleBinding3D::V2 {
+        texture: h,
+        sampler: s,
+    });
+    assert!(context.register_pbr_material(m, None).is_err());
+
+    // The original positive-BLUE V2 route needs no certificate, including at
+    // signed zero scale. A present V1 negative-BLUE role still cannot hide
+    // behind zero scale, and fails before defaults/material publication.
+    let positive = r028_fixture::produce(
+        MipRole3D::Normal,
+        2,
+        2,
+        [255, 128, 128, 255].repeat(4),
+        88310,
+        1,
+        true,
+    );
+    let policy = r028_fixture::sampler(
+        &positive,
+        88311,
+        MipMin3D::LinearMipLinear,
+        SamplerFilterMode::Linear,
+        SamplerAddressMode::Repeat,
+        SamplerAddressMode::MirrorRepeat,
+    );
+    let chain = context.register_mip_chain(positive, None).unwrap();
+    let sampler = context.register_mip_sampler(policy, None).unwrap();
+    let mut material = PbrMaterialSource3D::defaults(88312, 1);
+    material.sampling = SamplingFamily3D::V2;
+    material.normal_scale = -0.0;
+    material.roles[1] = Some(PbrRoleBinding3D::V2 {
+        texture: chain,
+        sampler,
+    });
+    context.register_pbr_material(material, None).unwrap();
+    let texture = context
+        .register_texture(
+            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![255, 128, 127, 255])
+                .unwrap(),
+        )
+        .unwrap();
+    let sampler = context.register_sampler(Sampler3D::default()).unwrap();
+    let mut material = PbrMaterialSource3D::defaults(88313, 1);
+    material.normal_scale = 0.0;
+    material.roles[1] = Some(PbrRoleBinding3D::V1 {
+        texture: texture.handle().clone(),
+        sampler: sampler.handle().clone(),
+    });
+    let before = context.resource_usage().unwrap();
+    assert!(context.register_pbr_material(material, None).is_err());
+    assert_eq!(context.resource_usage().unwrap(), before);
+
+    // The verified capture owns its concrete sampler lease. Retiring both
+    // registry names cannot release their charges while a chain lease survives.
+    let retained =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let source = f::constant(88400, 2, 2);
+    let policy = r028_fixture::sampler(
+        &source,
+        88401,
+        MipMin3D::LinearMipLinear,
+        SamplerFilterMode::Linear,
+        SamplerAddressMode::ClampToEdge,
+        SamplerAddressMode::ClampToEdge,
+    );
+    let sampler = retained.register_mip_sampler(policy, None).unwrap();
+    let certificate = f::certificate(&source, &sampler, policy, 1.0, [1.0, 0.0, 0.0]);
+    let chain = retained
+        .register_certified_normal_chain(source.clone(), &sampler, 1.0, Arc::new(certificate), None)
+        .unwrap();
+    let held = retained.lease_mip_chain(&chain).unwrap();
+    let charged = retained.resource_usage().unwrap();
+    retained.retire_mip_sampler(&sampler).unwrap();
+    retained.retire_mip_chain(&chain).unwrap();
+    assert!(retained.lease_mip_sampler(&sampler).is_err());
+    assert!(retained.lease_mip_chain(&chain).is_err());
+    assert_eq!(retained.resource_usage().unwrap(), charged);
+    drop(held);
+    assert_eq!(retained.resource_usage().unwrap().retained_generations, 0);
+    assert_eq!(
+        retained
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes,
+        0
+    );
+
+    let mut policy_limits = PolicyLimits3D::conservative();
+    policy_limits.max_cache_residency_bytes = charged.retained_cpu_descriptor_bytes - 1;
+    let bounded = Context3D::new_cpu_only_for_test(policy_limits, u64::MAX).unwrap();
+    let sampler = bounded.register_mip_sampler(policy, None).unwrap();
+    let certificate = f::certificate(&source, &sampler, policy, 1.0, [1.0, 0.0, 0.0]);
+    let before = bounded.resource_usage().unwrap();
+    assert!(
+        bounded
+            .register_certified_normal_chain(source, &sampler, 1.0, Arc::new(certificate), None)
+            .is_err()
+    );
+    assert_eq!(bounded.resource_usage().unwrap(), before);
 }
 
 #[test]
