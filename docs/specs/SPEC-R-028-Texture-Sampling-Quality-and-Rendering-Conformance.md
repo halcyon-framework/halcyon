@@ -5,9 +5,9 @@
 **Executor:** Halcyon Actual, Codex thread  
 **Date:** 2026-10-31  
 **Status:** Adopted / Binding [S1 — PbrTextureMipSamplingF32V2 under HAL-370]  
-**Adoption:** PERFORMED 2026-10-31 through Daedalus's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
-**Current adoption / report:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01; Daedalus.
-**Implementation status:** NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3 source/numerical/compiler/Device/backend OPEN / S4 native/performance/JC OPEN. NOT IMPLEMENTATION-READY for engineering or user-facing admission.  
+**Adoption:** PERFORMED 2026-10-31 through the delegated architectural reviewer's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
+**Current adoption record:** HAL-R024-R028-HAL370-S1-REAL-SOURCE-COORDINATED-ADOPTION-01.
+**Implementation status:** Old-domain private R-024–R-028 S2/internal unlinked Material writer ACCEPTED. Expanded original-source/frame/normal-domain/packed-f32/Naga/Device/Metal proof NOT ACCEPTED and OPEN. No new engineering grant; public S3 and native/performance/JC S4 remain CLOSED.\
 **Original design mandate:** HAL-R028-TEXTURE-SAMPLING-QUALITY-ARCHITECTURE-DRAFT-01; JC retains final ownership and veto.  
 **Layer:** Optional typed 2D material mip content, controlled PBR sampling and stage-qualified rendering conformance
 
@@ -44,17 +44,21 @@ This and the following Halcyon Pre-Flight retain the original inactive-draft tas
 - Reinvention risk: V2 is a future opt-in extension of the same owners, not a renderer, global cache, scheduler, GPU mip generator or public shader service.
 - Demo/example compliance: N/A, none changed.
 
+**Binding source-domain Revision02 adoption — 2026-11-01:** Daedalus, under JC's express technical-acceptance delegation and continuing constitutional/product veto, affirmatively adopts `HAL-R024-R028-HAL370-S1-REAL-SOURCE-COORDINATED-ADOPTION-01`. The exact reviewed Revision02 proposal is `docs/proposals/halcyon-r024-r028-certified-real-source-admission-2026-11-01.md`, SHA-256 `81b768ded17fc89bded86bf653dca51c5a6546a82e679edcf856fb69374e67f5` (75,195 bytes/493 lines). That proposal stays unchanged as a historical nonbinding artifact; the coordinated operative clauses in R-024/R-028/HAL-370 are now S1 binding. Old private R-024–R-028 S2 and the internal unlinked Material writer are accepted ONLY for previously tested old inputs. Expanded source/packed-f32/Naga/Device/Metal proof, public S3 and Vera native S4 are NOT ACCEPTED; this documentary adoption grants no new engineering work.
+
 ## 1. Purpose, status and version boundary
 
 **PbrTextureMipSamplingF32V2** is a new opt-in SAMPLING profile paired with EXACT R-024 **PbrMetallicRoughnessRealtimeF32V1 material EVALUATOR**. V2 is not a new BRDF. It extends only qualified2D material content/sampling, under the exact S1 R-024/HAL-355 versioned admission coordinated by HAL-370.
 
-R-024 §8.2.3 fixes V1 normal content to one mip with nearest/linear single-level sampling. That contract stays unchanged. V2 retains R-024 source tangents/UV0/normal cones, fragment-local Gram–Schmidt before dual L^-T/L transforms,52-byte stream, Material64, controlled family and r_eff=max(source_r,.045). No automatic V1 migration or roughness/normal interpretation change.
+R-024 §8.2.3 retains V1's one-mip nearest/linear single-level sampling; V2 retains its distinct complete-chain sampler policy. BOTH use the coordinated 2026-11-01 source qualification: explicit A/B/C mapped frame or genuine-absence normal proof under R-024 §7.1, and the exact post-scale common-UV normal-domain law in §6. Original role bytes, LOCAL GS before dual L^-T/L, PBR52, Material64, controlled evaluator and r_eff=max(source_r,.045) remain unchanged. No automatic V1 migration or shader/filter/BRDF change follows.
 
 R-025/026 group3 and R-027 HDR/tone/coverage/linear-FP16 output stay separate and unchanged. V2 does not generate mips for their depth maps, E cubes/LUT or scene/final textures. Unselected V2 adds zero resource/work/idle demand.
 
-Every SHALL/MUST below is binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records the delegated Daedalus decision; S2 engineering is NOT AUTHORIZED and S3/S4 remain OPEN. This adopts architecture only, not an implemented feature, Device capability or native-quality claim.
+Every SHALL/MUST below is binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1 acknowledgment, including the dated Revision02 adoption above. Earlier private S2 evidence remains accepted over its tested old domain only. This source-domain adoption grants no production implementation, new engineering scope, expanded-input Device proof, public S3 or native S4.
 
-## 2. Current baseline and sovereign owners
+## 2. Historical baseline and continuing sovereign owners
+
+The following source observations preserve the original authoring baseline. They do not override the header's later accepted old-domain private implementation or imply support for the widened source domain.
 
 | Concern | Existing fact / owner | S1 V2 boundary |
 |---|---|---|
@@ -66,7 +70,7 @@ Every SHALL/MUST below is binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visu
 | Source meaning | Application/independent producer | Own decoding, encoding/roles/UV/sampler/generator provenance, complete CPU generation and tile-seam claims. |
 | GPU resources/front | Context3D/per-view/HAL-266A/295A, with HAL-263A final Image | Mechanical validation, complete leases, exact target and one same-Queue publication; no semantic writeback. |
 
-Current source supports neither complete mip-chain content nor this V2 gradient/normal/filter contract. Existing enum values, mipmap_filter field or working mip0 uploads are not mip-quality implementation.
+At that original baseline, enum values, mipmap_filter or mip0 uploads did not supply V2. Subsequent accepted private full-chain/gradient implementation is scoped to its tested old inputs; neither its existence nor this new law proves expanded normal-source/frame numerical safety.
 
 HAL-002/002A retain IDs, ownership, immutable values, phase separation and sovereignty. No raw resource, application WGSL, private GPU writer, global scene or second renderer is exposed.
 
@@ -77,12 +81,14 @@ Only R-024's PRESENT2D material roles are in scope:
 | Role | Exact source/storage semantics | Generation rule | Sample/evaluator use |
 |---|---|---|---|
 | Base color | Straight sRGB RGB, linear numeric A; Rgba8UnormSrgb | §5 linear-light RGB; Opaque straight average or Mask alpha-weighted straight average; A independently averaged | Decode once before spatial filtering; apply R-024 factor/vertex color and Opaque/Mask policy afterward. |
-| Tangent normal | Numeric signed XYZ encoded in Rgba8Unorm RGB, OpenGL+Y; unused A | §6 component first moments, no normalization/scale during generation; blue>=128 at every level | Numeric sampling, source X/Y normal scale then guarded normalization/world TBN under R-024. |
+| Tangent normal | Numeric signed XYZ encoded in Rgba8Unorm RGB, OpenGL+Y; unused A | §6 stored-parent component first moments and complete post-scale common-UV certificate; all-level BLUE>=128 is sufficient; no normalization/scale during generation | Numeric sampling, source X/Y normal scale then guarded normalization/world TBN under R-024. |
 | Metallic-roughness | Rgba8Unorm numeric; G roughness,B metallic | §5.3 independent raw channel averages | Preserve R-024 factors/channel roles and exact r_eff policy. |
 | Occlusion | Rgba8Unorm numeric; R AO | Same raw channel rule | Preserve R-024 AO scope; no GI or direct-light inference. |
 | Emissive | sRGB RGB in Rgba8UnormSrgb; A unused downstream | Linear-light RGB average; numeric A average | Decode once; R-024 emission factor/use, never an implicit light. |
 
 Each present role SHALL bind actual finite, source-qualified UV0, original image/content identity, role/format/encoding, extent, U/V addressing, MAG/MIN policy, producer/generator revision and complete level content. Base-color chain qualification explicitly identifies Opaque versus Mask generation semantics: identical level0 bytes alone do not certify compatible derived chains. Baseline fallback UV(0,0), guessed image orientation or a shared texture name is insufficient.
+
+Normal roles additionally bind §6's exact source/chain/sampler/scale cell certificate, finite coverage/work/digest and R-024's declared original-versus-render frame interpretation. Mode C retains all original source normals/Mikk/UV/corner provenance and uses an explicitly derived shading frame; it does not modify the normal image, levels, role, scale or filter. Interpretation/certificate/packed-data changes require their owning immutable resource/material/structural/extension successors and complete leases.
 
 UV1, texture transforms, atlas indirection, new source packing, compressed formats or extra attributes require separate authority. Material input never enters Image premultiplication/normalization; no consumer semantics follow from pixels.
 
@@ -178,13 +184,89 @@ For each normalized numeric parent channel b/255, area-average independently and
 
 An exactly qualified packed numeric source/chain may share residency between MR and AO while retaining independent role/sampler associations. Incompatible generation, role encoding or filter interpretation cannot share by byte resemblance. No implicit channel repack, color-to-data substitution, source roughness change or factor baking is allowed.
 
-## 6. Normal chain, positive-Z certificate and quality limits
+## 6. Normal chain, correlated-domain certificate and quality limits
 
-R-024 source-level normal BLUE byte>=128 remains mandatory. At each new level, decode parent signed RGB q=2*b/255-1; area-average q.x,y,z linearly using §4 weights. Do not normalize inputs or their average, and do not apply normal_scale during generation.
+### 6.1 Unchanged original bytes, first moments and source scale
 
-Reencode each signed component to numeric RGBA8 with nearest-ties-even rounding of255*(q+1)/2. Average unused alpha numerically. Validate EVERY mip blue byte>=128; invalid content refuses before upload.
+Normal maps SHALL remain original numeric Rgba8Unorm RGB, signed OpenGL+Y. Alpha remains unused downstream. For stored bytes `(R,G,B)` and the original finite material normal scale `s in [−1024,1024]`, define the exact ideal scaled texel vector:
 
-The exact ideal proof is:
+```text
+q_k(s) = (s*(2R/255-1), s*(2G/255-1), 2B/255-1)
+```
+
+R-028's recursive area weights over the PREVIOUS STORED level, unnormalized signed component FIRST MOMENTS, numeric unused-alpha average and nearest-ties-even reencoding SHALL remain unchanged. No parent or child normalization, normal-scale baking, BLUE clamp, JPEG edit, role deletion, variance correction or roughness compensation is permitted. All provided levels still obey their complete source/format/dimension/derivation law. V1 remains one-level; V2 retains its explicit chain/sampler family and all six MIN policies with independent MAG/U/V and anisotropy1.
+
+Reencode each signed component with nearest-ties-even rounding of255*(q+1)/2, and average unused alpha numerically. Every supplied stored level remains checked for exact dimensions/format/bytes/provenance. Negative BLUE alone is no longer universal rejection; the complete nonzero source certificate below is mandatory unless the sufficient all-level positive-Z route applies. No original JPEG, byte, mip recipe or sampler is repaired.
+
+### 6.2 Complete finite shared-UV/filter domain
+
+For the exact captured chain, sampler and original scale, the producer SHALL partition EVERY reachable ideal normal-sampling domain into finite exact common-UV cells. This covers the selected MIN mode, independent MAG, U/V address modes, admitted footprints/LOD and all boundary cases. It is not limited to a camera, observed fragments, a vertex UV list, sampled LODs or a finite test grid.
+
+For a selected within-level linear region, the addressed neighbor indices are fixed and the interpolation coordinate on each axis is affine in the original u or v. At adjacent mip levels, use the UNION of both levels' axis breakpoints, including half-texel neighbor changes, so the same original `(u,v)` belongs to one joint cell at BOTH levels. NPOT grids need not align. Repeat and MirrorRepeat use their actual finite periodic fundamental domains and one-sided seam/reflection cells; ClampToEdge includes constant tails. Negative UVs, endpoint aliases, nearest discontinuities/ties, MAG/MIN selection, mip-nearest transitions and the last-level LOD endpoint SHALL all be covered. If an exact tie permits multiple outcomes under the qualified sampler contract, each permitted outcome must be certified. Width/height1 and clamped/aliased neighbors retain their actual lower-dimensional meaning.
+
+This construction is finite for each captured finite chain/sampler: a finite joint axis partition and finite base/level/adjacent-level branches, with periodic/tail reductions justified by the exact address law. Additional deterministic finite subdivision may refine cells, provided the complete original domain and boundaries remain covered. The producer SHALL declare and charge work/storage limits, algorithm/revision, cell/branch counts, exact subdivision/coverage data and certificate digest. Exhausted budget, overflow, unresolved boxes or an omitted reachable region is refusal. No unbounded optimizer, preparation-time search or runtime producer is selected.
+
+The rejected earlier predicate allowed eight contributing RAW texels to vary with arbitrary independent convex weights. Actual trilinear sampling does not have those freedoms: both levels use the SAME u,v, and only the true adjacent-level interpolation is independently variable. That raw hull can contain zero even when the reachable correlated response never does. A raw-texel separator may remain a SUFFICIENT shortcut, since it bounds every actual convex response; it SHALL NOT remain a necessary global gate.
+
+### 6.3 Real domain-corner certificate and Bernstein proof
+
+For a joint cell `C=[u0,u1]×[v0,v1]` and an actually adjacent level pair `(l,l+1)`, let `P_l(u,v;s)` and `P_(l+1)(u,v;s)` be the ACTUAL IDEAL bilinear responses decoded from their supplied STORED numeric bytes and post-multiplied by the original X/Y scale s. Fixed addressed neighbors and the joint partition make both bilinear in the SAME u,v. For fractional LOD `rho in [0,1]`, define:
+
+```text
+q(u,v,rho;s) = (1-rho)*P_l(u,v;s) + rho*P_(l+1)(u,v;s)
+alpha = (u-u0)/(u1-u0), beta = (v-v0)/(v1-v0)
+B_0(x) = 1-x; B_1(x) = x
+Q_abc = q(u_a,v_b,rho_c;s),  a,b,c in {0,1}
+q(u,v,rho;s)
+  = sum_(a,b,c) B_a(alpha)*B_b(beta)*B_c(rho)*Q_abc
+```
+
+Here `rho_0=0,rho_1=1` for a complete adjacent-level interval; on a refined LOD subinterval the Bernstein coordinate is affinely rescaled and Q uses its ACTUAL endpoint LODs. Degenerate dimensions are reduced rather than divided by zero. The eight Q are REAL DOMAIN-CORNER RESPONSE VECTORS, not the eight arbitrary original texels. A corner at rho0 is the bilinear value at that original UV in level l, and at rho1 the value at the SAME UV in level l+1; these may already be mixtures of different stored texels. Never independently rechoose the UV of the two levels.
+
+The polynomial is affine separately in alpha, beta and fractional LOD, so the displayed Bernstein weights are nonnegative and sum1. This is not a claim that computed GPU log-footprint/LOD is affine in derivatives, nor that actual filtering error is zero. The ideal domain includes every admitted LOD branch; actual derivative/LOD/filter behavior remains subject to R-024 §8.2.4.
+
+For EVERY final certified cell the producer SHALL supply a mathematical UNIT witness h_C, with its outward representation enclosure, such that:
+
+```text
+delta_Q = 1/510
+lower_outward(h_C · Q_abc) >= delta_Q  for EVERY real domain corner
+```
+
+Different cells may use different witnesses. Taking the projection of the exact response identity proves:
+
+```text
+h_C · q(u,v,rho;s)
+  >= delta_Q * sum_(a,b,c) B_a(alpha)*B_b(beta)*B_c(rho)
+  = delta_Q
+|q(u,v,rho;s)| >= delta_Q > 0
+```
+
+The captured finite coverage and inequalities, not a Boolean or digest alone, SHALL be independently checked before target writes. Record the exact source/level bytes, cell bounds, addressing/LOD branch, sampler, original scale, witness/error, outward lower bounds and work/digest. Failed certification identifies the actual level pair/cell/boundary/neighbor response and enclosure; a failed attempted separator is not automatically a proof of an actual zero. A source may be certified by a complete bounded refined partition, but an unresolved region cannot be omitted or converted to absence.
+
+The corresponding actual corner structures for the selected modes are:
+
+| Source-selected filter branch | Domain certificate structure |
+|---|---|
+| MAG Nearest; MIN Nearest (no mip) | One constant response per actual nearest-address region at level0. |
+| MAG Linear; MIN Linear (no mip); V1 within-level Linear | Four actual bilinear domain-corner responses at level0; no mip manufactured. |
+| NearestMipNearest | One constant response per selected level/address region; certify both sides and actual ties of level selection. |
+| LinearMipNearest | Four bilinear response corners per selected-level cell, with level-selection boundaries covered. |
+| NearestMipLinear | Two actual adjacent-level endpoint responses per joint nearest-region cell, with the SAME UV and every nearest jump/tie covered. |
+| LinearMipLinear | Eight actual common-UV/LOD domain-corner responses as above, including refined/degenerate cells and last-level endpoints. |
+
+Clamp aliases and1-wide/1-high levels may reduce effective corner count; they do not remove coverage obligations. V1's declared single-level nearest/linear/address law uses the corresponding one/four-corner form. V2 still requires its authored complete chain for mip MIN and its genuine no-mip semantics otherwise.
+
+All quantities are CPU source certificate facts; none is a per-pixel GPU parameter, extra binding or sampled certificate texture. The shader still calls the original source sampler at original UV, scales sampled X/Y, normalizes q and uses the existing qualified world TBN. Ideal orthonormal mapping and double-sided reversal preserve nonzero. No shader normal repair, additional pass, fallback or sample-frequency invocation follows from this proof.
+
+### 6.4 Preserved old positive-Z route and exact source failures
+
+For the original all-level BLUE>=128 domain, each supplied decoded texel has `q_k.z>=1/255`, unaffected by scale. Every within-level or adjacent-level REAL DOMAIN-CORNER response is a convex combination of these texels, so choosing `h_C=+Z` gives `h_C·Q>=1/255>1/510` for every cell, address branch and boundary. The old first-moment/monotone-rounding induction preserves BLUE>=128 recursively. Thus every previously qualified chain/sampler/scale remains eligible without changing bytes, mip recipe, source generation or filtering semantics.
+
+Any previous valid arbitrary-raw-texel separator is also a sufficient proof of this corner law: each real Q is a convex combination of those raw post-scale q_k. The converse is not required. As a LOCAL algebraic illustration, opposite raw vectors may have a hull through zero, while an actual restricted cell uses only mixing weights in `[0,1/4]` and stays in a strict half-space. The real correlated response and its entire domain, not arbitrary weights or this illustration alone, decide eligibility. The five supplied sofa cases in §6.5 are attributable source evidence of the practical distinction; the certificate still must bind their actual cells and witnesses.
+
+BLUE<128 alone is neither success nor refusal under this binding law. A constant stored `(255,128,127)` at scale1 gives `q=(1,1/255,−1/255)` and h=+X certifies every cell without a byte change. Conversely, scale0 and an ACTUALLY REACHABLE bilinear/trilinear equal mixture of BLUE127 and BLUE128 yields `q=(0,0,0)`, which no positive certificate can admit. Merely listing those two texels in an unconstrained hull does not prove the equal mixture is reachable under shared UV. Record the exact UV/LOD/branch when asserting a true zero; otherwise report only the failed proof. The engine SHALL NOT change source, scale, sampler, normal role or mip content to obtain a certificate.
+
+The original recursive sufficient-route induction remains:
 
 ```text
 parent_blue>=128
@@ -196,7 +278,13 @@ parent_blue>=128
 
 Nearest rounding is monotone; integer128 is exactly representable. Recursion preserves the bound at every level. Numeric within-level filtering and between-level linear interpolation are convex combinations of valid samples, so ideal sampled q.z>=1/255 and q!=0.
 
-Shader sampling then applies original finite source normal_scale to X/Y only, preserving Z, and normalizes with R-024's guarded world TBN/local-frame-first evaluator. There is no GPU tangent generation, changed cone/sign/basis, silent fallback normal or source scale rewrite. Actual f32/Unorm/filter/normalization margins remain unexecuted proof obligations.
+### 6.5 Attributable furniture feasibility and separate numeric gate
+
+Daedalus supplied Vera original-source feasibility evidence on all four actual normal roles and complete stored-parent first-moment chains. The five indicated original supports failed the arbitrary raw-eight-texel hull and certified under actual shared UV with the original sampler and scale. Every reported outward norm lower bound exceeded 1/510, with no unresolved boxes. Other supports retained +Z or sufficient raw-hull success. Original sub-BLUE128 bytes stayed unchanged. Private source locators, inputs and measurements are withheld.
+
+The smallest supplied bound exceeds1/510. These are attributed SOURCE numerical findings, not an execution by this adoption, accepted certificate ingestion, a completed C buffer or new shader/Metal proof. Actual cell/level/sampler/scale/witness/coverage records must accompany future admission; a reported norm bound alone is not the chosen cell's separator record. The source SHALL disclose any intentionally derived C shading interpretation separately from original smooth/Mikk data.
+
+R-024 §8.2.4 governs pointwise packed-f32/interpolation/filter/decode/scale/TBN/normalization margins and actual Naga25.0.1/wgpu25.0.2/Device/Metal N1/N4 proof. Ideal1/510 or old1/255 does not bound real filtering error by itself; color error .03, temporal p95 .05, compilation or historical old-input S2 is not that proof. All boundary/helper/LOD/filter regions must remain qualified before writes/publication. No runtime certificate, shader hint, fallback or present-invalid-to-absent conversion is admitted.
 
 This FIRST-MOMENT filter does not preserve normal variance or certify specular antialiasing. No Toksvig, roughness adjustment, alternate lobe or new BRDF follows. r_eff=max(source_r,.045) remains EXACT V1 material policy even when source normals are mipped.
 
@@ -268,7 +356,7 @@ Unused V2/no-context/no-view/inactive targets add no specialized chain allocatio
 |---|---|
 | Missing/partial/wrong-dimension/duplicate-terminal chain for a mip MIN | Incomplete/invalid chain refusal, not implicit generation or shorter success. |
 | Role/format/encoding/UV/sampler provenance mismatch | Attributable source/representation refusal; no color/data/Image substitution. |
-| Normal blue<128 at any level or changed generation semantics | Invalid normal/profile source; no normalize/filter/fallback repair. |
+| Neither all-level BLUE sufficient proof nor complete valid correlated-domain certificate; wrong/stale source/scale/sampler/role association or changed generation semantics | Attributable normal/profile-source refusal with exact cell/level/branch cause. Negative BLUE or failed arbitrary raw hull alone is not refusal; no normalize/filter/byte/role/fallback repair. |
 | Unsupported derivative/control-flow/Device/format/LOD lowering | Unsupported/unproven profile admission, never runtime NaN/readback failure masquerading as CPU authority. |
 | Stale/cross-context/retired chain or sampler lease | Distinct identity/lifetime failure; no default role or current-front relabel. |
 | Exhausted chain/upload/residency/in-flight/variant/work capacity | Budget refusal before writes; no truncated/downsampled/evicted-required fallback. |
@@ -291,6 +379,8 @@ These are documentary ideal oracles, not tests executed by this documentary adop
 4. **Alpha-weighted Mask.** Equal-area opaque red(1,0,0,A1) and transparent bright green(0,1,0,A0) give linear A=.5, stored128, and straight red RGB, not yellow/green contamination. Zero weighted alpha gives RGB0. R-024 later applies factors/vertex alpha and its unmodified cutoff; this does not guarantee the original two-texel silhouette or half coverage at another LOD.
 
 5. **Normal boundary.** Every parent BLUE128 gives ideal qz=1/255; any area mixture of BLUE>=128 and each recursively quantized level remains BLUE>=128. Trilinear mixtures preserve ideal positive Z. Source X/Y can cancel without creating q=0 because Z remains positive. No per-input/mip normalization, normal_scale or roughness adjustment is baked.
+
+ Under §6's direct route, constant stored(255,128,127) at scale1 is certified by +X without modifying bytes. A scale0 equal BLUE127/128 mixture is an exact zero ONLY when its common-UV/LOD/address branch is actually reachable; an arbitrary raw hull is not a reachability proof. For actual adjacent levels evaluate their bilinear responses at the SAME UV, form the real joint-cell corners and verify the Bernstein identity and1/510 outward projection at every corner. Include nearest ties, repeated/mirrored/clamped seams, negative UV, NPOT1×N and last-level LOD; all6 MIN and independent MAG/U/V remain exact. The five supplied cases in §6.5 are source feasibility, not new GPU results.
 
 6. **Packed MR/AO isolation.** For numeric texels with independently different R/G/B, expected child R/G/B are their respective area means. MR reads G/B and AO reads R after sampling; changing R does not become metallic/roughness, and an sRGB view cannot stand in for the numeric lease.
 
@@ -385,9 +475,9 @@ Missing timer, actual backend, pinned comparable workload, native evidence or JC
 ## 13. Invariant/prohibition pairs
 
 **INV-R028-PROFILE.** V2 is explicit/versioned sampling paired with the exact V1 evaluator; V1 remains unchanged and selectable.  
-**FORBID-R028-PROFILE.** No automatic migration, BRDF/roughness/cone/normal-policy rewrite or feature adoption from a Draft.
+**FORBID-R028-PROFILE.** No automatic V1 migration, BRDF/roughness rewrite, implementation-selected deviation from the adopted source/frame/filter certificate policy, or activation from a Draft. The coordinated 2026-11-01 source qualification is adopted explicitly; shader/sampler math is not rewritten.
 
-**INV-R028-SOURCE.** Original role/image/format/encoding/UV/sampler/generator identity and complete immutable levels qualify each present role.  
+**INV-R028-SOURCE.** Original role/image/format/encoding/UV/sampler/generator identity and complete immutable levels qualify each present role. Capture actual source/render-mode interpretation and complete common-UV witness/coverage/scale/certificate association.\
 **FORBID-R028-SOURCE.** No guessed provenance/defaults/coordinates, present-invalid-to-absent substitution, importer or semantic image inference.
 
 **INV-R028-CHAIN.** Mip MIN uses the exact finite recursive dimensions and complete area-filtered chain; odd edge contributions and all bytes are retained.  
@@ -402,8 +492,8 @@ Missing timer, actual backend, pinned comparable workload, native evidence or JC
 **INV-R028-NUMERIC.** MR/AO raw channels average independently, preserving actual packing/role/factor meaning.  
 **FORBID-R028-NUMERIC.** No channel/encoding substitution, incompatible shared lease or factor/source roughness baking.
 
-**INV-R028-NORMAL.** Every level preserves BLUE>=128 under unnormalized component first moments, original source scale and guarded world TBN.  
-**FORBID-R028-NORMAL.** No generator normalization, scale baking, GPU tangent/fallback normal, Toksvig/variance/roughness inference or unproved specular-AA claim.
+**INV-R028-NORMAL.** Every supplied normal level preserves original unnormalized stored-parent first moments; the complete captured sampler/scale domain has certified REAL common-UV response corners with positive post-scale bound. All-level BLUE>=128 is sufficient. Original scale and qualified world TBN remain exact.\
+**FORBID-R028-NORMAL.** No generator normalization, scale baking, source-byte repair, GPU tangent/fallback normal, Toksvig/variance/roughness inference or unproved specular-AA claim. No arbitrary independent raw-eight-texel predicate masquerades as necessary actual filter law.
 
 **INV-R028-SAMPLER.** Independent MAG, within-level MIN, between-level mode and U/V addressing preserve all six source-selected semantics, full mip access and anisotropy1.  
 **FORBID-R028-SAMPLER.** No linked min/mipmap shortcut, authored Nearest upgrade, wrap override, hidden LOD bias or forced LOD0 for a mip request.
@@ -414,19 +504,19 @@ Missing timer, actual backend, pinned comparable workload, native evidence or JC
 **INV-R028-ABI.** S1-adopted groups0–2/material bytes/five roles and independent group3/output contracts stay exact; profile identity distinguishes V2.  
 **FORBID-R028-ABI.** No fifth group, raw GPU entry, ownerless sampler/binding or cube/depth/HDR/2D mip contamination.
 
-**INV-R028-LEASES.** One complete-chain generation is retained and retired through Context3D/flat source/front owners with all old/pending/in-flight uses qualified.  
+**INV-R028-LEASES.** One complete-chain generation is retained and retired through Context3D/flat source/front owners with all old/pending/in-flight uses qualified. Certificate and interpreted-frame dependencies retain their exact immutable old/pending/current generations.\
 **FORBID-R028-LEASES.** No mixed generations/levels, in-place mutation, early leased eviction, stale-front relabel or private recovery.
 
-**INV-R028-BUDGET.** Exact full-chain bytes, aligned upload/staging/residency, variants and bounded work reserve before publication/writes.  
+**INV-R028-BUDGET.** Exact full-chain bytes, aligned upload/staging/residency, variants and bounded work reserve before publication/writes. Include finite certificate verification, coverage/witness metadata and every retained generation; no unbounded optimizer or preparation-time source search.\
 **FORBID-R028-BUDGET.** No base-only charge, guessed aggregate cap, unlimited growth or quality reduction on exhaustion.
 
-**INV-R028-TRANSACTION.** Existing lawful Update, actual HAL-266A target and HAL-295A same-Queue front commit preserve one complete source/material/view/target association.  
+**INV-R028-TRANSACTION.** Existing lawful Update, actual HAL-266A target and HAL-295A same-Queue front commit preserve one complete source/material/view/target association. Verify certificates and actual numeric capability before writes; failed candidates do not relabel any old source/front.\
 **FORBID-R028-TRANSACTION.** No background rebuild/clock, extra phase, second publisher, GPU semantic writeback or Image alpha repair.
 
 **INV-R028-ABSENCE.** No unselected/no-role/no-view/inactive V2 work or idle cost, apart from necessary existing lifetime retirement.  
 **FORBID-R028-ABSENCE.** No eager source rebuild/pipeline churn, dummy mip-quality claim or ordinary2D hot-path branch.
 
-**INV-R028-PROOF.** Documentary math, source generation, f32/Naga/Device/GPU sampling, temporal/native/performance and JC acceptance remain separately recorded.  
+**INV-R028-PROOF.** Documentary math, source generation, f32/Naga/Device/GPU sampling, temporal/native/performance and JC acceptance remain separately recorded. Accepted old-domain private S2 is not expanded source/packed-f32/Metal proof.\
 **FORBID-R028-PROOF.** No enum/parser/compile, coefficient, CPU wall time, full FPS or aesthetic golden substituted for the fixed actual stage proof.
 
 ## 14. Exact parent/dependency and compatibility matrix
@@ -444,9 +534,9 @@ HAL-370 §8/HAL-355 §17.1 adopt only the exact opt-in V2 extensions below. HAL-
 | HAL-266A §§3–6 | Current immutable target metrics/indexed GPU-local preparation | Admit bounded per-target resource work, no independent DPR/target inference, Timeline or semantic writes. |
 | HAL-295A §§3.2–3.4 and INV-008 | Existing Device/Queue, enqueue-before-swap, front registration/lifetime | Full chain/sampler leases and work ordered before one truthful final commit; no material publisher or second offscreen system. |
 | HAL-263A §3.2 and INV-002/004/005/006/008 | Sampled premultiplied-linear FINAL Image and exact ingress/modulation | Material straight color/alpha/numeric mip data never use Image normalization; R-027 final remains independently conforming, no new ingress selected. |
-| HAL-309 §2 and status/evidence rules | Intent, binding authority, source implementation and executed proof remain distinct | Record delegated S1 adoption independently of absent implementation, ungranted S2 engineering and unexecuted S3/S4; no self-adoption from drafting. |
+| HAL-309 §2 and status/evidence rules | Intent, binding authority, source implementation and executed proof remain distinct | Record delegated coordinated S1 adoption, accepted old-domain private S2 and still-open expanded source/Device proof separately; no new engineering/public/native authority from drafting. |
 | R-023 §§6/11–13, S1 binding under HAL-370 | Role-correct sampling owner, finite resource/quality and stage truth | This file supplies the S1-adopted mip contract, not implementation of the rendering family. |
-| R-024 §§5–8.4/10, S1 binding under HAL-370 | Exact scalar/channels, r_eff, cone/TBN/tangents, Material64/52-byte stream and V1 single-mip normal | Explicit V2 sampling admission while preserving V1 §8.2.3; no implicit normal mip relaxation or changed material evaluator. |
+| R-024 §§5–8.4/10, S1 binding under HAL-370 | Exact scalar/channels, r_eff, selected A/B/C or genuine-absence source certificate/local TBN, Material64/PBR52 and V1 single-mip sampling | Explicit V2 sampling and coordinated source-domain law; old cone/BLUE routes remain sufficient, common-UV certificates govern extension. Preserve V1 single-level versus V2 complete-chain semantics, original shader/evaluator and all independent source/currentness gates. |
 | R-025 §§5–10, S1 binding under HAL-370 | Fixed depth maps/shadows/direct source and group3 | No depth-map mip/filter/visibility/resource change; real source/light/shadow proof stays separate. |
 | R-026 §§3–9, S1 binding under HAL-370 | World-qualified E/G, independent eight SINGLE-MIP cubes, LUT and group3 | No E cube/LUT mip chain or GI variation from V2. Eight roughness cubes are not a general mip implementation. |
 | R-027 §§4–9/11–13, S1 binding under HAL-370 | Complete<=60000 radiance certificate, tone-before-average, coverage and linear-FP16 final | New sampled material values remain part of its complete bound/source tuple; no scene/final mip or output-transform change. |
@@ -455,28 +545,32 @@ The coordinated S1 decision adopts the exact predecessor/parent exceptions, not 
 
 ## 15. Future proof ownership and OPEN gates
 
+These expanded-source obligations do not revoke independently accepted old-domain private S2 or its earlier numeric evidence. Every new claim must identify exact original/derived data, complete certificate, actual packed source, Device/backend and test scope; no old proof is broadened by this adoption.
+
 | Intended proof | Exact future observation | Existing owner |
 |---|---|---|
-| CPU chain/role/source | Odd3×5 weights/bytes, full1024² counts, constant/sRGB checker, Mask weighted color/linear alpha, numeric channel isolation, normalBLUE128 and real generator provenance | three_d_context.rs, three_d_geometry.rs, three_d_appearance.rs; independent producer |
+| CPU chain/role/source | Odd3×5 weights/bytes, full1024² counts, constant/sRGB checker, Mask weighted color/linear alpha, numeric channel isolation, old normalBLUE128 sufficient route plus complete actual post-scale common-UV/corner/coverage certificates for the4 reported normal roles and all11 levels where applicable, real generator provenance and original-versus-derived frame disclosure | three_d_context.rs, three_d_geometry.rs, three_d_appearance.rs; independent producer |
 | Immutable admission | Full chain/format/sampler/UV identity, exact missing/stale/cross-context/over-budget cause, structural successor versus view/model reuse and no mixed old front | three_d_context.rs, three_d_snapshot.rs, three_d_viewport.rs |
 | Controlled shader/ABI | Same role bindings/Material64, distinct V2 profile, derivatives before branches/discard, no unbound/absent-role access and exact6-mode semantics | three_d_appearance.rs, three_d_raster.rs |
-| Actual GPU sampling | Pinned Naga25.0.1/wgpu25.0.2/Device/backend sampled levels, within/between filtering, U/V, sRGB-before-filter, numeric normal margins and explicit level/gradient oracles | three_d_raster.rs, three_d_backend.rs |
+| Actual GPU sampling | Pinned Naga25.0.1/wgpu25.0.2/Device/backend sampled levels, within/between filtering, U/V, sRGB-before-filter, pointwise normal margins for all5 correlated cases, actual A/B/C packed TBN with original map/scale, and unchanged explicit level/gradient oracles | three_d_raster.rs, three_d_backend.rs |
 | Target/lifetime/absence | Exact actual metrics, no-use/inactive/resize/retire, finite upload/residency/in-flight generations and original compatible last-good | three_d_context.rs, three_d_viewport.rs, custom_render_preparation.rs |
 | Quality/native/performance | Exact §12 ROI/reference120-frame/error gates, genuine GPU timers/workload ratio and uploads, real App::run1×/4× source/output and JC observation | three_d_backend.rs; tests/app_frame_realization_native.rs; independent JC review |
 
 | Gate | Current disposition / responsible boundary |
 |---|---|
-| BLOCK-R028-PARENT | Exact HAL-355/R-024 V2/resource/target contract S1 ADOPTED under HAL-370; OPEN — separate S2 authorization, concrete integration and actual S3 owner/transfer/Device compatibility proof. |
+| BLOCK-R028-PARENT | S1 parent/source-domain contract ADOPTED, including Revision02. Old private S2/internal writer ACCEPTED for old inputs; expanded-source implementation needs a new exact engineering scope and same-scope producer/Device proof. |
 | BLOCK-R028-PRODUCER | OPEN — real versioned CPU role-specific area generator, image/UV/sampler provenance, actual complete immutable chains and finite work/error proof. |
-| BLOCK-R028-NUMERIC | OPEN — actual source/f32/Unorm/sRGB/normal/derivative domains and margins; ideal positive-Z/area proofs are not backend execution. |
-| BLOCK-R028-NAGA-DEVICE | OPEN — pinned controlled modules, independent six-mode mapping/LOD, helper-lane/discard/gradient behavior, all actual formats/views/stages/offsets/limits. |
-| BLOCK-R028-RESOURCE-FRONT | OPEN — full-chain charging/upload, complete source/leases/structural identity, target/last-good/no-use and Queue-safe retirement. |
-| BLOCK-R028-QUALITY | OPEN — stage numeric/temporal sampling criteria, separately qualified Mask claims and source/channel-specific limitations. |
+| BLOCK-R028-NUMERIC | Expanded domain OPEN — actual source/packed-f32/Unorm/filter/normal/derivative margins through the original shader; §6 source proofs and old private S2 do not prove these new inputs. |
+| BLOCK-R028-NAGA-DEVICE | Expanded domain OPEN — actual pinned controlled modules, six-mode/LOD/filter/helper behavior, real formats/views/limits and newly certified normal margins at N1/N4. Existing old-domain proof remains limited to its executed inputs. |
+| BLOCK-R028-RESOURCE-FRONT | Expanded domain OPEN — exact certificate/derived-frame/chain costs, capture/leases/structural successors and current-target/last-good/no-use/Queue retirement; old private ownership proof does not certify new source records automatically. |
+| BLOCK-R028-QUALITY | Original private numeric/temporal evidence retains its tested scope; widened-source/derived-frame appearance and Mask claims remain separately OPEN. Unchanged §12 thresholds and native/JC gates still apply. |
 | BLOCK-R028-NATIVE-PERFORMANCE | OPEN — actual1×/4× native target, real consumer/material/light/output data, genuine GPU timing/ratio/zero uploads and JC visual acceptance. |
 
 No numerical tolerance, sampler approximation, generator fallback or test measurement substitution is delegated to Actual. A concrete failure of the selected intended domain returns to the architect with its exact source/math witness; the source implementation may not silently revise this profile.
 
 ## 16. Documentary evidence, references and disposition
+
+The following source table preserves ORIGINAL authoring observations; later accepted old private implementation is recorded in the header. Neither stage testifies to implementation of the newly widened normal/source domain.
 
 | Source | Inspected fact / boundary |
 |---|---|
@@ -490,4 +584,4 @@ The [Khronos glTF2.0.1 sampler reference](https://registry.khronos.org/glTF/spec
 
 Documentary verification checks whole-file readback/hash, actual links, paired INV/FORBID names, complete fixed task coverage, area/normal/sRGB/cost mathematics, six sampler modes, source/ABI/currentness matrix and all OPEN gates. No Rust build/test, CPU mip producer, shader compilation, GPU, native run, performance measurement or screenshot golden was executed by this unit.
 
-Historical creation-unit receipt: only this file was authored by the original R-028 task; its predecessor/ComboBox/TagInput protection and no-history/index/external boundaries applied to that unit. Current disposition is **Adopted / Binding [S1] under HAL-370; NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3–S4 OPEN / NOT IMPLEMENTATION-READY**. Return the coordinated adoption evidence to Daedalus; no successor or implementation follows. JC retains final veto.
+Historical creation-unit receipt: only this file was authored by the original R-028 task; its predecessor/ComboBox/TagInput protection and no-history/index/external boundaries applied to that unit. Current disposition is **Adopted / Binding [S1], including the coordinated source-domain Revision02, 2026-11-01; old-domain private S2/internal unlinked writer ACCEPTED; expanded source/packed-f32/Naga/Device/Metal NOT ACCEPTED; S3/S4 CLOSED**. This documentary unit covered only R-024/R-028/HAL-370. No Rust/GPU/producer/asset execution or implementation grant follows. JC retains veto.

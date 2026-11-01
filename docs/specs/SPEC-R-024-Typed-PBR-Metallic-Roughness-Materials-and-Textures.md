@@ -41,18 +41,20 @@ This pre-flight and the following Halcyon Pre-Flight preserve the historical ori
 **Vera context provenance:** Separate Vera source feasibility evidence.  
 **Final owner and veto:** JC  
 **Adoption:** PERFORMED 2026-10-31 through Daedalus's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
-**Engineering authorization:** S2 separately authorized and resumed for the exact private HAL-S2-R024-TYPED-PBR-MATERIAL-GEOMETRY-GPU-PROOF-01 unit by Daedalus under JC delegation through ENGINEERING RESUMPTION 02, 2026-10-31; actual GPU/producer evidence OPEN; S3/S4 CLOSED.  
-**Implementation / proof:** NOT IMPLEMENTED; S3 source/numerical/compiler/Device/backend and S4 native/performance/JC proof OPEN.  
-**Implementation readiness:** NOT IMPLEMENTATION-READY for engineering or user-facing capability admission; S1 architecture adopted, producer execution/conformance and f32/Naga/GPU/target proof OPEN.  
-**Current adoption / required report:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01; Daedalus. Earlier design/correction task identifiers and supervisory routes are historical provenance.
+**Engineering authorization:** Prior separately authorized private S2 units are independently accepted over their tested old input domain; the expanded Revision02 source domain has NO engineering authorization from this documentary unit. S3/S4 remain CLOSED.\
+**Implementation / proof:** Old-domain private R-024–R-028 S2 and internal unlinked Material writer ACCEPTED; expanded source/producer/packed-f32/compiler/Device/Metal proof OPEN and NOT ACCEPTED. Public S3 and native/performance/JC S4 remain CLOSED.\
+**Implementation readiness:** Expanded-source law is S1 ADOPTED, not implemented or GPU-qualified by this record; old private implementation proof is not broadened. Separate bounded engineering authorization and same-scope executed proof are required before public admission.\
+**Current adoption record:** HAL-R024-R028-HAL370-S1-REAL-SOURCE-COORDINATED-ADOPTION-01. Original adoption/correction mandates retain historical provenance.
 
 **Binding interpolation amendment — 2026-10-31:** Daedalus, under JC's express technical-decision delegation and continuing veto, selects HAL-R024-MSAA-CENTROID-CONVEXITY-CONTRACT-CORRECTION-01 / SUPERVISOR RESOLUTION 02: PBR position, LOCAL normal, linear vertex RGBA and LOCAL tangent/sign use perspective-centroid; UV0 retains perspective-center. This corrects the covered-domain premises in §§5/7/8/11/13 without changing source constraints, byte layouts or the legacy shader. R-027's independently accepted private S2 output owner is protected; this documentary amendment executes no PBR compiler/GPU/native proof and does not resume R-024 S2 or admit S3/S4.
+
+**Binding source-domain Revision02 adoption — 2026-11-01:** Daedalus, under JC's express technical-acceptance delegation and continuing constitutional/product veto, affirmatively adopts `HAL-R024-R028-HAL370-S1-REAL-SOURCE-COORDINATED-ADOPTION-01`. The exact reviewed Revision02 proposal is `docs/proposals/halcyon-r024-r028-certified-real-source-admission-2026-11-01.md`, SHA-256 `81b768ded17fc89bded86bf653dca51c5a6546a82e679edcf856fb69374e67f5` (75,195 bytes/493 lines). That proposal stays unchanged as a historical nonbinding artifact; the coordinated operative clauses in R-024/R-028/HAL-370 are now S1 binding. Old private R-024–R-028 S2 and the internal unlinked Material writer are accepted ONLY for previously tested old inputs. Expanded source/packed-f32/Naga/Device/Metal proof, public S3 and Vera native S4 are NOT ACCEPTED; this documentary adoption grants no new engineering work.
 
 ## 1. Purpose and authority gate
 
 HAL-355 provides typed geometry, textures and a controlled programmable appearance inside one retained offscreen viewport. Its baseline does not provide a typed multi-role physical-material system. R-024 defines the opt-in material contract while preserving every existing baseline appearance, target, depth, publication and Image behavior.
 
-The source factors, channels and defaults retain their core glTF 2.0 meaning. The one named opt-in rendering profile is **PbrMetallicRoughnessRealtimeF32V1**. Its declared real-time approximation, conservative source/transform domain and exact local-frame-first evaluator are specified below; they are not full glTF optical accuracy or universal valid-asset admission. Source roughness zero is accepted unchanged and evaluated through the expressly selected effective roughness, not an ideal delta mirror. This is not a glTF/GLB reader, scene importer or implemented profile. Applications decode and qualify their resources; Halcyon receives explicit immutable values. No mesh, material or rendered image certifies dimensions, collision, furniture identity or physical validity.
+The source factors, channels and defaults retain their core glTF 2.0 meaning. The one named opt-in rendering profile is **PbrMetallicRoughnessRealtimeF32V1**. Its declared real-time approximation, conservative source/transform domain and exact local-frame-first evaluator are specified below; they are not full glTF optical accuracy or universal valid-asset admission. Source roughness zero is accepted unchanged and evaluated through the expressly selected effective roughness, not an ideal delta mirror. This is not a glTF/GLB reader, scene importer or public capability admission; prior private implementation remains scoped to its tested old inputs. Applications decode and qualify their resources; Halcyon receives explicit immutable values. No mesh, material or rendered image certifies dimensions, collision, furniture identity or physical validity.
 
 Every MUST/SHALL/FORBID below is binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact coordinated scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records Daedalus's affirmative decision under JC's express technical-acceptance delegation; JC retains final veto, without a claim of personal technical review. R-023's earlier nonbinding review at SHA-256 `00ca077084293f59c793f86560709dd57a8d9d558535fbe2193cf36b2792a6f5` remains historical. The current S1 adoption binds the selected contract, not source implementation, S2 engineering or S3/S4 proof.
 
@@ -78,6 +80,8 @@ The primary reference read identifies itself as glTF 2.0.1 (2021-10-11), generat
 HAL-018/190 and Proposed HAL-363/364 acquire no status here. R-013 concerns analytical 2D UI shadows; it supplies no material illumination or object-shadow authority. At R-024's original authoring cut, R-025–028 below named prospective owners only; no such file was created or adopted by R-024. Current S1 status — 2026-10-31: [R-025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md), [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md) and [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md) are independently scoped Adopted / Binding contracts coordinated through HAL-370, not implementations. S2 authorization and executed producer/backend/native proof remain OPEN; this V1 evaluator/one-mip normal contract is unchanged.
 
 ## 3. Current verified production baseline
+
+The source observations in this section preserve the original authoring baseline; the current header separately records later accepted old-domain private S2/internal writer. They do not establish implementation or proof of the newly widened source domain.
 
 | Actual owner and source lines | Current fact | Precise missing material connection |
 |---|---|---|
@@ -113,13 +117,15 @@ These are source facts at §15 hashes, not newly executed conformance. Current s
 
 ### 4.2 Complete immutable identity
 
-A logical material SHALL contain the explicit `PbrMetallicRoughnessRealtimeF32V1` version/profile when selected, named role membership and required-role declarations, all resolved source factors, opaque/mask classification and cutoff, the exact texture and sampler lease for every present role, and each role's admitted UV/encoding/basis interpretation. Public roles are named typed associations; the private fixed GPU binding order is §8.4, never caller-assigned semantic array indices. This document supplies the S1-adopted ABI and structural association, not current callable Rust implementation.
+A logical material SHALL contain the explicit `PbrMetallicRoughnessRealtimeF32V1` version/profile when selected, named role membership and required-role declarations, all resolved source factors, opaque/mask classification and cutoff, the exact texture and sampler lease for every present role, and each role's admitted UV/encoding/basis interpretation. Public roles are named typed associations; the private fixed GPU binding order is §8.4, never caller-assigned semantic array indices. This document supplies the S1-adopted ABI and structural association, not a public callable Rust API or expanded-source implementation claim.
 
 Material, texture and sampler identities SHALL be independent typed context/kind/slot/nonwrapping-generation values with leases. Equal immutable material identity means equal factors, role membership, bindings, profile and classification. Changing any of those facts creates an admitted successor material generation and the affected structural snapshot successor under HAL-355 §8.3. Replacing a texture or sampler does not mutate an old material's captured lease or silently redirect it to the newest slot generation.
 
 Each drawing packet SHALL have exactly one tagged structural shading association: **LegacyAppearance(existing AppearanceHandle)** OR **PbrMaterial(distinct typed MaterialHandle)**. The latter is an immutable context/kind/nonwrapping-generation-qualified material with retained leases, not a global registry or second scene hierarchy. Profile/factor/binding/classification changes create material and structural snapshot successors with complete requested/committed provenance; one packet cannot be interpreted by both families. Complete ModelState/view changes remain separate, retain structural material resources/bind groups/pipelines after warm-up, and cannot patch animated factors independently. Optional HAL-357 lowering preserves the exact flat tagged association; current flat G1 does not silently gain new fields.
 
 Each provided role remains represented and validated even when a factor makes its immediate numerical contribution zero. A zero emissive factor is not permission to ignore a stale explicit emissive resource. An absent role has the exact §5 default; a present invalid role does not become absent. Required-role declarations override optional absence: a required missing role rejects the candidate.
+
+The complete geometry/material/source association SHALL additionally capture §7.1's explicit per-triangle A/B/C mode or genuine-absence proof, original raw and interpreted/packed direction distinction, certificate revision/work/digest and exact normal-map chain/sampler/scale dependencies. Original source mesh meaning and a derived C rendering frame are distinct even if some bytes coincide. Changed interpretation, packing or certificate requires the owning immutable geometry/material/structural and complete extension successors; independent D/E/G/HDR identities are not numerically equated or rewritten merely to alias a revision.
 
 ## 5. Roles, channels and defaults
 
@@ -136,6 +142,8 @@ All values below are resolved once into a complete immutable logical material. �
 | Emissive | RGB stored sRGB, decoded once; A unused. | Linear RGB emissive factor in [0,1], default (0,0,0); multiply decoded RGB. | Texture contribution (1,1,1); factor still applies. Default material emission is zero. |
 
 “Unused” above is an explicit channel semantic, not permission to discard another named role. AO R and metallic-roughness G/B may reference the same qualified linear texture generation with independently explicit role bindings, samplers and coordinates. That does not introduce an unordered packed-role ABI. A base-color/emissive sRGB lease cannot be reused as a linear numeric normal/MR/AO view merely because the bytes look compatible; another admitted storage/view interpretation and its charged ownership are required.
+
+The source-declared rendering basis in §7.1 is part of normal-role provenance, not a role/channel conversion. A/B retain original smooth/Mikk interpretation; C deliberately supplies a geometric source shading frame and must disclose its difference from the original normals/tangents. The SAME original normal role, UV, numeric decode, source X/Y scale, alpha/Mask and all material factors remain; a present map never disappears because the original smooth basis was singular.
 
 ### 5.2 Resolved material values
 
@@ -189,11 +197,114 @@ This V1 profile admits no mip-chain construction or quality promise. Single-leve
 
 ### 7.1 PbrMetallicRoughnessRealtimeF32V1 geometry domain
 
-Every PBR triangle requires real nondegenerate source geometry, an attributable normalized geometric face normal `N_face`, and actual qualified UNIT local vertex normals `Ni` satisfying `dot(Ni,N_face) >= 0.75` for all three vertices. HAL-355's +Z packing fallback does not establish normal presence or this certificate. This extra conservative domain is selected for this profile, not mandated by glTF and not a claim that all otherwise valid glTF primitives pass. A producer may supply validated precomputed normals as explicit source content; preparation cannot invent them.
+Every PBR triangle requires real nondegenerate original geometry and attributable original normals; a present normal map additionally requires real UV0, a nonzero UV Jacobian and finished signed source tangent provenance. HAL-355's +Z packing fallback establishes neither original presence nor a certificate. All placements retain finite positive scales, max(scale)/min(scale)<=64 and every HAL-355 transform/representability requirement; reflection/shear remain unsupported. The selected source mode below changes input qualification only, never local GS, dual transforms or the GPU layout.
 
-A present normal-map role additionally requires source UV0 with nonzero triangle Jacobian and a qualified orthonormal in-plane geometric UV tangent `T_uv`, with `N_face·T_uv=0`. Each UNIT local tangent `Ti` must satisfy `dot(Ti,T_uv) >= 0.75`. Its fourth component is exactly +1 or −1 and equal at all three triangle vertices after required seam splitting. Vertex/index, normal-texture UV, seams and signs remain source-qualified. Wrong lengths, nonfinite/zero vectors, degenerate geometry/UV, failed cone or unequal sign have attributable geometry/profile refusal before encoding; valid glTF content outside these selected conditions is unsupported for this profile, not silently repaired.
+#### 7.1.1 Original data, direction interpretation and LOCAL authoring space
 
-All selected-profile placements additionally require finite positive scales with `max(scale)/min(scale) <= 64`, plus every HAL-355 transform/representability requirement. Reflection/shear remain unsupported. This ratio is an explicit conservative numerical-domain bound; it is NOT the proof that independently transformed interpolants remain independent. The actual sufficiency argument is LOCAL orthogonalization followed by dual transforms (§8.2).
+Actual source POSITION, NORMAL, UV0, indices and proper node TRS SHALL remain attributable to their original accessor/primitive/corner identity. Missing TANGENT on a normal-mapped glTF primitive SHALL use the existing producer-owned default MikkTSpace route with actual per-corner vec4 output, exact signs and necessary seam splits. No tangent generation moves into Context3D, packing, preparation or the shader.
+
+Each original direction SHALL remain finite, nonzero and byte-for-byte attributable. For the smooth interpretation, direction semantics SHALL be declared as mathematical normalization `v*=v/|v|`, with original raw values/bits retained, including raw f32 when original. The producer SHALL record original Mikk inputs and ALL signed corner outputs, normalization/packing revision, outward error enclosures and actual final f32 packed triples. Zero/nonfinite source directions refuse; no epsilon, component clamp or guessed unit tolerance makes them valid. This source interpretation does not edit original assets.
+
+F64 normalization followed by f32 storage SHALL NOT be described as exact unit binary storage. Let `N_i,T_i` below denote the ACTUAL packed binary32 triples interpreted as exact reals; ideal unit directions are separately named. Qualification SHALL use the packed triples and their certified relation to the declared rendering interpretation. An old already-qualified source/generation retains its interpretation and bytes. A changed interpretation, per-triangle mode, packing or certificate is captured as a complete immutable successor, not relabeled as the old source.
+
+Every triangle SHALL retain its original nondegenerate positions/winding and original UVs/index/corner correspondence. Mapped triangles require finite actual UV0, nonzero UV Jacobian, attributable finished original tangent data and exact rendering `tangent.w` in `{−1,+1}` shared by all three render corners after seam splitting. Modes A/B preserve the original signed smooth/Mikk interpretation; mode C explicitly supplies the geometric interpretation in §7.1.3 with its OWN UV-derived sign. Original Mikk results remain retained even in mode C; present is not relabeled missing. Other sampled roles retain their real UV requirements when normal is absent.
+
+All source frame derivation SHALL occur in the ORIGINAL mesh LOCAL authoring space. Proper node TRS and existing Object transforms apply afterward exactly once, with positive finite scale and ratio<=64 and original representability checks. A world/metric frame pre-baked into a local stream and transformed again is invalid, as required by PM-004/006. No reflection, shear or triangle-in-pixel-center restriction is introduced. Only explicitly selected mode C sets the rendering normals to the geometric face; this is never inferred by Halcyon from an admission failure.
+
+#### 7.1.2 Exactly three mapped source-frame modes
+
+Each mapped source triangle SHALL have one explicitly producer-selected mode below. These are source qualification modes, not shader branches, public API spellings, a runtime search order or permission to retry a failed candidate with fabricated data.
+
+| Mode | Required source meaning and nondegeneracy certificate |
+|---|---|
+| A — Original sufficient UNIT/.75 cones | Retain the old qualified source interpretation, normal/tangent cones against orthogonal original `N_face,T_uv`, packing and old ideal `3/32` GS proof. §8.2.2 proves old-domain preservation. |
+| B — `AuthoredSmoothFrame` | Preserve declared original normalized smooth normals and actual signed Mikk corner tangents; certify ALL nine cross pairs on the actual packed vectors as below. No forced face normal or common N/T weights. |
+| C — `SourceGeometricFrame` | For the original smooth-frame singular situation failing A/B, explicitly derive the source triangle's rendering F/U/H from original POSITION+UV under §7.1.3. Retain original normals/Mikk and disclose the changed shading interpretation. No renderer fallback or asset-name/index allowlist. |
+
+Mode A SHALL retain ideal UNIT source directions Nstar_i and Tstar_i, qualified UNIT N_face and in-plane T_uv with N_face dot T_uv=0, and EVERY vertex inequality Nstar_i dot N_face>=3/4 and Tstar_i dot T_uv>=3/4. Its original source interpretation and exact equal per-triangle signs remain, with actual packed-vector/normalization enclosures under §7.1.1. The mapped old angle proof and ideal |g|>=3/32 are §8.2.2's sufficient subdomain, not a universal bound for B/C.
+
+For mode B the direct certificate SHALL establish:
+
+```text
+delta_F = 1/16
+M_N >= max_i |N_i|, finite
+M_T >= max_j |T_j|, finite
+|b| = 1
+lower_outward(b · (N_i × T_j)) >= delta_F  for EVERY i,j in {0,1,2}
+```
+
+All nine cross pairs are required, including `i!=j`. The chosen `b`, nine certified lower bounds, finite upper bounds and source/packed enclosures SHALL be part of the immutable producer certificate. A test only of the three per-vertex pairs, or a finite fragment grid, is insufficient. A conservative interval whose lower endpoint does not reach1/16 is not a certificate even if a rounded midpoint passes.
+
+Mode A remains sufficient independently; its packing slack can establish the nine inequalities as shown in §8.2.2. Mode C has its explicit constant-frame proof and packed qualification in §7.1.3. Failure to find a mode-B witness does not itself prove an original singularity or authorize mode C: the producer must capture its explicit mode-C source choice, original failure/singularity evidence and complete geometric certificate. No source is refused SOLELY for failing .75 when another selected mode is fully certified. If the selected mode fails qualification, the outcome is typed refusal; there is no fourth guessed frame or removal of a present normal role.
+
+#### 7.1.3 Explicit SourceGeometricFrame: original triangle derivation and packed certificate
+
+Mode C is an independently named, versioned SOURCE SHADING INTERPRETATION for the original smooth-frame singular situation in §7.1.2. The source SHALL prove existence, over §7.2's independent convex normal/tangent weights on its exact original interpreted/packed data, of nonzero n,t with n cross t=0; exhaustion of a B witness search, a failed .75 test or a tiny rounded residual is not that proof. Retain the source-bound singularity witness/verification and the separately authored C choice. It is not a claim that authored smooth normals or Mikk tangents were packed unchanged. Eligibility is not hard-coded to the six sofa indices: a future source triangle with the same source situation and bounded proof may declare this mode. A renderer may neither infer it from a failed cone/certificate nor generate it during preparation.
+
+Using original ordered local source f32 positions and UVs interpreted as exact real values, the producer SHALL define and outward-certify:
+
+```text
+e1 = p1-p0; e2 = p2-p0
+Aface = |e1 × e2| > 0
+F = (e1 × e2)/Aface
+du1 = u1-u0; dv1 = v1-v0; du2 = u2-u0; dv2 = v2-v0
+det = du1*dv2-du2*dv1 != 0
+dPdu = (e1*dv2-e2*dv1)/det
+dPdv = (-e1*du2+e2*du1)/det
+G = dPdu-F*dot(F,dPdu); |G| > 0
+U = G/|G|
+H = sign(det), exactly -1 or +1
+Nstar_0 = Nstar_1 = Nstar_2 = F
+Tstar_0 = Tstar_1 = Tstar_2 = U
+tangent.w at all three render corners = H
+```
+
+All values and enclosing bounds SHALL be finite and representable under the existing policy. An interval containing zero for required area, determinant or projected tangent norm cannot certify the mode. No arbitrary area/UV/length epsilon, zero replacement or threshold change is selected. The producer SHALL certify original winding, UV determinant sign, projected tangent magnitude, unit/orthogonality interpretation, source/corner mapping and actual packed output, including arithmetic and witness representation errors.
+
+The exact real equations give `F·dPdu=F·dPdv=0`, hence G=dPdu, `|F|=|U|=1` and `F·U=0`. The projection is nevertheless explicitly checked when constructing finite data. The geometric handedness follows from the ORIGINAL UV orientation:
+
+```text
+F · (dPdu × dPdv) = Aface/det
+dot(H*cross(F,U), dPdv) = Aface/(abs(det)*|G|) > 0
+```
+
+Thus H orients the shader bitangent toward increasing v. It SHALL NOT be copied blindly from original Mikk.w when original normal orientation differs from F. Retained original Mikk sign and derived H are separately attributable. UV orientation is not repaired or flipped to obtain a preferred sign.
+
+Because all three IDEAL render corners are identical, any independent convex normal and tangent weights give `n=F`, `t=U`, `n×t=F×U`, `g=U` and `|g|=1`. The argument does not need the varyings to use the same centroid point. Clipping preserves the constant source-frame identity in ideal interpolation. Local GS and the original proper dual transforms in §8.2.2 remain unchanged.
+
+Actual PBR52 storage SHALL use the SAME certified binary32 Fp at all three normal corners, the SAME Up at all three tangent corners, and exact H. It SHALL NOT assert `|Fp|=|Up|=1` or `Fp·Up=0` by fiat. With checked packing/derivation error upper bounds `epsilon_F,epsilon_U` relative to ideal F/U, the exact projection and a sufficient outward numerical certificate are:
+
+```text
+bC = F × U, a certified ideal unit witness
+bC · (Fp × Up) >= 1-epsilon_F-epsilon_U-epsilon_F*epsilon_U
+certified_lower = lower_outward(1-epsilon_F-epsilon_U-epsilon_F*epsilon_U)
+```
+
+The certified lower bound, including any witness-enclosure/evaluation error, SHALL be at least `1/16`; a rounded midpoint does not qualify. Equivalently the actual packed constant frame can be checked directly with the same nine inequalities (all nine coincide) and finite `M_F>=|Fp|`, `M_U>=|Up|`; then `|g_packed_ideal|>=1/(16*M_F)`. A sharper checked constant-frame lower bound may be recorded, but the ideal `|g|=1` is not an assertion about actual f32 shader arithmetic. §8.2.4 still governs interpolation rounding, GS and transforms. This retains one nondegenerate source contract without adding a GPU branch or changing the shader.
+
+The source output uses the ORIGINAL PbrVertex52 primary layout. Only the explicitly declared shading-frame fields differ for a mode-C triangle. Original position/UV/color and geometric triangles remain unchanged; seam expansion may duplicate render corners with a complete original-index/corner map but SHALL NOT change original logical connectivity, triangle order/winding or caster topology. R-025's independently derived geometric face and D-only supplemental stream remain original-source facts. No new attribute, uniform, binding, draw pass or shader fallback is introduced.
+
+For the six reported sofa faces, mode C is an adopted source route to a deliberately different shading frame, not a claim that this S1 adoption has emitted or GPU-tested that buffer. Faceting, triangle-boundary discontinuities and changed normal-map appearance are possible because the original map may have been authored against smooth/Mikk shading. The producer and inspector SHALL disclose that meaning; native visual suitability requires separate Vera/JC observation. Physical geometry, semantic room walls/doors and shadow occluders are not modified by this shading interpretation.
+
+#### 7.1.4 Genuinely absent normal role
+
+Without a normal role there is no TBN, tangent, mapped UV-Jacobian or normal-texture proof obligation. Other present roles retain their real UV requirements. The old normal cone is sufficient, or a direct source-certified UNIT witness d SHALL satisfy:
+
+```text
+lower_outward(d · N_i) >= 1/16  for i=0,1,2
+```
+
+Then `d·n=sum_i a_i(d·N_i)>=1/16`, so `|n|>=1/16` and proper `L^-T` preserves nonzero. This is the exact absent-normal ideal proof. Dummy tangent/sign fields stay structurally unused; a present invalid map can never select this branch.
+
+#### 7.1.5 Immutable mode, source and certificate association
+
+A certificate SHALL bind exact original source/content revision; accessor/node/primitive/triangle and corner/index correspondence; original NORMAL and ALL original signed Mikk outputs; declared per-triangle mode and source shading interpretation/revision; render-corner expansion/packed bytes; generator/certificate algorithm and revisions; material/profile, normal-scale, sampler and relevant role generations. Original semantic mesh identity and derived render-frame identity SHALL remain distinct even if some output bytes coincide. Original/packed enclosures, mode-specific witnesses, checked bounds, complete cell coverage, verification work/storage counts and deterministic digest SHALL be immutable producer facts, mechanically checked by the existing owner.
+
+Mode C SHALL be attributable as an intentionally derived shading frame, including which original corners differ and why the mode was selected. Vera's source/inspector provenance must expose original versus derived meaning; it SHALL NOT call that triangle's output bitwise-original smooth/Mikk shading. This is a future producer/consumer obligation, not a UI edit or producer implementation in this unit.
+
+A UNIT witness means an actual mathematical unit direction with a certified representation/normalization, not a rounded tuple asserted unit by equality or an unexplained tolerance. For example, an exactly defined normalization of a finite nonzero witness can be enclosed outward when checking inequalities. Every stored approximation/error in that representation participates in the lower-bound calculation. No public Rust type, serialized schema or shader parameter is selected by this mathematical notation.
+
+The verifier SHALL check the bounds and complete association, not trust a Boolean validity flag, digest alone, maximum declared number or a few sampled pixels. The producer finds witnesses under its declared finite deterministic method; preparation verifies captured certificates and performs no semantic callback, runtime solver, mip generation or source repair. Arithmetic/work/storage overflow or exhausted existing policy is a capacity refusal before writes. Old/current/pending/in-flight source and certificate ownership remains charged and leased through the existing transaction.
 
 ### 7.2 Exact local-frame-first evaluation order
 
@@ -207,15 +318,15 @@ For mapped surfaces first compute in LOCAL fragment space `g = t - n*(dot(n,t)/d
 
 Decode sampled numeric normal RGB as `q = 2*RGB-1`, apply source normal scale only to q.x/q.y, then normalize with stable guarded arithmetic. The mapped direction is `normalize(T_world*q.x + B_world*q.y + N_world*q.z)` using the qualified orthonormal frame; the OpenGL +Y convention is unchanged. A flat signed tangent normal (0,0,1) reproduces the qualified shading normal. Double-sided reversal is applied to the evaluated mapped normal as §5.3 states.
 
-If the normal role is genuinely absent, use the qualified `normalize(L^-T n)` path and NEVER sample the normal default or consume the dummy tangent/sign. No tangent stream evidence, tangent cone, TBN or normal-texture certificate is required by that absent role. The normal cone remains mandatory for every PBR surface. No fabricated arbitrary tangent or fallback normal is admitted. Mirrored UV sign does not admit reflected model placement.
+If the normal role is genuinely absent, use the qualified `normalize(L^-T n)` path and NEVER sample the normal default or consume the dummy tangent/sign. No tangent stream evidence, tangent cone, TBN or normal-texture certificate is required by that absent role. The normal-only certificate in §7.1.4 is mandatory on that genuine-absence path; mapped surfaces instead carry their explicit A/B/C mode. No implicit C selection follows from a failed candidate. No fabricated arbitrary tangent or fallback normal is admitted. Mirrored UV sign does not admit reflected model placement.
 
 ### 7.3 Required producer-side missing-TANGENT route
 
 For eligible glTF-origin normal-mapped assets without TANGENT, the producer SHALL supply a declared supported **default MikkTSpace** path based on positions, normals and the normal texture's UV association. This architectural route is SELECTED, consistent with the [Khronos geometry recommendation](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes); it is not a framework importer or GPU-preparation generator.
 
-The source producer owns the versioned attributable implementation, exact input geometry/UV/normal/primitive identity, generator revision/configuration, necessary seam/split correspondence, finished tangent vec4 output and validation. The finished data must satisfy this profile, including signs/cones and finite declared input/output/work/storage bounds. Failure, degeneracy or unsupported content has an exact source-qualified cause; no normal-map removal or fabricated tangent may disguise it. Halcyon only consumes/validates finished data under the S1-adopted 52-byte ABI.
+The source producer owns the versioned attributable implementation, exact input geometry/UV/normal/primitive identity, generator revision/configuration, necessary seam/split correspondence, finished tangent vec4 output and validation. The finished original signed Mikk data and corner/seam correspondence remain attributable in EVERY mapped mode. Modes A/B retain their declared smooth/Mikk rendering interpretation; mode C additionally supplies its explicitly derived F/U/H rendering fields and UV-derived sign under §7.1.3, retaining ALL original normals/Mikk outputs separately. The selected source/packed/UV/handedness certificate and finite declared input/output/work/storage bounds are mandatory. Failure, degeneracy or unsupported content has an exact source-qualified cause; no normal-map removal or fabricated tangent may disguise it. Halcyon only consumes/validates finished data under the S1-adopted 52-byte ABI.
 
-**BLOCK-R024-TANGENT-PRODUCER — proof OPEN, route architecture SELECTED.** No particular implementation/revision, executed real-asset output, MikkTSpace conformance or finite-failure proof has yet been established. Those are producer execution/proof and admission obligations, not an unresolved architectural preference delegated to an executor. Supervisor-supplied real sofa/armchair missing-TANGENT findings remain the motivating required ingress; no Vera checkout/hash audit, generator execution or asset edit occurs here. The real generated furniture must be checked against the conservative profile rather than assumed to pass it.
+**BLOCK-R024-TANGENT-PRODUCER — route architecture SELECTED; expanded source/packed-f32/Device proof OPEN.** The original old-domain private S2 implementation and internal unlinked writer are accepted only over previously tested inputs. Daedalus's supplied Vera source feasibility identifies actual default Mikk0.3.0 output and original-data singularities (§13); it is not accepted mode-C production output or new Halcyon GPU conformance. Producer source identity, version, seams, finite work, exact declared frame and actual packed/Device margins must be proved for the expanded domain. No new generator or renderer inference is authorized by this S1 integration.
 
 ## 8. Metallic-roughness evaluation and numerical safety
 
@@ -263,15 +374,88 @@ The last equation is for positive nl,nv and a2>0 and is EXACT algebra for §8.1'
 
 **BLOCK-R024-ZERO-ROUGHNESS — architecture DECIDED for this limited profile; implementation/backend proof OPEN.** Legal core zero is accepted as source input and is not fed to alpha=0. Full glTF optical accuracy is not claimed. Required r=0/r=.045/near-grazing actual-shader and bounded-light proofs remain unexecuted.
 
-#### 8.2.2 Local cone and dual-transform certificate — corrected D3/D5
+#### 8.2.2 Source-frame and dual-transform certificate — D3/D5
+
+**A: sufficient old cone subdomain.** The following original angle proof retains its exact scope and ideal3/32 margin.
 
 Let c=3/4, theta=acos(c), `n=sum(w_i^N Ni)` and, for mapped surfaces, `t=sum(w_i^T Ti)`. The COVERED-centroid premise in §7.2 supplies separately convex weights `w_i^N>=0`, `sum(w_i^N)=1` and `w_i^T>=0`, `sum(w_i^T)=1`, without requiring the same centroid point. UNIT source vectors give n·N_face>=c and |n|<=1, hence |n|>=c and direction(n) within theta of N_face. Independently, |t|>=c and direction(t) within theta of orthogonal T_uv. Their angle phi lies in [pi/2-2theta,pi/2+2theta]. Since theta<pi/4, `sin(phi)>=cos(2theta)=2c²-1=1/8`.
 
 LOCAL Gram–Schmidt gives `g=t-n*(n·t)/(n·n)`, `n·g=0`, `|g|=|t|sin(phi)>=c/8=3/32>0`, and `n·n>=9/16`. These are ideal-arithmetic inequalities over the admitted COVERED-centroid interpolation domain, not arbitrary pixel-center extrapolations or independent CPU pixel/filter samples. No enumeration of every future fragment establishes or is needed for this mathematical result; actual clipping/interpolation and f32 qualification remain required.
 
+**B and certified packed C: independent convex frame proof.** Use §7.1.2's actual packed vectors, delta_F=1/16 and finite M_N/M_T. C's ideal unit constant frame and separately certified packed constant frame are distinguished in §7.1.3.
+
+For each actually covered fragment, lawful clipping and the existing matched perspective-centroid qualifiers supply separately convex weights:
+
+```text
+a_i >= 0, sum_i a_i = 1
+c_j >= 0, sum_j c_j = 1
+n = sum_i a_i N_i
+t = sum_j c_j T_j
+```
+
+No common centroid point or equality `a_i=c_i` is assumed. Bilinearity and the nine inequalities give:
+
+```text
+b · (n × t)
+ = sum_i sum_j a_i c_j [b · (N_i × T_j)]
+ >= delta_F * sum_i sum_j a_i c_j
+ = delta_F
+|n × t| >= delta_F
+|n| <= M_N, |t| <= M_T
+|n| >= delta_F/M_T > 0
+|t| >= delta_F/M_N > 0
+n·n >= (delta_F/M_T)^2 > 0
+g = t - n*(n·t)/(n·n)
+n·g = 0
+|g| = |n × t|/|n| >= delta_F/M_N > 0
+```
+
+This is mode B's ideal nondegeneracy theorem OVER ACTUAL PACKED triples. `M_N,M_T` are necessarily positive because the cross lower bound is positive. It does not use exact-unit packed storage or an unproved same-weight interpolation. Modes A/C use their respective certified bounds while retaining the same local evaluation order.
+
+LOCAL `g` SHALL still be formed before nonuniform transformation. For the original proper invertible model linear part L:
+
+```text
+n_world = L^-T n
+g_world = L g
+(L^-T n) · (L g) = n · g = 0
+```
+
+Invertibility preserves nonzero vectors. Qualified normalization therefore gives orthonormal world N/T and `B=sign*cross(N,T)`. The existing subsequent world correction is only the separately qualified floating-point correction, never a replacement for local GS. The original .75-cone angle proof and its3/32 ideal bound remain valid for that sufficient subdomain; `delta_F/M_N` is the certified general-route bound, not a claim that every new input has3/32.
+
 The independent color weights likewise preserve every straight-linear source vertex RGBA component in [0,1], including alpha; §5.2's qualified texture sampling and factor products therefore preserve nonnegative bounded base color/mask alpha. The position weights preserve membership in the clipped source triangle in the correct perspective interpolation domain, including composition back to qualified source positions. Neither conclusion assumes that position, N, T, color and center UV0 share one evaluation point. Source role sampling still obeys its explicit address/filter and numerical domain; UV0 is not covered by the centroid proof.
 
-Now and ONLY now apply the dual transforms. For invertible proper L, `(L^-T n)·(L g) = n^T L^-1 L g = n·g = 0`. Both transformed vectors are nonzero because the linear maps are invertible. World normalization therefore produces an orthonormal N/T pair; B=sign*cross(N,T) is unit. The <=64 scale ratio remains a numerical profile restriction, not the cause of this exact orthogonality. Without a normal map, the normal cone and invertibility alone prove n and L^-T n nonzero and the tangent branch is absent.
+For genuine normal absence, §7.1.4's old cone or d projection proves n nonzero; proper inverse-transpose preserves it, with no tangent branch. For mapped C, identical ideal F/U at all three corners give n=F,t=U,g=U independent of the two centroid locations. Packed Fp/Up use the certified bound in §7.1.3, not an assertion of exact unit binary storage.
+
+**Formal old-domain preservation.**
+
+For the old ideal UNIT domain choose orthonormal `f=N_face`, `u=T_uv`, `b=f×u`, and `c=3/4`. In this preservation proof write `Nstar_i,Tstar_j` for the IDEAL UNIT source directions, distinct from the actual packed `N_i,T_j`. For any old source normal and tangent, including different corners, write `A=Nstar_i·f>=c`, `D=Tstar_j·u>=c`. Unit lengths imply:
+
+```text
+|Nstar_i·u| <= sqrt(1-A^2)
+|Tstar_j·f| <= sqrt(1-D^2)
+b · (Nstar_i × Tstar_j)
+ = A*D - (Nstar_i·u)*(Tstar_j·f)
+ >= A*D - sqrt(1-A^2)*sqrt(1-D^2)
+ >= c^2 - (1-c^2)
+ = 2*c^2 - 1
+ = 1/8 > 1/16
+```
+
+Thus ALL nine ideal pairs of every originally qualified mapped triangle have positive slack; equal interpolation weights and per-corner orthogonality are unnecessary. No old triangle is required to switch shading interpretation to mode C. The original cone/angle proof and its ideal `|g|>=3/32` remain the stronger mode-A subdomain claim. For absent normal, choosing `d=f` gives `d·Nstar_i>=3/4>1/16`.
+
+Packing error must be included, not hidden by calling rounded data UNIT. For ideal unit vectors and componentwise round-to-nearest binary32 packing with gradual underflow, `u32=2^-24` gives a vector error bound `epsilon <= u32 + sqrt(3)*2^-150 < 2^-23`. Consequently:
+
+```text
+|b · (N_i × T_j) - b · (Nstar_i × Tstar_j)|
+ <= epsilon_N + epsilon_T + epsilon_N*epsilon_T
+1/8 - 2*epsilon - epsilon^2
+ > 1/8 - 2^-22 - 2^-46
+ > 1/16
+```
+
+The normal-only projection loses at most `epsilon_N`, retaining its margin as well. Any preceding source interpretation/f64 normalization or witness-representation error SHALL be included through its actual outward enclosure; the final nine inequalities are checked on the actual packed triples. The old interval-containing1 constructor is not a substitute for that enclosure or proof of exact unit storage. Old supported source meaning is retained without editing its asset; unqualified numerical assumptions are not grandfathered into new GPU claims. Backend flush/interpolation behavior belongs to §8.2.4, not this source-packing theorem.
+
+As an ideal strict-extension example, take f=+Z, u=+X and constant `Nstar_i=(1,0,1)/sqrt(2)`, `Tstar_i=(1,0,−1)/sqrt(2)`, signs+1. Both old cone dots are `1/sqrt(2)<3/4`, but b=+Y gives every ideal cross-pair projection1. Actual packed triples still require their outward certificate. This is a mathematical example, not a Vera asset result or executed test.
 
 **Mandatory counterexample/repaired-order oracle.** Use N_face=(0,0,1), T_uv=(1,0,0), b=2sqrt(2)/5; source frames NA=(1/5,b,4/5), TA=(4/5,-b,1/5), NB=(1/5,-b,4/5), TB=(4/5,b,1/5), vertex pattern A/B/A, equal signs and weights(1/4,1/2,1/4). Each pair is unit/orthogonal and cone dots are4/5. L=diag(1,1,4) satisfies the selected ratio. Local n=(1/5,0,4/5), t=(4/5,0,1/5), n·n=17/25, n·t=8/25, so g=t-(8/17)n=(12/17,0,-3/17). Thus n_world=(1/5,0,1/5), g_world=(12/17,0,-12/17) are nonzero and their dot is12/85-12/85=0.
 
@@ -289,17 +473,45 @@ Both witnesses are exact IDEAL rational/algebraic oracles, not executed shader f
 
 #### 8.2.3 Normal-map filtering and total guarded operations — D4/D5
 
-For this profile a present normal map uses one current mip level of RGBA8 Unorm NUMERIC data, UV0 and nearest/linear filtering only. Every source blue byte k must be >=128, checked before upload. Ideal decode yields z=2k/255-1>=1/255. A nearest sample or convex single-level linear combination preserves that bound. Source normal scale is finite in [-1024,+1024] and multiplies only decoded X/Y; source scale is not altered. Thus q.z stays positive, q!=0; with the proved orthonormal TBN its mapped direction is also nonzero. The profile rejects unsupported normal-map content/scale with an attributable cause, not a silent blue/Y/scale repair. Address policy remains explicit; no mips, histogram heuristic or sampled-pixel enumeration establishes the certificate.
+For this V1 profile a present normal map retains ONE current mip level of RGBA8 Unorm NUMERIC data, original UV0 and source-selected nearest/linear/address semantics. Original finite normal_scale s in [-1024,+1024] is applied only to decoded X/Y AFTER filtering. Actual original bytes and roles remain unchanged. All BLUE>=128 is a SUFFICIENT fast proof: each decoded z>=1/255, convex filtering preserves it, and scale leaves z unchanged. It is not a universal necessary gate after the 2026-11-01 source-domain adoption.
+
+Otherwise the complete single-level sampling domain SHALL have the exact common-UV certificate in R-028 §6, restricted to V1's one-level sampler: one constant response per nearest region or four REAL bilinear domain-corner responses, with complete addressing/seam/tie/NPOT coverage. Define q_k(s)=(s*(2R/255-1),s*(2G/255-1),2B/255-1). Within each certified cell, the actual ideal response q is a nonnegative normalized Bernstein combination of its REAL response corners Q; a mathematical unit h with lower_outward(h dot Q)>=1/510 at every corner proves |q|>=1/510 throughout the cell. Corners are responses at actual common UV boundaries, not an unconstrained hull of arbitrary source texels. A valid raw-texel separator remains a sufficient shortcut only. Capture exact source/scale/sampler/role identity, finite complete coverage, witnesses, outward bounds and work/digest before writes; omitted or unresolved cells refuse. R-028 extends this SAME proof to its actual adjacent-level common-UV domain without changing V1's one-level policy.
+
+With the separately qualified orthonormal TBN, nonzero q maps to a nonzero direction. No negative-BLUE clamp, normal-Y/scale repair, automatic C fallback or role deletion is admitted. A failed attempted separator is not itself proof of a reachable zero; report the exact cell/cause. Actual decode/filter/scale/normalization and helper-lane margins remain §8.2.4 obligations.
 
 The controlled evaluator must guard operands BEFORE normalization, reciprocal, square root or GGX evaluation; use max-component scaling where needed for magnitude-safe normalization rather than square huge unnormalized vectors. Clamp qualified dot products to their geometrically valid unit domains before sqrt/pow. Zero-magnitude or undefined view/light/H directions and noncontributing hemispheres have exactly ZERO reflected BRDF contribution for that light; emission is independent. No NaN-then-LDR-sanitization is a successful material response.
 
-For admitted source geometry, qualified normal sampling and bounded transforms, the N/local-g/world-frame/Q guards are unreachable in the IDEAL proof only over the corrected actually COVERED-centroid domain. This premise excludes arbitrary center-extrapolated frame/color/position data and makes no guard-success claim for noncovered/helper-lane invocations. Actual helper execution, center-UV sampling, clipping, interpolation and f32 roundoff margins must be qualified BEFORE S3 PUBLIC CAPABILITY implementation admission. No fallback, post-hoc color clamp or NaN repair follows; S2 is separately authorized and resumed for the exact private HAL-S2-R024-TYPED-PBR-MATERIAL-GEOMETRY-GPU-PROOF-01 unit by Daedalus under JC delegation through ENGINEERING RESUMPTION 02, 2026-10-31; actual GPU/producer evidence OPEN; S3/S4 CLOSED. Failure is an explicit admission BLOCK, never an invented fragment-to-CPU synchronous error or post-publication failure rewrite. Deterministic handling of actually reachable numerical branches must follow the admitted material intent/stage; the specified zero-direction light branch is not a replacement normal or general black-material fallback.
+For the explicitly certified A/B/C packed source frame (or genuine absence), qualified normal-domain response and bounded transforms, N/local-g/world-frame/Q guards are unreachable in the IDEAL proof only over actually COVERED-centroid interpolation. This excludes arbitrary center-extrapolated frame/color/position and does not claim noncovered/helper execution success. Actual clipping, independent interpolation, center-UV sampling/helpers and f32 margins must be qualified for the SAME newly admitted source scope before S3. Existing accepted old-domain private S2 and the internal unlinked Material writer are not expanded-source proof. No fallback, color clamp, NaN repair, invented fragment-to-CPU error or post-publication failure rewrite follows. Zero/undefined light-direction contribution remains the admitted BRDF branch, never a replacement normal.
 
-#### 8.2.4 Exact-math solution versus remaining f32 proof
+#### 8.2.4 Exact-math source solution versus remaining f32 proof
 
-**BLOCK-R024-FINITE-EVALUATOR — ideal architecture SOLVED by covered-centroid premises and local-frame-first/dual transforms; implementation and backend qualification OPEN.** The later concrete proof must cover actual f32 host/source normalization and cone tests, lawful clipping/centroid interpolation with independently bounded N/T/color/position, geometric/UV Jacobians, local |g|>=3/32 margin and dot divisions, representable model matrices/absolute scales and <=64 ratio, dual transforms/world normalization, center-UV role sampling/helper lanes, filtering/normal scale/TBN mapping, zero/grazing/half-vector guards and the regularized GGX arithmetic. No guessed numerical epsilon, unproved exact unit storage or precision-to-native inference is admitted.
+**BLOCK-R024-FINITE-EVALUATOR — S1 source law ADOPTED; expanded-source actual arithmetic/Device proof OPEN.** The old private R-024–R-028 S2 records and non-test unlinked writer remain accepted only for their previously qualified domain. The source/packed distinction, A/B/C mode and complete common-UV certificate are binding inputs; no new source/Metal acceptance or S2 engineering grant is conferred here.
 
-If the real f32 implementation cannot meet the chosen domain/certificate, return the concrete failure to the architect; do not revise .75,64,128,1024 or .045, silently substitute a basis, or claim a mathematical proof is a Naga/GPU conformance run. R-025 must separately bound incident radiance/integration and R-027 must supply the needed HDR/output chain; this material proof grants no unbounded radiance guarantee.
+The preceding results are IDEAL source theorems. No f32/Naga25.0.1/wgpu25.0.2/Metal result is established by them or by this S1 adoption. In particular, f64 arithmetic and outward source bounds do not prove backend interpolation, sampling precision, helper-lane execution or the actual `unit_nonzero` instruction sequence.
+
+Before corresponding public S3 admission, a separately authorized complete implementation SHALL establish deterministic finite outward bounds through original-direction normalization or declared geometric-frame derivation/packing, clipping/interpolation, scalar dot/divide/subtract operations, packed model matrices and dual transforms, max-component normalization/inverse square root, normal decode/filter/scale, world-frame numerical correction, mapped-normal arithmetic and the unchanged evaluator. FMA/separate operations, underflow/flush behavior and actual format/filter/derivative rules must be covered or that capability remains unqualified. Source certificates and existing UV/helper bounds cannot silently substitute for each other. A mode-C source must be qualified as the actual derived packed stream, not by substituting ideal constant F/U for observed shader values.
+
+Useful required margin obligations, with errors DERIVED from the actual operation/backend enclosures rather than selected epsilons, are below. `norm(v)` denotes the Euclidean vector norm.
+
+| Stage | Ideal lower bound and required numerical qualification |
+|---|---|
+| Source interpretation/packing | Smooth modes retain raw original directions and actual Mikk signed corners; mode C encloses face/determinant/projection/handedness and SAME Fp/Up at all three corners. Bound actual conversion error without calling rounded triples exactly unit or assuming same interpolation location. |
+| Interpolated mapped normal/tangent | Mode B gives `norm(n)>=delta_F/M_T`, `norm(t)>=delta_F/M_N`; A retains its stronger cone bounds. C gives ideal unit F/U, but the packed proof uses its certified constant Fp/Up and actual interpolation error. Exclude zero/nonfinite results before every dependent operation. |
+| Cross/frame conditioning | An interpolation perturbation satisfies `norm(Delta(n×t)) <= M_T*epsilon_n + M_N*epsilon_t + epsilon_n*epsilon_t`; cross arithmetic adds its own bound if used in checking. This alone does NOT prove the shader's computed GS. |
+| Actual local GS | Propagate enclosures through actual `dot(n,n)`, `dot(n,t)`, division, product and subtraction. Its denominator must remain positive/finite; total `epsilon_g` must be strictly less than the applicable certified packed-frame g lower bound. Mode A's ideal3/32 and C's ideal1 do not by themselves bound the actual packed shader sequence. |
+| Absent-normal path | The direct d route gives `norm(n)>=1/16`; the old cone can give its stronger bound. Qualify the actual inverse-transpose and normalization on that route without touching tangent/default normal data. |
+| Dual transforms | Ideal lower bounds follow from positive singular minima of the actual qualified proper transforms. Ratio<=64 alone does not bound absolute scale, coefficient packing or dot overflow; all original matrix representability checks and actual arithmetic/error bounds remain required. |
+| Scaled sampled normal | Each certified correlated cell gives `norm(q)>=delta_Q`; also `norm(q)<=sqrt(2*s^2+1)<=sqrt(2097153)`. Bound actual decode/filter/address/LOD error AFTER original normal scale against the true response. Boundary rounding into neighboring cells must be enclosed; every reachable region is covered. Error must be strictly below the applicable certified margin, not merely below a color-quality tolerance. |
+| Normalizing sampled q | For a perturbation `norm(e)<=epsilon_Q<delta_Q`, exact normalization changes direction by at most `2*epsilon_Q/(delta_Q-epsilon_Q)`; the actual magnitude-safe normalization/inverse-sqrt error is an additional obligation. |
+| Actual mapped frame/output | Qualify computed N/T/B and the existing numerical orthogonality correction; propagate their errors together with normalized-q and mapped multiply/add/normalization errors. Ideal orthonormal mapping of unit q has length1, but actual operations must still exclude zero/nonfinite results. |
+
+The original old-route3/32 and BLUE128 regressions remain required. They do not establish the general-route bounds. Conversely R-028's color sampling tolerance .03, temporal p95<=.05, average error or a finite set of pixels cannot prove a pointwise normal margin1/510. A format/filter precision claim must have an applicable deterministic bound and real pinned execution; no tolerance is inherited by analogy.
+
+Required actual executions include N1 AND4, observed partial/center-outside coverage, independently interpolated local N/T, constant mode-C source face identity through clipping, helper lanes, nonuniform positive scale through64, both sidedness branches, original source samplers/boundaries/adjacent levels and genuine absent normal. Exercise the six actual exceptional source faces and five correlated normal cases with exact packed/certificate provenance, original scale/signs and measured margins. The actual production controlled material path through R-025/R-026 when present, R-027 scene/tone/FP16 final and ordinary Image must be used. No new shader is selected. An isolated CPU certificate, a manufactured common-centroid assumption, substituted test shader or one sampled asset image cannot close these gates.
+
+If a source certificate cannot be proved, admission refuses under its actual source cause. If an ideal certificate exists but actual f32/backend qualification cannot establish the required margins, the numeric/capability gate remains blocked BEFORE writes/publication. No rendering-time replacement normal, epsilon, positive-Z clamp, role removal, output sanitize or fragment-to-CPU synchronous error is authorized. Explicit source-authored C is qualified before rendering and is never a rescue after an arithmetic failure.
+
+If actual implementation cannot prove the selected certificate, return its exact source/arithmetic/Device cause to Daedalus. No executor may alter .75/BLUE128 as the old sufficient subdomain, B/C's certified1/16 frame margin, normal1/510, scale64, normal_scale1024, .045, BRDF or sibling algorithms to pass. R-025 incident integration, R-026 G dependencies and R-027's complete nonnegative<=60000 bound remain independent.
 
 Under the binding [HAL-370 §7 coordination stages](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#7-architecture-engineering-and-capability-proof-stages), S2 is a separately bounded authorization, after explicit parent/feature binding admission, to implement a COMPLETE correct source/CPU/host/GPU proof-producing unit with actual tests and private/unexposed capability until qualified. S3 requires executed same-scope source/CPU/f32 and pinned Naga/Device/ABI/backend PASS before admitting the corresponding COMPLETE user-facing opt-in capability as implemented. S2 is not a mock/placeholder, temporary fallback, public partial feature or permission to change the selected domain; a bounded unit must itself be complete and verified even while the full feature stays gated. Native/quality/performance S4 is separate. This S1 sequencing law grants no S2 engineering permission and weakens none of the required f32/source proofs; S3/S4 remain OPEN.
 
@@ -369,7 +581,7 @@ Per-packet shading identity is the LegacyAppearance OR PbrMaterial tag in §4.2,
 
 The pinned implementation currently uses wgpu25.0.2/Naga25.0.1. This profile requests no new mandatory device feature, but must check the actual admitted Device limits for3used groups, group2's11bindings,5sampled textures plus5samplers per fragment, uniform binding sizes/counts/alignment,5vertex attributes/52stride and interstage inputs, including every aggregate resource used by the real pipeline. Library default maxima or this arithmetic are not device/backend proof; the S1-adopted R-025/R-026 group3 schemas must be checked separately without exceeding the four-group profile. Concrete Naga/device/native tests remain OPEN.
 
-For §13 D0/D3, the preceding five-attribute/16-component checks describe D=0. D-present additionally requires actual Naga25/wgpu25/Device matching flat location5, two-buffer/six-attribute/19-component validation, original-index deindex correspondence on adjacent shared-index triangles with different faces, clipped/partially covered N4 execution, proper positive nonuniform transforms and double-sided receiving orientation. The R-025 geometric-versus-shading bias counterexample must observe required comparison0 versus the incorrect Ni-derived1 through the real PCF path. No flat face value changes the original five qualifiers, source cones or local shading evaluator; D=0/legacy regressions remain mandatory.
+For §13 D0/D3, the preceding five-attribute/16-component checks describe D=0. D-present additionally requires actual Naga25/wgpu25/Device matching flat location5, two-buffer/six-attribute/19-component validation, original-index deindex correspondence on adjacent shared-index triangles with different faces, clipped/partially covered N4 execution, proper positive nonuniform transforms and double-sided receiving orientation. The R-025 geometric-versus-shading bias counterexample must observe required comparison0 versus the incorrect Ni-derived1 through the real PCF path. No flat face value changes the original five qualifiers, declared source/packed frame certificate or local shading evaluator; D=0/legacy regressions remain mandatory.
 
 ## 9. Admission, refusal and front truth
 
@@ -380,7 +592,7 @@ The specialized owner SHALL validate the complete material/profile and all depen
 | Optional role genuinely absent, not declared required | Use exactly §5's semantic default and §8.4's deterministic context-owned1×1 texture/sampler bindings with FALSE presence bit | These are explicit finitely charged structural PBR resources. No failed present resource is disguised as absence, and absent normal never consumes tangent/TBN. |
 | Declared-required role missing | Typed missing-required-role refusal | Old requested/committed values are not partially edited. |
 | Present invalid factor, role format/channel, UV, normal/tangent/basis or alpha/raster mismatch | Typed invalid-material/geometry-association refusal with actual role/cause | Never substitute another factor, normal map, UV, mask or appearance. |
-| Valid data fails the explicitly selected profile cone/UV/scale/normal-texture/coordinate/sampling domain or needs unadopted feature | Typed unsupported-profile refusal with exact cause, distinct from malformed/stale data | No silent repair, forced source factor, dropped channel or claim that all valid glTF primitives pass. Numerical f32/backend certificate proof remains an implementation-admission gate; no fragment CPU error is fabricated. |
+| Data lacks its selected A/B/C or genuine-absence certificate, complete normal-domain/UV/scale/coordinate/sampling qualification, or needs an unadopted feature | Typed unsupported-profile refusal with exact cause, distinct from malformed/stale data | No silent repair, forced source factor, dropped channel or claim that all valid glTF primitives pass. Numerical f32/backend certificate proof remains an implementation-admission gate; no fragment CPU error is fabricated. |
 | Wrong context/kind, stale/freed/exhausted generation or ended device lifetime | Exact resource/lifetime refusal under existing owners | No successor/recycled slot inherits the old material/source. |
 | Finite slot/byte/binding/shader/pipeline/upload/staging/in-flight budget or hard device limit exceeded | Typed capacity/limit refusal before partial commit | Device maxima are not an aggregate budget; explicit fallback is a new caller decision. |
 | Equal complete immutable dependency set, stable compatible target/front | No-op reuse; no material admission/upload/write/encode/submission attributable to repetition | A frame tick or equal request is not a new material generation. |
@@ -410,7 +622,7 @@ An active material view uses the exact HAL-266A SurfaceId/metrics and full physi
 **INV-R-024-BASELINE.** The named opt-in PbrMetallicRoughnessRealtimeF32V1 family preserves every existing legacy appearance/ABI/output/key without migration or new mandatory features. Only its distinct PBR vertex/material/layout interfaces may use §8.4.
 **FORBID-R-024-BASELINE.** No default shader/profile replacement, raw layout/WGSL escape or hidden downgrade of a rejected material.
 
-**INV-R-024-COMPLETE.** One immutable qualified material binds named roles, resolved factors, classification/profile and every resource/geometry dependency; equal identity means equal content.  
+**INV-R-024-COMPLETE.** One immutable qualified material binds named roles, resolved factors, classification/profile and every resource/geometry dependency; equal identity means equal content. Original and derived frame meanings, packed/certificate generations and complete normal-domain association remain exact.\
 **FORBID-R-024-COMPLETE.** No unordered meaning-by-index texture array, partial patch, mutable model sharing, render-time semantic callback or mixed-generation front.
 
 **INV-R-024-ROLES.** Only genuine optional absence uses exact defaults; required missing and present invalid/unsupported roles have explicit distinct refusal.  
@@ -419,11 +631,11 @@ An active material view uses the exact HAL-266A SurfaceId/metrics and full physi
 **INV-R-024-COLOR.** Color texture RGB is sRGB-decoded once before linear evaluation; factors/vertex colors/data roles and alpha retain their declared numeric meaning. PBR vertex RGBA uses covered perspective-centroid interpolation to preserve each source component in [0,1].  
 **FORBID-R-024-COLOR.** No data-role sRGB decode, double color decode, guessed format, encoded-space filtering repair, material Image-premultiplication or center-extrapolated vertex color repaired by a shader clamp.
 
-**INV-R-024-CHANNELS.** Roughness G, metallic B, AO R, signed normal RGB/+Y and emissive/base roles use the exact §5–7 interpretation.  
+**INV-R-024-CHANNELS.** Roughness G, metallic B, AO R, signed normal RGB/+Y and emissive/base roles use the exact §5–7 interpretation. C changes source shading interpretation only, never original role/UV/normal-scale/channel meaning.\
 **FORBID-R-024-CHANNELS.** No silent packing swizzle, normal-Y inversion, wrong factor domain or AO applied to unrelated direct light/emission.
 
-**INV-R-024-BASIS.** All PBR triangles satisfy the source normal cone. Present normal maps additionally require the tangent/UV/sign certificate, selected producer MikkTSpace path where missing, independently convex covered perspective-centroid LOCAL N/T interpolation and LOCAL Gram–Schmidt before L^-T/L dual transforms, with exact ideal proof and separately qualified f32 margins.
-**FORBID-R-024-BASIS.** No fallback-as-presence, world-interpolate-then-GS substitute, wrong tangent/normal transform, sign averaging, unadopted reflection, guessed basis, hidden importer or GPU-preparation tangent generation. A genuinely absent normal role must not consume dummy tangent/normal-map data.
+**INV-R-024-BASIS.** Each mapped triangle has one explicit certified A, AuthoredSmoothFrame B or SourceGeometricFrame C source interpretation with original data/corner provenance and qualified packed N/T/sign. Genuine normal absence has its normal-only proof. Independently convex covered-centroid local interpolation, local GS, proper dual transforms and separately proved actual numerical margins are mandatory.
+**FORBID-R-024-BASIS.** No fallback-as-presence, inferred fourth frame, world-interpolate-then-GS substitute, wrong transform, sign averaging, derivative basis, unadopted reflection, hidden importer or GPU-preparation frame/tangent generation. Explicit producer-selected certified C is a DECLARED source interpretation, never falsely unchanged original smooth/Mikk shading. A genuinely absent normal role must not consume dummy tangent/normal-map data.
 
 **INV-R-024-COORDINATES.** PBR receiver position uses covered perspective-centroid interpolation; UV0 stays perspective-center with each role's explicit supported coordinate/sampler association. Unsupported transforms, sets or sampling profiles refuse.  
 **FORBID-R-024-COORDINATES.** No center-extrapolated receiver position, assumed common point across varyings, ignored UV1/transform, hidden atlas, silent wrapping substitution or mip promise from one-level storage.
@@ -440,19 +652,19 @@ An active material view uses the exact HAL-266A SurfaceId/metrics and full physi
 **INV-R-024-LEASES.** Independent material/texture/sampler generations are context/kind-qualified and retained through all real requested/committed/last-good/in-flight use.  
 **FORBID-R-024-LEASES.** No raw GPU handle, stale slot rebinding, generation wrap, global registry or overwrite of leased content.
 
-**INV-R-024-BOUNDS.** Actual metadata/resources/bindings/pipelines/upload/staging/in-flight work are finitely admitted and transactionally charged.  
+**INV-R-024-BOUNDS.** Actual metadata/resources/bindings/pipelines/upload/staging/in-flight work are finitely admitted and transactionally charged. Include finite source/certificate verification/coverage metadata, source corner expansion and all retained generations; no runtime certificate search.\
 **FORBID-R-024-BOUNDS.** No unlimited history/cache, device-limits-as-budget or model/view-only material churn.
 
 **INV-R-024-FRAME.** The existing Update publishes complete values; HAL-266A preparation consumes them mechanically; Paint emits only ordinary Image.  
 **FORBID-R-024-FRAME.** No second phase/clock/scheduler, Timeline sampling in preparation, late semantic writer or peer widget/tree reference.
 
-**INV-R-024-FRONT.** Requested and committed complete material provenance remains target-local; enqueue precedes publication and compatible last-good remains old truth.  
+**INV-R-024-FRONT.** Requested and committed complete material provenance remains target-local; enqueue precedes publication and compatible last-good remains old truth. A changed mode/certificate never relabels an old front; incompatible full target keys withdraw it.\
 **FORBID-R-024-FRONT.** No partial material commit, front-as-back, failed request relabel, target mismatch or submission-as-display assertion.
 
 **INV-R-024-ABSENCE.** Unselected extension and ordinary 2D/baseline paths retain zero extension work and unchanged owners/topology.  
 **FORBID-R-024-ABSENCE.** No 3D material branch/resource/dependency in ordinary 2D rendering or mandatory runtime service.
 
-**INV-R-024-PROOF.** Every claim identifies source/profile/material/target/backend and its executed stage; JC owns native visual acceptance.  
+**INV-R-024-PROOF.** Every claim identifies source/profile/material/target/backend and its executed stage; JC owns native visual acceptance. Old-domain private S2 evidence does not prove expanded A/B/C/common-UV source admission or actual f32/Metal margins.\
 **FORBID-R-024-PROOF.** No document, coefficient, compiled shader, synthetic headless output or screenshot golden substituted for native material/quality proof.
 
 ## 12. Exact parent/ABI compatibility and future admission matrix
@@ -461,7 +673,7 @@ Every required item below is a binding coordinated S1 obligation under HAL-370 �
 
 | Existing controlling clause | Exact current constraint | Required coordinated future material admission / preserved boundary |
 |---|---|---|
-| HAL-355 §8.1; §§6.1/8.2 | Legacy36-byte stream; per-vertex normalization; positive TRS; no tangent | The S1 contract selects the opt-in52-byte PBR stream/tangent offset36, all-PBR normal cone, mapped-only UV/tangent/sign/blue certificate, local interpolation/GS and <=64 scale domain. Legacy stream unchanged; producer MikkTSpace output and f32 proof remain qualified obligations. |
+| HAL-355 §8.1; §§6.1/8.2 | Legacy36-byte stream; per-vertex normalization; positive TRS; no tangent | The S1 contract selects the opt-in52-byte PBR stream/tangent offset36, explicit A/B/C mapped source-frame or genuine-absence normal proof, complete UV/sign and correlated normal-domain certificate, with old cones/BLUE sufficient, local interpolation/GS and <=64 scale domain. Legacy stream unchanged; producer MikkTSpace output and f32 proof remain qualified obligations. |
 | HAL-355 §8.3; §§3.5–3.7/8.4 | Flat geometry/AppearanceHandle/raster/ordinal packets with structural leases, complete model and tuple | The S1 contract selects one tagged LegacyAppearance OR typed PbrMaterial(MaterialHandle) association, immutable role/factor generations and structural successors. Preserve front provenance; no silent G1/domain widening. |
 | HAL-355 §9.1 | Legacy groups0/1/2,80/112/16-byte blocks, one texture/sampler; ObjectBlock vertex visibility | S1 DISTINCT PBR layout: View80; same Object112 bytes but VERTEX\|FRAGMENT visibility in that family ONLY; group2 Material64 atb0, five role texturesb1–5/five samplersb6–10; group3unbound. Legacy layouts/stages remain exact. |
 | HAL-355 §9.1.1 | Persistent structural bindings and target-isolated queue-safe dynamic storage | PBR factors/role/default resources are structural immutable generations; reuse through model/view changes; charge finite actual metadata/bindings/residency/in-flight work and obey Device offset alignment. |
@@ -479,22 +691,24 @@ Every required item below is a binding coordinated S1 obligation under HAL-370 �
 | HAL-357 §§1–2/4.2/6–8; HAL-354 §4.1 | Optional lowering to exact flat pair; one timed Update and owner G1 cutoff | Any actual input/metadata extension must be expressly coordinated at its true producer owner. No synthetic domain, semantic relation, peer borrow or renderer hierarchy; unchanged flat consumers remain legal. |
 | HAL-002/002A and HAL-309 | Permanent owner/phase/identity laws; honest status/evidence | No constitutional amendment is proposed or proven necessary. Drafting does not confer source conformance, engineering permission or backend support. |
 
-The architecture in §§7/8.2/8.4 is S1 adopted: producer-side default MikkTSpace route, conservative local-frame-first certificate, declared regularized r=0 policy, typed material/packet association and exact PBR ABI. Missing-choice labels are superseded for this profile. S2 engineering authorization, concrete public/runtime integration/capacities, executed producer output/conformance, f32/Naga/GPU and target/native proof remain OPEN. R-023 §13.1 distinguishes these states; no feature is IMPLEMENTATION-READY for engineering or user-facing admission.
+The architecture in §§7/8.2/8.4 is S1 adopted, including the 2026-11-01 source-only Revision02: original UNIT/.75 mode A; original smooth/Mikk mode B's nine packed cross bounds; explicitly derived and disclosed geometric mode C; genuine-absence normal proof; complete common-UV normal certificate; unchanged local GS/dual transforms, roughness policy, typed identity and ABI. Old private S2 and the internal unlinked writer are accepted only over their old tested domain. Expanded producer/packed-f32/Naga/Device/Metal/target proof remains OPEN; public S3 and native S4 remain CLOSED. This record supplies no implementation authorization.
 
 ## 13. Future proof oracles — none executed by this documentary adoption
 
 | Gate / intended supported path | Falsifiable oracle | Nearest existing proof owner and limit |
 |---|---|---|
-| D0 — authority / typed ABI / profile | Exact accepted profile/parent/engineering scope; host/Naga offset0/16/32/48/size64, group2b0–10 roles/flags/reserved-zero, vertex52/offset36, LOCAL varyings and PBR-only Object112 VERTEX\|FRAGMENT layout. Pinned Naga25.0.1/wgpu25.0.2 and real Device compile AND execute N1/N4 PBR with VS/FS qualifiers matching exactly: locations0/1/3/4 perspective-centroid,2 perspective-center. Legacy36/ObjectVERTEX/all-center/wrapper/key unchanged. Missing normal bypasses dummy TBN; actual Device limits and finite structural default costs verified | Governing owners/JC and `three_d_context.rs`, `three_d_appearance.rs`, `three_d_raster.rs`, `three_d_backend.rs`. This document's byte arithmetic/qualifiers are not executable shader/API proof. |
+| D0 — authority / typed ABI / profile | Exact accepted profile/parent/engineering scope; host/Naga offset0/16/32/48/size64, group2b0–10 roles/flags/reserved-zero, vertex52/offset36, LOCAL varyings and PBR-only Object112 VERTEX\|FRAGMENT layout. Pinned Naga25.0.1/wgpu25.0.2 and real Device compile AND execute N1/N4 PBR with VS/FS qualifiers matching exactly: locations0/1/3/4 perspective-centroid,2 perspective-center. Legacy36/ObjectVERTEX/all-center/wrapper/key unchanged. Certificates and C's source-mode metadata add NO GPU attributes/groups/branches; C stays PBR52 and preserves D-only12/flat5. Missing normal bypasses dummy TBN; actual Device limits and finite structural default costs verified | Governing owners/JC and `three_d_context.rs`, `three_d_appearance.rs`, `three_d_raster.rs`, `three_d_backend.rs`. This document's byte arithmetic/qualifiers are not executable shader/API proof. |
 | D1 — role defaults and completeness | Each absent optional role yields §5's exact value; required missing fails; present invalid/unsupported remains distinct even when factor is zero. Defaults include metallic/roughness 1 and emissive zero, not guessed dielectric/black texture | `src/tests/three_d_context.rs`, `three_d_snapshot.rs`; CPU descriptor/admission proof only. |
 | D2 — color/data sampling | Known sRGB texel 0.5 gives about 0.214041 linear RGB, while numeric 0.5 remains 0.5; alpha unchanged. Separate channel probes isolate MR G/B, AO R, normal RGB and ignored channels; factors/vertex color are linear and applied once. The independent white/black vertex witness must yield bounded centroid RGBA/alpha on actually covered N4 fragments; the rejected ideal center variant yields RGB-4 and metallic BRDF-1/pi. No runtime color clamp substitutes for convexity | `three_d_appearance.rs`, `three_d_raster.rs`, `three_d_backend.rs`; compare actual upload/view/GPU samples with deterministic role oracles and declared quantization tolerance. Observe coverage/qualifiers; no Image normalization or assumed abstract S sample. |
-| D3 — source certificate / producer / dual transforms | CPU per-triangle normal cone for ALL PBR; mapped UV Jacobian/tangent cone/equal-sign certificate; selected <=64 scale bound and blue/scale source checks; actual versioned MikkTSpace generation on real missing-TANGENT furniture with seam/split/input/output evidence. Preserve the old world-GS oracle: local g=(12/17,0,-3/17), world dot0/nonzero; rejected world-GS yields0. Additionally execute a genuine N4 center-OUTSIDE/at-least-one-sample-covered triangle: qualify finite nonzero centroid N/T/g, cone and .75/3/32 ideal lower-bound margins, and receiver position within the clipped source triangle | `three_d_geometry.rs`, `three_d_context.rs`, `three_d_appearance.rs`, `three_d_raster.rs`, `three_d_viewport.rs`, `three_d_backend.rs`; pin adapter/backend/Device/count and observe sample positions OR experimentally establish actual coverage. §8.2.2.1's S is not a promised Metal sample; its center-zero witness is an ideal negative oracle, not an adopted runtime variant. Actual f32/real-asset proof remains OPEN. |
-| D4 — numerical/source versus actual evaluator | Keep source r=0 distinct while r_eff matches r=.045; compare actual selected evaluator with regular GGX/Schlick/separable-Smith cancellation, nonnegative bounded-source response, metal diffuse0/F0=.04, near-grazing and zero/H guards, scale boundaries, local3/32 margin and normal blue128/127/scale boundaries. Qualify actual clipped/centroid N/T/color/position and center-UV sampling/helper-lane numerics; preserve R-028 derivative-before-discard. Prove dot clamp/roundoff rules, independent emission and double-sided mapped-normal orientation without an unproved fallback | `three_d_appearance.rs`, `three_d_raster.rs`, `three_d_backend.rs`; deterministic oracles/margins fixed from actual f32 host/shader and backend. Covered-domain algebra does not prove helper-lane success, compilation, GPU or optical quality. |
+| D3 — source certificate / producer / dual transforms | Exact original normals, signed Mikk corners and index/seam/UV provenance; qualified A/B/C or genuine-absence mode and actual packed certificates under §7.1. Reproduce A's old cone/3/32 and packing slack, B's ALL9 bounds with independent N/T weights, C's original local face/det/U/H, positive bitangent·dPdv and identical packed corners, and the normal-only d proof. Cover source-proven singularities on the six reported original cases without a hard-coded allowlist; retain original data and disclose derived shading. Preserve world-GS zero counterexample and real N4 center-outside covered N/T/g/receiver oracles with mode-specific margins | Existing three_d_geometry/context/appearance/raster/viewport/backend owners; the original Vera source owner for actual producer/source data. Pin Device/backend/count and establish actual coverage; no shared-centroid, theoretical Metal sample or completed C-buffer claim. Expanded actual source/f32/Metal proof remains OPEN. |
+| D4 — numerical/source versus actual evaluator | Keep source r=0 distinct while r_eff matches r=.045; compare actual selected evaluator with regular GGX/Schlick/separable-Smith cancellation, nonnegative bounded-source response, metal diffuse0/F0=.04, near-grazing and zero/H guards, scale boundaries, A's old3/32, B/C actual packed-frame margins, all-level BLUE128 sufficient route and complete real common-UV/LOD response-corner certificates for negative-blue inputs/scale/address boundaries. Qualify actual clipped/centroid N/T/color/position and center-UV sampling/helper-lane numerics; preserve R-028 derivative-before-discard. Execute the six exceptional frames and five supplied correlated cases at N1/N4 through the actual controlled shader; prove all pointwise arithmetic/filter/helper margins, dot clamp/roundoff rules, independent emission and double-sided mapped-normal orientation without an unproved fallback | `three_d_appearance.rs`, `three_d_raster.rs`, `three_d_backend.rs`; deterministic oracles/margins fixed from actual f32 host/shader and backend. Covered-domain algebra does not prove helper-lane success, compilation, GPU or optical quality. |
 | D5 — AO/emission/mask | AO changes only the independently supplied indirect term; no direct/emissive attenuation or shadow claim. Emission is visible surface contribution without invented scene light. On actual N1/N4 geometry, including observed center-outside N4 coverage, centroid vertex alpha and center-UV sampled alpha preserve the unchanged Mask threshold/discard and surviving alpha1; Opaque ignores mask alpha and double-sided orientation is exact. Observe real typed material/geometry through the controlled PBR shader, accepted private R-027 scene/tone/FP16 final and ordinary Image composition | `three_d_raster.rs`, `three_d_viewport.rs`, `three_d_backend.rs`, with separately admitted illumination where required. R-027's accepted private S2 owner is reused; no substitute test-only material shader, changed tone/coverage path or public S3/S4 claim. |
-| D6 — identity, refusal, budget and retirement | Texture/sampler/material successors preserve leased old associations; wrong/stale/required-missing/unsupported/budget failures never partially change request/front. Saturation is finite and typed; retirement/in-flight retention stabilizes without history | `three_d_context.rs`, `three_d_snapshot.rs`, `three_d_viewport.rs`; distinguish CPU request acceptance from GPU publication. |
+| D6 — identity, refusal, budget and retirement | Original/render-mode/certificate/texture/sampler/material successors preserve leased old associations; wrong/stale/required-missing/unsupported/budget failures never partially change request/front. Include finite witness/coverage/work, metadata and old/current/in-flight costs. Missing/unresolved cells or stale interpretations refuse; failed raw hull alone does not. Saturation is finite and typed; retirement/in-flight retention stabilizes without history | `three_d_context.rs`, `three_d_snapshot.rs`, `three_d_viewport.rs`; distinguish CPU request acceptance from GPU publication. |
 | D7 — target and front | Material successor changes committed source only after real writes/enqueue/swap; compatible last-good stays old on failure; zero/inactive/local collapse/resize/sample/format/unmount/device lifetime withdraw or retire correctly, then truthful restoration | `three_d_viewport.rs`, `custom_render_preparation.rs`, external canonical native fixture. No old front relabel or render-target metrics from prior frame. |
 | D8 — baseline/no-use | Existing unlit/procedural/textured/mask consumers retain baseline ABI/output. No selected extension gives zero material work; no 3D context/view gives structural zero; warmed view/model changes keep material resources/bindings/pipelines stable | Existing 3D/retained source surfaces; no added instrumentation in ordinary 2D hot paths. Actual release/native comparisons belong to a later admitted unit. |
-| D9 — native material provenance and output | Real canonical App::run room with actual glTF-origin furniture plus separately source-qualified consumer-owned UV/textured floor/walls; exact asset/generator/role/lease and material/profile/model/view/target evidence through actual GPU/native stages. Indoor quality needing radiance beyond [0,1] additionally requires the admitted implemented R-027 chain | `tests/app_frame_realization_native.rs` under separate authorization; actual adapter/backend/format/samples/frame and JC visual review. No supplied importer/UV data is inferred from engine support; AABB bounds and LDR experiments do not prove contact/shadows/target quality. |
+| D9 — native material provenance and output | Real canonical App::run room with actual glTF-origin furniture plus separately source-qualified consumer-owned UV/textured floor/walls; exact original-versus-derived basis disclosure/asset/generator/role/lease and material/profile/model/view/target evidence through actual GPU/native stages. Indoor quality needing radiance beyond [0,1] additionally requires the admitted implemented R-027 chain | `tests/app_frame_realization_native.rs` under separate authorization; actual adapter/backend/format/samples/frame and JC visual review. No supplied importer/UV data is inferred from engine support; AABB bounds and LDR experiments do not prove contact/shadows/target quality. |
+
+**Attributable source feasibility; implementation proof remains open.** Daedalus supplied a Vera report over the complete original triangle set and signed default Mikk 0.3.0 corners. The nine-pair candidate succeeded except for the six original cases identified in D3. For each of those cases, the reported source-bound analysis gives existential independently convex nonzero parallel or antiparallel original-frame witnesses, including the normalized-then-packed variants. A tiny rounded cross residual does not establish exact zero. Witness locations can differ. No simultaneous actual Metal occurrence is asserted. Mode C is the adopted source route for such a proven situation. No emitted or GPU-qualified buffer is claimed. Original JPEG/mesh/Mikk bytes are unchanged. Vera producer/inspector and Halcyon tests must disclose original versus derived shading and requalify R-025 response, R-026 dependent G and R-027 complete radiance. Private source locations, inputs and exact measurements are withheld.
 
 Tests must identify the exact executed stage: descriptor validation, source admission, shader composition, GPU resource creation, sampling/evaluation, request acceptance, target preparation, enqueue, publication, Image composition, native presentation and observed result. Compilation or a headless image does not establish display/quality. Metal/Vulkan/DX12 rows and any later browser claim remain separately qualified under HAL-355 §14; unrun rows remain unverified.
 
@@ -513,13 +727,13 @@ read docs/specs/SPEC-R-023-3D-Visual-Rendering-Extension-Architecture.md hash
 git status
 ```
 
-Complete every emitted continuation. Check baseline claims against their cited §15 source and S1 status/dependency changes against HAL-370 §1/§8 and HAL-355 §17.1. The original creation and paired-correction receipts remain historical. Verify exactly the eight adoption-owned diffs, unchanged math/ABI/proof obligations and protected source/index state. No executable source changes means no build/test/native job is part of documentary proof.
+Complete every emitted continuation and inspect ALL changed authoritative spans. This 2026-11-01 unit owns exactly R-024, R-028 and HAL-370; read their hashes, exact three-file diff/whitespace result, current Git state and required health summary. The original eight-document adoption and historical creation/correction receipts retain their original scopes. No Rust/GPU/producer/asset test is performed; health diagnostics do not prove expanded inputs. The immutable reviewed proposal stays historical and unchanged.
 
 Before code, a separate bounded S2 source/CPU/host/GPU proof-producing unit requires explicit authorization under HAL-370 §7. S1 profile/parent adoption is performed, not proof of interface/capacity integration, real producer MikkTSpace output, f32/Naga/GPU/target support or S3 public capability readiness. The .045/source-zero treatment and ideal dual-space solution remain fixed. Indoor quality beyond[0,1] still requires the admitted R-025/R-026 illumination and R-027 output chain to be implemented and proved. No current setter/texture field/Naga parse bridges these gates.
 
-Outside this material-only contract and not engineering tasks authorized here: glTF/GLB or image loaders; UV1/transforms/atlases/extra streams beyond a separately admitted tangent basis; compressed/HDR/mipped textures; light/shadow/environment/GI systems; HDR/tone mapping; general translucent/refraction/transmission/glass; extended PBR lobes; reflected models, skeletal/morph/deformation systems; device recovery; renderer hierarchy, GPU semantic/physical authority or new UI/GPU infrastructure. R-025–028's exact lighting/E/G/HDR/V2-sampling contracts are separately S1 adopted under HAL-370; V1's material response and one-mip normal semantics remain unchanged. S2 is separately authorized and resumed for the exact private HAL-S2-R024-TYPED-PBR-MATERIAL-GEOMETRY-GPU-PROOF-01 unit by Daedalus under JC delegation through ENGINEERING RESUMPTION 02, 2026-10-31; actual GPU/producer evidence OPEN; S3/S4 CLOSED. No sibling engineering grant follows here. Unlisted features remain excluded, not executor backlog tasks.
+Outside this material-only contract and not engineering tasks authorized here: glTF/GLB or image loaders; UV1/transforms/atlases/extra streams beyond a separately admitted tangent basis; compressed/HDR/mipped textures; light/shadow/environment/GI systems; HDR/tone mapping; general translucent/refraction/transmission/glass; extended PBR lobes; reflected models, skeletal/morph/deformation systems; device recovery; renderer hierarchy, GPU semantic/physical authority or new UI/GPU infrastructure. R-025–028's exact lighting/E/G/HDR/V2-sampling contracts are separately S1 adopted under HAL-370; V1's evaluator and one-level normal SAMPLING semantics remain unchanged; source eligibility is the coordinated Revision02 law. Prior separately authorized private S2 and the internal unlinked writer remain accepted only over their tested old domain; no expanded-source or sibling engineering grant follows here. Unlisted features remain excluded, not executor backlog tasks.
 
-Current disposition: **Adopted / Binding [S1] under HAL-370; NOT IMPLEMENTED / S2 separately authorized and resumed for the exact private HAL-S2-R024-TYPED-PBR-MATERIAL-GEOMETRY-GPU-PROOF-01 unit by Daedalus under JC delegation through ENGINEERING RESUMPTION 02, 2026-10-31; actual GPU/producer evidence OPEN; S3/S4 CLOSED / NOT IMPLEMENTATION-READY**. Producer-route, corrected covered-centroid/local-frame-first solution and exact ABI are binding selections; concrete integration/capacity, producer/f32/Naga/GPU/backend/target/consumer/native proof remain OPEN. This status records only the specific private engineering grant, not runtime completion or a successor. PM016 HOLD, G1/native evidence, parked TextArea and release-validation classifications are unchanged.
+Current disposition: **Adopted / Binding [S1], including coordinated source-domain Revision02, 2026-11-01; old-domain private S2/internal unlinked writer ACCEPTED; expanded source/packed-f32/Naga/Device/Metal NOT ACCEPTED / engineering requires a separate scope; S3/S4 CLOSED.** No old proof is broadened, historical receipt rewritten, public capability exposed or implementation authorized by this documentary integration. All independent parent/lifetime/G1/native/release boundaries remain.
 
 ## 15. Historical authoring source bindings and read coverage
 
