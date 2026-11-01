@@ -54,6 +54,79 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Failures of the bounded diagnostic Image sample, never a production source
+/// admission or permission to replace a missing image with a pixel.
+#[cfg(any(test, feature = "test-harness"))]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TestHarnessImageProofError {
+    #[error("image {0} is not registered")]
+    MissingImage(u64),
+    #[error("image {0} has a pending registration or removal; drain registrations first")]
+    RegistrationPending(u64),
+    #[error("image registration owner lock is poisoned")]
+    RegistrationLock,
+    #[error("diagnostic input contains a nonfinite component")]
+    NonfiniteInput,
+    #[error("unsupported diagnostic RGBA8 output format {0:?}")]
+    UnsupportedFormat(wgpu::TextureFormat),
+    #[error("the existing Device is unavailable")]
+    DeviceUnavailable,
+    #[error("diagnostic map did not complete within five seconds")]
+    MapTimeout,
+    #[error("diagnostic copy/map: {0}")]
+    Readback(String),
+}
+
+/// Shared only by the two bounded pixel diagnostics. The largest allocation is
+/// the existing4x4 Image probe's1024-byte padded readback; no arbitrary buffer
+/// inspection or unbounded blocking Device poll is admitted here.
+#[cfg(any(test, feature = "test-harness"))]
+pub(crate) fn mapped_test_pixel_bytes(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+) -> Result<Vec<u8>, TestHarnessImageProofError> {
+    if buffer.size() == 0 || buffer.size() > 1024 {
+        return Err(TestHarnessImageProofError::Readback(
+            "pixel readback buffer exceeds the fixed diagnostic bound".into(),
+        ));
+    }
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let slice = buffer.slice(..);
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = send.send(result);
+    });
+    let started = std::time::Instant::now();
+    let mapped = loop {
+        if let Err(error) = device.poll(wgpu::PollType::Poll) {
+            break Err(TestHarnessImageProofError::Readback(error.to_string()));
+        }
+        match receive.try_recv() {
+            Ok(result) => {
+                break result.map_err(|e| TestHarnessImageProofError::Readback(e.to_string()));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                break Err(TestHarnessImageProofError::Readback(
+                    "map callback disconnected".into(),
+                ));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+        if started.elapsed() >= std::time::Duration::from_secs(5) {
+            break Err(TestHarnessImageProofError::MapTimeout);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    if let Err(error) = mapped {
+        buffer.unmap();
+        return Err(error);
+    }
+    let bytes = slice.get_mapped_range();
+    let result = bytes.to_vec();
+    drop(bytes);
+    buffer.unmap();
+    Ok(result)
+}
+
 #[allow(dead_code)] // Explicit resource capability; canonical App invocation is not wired.
 mod sdf_image_reservation;
 pub(super) use sdf_image_reservation::{SdfReservationError, SdfTextureReservation};
@@ -1296,7 +1369,7 @@ pub struct WgpuRenderer {
     /// Each entry owns Texture + TextureView + BindGroup.
     /// Invariant: image_textures.len() == number of registered textures.
     image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     headless_adapter_info: Option<wgpu::AdapterInfo>,
     // Unauthenticated registration and removal paths must reject these IDs.
     protected_sdf_texture_ids: std::collections::HashSet<u64>,
@@ -1640,7 +1713,7 @@ impl WgpuRenderer {
             use_cpu_fallback,
             1.0,
         );
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         let renderer = {
             let mut renderer = renderer;
             renderer.headless_adapter_info = Some(adapter.get_info());
@@ -2120,7 +2193,7 @@ impl WgpuRenderer {
             image_sampler,
             nearest_sampler,
             image_textures: std::collections::HashMap::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             headless_adapter_info: None,
             protected_sdf_texture_ids: std::collections::HashSet::new(),
             sdf_texture_reservations: std::collections::HashMap::new(),
@@ -5009,6 +5082,13 @@ impl WgpuRenderer {
             .expect("actual headless adapter/device")
     }
 
+    /// The adapter captured by this headless renderer, without another adapter
+    /// request or Device. Window-backed renderers have no headless capture.
+    #[cfg(feature = "test-harness")]
+    pub fn headless_adapter_info_for_test_harness(&self) -> Option<wgpu::AdapterInfo> {
+        self.headless_adapter_info.clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn set_hdr_removal_protected_for_test(&mut self, id: u64, protected: bool) {
         if protected {
@@ -5578,11 +5658,84 @@ impl WgpuRenderer {
         tint: [f32; 4],
         background: wgpu::Color,
     ) -> [u8; 4] {
+        self.render_registered_image_pixel_checked_for_test(texture_id, uv, tint, background)
+            .expect("SPEC-HAL-263A: production image readback")
+    }
+
+    /// Samples an already registered image with the unchanged production Image
+    /// pipeline. Drain pending image registrations after publishing a front and
+    /// before calling this diagnostic. No source/front is written or published.
+    #[cfg(feature = "test-harness")]
+    pub fn registered_image_pixel_for_test_harness(
+        &self,
+        image_id: u64,
+        uv: [f32; 2],
+        tint: [f32; 4],
+        background: [f64; 4],
+    ) -> Result<[u8; 4], TestHarnessImageProofError> {
+        self.render_registered_image_pixel_checked_for_test(
+            image_id,
+            uv,
+            tint,
+            wgpu::Color {
+                r: background[0],
+                g: background[1],
+                b: background[2],
+                a: background[3],
+            },
+        )
+    }
+
+    #[cfg(any(test, feature = "test-harness"))]
+    fn render_registered_image_pixel_checked_for_test(
+        &self,
+        texture_id: u64,
+        uv: [f32; 2],
+        tint: [f32; 4],
+        background: wgpu::Color,
+    ) -> Result<[u8; 4], TestHarnessImageProofError> {
         const SIZE: u32 = 4;
+        if uv.into_iter().chain(tint).any(|v| !v.is_finite())
+            || [background.r, background.g, background.b, background.a]
+                .into_iter()
+                .any(|v| !v.is_finite())
+        {
+            return Err(TestHarnessImageProofError::NonfiniteInput);
+        }
+        if !matches!(
+            self.surface_format,
+            wgpu::TextureFormat::Bgra8Unorm
+                | wgpu::TextureFormat::Bgra8UnormSrgb
+                | wgpu::TextureFormat::Rgba8Unorm
+                | wgpu::TextureFormat::Rgba8UnormSrgb
+        ) {
+            return Err(TestHarnessImageProofError::UnsupportedFormat(
+                self.surface_format,
+            ));
+        }
+        let lifetime = self.gpu_resources().observe_device_lifetime();
+        if lifetime.failure().is_some() {
+            return Err(TestHarnessImageProofError::DeviceUnavailable);
+        }
+        let registration_pending = self
+            .pending_registrations
+            .lock()
+            .map_err(|_| TestHarnessImageProofError::RegistrationLock)?
+            .iter()
+            .any(|entry| entry.texture_id == texture_id);
+        let removal_pending = self
+            .pending_unregistrations
+            .lock()
+            .map_err(|_| TestHarnessImageProofError::RegistrationLock)?
+            .iter()
+            .any(|entry| entry.texture_id == texture_id);
+        if registration_pending || removal_pending {
+            return Err(TestHarnessImageProofError::RegistrationPending(texture_id));
+        }
         let entry = self
             .image_textures
             .get(&texture_id)
-            .expect("SPEC-HAL-263A: probe texture must be registered");
+            .ok_or(TestHarnessImageProofError::MissingImage(texture_id))?;
         let globals = Globals::new(SIZE as f32, SIZE as f32, SIZE as f32, SIZE as f32, false);
         let globals_buffer = self
             .device
@@ -5714,24 +5867,10 @@ impl WgpuRenderer {
         );
         self.queue.submit(std::iter::once(encoder.finish()));
 
-        let done = Arc::new(AtomicBool::new(false));
-        let succeeded = Arc::new(AtomicBool::new(false));
-        let done_for_callback = done.clone();
-        let succeeded_for_callback = succeeded.clone();
-        let slice = readback.slice(..);
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            succeeded_for_callback.store(result.is_ok(), Ordering::Release);
-            done_for_callback.store(true, Ordering::Release);
-        });
-        while !done.load(Ordering::Acquire) {
-            let _ = self.device.poll(wgpu::PollType::Wait);
+        let data = mapped_test_pixel_bytes(&self.device, &readback)?;
+        if lifetime.failure().is_some() {
+            return Err(TestHarnessImageProofError::DeviceUnavailable);
         }
-        assert!(
-            succeeded.load(Ordering::Acquire),
-            "SPEC-HAL-263A: production image readback failed"
-        );
-
-        let data = slice.get_mapped_range();
         let offset = (2 * padded_bytes_per_row + 2 * 4) as usize;
         let stored = [
             data[offset],
@@ -5739,15 +5878,12 @@ impl WgpuRenderer {
             data[offset + 2],
             data[offset + 3],
         ];
-        drop(data);
-        readback.unmap();
-
         match self.surface_format {
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => {
-                [stored[2], stored[1], stored[0], stored[3]]
+                Ok([stored[2], stored[1], stored[0], stored[3]])
             }
-            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => stored,
-            format => panic!("SPEC-HAL-263A: unsupported probe target format {format:?}"),
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => Ok(stored),
+            format => Err(TestHarnessImageProofError::UnsupportedFormat(format)),
         }
     }
 

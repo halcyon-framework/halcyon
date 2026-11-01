@@ -319,6 +319,47 @@ pub struct Viewport3DStatus {
     device_failure: Option<GpuDeviceFailure>,
 }
 
+/// An observation of one existing, current R027 final FRONT. It retains the
+/// actual immutable PBR source, never a texture, view, Device or Queue handle.
+#[cfg(feature = "test-harness")]
+#[derive(Debug, Clone)]
+pub struct PbrFrontPixelForTestHarness3D {
+    pub source: super::material_api::PbrScene3D,
+    pub request_serial: Viewport3DRequestSerial,
+    pub target_key: Viewport3DTargetCompatibilityKey,
+    pub view_revision: Viewport3DViewRevision,
+    pub view: ViewDescriptor3,
+    pub image_id: u64,
+    pub extent: [u32; 2],
+    pub pixel: [u32; 2],
+    pub rgba: [f32; 4],
+}
+
+#[cfg(feature = "test-harness")]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum PbrFrontProofError3D {
+    #[error(transparent)]
+    Context(#[from] Context3DError),
+    #[error("surface {0:?} has no retained target")]
+    MissingTarget(SurfaceId),
+    #[error("target does not contain a PBR front")]
+    NotPbr,
+    #[error("target is not wholly committed to the current PBR request")]
+    NotCurrent,
+    #[error("PBR front or its renderer custody is unavailable")]
+    FrontUnavailable,
+    #[error("the existing Device is unavailable")]
+    DeviceUnavailable,
+    #[error("pixel {pixel:?} is outside the actual front extent {extent:?}")]
+    PixelOutOfBounds { pixel: [u32; 2], extent: [u32; 2] },
+    #[error("the actual front is not single-sample Rgba16Float at the committed extent")]
+    InvalidFinal,
+    #[error("the actual FP16 pixel is negative or nonfinite")]
+    InvalidPixel,
+    #[error(transparent)]
+    Image(#[from] crate::renderer::wgpu_renderer::TestHarnessImageProofError),
+}
+
 impl Viewport3DStatus {
     fn uninitialized() -> Self {
         Self {
@@ -1096,6 +1137,153 @@ impl Viewport3D {
                 super::material_api::PbrSourceError3D::Output(e)
             }
             HdrError3D::Shader(e) => super::material_api::PbrSourceError3D::Gpu(e.clone()),
+        })
+    }
+
+    /// Copies exactly one existing linear-FP16 final-front pixel. Pending,
+    /// failed-last-good, inactive and stale source requests are not observations
+    /// of the current HEAD. Drain the renderer's pending Image registrations
+    /// after preparation; that same current image ID can then be sampled by the
+    /// renderer's test-harness Image diagnostic.
+    #[cfg(feature = "test-harness")]
+    pub fn pbr_front_pixel_for_test_harness(
+        &self,
+        surface: SurfaceId,
+        pixel: [u32; 2],
+    ) -> Result<PbrFrontPixelForTestHarness3D, PbrFrontProofError3D> {
+        use crate::renderer::wgpu_renderer::{TestHarnessImageProofError, mapped_test_pixel_bytes};
+        if self.context.device_failure().is_some() {
+            return Err(PbrFrontProofError3D::DeviceUnavailable);
+        }
+        let target = self
+            .targets
+            .get(&surface)
+            .ok_or(PbrFrontProofError3D::MissingTarget(surface))?;
+        let committed = target
+            .status
+            .committed
+            .as_ref()
+            .ok_or(PbrFrontProofError3D::NotCurrent)?;
+        let tuple = committed.material().ok_or(PbrFrontProofError3D::NotPbr)?;
+        let hdr = target
+            .hdr
+            .as_ref()
+            .filter(|hdr| hdr.is_live())
+            .ok_or(PbrFrontProofError3D::FrontUnavailable)?;
+        let extent = [hdr.extent.0, hdr.extent.1];
+        let key = self.key_for(surface, PhysicalExtent::new(extent[0], extent[1]));
+        if target.status.state != Viewport3DLifecycleState::Committed
+            || target.key != Some(key)
+            || !target.requested_matches(key, &self.requested)
+            || !committed.matches(key, &self.requested)
+            || target.status.requested_material().map(|r| r.request_serial)
+                != Some(tuple.request_serial)
+        {
+            return Err(PbrFrontProofError3D::NotCurrent);
+        }
+        if pixel[0] >= extent[0] || pixel[1] >= extent[1] {
+            return Err(PbrFrontProofError3D::PixelOutOfBounds { pixel, extent });
+        }
+        let texture = hdr
+            .front_for_test_harness()
+            .map_err(|_| PbrFrontProofError3D::FrontUnavailable)?;
+        if texture.format() != wgpu::TextureFormat::Rgba16Float
+            || texture.sample_count() != 1
+            || texture.width() != extent[0]
+            || texture.height() != extent[1]
+            || texture.depth_or_array_layers() != 1
+            || texture.mip_level_count() != 1
+            || !texture.usage().contains(wgpu::TextureUsages::COPY_SRC)
+        {
+            return Err(PbrFrontProofError3D::InvalidFinal);
+        }
+        let gpu = self.context.gpu_resources()?;
+        let image_id = target
+            .sampleable_texture_id()
+            .ok_or(PbrFrontProofError3D::FrontUnavailable)?;
+        let registration_pending = gpu
+            .pending_registrations
+            .lock()
+            .map_err(|_| TestHarnessImageProofError::RegistrationLock)?
+            .iter()
+            .any(|r| r.texture_id == image_id);
+        let removal_pending = gpu
+            .pending_unregistrations
+            .lock()
+            .map_err(|_| TestHarnessImageProofError::RegistrationLock)?
+            .iter()
+            .any(|r| r.texture_id == image_id);
+        if registration_pending || removal_pending {
+            return Err(TestHarnessImageProofError::RegistrationPending(image_id).into());
+        }
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("PBR test-harness committed FP16 pixel"),
+            size: 256,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("PBR test-harness existing front copy"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: pixel[0],
+                    y: pixel[1],
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256),
+                    rows_per_image: Some(1),
+                },
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit([encoder.finish()]);
+        let bytes = mapped_test_pixel_bytes(&gpu.device, &buffer)?;
+        if self.context.device_failure().is_some() {
+            return Err(PbrFrontProofError3D::DeviceUnavailable);
+        }
+        let mut rgba = [0.0; 4];
+        for (channel, value) in rgba.iter_mut().enumerate() {
+            let bits = u16::from_le_bytes([bytes[2 * channel], bytes[2 * channel + 1]]);
+            let exponent = (bits >> 10) & 31;
+            let fraction = bits & 1023;
+            if (bits >> 15 != 0 && bits & 0x7fff != 0) || exponent == 31 {
+                return Err(PbrFrontProofError3D::InvalidPixel);
+            }
+            *value = if exponent == 0 {
+                f32::from(fraction) * 2.0_f32.powi(-24)
+            } else {
+                (1.0 + f32::from(fraction) / 1024.0) * 2.0_f32.powi(i32::from(exponent) - 15)
+            };
+            if bits >> 15 != 0 {
+                *value = -*value;
+            }
+        }
+        Ok(PbrFrontPixelForTestHarness3D {
+            source: super::material_api::PbrScene3D(tuple.source.clone()),
+            request_serial: tuple.request_serial,
+            target_key: tuple.target_key,
+            view_revision: tuple.view_revision,
+            view: tuple.view,
+            image_id,
+            extent,
+            pixel,
+            rgba,
         })
     }
 

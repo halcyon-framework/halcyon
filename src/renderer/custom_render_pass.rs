@@ -495,7 +495,7 @@ impl CustomRenderPass {
         self.final_format
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     pub(crate) fn front_texture_for_test(&self) -> CustomRenderPassResult<&wgpu::Texture> {
         self.front_texture
             .as_ref()

@@ -340,6 +340,8 @@ pub use transfer::{
     FlatViewport3DPublicationStatus, FlatViewport3DRetirementReason, FlatViewport3DStaleReason,
     FlatViewport3DTransferError, FlatViewport3DTransferOutcome, FlatViewport3DTransferStage,
 };
+#[cfg(feature = "test-harness")]
+pub use viewport::{PbrFrontPixelForTestHarness3D, PbrFrontProofError3D};
 pub use viewport::{
     SampleCount3D, Viewport3D, Viewport3DError, Viewport3DFailure, Viewport3DLifecycleState,
     Viewport3DRequestSerial, Viewport3DStatus, Viewport3DTargetCompatibilityKey,

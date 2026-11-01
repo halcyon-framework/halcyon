@@ -666,3 +666,356 @@ fn pbr_unlinked_material_source_external_nontest_writer_n1_n4() {
             .is_err()
     );
 }
+
+#[cfg(feature = "test-harness")]
+#[test]
+fn pbr_unlinked_external_harness_actual_metal_n1_n4() {
+    use halcyon::compositor::{Compositor, SceneKey};
+    use halcyon::core::math::RectF;
+    use halcyon::core::widget::Widget;
+    use halcyon::renderer::wgpu_renderer::{TestHarnessImageProofError, WgpuRenderer};
+    use halcyon::renderer::{
+        CustomRenderActivity, CustomRenderParticipant, CustomRenderTargetMetrics, PhysicalExtent,
+        PhysicalRect,
+    };
+
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("external observation requires the real headless Device");
+    let adapter = renderer.headless_adapter_info_for_test_harness().unwrap();
+    assert_eq!(adapter.name, "Apple M4 Max");
+    assert_eq!(adapter.backend, wgpu::Backend::Metal);
+    let decode = |b: u8| {
+        let x = f64::from(b) / 255.0;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    // One encoded-byte interval encloses normalized-target quantization and
+    // its actual sRGB encode. These are numeric Image equations, not look goldens.
+    let image_oracle = |actual: [u8; 4], front: [f32; 4], tint: [f32; 4]| {
+        for k in 0..3 {
+            let expected = f64::from(front[k]) * f64::from(tint[k]) * f64::from(tint[3]) + 1.0
+                - f64::from(front[3]) * f64::from(tint[3]);
+            assert!(
+                (decode(actual[k].saturating_sub(1))..=decode(actual[k].saturating_add(1)))
+                    .contains(&expected)
+            );
+        }
+        assert_eq!(actual[3], 255);
+    };
+    for samples in [SampleCount3D::ONE, SampleCount3D::FOUR] {
+        let context = Arc::new(Context3D::new(renderer.gpu_resources()).unwrap());
+        let negative = normal(false);
+        let mut positive = (*negative).clone();
+        let original: Arc<[u8]> = [128, 128, 255, 255].repeat(4).into();
+        let mut bytes = original.to_vec();
+        bytes.extend([128, 128, 255, 255]);
+        positive.texels = bytes.into();
+        positive.provenance.image_identity = 6100;
+        positive.provenance.original = original;
+        positive.provenance.derived = Arc::downgrade(&positive.texels);
+        let materials: Vec<_> = [Arc::new(positive), negative]
+            .into_iter()
+            .enumerate()
+            .map(|(index, input)| {
+                let mut policy = sampler(&input);
+                policy.identity = 6200 + index as u64;
+                let registered = context.admit_pbr_mip_sampler(policy, None).unwrap();
+                let chain = if index == 0 {
+                    context.admit_pbr_mip_chain(input, None).unwrap()
+                } else {
+                    context
+                        .admit_pbr_certified_normal_chain(
+                            input.clone(),
+                            &registered,
+                            1.0,
+                            proof(input, registered.clone(), policy, false),
+                            None,
+                        )
+                        .unwrap()
+                };
+                let mut material =
+                    PbrMaterialDescriptor3D::new(6300 + index as u64, 1, PbrSamplingFamily3D::V2);
+                material.base_rgba = [0.5, 0.5, 0.5, 1.0];
+                material.metallic = 0.0;
+                material.roughness = 1.0;
+                material.roles.normal = Some(PbrRoleBinding3D::V2 {
+                    texture: chain,
+                    sampler: registered,
+                });
+                context.admit_pbr_material(material, None).unwrap()
+            })
+            .collect();
+        let mesh = context.admit_pbr_geometry(geometry(1, 1), None).unwrap();
+        let pairs: Vec<_> = materials
+            .into_iter()
+            .enumerate()
+            .map(|(index, material)| {
+                let snapshot = context
+                    .admit_pbr_snapshot(
+                        StructuralRevision::new(1 + index as u64),
+                        vec![PbrDrawPacket3D {
+                            geometry: mesh.clone(),
+                            material,
+                            raster: RasterMode::SingleSided,
+                            stable_ordinal: 0,
+                        }],
+                    )
+                    .unwrap();
+                let model = context
+                    .admit_pbr_model(
+                        &snapshot,
+                        ModelRevision::new(1 + index as u64),
+                        vec![identity()],
+                    )
+                    .unwrap();
+                (snapshot, model)
+            })
+            .collect();
+        let scene = |index: usize, revision: u64, irradiance: f32| {
+            let (snapshot, model) = &pairs[index];
+            let direct = PbrDirectSource3D::capture(
+                PbrDirectDescriptor3D {
+                    identity: 6400,
+                    revision,
+                    meters_per_scene_unit: 1.0,
+                    directional: Some(PbrDirectionalLight3D {
+                        surface_to_source: [0.0, 0.0, 1.0],
+                        irradiance: [irradiance; 3],
+                        shadow_far_m: 8.0,
+                    }),
+                    points: Arc::from([]),
+                    spots: Arc::from([]),
+                },
+                snapshot,
+                model,
+            )
+            .unwrap();
+            context
+                .admit_pbr_scene(PbrSceneDescriptor3D {
+                    snapshot: snapshot.clone(),
+                    model: model.clone(),
+                    hdr: PbrHdrSource3D {
+                        identity: 6500,
+                        revision,
+                        exposure_ev: 0.0,
+                        maximum_rgb: [8.0; 3],
+                    },
+                    samples,
+                    direct: Some(direct),
+                    indirect: None,
+                })
+                .unwrap()
+        };
+        // Identical material/geometry/view with E1/E2, then an independently
+        // certified BLUE127 normal at E1. All are real immutable source revisions.
+        let sources = [scene(0, 1, 1.0), scene(0, 2, 2.0), scene(1, 3, 1.0)];
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            sources[0].clone(),
+            Viewport3DViewRevision::new(1),
+            view(),
+        )
+        .unwrap();
+        let rect = RectF::new(0.0, 0.0, 32.0, 32.0);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        let foreign = compositor.create_surface(1, rect, SceneKey::BASE);
+        let metrics = CustomRenderTargetMetrics {
+            surface_id: surface,
+            app_frame_attempt: None,
+            final_logical_rect: rect,
+            final_logical_viewport: rect,
+            target_logical_extent: rect.size(),
+            scale_factor: 1.0,
+            target_physical_extent: PhysicalExtent::new(32, 32),
+            activity: CustomRenderActivity::Active {
+                physical_render_extent: PhysicalExtent::new(32, 32),
+                physical_composition_coverage: PhysicalRect::new(0, 0, 32, 32),
+            },
+        };
+        assert!(matches!(
+            viewport.pbr_front_pixel_for_test_harness(surface, [16, 16]),
+            Err(PbrFrontProofError3D::MissingTarget(_))
+        ));
+        let mut values = Vec::new();
+        let mut last_image = None;
+        for (index, source) in sources.iter().enumerate() {
+            if index != 0 {
+                viewport
+                    .request_pbr_scene(source.clone(), Viewport3DViewRevision::new(1), view())
+                    .unwrap();
+                assert!(matches!(
+                    viewport.pbr_front_pixel_for_test_harness(surface, [16, 16]),
+                    Err(PbrFrontProofError3D::NotCurrent)
+                ));
+            }
+            viewport.prepare_custom_render(&metrics);
+            assert!(matches!(
+                viewport.pbr_front_pixel_for_test_harness(surface, [16, 16]),
+                Err(PbrFrontProofError3D::Image(
+                    TestHarnessImageProofError::RegistrationPending(_)
+                ))
+            ));
+            if let Some(id) = last_image {
+                assert!(matches!(
+                    renderer.registered_image_pixel_for_test_harness(
+                        id,
+                        [0.515625; 2],
+                        [1.0; 4],
+                        [1.0; 4]
+                    ),
+                    Err(TestHarnessImageProofError::RegistrationPending(_))
+                ));
+            }
+            renderer.drain_pending_image_registrations();
+            let usage = context.resource_usage().unwrap();
+            let front = viewport
+                .pbr_front_pixel_for_test_harness(surface, [16, 16])
+                .unwrap();
+            assert!(front.source.same_identity(source));
+            assert_eq!(
+                front.target_key.color_format(),
+                wgpu::TextureFormat::Rgba16Float
+            );
+            assert_eq!(front.target_key.sample_count(), samples);
+            assert_eq!(front.extent, [32, 32]);
+            assert_eq!(front.pixel, [16, 16]);
+            assert_eq!(front.view, view());
+            assert_eq!(front.rgba[3], 1.0);
+            for value in &front.rgba[..3] {
+                assert!(value.is_finite() && *value > 0.0 && *value <= 8.0 / 9.0);
+            }
+            let white = renderer
+                .registered_image_pixel_for_test_harness(
+                    front.image_id,
+                    [0.515625; 2],
+                    [1.0; 4],
+                    [1.0; 4],
+                )
+                .unwrap();
+            let tint = [0.8, 0.6, 0.4, 0.5];
+            let tinted = renderer
+                .registered_image_pixel_for_test_harness(
+                    front.image_id,
+                    [0.515625; 2],
+                    tint,
+                    [1.0; 4],
+                )
+                .unwrap();
+            image_oracle(white, front.rgba, [1.0; 4]);
+            image_oracle(tinted, front.rgba, tint);
+            let again = viewport
+                .pbr_front_pixel_for_test_harness(surface, [16, 16])
+                .unwrap();
+            assert_eq!(again.rgba, front.rgba);
+            assert_eq!(again.request_serial, front.request_serial);
+            assert_eq!(again.target_key, front.target_key);
+            assert!(again.source.same_identity(source));
+            // Polling the actual Device can complete already-submitted retirement
+            // of an old R025 shadow pool. Observation must add no retained charge;
+            // completing that existing Queue obligation is not a source mutation.
+            let mut after = context.resource_usage().unwrap();
+            assert!(after.resident_texture_bytes <= usage.resident_texture_bytes);
+            after.resident_texture_bytes = usage.resident_texture_bytes;
+            assert_eq!(after, usage);
+            assert!(
+                !viewport
+                    .request_pbr_scene(source.clone(), Viewport3DViewRevision::new(1), view())
+                    .unwrap()
+            );
+            assert!(
+                !viewport
+                    .prepare_custom_render(&metrics)
+                    .front_publication_changed
+            );
+            assert_eq!(
+                viewport
+                    .status_for(surface)
+                    .unwrap()
+                    .pbr_committed()
+                    .unwrap()
+                    .request_serial(),
+                front.request_serial
+            );
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("EXTERNAL HARNESS {adapter:?} N{} source{:?} serial{} image{}: FP16={:?} WHITE Image={white:?} tinted={tinted:?}; current full key, immutable observation, warm stable\n", samples.value(), source.identity(), front.request_serial.value(), front.image_id, front.rgba)).unwrap();
+            last_image = Some(front.image_id);
+            values.push(front.rgba);
+        }
+        // E doubles before FP16 scene storage. Binary16 rounding commutes with
+        // power-of-two scaling in this normal range; final tone obeys
+        // T(2L)=2*T(L)/(1+T(L)). Enclose final half-ULPs and eight f32 operations.
+        let gamma8 = 8.0 * 2.0_f64.powi(-24) / (1.0 - 8.0 * 2.0_f64.powi(-24));
+        for k in 0..3 {
+            let a = f64::from(values[0][k]);
+            let b = f64::from(values[1][k]);
+            let half_ulp = |v: f64| 2.0_f64.powi(v.log2().floor() as i32 - 11);
+            let low = a - half_ulp(a) - gamma8;
+            let high = a + half_ulp(a) + gamma8;
+            let margin = half_ulp(b) + 4.0 * gamma8;
+            assert!(
+                (2.0 * low / (1.0 + low) - margin..=2.0 * high / (1.0 + high) + margin)
+                    .contains(&b)
+            );
+            // The sourced frame maps BLUE127's +X toward +Z. For this r1,
+            // m0, c.5 source, its positive Lambert term exceeds the old normal's.
+            assert!(values[2][k] > values[0][k]);
+        }
+        assert!(matches!(
+            viewport.pbr_front_pixel_for_test_harness(foreign, [16, 16]),
+            Err(PbrFrontProofError3D::MissingTarget(_))
+        ));
+        assert!(matches!(
+            viewport.pbr_front_pixel_for_test_harness(surface, [32, 16]),
+            Err(PbrFrontProofError3D::PixelOutOfBounds { .. })
+        ));
+        assert!(matches!(
+            renderer.registered_image_pixel_for_test_harness(
+                u64::MAX,
+                [0.5; 2],
+                [1.0; 4],
+                [1.0; 4]
+            ),
+            Err(TestHarnessImageProofError::MissingImage(_))
+        ));
+        assert!(matches!(
+            renderer.registered_image_pixel_for_test_harness(
+                last_image.unwrap(),
+                [f32::NAN, 0.5],
+                [1.0; 4],
+                [1.0; 4]
+            ),
+            Err(TestHarnessImageProofError::NonfiniteInput)
+        ));
+        let mut inactive = metrics;
+        inactive.activity = CustomRenderActivity::Inactive;
+        viewport.prepare_custom_render(&inactive);
+        assert!(
+            viewport
+                .pbr_front_pixel_for_test_harness(surface, [16, 16])
+                .is_err()
+        );
+        viewport.on_unmount();
+        renderer.drain_pending_image_registrations();
+        assert_eq!(
+            viewport.status_for(surface).unwrap().state(),
+            Viewport3DLifecycleState::Retired
+        );
+        assert!(matches!(
+            viewport.pbr_front_pixel_for_test_harness(surface, [16, 16]),
+            Err(PbrFrontProofError3D::NotCurrent)
+        ));
+        assert!(
+            renderer
+                .registered_image_pixel_for_test_harness(
+                    last_image.unwrap(),
+                    [0.5; 2],
+                    [1.0; 4],
+                    [1.0; 4]
+                )
+                .is_err()
+        );
+    }
+}

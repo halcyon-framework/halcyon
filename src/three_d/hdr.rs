@@ -489,6 +489,15 @@ impl HdrOutput3D {
             .front_texture_for_test()
             .unwrap()
     }
+
+    #[cfg(feature = "test-harness")]
+    pub(crate) fn front_for_test_harness(&self) -> Result<&wgpu::Texture, HdrError3D> {
+        self.pass
+            .as_ref()
+            .ok_or(HdrError3D::Target("retired output"))?
+            .front_texture_for_test()
+            .map_err(|_| HdrError3D::Target("withdrawn final front"))
+    }
     #[cfg(test)]
     pub(crate) fn swaps_for_test(&self) -> u64 {
         self.pass.as_ref().unwrap().swap_count()
