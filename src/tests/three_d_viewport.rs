@@ -2564,9 +2564,140 @@ fn r028_actual_mask_derivatives_precede_discard_and_helper_lanes_n1_n4() {
             0.0,
             "transparent green cannot contaminate straight Mask RGB"
         );
+
+        // HAL-R028-S2-MASK-HELPER-EDGE-ORDINARY-IMAGE-PRODUCTION-01:
+        // preserve the source-stage observer assertions above, then reuse its
+        // exact immutable source capture with observation disabled. These final
+        // FP16/Image samples do not directly measure helper-lane execution.
+        let adapter = renderer.headless_adapter_for_test().clone();
+        assert_eq!(adapter.backend, wgpu::Backend::Metal);
+        assert_eq!(adapter.name, "Apple M4 Max");
+        let old_status = viewport.status_for(metrics.surface_id).unwrap();
+        let old_committed = old_status.committed_material().unwrap();
+        let observed_source = old_committed.source().clone();
+        let old_serial = old_committed.request_serial().value();
+        let structural_revision = old_committed.structural_revision();
+        let model_revision = old_committed.model_revision();
+        let key = old_committed.target_key();
+        let view = old_committed.view();
+        let view_revision = old_committed.view_revision();
+        assert!(observed_source.observe);
+        let production_source = Arc::new(MaterialSceneSource3D {
+            snapshot: observed_source.snapshot.clone(),
+            model: observed_source.model.clone(),
+            hdr: crate::three_d::hdr::HdrSource3D {
+                identity: observed_source.hdr.identity,
+                revision: observed_source.hdr.revision.checked_add(1).unwrap(),
+                exposure_ev: observed_source.hdr.exposure_ev,
+                maximum_rgb: observed_source.hdr.maximum_rgb,
+            },
+            samples: observed_source.samples,
+            direct: observed_source.direct.clone(),
+            observe: false,
+            indirect: observed_source.indirect.clone(),
+        });
+        assert!(Arc::ptr_eq(
+            &production_source.snapshot,
+            &observed_source.snapshot
+        ));
+        assert!(Arc::ptr_eq(
+            &production_source.model,
+            &observed_source.model
+        ));
+        assert!(!production_source.observe);
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R028 MASK PRODUCTION PREDECLARED {adapter:?} N{n}: SAME snapshot/model/material/1024-square MaskBase chain/LinearMipLinear Clamp/cutoff.5/view32; observe=false HDR#{} rev{}; FP16(14,16)=RGBA0/ImageWHITE, FP16(15,16) alpha1/red(.199,.201), Image alpha255/red(0,255)/distinct from WHITE; independent emission[.25,.5,.75] unchanged, final green/blue are not asserted zero; source-stage green0 remains separate; WHITE tint/background at exact texel-center UVs\n",
+            production_source.hdr.identity, production_source.hdr.revision,
+        )).unwrap();
+        assert!(
+            viewport
+                .set_material_source_for_test(production_source.clone(), view_revision, view)
+                .unwrap()
+        );
+        r024_prepare(&mut viewport, &metrics);
+        assert!(
+            viewport
+                .material_observation_for_test(metrics.surface_id)
+                .is_none()
+        );
+        let status = viewport.status_for(metrics.surface_id).unwrap();
+        assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+        let requested = status.requested_material().unwrap();
+        let committed = status.committed_material().unwrap();
+        assert!(Arc::ptr_eq(requested.source(), &production_source));
+        assert!(Arc::ptr_eq(committed.source(), &production_source));
+        assert_eq!(committed.structural_revision(), structural_revision);
+        assert_eq!(committed.model_revision(), model_revision);
+        assert_eq!(committed.view(), view);
+        assert_eq!(committed.view_revision(), view_revision);
+        assert_eq!(committed.target_key(), key);
+        assert_eq!(requested.target_key(), key);
+        assert_eq!(key.surface_id(), metrics.surface_id);
+        assert_eq!(key.physical_render_extent(), PhysicalExtent::new(32, 32));
+        assert_eq!(key.color_format(), wgpu::TextureFormat::Rgba16Float);
+        assert_eq!(key.sample_count().value(), n);
+        let serial = committed.request_serial().value();
+        assert_eq!(serial, old_serial.checked_add(1).unwrap());
+        assert_eq!(requested.request_serial(), committed.request_serial());
+        let front = viewport
+            .target_texture_id_for_test(metrics.surface_id)
+            .unwrap();
+        let discarded = read_r027_fp16_at(
+            viewport.hdr_front_for_test(metrics.surface_id),
+            &gpu,
+            14,
+            16,
+        );
+        let surviving = read_r027_fp16_at(
+            viewport.hdr_front_for_test(metrics.surface_id),
+            &gpu,
+            15,
+            16,
+        );
+        renderer.drain_pending_image_registrations();
+        let discarded_image = renderer.render_registered_image_pixel_for_test(
+            front,
+            [14.5 / 32.0, 16.5 / 32.0],
+            [1.0; 4],
+            wgpu::Color::WHITE,
+        );
+        let surviving_image = renderer.render_registered_image_pixel_for_test(
+            front,
+            [15.5 / 32.0, 16.5 / 32.0],
+            [1.0; 4],
+            wgpu::Color::WHITE,
+        );
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R028 MASK PRODUCTION device={} backend={:?} N{n}: observe=false SAME snapshot/model {structural_revision:?}/{model_revision:?} HDR#{} rev{} request{serial} key={key:?} front#{front}; x14 FP16={discarded:?}/WHITE Image={discarded_image:?}; x15 FP16={surviving:?}/WHITE Image={surviving_image:?}\n",
+            adapter.name, adapter.backend, production_source.hdr.identity, production_source.hdr.revision,
+        )).unwrap();
+        assert_eq!(discarded, [0.0; 4]);
+        assert_eq!(surviving[3], 1.0);
+        assert!(surviving[0] > 0.199 && surviving[0] < 0.201);
+        assert_eq!(discarded_image, [255; 4]);
+        assert_eq!(surviving_image[3], 255);
+        assert!(surviving_image[0] > 0 && surviving_image[0] < 255);
+        assert_ne!(surviving_image, discarded_image);
+        assert_eq!(
+            viewport.target_texture_id_for_test(metrics.surface_id),
+            Some(front)
+        );
+        assert_eq!(
+            viewport
+                .status_for(metrics.surface_id)
+                .unwrap()
+                .committed_material()
+                .unwrap()
+                .request_serial()
+                .value(),
+            serial,
+        );
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
         gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+        let usage = context.resource_usage().unwrap();
+        assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
     }
 }
 
