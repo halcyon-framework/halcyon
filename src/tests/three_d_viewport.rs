@@ -982,6 +982,356 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         renderer.drain_pending_image_registrations();
         gpu.device.poll(wgpu::PollType::Wait).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
+
+        // HAL-R024-S2-PUBLIC-PRODUCTION-ABSENT-NORMAL-ROLE-DISCRIMINATOR-01:
+        // fixed source and comparator selected before execution. The original
+        // quad remains unchanged; absence uses an actual normal-only capture,
+        // and presence uses the existing B geometry with a real V2 normal role.
+        use crate::three_d as api;
+        let original_id = api::PbrOriginalIdentity3D {
+            source: 97000,
+            revision: 1,
+            node: 0,
+            mesh: 0,
+            primitive: 0,
+        };
+        let positions = [
+            [-1.0, -1.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [-1.0, 1.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0],
+        ];
+        let uv = [
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [1.0, 0.0],
+            [1.0, 1.0],
+            [0.0, 1.0],
+        ];
+        let absent_geometry = context
+            .admit_pbr_geometry(
+                api::PbrGeometryDescriptor3D {
+                    original: api::PbrOriginalGeometry3D {
+                        identity: original_id,
+                        vertices: (0..6)
+                            .map(|j| api::PbrOriginalVertex3D {
+                                position: positions[j],
+                                normal: [0.8, 0.0, 0.6],
+                                uv0: Some(uv[j]),
+                                color: Some([255; 4]),
+                            })
+                            .collect(),
+                        indices: GeometryIndices::Unindexed,
+                        signed_tangents: Arc::from([[-0.6, 0.0, 0.8, 1.0]; 6]),
+                        tangent_provenance: api::PbrTangentProvenance3D::Authored,
+                    },
+                    render: (0..6)
+                        .map(|j| api::PbrVertex3D {
+                            position: positions[j],
+                            normal: [0.8, 0.0, 0.6],
+                            uv0: uv[j],
+                            color: [255; 4],
+                            tangent: [-0.6, 0.0, 0.8, 1.0],
+                        })
+                        .collect(),
+                    render_indices: GeometryIndices::Unindexed,
+                    render_vertex_sources: Arc::from([0, 1, 2, 3, 4, 5]),
+                    triangles: (0..2)
+                        .map(|triangle| api::PbrTriangleCertificate3D {
+                            original: original_id,
+                            triangle,
+                            certificate_identity: 98001 + triangle as u64,
+                            certificate_revision: 1,
+                            frame: api::PbrFrameCertificate3D::NormalOnly {
+                                separator: [0.0, 0.0, 1.0],
+                                lower: [0.5; 3],
+                            },
+                        })
+                        .collect(),
+                    mapped: false,
+                    maximum_certificate_bytes: 65536,
+                    maximum_verification_items: 1000,
+                },
+                None,
+            )
+            .unwrap();
+        let mut role_images = [[0u8; 4]; 2];
+        for (index, present) in [false, true].into_iter().enumerate() {
+            let revision = 3 + index as u64;
+            let p = 2.0 * 128.0 / 255.0 - 1.0f64;
+            let predicted_n_dot_l = if present {
+                (-0.8 + 0.6 * (0.6 + 0.8 * p)) / (p * p + 2.0).sqrt()
+            } else {
+                0.36
+            };
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "PUBLIC PBR NORMAL ROLE PREDECLARED N{n} present={present}: original tilted quad/identity model; L[0,.8,.6] E1; observe=false; ideal_source_predicted_n_dot_l={predicted_n_dot_l}; target32x32 pixel(16,16); ABSENT normal-only red>=1/64/ImageRed>PRESENT, PRESENT V2[128,255,255,255] FP16/ImageRGB0; opaque alpha1/255\n",
+            )).unwrap();
+            let mut material =
+                api::PbrMaterialDescriptor3D::new(98200, revision, api::PbrSamplingFamily3D::V2);
+            material.base_rgba = [0.5, 0.5, 0.5, 1.0];
+            material.metallic = 0.0;
+            material.roughness = 1.0;
+            material.normal_scale = 1.0;
+            material.emissive_rgb = [0.0; 3];
+            material.alpha_mode = api::PbrAlphaMode3D::Opaque;
+            material.double_sided = false;
+            assert!(material.roles.normal.is_none());
+            assert!(!material.required.normal);
+            if present {
+                let pixel = [128, 255, 255, 255];
+                let original: Arc<[u8]> = pixel.repeat(4).into();
+                let mut bytes = original.to_vec();
+                bytes.extend(pixel);
+                let bytes: Arc<[u8]> = bytes.into();
+                let input = Arc::new(api::PbrMipChainDescriptor3D {
+                    role: api::PbrMipRole3D::Normal,
+                    format: api::TextureFormat3D::Rgba8Unorm,
+                    levels: Arc::from([
+                        api::PbrMipLevel3D {
+                            width: 2,
+                            height: 2,
+                            offset: 0,
+                            bytes: 16,
+                        },
+                        api::PbrMipLevel3D {
+                            width: 1,
+                            height: 1,
+                            offset: 16,
+                            bytes: 4,
+                        },
+                    ]),
+                    provenance: api::PbrMipProvenance3D {
+                        image_identity: 98100,
+                        content_revision: 1,
+                        producer_identity: 98110,
+                        producer_revision: 1,
+                        generator_identity: 98111,
+                        generator_revision: 1,
+                        generator: api::PbrMipGenerator3D::RecursiveStoredAreaR028V1,
+                        origin: api::PbrImageOrigin3D::TopLeft,
+                        uv_set: 0,
+                        work: 4,
+                        error_bound: 0.5,
+                        original,
+                        derived: Arc::downgrade(&bytes),
+                    },
+                    texels: bytes,
+                });
+                let sampler = context
+                    .admit_pbr_mip_sampler(
+                        api::PbrMipSamplerDescriptor3D {
+                            identity: 98120,
+                            revision: 1,
+                            image_identity: input.provenance.image_identity,
+                            image_revision: 1,
+                            u: api::SamplerAddressMode::ClampToEdge,
+                            v: api::SamplerAddressMode::ClampToEdge,
+                            mag: api::SamplerFilterMode::Linear,
+                            min: api::PbrMipMin3D::LinearMipLinear,
+                            extent: [2, 2],
+                        },
+                        None,
+                    )
+                    .unwrap();
+                let texture = context.admit_pbr_mip_chain(input, None).unwrap();
+                material.roles.normal = Some(api::PbrRoleBinding3D::V2 { texture, sampler });
+            }
+            assert_eq!(material.roles.normal.is_some(), present);
+            let material = context.admit_pbr_material(material, None).unwrap();
+            let snapshot = context
+                .admit_pbr_snapshot(
+                    StructuralRevision::new(revision),
+                    vec![api::PbrDrawPacket3D {
+                        geometry: if present {
+                            geometry.clone()
+                        } else {
+                            absent_geometry.clone()
+                        },
+                        material,
+                        raster: RasterMode::SingleSided,
+                        stable_ordinal: 0,
+                    }],
+                )
+                .unwrap();
+            let model = context
+                .admit_pbr_model(
+                    &snapshot,
+                    ModelRevision::new(revision),
+                    vec![r024_identity()],
+                )
+                .unwrap();
+            let direct = api::PbrDirectSource3D::capture(
+                api::PbrDirectDescriptor3D {
+                    identity: 98300,
+                    revision,
+                    meters_per_scene_unit: 1.0,
+                    directional: Some(api::PbrDirectionalLight3D {
+                        surface_to_source: [0.0, 0.8, 0.6],
+                        irradiance: [1.0; 3],
+                        shadow_far_m: 8.0,
+                    }),
+                    points: Arc::from([]),
+                    spots: Arc::from([]),
+                },
+                &snapshot,
+                &model,
+            )
+            .unwrap();
+            // Same full ideal evaluator bound: r=1, E=1, emission/E/G=0.
+            let source = context
+                .admit_pbr_scene(api::PbrSceneDescriptor3D {
+                    snapshot,
+                    model,
+                    hdr: api::PbrHdrSource3D {
+                        identity: 98400,
+                        revision,
+                        exposure_ev: 0.0,
+                        maximum_rgb: [4.0; 3],
+                    },
+                    samples: SampleCount3D::try_new(n).unwrap(),
+                    direct: Some(direct),
+                    indirect: None,
+                })
+                .unwrap();
+            let rect = RectF::new(0.0, 0.0, 34.0, 34.0);
+            let mut compositor = Compositor::new(rect);
+            let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+            renderer
+                .register_headless_render_target(surface, (34, 34), 1.0)
+                .unwrap();
+            let metrics = active_metrics_for_surface(surface, 32, 32, 1.0);
+            let mut viewport = Viewport3D::new_pbr(
+                context.clone(),
+                source.clone(),
+                Viewport3DViewRevision::new(1),
+                r025_view(),
+            )
+            .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
+                None,
+                0,
+            );
+            let child = tree.add_child(root, Box::new(viewport), None, 0);
+            tree.replace_widget_only(
+                root,
+                Box::new(
+                    Panel::new(child)
+                        .with_padding(0.0)
+                        .with_background(crate::core::paint::Color::WHITE),
+                ),
+            );
+            let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(34.0, 34.0)),
+                &Theme::default(),
+                &mut FontManagerTextEngine::new(),
+                &IconRegistry::new(&[]),
+                CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(34, 34), 1.0).unwrap(),
+            );
+            let viewport = tree_viewport(&tree, child);
+            assert!(viewport.material_observation_for_test(surface).is_none());
+            let status = viewport.status_for(surface).unwrap();
+            assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+            assert!(status.requested().is_none() && status.committed().is_none());
+            let requested = status.pbr_requested().unwrap();
+            let committed = status.pbr_committed().unwrap();
+            assert!(requested.source().same_identity(&source));
+            assert!(committed.source().same_identity(&source));
+            assert_eq!(
+                committed.structural_revision(),
+                StructuralRevision::new(revision)
+            );
+            assert_eq!(committed.model_revision(), ModelRevision::new(revision));
+            assert_eq!(committed.view(), r025_view());
+            assert_eq!(committed.view_revision(), Viewport3DViewRevision::new(1));
+            assert_eq!(committed.view_revision(), requested.view_revision());
+            assert_eq!(committed.request_serial(), requested.request_serial());
+            let request = committed.request_serial().value();
+            assert!(request > 0);
+            let key = committed.target_key();
+            assert_eq!(key, requested.target_key());
+            assert_eq!(key.surface_id(), surface);
+            assert_eq!(key.physical_render_extent(), PhysicalExtent::new(32, 32));
+            assert_eq!(key.color_format(), wgpu::TextureFormat::Rgba16Float);
+            assert_eq!(key.sample_count().value(), n);
+            let front = viewport.target_texture_id_for_test(surface).unwrap();
+            let pixel = read_r027_fp16_at(viewport.hdr_front_for_test(surface), &gpu, 16, 16);
+            let admission = viewport.custom_render_admission().unwrap();
+            let mut bindings = CustomRenderPresentationBindings::default();
+            bindings
+                .publish_for_target(
+                    surface,
+                    admission.presentation_id(),
+                    admission.presentation_binding(front),
+                )
+                .unwrap();
+            let mut scene = SceneGraph::new();
+            scene.root = frame.scene_root;
+            let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+                &std::collections::HashMap::from([(surface, scene)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &bindings,
+                |_| 1.0,
+                0,
+            );
+            renderer.drain_pending_image_registrations();
+            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "PUBLIC PBR NORMAL ROLE PRODUCTION device={} backend={:?} N{n} present={present}: observe=false original={original_id:?} structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; ordinary WHITE Image={image:?}\n",
+                adapter.name, adapter.backend,
+            )).unwrap();
+            assert_eq!(
+                pixel[3], 1.0,
+                "covered opaque normal role N{n} present={present}"
+            );
+            assert_eq!(
+                image[3], 255,
+                "opaque ordinary Image N{n} present={present}"
+            );
+            if present {
+                assert_eq!(pixel[..3], [0.0; 3], "present mapped N.L branch N{n}");
+                assert_eq!(image[..3], [0; 3], "present mapped ordinary Image N{n}");
+            } else {
+                assert!(
+                    pixel[0] >= 1.0 / 64.0,
+                    "preselected absent normal response N{n}"
+                );
+            }
+            assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+            assert_eq!(
+                viewport
+                    .status_for(surface)
+                    .unwrap()
+                    .pbr_committed()
+                    .unwrap()
+                    .request_serial()
+                    .value(),
+                request
+            );
+            role_images[index] = image;
+            drop(compiled);
+            drop(tree);
+            drop(source);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), (0, 0));
+            let usage = context.resource_usage().unwrap();
+            assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
+        }
+        assert!(
+            role_images[0][0] > role_images[1][0],
+            "preselected absent/present ordinary Image separation N{n}: {role_images:?}"
+        );
     }
 }
 
