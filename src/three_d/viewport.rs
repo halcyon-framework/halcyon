@@ -1413,25 +1413,7 @@ impl Viewport3D {
                 return CustomRenderPreparationOutcome::default();
             };
             target.last_metrics = Some(*metrics);
-            // Switching only the private final format/family can retain the
-            // original compatible Legacy front until Material publication.
-            let legacy_to_material =
-                matches!(self.requested.source, RequestedSource3D::Material(_))
-                    && target
-                        .status
-                        .committed
-                        .as_ref()
-                        .and_then(RetainedSourceTuple3D::legacy)
-                        .is_some_and(|old| {
-                            old.request_kind.hdr_source().is_none()
-                                && old.target_key.participant_identity == key.participant_identity
-                                && old.target_key.context_identity == key.context_identity
-                                && old.target_key.surface_id == key.surface_id
-                                && old.target_key.physical_render_extent
-                                    == key.physical_render_extent
-                                && old.target_key.sample_count == key.sample_count
-                        });
-            if target.key.is_some_and(|current| current != key) && !legacy_to_material {
+            if target.key.is_some_and(|current| current != key) {
                 publication_changed = target.sampleable_texture_id().is_some();
                 target.retire_incompatible();
             }

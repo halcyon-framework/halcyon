@@ -2646,6 +2646,22 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
         .unwrap()
         .clone();
     let original_id = viewport.target_texture_id_for_test(surface).unwrap();
+    assert_eq!(
+        original.target_key().color_format(),
+        wgpu::TextureFormat::Bgra8UnormSrgb
+    );
+    let image_scene = |presentation_id| {
+        let mut scene = SceneBuilder::new();
+        scene.push_target_bound_image(
+            rect,
+            presentation_id,
+            RectF::new(0.0, 0.0, 1.0, 1.0),
+            crate::core::scene::Color::WHITE,
+            0,
+            None,
+        );
+        scene.build()
+    };
     let compose = |v: &Viewport3D, renderer: &mut WgpuRenderer| {
         let admission = v.custom_render_admission().unwrap();
         let mut bindings = CustomRenderPresentationBindings::default();
@@ -2657,10 +2673,7 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
             )
             .unwrap();
         let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
-            &std::collections::HashMap::from([(
-                surface,
-                target_bound_scene(admission.presentation_id()),
-            )]),
+            &std::collections::HashMap::from([(surface, image_scene(admission.presentation_id()))]),
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
             &bindings,
@@ -2694,29 +2707,24 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
         .set_material_source(candidate.clone(), Viewport3DViewRevision::new(1), view)
         .unwrap();
     let before = custom_render_audit::snapshot();
-    assert!(
-        !viewport
-            .prepare_custom_render(&metrics)
-            .front_publication_changed
-    );
+    let withdrawal = viewport.prepare_custom_render(&metrics);
+    assert!(withdrawal.front_publication_changed);
+    assert!(withdrawal.presentation_binding().is_none());
     assert_eq!(
         custom_render_audit::snapshot().custom_submissions,
         before.custom_submissions
     );
     let failed = viewport.status_for(surface).unwrap();
-    assert_eq!(failed.state(), Viewport3DLifecycleState::FailedWithLastGood);
-    assert!(failed.requested().is_none());
+    assert_eq!(failed.state(), Viewport3DLifecycleState::ReadyWithoutCommit);
+    assert!(failed.requested().is_none() && failed.committed().is_none());
+    let requested = failed.requested_material().unwrap();
     assert_eq!(
-        failed.committed().unwrap().request_serial(),
-        original.request_serial()
+        requested.target_key().color_format(),
+        wgpu::TextureFormat::Rgba16Float
     );
-    assert!(
-        failed
-            .committed()
-            .unwrap()
-            .snapshot()
-            .same_identity(original.snapshot())
-    );
+    assert_ne!(requested.target_key(), original.target_key());
+    assert_eq!(requested.model_revision(), ModelRevision::new(2));
+    let failed_serial = requested.request_serial();
     assert!(Arc::ptr_eq(
         failed.requested_material().unwrap().source(),
         &candidate
@@ -2730,11 +2738,45 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
         viewport.material_failure_for_test(surface),
         Some(crate::three_d::pbr::PbrError3D::Math(_))
     ));
-    assert_eq!(
-        viewport.target_texture_id_for_test(surface),
-        Some(original_id)
+    assert!(viewport.target_texture_id_for_test(surface).is_none());
+    assert!(
+        viewport
+            .current_prepared_target()
+            .unwrap()
+            .committed_ray(0.5, 0.5)
+            .unwrap()
+            .is_none()
     );
-    assert_eq!(compose(&viewport, &mut renderer), red);
+    // The old red texture may remain under deferred GPU custody, but no
+    // current binding can expose it to the ordinary Image draw plan.
+    let admission = viewport.custom_render_admission().unwrap();
+    let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+        &std::collections::HashMap::from([(surface, image_scene(admission.presentation_id()))]),
+        compositor.snapshot_multi(),
+        &mut MeshCache::new(),
+        &CustomRenderPresentationBindings::default(),
+        |_| 1.0,
+        0,
+    );
+    assert!(draw_plan_image_texture(&plan, surface).is_none());
+    let failure = viewport.material_failure_for_test(surface).cloned();
+    let unchanged_before = custom_render_audit::snapshot();
+    let unchanged = viewport.prepare_custom_render(&metrics);
+    assert!(!unchanged.front_publication_changed && unchanged.presentation_binding().is_none());
+    assert_eq!(custom_render_audit::snapshot(), unchanged_before);
+    assert_eq!(
+        viewport.material_failure_for_test(surface),
+        failure.as_ref()
+    );
+    assert_eq!(
+        viewport
+            .status_for(surface)
+            .unwrap()
+            .requested_material()
+            .unwrap()
+            .request_serial(),
+        failed_serial
+    );
     let valid = r024_source(
         &context,
         super::three_d_geometry::r024_vertices(),
@@ -2753,6 +2795,24 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
     assert_ne!(material_id, original_id);
     let green = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
     assert_eq!(green, [0.0, 0.5, 0.0, 1.0]);
+    let committed = viewport
+        .status_for(surface)
+        .unwrap()
+        .committed_material()
+        .unwrap();
+    assert!(Arc::ptr_eq(committed.source(), &valid));
+    assert_eq!(committed.model_revision(), ModelRevision::new(3));
+    assert_eq!(
+        committed.target_key().color_format(),
+        wgpu::TextureFormat::Rgba16Float
+    );
+    assert_eq!(committed.target_key().sample_count(), SampleCount3D::ONE);
+    let green_image = compose(&viewport, &mut renderer);
+    assert_eq!(green_image, [0, 188, 0, 255]);
+    std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+        "TARGET FORMAT {:?}->{:?}: incompatible Legacy red {red:?} withdrawn, no binding/Image/ray; repeated failure stable; Material700/3 FP16={green:?} Image={green_image:?}\n",
+        original.target_key().color_format(), committed.target_key().color_format(),
+    )).unwrap();
     let other = active_metrics(91002, 24, 20, 1.0);
     r024_prepare(&mut viewport, &other);
     assert_eq!(viewport.target_statuses().len(), 2);
@@ -2777,6 +2837,10 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
     let failed = viewport.status_for(surface).unwrap();
     assert_eq!(failed.state(), Viewport3DLifecycleState::FailedWithLastGood);
     assert!(failed.requested().is_none() && failed.committed().is_none());
+    assert_eq!(
+        failed.requested_material().unwrap().target_key(),
+        failed.committed_material().unwrap().target_key(),
+    );
     assert!(Arc::ptr_eq(
         failed.requested_material().unwrap().source(),
         &invalid
