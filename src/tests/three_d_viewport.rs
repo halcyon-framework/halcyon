@@ -2227,10 +2227,12 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
     use crate::three_d::{SamplerAddressMode::Repeat, SamplerFilterMode::Linear};
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
         .expect("UNVERIFIED R028: actual numeric/target Device required");
+    let adapter = renderer.headless_adapter_for_test().clone();
     let gpu = renderer.gpu_resources();
     let successor = |context: &Context3D,
                      old: &MaterialSceneSource3D,
                      vertices: Vec<PbrVertexSource3D>,
+                     placement: ModelPlacement3,
                      revision: u64| {
         let packets = old.snapshot.source_packets();
         let MaterialPacketSource3D::PbrMaterial {
@@ -2263,7 +2265,7 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
             .admit_material_model(
                 snapshot.clone(),
                 ModelRevision::new(revision),
-                vec![r024_identity()],
+                vec![placement],
             )
             .unwrap();
         Arc::new(MaterialSceneSource3D {
@@ -2329,7 +2331,13 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
             let v = p::decode(byte);
             assert!((f64::from(initial[c]) - v / (1.0 + v)).abs() < 0.001);
         }
-        let large = successor(&context, &zero, r028_quad([4096.0; 2], [0.0; 2]), 2);
+        let large = successor(
+            &context,
+            &zero,
+            r028_quad([4096.0; 2], [0.0; 2]),
+            r024_identity(),
+            2,
+        );
         viewport
             .set_material_source_for_test(
                 large.clone(),
@@ -2381,43 +2389,60 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
         r024_prepare(&mut viewport, &resized);
         assert_eq!(crate::three_d::audit::snapshot(), before);
         assert_eq!(context.resource_usage().unwrap(), usage);
-        // Source UVs are finite, but their squared physical gradient magnitude
-        // is not representable in this admitted f32 sampling domain. Refuse on
-        // the host before any shader invocation or content upload, not afterward.
-        let invalid = successor(&context, &next, r028_quad([f32::MAX / 4.0; 2], [0.0; 2]), 4);
+        // A whole-triangle UV span is not a source-invalid GPU derivative.
+        // Keep the same finite4096 UVs, but submit a genuinely host-invalid
+        // vertex transform: finite local x=-f32::MAX times proper uniform2.
+        // material_frame_bytes rejects the actual f32 product BEFORE the UV
+        // qualifier, so the truthful error is its existing Association cause.
+        let mut invalid_vertices = r028_quad([4096.0; 2], [0.0; 2]);
+        for vertex in &mut invalid_vertices {
+            vertex.position = point(
+                vertex.position.x() * f32::MAX,
+                vertex.position.y(),
+                vertex.position.z(),
+            );
+        }
+        let invalid_placement = ModelPlacement3::try_new(
+            WorldPoint3::origin(),
+            Orientation3::identity(),
+            PositiveScale3::try_new(2.0, 2.0, 2.0).unwrap(),
+        )
+        .unwrap();
+        let original_x = invalid_vertices[0].position.x();
+        assert_eq!(original_x, -f32::MAX);
+        let ideal_world_x = f64::from(original_x) * 2.0;
+        assert!(ideal_world_x < -f64::from(f32::MAX));
+        assert!(!(original_x * 2.0).is_finite());
+        let invalid = successor(&context, &next, invalid_vertices, invalid_placement, 4);
+        let last_good_id = viewport
+            .target_texture_id_for_test(metrics.surface_id)
+            .unwrap();
+        renderer.drain_pending_image_registrations();
+        let last_good_image = renderer.render_registered_image_pixel_for_test(
+            last_good_id,
+            [0.5; 2],
+            [1.0; 4],
+            wgpu::Color::TRANSPARENT,
+        );
         viewport
             .set_material_source_for_test(invalid, Viewport3DViewRevision::new(1), r024_view(2.0))
             .unwrap();
         let before = crate::three_d::audit::snapshot();
         let swaps = viewport.hdr_swaps_for_test(metrics.surface_id);
         viewport.prepare_custom_render(&resized);
-        let Some(crate::three_d::pbr::PbrError3D::UvGradient(failure)) =
-            viewport.material_failure_for_test(metrics.surface_id)
-        else {
-            panic!("expected attributed UV failure")
-        };
-        assert_eq!(failure.packet, 0);
-        assert_eq!(failure.ordinal, 0);
-        assert_eq!(
-            failure.original, None,
-            "old source has no invented certified identity"
+        let failure = viewport
+            .material_failure_for_test(metrics.surface_id)
+            .expect("actual host vertex-transform failure");
+        assert!(
+            matches!(
+                failure,
+                crate::three_d::pbr::PbrError3D::Association("nonfinite checked vertex transform")
+            ),
+            "unexpected host failure: {failure:?}"
         );
-        assert_eq!(failure.triangle, Some(0));
-        assert_eq!(failure.render_triangle, Some(0));
-        assert_eq!(
-            failure.shadow_face, None,
-            "main scene refuses before shadow preparation"
-        );
-        assert_eq!(failure.extent, [16, 16]);
-        assert_eq!(failure.role_extent, [2, 2]);
-        assert!(failure.bounds_bits.is_some());
-        assert!(failure.determinant_bits.is_some());
-        assert!(failure.helper_q_min_bits.is_some());
         assert_eq!(
             viewport.pbr_failure(metrics.surface_id),
-            Some(crate::three_d::PbrSourceError3D::from(
-                crate::three_d::pbr::PbrError3D::UvGradient(failure.clone())
-            ))
+            Some(crate::three_d::PbrSourceError3D::from(failure.clone()))
         );
         assert_eq!(
             viewport.status_for(metrics.surface_id).unwrap().state(),
@@ -2435,6 +2460,21 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
             read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu),
             initial
         );
+        assert_eq!(
+            viewport.target_texture_id_for_test(metrics.surface_id),
+            Some(last_good_id)
+        );
+        renderer.drain_pending_image_registrations();
+        assert_eq!(
+            renderer.render_registered_image_pixel_for_test(
+                last_good_id,
+                [0.5; 2],
+                [1.0; 4],
+                wgpu::Color::TRANSPARENT,
+            ),
+            last_good_image,
+            "the actual ordinary Image must retain the complete last-good front"
+        );
         for value in [f32::NAN, f32::INFINITY] {
             assert!(crate::three_d::TextureCoordinate2::try_new(value, 0.0).is_err());
         }
@@ -2442,6 +2482,10 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
         renderer.drain_pending_image_registrations();
         gpu.device.poll(wgpu::PollType::Wait).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R028 viewport host prewrite/last-good: {adapter:?}; initialN{n} failedTargetN{} at16x16; finite local_x={original_x} scale2 ideal_world_x={ideal_world_x} exceeds binary32; exact Association(nonfinite checked vertex transform); no new encode/HDR swap; retained exact prior source Image#{last_good_id} RGBA8={last_good_image:?} FP16={initial:?}; zero/4096 UV, sample/resize/inactive/retirement checks passed; no original Vera GPU claim\n",
+            next.samples,
+        )).unwrap();
     }
 }
 
