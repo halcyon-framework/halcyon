@@ -655,7 +655,7 @@ fn r028_actual_120_frame_multiscale_temporal_reprojected_area_reference_n1_n4() 
             let request = viewport
                 .status_for(metrics.surface_id)
                 .unwrap()
-                .committed()
+                .committed_material()
                 .unwrap()
                 .request_serial()
                 .value();
@@ -2428,9 +2428,483 @@ fn r024_viewport(
     )
     .unwrap();
     viewport
-        .set_material_source_for_test(source, Viewport3DViewRevision::new(1), view)
+        .set_material_source(source, Viewport3DViewRevision::new(1), view)
         .unwrap();
     viewport
+}
+
+#[test]
+fn material_writer_unlinked_truthful_source_family_fp16_image_n1_n4() {
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("non-test material writer proof requires an actual Device");
+    let gpu = renderer.gpu_resources();
+    let adapter = renderer.headless_adapter_for_test().clone();
+    #[cfg(target_os = "macos")]
+    assert_eq!(adapter.backend, wgpu::Backend::Metal);
+    for n in [1, 4] {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        // The old constructor's empty Legacy 1/1 cannot describe this real
+        // Material triangle 2/2. The production setter must replace its family.
+        let legacy = context
+            .admit_render_snapshot(RenderSnapshotDescriptor::new(
+                StructuralRevision::new(1),
+                vec![],
+            ))
+            .unwrap();
+        let legacy_model = context
+            .admit_model_state(
+                &legacy,
+                ModelStateDescriptor::new(ModelRevision::new(1), vec![]),
+            )
+            .unwrap();
+        let view = r024_view(2.0);
+        let mut viewport = Viewport3D::new(
+            context.clone(),
+            Viewport3DViewRevision::new(1),
+            view,
+            legacy,
+            legacy_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+        let mut material = PbrMaterialSource3D::defaults(91001, 1);
+        material.emissive_rgb = [1.0, 0.5, 0.25];
+        let source = r024_source(
+            &context,
+            super::three_d_geometry::r024_vertices(),
+            material,
+            n,
+            false,
+            r024_identity(),
+            2,
+        );
+        assert!(
+            viewport
+                .set_material_source(source.clone(), Viewport3DViewRevision::new(1), view,)
+                .unwrap()
+        );
+        assert!(
+            !viewport
+                .set_material_source(source.clone(), Viewport3DViewRevision::new(1), view,)
+                .unwrap()
+        );
+        let rect = RectF::new(0.0, 0.0, 32.0, 32.0);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(surface, (32, 32), 1.0)
+            .unwrap();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
+            None,
+            0,
+        );
+        let child = tree.add_child(root, Box::new(viewport), None, 0);
+        tree.replace_widget_only(
+            root,
+            Box::new(
+                Panel::new(child)
+                    .with_padding(0.0)
+                    .with_background(crate::core::paint::Color::WHITE),
+            ),
+        );
+        let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(32.0, 32.0)),
+            &Theme::default(),
+            &mut FontManagerTextEngine::new(),
+            &IconRegistry::new(&[]),
+            CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(32, 32), 1.0).unwrap(),
+        );
+        let viewport = tree_viewport(&tree, child);
+        let status = viewport.status_for(surface).unwrap();
+        assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+        assert!(status.requested().is_none() && status.committed().is_none());
+        assert!(status.failure().is_none() && status.device_failure().is_none());
+        let requested = status.requested_material().unwrap();
+        let committed = status.committed_material().unwrap();
+        assert_eq!(requested.request_serial(), committed.request_serial());
+        assert_eq!(committed.structural_revision(), StructuralRevision::new(2));
+        assert_eq!(committed.model_revision(), ModelRevision::new(2));
+        assert_eq!(committed.view_revision(), Viewport3DViewRevision::new(1));
+        assert_eq!(committed.view(), view);
+        assert_eq!(committed.target_key().sample_count().value(), n);
+        assert!(Arc::ptr_eq(committed.source(), &source));
+        assert!(viewport.material_observation_for_test(surface).is_none());
+        assert_eq!(viewport.target_statuses().len(), 1);
+        let target = viewport.current_prepared_target().unwrap();
+        assert_eq!(target.surface_id(), surface);
+        assert_eq!(
+            target.committed_ray(0.5, 0.5).unwrap().unwrap().origin(),
+            view.pose().translation()
+        );
+        let domain = crate::three_d::LocalDomainId3::new(1);
+        assert!(target.committed_domain(domain).is_none());
+        assert!(
+            target
+                .committed_domain_ray(domain, 0.5, 0.5)
+                .unwrap()
+                .is_none()
+        );
+        let final_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+        for (actual, expected) in final_pixel.into_iter().zip([0.5, 1.0 / 3.0, 0.2, 1.0]) {
+            assert!((actual - expected).abs() < 0.0003);
+        }
+        let admission = viewport.custom_render_admission().unwrap();
+        let mut bindings = CustomRenderPresentationBindings::default();
+        bindings
+            .publish_for_target(
+                surface,
+                admission.presentation_id(),
+                admission
+                    .presentation_binding(viewport.target_texture_id_for_test(surface).unwrap()),
+            )
+            .unwrap();
+        let mut scene = SceneGraph::new();
+        scene.root = frame.scene_root;
+        let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+            &std::collections::HashMap::from([(surface, scene)]),
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            &bindings,
+            |_| 1.0,
+            0,
+        );
+        renderer.drain_pending_image_registrations();
+        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
+        for c in 0..3 {
+            let encoded = f32::from(image[c]) / 255.0;
+            let linear = if encoded <= 0.04045 {
+                encoded / 12.92
+            } else {
+                ((encoded + 0.055) / 1.055).powf(2.4)
+            };
+            assert!((linear - final_pixel[c]).abs() < 0.01);
+        }
+        assert_eq!(image[3], 255);
+        drop(compiled);
+        let before = custom_render_audit::snapshot();
+        let metrics = viewport
+            .current_prepared_target()
+            .unwrap()
+            .metrics()
+            .unwrap();
+        let viewport = tree
+            .node_mut(child)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Viewport3D>()
+            .unwrap();
+        assert!(
+            !viewport
+                .prepare_custom_render(&metrics)
+                .front_publication_changed
+        );
+        assert_eq!(custom_render_audit::snapshot(), before);
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "UNLINKED non-test owner N{n}: {adapter:?}; Material2/2 HDR700/2; FP16={final_pixel:?} Image={image:?}; public Legacy=None; warm GPU work=0\n",
+        )).unwrap();
+        drop(tree);
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+    }
+}
+
+#[test]
+fn material_writer_last_good_families_target_currentness_and_retirement() {
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("material family/last-good proof requires an actual Device");
+    let gpu = renderer.gpu_resources();
+    let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+    let view = r024_view(2.0);
+    let legacy = snapshot(&context, 1, [1.0, 0.0, 0.0], RasterMode::SingleSided, true);
+    let mut viewport = make_viewport(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        legacy,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let rect = RectF::new(0.0, 0.0, 32.0, 32.0);
+    let mut compositor = Compositor::new(rect);
+    let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+    renderer
+        .register_headless_render_target(surface, (32, 32), 1.0)
+        .unwrap();
+    let metrics = active_metrics_for_surface(surface, 32, 32, 1.0);
+    viewport.prepare_custom_render(&metrics);
+    let original = viewport
+        .status_for(surface)
+        .unwrap()
+        .committed()
+        .unwrap()
+        .clone();
+    let original_id = viewport.target_texture_id_for_test(surface).unwrap();
+    let compose = |v: &Viewport3D, renderer: &mut WgpuRenderer| {
+        let admission = v.custom_render_admission().unwrap();
+        let mut bindings = CustomRenderPresentationBindings::default();
+        bindings
+            .publish_for_target(
+                surface,
+                admission.presentation_id(),
+                admission.presentation_binding(v.target_texture_id_for_test(surface).unwrap()),
+            )
+            .unwrap();
+        let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+            &std::collections::HashMap::from([(
+                surface,
+                target_bound_scene(admission.presentation_id()),
+            )]),
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            &bindings,
+            |_| 1.0,
+            0,
+        );
+        renderer.drain_pending_image_registrations();
+        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        render_compiled_surface_center_pixel(renderer, &compiled, surface)
+    };
+    let red = compose(&viewport, &mut renderer);
+    assert_eq!(red, [255, 0, 0, 255]);
+    let mut material = PbrMaterialSource3D::defaults(91002, 1);
+    material.emissive_rgb = [0.0, 1.0, 0.0];
+    let unrepresentable = ModelPlacement3::try_new(
+        WorldPoint3::try_new(1.0e300, 0.0, 0.0).unwrap(),
+        Orientation3::identity(),
+        PositiveScale3::one(),
+    )
+    .unwrap();
+    let candidate = r024_source(
+        &context,
+        super::three_d_geometry::r024_vertices(),
+        material.clone(),
+        1,
+        false,
+        unrepresentable,
+        2,
+    );
+    viewport
+        .set_material_source(candidate.clone(), Viewport3DViewRevision::new(1), view)
+        .unwrap();
+    let before = custom_render_audit::snapshot();
+    assert!(
+        !viewport
+            .prepare_custom_render(&metrics)
+            .front_publication_changed
+    );
+    assert_eq!(
+        custom_render_audit::snapshot().custom_submissions,
+        before.custom_submissions
+    );
+    let failed = viewport.status_for(surface).unwrap();
+    assert_eq!(failed.state(), Viewport3DLifecycleState::FailedWithLastGood);
+    assert!(failed.requested().is_none());
+    assert_eq!(
+        failed.committed().unwrap().request_serial(),
+        original.request_serial()
+    );
+    assert!(
+        failed
+            .committed()
+            .unwrap()
+            .snapshot()
+            .same_identity(original.snapshot())
+    );
+    assert!(Arc::ptr_eq(
+        failed.requested_material().unwrap().source(),
+        &candidate
+    ));
+    assert!(failed.committed_material().is_none());
+    assert!(
+        failed.failure().is_none(),
+        "Material math failure has no invented legacy error"
+    );
+    assert!(matches!(
+        viewport.material_failure_for_test(surface),
+        Some(crate::three_d::pbr::PbrError3D::Math(_))
+    ));
+    assert_eq!(
+        viewport.target_texture_id_for_test(surface),
+        Some(original_id)
+    );
+    assert_eq!(compose(&viewport, &mut renderer), red);
+    let valid = r024_source(
+        &context,
+        super::three_d_geometry::r024_vertices(),
+        material.clone(),
+        1,
+        false,
+        r024_identity(),
+        3,
+    );
+    viewport
+        .set_material_source(valid.clone(), Viewport3DViewRevision::new(1), view)
+        .unwrap();
+    r024_prepare(&mut viewport, &metrics);
+    assert!(viewport.status_for(surface).unwrap().committed().is_none());
+    let material_id = viewport.target_texture_id_for_test(surface).unwrap();
+    assert_ne!(material_id, original_id);
+    let green = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+    assert_eq!(green, [0.0, 0.5, 0.0, 1.0]);
+    let other = active_metrics(91002, 24, 20, 1.0);
+    r024_prepare(&mut viewport, &other);
+    assert_eq!(viewport.target_statuses().len(), 2);
+    let invalid = r024_source(
+        &context,
+        super::three_d_geometry::r024_vertices(),
+        material.clone(),
+        1,
+        false,
+        unrepresentable,
+        4,
+    );
+    let moved_view = r024_view(3.0);
+    viewport
+        .set_material_source(invalid.clone(), Viewport3DViewRevision::new(2), moved_view)
+        .unwrap();
+    assert!(
+        !viewport
+            .prepare_custom_render(&metrics)
+            .front_publication_changed
+    );
+    let failed = viewport.status_for(surface).unwrap();
+    assert_eq!(failed.state(), Viewport3DLifecycleState::FailedWithLastGood);
+    assert!(failed.requested().is_none() && failed.committed().is_none());
+    assert!(Arc::ptr_eq(
+        failed.requested_material().unwrap().source(),
+        &invalid
+    ));
+    assert!(Arc::ptr_eq(
+        failed.committed_material().unwrap().source(),
+        &valid
+    ));
+    assert_eq!(
+        failed.committed_material().unwrap().model_revision(),
+        ModelRevision::new(3)
+    );
+    assert_eq!(
+        failed.requested_material().unwrap().model_revision(),
+        ModelRevision::new(4)
+    );
+    assert_eq!(
+        viewport.target_texture_id_for_test(surface),
+        Some(material_id)
+    );
+    assert_eq!(
+        read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu),
+        green
+    );
+    let current = viewport.current_prepared_target().unwrap();
+    let last_good_ray = current.committed_ray(0.25, 0.75).unwrap().unwrap();
+    assert_eq!(
+        last_good_ray,
+        view.ray_for_committed_extent(32, 32, 0.25, 0.75).unwrap()
+    );
+    assert_ne!(
+        last_good_ray,
+        moved_view
+            .ray_for_committed_extent(32, 32, 0.25, 0.75)
+            .unwrap()
+    );
+    assert!(Arc::ptr_eq(
+        viewport
+            .status_for(other.surface_id)
+            .unwrap()
+            .committed_material()
+            .unwrap()
+            .source(),
+        &valid
+    ));
+    let mut inactive = metrics;
+    inactive.activity = CustomRenderActivity::Inactive;
+    assert!(
+        viewport
+            .prepare_custom_render(&inactive)
+            .front_publication_changed
+    );
+    let status = viewport.status_for(surface).unwrap();
+    assert_eq!(status.state(), Viewport3DLifecycleState::Inactive);
+    assert!(status.requested().is_none() && status.committed().is_none());
+    assert!(status.requested_material().is_some() && status.committed_material().is_none());
+    assert!(
+        viewport
+            .current_prepared_target()
+            .unwrap()
+            .committed_ray(0.5, 0.5)
+            .unwrap()
+            .is_none()
+    );
+    let restored = r024_source(
+        &context,
+        super::three_d_geometry::r024_vertices(),
+        material,
+        1,
+        false,
+        r024_identity(),
+        5,
+    );
+    viewport
+        .set_material_source(restored.clone(), Viewport3DViewRevision::new(2), moved_view)
+        .unwrap();
+    r024_prepare(&mut viewport, &metrics);
+    let restore_id = viewport.target_texture_id_for_test(surface).unwrap();
+    assert_ne!(restore_id, material_id);
+    let resized = active_metrics_for_surface(surface, 40, 32, 1.0);
+    r024_prepare(&mut viewport, &resized);
+    assert_ne!(
+        viewport.target_texture_id_for_test(surface),
+        Some(restore_id)
+    );
+    assert_eq!(
+        viewport
+            .status_for(surface)
+            .unwrap()
+            .committed_material()
+            .unwrap()
+            .target_key()
+            .physical_render_extent(),
+        PhysicalExtent::new(40, 32)
+    );
+    assert!(
+        viewport
+            .set_material_source(valid, Viewport3DViewRevision::new(2), moved_view)
+            .is_err()
+    );
+    assert!(
+        viewport
+            .set_material_source(restored.clone(), Viewport3DViewRevision::new(1), view)
+            .is_err()
+    );
+    assert!(
+        viewport
+            .set_material_source(restored, Viewport3DViewRevision::new(2), view)
+            .is_err()
+    );
+    let before = custom_render_audit::snapshot();
+    assert!(
+        !viewport
+            .prepare_custom_render(&resized)
+            .front_publication_changed
+    );
+    assert_eq!(custom_render_audit::snapshot(), before);
+    viewport.on_unmount();
+    assert!(
+        viewport
+            .target_statuses()
+            .all(|t| t.status().state() == Viewport3DLifecycleState::Retired
+                && t.status().committed_material().is_none()
+                && t.status().committed().is_none())
+    );
+    renderer.drain_pending_image_registrations();
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    assert_eq!(context.target_charges_for_test(), (0, 0));
 }
 
 fn r024_identity() -> ModelPlacement3 {
@@ -4743,7 +5217,7 @@ fn halcyon_appearance(position_render_relative:vec3<f32>,normal_world_interpolat
     let serial = viewport
         .status_for(metrics.surface_id)
         .unwrap()
-        .requested()
+        .requested_material()
         .unwrap()
         .request_serial();
     viewport.prepare_custom_render(&metrics);
@@ -4751,7 +5225,7 @@ fn halcyon_appearance(position_render_relative:vec3<f32>,normal_world_interpolat
         viewport
             .status_for(metrics.surface_id)
             .unwrap()
-            .requested()
+            .requested_material()
             .unwrap()
             .request_serial(),
         serial,
@@ -8988,6 +9462,68 @@ mod flat_viewport3d_transfer_tests {
                 .take_flat_viewport3d_link_result(&link)
                 .unwrap(),
             Some(receipt)
+        );
+    }
+
+    #[test]
+    fn material_writer_linked_refusal_precedes_source_validation_and_mutation() {
+        let mut f = Fixture::new(1);
+        f.active_frame(0.01);
+        let original = f.status().committed().unwrap().clone();
+        let mut material = PbrMaterialSource3D::defaults(91003, 1);
+        material.emissive_rgb = [1.0; 3];
+        let source = r024_source(
+            &f.context,
+            super::super::three_d_geometry::r024_vertices(),
+            material,
+            1,
+            false,
+            r024_identity(),
+            2,
+        );
+        let invalid = Arc::new(MaterialSceneSource3D {
+            snapshot: source.snapshot.clone(),
+            model: source.model.clone(),
+            hdr: crate::three_d::hdr::HdrSource3D {
+                exposure_ev: 17.0,
+                ..source.hdr.clone()
+            },
+            samples: 1,
+            direct: None,
+            indirect: None,
+            observe: false,
+        });
+        let before = viewport_audit::snapshot();
+        let custom_before = custom_render_audit::snapshot();
+        for source in [source.clone(), source, invalid] {
+            let viewport = f
+                .tree
+                .node_mut(f.target)
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<Viewport3D>()
+                .unwrap();
+            assert_eq!(
+                viewport.set_material_source(source, original.view_revision(), original.view()),
+                Err(crate::three_d::pbr::PbrError3D::Association(
+                    "private material source requires an unlinked ordinary flat viewport",
+                ))
+            );
+        }
+        assert_eq!(
+            f.status().committed().unwrap().request_serial(),
+            original.request_serial()
+        );
+        assert!(f.status().requested_material().is_none());
+        assert_eq!(viewport_audit::snapshot(), before);
+        assert_eq!(custom_render_audit::snapshot(), custom_before);
+        f.plan(f.candidate(91003, 2, 0.1));
+        f.active_frame(0.02);
+        assert_terminal(&f.receipt(), FlatViewport3DTransferOutcome::Transferred);
+        assert_eq!(
+            f.status().committed().unwrap().view_revision(),
+            Viewport3DViewRevision::new(2)
         );
     }
 
