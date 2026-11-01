@@ -122,12 +122,41 @@ fn r028_uv_gradient_original_attribution() {
         }
     );
 
-    // A finite authored UV is not sufficient: its actual selected-role footprint
-    // must remain representable in the unchanged f32 sampler arithmetic.
-    let unsafe_source = source(1e20);
+    // Whole-triangle texel span is not a per-pixel derivative. For the second
+    // triangle at192x128, the nominal physical spans are96 and64 pixels. This
+    // counterexample falsifies a mandatory whole-span squared source cap; the
+    // nominal derivative comparison is not an actual GPU precision certificate.
+    let texel_span = f64::from(1e17_f32) * 1024.0;
+    let whole_span_squared = 2.0 * texel_span.powi(2);
+    let nominal_gradient_squared = (texel_span / 96.0).powi(2) + (texel_span / 64.0).powi(2);
+    assert!(whole_span_squared > f64::from(f32::MAX));
+    assert!(nominal_gradient_squared < f64::from(f32::MAX));
+    for scale in [1e17_f32, 1e20_f32] {
+        let proof = qualify_uv_domain(
+            &source(scale),
+            matrix,
+            matrix,
+            (192, 128),
+            [1024; 2],
+            context,
+        )
+        .unwrap();
+        assert_eq!(
+            (proof.qualified, proof.excluded, proof.conditioned),
+            (2, 0, 0)
+        );
+        assert!(f64::from_bits(proof.minimum_determinant_margin_bits.unwrap()) > 0.0);
+        assert_eq!(proof.minimum_helper_q_lower_bits, None);
+    }
+
+    // This is an actual host/packed vertex-transform overflow: the first
+    // original x=-2 multiplied by a finite f32::MAX cannot fit in binary32.
+    // Refuse under that exact cause before any clip/interpolation model exists.
+    let mut overflow_object = matrix;
+    overflow_object[0][0] = f32::MAX;
     let error = qualify_uv_domain(
-        &unsafe_source,
-        matrix,
+        &safe,
+        overflow_object,
         matrix,
         (192, 128),
         [1024; 2],
@@ -140,18 +169,34 @@ fn r028_uv_gradient_original_attribution() {
     assert_eq!(failure.packet, 5);
     assert_eq!(failure.ordinal, 0xdead_beef);
     assert_eq!(failure.original, Some(identity));
-    assert_eq!(failure.triangle, Some(1));
-    assert_eq!(failure.render_triangle, Some(1));
+    assert_eq!(failure.triangle, Some(0));
+    assert_eq!(failure.render_triangle, Some(0));
     assert_eq!(failure.shadow_face, Some(13));
-    assert_eq!(
-        failure.operation,
-        "selected-role texel footprint squared finite and < f32::MAX"
+    assert_eq!(failure.corner, Some(0));
+    assert_eq!(failure.axis, Some(0));
+    assert_eq!(failure.operation, "packed object dot finite and within f32");
+    assert!(
+        failure
+            .bounds_bits
+            .unwrap()
+            .map(f64::from_bits)
+            .iter()
+            .all(|bound| *bound < -f64::from(f32::MAX))
     );
-    assert!(f64::from_bits(failure.bounds_bits.unwrap()[1]) > f64::from(f32::MAX));
-    assert!(f64::from_bits(failure.helper_q_min_bits.unwrap()[0]) > 0.0);
-    assert!(failure.position_bits.iter().all(Option::is_some));
-    assert!(failure.uv_bits.iter().all(Option::is_some));
-    assert!(failure.clip_bits.iter().all(Option::is_some));
+    assert_eq!(
+        failure.object_bits,
+        overflow_object.map(|column| column.map(f32::to_bits))
+    );
+    assert_eq!(
+        failure.position_bits,
+        [Some([-2.0_f32, -0.5, 0.5].map(f32::to_bits)), None, None]
+    );
+    assert_eq!(failure.uv_bits, [None; 3]);
+    assert_eq!(failure.clip_bits, [None; 3]);
+    assert_eq!(failure.determinant_bits, None);
+    assert_eq!(failure.helper_q_min_bits, None);
+    assert_eq!(failure.q_plane_bits, None);
+    assert_eq!(failure.uv_plane_bits, None);
     let public: PbrSourceError3D = error.clone().into();
     let PbrSourceError3D::UvGradient {
         packet,
@@ -219,60 +264,38 @@ fn r028_uv_gradient_original_attribution() {
     );
     assert_eq!(public.to_string(), error.to_string());
 
-    // A singular screen model is not invalid source geometry. It supplies no
-    // positive determinant/helper bound and must not conceal a source overflow.
+    // A singular screen model is not invalid source geometry, including at
+    // large finite UV scales. No positive determinant/helper bound is invented.
     let mut edge_on = matrix;
     edge_on[1][1] = 0.0;
-    let proof = qualify_uv_domain(
-        &safe,
-        matrix,
-        edge_on,
-        (192, 128),
-        [1024; 2],
-        UvDomainContext3D {
-            shadow_face: None,
-            ..context
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        proof,
-        UvDomainSummary3D {
-            qualified: 2,
-            excluded: 0,
-            conditioned: 0,
-            minimum_determinant_margin_bits: None,
-            minimum_helper_q_lower_bits: None,
-        }
-    );
-    let error = qualify_uv_domain(
-        &unsafe_source,
-        matrix,
-        edge_on,
-        (192, 128),
-        [1024; 2],
-        context,
-    )
-    .unwrap_err();
-    let PbrError3D::UvGradient(failure) = error else {
-        panic!("{error:?}")
-    };
-    assert_eq!(
-        failure.operation,
-        "selected-role texel footprint squared finite and < f32::MAX"
-    );
-    assert_eq!(failure.original, Some(identity));
-    assert_eq!(failure.triangle, Some(1));
-    assert_eq!(failure.render_triangle, Some(1));
-    assert_eq!(failure.shadow_face, Some(13));
-    assert!(f64::from_bits(failure.bounds_bits.unwrap()[1]) > f64::from(f32::MAX));
-    let determinant = failure.determinant_bits.unwrap().map(f64::from_bits);
-    assert!(determinant[0] <= 0.0 && determinant[1] >= 0.0);
-    assert_eq!(failure.helper_q_min_bits, None);
-    assert_eq!(failure.q_plane_bits, None);
-    assert_eq!(failure.uv_plane_bits, None);
+    for scale in [1.0_f32, 1e17_f32, 1e20_f32] {
+        let proof = qualify_uv_domain(
+            &source(scale),
+            matrix,
+            edge_on,
+            (192, 128),
+            [1024; 2],
+            UvDomainContext3D {
+                shadow_face: None,
+                ..context
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            proof,
+            UvDomainSummary3D {
+                qualified: 2,
+                excluded: 0,
+                conditioned: 0,
+                minimum_determinant_margin_bits: None,
+                minimum_helper_q_lower_bits: None,
+            }
+        );
+    }
     std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-        "R028 attributable UV host checks: clipped source qualified2/excluded0; wholly outside excluded2; unsafe selected-role footprint {public}; singular screen model {determinant:?} admits valid source without a positive modeled bound and still refuses source1e20; public mapping bit-exact; no Vera GPU claim\n"
+        "R028 attributable UV host checks: clipped source qualified2/excluded0; wholly outside excluded2; source1e17/source1e20 admitted with optional helper minimum=None, no GPU finiteness claim; source1e17 whole-span squared={} >f32MAX but nominal per-pixel gradient squared={} <f32MAX; actual host overflow {public}; singular screen models admitted without positive bounds; public mapping bit-exact; no Vera GPU claim\n",
+        whole_span_squared,
+        nominal_gradient_squared,
     )).unwrap();
 
     // Daedalus's unchanged Vera MAIN/packet0/source10000 rev1/node0/mesh0/

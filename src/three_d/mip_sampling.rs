@@ -2071,29 +2071,6 @@ pub(crate) fn qualify_uv_domain(
             summary.excluded += 1;
             continue;
         }
-        // Independently bound the encoded source UV differences in texels and
-        // their f32 squared length. This finite source-domain calculation uses
-        // no screen determinant, reciprocal-w or hypothetical helper position.
-        // Thus an indeterminate screen model cannot conceal source overflow.
-        let mut source_footprint = [Interval::point(0.0); 2];
-        for axis in 0..2 {
-            let lo = uv
-                .iter()
-                .map(|v| f64::from(v[axis]))
-                .fold(f64::INFINITY, f64::min);
-            let hi = uv
-                .iter()
-                .map(|v| f64::from(v[axis]))
-                .fold(f64::NEG_INFINITY, f64::max);
-            source_footprint[axis] = rounded_upper(
-                rounded_upper(Interval::point(hi).sub(Interval::point(lo)))
-                    .mul(Interval::point(f64::from(role_extent[axis]))),
-            );
-        }
-        let source_squared = rounded_upper(
-            rounded_upper(source_footprint[0].mul(source_footprint[0]))
-                .add(rounded_upper(source_footprint[1].mul(source_footprint[1]))),
-        );
         let max_w = clip.iter().map(|p| p[3].hi).fold(0.0, f64::max).next_up();
         if max_w <= 0.0 {
             return Err(invalid(
@@ -2218,14 +2195,6 @@ pub(crate) fn qualify_uv_domain(
             }
             Some(q_min)
         })();
-        if !source_squared.finite() || source_squared.hi >= f64::from(f32::MAX) {
-            evidence.axis = None;
-            return Err(invalid(
-                "selected-role texel footprint squared finite and < f32::MAX",
-                Some(source_squared),
-                &evidence,
-            ));
-        }
         summary.conditioned += usize::from(centered && determinant_margin.is_some());
         for (minimum, bound) in [
             (
