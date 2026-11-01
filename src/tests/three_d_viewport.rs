@@ -2434,6 +2434,415 @@ fn r024_viewport(
 }
 
 #[test]
+fn r024_abc_private_metal_source_frame_n1_n4() {
+    use super::three_d_geometry::r024_abc_fixture;
+    let captured = |s: &MaterialSceneSource3D| MaterialSceneSource3D {
+        snapshot: s.snapshot.clone(),
+        model: s.model.clone(),
+        hdr: crate::three_d::hdr::HdrSource3D {
+            identity: s.hdr.identity,
+            revision: s.hdr.revision,
+            exposure_ev: s.hdr.exposure_ev,
+            maximum_rgb: s.hdr.maximum_rgb,
+        },
+        samples: s.samples,
+        direct: s.direct.clone(),
+        observe: s.observe,
+        indirect: s.indirect.clone(),
+    };
+    use crate::three_d::direct_shadow::{DirectSource3D, Directional3D};
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("R024 ABC requires an actual Metal Device");
+    let adapter = renderer.headless_adapter_for_test().clone();
+    assert_eq!(adapter.backend, wgpu::Backend::Metal);
+    assert_eq!(adapter.name, "Apple M4 Max");
+    let gpu = renderer.gpu_resources();
+    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R024 ABC actual {adapter:?}; wgpu25.0.2/Naga25.0.1; original fixed frame/direct/HDR programs\n")).unwrap();
+    for n in [1, 4] {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        // The unchanged legal normal fixture already used by the original R025
+        // test. It is the SAME immutable numeric texture for every A/B/C case.
+        let texture = context
+            .register_texture(
+                crate::three_d::Texture3D::try_new(
+                    1,
+                    1,
+                    crate::three_d::TextureFormat3D::Rgba8Unorm,
+                    vec![128, 128, 255, 255],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let sampler = context
+            .register_sampler(crate::three_d::Sampler3D::default())
+            .unwrap();
+        let mut material = PbrMaterialSource3D::defaults(92001, 1);
+        material.base_rgba = [0.5, 0.5, 0.5, 1.0];
+        material.metallic = 0.0;
+        material.roughness = 1.0;
+        material.double_sided = true;
+        material.roles[1] = Some(PbrRoleBinding3D::V1 {
+            texture: texture.handle().clone(),
+            sampler: sampler.handle().clone(),
+        });
+        let material = context.register_pbr_material(material, None).unwrap();
+        let mut responses = [0.0f32; 3];
+        for (case, (mode, negative_uv, back, partial)) in [
+            (0, false, false, false),
+            (1, false, false, false),
+            (2, false, false, false),
+            (2, true, false, false),
+            (2, false, true, false),
+            (2, false, false, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut render, mut input) = r024_abc_fixture::packet(mode, negative_uv);
+            if partial {
+                // Same pre-existing covered-domain witness, now with explicit C
+                // source provenance. No assumption about Metal sample positions.
+                for (i, ([x, y], uv)) in [
+                    [0.0, 35.0 / 256.0],
+                    [-1.0, 28.0 / 256.0],
+                    [1.0, 28.0 / 256.0],
+                ]
+                .into_iter()
+                .zip([[0.5, 1.0], [0.0, 0.0], [1.0, 0.0]])
+                .enumerate()
+                {
+                    render[i].position = [0.5 + x, -0.5 + y, 0.0];
+                    render[i].uv0 = uv;
+                    let original = &mut Arc::make_mut(&mut input.original.vertices)[i];
+                    original.position = render[i].position;
+                    original.uv0 = Some(uv);
+                }
+            }
+            let geometry =
+                PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input)
+                    .unwrap();
+            let proof = geometry.certified_frames().unwrap()[0];
+            let handle = context.register_pbr_geometry(geometry, None).unwrap();
+            let revision = 2 + case as u64 * 4;
+            let snapshot = context
+                .admit_material_snapshot(
+                    StructuralRevision::new(revision),
+                    vec![MaterialPacketSource3D::PbrMaterial {
+                        geometry: handle,
+                        material: material.clone(),
+                        raster: RasterMode::DoubleSided,
+                        stable_ordinal: 0,
+                    }],
+                )
+                .unwrap();
+            let placement = if back {
+                ModelPlacement3::try_new(
+                    WorldPoint3::origin(),
+                    Orientation3::try_from_xyzw(0.0, 1.0, 0.0, 0.0).unwrap(),
+                    PositiveScale3::try_new(2.0, 1.0, 4.0).unwrap(),
+                )
+                .unwrap()
+            } else {
+                r024_identity()
+            };
+            let model = context
+                .admit_material_model(
+                    snapshot.clone(),
+                    ModelRevision::new(revision),
+                    vec![placement],
+                )
+                .unwrap();
+            let direct = Arc::new(DirectSource3D {
+                identity: 92002,
+                revision,
+                meters_per_scene_unit: 1.0,
+                directional: Some(Directional3D {
+                    surface_to_source: [0.0, 0.0, 1.0],
+                    irradiance: [1.0; 3],
+                    shadow_far_m: 8.0,
+                }),
+                points: Arc::from([]),
+                spots: Arc::from([]),
+                snapshot: snapshot.clone(),
+                model: model.clone(),
+            });
+            // r=1 gives the existing conservative f*cos<=2 envelope. One
+            // directional E=1 and zero emission/indirect make bound4 valid over
+            // ALL surviving samples, independently of these readbacks.
+            let source = Arc::new(MaterialSceneSource3D {
+                snapshot,
+                model,
+                hdr: crate::three_d::hdr::HdrSource3D {
+                    identity: 92003,
+                    revision,
+                    exposure_ev: 0.0,
+                    maximum_rgb: [4.0; 3],
+                },
+                samples: n,
+                direct: Some(direct),
+                observe: true,
+                indirect: None,
+            });
+            let view = if partial {
+                ViewDescriptor3::new(
+                    RigidPose3::new(
+                        WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(),
+                        Orientation3::identity(),
+                    ),
+                    crate::three_d::OrthographicProjection::try_new(32.0, 0.1, 10.0)
+                        .unwrap()
+                        .into(),
+                )
+            } else {
+                r025_view()
+            };
+            let size = 32;
+            // The ordinary widget's existing one-pixel chrome on each side
+            // leaves the SAME32x32 actual render target inside a34x34 surface.
+            let window_size = size + 2;
+            let rect = RectF::new(0.0, 0.0, window_size as f32, window_size as f32);
+            let mut compositor = Compositor::new(rect);
+            let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+            renderer
+                .register_headless_render_target(surface, (window_size, window_size), 1.0)
+                .unwrap();
+            let metrics = active_metrics_for_surface(surface, size, size, 1.0);
+            let mut viewport = r024_viewport(context.clone(), source.clone(), view);
+            r024_prepare(&mut viewport, &metrics);
+            let observed_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+            let covered = !partial || n == 4;
+            if covered {
+                let o = r025_observation_at(&viewport, surface, &gpu, size / 2, size / 2);
+                assert!(o[..10].iter().flatten().all(|x| x.is_finite()));
+                assert_eq!(o[6][3], 1.0, "actual direct material fragment must survive");
+                assert!(o[7][3] as f64 >= proof.normal_lower - 1e-6);
+                assert!(o[8][3] as f64 >= proof.local_g_lower - 1e-6);
+                // Every fixture supplies constant local T=+X, and local N.x=0.
+                // This is an independent source identity, so independent centroid
+                // N/T locations cannot change the ideal local GS result g=+X.
+                // gamma7 encloses a four-term f32 dot; two further rounded
+                // operations cover quotient/product and the GS subtraction.
+                let unit = 2.0f64.powi(-24);
+                let gamma7 = 7.0 * unit / (1.0 - 7.0 * unit);
+                let nn = o[7][..3].iter().map(|v| f64::from(*v).powi(2)).sum::<f64>();
+                let gs_error = (gamma7 + 2.0 * unit) / (1.0 - gamma7) * nn.sqrt().max(1.0);
+                for k in 0..3 {
+                    assert!(
+                        (f64::from(o[8][k]) - if k == 0 { 1.0 } else { 0.0 }).abs() <= gs_error,
+                        "actual local GS {o:?}, arithmetic bound{gs_error}"
+                    );
+                }
+                let q = [2.0 * 128.0 / 255.0 - 1.0, 2.0 * 128.0 / 255.0 - 1.0, 1.0f64];
+                let local =
+                    glam::DVec3::new(f64::from(o[7][0]), f64::from(o[7][1]), f64::from(o[7][2]));
+                let normal = if back {
+                    glam::DVec3::new(-local.x / 2.0, local.y, -local.z / 4.0).normalize()
+                } else {
+                    local.normalize()
+                };
+                let tangent = if back {
+                    -glam::DVec3::X
+                } else {
+                    glam::DVec3::X
+                };
+                let sign = if negative_uv { -1.0 } else { 1.0 };
+                let bitangent = sign * normal.cross(tangent);
+                let mut expected = (tangent * q[0] + bitangent * q[1] + normal * q[2]).normalize();
+                if back {
+                    expected = -expected;
+                }
+                let actual =
+                    glam::DVec3::new(f64::from(o[1][0]), f64::from(o[1][1]), f64::from(o[1][2]));
+                assert!(
+                    (actual - expected).length() < 2e-5,
+                    "mapped normal actual{actual:?} expected{expected:?}"
+                );
+                assert!(
+                    (actual - normal).length() > 0.002,
+                    "normal role must actually affect the frame"
+                );
+                assert!(o[6][..3].iter().all(|x| *x > 0.0 && *x < 4.0));
+                assert_eq!(
+                    o[0][..3],
+                    [0.0, 0.0, 1.0],
+                    "R025 geometric normal stays original winding/receiving side"
+                );
+                if !partial {
+                    for k in 0..3 {
+                        let tone = o[6][k] / (1.0 + o[6][k]);
+                        assert!((observed_pixel[k] - tone).abs() < 0.001);
+                    }
+                }
+                if case < 3 {
+                    responses[case] = o[6][0];
+                }
+                std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R024 ABC N{n} case{case} mode{mode} H{sign} back{back} partial{partial}: packed certificate={proof:?}, n={:?}, g={:?}, mappedN={:?}, direct={:?}, FP16={observed_pixel:?}, GS error bound={gs_error}\n",o[7],o[8],o[1],o[6])).unwrap();
+            } else {
+                assert_eq!(observed_pixel, [0.0; 4]);
+            }
+            if partial && n == 4 {
+                assert!(
+                    observed_pixel[3] > 0.0 && observed_pixel[3] < 1.0,
+                    "observed real partial MSAA coverage"
+                );
+            }
+            let usage = context.resource_usage().unwrap();
+            let swaps = viewport.hdr_swaps_for_test(surface);
+            r024_prepare(&mut viewport, &metrics);
+            assert_eq!(usage, context.resource_usage().unwrap());
+            assert_eq!(swaps, viewport.hdr_swaps_for_test(surface));
+            // Execute the ORIGINAL production entry too, with no observation
+            // binding, preserving the same exact captured geometry/material/D.
+            let mut production = captured(&source);
+            production.observe = false;
+            production.hdr.revision += 1;
+            let production = Arc::new(production);
+            viewport
+                .set_material_source(production.clone(), Viewport3DViewRevision::new(1), view)
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            assert!(viewport.material_observation_for_test(surface).is_none());
+            let final_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+            for k in 0..4 {
+                assert!((final_pixel[k] - observed_pixel[k]).abs() < 0.001);
+            }
+            let front = viewport.target_texture_id_for_test(surface).unwrap();
+            let mut invalid = captured(&production);
+            invalid.hdr.revision += 1;
+            invalid.hdr.maximum_rgb = [0.0; 3];
+            assert!(
+                viewport
+                    .set_material_source(Arc::new(invalid), Viewport3DViewRevision::new(1), view,)
+                    .is_err(),
+                "an invalid radiance certificate refuses at admission"
+            );
+            assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+            let mut invalid = captured(&production);
+            invalid.hdr.revision += 1;
+            let unrepresentable_view = ViewDescriptor3::new(
+                RigidPose3::new(
+                    WorldPoint3::try_new(1.0e300, 0.0, 2.0).unwrap(),
+                    Orientation3::identity(),
+                ),
+                crate::three_d::OrthographicProjection::try_new(
+                    if partial { 32.0 } else { 2.0 },
+                    0.1,
+                    10.0,
+                )
+                .unwrap()
+                .into(),
+            );
+            viewport
+                .set_material_source(
+                    Arc::new(invalid),
+                    Viewport3DViewRevision::new(2),
+                    unrepresentable_view,
+                )
+                .unwrap();
+            viewport.prepare_custom_render(&metrics);
+            let status = viewport.status_for(surface).unwrap();
+            assert_eq!(status.state(), Viewport3DLifecycleState::FailedWithLastGood);
+            assert!(Arc::ptr_eq(
+                status.committed_material().unwrap().source(),
+                &production
+            ));
+            assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+            let resized = active_metrics_for_surface(surface, size + 2, size + 2, 1.0);
+            let withdrawal = viewport.prepare_custom_render(&resized);
+            assert!(
+                withdrawal.front_publication_changed && withdrawal.presentation_binding().is_none()
+            );
+            assert!(viewport.target_texture_id_for_test(surface).is_none());
+            assert_eq!(
+                viewport.status_for(surface).unwrap().state(),
+                Viewport3DLifecycleState::ReadyWithoutCommit
+            );
+            let mut restored = captured(&production);
+            restored.hdr.revision += 3;
+            viewport
+                .set_material_source(Arc::new(restored), Viewport3DViewRevision::new(3), view)
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
+                None,
+                0,
+            );
+            let child = tree.add_child(root, Box::new(viewport), None, 0);
+            tree.replace_widget_only(
+                root,
+                Box::new(
+                    Panel::new(child)
+                        .with_padding(0.0)
+                        .with_background(crate::core::paint::Color::WHITE),
+                ),
+            );
+            let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(window_size as f32, window_size as f32)),
+                &Theme::default(),
+                &mut FontManagerTextEngine::new(),
+                &IconRegistry::new(&[]),
+                CustomRenderTargetSnapshot::new(
+                    surface,
+                    PhysicalExtent::new(window_size, window_size),
+                    1.0,
+                )
+                .unwrap(),
+            );
+            let viewport = tree_viewport(&tree, child);
+            assert_eq!(viewport.hdr_front_for_test(surface).width(), size);
+            let admission = viewport.custom_render_admission().unwrap();
+            let mut bindings = CustomRenderPresentationBindings::default();
+            bindings
+                .publish_for_target(
+                    surface,
+                    admission.presentation_id(),
+                    admission.presentation_binding(
+                        viewport.target_texture_id_for_test(surface).unwrap(),
+                    ),
+                )
+                .unwrap();
+            let mut scene = SceneGraph::new();
+            scene.root = frame.scene_root;
+            let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+                &std::collections::HashMap::from([(surface, scene)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &bindings,
+                |_| 1.0,
+                0,
+            );
+            renderer.drain_pending_image_registrations();
+            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
+            for k in 0..3 {
+                let s = f32::from(composed[k]) / 255.0;
+                let linear = if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                };
+                assert!((linear - (final_pixel[k] + 1.0 - final_pixel[3])).abs() < 0.02);
+            }
+            assert_eq!(composed[3], 255);
+            std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R024 ABC N{n} case{case}: original production FP16={final_pixel:?}, ordinary WHITE Image={composed:?}; warm stable, compatible complete old front retained, incompatible resize withdrawn\n")).unwrap();
+            drop(tree);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), (0, 0));
+        }
+        assert!(
+            (responses[0] - responses[1]).abs() > 0.01
+                && (responses[1] - responses[2]).abs() > 0.01,
+            "normal-dependent direct response must distinguish B smooth from A/C: {responses:?}"
+        );
+    }
+}
+
+#[test]
 fn material_writer_unlinked_truthful_source_family_fp16_image_n1_n4() {
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
         .expect("non-test material writer proof requires an actual Device");

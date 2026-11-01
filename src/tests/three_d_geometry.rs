@@ -26,6 +26,510 @@ pub(super) fn r024_vertices() -> Vec<PbrVertexSource3D> {
         .collect()
 }
 
+/// Analytic, test-owned signed tangent attributes, not a claim that Vera's
+/// external default-Mikk producer or its original furniture ran in this test.
+pub(super) mod r024_abc_fixture {
+    use crate::three_d::GeometryIndices;
+    use crate::three_d::pbr::*;
+    use std::sync::Arc;
+
+    pub fn unit(v: [f32; 3]) -> [f32; 3] {
+        let v = v.map(f64::from);
+        let length = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        v.map(|x| (x / length) as f32)
+    }
+
+    pub fn packet(mode: u8, negative_uv: bool) -> (Vec<PbrVertex52>, PbrCertifiedInput3D) {
+        let normals = match mode {
+            0 => [[0.0, 0.0, 1.0]; 3],
+            1 => [[0.0, 0.8, 0.6], [0.0, 0.7, 0.7], [0.0, 0.9, 0.6]],
+            2 => [[-0.8, 0.0, 0.6], [0.8, 0.0, 0.6], [-0.8, 0.0, 0.6]],
+            _ => panic!("fixture mode"),
+        };
+        let tangents = if mode == 2 {
+            [[0.6, 0.0, 0.8], [0.6, 0.0, -0.8], [0.6, 0.0, 0.8]]
+        } else {
+            [[1.0, 0.0, 0.0]; 3]
+        };
+        let h = if negative_uv { -1.0 } else { 1.0 };
+        let uv = [[0.0, 0.0], [1.0, 0.0], [0.5, h]];
+        let p = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
+        let identity = PbrOriginalIdentity3D {
+            source: 900,
+            revision: 1,
+            node: 0,
+            mesh: 0,
+            primitive: 0,
+        };
+        let original = PbrOriginalGeometry3D {
+            identity,
+            vertices: (0..3)
+                .map(|i| PbrOriginalVertex3D {
+                    position: p[i],
+                    normal: normals[i],
+                    uv0: Some(uv[i]),
+                    color: None,
+                })
+                .collect::<Vec<_>>()
+                .into(),
+            indices: GeometryIndices::Unindexed,
+            signed_tangents: tangents.map(|t| [t[0], t[1], t[2], h]).into(),
+            tangent_origin: PbrTangentOrigin3D::Authored,
+        };
+        let frame = match mode {
+            0 => PbrFrameCertificate3D::OldCone,
+            1 => PbrFrameCertificate3D::AuthoredSmooth {
+                separator: [0.0, 0.6, -0.8],
+                lower: [0.5; 9],
+            },
+            2 => PbrFrameCertificate3D::SourceGeometric {
+                // N1 is exactly in the positive cone of T0,T1 (all y=0).
+                singularity: PbrSmoothSingularity3D::VertexInCone {
+                    normal_vertex: true,
+                    vertex: 1,
+                    basis: [0, 1, 0],
+                    count: 2,
+                    antiparallel: false,
+                },
+                separator: [0.0, 1.0, 0.0],
+                lower: [0.5; 9],
+            },
+            _ => unreachable!(),
+        };
+        let render = (0..3)
+            .map(|i| {
+                let n = if mode == 2 {
+                    [0.0, 0.0, 1.0]
+                } else {
+                    unit(normals[i])
+                };
+                let t = if mode == 2 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    unit(tangents[i])
+                };
+                PbrVertex52 {
+                    position: p[i],
+                    normal: n,
+                    uv0: uv[i],
+                    color: [255; 4],
+                    tangent: [t[0], t[1], t[2], h],
+                }
+            })
+            .collect();
+        (
+            render,
+            PbrCertifiedInput3D {
+                original,
+                render_vertex_sources: Arc::from([0, 1, 2]),
+                triangles: Arc::from([PbrTriangleCertificate3D {
+                    original: identity,
+                    triangle: 0,
+                    certificate_identity: 901,
+                    certificate_revision: 1,
+                    frame,
+                }]),
+                mapped: true,
+                maximum_certificate_bytes: 4096,
+                maximum_verification_items: 16,
+            },
+        )
+    }
+
+    pub fn source(mode: u8, negative_uv: bool) -> PbrGeometrySource3D {
+        let (render, input) = packet(mode, negative_uv);
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).unwrap()
+    }
+}
+
+#[test]
+fn r024_abc_source_provenance_packing_and_independent_frame_certificates() {
+    use crate::three_d::pbr::*;
+    use r024_abc_fixture::*;
+    for mode in 0..3 {
+        for negative_uv in [false, true] {
+            let (render, input) = packet(mode, negative_uv);
+            let original = input.clone();
+            let source = PbrGeometrySource3D::try_new_certified(
+                render.clone(),
+                GeometryIndices::Unindexed,
+                input,
+            )
+            .unwrap();
+            assert_eq!(source.certified_input(), Some(&original));
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&source.pack().unwrap()),
+                bytemuck::cast_slice::<_, u8>(&render)
+            );
+            let (direct, faces) = source.pack_direct().unwrap();
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&direct),
+                bytemuck::cast_slice::<_, u8>(&render)
+            );
+            assert!(faces.iter().all(|n| n.0 == [0.0, 0.0, 1.0]));
+            let proof = source.certified_frames().unwrap()[0];
+            assert!(proof.cross_lower >= 1.0 / 16.0 && proof.local_g_lower > 0.0);
+            assert!(proof.maximum_direction_pack_error.is_finite());
+            if mode == 1 {
+                assert!(source.pack().unwrap().iter().any(|v| v.normal[2] < 0.75));
+            }
+            if mode == 2 {
+                assert_ne!(original.original.vertices[0].normal, render[0].normal);
+                assert_ne!(
+                    &original.original.signed_tangents[0][..3],
+                    &render[0].tangent[..3]
+                );
+                assert!(render.iter().all(|v| v.normal == [0.0, 0.0, 1.0]
+                    && v.tangent[3] == if negative_uv { -1.0 } else { 1.0 }));
+            }
+        }
+    }
+    // All diagonal crosses point +Y; an off-diagonal pair is zero. A diagonal
+    // test or a shared N/T interpolation weight would falsely admit this source.
+    let (mut render, mut input) = packet(1, false);
+    let ns = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let ts = [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]];
+    for i in 0..3 {
+        std::sync::Arc::make_mut(&mut input.original.vertices)[i].normal = ns[i];
+        std::sync::Arc::make_mut(&mut input.original.signed_tangents)[i] =
+            [ts[i][0], ts[i][1], ts[i][2], 1.0];
+        render[i].normal = ns[i];
+        render[i].tangent = [ts[i][0], ts[i][1], ts[i][2], 1.0];
+    }
+    std::sync::Arc::make_mut(&mut input.triangles)[0].frame =
+        PbrFrameCertificate3D::AuthoredSmooth {
+            separator: [0.0, 1.0, 0.0],
+            lower: [0.125; 9],
+        };
+    assert!(matches!(
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input),
+        Err(PbrError3D::FrameCertificate {
+            normal_corner: Some(0),
+            tangent_corner: Some(1),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn r024_abc_source_refuses_forged_singularity_sign_identity_and_work() {
+    use crate::three_d::pbr::*;
+    use r024_abc_fixture::*;
+    let rejected = |render, input| {
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).is_err()
+    };
+    let (render, mut input) = packet(2, false);
+    for n in std::sync::Arc::make_mut(&mut input.original.vertices) {
+        n.normal = [0.0, 0.0, 1.0];
+    }
+    for t in std::sync::Arc::make_mut(&mut input.original.signed_tangents) {
+        *t = [1.0, 0.0, 0.0, 1.0];
+    }
+    assert!(
+        rejected(render, input),
+        "a C label is not a singularity proof"
+    );
+    let (mut render, input) = packet(2, true);
+    render[1].tangent[3] = 1.0;
+    assert!(rejected(render, input));
+    let (mut render, input) = packet(2, false);
+    render[1].normal = [0.0, 1.0, 0.0];
+    assert!(rejected(render, input));
+    let (render, mut input) = packet(2, false);
+    std::sync::Arc::make_mut(&mut input.triangles)[0]
+        .original
+        .source += 1;
+    assert!(rejected(render, input));
+    let (render, mut input) = packet(2, false);
+    std::sync::Arc::make_mut(&mut input.render_vertex_sources)[1] = 2;
+    assert!(rejected(render, input));
+    let (render, mut input) = packet(2, false);
+    input.maximum_certificate_bytes = 1;
+    assert!(rejected(render, input));
+    let (render, mut input) = packet(2, false);
+    input.maximum_verification_items = 12;
+    assert!(rejected(render, input));
+    let (render, mut input) = packet(2, false);
+    input.original.tangent_origin = PbrTangentOrigin3D::DefaultMikk {
+        producer: 0,
+        revision: 1,
+        version: [0, 3, 0],
+    };
+    assert!(rejected(render, input));
+    // A supplied geometric frame may intentionally have the opposite sign to
+    // the original authored smooth frame. C must use UV orientation, not copy it.
+    let (render, mut input) = packet(2, true);
+    for t in std::sync::Arc::make_mut(&mut input.original.signed_tangents) {
+        t[3] = 1.0;
+    }
+    let source =
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).unwrap();
+    assert!(source.pack().unwrap().iter().all(|v| v.tangent[3] == -1.0));
+}
+
+#[test]
+fn r024_abc_normal_only_does_not_consume_or_erase_a_mapped_role() {
+    use crate::three_d::pbr::*;
+    let (mut render, mut input) = r024_abc_fixture::packet(1, false);
+    input.mapped = false;
+    input.original.signed_tangents = std::sync::Arc::from([]);
+    for v in std::sync::Arc::make_mut(&mut input.original.vertices) {
+        v.uv0 = None;
+    }
+    for v in &mut render {
+        v.uv0 = [0.0; 2];
+    }
+    std::sync::Arc::make_mut(&mut input.triangles)[0].frame = PbrFrameCertificate3D::NormalOnly {
+        separator: [0.0, 1.0, 0.0],
+        lower: [0.5; 3],
+    };
+    let source =
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).unwrap();
+    source
+        .validate_roles(&PbrMaterialSource3D::defaults(1, 1))
+        .unwrap();
+    assert!(
+        source
+            .certified_input()
+            .unwrap()
+            .original
+            .vertices
+            .iter()
+            .all(|v| v.uv0.is_none())
+    );
+    assert!(source.certified_frames().unwrap()[0].normal_lower >= 0.5);
+}
+
+#[test]
+fn r024_abc_source_generations_charge_complete_certificates_and_retained_leases() {
+    use r024_abc_fixture::*;
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let old = context
+        .register_pbr_geometry(source(2, false), None)
+        .unwrap();
+    let held = context.lease_pbr_geometry(&old).unwrap();
+    let one = context
+        .resource_usage()
+        .unwrap()
+        .retained_cpu_descriptor_bytes;
+    assert!(
+        one > 3 * 52 + 16,
+        "certificate/original bytes must enter the existing shared ledger"
+    );
+    let (mut render, input) = packet(2, false);
+    render[0].position[0] += 1.0;
+    assert!(
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).is_err()
+    );
+    assert_eq!(
+        context
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes,
+        one
+    );
+    let (render, mut input) = packet(2, true);
+    // Changed source bytes cannot reuse the same original source revision.
+    let candidate = PbrGeometrySource3D::try_new_certified(
+        render.clone(),
+        GeometryIndices::Unindexed,
+        input.clone(),
+    )
+    .unwrap();
+    assert!(
+        context
+            .register_pbr_geometry(candidate, Some(&old))
+            .is_err()
+    );
+    input.original.identity.revision = 2;
+    std::sync::Arc::make_mut(&mut input.triangles)[0].original = input.original.identity;
+    let reused_certificate = PbrGeometrySource3D::try_new_certified(
+        render.clone(),
+        GeometryIndices::Unindexed,
+        input.clone(),
+    )
+    .unwrap();
+    assert!(
+        context
+            .register_pbr_geometry(reused_certificate, Some(&old))
+            .is_err()
+    );
+    assert_eq!(
+        context
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes,
+        one
+    );
+    std::sync::Arc::make_mut(&mut input.triangles)[0].certificate_revision = 2;
+    let next = context
+        .register_pbr_geometry(
+            PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input)
+                .unwrap(),
+            Some(&old),
+        )
+        .unwrap();
+    assert!(context.lease_pbr_geometry(&old).is_err());
+    assert_eq!(
+        context
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes,
+        2 * one
+    );
+    drop(held);
+    assert_eq!(
+        context
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes,
+        one
+    );
+    context.retire_pbr_geometry(&next).unwrap();
+    assert_eq!(
+        context
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes,
+        0
+    );
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_cache_residency_bytes = one - 1;
+    let tiny = Context3D::new_cpu_only_for_test(policy, u64::MAX).unwrap();
+    assert!(matches!(
+        tiny.register_pbr_geometry(source(2, false), None),
+        Err(crate::three_d::pbr::PbrError3D::Resource(_))
+            | Err(crate::three_d::pbr::PbrError3D::Context(_))
+    ));
+    assert_eq!(
+        tiny.resource_usage().unwrap().retained_cpu_descriptor_bytes,
+        0
+    );
+}
+
+#[test]
+fn r024_abc_exact_singularity_routes_and_original_indexed_face_expansion() {
+    use crate::three_d::pbr::*;
+    use r024_abc_fixture::*;
+    use std::sync::Arc;
+    // Non-coplanar N/T edge planes meet in +Z, strictly inside both
+    // independently weighted edges. Every paired original N_i,T_i is also
+    // orthogonal. Existence is algebraic, not a near-zero cross/search result.
+    for antiparallel in [false, true] {
+        let (render, mut input) = packet(2, false);
+        let ns = [[0.8, 0.0, 0.6], [-0.8, 0.0, 0.6], [0.8, 0.0, 0.6]];
+        let ts = [[-0.6, 0.5, 0.8], [0.6, -0.5, 0.8], [-0.6, 0.5, 0.8]];
+        for i in 0..3 {
+            Arc::make_mut(&mut input.original.vertices)[i].normal = ns[i];
+            let t = ts[i].map(|x| if antiparallel { -x } else { x });
+            Arc::make_mut(&mut input.original.signed_tangents)[i] = [t[0], t[1], t[2], 1.0];
+        }
+        if let PbrFrameCertificate3D::SourceGeometric { singularity, .. } =
+            &mut Arc::make_mut(&mut input.triangles)[0].frame
+        {
+            *singularity = PbrSmoothSingularity3D::EdgePlanes {
+                normals: [0, 1],
+                tangents: [0, 1],
+                reverse_ray: false,
+                antiparallel,
+            };
+        }
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).unwrap();
+    }
+    // An exact three-generator interior ray has the same bounded direct proof.
+    let (render, mut input) = packet(2, false);
+    let ns = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]];
+    let ts = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, -1.0, 1.0]];
+    for i in 0..3 {
+        Arc::make_mut(&mut input.original.vertices)[i].normal = ns[i];
+        Arc::make_mut(&mut input.original.signed_tangents)[i] = [ts[i][0], ts[i][1], ts[i][2], 1.0];
+    }
+    if let PbrFrameCertificate3D::SourceGeometric { singularity, .. } =
+        &mut Arc::make_mut(&mut input.triangles)[0].frame
+    {
+        *singularity = PbrSmoothSingularity3D::VertexInCone {
+            normal_vertex: true,
+            vertex: 0,
+            basis: [0, 1, 2],
+            count: 3,
+            antiparallel: false,
+        };
+    }
+    PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).unwrap();
+
+    // Shared original indices, distinct explicit geometric shading frames.
+    // Corner expansion preserves all original element/winding identities.
+    let (base, mut input) = packet(2, false);
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, -1.0, -0.5],
+    ];
+    let mapping = [0usize, 1, 2, 1, 0, 3];
+    let mut vertices = input.original.vertices.to_vec();
+    vertices.push(vertices[1].clone());
+    for i in 0..4 {
+        vertices[i].position = positions[i];
+        vertices[i].uv0 = Some([positions[i][0], positions[i][1]]);
+    }
+    input.original.vertices = vertices.into();
+    input.original.indices = GeometryIndices::from_u16(mapping.map(|i| i as u16).to_vec());
+    let original_t = input.original.signed_tangents.clone();
+    input.original.signed_tangents = mapping
+        .map(|i| original_t[if i == 3 { 1 } else { i }])
+        .into();
+    input.render_vertex_sources = mapping.map(|i| i as u32).into();
+    let first = input.triangles[0].clone();
+    let mut second = first.clone();
+    second.triangle = 1;
+    second.certificate_identity += 1;
+    if let PbrFrameCertificate3D::SourceGeometric {
+        singularity,
+        separator,
+        ..
+    } = &mut second.frame
+    {
+        *singularity = PbrSmoothSingularity3D::VertexInCone {
+            normal_vertex: true,
+            vertex: 0,
+            basis: [0, 1, 0],
+            count: 2,
+            antiparallel: false,
+        };
+        *separator = [0.0, 1.0, 0.5];
+    }
+    input.triangles = Arc::from([first, second]);
+    input.maximum_certificate_bytes = 8192;
+    input.maximum_verification_items = 32;
+    let second_normal = unit([0.0, -0.5, 1.0]);
+    let render = mapping
+        .into_iter()
+        .enumerate()
+        .map(|(corner, original)| PbrVertex52 {
+            position: positions[original],
+            normal: if corner < 3 {
+                [0.0, 0.0, 1.0]
+            } else {
+                second_normal
+            },
+            uv0: [positions[original][0], positions[original][1]],
+            ..base[0]
+        })
+        .collect();
+    let source =
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).unwrap();
+    let (primary, faces) = source.pack_direct().unwrap();
+    for i in 0..6 {
+        assert_eq!(primary[i].position, positions[mapping[i]]);
+        assert_eq!(primary[i].normal, faces[i].0);
+    }
+    assert_ne!(faces[0].0, faces[3].0);
+    assert_eq!(source.certified_input().unwrap().original.vertices.len(), 4);
+    assert_eq!(primary.len(), 6);
+}
+
 #[test]
 fn r024_source52_pack_offsets_cones_uv_and_sign_are_distinct_from_legacy36() {
     use crate::three_d::pbr::{PbrMaterialSource3D, PbrRole3D, PbrRoleBinding3D};

@@ -10,6 +10,12 @@ use super::context::{
     ControlledResourceLease3D, SamplerLease, TextureLease,
 };
 #[cfg(test)]
+pub(crate) use super::geometry::{
+    PbrCertifiedInput3D, PbrFrameCertificate3D, PbrOriginalGeometry3D, PbrOriginalIdentity3D,
+    PbrOriginalVertex3D, PbrSmoothSingularity3D, PbrTangentOrigin3D, PbrTriangleCertificate3D,
+    PbrVertex52,
+};
+#[cfg(test)]
 pub(crate) use super::geometry::{PbrGeometrySource3D, PbrUnitDirection3D, PbrVertexSource3D};
 use super::mip_sampling::{
     MaterialSamplerLease3D, MaterialTextureLease3D, MipChainHandle3D, MipSamplerHandle3D,
@@ -159,6 +165,13 @@ pub(crate) enum PbrError3D {
     #[error("R024 geometry triangle {triangle}: {cause}")]
     Geometry {
         triangle: usize,
+        cause: &'static str,
+    },
+    #[error("R024 certified triangle {triangle}, N{normal_corner:?}/T{tangent_corner:?}: {cause}")]
+    FrameCertificate {
+        triangle: usize,
+        normal_corner: Option<u8>,
+        tangent_corner: Option<u8>,
         cause: &'static str,
     },
     #[error("R024 source/model/view association: {0}")]
@@ -613,6 +626,13 @@ impl Context3D {
         source: super::geometry::PbrGeometrySource3D,
         previous: Option<&PbrGeometryHandle3D>,
     ) -> Result<PbrGeometryHandle3D, PbrError3D> {
+        source.validate_certified_registration()?;
+        if source.certified_input().is_some() {
+            if let Some(previous) = previous {
+                let prior = self.lease_pbr_geometry(previous)?;
+                source.validate_certified_successor(&prior.data.source)?;
+            }
+        }
         let vertices = u64::try_from(source.vertices.len())
             .map_err(|_| PbrError3D::Association("vertex count"))?;
         let elements = u64::try_from(source.element_count())
@@ -670,6 +690,7 @@ impl Context3D {
             .checked_mul(std::mem::size_of::<super::geometry::PbrVertexSource3D>() as u64)
             .and_then(|v| v.checked_add(index_bytes))
             .and_then(|v| v.checked_add(std::mem::size_of::<PbrGeometryData3D>() as u64))
+            .and_then(|v| v.checked_add(source.certificate_metadata_bytes()))
             .ok_or(Context3DError::ArithmeticOverflow {
                 operation: "sizing PBR source metadata",
             })?;
