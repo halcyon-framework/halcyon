@@ -2391,13 +2391,38 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
         let before = crate::three_d::audit::snapshot();
         let swaps = viewport.hdr_swaps_for_test(metrics.surface_id);
         viewport.prepare_custom_render(&resized);
-        assert!(matches!(
-            viewport.material_failure_for_test(metrics.surface_id),
-            Some(crate::three_d::pbr::PbrError3D::Sampling {
-                field: "UV/gradient numeric domain",
-                ..
-            })
-        ));
+        let Some(crate::three_d::pbr::PbrError3D::UvGradient(failure)) =
+            viewport.material_failure_for_test(metrics.surface_id)
+        else {
+            panic!("expected attributed UV failure")
+        };
+        assert_eq!(failure.packet, 0);
+        assert_eq!(failure.ordinal, 0);
+        assert_eq!(
+            failure.original, None,
+            "old source has no invented certified identity"
+        );
+        assert_eq!(failure.triangle, Some(0));
+        assert_eq!(failure.render_triangle, Some(0));
+        assert_eq!(
+            failure.shadow_face, None,
+            "main scene refuses before shadow preparation"
+        );
+        assert_eq!(failure.extent, [16, 16]);
+        assert_eq!(failure.role_extent, [2, 2]);
+        assert!(failure.bounds_bits.is_some());
+        assert!(failure.determinant_bits.is_some());
+        assert!(failure.helper_q_min_bits.is_some());
+        assert_eq!(
+            viewport.pbr_failure(metrics.surface_id),
+            Some(crate::three_d::PbrSourceError3D::from(
+                crate::three_d::pbr::PbrError3D::UvGradient(failure.clone())
+            ))
+        );
+        assert_eq!(
+            viewport.status_for(metrics.surface_id).unwrap().state(),
+            Viewport3DLifecycleState::FailedWithLastGood
+        );
         assert_eq!(crate::three_d::audit::snapshot().encodes, before.encodes);
         assert_eq!(viewport.hdr_swaps_for_test(metrics.surface_id), swaps);
         assert!(Arc::ptr_eq(

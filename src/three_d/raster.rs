@@ -1087,7 +1087,13 @@ impl DirectTarget3D {
         let frame = source.prepare_frame(scene, view, origin, extent.0, extent.1)?;
         for &face in &frame.active_faces {
             let size = if face < 7 { 1024 } else { 512 };
-            qualify_material_uvs(scene, packed, frame.transforms.matrices[face], (size, size))?;
+            qualify_material_uvs(
+                scene,
+                packed,
+                frame.transforms.matrices[face],
+                (size, size),
+                Some(face as u32),
+            )?;
         }
         let draws = (frame.active_faces.len() as u64)
             .checked_mul(scene.snapshot.packets.len() as u64)
@@ -2072,10 +2078,14 @@ fn qualify_material_uvs(
     packed: &MaterialFrameBytes3D,
     projection: [[f32; 4]; 4],
     extent: (u32, u32),
+    shadow_face: Option<u32>,
 ) -> Result<(), super::pbr::PbrError3D> {
     for (i, packet) in source.snapshot.packets.iter().enumerate() {
         let super::snapshot::CommittedMaterialPacket3D::PbrMaterial {
-            geometry, material, ..
+            geometry,
+            material,
+            ordinal,
+            ..
         } = packet
         else {
             continue;
@@ -2102,6 +2112,11 @@ fn qualify_material_uvs(
             projection,
             extent,
             role_extent,
+            super::mip_sampling::UvDomainContext3D {
+                packet: i,
+                ordinal: *ordinal,
+                shadow_face,
+            },
         )?;
     }
     Ok(())
@@ -2120,7 +2135,7 @@ pub(crate) fn prepare_material_scene(
     let packed = material_frame_bytes(context, &source, view, origin, extent.0, extent.1)?;
     if !packed.view.is_empty() {
         let projection = bytemuck::pod_read_unaligned::<[[f32; 4]; 4]>(&packed.view[..64]);
-        qualify_material_uvs(&source, &packed, projection, extent)?;
+        qualify_material_uvs(&source, &packed, projection, extent, None)?;
     }
     let gpu = context.gpu_resources()?;
     if !gpu.private_hdr_owner_live() {

@@ -13,6 +13,329 @@ use crate::three_d::{
 
 const EXTENT: [u32; 2] = [64, 64];
 
+#[test]
+fn r028_uv_gradient_original_attribution() {
+    use crate::three_d::mip_sampling::{UvDomainContext3D, UvDomainSummary3D, qualify_uv_domain};
+    use crate::three_d::pbr::*;
+    use crate::three_d::{PbrOriginalIdentity3D as PublicIdentity, PbrSourceError3D};
+
+    // Analytic original source, not Vera furniture: the first triangle crosses
+    // the left clip plane and the second has an independently selected UV scale.
+    let identity = PbrOriginalIdentity3D {
+        source: 471,
+        revision: 2,
+        node: 5,
+        mesh: 7,
+        primitive: 11,
+    };
+    let source = |uv_scale: f32| {
+        let positions = [
+            [-2.0, -0.5, 0.5],
+            [0.5, -0.5, 0.5],
+            [-2.0, 0.5, 0.5],
+            [-0.5, -0.5, 0.5],
+            [0.5, -0.5, 0.5],
+            [-0.5, 0.5, 0.5],
+        ];
+        let uv = [
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [0.0, 0.0],
+            [uv_scale, 0.0],
+            [0.0, uv_scale],
+        ];
+        let render = positions
+            .into_iter()
+            .zip(uv)
+            .map(|(position, uv0)| PbrVertex52 {
+                position,
+                normal: [0.0, 0.0, 1.0],
+                uv0,
+                color: [255; 4],
+                tangent: [1.0, 0.0, 0.0, 1.0],
+            })
+            .collect::<Vec<_>>();
+        let input = PbrCertifiedInput3D {
+            original: PbrOriginalGeometry3D {
+                identity,
+                vertices: render
+                    .iter()
+                    .map(|v| PbrOriginalVertex3D {
+                        position: v.position,
+                        normal: v.normal,
+                        uv0: Some(v.uv0),
+                        color: None,
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+                indices: GeometryIndices::Unindexed,
+                signed_tangents: Arc::from([[1.0, 0.0, 0.0, 1.0]; 6]),
+                tangent_origin: PbrTangentOrigin3D::Authored,
+            },
+            render_vertex_sources: Arc::from([0, 1, 2, 3, 4, 5]),
+            triangles: (0..2)
+                .map(|triangle| PbrTriangleCertificate3D {
+                    original: identity,
+                    triangle,
+                    certificate_identity: 472,
+                    certificate_revision: 1,
+                    frame: PbrFrameCertificate3D::OldCone,
+                })
+                .collect::<Vec<_>>()
+                .into(),
+            mapped: true,
+            maximum_certificate_bytes: 16_384,
+            maximum_verification_items: 128,
+        };
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).unwrap()
+    };
+    let matrix = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let context = UvDomainContext3D {
+        packet: 5,
+        ordinal: 0xdead_beef,
+        shadow_face: Some(13),
+    };
+    let safe = source(1.0);
+    let proof = qualify_uv_domain(&safe, matrix, matrix, (192, 128), [1024; 2], context).unwrap();
+    assert_eq!(
+        (proof.qualified, proof.excluded, proof.conditioned),
+        (2, 0, 0)
+    );
+    assert!(f64::from_bits(proof.minimum_determinant_margin_bits.unwrap()) > 0.0);
+    assert!(f64::from_bits(proof.minimum_helper_q_lower_bits.unwrap()) > 0.0);
+    let mut outside = matrix;
+    outside[3][0] = 10.0;
+    assert_eq!(
+        qualify_uv_domain(&safe, outside, matrix, (192, 128), [1024; 2], context).unwrap(),
+        UvDomainSummary3D {
+            qualified: 0,
+            excluded: 2,
+            conditioned: 0,
+            minimum_determinant_margin_bits: None,
+            minimum_helper_q_lower_bits: None,
+        }
+    );
+
+    // A finite authored UV is not sufficient: its actual selected-role footprint
+    // must remain representable in the unchanged f32 sampler arithmetic.
+    let unsafe_source = source(1e20);
+    let error = qualify_uv_domain(
+        &unsafe_source,
+        matrix,
+        matrix,
+        (192, 128),
+        [1024; 2],
+        context,
+    )
+    .unwrap_err();
+    let PbrError3D::UvGradient(failure) = &error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(failure.packet, 5);
+    assert_eq!(failure.ordinal, 0xdead_beef);
+    assert_eq!(failure.original, Some(identity));
+    assert_eq!(failure.triangle, Some(1));
+    assert_eq!(failure.render_triangle, Some(1));
+    assert_eq!(failure.shadow_face, Some(13));
+    assert_eq!(
+        failure.operation,
+        "selected-role texel footprint squared finite and < f32::MAX"
+    );
+    assert!(f64::from_bits(failure.bounds_bits.unwrap()[1]) > f64::from(f32::MAX));
+    assert!(f64::from_bits(failure.helper_q_min_bits.unwrap()[0]) > 0.0);
+    assert!(failure.position_bits.iter().all(Option::is_some));
+    assert!(failure.uv_bits.iter().all(Option::is_some));
+    assert!(failure.clip_bits.iter().all(Option::is_some));
+    let public: PbrSourceError3D = error.clone().into();
+    let PbrSourceError3D::UvGradient {
+        packet,
+        ordinal,
+        original,
+        triangle,
+        render_triangle,
+        shadow_face,
+        operation,
+        corner,
+        axis,
+        bounds_bits,
+        determinant_bits,
+        helper_q_min_bits,
+        extent,
+        role_extent,
+        object_bits,
+        projection_bits,
+        position_bits,
+        uv_bits,
+        clip_bits,
+        q_plane_bits,
+        uv_plane_bits,
+    } = public.clone()
+    else {
+        panic!("{public:?}")
+    };
+    assert_eq!(
+        original,
+        Some(PublicIdentity {
+            source: 471,
+            revision: 2,
+            node: 5,
+            mesh: 7,
+            primitive: 11
+        })
+    );
+    let roundtrip = UvGradientFailure3D {
+        packet,
+        ordinal,
+        original: Some(identity),
+        triangle,
+        render_triangle,
+        shadow_face,
+        operation,
+        corner,
+        axis,
+        bounds_bits,
+        determinant_bits,
+        helper_q_min_bits,
+        extent,
+        role_extent,
+        object_bits,
+        projection_bits,
+        position_bits,
+        uv_bits,
+        clip_bits,
+        q_plane_bits,
+        uv_plane_bits,
+    };
+    assert_eq!(
+        failure.as_ref(),
+        &roundtrip,
+        "public failure mapping is bit-exact"
+    );
+    assert_eq!(public.to_string(), error.to_string());
+
+    // A genuinely singular projected plane has no invented q or UV bound.
+    let mut edge_on = matrix;
+    edge_on[1][1] = 0.0;
+    let error = qualify_uv_domain(
+        &safe,
+        matrix,
+        edge_on,
+        (192, 128),
+        [1024; 2],
+        UvDomainContext3D {
+            shadow_face: None,
+            ..context
+        },
+    )
+    .unwrap_err();
+    let PbrError3D::UvGradient(failure) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(
+        failure.operation,
+        "screen determinant finite and excludes zero"
+    );
+    assert_eq!(failure.triangle, Some(0));
+    assert_eq!(failure.shadow_face, None);
+    let determinant = failure.determinant_bits.unwrap().map(f64::from_bits);
+    assert!(determinant[0] <= 0.0 && determinant[1] >= 0.0);
+    assert_eq!(failure.helper_q_min_bits, None);
+    assert_eq!(failure.q_plane_bits, None);
+    assert_eq!(failure.uv_plane_bits, None);
+    std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+        "R028 attributable UV proof: clipped source qualified2/excluded0; wholly outside excluded2; unsafe selected-role footprint {public}; singular screen determinant {determinant:?}; public mapping bit-exact; no Vera source claim\n"
+    )).unwrap();
+
+    // Daedalus's unchanged Vera MAIN/packet0/source10000 rev1/node0/mesh0/
+    // primitive0/triangle0 refusal. These POSITION/UV/object/projection bits are
+    // the actual supplied numerical counterexample, including corrected clip-Y
+    // endpoints. Normal/Mikk attributes were NOT supplied: this UV-only test
+    // container uses explicitly analytical normal-only attributes (source900),
+    // never claims to be the original furniture material or a Vera GPU render.
+    // The qualifier depends only on these exact positions/UVs/matrices/extent.
+    let positions = [
+        [3209900768, 1057964898, 1049042363],
+        [3209821237, 1057877702, 1049137555],
+        [3209919820, 1057989914, 1049041861],
+    ]
+    .map(|p| p.map(f32::from_bits));
+    let uvs = [
+        [1064273548, 1027882352],
+        [1064242086, 1028670400],
+        [1064285476, 1027743456],
+    ]
+    .map(|p| p.map(f32::from_bits));
+    let object = [
+        [1065353216, 0, 0, 0],
+        [0, 1065353216, 0, 0],
+        [0, 0, 1065353216, 0],
+        [3214514585, 3218289459, 3230033327, 1065353216],
+    ]
+    .map(|p| p.map(f32::from_bits));
+    let projection = [
+        [1067482393, 0, 0, 0],
+        [0, 1072426802, 967697350, 3192614906],
+        [0, 3200208408, 987133132, 3212502437],
+        [0, 0, 1028465748, 0],
+    ]
+    .map(|p| p.map(f32::from_bits));
+    let (mut render, mut input) = super::three_d_geometry::r024_abc_fixture::packet(0, false);
+    for i in 0..3 {
+        render[i].position = positions[i];
+        render[i].uv0 = uvs[i];
+        let original = &mut Arc::make_mut(&mut input.original.vertices)[i];
+        original.position = positions[i];
+        original.uv0 = Some(uvs[i]);
+    }
+    input.mapped = false;
+    Arc::make_mut(&mut input.triangles)[0].frame = PbrFrameCertificate3D::NormalOnly {
+        separator: [0.0, 0.0, 1.0],
+        lower: [0.5; 3],
+    };
+    let geometry =
+        PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input).unwrap();
+    let proof = qualify_uv_domain(
+        &geometry,
+        object,
+        projection,
+        (192, 128),
+        [1024; 2],
+        UvDomainContext3D {
+            packet: 0,
+            ordinal: 0,
+            shadow_face: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (proof.qualified, proof.excluded, proof.conditioned),
+        (1, 0, 1)
+    );
+    // Independent binary64 interval recalculation from the supplied packed input:
+    // original determinant[-.0002156019638017981,+.0001813947599707544];
+    // exact real determinant=-11919563343432475850284962937730387775 *2^-139;
+    // conditioned determinant[-.000017892252679980456,-.000016315864360148633].
+    assert_eq!(
+        proof.minimum_determinant_margin_bits,
+        Some(0.000016315864360148633_f64.to_bits())
+    );
+    assert_eq!(
+        proof.minimum_helper_q_lower_bits,
+        Some(0.22723593930719696_f64.to_bits())
+    );
+    std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+        "R028 original packed UV counterexample: MAIN packet0/ordinal0/source10000 rev1 node0 mesh0 primitive0 triangle0; exact determinant=-11919563343432475850284962937730387775*2^-139; conditioned proof determinant margin={} helper_q_lower={}; qualified1/excluded0/conditioned1 at192x128 role1024; original gamma7/FMA/flush/helper/UV/footprint gates; UV-only source reproduction, no full Vera GPU claim\n",
+        f64::from_bits(proof.minimum_determinant_margin_bits.unwrap()),
+        f64::from_bits(proof.minimum_helper_q_lower_bits.unwrap()),
+    )).unwrap();
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn r028_metal_timestamp_query_adapter_capability_preflight() {

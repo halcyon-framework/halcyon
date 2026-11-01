@@ -76,6 +76,35 @@ pub enum PbrSourceError3D {
         field: &'static str,
         cause: &'static str,
     },
+    /// Attributable R028 numeric refusal. None for `shadow_face` denotes the main
+    /// scene; Some identifies the actual R025 face. Triangle is original when a
+    /// certified source exists, otherwise the original legacy-input element
+    /// triangle. Missing endpoints mean that stage did not establish a bound.
+    /// All *_bits endpoints are exact IEEE binary64; packed inputs are binary32.
+    #[error("R028 UV/gradient packet {packet} ordinal {ordinal} original {original:?} triangle {triangle:?} render {render_triangle:?} shadow_face {shadow_face:?}: {operation}; bounds={} determinant={} helper_q_min={}", p::uv_bound_text(.bounds_bits), p::uv_bound_text(.determinant_bits), p::uv_bound_text(.helper_q_min_bits))]
+    UvGradient {
+        packet: usize,
+        ordinal: u64,
+        original: Option<PbrOriginalIdentity3D>,
+        triangle: Option<usize>,
+        render_triangle: Option<usize>,
+        shadow_face: Option<u32>,
+        operation: &'static str,
+        corner: Option<u8>,
+        axis: Option<u8>,
+        bounds_bits: Option<[u64; 2]>,
+        determinant_bits: Option<[u64; 2]>,
+        helper_q_min_bits: Option<[u64; 2]>,
+        extent: [u32; 2],
+        role_extent: [u32; 2],
+        object_bits: [[u32; 4]; 4],
+        projection_bits: [[u32; 4]; 4],
+        position_bits: [Option<[u32; 3]>; 3],
+        uv_bits: [Option<[u32; 2]>; 3],
+        clip_bits: [Option<[[u64; 2]; 4]>; 3],
+        q_plane_bits: Option<[[u64; 2]; 3]>,
+        uv_plane_bits: Option<[[u64; 2]; 3]>,
+    },
     #[error("R025 {field}: {cause}")]
     Direct {
         field: &'static str,
@@ -119,6 +148,35 @@ pub enum PbrSourceError3D {
 impl From<p::PbrError3D> for PbrSourceError3D {
     fn from(v: p::PbrError3D) -> Self {
         match v {
+            p::PbrError3D::UvGradient(e) => Self::UvGradient {
+                packet: e.packet,
+                ordinal: e.ordinal,
+                original: e.original.map(|v| PbrOriginalIdentity3D {
+                    source: v.source,
+                    revision: v.revision,
+                    node: v.node,
+                    mesh: v.mesh,
+                    primitive: v.primitive,
+                }),
+                triangle: e.triangle,
+                render_triangle: e.render_triangle,
+                shadow_face: e.shadow_face,
+                operation: e.operation,
+                corner: e.corner,
+                axis: e.axis,
+                bounds_bits: e.bounds_bits,
+                determinant_bits: e.determinant_bits,
+                helper_q_min_bits: e.helper_q_min_bits,
+                extent: e.extent,
+                role_extent: e.role_extent,
+                object_bits: e.object_bits,
+                projection_bits: e.projection_bits,
+                position_bits: e.position_bits,
+                uv_bits: e.uv_bits,
+                clip_bits: e.clip_bits,
+                q_plane_bits: e.q_plane_bits,
+                uv_plane_bits: e.uv_plane_bits,
+            },
             p::PbrError3D::Context(e) => Self::Context(e),
             p::PbrError3D::Math(e) => Self::Math(e),
             p::PbrError3D::Resource(e) => match e {

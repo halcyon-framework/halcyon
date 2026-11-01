@@ -1804,6 +1804,9 @@ impl Interval {
             hi: (self.hi + e).next_up(),
         }
     }
+    fn bits(self) -> [u64; 2] {
+        [self.lo.to_bits(), self.hi.to_bits()]
+    }
 }
 fn determinant(m: [[Interval; 3]; 3]) -> Interval {
     m[0][0]
@@ -1811,22 +1814,48 @@ fn determinant(m: [[Interval; 3]; 3]) -> Interval {
         .sub(m[0][1].mul(m[1][0].mul(m[2][2]).sub(m[1][2].mul(m[2][0]))))
         .add(m[0][2].mul(m[1][0].mul(m[2][1]).sub(m[1][1].mul(m[2][0]))))
 }
-fn plane(m: [[Interval; 3]; 3], v: [f32; 3]) -> Option<[Interval; 3]> {
-    let d = determinant(m);
+
+fn screen_determinant(m: [[Interval; 3]; 3], centered: bool) -> Interval {
+    if !centered {
+        return determinant(m);
+    }
+    // For EVERY actual matrix enclosed by m, subtracting its first row from
+    // rows1/2 leaves the determinant exactly unchanged. Outward differences
+    // therefore enclose that same determinant, including independent vertex
+    // rounding, without expanding products of large common clip coordinates.
+    // This is host proof conditioning, never a GPU/source coordinate change.
+    determinant([
+        m[0],
+        std::array::from_fn(|j| m[1][j].sub(m[0][j])),
+        std::array::from_fn(|j| m[2][j].sub(m[0][j])),
+    ])
+}
+
+fn plane(
+    m: [[Interval; 3]; 3],
+    v: [f32; 3],
+    d: Interval,
+    centered: bool,
+) -> Result<[Interval; 3], (usize, Interval)> {
     let mut p = [Interval::point(0.0); 3];
     for j in 0..3 {
         let mut replaced = m;
         for i in 0..3 {
             replaced[i][j] = Interval::point(f64::from(v[i]));
         }
-        p[j] = determinant(replaced).div(d)?;
+        // The SAME row identity applies to every Cramer numerator, including
+        // the constant reciprocal-w and original UV source columns. No assumed
+        // relationship between separate interval endpoints is required.
+        p[j] = screen_determinant(replaced, centered)
+            .div(d)
+            .ok_or((j, d))?;
         if !p[j].finite() {
-            return None;
+            return Err((j, p[j]));
         }
     }
-    Some(p)
+    Ok(p)
 }
-fn packed_dot(row: [f32; 4], x: [Interval; 4]) -> Option<Interval> {
+fn packed_dot(row: [f32; 4], x: [Interval; 4]) -> Result<Interval, Interval> {
     let possible_flush = |a: Interval| {
         let normal = f64::from(f32::MIN_POSITIVE);
         if a.lo < normal && a.hi > -normal {
@@ -1854,59 +1883,158 @@ fn packed_dot(row: [f32; 4], x: [Interval; 4]) -> Option<Interval> {
         .add(Interval::point(7.0 * f64::from(f32::MIN_POSITIVE)))
         .hi;
     let result = value.expand(roundoff);
-    (result.finite() && result.abs() <= f64::from(f32::MAX)).then_some(result)
+    if result.finite() && result.abs() <= f64::from(f32::MAX) {
+        Ok(result)
+    } else {
+        Err(result)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UvDomainContext3D {
+    pub packet: usize,
+    pub ordinal: u64,
+    /// None is the main scene; Some is the actual active R025 shadow face.
+    pub shadow_face: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UvDomainSummary3D {
+    pub qualified: usize,
+    pub excluded: usize,
+    pub conditioned: usize,
+    /// Conservative minima over qualified triangles; None means none qualified.
+    /// Binary64 bits preserve exact diagnostic equality without changing source.
+    pub minimum_determinant_margin_bits: Option<u64>,
+    pub minimum_helper_q_lower_bits: Option<u64>,
 }
 
 /// Certify that covered-center and helper-lane UV interpolation, its finite
 /// differences, and the largest selected role's texel footprint are representable.
 /// The same packed matrices are subsequently submitted. Clipping/raster precision
 /// and actual sampling remain pinned Device proof obligations, not host claims.
-pub(super) fn qualify_uv_domain(
+pub(crate) fn qualify_uv_domain(
     geometry: &super::geometry::PbrGeometrySource3D,
     object: [[f32; 4]; 4],
     projection: [[f32; 4]; 4],
     extent: (u32, u32),
     role_extent: [u32; 2],
-) -> Result<(), PbrError3D> {
-    let invalid = || {
-        error(
-            "UV/gradient numeric domain",
-            "finite covered/helper interpolation and texel footprint not certified",
-        )
+    context: UvDomainContext3D,
+) -> Result<UvDomainSummary3D, PbrError3D> {
+    let template = super::pbr::UvGradientFailure3D {
+        packet: context.packet,
+        ordinal: context.ordinal,
+        original: geometry.certified_input().map(|v| v.original.identity),
+        triangle: None,
+        render_triangle: None,
+        shadow_face: context.shadow_face,
+        operation: "",
+        corner: None,
+        axis: None,
+        bounds_bits: None,
+        determinant_bits: None,
+        helper_q_min_bits: None,
+        extent: [extent.0, extent.1],
+        role_extent,
+        object_bits: object.map(|column| column.map(f32::to_bits)),
+        projection_bits: projection.map(|column| column.map(f32::to_bits)),
+        position_bits: [None; 3],
+        uv_bits: [None; 3],
+        clip_bits: [None; 3],
+        q_plane_bits: None,
+        uv_plane_bits: None,
     };
+    let invalid =
+        |operation, bounds: Option<Interval>, evidence: &super::pbr::UvGradientFailure3D| {
+            let mut failure = evidence.clone();
+            failure.operation = operation;
+            failure.bounds_bits = bounds.map(Interval::bits);
+            PbrError3D::UvGradient(Box::new(failure))
+        };
     if extent.0 == 0 || extent.1 == 0 {
-        return Err(invalid());
+        return Err(invalid("physical target extent > 0", None, &template));
     }
-    let dot = |m: [[f32; 4]; 4], x: [Interval; 4]| -> Option<[Interval; 4]> {
+    let dot = |m: [[f32; 4]; 4], x: [Interval; 4]| -> Result<[Interval; 4], (usize, Interval)> {
         let mut out = [Interval::point(0.0); 4];
         for i in 0..4 {
-            out[i] = packed_dot(std::array::from_fn(|j| m[j][i]), x)?;
+            out[i] = packed_dot(std::array::from_fn(|j| m[j][i]), x).map_err(|v| (i, v))?;
         }
-        Some(out)
+        Ok(out)
+    };
+    let mut summary = UvDomainSummary3D {
+        qualified: 0,
+        excluded: 0,
+        conditioned: 0,
+        minimum_determinant_margin_bits: None,
+        minimum_helper_q_lower_bits: None,
     };
     for triangle in 0..geometry.element_count() / 3 {
+        let mut evidence = template.clone();
+        evidence.triangle = Some(triangle);
+        evidence.render_triangle = Some(triangle);
+        if let Some(certificate) = geometry
+            .certified_input()
+            .and_then(|v| v.triangles.get(triangle))
+        {
+            evidence.original = Some(certificate.original);
+            evidence.triangle = Some(certificate.triangle);
+        }
         let mut clip = [[Interval::point(0.0); 4]; 3];
         let mut uv = [[0.0f32; 2]; 3];
         for i in 0..3 {
+            evidence.corner = Some(i as u8);
             let e = 3 * triangle + i;
-            let index = match &geometry.indices {
-                super::GeometryIndices::Unindexed => e,
-                super::GeometryIndices::U16(v) => usize::from(v[e]),
-                super::GeometryIndices::U32(v) => usize::try_from(v[e]).map_err(|_| invalid())?,
-            };
-            let vertex = &geometry.vertices[index];
+            let index =
+                match &geometry.indices {
+                    super::GeometryIndices::Unindexed => e,
+                    super::GeometryIndices::U16(v) => usize::from(*v.get(e).ok_or_else(|| {
+                        invalid("original element/index available", None, &evidence)
+                    })?),
+                    super::GeometryIndices::U32(v) => {
+                        usize::try_from(*v.get(e).ok_or_else(|| {
+                            invalid("original element/index available", None, &evidence)
+                        })?)
+                        .map_err(|_| invalid("original index addressable", None, &evidence))?
+                    }
+                };
+            let vertex = geometry
+                .vertices
+                .get(index)
+                .ok_or_else(|| invalid("original vertex/index available", None, &evidence))?;
             let p = [
                 vertex.position.x(),
                 vertex.position.y(),
                 vertex.position.z(),
                 1.0,
             ];
-            let relative =
-                dot(object, p.map(|v| Interval::point(f64::from(v)))).ok_or_else(invalid)?;
-            clip[i] = dot(projection, relative).ok_or_else(invalid)?;
-            let source_uv = vertex.uv0.ok_or_else(invalid)?;
+            evidence.position_bits[i] = Some([p[0], p[1], p[2]].map(f32::to_bits));
+            let relative = dot(object, p.map(|v| Interval::point(f64::from(v)))).map_err(
+                |(axis, bounds)| {
+                    evidence.axis = Some(axis as u8);
+                    invalid(
+                        "packed object dot finite and within f32",
+                        Some(bounds),
+                        &evidence,
+                    )
+                },
+            )?;
+            clip[i] = dot(projection, relative).map_err(|(axis, bounds)| {
+                evidence.axis = Some(axis as u8);
+                invalid(
+                    "packed clip dot finite and within f32",
+                    Some(bounds),
+                    &evidence,
+                )
+            })?;
+            evidence.clip_bits[i] = Some(clip[i].map(Interval::bits));
+            let source_uv = vertex
+                .uv0
+                .ok_or_else(|| invalid("original UV0 available", None, &evidence))?;
             uv[i] = [source_uv.u(), source_uv.v()];
+            evidence.uv_bits[i] = Some(uv[i].map(f32::to_bits));
         }
+        evidence.corner = None;
+        evidence.axis = None;
         // Only a complete, certain homogeneous half-space exclusion can skip a
         // primitive. A clipped/partial primitive still receives the full proof.
         let outside = (0..7).any(|plane| {
@@ -1921,13 +2049,41 @@ pub(super) fn qualify_uv_domain(
             })
         });
         if outside {
+            summary.excluded += 1;
             continue;
         }
         let m = clip.map(|p| [p[0], p[1], p[3]]);
-        let q = plane(m, [1.0; 3]).ok_or_else(invalid)?;
+        let original_d = determinant(m);
+        // Preserve the original sufficient route bit-for-bit. If it cannot
+        // prove nonsingularity, attempt one bounded algebraic enclosure of the
+        // SAME vertex boxes. A zero-containing result still refuses; there is
+        // no epsilon, primitive-size cutoff, raster-grid skip or changed lane
+        // domain. Both routes use the unchanged helper/rounding proof below.
+        let centered = !original_d.finite() || original_d.lo <= 0.0 && original_d.hi >= 0.0;
+        let d = if centered {
+            screen_determinant(m, true)
+        } else {
+            original_d
+        };
+        evidence.determinant_bits = Some(d.bits());
+        let q = plane(m, [1.0; 3], d, centered).map_err(|(axis, bounds)| {
+            evidence.axis = Some(axis as u8);
+            let operation = if !d.finite() || (d.lo <= 0.0 && d.hi >= 0.0) {
+                "screen determinant finite and excludes zero"
+            } else {
+                "reciprocal-w plane coefficient finite"
+            };
+            invalid(operation, Some(bounds), &evidence)
+        })?;
+        evidence.q_plane_bits = Some(q.map(Interval::bits));
+        evidence.axis = None;
         let max_w = clip.iter().map(|p| p[3].hi).fold(0.0, f64::max).next_up();
         if max_w <= 0.0 {
-            return Err(invalid());
+            return Err(invalid(
+                "packed clip w upper > 0",
+                Some(Interval::point(max_w)),
+                &evidence,
+            ));
         }
         // Every lane in a derivative quad is less than two physical pixels from
         // a covered sample. UV stays center-interpolated, including at silhouettes.
@@ -1951,15 +2107,26 @@ pub(super) fn qualify_uv_domain(
             .hi;
         let u = 2.0_f64.powi(-24);
         let gamma7 = ((7.0 * u) / (1.0 - 7.0 * u)).next_up();
-        let q_min = Interval::point(1.0)
+        let q_min_bound = Interval::point(1.0)
             .div(Interval::point(max_w))
-            .ok_or_else(invalid)?
+            .ok_or_else(|| {
+                invalid(
+                    "packed clip w upper > 0",
+                    Some(Interval::point(max_w)),
+                    &evidence,
+                )
+            })?
             .sub(Interval::point(q_step))
             .sub(Interval::point(gamma7).mul(Interval::point(q_sum)))
-            .sub(Interval::point(7.0 * f64::from(f32::MIN_POSITIVE)))
-            .lo;
+            .sub(Interval::point(7.0 * f64::from(f32::MIN_POSITIVE)));
+        evidence.helper_q_min_bits = Some(q_min_bound.bits());
+        let q_min = q_min_bound.lo;
         if !q_min.is_finite() || q_min <= 0.0 {
-            return Err(invalid());
+            return Err(invalid(
+                "helper reciprocal-w lower finite and > 0",
+                Some(q_min_bound),
+                &evidence,
+            ));
         }
         let mut footprint = [0.0; 2];
         let rounding_factor = Interval::point(1.0)
@@ -1973,7 +2140,21 @@ pub(super) fn qualify_uv_domain(
                 .add(Interval::point(f64::from(f32::MIN_POSITIVE)))
         };
         for axis in 0..2 {
-            let p = plane(m, uv.map(|v| v[axis])).ok_or_else(invalid)?;
+            evidence.axis = Some(axis as u8);
+            evidence.uv_plane_bits = None;
+            let p =
+                plane(m, uv.map(|v| v[axis]), d, centered).map_err(|(coefficient, bounds)| {
+                    invalid(
+                        [
+                            "UV numerator x coefficient finite",
+                            "UV numerator y coefficient finite",
+                            "UV numerator constant finite",
+                        ][coefficient],
+                        Some(bounds),
+                        &evidence,
+                    )
+                })?;
+            evidence.uv_plane_bits = Some(p.map(Interval::bits));
             let max_uv = uv
                 .iter()
                 .map(|v| f64::from(v[axis]).abs())
@@ -2007,7 +2188,13 @@ pub(super) fn qualify_uv_domain(
                                 .mul(Interval::point(q_sum)),
                         )
                         .div(Interval::point(q_min))
-                        .ok_or_else(invalid)?,
+                        .ok_or_else(|| {
+                            invalid(
+                                "UV helper finite-difference denominator > 0",
+                                Some(Interval::point(q_min)),
+                                &evidence,
+                            )
+                        })?,
                 )
                 .hi;
             let stored_uv = rounded_upper(Interval::point(uv_bound));
@@ -2015,20 +2202,46 @@ pub(super) fn qualify_uv_domain(
             footprint[axis] =
                 rounded_upper(difference.mul(Interval::point(f64::from(role_extent[axis])))).hi;
             if !stored_uv.finite() || stored_uv.hi >= f64::from(f32::MAX) {
-                return Err(invalid());
+                let operation = if !numerator_step.is_finite() || !numerator_round.finite() {
+                    "UV numerator/helper finite differences finite"
+                } else {
+                    "stored/helper UV finite and upper < f32::MAX"
+                };
+                return Err(invalid(operation, Some(stored_uv), &evidence));
             }
         }
-        let squared = rounded_upper(
+        let squared_bound = rounded_upper(
             rounded_upper(Interval::point(footprint[0]).mul(Interval::point(footprint[0]))).add(
                 rounded_upper(Interval::point(footprint[1]).mul(Interval::point(footprint[1]))),
             ),
-        )
-        .hi;
+        );
+        let squared = squared_bound.hi;
         if !squared.is_finite() || squared >= f64::from(f32::MAX) {
-            return Err(invalid());
+            evidence.axis = None;
+            return Err(invalid(
+                "selected-role texel footprint squared finite and < f32::MAX",
+                Some(squared_bound),
+                &evidence,
+            ));
+        }
+        summary.qualified += 1;
+        summary.conditioned += usize::from(centered);
+        let determinant_margin = if d.hi < 0.0 { -d.hi } else { d.lo };
+        for (minimum, bound) in [
+            (
+                &mut summary.minimum_determinant_margin_bits,
+                determinant_margin,
+            ),
+            (&mut summary.minimum_helper_q_lower_bits, q_min),
+        ] {
+            *minimum = Some(
+                minimum
+                    .map_or(bound, |bits| f64::from_bits(bits).min(bound))
+                    .to_bits(),
+            );
         }
     }
-    Ok(())
+    Ok(summary)
 }
 const SURFACE_V2: &str = r#"
 struct SampledSurface {value:Surface,dx:vec2<f32>,dy:vec2<f32>}

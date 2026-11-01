@@ -132,8 +132,63 @@ impl MaterialSceneSource3D {
     }
 }
 
+/// One bounded refusal record. Float inputs and outward endpoints are retained
+/// as IEEE bits so cloning/equality never round, erase NaNs or invent a bound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UvGradientFailure3D {
+    pub(crate) packet: usize,
+    pub(crate) ordinal: u64,
+    pub(crate) original: Option<super::geometry::PbrOriginalIdentity3D>,
+    pub(crate) triangle: Option<usize>,
+    pub(crate) render_triangle: Option<usize>,
+    pub(crate) shadow_face: Option<u32>,
+    pub(crate) operation: &'static str,
+    pub(crate) corner: Option<u8>,
+    pub(crate) axis: Option<u8>,
+    pub(crate) bounds_bits: Option<[u64; 2]>,
+    pub(crate) determinant_bits: Option<[u64; 2]>,
+    pub(crate) helper_q_min_bits: Option<[u64; 2]>,
+    pub(crate) extent: [u32; 2],
+    pub(crate) role_extent: [u32; 2],
+    pub(crate) object_bits: [[u32; 4]; 4],
+    pub(crate) projection_bits: [[u32; 4]; 4],
+    pub(crate) position_bits: [Option<[u32; 3]>; 3],
+    pub(crate) uv_bits: [Option<[u32; 2]>; 3],
+    pub(crate) clip_bits: [Option<[[u64; 2]; 4]>; 3],
+    pub(crate) q_plane_bits: Option<[[u64; 2]; 3]>,
+    pub(crate) uv_plane_bits: Option<[[u64; 2]; 3]>,
+}
+
+pub(super) fn uv_bound_text(bits: &Option<[u64; 2]>) -> String {
+    match bits {
+        Some([lo, hi]) => format!("[{}, {}]", f64::from_bits(*lo), f64::from_bits(*hi)),
+        None => "unavailable".into(),
+    }
+}
+
+impl std::fmt::Display for UvGradientFailure3D {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "R028 UV/gradient packet {} ordinal {} original {:?} triangle {:?} render {:?} shadow_face {:?}: {}; bounds={} determinant={} helper_q_min={}",
+            self.packet,
+            self.ordinal,
+            self.original,
+            self.triangle,
+            self.render_triangle,
+            self.shadow_face,
+            self.operation,
+            uv_bound_text(&self.bounds_bits),
+            uv_bound_text(&self.determinant_bits),
+            uv_bound_text(&self.helper_q_min_bits)
+        )
+    }
+}
+
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub(crate) enum PbrError3D {
+    #[error("{0}")]
+    UvGradient(Box<UvGradientFailure3D>),
     #[error("R028 {field}: {cause}")]
     Sampling {
         field: &'static str,
