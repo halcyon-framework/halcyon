@@ -1900,19 +1900,23 @@ pub(crate) struct UvDomainContext3D {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UvDomainSummary3D {
+    /// Source/host-admitted triangles; not certified GPU fragments.
     pub qualified: usize,
+    /// Only complete proven homogeneous exclusions.
     pub excluded: usize,
+    /// Successful row-difference determinant conditioning, not attempts.
     pub conditioned: usize,
-    /// Conservative minima over qualified triangles; None means none qualified.
+    /// Positive sufficient modeled-host minima for EVERY qualified triangle.
+    /// None means none qualified or at least one enclosure was indeterminate.
     /// Binary64 bits preserve exact diagnostic equality without changing source.
     pub minimum_determinant_margin_bits: Option<u64>,
     pub minimum_helper_q_lower_bits: Option<u64>,
 }
 
-/// Certify that covered-center and helper-lane UV interpolation, its finite
-/// differences, and the largest selected role's texel footprint are representable.
-/// The same packed matrices are subsequently submitted. Clipping/raster precision
-/// and actual sampling remain pinned Device proof obligations, not host claims.
+/// Check source/host representability before the same packed bytes are submitted.
+/// Screen/helper enclosures are optional sufficient bounds in the modeled host
+/// arithmetic. Inconclusive fixed-function bounds do not invalidate a source or
+/// certify GPU execution; backend conformance remains a separate evidence gate.
 pub(crate) fn qualify_uv_domain(
     geometry: &super::geometry::PbrGeometrySource3D,
     object: [[f32; 4]; 4],
@@ -1954,12 +1958,24 @@ pub(crate) fn qualify_uv_domain(
     if extent.0 == 0 || extent.1 == 0 {
         return Err(invalid("physical target extent > 0", None, &template));
     }
+    if role_extent.contains(&0) {
+        return Err(invalid("selected-role extent > 0", None, &template));
+    }
     let dot = |m: [[f32; 4]; 4], x: [Interval; 4]| -> Result<[Interval; 4], (usize, Interval)> {
         let mut out = [Interval::point(0.0); 4];
         for i in 0..4 {
             out[i] = packed_dot(std::array::from_fn(|j| m[j][i]), x).map_err(|v| (i, v))?;
         }
         Ok(out)
+    };
+    let u = 2.0_f64.powi(-24);
+    let rounding_factor = Interval::point(1.0)
+        .div(Interval::point(1.0 - u))
+        .expect("positive unit-roundoff complement");
+    let rounded_upper = |value: Interval| {
+        value
+            .mul(rounding_factor)
+            .add(Interval::point(f64::from(f32::MIN_POSITIVE)))
     };
     let mut summary = UvDomainSummary3D {
         qualified: 0,
@@ -2032,11 +2048,14 @@ pub(crate) fn qualify_uv_domain(
                 .ok_or_else(|| invalid("original UV0 available", None, &evidence))?;
             uv[i] = [source_uv.u(), source_uv.v()];
             evidence.uv_bits[i] = Some(uv[i].map(f32::to_bits));
+            if !uv[i].iter().all(|v| v.is_finite()) {
+                return Err(invalid("original UV0 finite", None, &evidence));
+            }
         }
         evidence.corner = None;
         evidence.axis = None;
         // Only a complete, certain homogeneous half-space exclusion can skip a
-        // primitive. A clipped/partial primitive still receives the full proof.
+        // primitive. A clipped/partial primitive still receives the host checks.
         let outside = (0..7).any(|plane| {
             clip.iter().all(|p| match plane {
                 0 => p[0].sub(p[3]).lo > 0.0,
@@ -2052,31 +2071,29 @@ pub(crate) fn qualify_uv_domain(
             summary.excluded += 1;
             continue;
         }
-        let m = clip.map(|p| [p[0], p[1], p[3]]);
-        let original_d = determinant(m);
-        // Preserve the original sufficient route bit-for-bit. If it cannot
-        // prove nonsingularity, attempt one bounded algebraic enclosure of the
-        // SAME vertex boxes. A zero-containing result still refuses; there is
-        // no epsilon, primitive-size cutoff, raster-grid skip or changed lane
-        // domain. Both routes use the unchanged helper/rounding proof below.
-        let centered = !original_d.finite() || original_d.lo <= 0.0 && original_d.hi >= 0.0;
-        let d = if centered {
-            screen_determinant(m, true)
-        } else {
-            original_d
-        };
-        evidence.determinant_bits = Some(d.bits());
-        let q = plane(m, [1.0; 3], d, centered).map_err(|(axis, bounds)| {
-            evidence.axis = Some(axis as u8);
-            let operation = if !d.finite() || (d.lo <= 0.0 && d.hi >= 0.0) {
-                "screen determinant finite and excludes zero"
-            } else {
-                "reciprocal-w plane coefficient finite"
-            };
-            invalid(operation, Some(bounds), &evidence)
-        })?;
-        evidence.q_plane_bits = Some(q.map(Interval::bits));
-        evidence.axis = None;
+        // Independently bound the encoded source UV differences in texels and
+        // their f32 squared length. This finite source-domain calculation uses
+        // no screen determinant, reciprocal-w or hypothetical helper position.
+        // Thus an indeterminate screen model cannot conceal source overflow.
+        let mut source_footprint = [Interval::point(0.0); 2];
+        for axis in 0..2 {
+            let lo = uv
+                .iter()
+                .map(|v| f64::from(v[axis]))
+                .fold(f64::INFINITY, f64::min);
+            let hi = uv
+                .iter()
+                .map(|v| f64::from(v[axis]))
+                .fold(f64::NEG_INFINITY, f64::max);
+            source_footprint[axis] = rounded_upper(
+                rounded_upper(Interval::point(hi).sub(Interval::point(lo)))
+                    .mul(Interval::point(f64::from(role_extent[axis]))),
+            );
+        }
+        let source_squared = rounded_upper(
+            rounded_upper(source_footprint[0].mul(source_footprint[0]))
+                .add(rounded_upper(source_footprint[1].mul(source_footprint[1]))),
+        );
         let max_w = clip.iter().map(|p| p[3].hi).fold(0.0, f64::max).next_up();
         if max_w <= 0.0 {
             return Err(invalid(
@@ -2085,161 +2102,147 @@ pub(crate) fn qualify_uv_domain(
                 &evidence,
             ));
         }
-        // Every lane in a derivative quad is less than two physical pixels from
-        // a covered sample. UV stays center-interpolated, including at silhouettes.
-        let delta = [extent.0, extent.1].map(|n| {
-            Interval::point(4.0)
-                .div(Interval::point(f64::from(n)))
-                .expect("positive extent")
-                .hi
-        });
-        let q_step = Interval::point(q[0].abs())
-            .mul(Interval::point(delta[0]))
-            .add(Interval::point(q[1].abs()).mul(Interval::point(delta[1])))
-            .hi;
-        let q_sum = Interval::point(q[0].abs())
-            .mul(Interval::point(1.0).add(Interval::point(delta[0])))
-            .add(
-                Interval::point(q[1].abs())
-                    .mul(Interval::point(1.0).add(Interval::point(delta[1]))),
-            )
-            .add(Interval::point(q[2].abs()))
-            .hi;
-        let u = 2.0_f64.powi(-24);
-        let gamma7 = ((7.0 * u) / (1.0 - 7.0 * u)).next_up();
-        let q_min_bound = Interval::point(1.0)
-            .div(Interval::point(max_w))
-            .ok_or_else(|| {
-                invalid(
-                    "packed clip w upper > 0",
-                    Some(Interval::point(max_w)),
-                    &evidence,
-                )
-            })?
-            .sub(Interval::point(q_step))
-            .sub(Interval::point(gamma7).mul(Interval::point(q_sum)))
-            .sub(Interval::point(7.0 * f64::from(f32::MIN_POSITIVE)));
-        evidence.helper_q_min_bits = Some(q_min_bound.bits());
-        let q_min = q_min_bound.lo;
-        if !q_min.is_finite() || q_min <= 0.0 {
-            return Err(invalid(
-                "helper reciprocal-w lower finite and > 0",
-                Some(q_min_bound),
-                &evidence,
-            ));
-        }
-        let mut footprint = [0.0; 2];
-        let rounding_factor = Interval::point(1.0)
-            .div(Interval::point(1.0 - u))
-            .expect("positive unit-roundoff complement");
-        let rounded_upper = |value: Interval| {
-            // Also enclose the final f32 divide/difference/product and possible
-            // flush, rather than checking only their ideal f64 magnitudes.
-            value
-                .mul(rounding_factor)
-                .add(Interval::point(f64::from(f32::MIN_POSITIVE)))
+        let m = clip.map(|p| [p[0], p[1], p[3]]);
+        let original_d = determinant(m);
+        // Preserve both sufficient screen models. Failure to establish a
+        // nonzero determinant is backend numeric indeterminacy, not invalid
+        // source algebra. No primitive is omitted on that basis.
+        let centered = !original_d.finite() || original_d.lo <= 0.0 && original_d.hi >= 0.0;
+        let d = if centered {
+            screen_determinant(m, true)
+        } else {
+            original_d
         };
-        for axis in 0..2 {
-            evidence.axis = Some(axis as u8);
-            evidence.uv_plane_bits = None;
-            let p =
-                plane(m, uv.map(|v| v[axis]), d, centered).map_err(|(coefficient, bounds)| {
-                    invalid(
-                        [
-                            "UV numerator x coefficient finite",
-                            "UV numerator y coefficient finite",
-                            "UV numerator constant finite",
-                        ][coefficient],
-                        Some(bounds),
-                        &evidence,
-                    )
-                })?;
-            evidence.uv_plane_bits = Some(p.map(Interval::bits));
-            let max_uv = uv
-                .iter()
-                .map(|v| f64::from(v[axis]).abs())
-                .fold(0.0, f64::max)
-                .next_up();
-            let numerator_step = Interval::point(p[0].abs())
-                .add(Interval::point(max_uv).mul(Interval::point(q[0].abs())))
+        evidence.determinant_bits = Some(d.bits());
+        let determinant_margin = if d.finite() && d.hi < 0.0 {
+            Some(-d.hi)
+        } else if d.finite() && d.lo > 0.0 {
+            Some(d.lo)
+        } else {
+            None
+        };
+        let helper_q_lower = (|| -> Option<f64> {
+            let q = plane(m, [1.0; 3], d, centered).ok()?;
+            evidence.q_plane_bits = Some(q.map(Interval::bits));
+            evidence.axis = None;
+            // This is the existing sufficient two-pixel helper model, not a
+            // vendor coverage/interpolation precision contract. UV stays center
+            // interpolated; an inconclusive enclosure is not a source refusal.
+            let delta = [extent.0, extent.1].map(|n| {
+                Interval::point(4.0)
+                    .div(Interval::point(f64::from(n)))
+                    .expect("positive extent")
+                    .hi
+            });
+            let q_step = Interval::point(q[0].abs())
                 .mul(Interval::point(delta[0]))
-                .add(
-                    Interval::point(p[1].abs())
-                        .add(Interval::point(max_uv).mul(Interval::point(q[1].abs())))
-                        .mul(Interval::point(delta[1])),
-                )
+                .add(Interval::point(q[1].abs()).mul(Interval::point(delta[1])))
                 .hi;
-            let numerator_round = Interval::point(p[0].abs())
+            let q_sum = Interval::point(q[0].abs())
                 .mul(Interval::point(1.0).add(Interval::point(delta[0])))
                 .add(
-                    Interval::point(p[1].abs())
+                    Interval::point(q[1].abs())
                         .mul(Interval::point(1.0).add(Interval::point(delta[1]))),
                 )
-                .add(Interval::point(p[2].abs()))
-                .mul(Interval::point(gamma7))
-                .add(Interval::point(7.0 * f64::from(f32::MIN_POSITIVE)));
-            let uv_bound = Interval::point(max_uv)
-                .add(
-                    Interval::point(numerator_step)
-                        .add(numerator_round)
-                        .add(
-                            Interval::point(max_uv)
-                                .mul(Interval::point(gamma7))
-                                .mul(Interval::point(q_sum)),
-                        )
-                        .div(Interval::point(q_min))
-                        .ok_or_else(|| {
-                            invalid(
-                                "UV helper finite-difference denominator > 0",
-                                Some(Interval::point(q_min)),
-                                &evidence,
-                            )
-                        })?,
-                )
+                .add(Interval::point(q[2].abs()))
                 .hi;
-            let stored_uv = rounded_upper(Interval::point(uv_bound));
-            let difference = rounded_upper(Interval::point(2.0).mul(stored_uv));
-            footprint[axis] =
-                rounded_upper(difference.mul(Interval::point(f64::from(role_extent[axis])))).hi;
-            if !stored_uv.finite() || stored_uv.hi >= f64::from(f32::MAX) {
-                let operation = if !numerator_step.is_finite() || !numerator_round.finite() {
-                    "UV numerator/helper finite differences finite"
-                } else {
-                    "stored/helper UV finite and upper < f32::MAX"
-                };
-                return Err(invalid(operation, Some(stored_uv), &evidence));
+            let gamma7 = ((7.0 * u) / (1.0 - 7.0 * u)).next_up();
+            let q_min_bound = Interval::point(1.0)
+                .div(Interval::point(max_w))?
+                .sub(Interval::point(q_step))
+                .sub(Interval::point(gamma7).mul(Interval::point(q_sum)))
+                .sub(Interval::point(7.0 * f64::from(f32::MIN_POSITIVE)));
+            evidence.helper_q_min_bits = Some(q_min_bound.bits());
+            let q_min = q_min_bound.lo;
+            if !q_min.is_finite() || q_min <= 0.0 {
+                return None;
             }
-        }
-        let squared_bound = rounded_upper(
-            rounded_upper(Interval::point(footprint[0]).mul(Interval::point(footprint[0]))).add(
-                rounded_upper(Interval::point(footprint[1]).mul(Interval::point(footprint[1]))),
-            ),
-        );
-        let squared = squared_bound.hi;
-        if !squared.is_finite() || squared >= f64::from(f32::MAX) {
+            let mut footprint = [0.0; 2];
+            for axis in 0..2 {
+                evidence.axis = Some(axis as u8);
+                evidence.uv_plane_bits = None;
+                let p = plane(m, uv.map(|v| v[axis]), d, centered).ok()?;
+                evidence.uv_plane_bits = Some(p.map(Interval::bits));
+                let max_uv = uv
+                    .iter()
+                    .map(|v| f64::from(v[axis]).abs())
+                    .fold(0.0, f64::max)
+                    .next_up();
+                let numerator_step = Interval::point(p[0].abs())
+                    .add(Interval::point(max_uv).mul(Interval::point(q[0].abs())))
+                    .mul(Interval::point(delta[0]))
+                    .add(
+                        Interval::point(p[1].abs())
+                            .add(Interval::point(max_uv).mul(Interval::point(q[1].abs())))
+                            .mul(Interval::point(delta[1])),
+                    )
+                    .hi;
+                let numerator_round = Interval::point(p[0].abs())
+                    .mul(Interval::point(1.0).add(Interval::point(delta[0])))
+                    .add(
+                        Interval::point(p[1].abs())
+                            .mul(Interval::point(1.0).add(Interval::point(delta[1]))),
+                    )
+                    .add(Interval::point(p[2].abs()))
+                    .mul(Interval::point(gamma7))
+                    .add(Interval::point(7.0 * f64::from(f32::MIN_POSITIVE)));
+                let uv_bound = Interval::point(max_uv)
+                    .add(
+                        Interval::point(numerator_step)
+                            .add(numerator_round)
+                            .add(
+                                Interval::point(max_uv)
+                                    .mul(Interval::point(gamma7))
+                                    .mul(Interval::point(q_sum)),
+                            )
+                            .div(Interval::point(q_min))?,
+                    )
+                    .hi;
+                let stored_uv = rounded_upper(Interval::point(uv_bound));
+                let difference = rounded_upper(Interval::point(2.0).mul(stored_uv));
+                footprint[axis] =
+                    rounded_upper(difference.mul(Interval::point(f64::from(role_extent[axis])))).hi;
+                if !stored_uv.finite() || stored_uv.hi >= f64::from(f32::MAX) {
+                    return None;
+                }
+            }
+            let squared_bound = rounded_upper(
+                rounded_upper(Interval::point(footprint[0]).mul(Interval::point(footprint[0])))
+                    .add(rounded_upper(
+                        Interval::point(footprint[1]).mul(Interval::point(footprint[1])),
+                    )),
+            );
+            let squared = squared_bound.hi;
+            if !squared.is_finite() || squared >= f64::from(f32::MAX) {
+                return None;
+            }
+            Some(q_min)
+        })();
+        if !source_squared.finite() || source_squared.hi >= f64::from(f32::MAX) {
             evidence.axis = None;
             return Err(invalid(
                 "selected-role texel footprint squared finite and < f32::MAX",
-                Some(squared_bound),
+                Some(source_squared),
                 &evidence,
             ));
         }
-        summary.qualified += 1;
-        summary.conditioned += usize::from(centered);
-        let determinant_margin = if d.hi < 0.0 { -d.hi } else { d.lo };
+        summary.conditioned += usize::from(centered && determinant_margin.is_some());
         for (minimum, bound) in [
             (
                 &mut summary.minimum_determinant_margin_bits,
                 determinant_margin,
             ),
-            (&mut summary.minimum_helper_q_lower_bits, q_min),
+            (&mut summary.minimum_helper_q_lower_bits, helper_q_lower),
         ] {
-            *minimum = Some(
+            *minimum = if summary.qualified == 0 {
+                bound.map(f64::to_bits)
+            } else {
                 minimum
-                    .map_or(bound, |bits| f64::from_bits(bits).min(bound))
-                    .to_bits(),
-            );
+                    .zip(bound)
+                    .map(|(bits, bound)| f64::from_bits(bits).min(bound).to_bits())
+            };
         }
+        summary.qualified += 1;
     }
     Ok(summary)
 }
