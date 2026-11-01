@@ -371,6 +371,432 @@ fn r028_actual_nonconstant_multiscale_production_fragment_integer_fractional_gra
     std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 nonconstant production fragment N1/N4 integer/fractional LOD max source-linear error={maximum_error}\n")).unwrap();
 }
 
+/// Independent R028 §12.2 reference: integrate piecewise-constant ORIGINAL
+/// sRGB texel cells in linear f64. No mip bytes, mip producer, GPU observations,
+/// point quadrature, or material/tone operations enter this reference.
+struct R028OriginalAreaReference {
+    linear: Vec<[f64; 3]>,
+}
+
+impl R028OriginalAreaReference {
+    fn new(original_rgba: &[u8]) -> Self {
+        assert_eq!(original_rgba.len(), 1024 * 1024 * 4);
+        let decode = |byte: u8| {
+            let encoded = f64::from(byte) / 255.0;
+            if encoded <= 0.04045 {
+                encoded / 12.92
+            } else {
+                ((encoded + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let linear = original_rgba
+            .chunks_exact(4)
+            .map(|rgba| {
+                assert_eq!(rgba[3], 255);
+                [decode(rgba[0]), decode(rgba[1]), decode(rgba[2])]
+            })
+            .collect();
+        Self { linear }
+    }
+
+    fn rectangle(&self, bounds: [f64; 4]) -> [f64; 3] {
+        let [u0, v0, u1, v1] = bounds;
+        assert!(
+            bounds
+                .into_iter()
+                .all(|v| v.is_finite() && (0.0..=1.0).contains(&v))
+        );
+        assert!(u0 < u1 && v0 < v1);
+        let [x0, y0, x1, y1] = bounds.map(|v| v * 1024.0);
+        let mut integral = [0.0; 3];
+        for y in y0.floor() as usize..y1.ceil() as usize {
+            let height = y1.min((y + 1) as f64) - y0.max(y as f64);
+            for x in x0.floor() as usize..x1.ceil() as usize {
+                let width = x1.min((x + 1) as f64) - x0.max(x as f64);
+                let area = width * height;
+                for (sum, value) in integral.iter_mut().zip(self.linear[y * 1024 + x]) {
+                    *sum += area * value;
+                }
+            }
+        }
+        integral.map(|sum| sum / ((x1 - x0) * (y1 - y0)))
+    }
+
+    fn sixteen_subareas(&self, center: [f64; 2], step: f64) -> [f64; 3] {
+        let lower = center.map(|v| v - step / 2.0);
+        let mut mean = [0.0; 3];
+        for b in 0..4 {
+            for a in 0..4 {
+                let value = self.rectangle([
+                    lower[0] + f64::from(a) * step / 4.0,
+                    lower[1] + f64::from(b) * step / 4.0,
+                    lower[0] + f64::from(a + 1) * step / 4.0,
+                    lower[1] + f64::from(b + 1) * step / 4.0,
+                ]);
+                for c in 0..3 {
+                    mean[c] += value[c] / 16.0;
+                }
+            }
+        }
+        let direct = self.rectangle([
+            lower[0],
+            lower[1],
+            center[0] + step / 2.0,
+            center[1] + step / 2.0,
+        ]);
+        for c in 0..3 {
+            assert!(
+                (mean[c] - direct[c]).abs() <= 1e-9,
+                "invalid independent area reference: sixteen={mean:?}, direct={direct:?}"
+            );
+        }
+        mean
+    }
+}
+
+#[test]
+fn r028_actual_120_frame_multiscale_temporal_reprojected_area_reference_n1_n4() {
+    use super::three_d_context::r028_fixture as producer;
+    use crate::three_d::mip_sampling::{MipMin3D, SamplingFamily3D};
+    use crate::three_d::{SamplerAddressMode::ClampToEdge, SamplerFilterMode::Linear};
+
+    // Frozen before execution by HAL-R028-Q12_2-TEMPORAL-120-FRAME-AREA-CONFORMANCE-01:
+    // f=0..119; lambda=8f/119; p=2^lambda; step=p/1024; 32² retained target;
+    // original quad/camera; ROI x,y=14..=17; sixteen equal-area subrectangles;
+    // original linear source-cell integration; 1920 errors/N; nearest-rank
+    // p95 at one-based1824; threshold.05. Nothing depends on measured output.
+    const FRAMES: usize = 120;
+    const PIXELS_PER_FRAME: usize = 16;
+    const P95_INDEX: usize = 1823;
+    const LIMIT: f64 = 0.05;
+    let fingerprint = |bytes: &[u8]| {
+        bytes.iter().fold(0xcbf29ce484222325u64, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        })
+    };
+    let chain = producer::multiscale();
+    assert_eq!(chain.levels.len(), 11);
+    assert_eq!(chain.texels.len(), 5_592_404);
+    assert_eq!(chain.provenance.image_identity, 28011);
+    assert_eq!(chain.provenance.content_revision, 1);
+    let original = chain.provenance.original.clone();
+    let original_fingerprint = fingerprint(&original);
+    let chain_fingerprint = fingerprint(&chain.texels);
+    let reference = R028OriginalAreaReference::new(&original);
+    // Validate fractional boundaries independently of the sixteen-subarea sum.
+    let cell = reference.rectangle([
+        101.0 / 1024.0,
+        307.0 / 1024.0,
+        102.0 / 1024.0,
+        308.0 / 1024.0,
+    ]);
+    assert_eq!(cell, reference.linear[307 * 1024 + 101]);
+    let fractional = reference.rectangle([
+        101.25 / 1024.0,
+        307.25 / 1024.0,
+        102.25 / 1024.0,
+        308.25 / 1024.0,
+    ]);
+    for c in 0..3 {
+        let independently_weighted = 0.5625 * reference.linear[307 * 1024 + 101][c]
+            + 0.1875 * reference.linear[307 * 1024 + 102][c]
+            + 0.1875 * reference.linear[308 * 1024 + 101][c]
+            + 0.0625 * reference.linear[308 * 1024 + 102][c];
+        assert!((fractional[c] - independently_weighted).abs() <= 1e-12);
+    }
+    let mut results = Vec::new();
+    for n in [1, 4] {
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+            .expect("UNVERIFIED R028 §12.2: real retained-target Device required");
+        let adapter = renderer.headless_adapter_for_test();
+        assert_eq!(
+            adapter.backend,
+            wgpu::Backend::Metal,
+            "this evidence unit requires Metal"
+        );
+        assert_eq!(
+            adapter.name, "Apple M4 Max",
+            "this evidence unit requires the selected adapter"
+        );
+        let gpu = renderer.gpu_resources();
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        let role = r028_role(
+            &context,
+            chain.clone(),
+            29101,
+            MipMin3D::LinearMipLinear,
+            Linear,
+            ClampToEdge,
+            ClampToEdge,
+        );
+        assert!(Arc::ptr_eq(&role.1.source.provenance.original, &original));
+        assert!(Arc::ptr_eq(&role.1.source.texels, &chain.texels));
+        let mut material = PbrMaterialSource3D::defaults(29102, 1);
+        material.sampling = SamplingFamily3D::V2;
+        material.roles[0] = Some(role.0.clone());
+        let first_step = 1.0f32 / 1024.0;
+        let mut source = r024_source(
+            &context,
+            r028_quad([32.0 * first_step; 2], [0.5 - 16.0 * first_step; 2]),
+            material,
+            n,
+            true,
+            r024_identity(),
+            1,
+        );
+        let mut viewport = r024_viewport(context.clone(), source.clone(), r024_view(2.0));
+        let metrics = active_metrics(29100 + u64::from(n), 32, 32, 1.0);
+        let mut target_id = None;
+        let mut previous_request = 0;
+        let mut resident_bytes = None;
+        let mut errors = Vec::with_capacity(FRAMES * PIXELS_PER_FRAME);
+        let mut previous_footprint = 0.0;
+        let mut footprint_range = [f64::INFINITY, f64::NEG_INFINITY];
+        let mut lod_range = [f64::INFINITY, f64::NEG_INFINITY];
+        let mut maximum_uv_delta = 0.0f64;
+        let mut maximum_gradient_delta = 0.0f64;
+        let mut first_raw = None;
+        let mut nonconstant = false;
+        let mut crossed = [false; 8];
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R028 Q12.2 PREDECLARED N{n} {adapter:?}; wgpu25.0.2/Naga25.0.1; 120frames/ROI14..=17/16subareas/rank1824/limit.05; image28011r1 producer{}r{} generator{}r{}; original_FNV1a64={original_fingerprint:016x}; chain_FNV1a64={chain_fingerprint:016x}; chain5592404B/11levels; LinearMipLinear/Linear/ClampToEdge/anisotropy1\n",
+            chain.provenance.producer_identity, chain.provenance.producer_revision,
+            chain.provenance.generator_identity, chain.provenance.generator_revision,
+        )).unwrap();
+        for f in 0..FRAMES {
+            let lambda = 8.0 * f as f64 / 119.0;
+            let nominal_footprint = 2.0f64.powf(lambda);
+            let step = nominal_footprint / 1024.0;
+            if f != 0 {
+                let previous = source.clone();
+                let MaterialPacketSource3D::PbrMaterial {
+                    geometry,
+                    material,
+                    raster,
+                    stable_ordinal,
+                } = &previous.snapshot.source_packets()[0]
+                else {
+                    panic!("wrong measured packet")
+                };
+                let geometry = context
+                    .register_pbr_geometry(
+                        PbrGeometrySource3D::try_new(
+                            r028_quad([(32.0 * step) as f32; 2], [(0.5 - 16.0 * step) as f32; 2]),
+                            GeometryIndices::Unindexed,
+                        )
+                        .unwrap(),
+                        Some(geometry),
+                    )
+                    .unwrap();
+                let revision = f as u64 + 1;
+                let snapshot = context
+                    .admit_material_snapshot(
+                        StructuralRevision::new(revision),
+                        vec![MaterialPacketSource3D::PbrMaterial {
+                            geometry,
+                            material: material.clone(),
+                            raster: *raster,
+                            stable_ordinal: *stable_ordinal,
+                        }],
+                    )
+                    .unwrap();
+                let model = context
+                    .admit_material_model(
+                        snapshot.clone(),
+                        ModelRevision::new(revision),
+                        vec![r024_identity()],
+                    )
+                    .unwrap();
+                source = Arc::new(MaterialSceneSource3D {
+                    snapshot,
+                    model,
+                    hdr: crate::three_d::hdr::HdrSource3D {
+                        revision,
+                        ..previous.hdr.clone()
+                    },
+                    samples: n,
+                    direct: None,
+                    indirect: None,
+                    observe: true,
+                });
+                assert!(
+                    viewport
+                        .set_material_source_for_test(
+                            source.clone(),
+                            Viewport3DViewRevision::new(1),
+                            r024_view(2.0),
+                        )
+                        .unwrap()
+                );
+                assert!(
+                    Arc::ptr_eq(
+                        viewport
+                            .committed_material_source_for_test(metrics.surface_id)
+                            .unwrap(),
+                        &previous,
+                    ),
+                    "request must not relabel the previous front before publication"
+                );
+                assert_eq!(viewport.hdr_swaps_for_test(metrics.surface_id), f as u64);
+            }
+            r024_prepare(&mut viewport, &metrics);
+            renderer.drain_pending_image_registrations();
+            assert!(Arc::ptr_eq(
+                viewport
+                    .committed_material_source_for_test(metrics.surface_id)
+                    .unwrap(),
+                &source,
+            ));
+            assert_eq!(source.hdr.revision, f as u64 + 1);
+            assert_eq!(
+                viewport.hdr_swaps_for_test(metrics.surface_id),
+                f as u64 + 1
+            );
+            let request = viewport
+                .status_for(metrics.surface_id)
+                .unwrap()
+                .committed()
+                .unwrap()
+                .request_serial()
+                .value();
+            assert!(request > previous_request);
+            previous_request = request;
+            let id = viewport.target_texture_id_for_test(metrics.surface_id);
+            if let Some(original_id) = target_id {
+                assert_eq!(id, original_id);
+            } else {
+                target_id = Some(id);
+            }
+            let usage = context.resource_usage().unwrap();
+            if let Some(bytes) = resident_bytes {
+                assert_eq!(usage.resident_texture_bytes, bytes);
+            } else {
+                resident_bytes = Some(usage.resident_texture_bytes);
+            }
+            let values = r028_observations(&viewport, metrics.surface_id, &gpu);
+            assert_eq!(values.len(), 32 * 32);
+            let mut frame_error = 0.0f64;
+            let mut frame_footprints = [f64::INFINITY, f64::NEG_INFINITY];
+            let mut frame_lods = [f64::INFINITY, f64::NEG_INFINITY];
+            let mut covered = 0;
+            for y in 14..=17 {
+                for x in 14..=17 {
+                    let o = values[y * 32 + x];
+                    assert!(
+                        o.iter().flatten().all(|value| value.is_finite()),
+                        "N{n} frame{f} ({x},{y}) nonfinite observation"
+                    );
+                    assert_eq!(
+                        (o[5][3], o[6][3], o[10][3]),
+                        (1.0, 1.0, 1.0),
+                        "missing/uncovered source-stage observation N{n} frame{f} ({x},{y})"
+                    );
+                    let center = [
+                        0.5 + (x as f64 + 0.5 - 16.0) * step,
+                        0.5 + (y as f64 + 0.5 - 16.0) * step,
+                    ];
+                    for (observed, expected) in o[10][..2].iter().zip(center) {
+                        let delta = (f64::from(*observed) - expected).abs();
+                        maximum_uv_delta = maximum_uv_delta.max(delta);
+                        assert!(
+                            delta <= 1e-5,
+                            "N{n} frame{f} ({x},{y}) UV mismatch {:?} vs{center:?}",
+                            o[10]
+                        );
+                    }
+                    for (observed, expected) in o[9].into_iter().zip([step, 0.0, 0.0, step]) {
+                        let delta = (f64::from(observed) - expected).abs();
+                        maximum_gradient_delta = maximum_gradient_delta.max(delta);
+                        assert!(
+                            delta <= 1e-5,
+                            "N{n} frame{f} derivative mismatch {:?} vs step{step}",
+                            o[9]
+                        );
+                    }
+                    let dx = f64::from(o[9][0]).hypot(f64::from(o[9][1]));
+                    let dy = f64::from(o[9][2]).hypot(f64::from(o[9][3]));
+                    let footprint = 1024.0 * dx.max(dy);
+                    assert!(footprint.is_finite() && footprint > 0.0);
+                    let lod = footprint.log2();
+                    frame_footprints[0] = frame_footprints[0].min(footprint);
+                    frame_footprints[1] = frame_footprints[1].max(footprint);
+                    frame_lods[0] = frame_lods[0].min(lod);
+                    frame_lods[1] = frame_lods[1].max(lod);
+                    let expected = reference.sixteen_subareas(center, step);
+                    let mut error = 0.0f64;
+                    for c in 0..3 {
+                        assert!((0.0..=1.0).contains(&o[6][c]));
+                        error = error.max((f64::from(o[6][c]) - expected[c]).abs());
+                    }
+                    errors.push(error);
+                    frame_error = frame_error.max(error);
+                    covered += 1;
+                }
+            }
+            assert_eq!(covered, PIXELS_PER_FRAME);
+            assert_eq!(errors.len(), (f + 1) * PIXELS_PER_FRAME);
+            assert!(
+                frame_footprints[0] > previous_footprint,
+                "nonmonotone observed sweep at N{n} frame{f}"
+            );
+            previous_footprint = frame_footprints[1];
+            for (i, observed) in crossed.iter_mut().enumerate() {
+                *observed |= frame_lods[0] >= (i + 1) as f64;
+            }
+            footprint_range[0] = footprint_range[0].min(frame_footprints[0]);
+            footprint_range[1] = footprint_range[1].max(frame_footprints[1]);
+            lod_range[0] = lod_range[0].min(frame_lods[0]);
+            lod_range[1] = lod_range[1].max(frame_lods[1]);
+            let raw = values[16 * 32 + 16][6];
+            // Compare the SAME pixel across frames, not different ROI pixels
+            // within one frame, to require a genuine temporal value change.
+            let raw_rgb = [raw[0], raw[1], raw[2]];
+            if let Some(first) = first_raw {
+                nonconstant |= raw_rgb != first;
+            } else {
+                first_raw = Some(raw_rgb);
+            }
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R028 Q12.2 N{n} f={f:03} hdr={} request={request} covered={covered}/16 lambda={lambda:.9} measured_p={frame_footprints:.12?} measured_lod={frame_lods:.12?} dxdy={:?} uv={:?} raw={raw:?} max_error={frame_error:.12}\n",
+                source.hdr.revision, values[16 * 32 + 16][9], values[16 * 32 + 16][10],
+            )).unwrap();
+        }
+        assert_eq!(errors.len(), 1920);
+        assert!(
+            crossed.into_iter().all(|value| value),
+            "missing observed mip boundary"
+        );
+        assert!(nonconstant, "constant/fixed-value temporal surrogate");
+        assert_eq!(fingerprint(&original), original_fingerprint);
+        assert_eq!(fingerprint(&chain.texels), chain_fingerprint);
+        assert!(Arc::ptr_eq(&role.1.source.provenance.original, &original));
+        assert!(Arc::ptr_eq(&role.1.source.texels, &chain.texels));
+        let above_limit = errors.iter().filter(|error| **error > LIMIT).count();
+        errors.sort_by(f64::total_cmp);
+        let p95 = errors[P95_INDEX];
+        let maximum = errors[errors.len() - 1];
+        let fp16 = read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu);
+        assert_eq!(
+            fp16,
+            [0.0, 0.0, 0.0, 1.0],
+            "base-only material has no invented illumination"
+        );
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R028 Q12.2 RESULT N{n}: frames=120 pixels={} rank=1824 p95={p95:.12} max={maximum:.12} above_limit={above_limit} footprint={footprint_range:.12?} lod={lod_range:.12?} max_uv_delta={maximum_uv_delta:.12} max_gradient_delta={maximum_gradient_delta:.12} nonconstant={nonconstant} target={target_id:?} resident_texture_bytes={resident_bytes:?} FP16={fp16:?} outcome={}\n",
+            errors.len(), if p95 <= LIMIT { "PASS" } else { "FAIL" },
+        )).unwrap();
+        results.push((n, p95, maximum));
+        viewport.on_unmount();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+    }
+    assert!(
+        results.iter().all(|(_, p95, _)| *p95 <= LIMIT),
+        "R028 §12.2 measured FAIL (no source/ROI/reference/sampler change permitted): {results:?}"
+    );
+}
+
 fn r028_presence_scene(context: &Context3D, n: u32, bits: u8) -> Arc<MaterialSceneSource3D> {
     use super::three_d_context::r028_fixture as producer;
     use crate::three_d::mip_sampling::{MipMin3D, MipRole3D, SamplingFamily3D};
