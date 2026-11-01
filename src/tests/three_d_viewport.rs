@@ -4865,6 +4865,246 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
             back_images[1][0] > back_images[0][0],
             "preselected BACK ordinary Image handedness separation N{n}: {back_images:?}"
         );
+
+        // HAL-R024-S2-C-SUBPIXEL-PARTIAL-PRODUCTION-NORMAL-SIGN-01:
+        // intersect the existing C partial geometry with the selected production
+        // H contrast. Preserve the packet's signed UVs in the same cyclic order
+        // as the old partial case; never rewrite its original signed tangent.
+        let mut partial_pixels = [[0.0f32; 4]; 2];
+        let mut partial_images = [[0u8; 4]; 2];
+        for (index, negative_uv) in [false, true].into_iter().enumerate() {
+            let sign = if negative_uv { -1.0f32 } else { 1.0 };
+            let (mut render, mut input) = r024_abc_fixture::packet(2, negative_uv);
+            let partial_uv = [render[2].uv0, render[0].uv0, render[1].uv0];
+            for (i, ([x, y], uv)) in [
+                [0.0, 35.0 / 256.0],
+                [-1.0, 28.0 / 256.0],
+                [1.0, 28.0 / 256.0],
+            ]
+            .into_iter()
+            .zip(partial_uv)
+            .enumerate()
+            {
+                render[i].position = [0.5 + x, -0.5 + y, 0.0];
+                render[i].uv0 = uv;
+                let original = &mut Arc::make_mut(&mut input.original.vertices)[i];
+                original.position = render[i].position;
+                original.uv0 = Some(uv);
+            }
+            assert!(
+                render
+                    .iter()
+                    .all(|v| { v.normal == [0.0, 0.0, 1.0] && v.tangent == [1.0, 0.0, 0.0, sign] })
+            );
+            assert!(input.original.signed_tangents.iter().all(|t| t[3] == sign));
+            let original = format!("{:?}", input.original.identity);
+            let qx = 2.0 * 128.0 / 255.0 - 1.0f64;
+            let predicted_n_dot_l = (f64::from(sign) * 0.8 + 0.6) / (qx * qx + 2.0).sqrt();
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R024 C PARTIAL PREDECLARED N{n} H{sign}: original={original} fixed partial positions/cyclic packetUV{partial_uv:?}; same normalRGBA[128,255,255,255] scale1/material/L[0,.8,.6] E1/HDRcap4; observe=false; ideal_source_predicted_n_dot_l={predicted_n_dot_l}; ortho32 target32x32 pixel(16,16); N1 FP16RGBA0/ImageWHITE, N4 equal partial alpha/H+red>=1/128/H-RGB0/ImageH+red>H-red\n",
+            )).unwrap();
+            let geometry =
+                PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input)
+                    .unwrap();
+            let geometry = context.register_pbr_geometry(geometry, None).unwrap();
+            let revision = 104 + index as u64;
+            let snapshot = context
+                .admit_material_snapshot(
+                    StructuralRevision::new(revision),
+                    vec![MaterialPacketSource3D::PbrMaterial {
+                        geometry,
+                        material: handedness_material.clone(),
+                        raster: RasterMode::DoubleSided,
+                        stable_ordinal: 0,
+                    }],
+                )
+                .unwrap();
+            let model = context
+                .admit_material_model(
+                    snapshot.clone(),
+                    ModelRevision::new(revision),
+                    vec![r024_identity()],
+                )
+                .unwrap();
+            let direct = Arc::new(DirectSource3D {
+                identity: 93002,
+                revision,
+                meters_per_scene_unit: 1.0,
+                directional: Some(Directional3D {
+                    surface_to_source: [0.0, 0.8, 0.6],
+                    irradiance: [1.0; 3],
+                    shadow_far_m: 8.0,
+                }),
+                points: Arc::from([]),
+                spots: Arc::from([]),
+                snapshot: snapshot.clone(),
+                model: model.clone(),
+            });
+            let source = Arc::new(MaterialSceneSource3D {
+                snapshot,
+                model,
+                hdr: crate::three_d::hdr::HdrSource3D {
+                    identity: 93003,
+                    revision,
+                    exposure_ev: 0.0,
+                    maximum_rgb: [4.0; 3],
+                },
+                samples: n,
+                direct: Some(direct),
+                observe: false,
+                indirect: None,
+            });
+            let size = 32;
+            let window_size = size + 2;
+            let rect = RectF::new(0.0, 0.0, window_size as f32, window_size as f32);
+            let mut compositor = Compositor::new(rect);
+            let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+            renderer
+                .register_headless_render_target(surface, (window_size, window_size), 1.0)
+                .unwrap();
+            let metrics = active_metrics_for_surface(surface, size, size, 1.0);
+            let view = ViewDescriptor3::new(
+                RigidPose3::new(
+                    WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(),
+                    Orientation3::identity(),
+                ),
+                crate::three_d::OrthographicProjection::try_new(32.0, 0.1, 10.0)
+                    .unwrap()
+                    .into(),
+            );
+            let mut viewport = r024_viewport(context.clone(), source.clone(), view);
+            r024_prepare(&mut viewport, &metrics);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
+                None,
+                0,
+            );
+            let child = tree.add_child(root, Box::new(viewport), None, 0);
+            tree.replace_widget_only(
+                root,
+                Box::new(
+                    Panel::new(child)
+                        .with_padding(0.0)
+                        .with_background(crate::core::paint::Color::WHITE),
+                ),
+            );
+            let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(window_size as f32, window_size as f32)),
+                &Theme::default(),
+                &mut FontManagerTextEngine::new(),
+                &IconRegistry::new(&[]),
+                CustomRenderTargetSnapshot::new(
+                    surface,
+                    PhysicalExtent::new(window_size, window_size),
+                    1.0,
+                )
+                .unwrap(),
+            );
+            let viewport = tree_viewport(&tree, child);
+            assert!(viewport.material_observation_for_test(surface).is_none());
+            let status = viewport.status_for(surface).unwrap();
+            assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+            let requested = status.requested_material().unwrap();
+            let committed = status.committed_material().unwrap();
+            assert!(Arc::ptr_eq(requested.source(), &source));
+            assert!(Arc::ptr_eq(committed.source(), &source));
+            assert_eq!(
+                committed.structural_revision(),
+                StructuralRevision::new(revision)
+            );
+            assert_eq!(committed.model_revision(), ModelRevision::new(revision));
+            assert_eq!(committed.view(), view);
+            assert_eq!(committed.view_revision(), Viewport3DViewRevision::new(1));
+            assert_eq!(committed.request_serial(), requested.request_serial());
+            let request = committed.request_serial().value();
+            assert!(request > 0);
+            let key = committed.target_key();
+            assert_eq!(key, requested.target_key());
+            assert_eq!(key.surface_id(), surface);
+            assert_eq!(
+                key.physical_render_extent(),
+                PhysicalExtent::new(size, size)
+            );
+            assert_eq!(key.color_format(), wgpu::TextureFormat::Rgba16Float);
+            assert_eq!(key.sample_count().value(), n);
+            let front = viewport.target_texture_id_for_test(surface).unwrap();
+            let pixel = read_r027_fp16_at(viewport.hdr_front_for_test(surface), &gpu, 16, 16);
+            let admission = viewport.custom_render_admission().unwrap();
+            let mut bindings = CustomRenderPresentationBindings::default();
+            bindings
+                .publish_for_target(
+                    surface,
+                    admission.presentation_id(),
+                    admission.presentation_binding(front),
+                )
+                .unwrap();
+            let mut scene = SceneGraph::new();
+            scene.root = frame.scene_root;
+            let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+                &std::collections::HashMap::from([(surface, scene)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &bindings,
+                |_| 1.0,
+                0,
+            );
+            renderer.drain_pending_image_registrations();
+            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R024 C PARTIAL PRODUCTION device={} backend={:?} N{n} H{sign}: observe=false original={original} structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; ordinary WHITE Image={image:?}\n",
+                adapter.name, adapter.backend,
+            )).unwrap();
+            assert_eq!(image[3], 255);
+            if n == 1 {
+                assert_eq!(pixel, [0.0; 4], "N1 uncovered C partial H{sign}");
+                assert_eq!(image, [255; 4], "N1 uncovered WHITE Image H{sign}");
+            } else {
+                assert!(
+                    pixel[3] > 0.0 && pixel[3] < 1.0,
+                    "N4 partial coverage H{sign}"
+                );
+                if negative_uv {
+                    assert_eq!(pixel[..3], [0.0; 3], "N4 C partial H- N.L branch");
+                } else {
+                    assert!(
+                        pixel[0] >= 1.0 / 128.0,
+                        "preselected N4 C partial H+ response"
+                    );
+                }
+            }
+            assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+            assert_eq!(
+                viewport
+                    .status_for(surface)
+                    .unwrap()
+                    .committed_material()
+                    .unwrap()
+                    .request_serial()
+                    .value(),
+                request
+            );
+            partial_pixels[index] = pixel;
+            partial_images[index] = image;
+            drop(compiled);
+            drop(tree);
+            drop(source);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), (0, 0));
+            let usage = context.resource_usage().unwrap();
+            assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
+        }
+        assert_eq!(partial_pixels[0][3], partial_pixels[1][3]);
+        if n == 4 {
+            assert!(
+                partial_images[0][0] > partial_images[1][0],
+                "preselected N4 partial H Image separation: {partial_images:?}"
+            );
+        }
     }
 }
 
