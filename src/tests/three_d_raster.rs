@@ -13,6 +13,804 @@ use crate::three_d::{
 
 const EXTENT: [u32; 2] = [64, 64];
 
+pub(super) fn r028_reference_sample(
+    source: &crate::three_d::mip_sampling::MipChainSource3D,
+    policy: crate::three_d::mip_sampling::MipSamplerSource3D,
+    uv: [f32; 2],
+    lambda: f32,
+) -> [f64; 4] {
+    use crate::three_d::mip_sampling::MipMin3D::*;
+    use crate::three_d::{SamplerAddressMode as Address, SamplerFilterMode};
+    let address = |i: i64, n: i64, a: Address| match a {
+        Address::ClampToEdge => i.clamp(0, n - 1),
+        Address::Repeat => i.rem_euclid(n),
+        Address::MirrorRepeat => {
+            let j = i.rem_euclid(2 * n);
+            if j < n { j } else { 2 * n - 1 - j }
+        }
+    };
+    let linear = if lambda < 0.0 {
+        policy.mag == SamplerFilterMode::Linear
+    } else {
+        matches!(policy.min, Linear | LinearMipNearest | LinearMipLinear)
+    };
+    let level = |l: usize| {
+        let desc = source.levels[l];
+        let bytes = source.level_bytes(l).unwrap();
+        let texel = |x: i64, y: i64| {
+            let x = address(x, i64::from(desc.width), policy.u);
+            let y = address(y, i64::from(desc.height), policy.v);
+            let at = ((y * i64::from(desc.width) + x) * 4) as usize;
+            std::array::from_fn::<_, 4, _>(|c| {
+                if c < 3 && source.format == TextureFormat3D::Rgba8UnormSrgb {
+                    super::three_d_context::r028_fixture::decode(bytes[at + c])
+                } else {
+                    f64::from(bytes[at + c]) / 255.0
+                }
+            })
+        };
+        if !linear {
+            return texel(
+                (f64::from(uv[0]) * f64::from(desc.width)).floor() as i64,
+                (f64::from(uv[1]) * f64::from(desc.height)).floor() as i64,
+            );
+        }
+        let x = f64::from(uv[0]) * f64::from(desc.width) - 0.5;
+        let y = f64::from(uv[1]) * f64::from(desc.height) - 0.5;
+        let ix = x.floor() as i64;
+        let iy = y.floor() as i64;
+        let fx = x - x.floor();
+        let fy = y - y.floor();
+        let a = texel(ix, iy);
+        let b = texel(ix + 1, iy);
+        let c = texel(ix, iy + 1);
+        let d = texel(ix + 1, iy + 1);
+        std::array::from_fn(|i| {
+            (1.0 - fy) * ((1.0 - fx) * a[i] + fx * b[i]) + fy * ((1.0 - fx) * c[i] + fx * d[i])
+        })
+    };
+    if matches!(policy.min, Nearest | Linear) || lambda <= 0.0 {
+        return level(0);
+    }
+    let lod = f64::from(lambda).min((source.levels.len() - 1) as f64);
+    if matches!(policy.min, NearestMipNearest | LinearMipNearest) {
+        return level(lod.round() as usize);
+    }
+    let low = lod.floor() as usize;
+    let high = (low + 1).min(source.levels.len() - 1);
+    let f = lod - lod.floor();
+    let a = level(low);
+    let b = level(high);
+    std::array::from_fn(|c| a[c] * (1.0 - f) + b[c] * f)
+}
+
+#[test]
+fn r028_actual_multiscale_explicit_levels_gradient_lod_six_min_independent_mag_and_addresses() {
+    use super::three_d_context::r028_fixture as producer;
+    use crate::three_d::mip_sampling::*;
+    use crate::three_d::{SamplerAddressMode::*, SamplerFilterMode};
+    let renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("UNVERIFIED R028: actual Device required");
+    let adapter = renderer.headless_adapter_for_test();
+    let context = Context3D::new(renderer.gpu_resources()).unwrap();
+    let source = producer::multiscale();
+    let handle = context.register_mip_chain(source.clone(), None).unwrap();
+    let chain = context.lease_mip_chain(&handle).unwrap();
+    let mut id = 28500;
+    let mut maximum_error = 0.0f64;
+    for min in [
+        MipMin3D::Nearest,
+        MipMin3D::Linear,
+        MipMin3D::NearestMipNearest,
+        MipMin3D::LinearMipNearest,
+        MipMin3D::NearestMipLinear,
+        MipMin3D::LinearMipLinear,
+    ] {
+        for mag in [SamplerFilterMode::Nearest, SamplerFilterMode::Linear] {
+            for (u, v) in [
+                (ClampToEdge, ClampToEdge),
+                (Repeat, MirrorRepeat),
+                (MirrorRepeat, Repeat),
+            ] {
+                id += 1;
+                let policy = producer::sampler(&source, id, min, mag, u, v);
+                let sh = context.register_mip_sampler(policy, None).unwrap();
+                let sampler = context.lease_mip_sampler(&sh).unwrap();
+                let mut cases = Vec::new();
+                for uv in [
+                    [101.3 / 1024.0, 307.2 / 1024.0],
+                    [-0.0013, 1.0017],
+                    [1.003, -0.003],
+                    [-1.17, -2.31],
+                ] {
+                    for lambda in [-2.0f32, 0.27, 2.27, 3.73, 7.21, 10.0] {
+                        cases.push((uv, lambda));
+                    }
+                }
+                let queries = cases
+                    .iter()
+                    .map(|(uv, l)| {
+                        [
+                            [uv[0], uv[1], 0.0, 1.0],
+                            [2.0f32.powf(*l) / 1024.0, 0.0, 0.0, 2.0f32.powf(*l) / 1024.0],
+                        ]
+                    })
+                    .collect::<Vec<_>>();
+                let actual = sample_probe_for_test(&context, &chain, &sampler, &queries).unwrap();
+                for ((uv, l), value) in cases.iter().zip(actual) {
+                    let expected = r028_reference_sample(&source, policy, *uv, *l);
+                    for c in 0..4 {
+                        let error = (f64::from(value[c]) - expected[c]).abs();
+                        maximum_error = maximum_error.max(error);
+                        assert!(
+                            error <= 0.01,
+                            "{min:?}/{mag:?}/{u:?}/{v:?}, UV{uv:?} lambda{l}: actual{value:?}, reference{expected:?}, error{error}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let policy = producer::sampler(
+        &source,
+        28600,
+        MipMin3D::NearestMipNearest,
+        SamplerFilterMode::Nearest,
+        ClampToEdge,
+        ClampToEdge,
+    );
+    let sh = context.register_mip_sampler(policy, None).unwrap();
+    let sampler = context.lease_mip_sampler(&sh).unwrap();
+    let queries = (0..9)
+        .map(|l| {
+            let n = (1024 >> l) as f32;
+            [
+                [
+                    ((101 >> l) as f32 + 0.5) / n,
+                    ((307 >> l) as f32 + 0.5) / n,
+                    l as f32,
+                    0.0,
+                ],
+                [0.0; 4],
+            ]
+        })
+        .collect::<Vec<_>>();
+    let actual = sample_probe_for_test(&context, &chain, &sampler, &queries).unwrap();
+    let expected = [168, 147, 132, 115, 127, 144, 136, 125, 129];
+    for (value, byte) in actual.iter().zip(expected) {
+        for c in 0..3 {
+            assert!((f64::from(value[c]) - producer::decode(byte)).abs() < 0.001);
+        }
+    }
+    // The checker remains an independent §12.1 source-stage oracle.
+    let checker = producer::checker(MipRole3D::OpaqueBase, 1024, 28610);
+    let th = context.register_mip_chain(checker.clone(), None).unwrap();
+    let t = context.lease_mip_chain(&th).unwrap();
+    let sp = producer::sampler(
+        &checker,
+        28611,
+        MipMin3D::LinearMipLinear,
+        SamplerFilterMode::Linear,
+        ClampToEdge,
+        ClampToEdge,
+    );
+    let sh = context.register_mip_sampler(sp, None).unwrap();
+    let s = context.lease_mip_sampler(&sh).unwrap();
+    let checker_values = sample_probe_for_test(
+        &context,
+        &t,
+        &s,
+        &[
+            [[0.37, 0.61, 3.0, 0.0], [0.0; 4]],
+            [
+                [0.37, 0.61, 0.0, 1.0],
+                [8.0 / 1024.0, 0.0, 0.0, 8.0 / 1024.0],
+            ],
+        ],
+    )
+    .unwrap();
+    for v in &checker_values {
+        for c in 0..3 {
+            assert!((f64::from(v[c]) - producer::decode(188)).abs() <= 0.03);
+        }
+    }
+    let linear_midpoint =
+        sample_probe_for_test(&context, &t, &s, &[[[0.5, 0.5, 0.0, 0.0], [0.0; 4]]]).unwrap();
+    for c in 0..3 {
+        assert!(
+            (linear_midpoint[0][c] - 0.5).abs() < 0.003,
+            "sRGB decode must precede spatial interpolation: {linear_midpoint:?}"
+        );
+    }
+    // Also prove no-mip MIN/MAG with genuinely one-level content. Resident
+    // extra mips above and an absent mip chain here must have identical policy.
+    let single = producer::produce(
+        MipRole3D::OpaqueBase,
+        1024,
+        1024,
+        source.provenance.original.to_vec(),
+        28620,
+        1,
+        false,
+    );
+    let th = context.register_mip_chain(single.clone(), None).unwrap();
+    let t = context.lease_mip_chain(&th).unwrap();
+    for min in [MipMin3D::Nearest, MipMin3D::Linear] {
+        for mag in [SamplerFilterMode::Nearest, SamplerFilterMode::Linear] {
+            id += 1;
+            let policy = producer::sampler(&single, id, min, mag, ClampToEdge, ClampToEdge);
+            let sh = context.register_mip_sampler(policy, None).unwrap();
+            let s = context.lease_mip_sampler(&sh).unwrap();
+            let uv = [101.3 / 1024.0, 307.2 / 1024.0];
+            let lambdas = [-2.0f32, 0.27, 3.7, 10.0];
+            let queries = lambdas.map(|l| {
+                [
+                    [uv[0], uv[1], 0.0, 1.0],
+                    [2.0f32.powf(l) / 1024.0, 0.0, 0.0, 2.0f32.powf(l) / 1024.0],
+                ]
+            });
+            let actual = sample_probe_for_test(&context, &t, &s, &queries).unwrap();
+            for (v, l) in actual.into_iter().zip(lambdas) {
+                let expected = r028_reference_sample(&single, policy, uv, l);
+                for c in 0..4 {
+                    assert!(
+                        (f64::from(v[c]) - expected[c]).abs() < 0.01,
+                        "single-level {min:?}/{mag:?} lambda{l}: {v:?}/{expected:?}"
+                    );
+                }
+            }
+        }
+    }
+    // Real non-256-byte rows, NPOT dimensions and every uploaded level. These
+    // numeric/normal source bytes must never pass through an sRGB decoder.
+    for (case, role, w, h, raw) in [
+        (
+            0,
+            MipRole3D::Occlusion,
+            3,
+            5,
+            (0..15)
+                .flat_map(|i| [if i / 3 == 4 { 255 } else { 0 }, 17, 63, 128])
+                .collect(),
+        ),
+        (
+            1,
+            MipRole3D::Normal,
+            3,
+            5,
+            (0..15)
+                .flat_map(|i| {
+                    [
+                        if i % 2 == 0 { 0 } else { 255 },
+                        if i % 3 == 0 { 255 } else { 0 },
+                        128,
+                        255,
+                    ]
+                })
+                .collect(),
+        ),
+        (
+            2,
+            MipRole3D::Occlusion,
+            1,
+            8,
+            (0..8).flat_map(|i| [i * 32, 64, 192, 255]).collect(),
+        ),
+    ] {
+        let src = producer::produce(role, w, h, raw, 28640 + case, 1, true);
+        let th = context.register_mip_chain(src.clone(), None).unwrap();
+        let t = context.lease_mip_chain(&th).unwrap();
+        let policy = producer::sampler(
+            &src,
+            28650 + case,
+            MipMin3D::NearestMipNearest,
+            SamplerFilterMode::Nearest,
+            ClampToEdge,
+            ClampToEdge,
+        );
+        let sh = context.register_mip_sampler(policy, None).unwrap();
+        let s = context.lease_mip_sampler(&sh).unwrap();
+        let queries = (0..src.levels.len())
+            .map(|l| [[0.5, 0.75, l as f32, 0.0], [0.0; 4]])
+            .collect::<Vec<_>>();
+        let actual = sample_probe_for_test(&context, &t, &s, &queries).unwrap();
+        for (l, value) in actual.iter().enumerate() {
+            let expected = r028_reference_sample(&src, policy, [0.5, 0.75], l as f32);
+            for c in 0..4 {
+                assert!(
+                    (f64::from(value[c]) - expected[c]).abs() < 0.00001,
+                    "NPOT/strip {case} L{l} {value:?}/{expected:?}"
+                );
+            }
+            if role == MipRole3D::Normal {
+                assert!(2.0 * value[2] - 1.0 > 0.0);
+            }
+        }
+    }
+    assert_eq!(
+        context.resource_usage().unwrap().admitted_shader_modules,
+        0,
+        "fixed probes retire real modules after observed completion"
+    );
+    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 {adapter:?}; wgpu25.0.2/Naga25.0.1: 6MIN x2MAG x3UV policies, max linear error={maximum_error}; multiscale L0..8={actual:?}; checker LOD3/grad8={checker_values:?}\n")).unwrap();
+}
+
+#[test]
+fn r026_actual_indirect_arithmetic_roughness_cube_world_axes_and_lut_filtering() {
+    use super::three_d_viewport::r026_fixture as f;
+    use crate::three_d::indirect::indirect_probe_for_test;
+    use crate::three_d::indirect::{IndirectBlock112, Presence3D};
+    let renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("UNVERIFIED R026: actual numeric Device required");
+    let context = Context3D::new(renderer.gpu_resources()).unwrap();
+    let input = |n: [f32; 3], v: [f32; 3], r: f32, ao: f32| {
+        [
+            [0.5, 0.5, 0.5, 0.0],
+            [r, ao, 0.0, 0.0],
+            [n[0], n[1], n[2], 0.0],
+            [v[0], v[1], v[2], 0.0],
+        ]
+    };
+    // These values are ONLY arithmetic operands, deliberately not given an E
+    // producer certificate or sent through a production source-admission path.
+    let constants = |d: f64, s: [f64; 8], ab: [f64; 2]| {
+        let mut diffuse = Vec::with_capacity(32 * 32 * 6 * 4);
+        for _ in 0..32 * 32 * 6 {
+            diffuse.extend([f::half_down(d); 4]);
+        }
+        let mut spec = Vec::with_capacity(128 * 128 * 48 * 4);
+        for x in s {
+            for _ in 0..128 * 128 * 6 {
+                spec.extend([f::half_down(x); 4]);
+            }
+        }
+        let mut lut = Vec::with_capacity(128 * 128 * 2);
+        for _ in 0..128 * 128 {
+            lut.extend(ab.map(f::half_down));
+        }
+        [Arc::<[u16]>::from(diffuse), Arc::from(spec), Arc::from(lut)]
+    };
+    let e = constants(1.0, [2.0; 8], [0.5, 0.125]);
+    let mut block = IndirectBlock112 {
+        header: [1, 0, 0, 0],
+        lobes: [[0.0; 4]; 6],
+    };
+    let x = [1.0, 0.0, 0.0];
+    let actual = indirect_probe_for_test(
+        &context,
+        Presence3D(2),
+        block,
+        Some(&e),
+        &[input(x, x, 1.0, 1.0), input(x, x, 1.0, 0.5)],
+    )
+    .unwrap();
+    for (row, ao) in actual.iter().zip([1.0, 0.5]) {
+        for c in 0..3 {
+            assert!((row[c] - (ao * 0.48 / std::f32::consts::PI + 0.29)).abs() < 2e-6);
+        }
+    }
+    block.header = [0, 1, 0, 0];
+    block.lobes[0] = [1.0, 1.0, 1.0, 0.0];
+    block.lobes[3] = [2.0, 2.0, 2.0, 0.0];
+    let d = std::f32::consts::FRAC_1_SQRT_2;
+    let directions = [
+        x,
+        [-1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [d, -d, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    let rows = indirect_probe_for_test(
+        &context,
+        Presence3D(4),
+        block,
+        None,
+        &directions.map(|n| input(n, n, 1.0, 1.0)),
+    )
+    .unwrap();
+    for (row, irr) in rows.iter().zip([1.0, 0.0, 2.0, 1.5, 0.0]) {
+        assert!((row[0] - 0.48 * irr / std::f32::consts::PI).abs() < 2e-6);
+    }
+    block.header = [1, 1, 0, 0];
+    block.lobes[0] = [3.0, 3.0, 3.0, 0.0];
+    let rows = indirect_probe_for_test(
+        &context,
+        Presence3D(6),
+        block,
+        Some(&e),
+        &[
+            input(x, x, 1.0, 1.0),
+            input(x, x, 1.0, 0.5),
+            input(x, [-1.0, 0.0, 0.0], 1.0, 1.0),
+            input(x, [0.0; 3], 1.0, 1.0),
+        ],
+    )
+    .unwrap();
+    for (row, ao) in rows[..2].iter().zip([1.0, 0.5]) {
+        assert!((row[0] - (ao * 1.92 / std::f32::consts::PI + 0.29)).abs() < 2e-6);
+    }
+    assert_eq!(&rows[2][..3], &[0.0; 3]);
+    assert_eq!(&rows[3][..3], &[0.0; 3]);
+    let levels = constants(0.0, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], [1.0, 0.0]);
+    let mut inputs = Vec::new();
+    for i in 0..8 {
+        inputs.push(input(x, x, 0.045 + 0.955 * i as f32 / 7.0, 0.0));
+    }
+    inputs.push(input(x, x, f32::from_bits(1.0f32.to_bits() - 1), 0.0));
+    inputs.push(input(x, x, 0.0, 0.0));
+    let b = IndirectBlock112 {
+        header: [1, 0, 0, 0],
+        lobes: [[0.0; 4]; 6],
+    };
+    let rows = indirect_probe_for_test(&context, Presence3D(2), b, Some(&levels), &inputs).unwrap();
+    for i in 0..8 {
+        assert!(
+            (rows[i][0] - 0.04 * (i + 1) as f32).abs() < 1e-6,
+            "level{i}: {:?}",
+            rows[i]
+        );
+    }
+    assert!((rows[8][0] - 0.32).abs() < 1e-6);
+    assert_eq!(rows[9], rows[0]);
+    // Actual nonconstant, matched WORLD assets from the analytical fixture.
+    // X bright stays at WORLD X; changing the producer's original orientation
+    // supplies different bytes, not a camera/shader rotation.
+    let assets = f::assets(glam::DVec3::X, 0.125, [0.5; 3]);
+    let mut world = Vec::new();
+    for n in [
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+    ] {
+        world.push(input(n, n, 1.0, 1.0));
+    }
+    let rows = indirect_probe_for_test(&context, Presence3D(2), b, Some(&assets), &world).unwrap();
+    assert!(rows[0][0] > rows[2][0] && rows[2][0] > rows[1][0]);
+    for i in 3..6 {
+        assert!((rows[i][0] - rows[2][0]).abs() < 0.0005);
+    }
+    let rotated = f::assets(glam::DVec3::Y, 0.125, [0.5; 3]);
+    let rotated_rows =
+        indirect_probe_for_test(&context, Presence3D(2), b, Some(&rotated), &world).unwrap();
+    assert!((rotated_rows[2][0] - rows[0][0]).abs() < 0.0005);
+    assert!(rotated_rows[0][0] < rotated_rows[2][0]);
+    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R026 actual controlled arithmetic E={actual:?}; signed G={:?}; WORLD faces={rows:?}; r0/r7/endpoints passed\n",directions)).unwrap();
+}
+
+#[test]
+fn r025_actual_nearest_boolean_pcf_bias_and_six_chart_cube_taps() {
+    use crate::three_d::direct_shadow::{
+        DirectProbeInput3D, direct_compare_probe_for_test, point_face, point_taps,
+    };
+    use glam::DVec3;
+    let renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("UNVERIFIED R025: real comparison Device required");
+    let context = Context3D::new(renderer.gpu_resources()).unwrap();
+    let two_d = |x: f32, n: [f32; 3]| DirectProbeInput3D {
+        p: [x, 0.0, 0.5, 0.0],
+        geometric: [n[0], n[1], n[2], 0.0],
+        light: [0.0, 0.0, 1.0, 10.0],
+        mode: [0, 0, 0, 0],
+    };
+    let assert_boolean = |rows: &Vec<[[f32; 4]; 20]>| {
+        for row in rows {
+            let mut sum = 0.0;
+            for observation in &row[1..10] {
+                assert!(
+                    observation[3] == 0.0 || observation[3] == 1.0,
+                    "fractional hardware PCF substituted for one Boolean: {observation:?}"
+                );
+                sum += observation[3];
+            }
+            assert_eq!(row[0][0], sum / 9.0);
+            assert_eq!(row[0][0], row[0][1]);
+        }
+    };
+    let half = direct_compare_probe_for_test(
+        &context,
+        &[
+            two_d(-0.5, [0.0, 0.0, 1.0]),
+            two_d(0.5, [0.0, 0.0, 1.0]),
+            two_d(0.0, [0.0, 0.0, 1.0]),
+        ],
+        0,
+    )
+    .unwrap();
+    assert_boolean(&half);
+    assert_eq!(half[0][0][0], 1.0);
+    assert_eq!(half[1][0][0], 0.0);
+    assert_eq!(half[2][0][0], 1.0 / 3.0);
+    let bias = direct_compare_probe_for_test(
+        &context,
+        &[two_d(0.0, [0.0, 0.0, 1.0]), two_d(0.0, [0.6, 0.0, 0.8])],
+        1,
+    )
+    .unwrap();
+    assert_boolean(&bias);
+    assert_eq!(bias[0][0][0], 0.0);
+    assert_eq!(bias[1][0][0], 1.0);
+    assert_eq!(bias[0][0][2], 0.5 + 1.0 / 65536.0);
+    let point = |q: DVec3, d: f64| {
+        let q = q.normalize().as_vec3();
+        DirectProbeInput3D {
+            p: [q.x, q.y, q.z, d as f32],
+            geometric: [-q.x, -q.y, -q.z, 0.0],
+            light: [-q.x, -q.y, -q.z, 10.0],
+            mode: [1, 0, 0, 0],
+        }
+    };
+    let centers = [
+        DVec3::X,
+        -DVec3::X,
+        DVec3::Y,
+        -DVec3::Y,
+        DVec3::Z,
+        -DVec3::Z,
+    ];
+    let mut center_cases = Vec::new();
+    let mut center_expected = Vec::new();
+    for (face, q) in centers.into_iter().enumerate() {
+        for reference in [0.05f64, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65] {
+            let d = 0.1 / (reference * 9.99 + 0.01);
+            center_cases.push(point(q, d));
+            center_expected.push(if reference > 0.1 + 0.1 * face as f64 {
+                1.0
+            } else {
+                0.0
+            });
+        }
+    }
+    let rho = 2.0 / 512.0;
+    let crossing = DVec3::new(1.0, 0.0, 1.0 + rho * 0.5).normalize();
+    let crossing_d = (0.1 / (0.35 * 9.99 + 0.01)) / crossing.abs().max_element();
+    center_cases.push(point(crossing, crossing_d));
+    let centers_gpu = direct_compare_probe_for_test(&context, &center_cases, 2).unwrap();
+    assert_boolean(&centers_gpu);
+    for (i, expected) in center_expected.into_iter().enumerate() {
+        assert_eq!(
+            centers_gpu[i][0][0], expected,
+            "native cube layer/face {i}: {:?}",
+            centers_gpu[i][0]
+        );
+    }
+    let cross = centers_gpu.last().unwrap();
+    assert_eq!(cross[0][0], 1.0 / 3.0);
+    let mut directions = centers.to_vec();
+    for a in 0..3 {
+        for b in a + 1..3 {
+            for sa in [-1.0, 1.0] {
+                for sb in [-1.0, 1.0] {
+                    let mut q = DVec3::ZERO;
+                    q[a] = sa;
+                    q[b] = sb;
+                    directions.push(q.normalize());
+                }
+            }
+        }
+    }
+    for x in [-1.0, 1.0] {
+        for y in [-1.0, 1.0] {
+            for z in [-1.0, 1.0] {
+                directions.push(DVec3::new(x, y, z).normalize());
+            }
+        }
+    }
+    directions.push(DVec3::new(3.0, 4.0, 0.0).normalize());
+    let cases = directions
+        .iter()
+        .map(|q| point(*q, 5.0))
+        .collect::<Vec<_>>();
+    let atlas = direct_compare_probe_for_test(&context, &cases, 2).unwrap();
+    assert_boolean(&atlas);
+    for (i, p) in cases.iter().enumerate() {
+        let q = DVec3::new(f64::from(p.p[0]), f64::from(p.p[1]), f64::from(p.p[2]));
+        assert_eq!(atlas[i][0][3], point_face(q) as f32);
+        let taps = point_taps(q).unwrap();
+        for j in 0..9 {
+            let actual = DVec3::new(
+                f64::from(atlas[i][1 + j][0]),
+                f64::from(atlas[i][1 + j][1]),
+                f64::from(atlas[i][1 + j][2]),
+            );
+            assert!(
+                (actual - taps[j]).abs().max_element() < 0.000002,
+                "base-frame tap reanchor/sign error at case{i} tap{j}"
+            );
+            let major = 5.0 * actual.abs().max_element();
+            let z = 0.01 * (10.0 - major) / (major * 9.99);
+            assert!((f64::from(atlas[i][10 + j][1]) - z).abs() < 0.00000001);
+        }
+    }
+    let face_depth = atlas.last().unwrap()[14][1];
+    assert!((face_depth - 1.0 / 666.0).abs() < 1e-8);
+    assert!((face_depth - 1.0 / 999.0).abs() > 0.0001);
+    // Native cube U/V quadrants distinguish the two axes on every face. The
+    // nine nearby taps remain strictly within the selected source quadrant.
+    let us = [-DVec3::Z, DVec3::Z, DVec3::X, DVec3::X, DVec3::X, -DVec3::X];
+    let vs = [
+        -DVec3::Y,
+        -DVec3::Y,
+        DVec3::Z,
+        -DVec3::Z,
+        -DVec3::Y,
+        -DVec3::Y,
+    ];
+    let mut quadrant_cases = Vec::new();
+    let mut quadrant_expected = Vec::new();
+    for face in 0..6 {
+        for u in [-1.0, 1.0] {
+            for v in [-1.0, 1.0] {
+                let q = (centers[face] + 0.25 * u * us[face] + 0.25 * v * vs[face]).normalize();
+                let depth =
+                    0.125 + if u > 0.0 { 0.25 } else { 0.0 } + if v > 0.0 { 0.125 } else { 0.0 };
+                for reference in [0.2, 0.3, 0.45] {
+                    let d = (0.1 / (reference * 9.99 + 0.01)) / q.abs().max_element();
+                    quadrant_cases.push(point(q, d));
+                    quadrant_expected.push(if reference > depth { 1.0 } else { 0.0 });
+                }
+            }
+        }
+    }
+    let quadrants = direct_compare_probe_for_test(&context, &quadrant_cases, 3).unwrap();
+    assert_boolean(&quadrants);
+    for (i, expected) in quadrant_expected.into_iter().enumerate() {
+        assert_eq!(quadrants[i][0][0], expected, "cube U/V quadrant {i}");
+    }
+    // Distinct per-face source depths and separating references make the exact
+    // edge/corner tie rule falsifiable. Far-away/all-failing comparisons alone
+    // cannot establish that native cube sampling agrees with X>Y>Z ownership.
+    let mut tie_cases = Vec::new();
+    for q in directions.iter().skip(6) {
+        for reference in [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65] {
+            let d = (0.1 / (reference * 9.99 + 0.01)) / q.abs().max_element();
+            tie_cases.push(point(*q, d));
+        }
+    }
+    let ties = direct_compare_probe_for_test(&context, &tie_cases, 2).unwrap();
+    assert_boolean(&ties);
+    for (i, row) in ties.iter().enumerate() {
+        for tap in 0..9 {
+            let q = DVec3::new(
+                row[1 + tap][0] as f64,
+                row[1 + tap][1] as f64,
+                row[1 + tap][2] as f64,
+            );
+            let face = point_face(q);
+            assert_eq!(row[10 + tap][0], face as f32);
+            let stored = 0.1f32 + 0.1f32 * face as f32;
+            let expected = if row[10 + tap][2] >= stored { 1.0 } else { 0.0 };
+            assert_eq!(
+                row[1 + tap][3],
+                expected,
+                "native cube face differs from qualified owner at case{i} tap{tap}, q={q:?}, face{face}, ref={}",
+                row[10 + tap][2]
+            );
+        }
+    }
+    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 actual comparison {:?}: nearest V={:?}; geometric/shading bias={:?}/{:?}; cube cross-face V={}; six centers+12 edges+8 corners; face depth={}\n",renderer.headless_adapter_for_test(),half.iter().map(|v|v[0][0]).collect::<Vec<_>>(),bias[0][0],bias[1][0],cross[0][0],face_depth)).unwrap();
+}
+
+#[test]
+fn r025_actual_point_support_and_spot_shoulders_use_production_direct_evaluator() {
+    use crate::three_d::direct_shadow::{DirectProbeInput3D, direct_compare_probe_for_test};
+    use glam::DVec3;
+    let renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("UNVERIFIED R025: real attenuation and spot Device required");
+    let context = Context3D::new(renderer.gpu_resources()).unwrap();
+    let probe = |p: DVec3, normal: DVec3| DirectProbeInput3D {
+        p: [p.x as f32, p.y as f32, p.z as f32, 0.0],
+        geometric: [normal.x as f32, normal.y as f32, normal.z as f32, 0.0],
+        light: [0.0; 4],
+        mode: [2, 0, 0, 0],
+    };
+    let distances = [0.0, 0.05, 1.0, 9.9, 10.0, 10.1];
+    let point_cases = distances.map(|d| probe(DVec3::new(0.0, 0.0, 2.0 - d), DVec3::Z));
+    let point = direct_compare_probe_for_test(&context, &point_cases, 4).unwrap();
+    for (i, d) in distances.into_iter().enumerate() {
+        let expected = if d == 0.0 || d >= 10.0 {
+            0.0
+        } else {
+            let w = (1.0 - (d / 10.0).powi(4)).powi(2);
+            w / (d * d).max(0.1 * 0.1) / (4.0 * std::f64::consts::PI)
+        };
+        for channel in 0..3 {
+            let actual = f64::from(point[i][0][channel]);
+            assert!(
+                (actual - expected).abs() <= 0.000002 * expected.max(0.001),
+                "point d{d}: {actual} != {expected}"
+            );
+        }
+        if d == 0.0 || d >= 10.0 {
+            assert_eq!(&point[i][0][..3], &[0.0; 3]);
+        }
+    }
+    let angles = [0.0f64, 0.2, 0.45, 0.7, 0.8];
+    let spot_cases = angles.map(|a| {
+        let l = DVec3::new(-a.sin(), 0.0, a.cos());
+        probe(DVec3::new(0.0, 0.0, 2.0) - 2.0 * l, l)
+    });
+    let spot = direct_compare_probe_for_test(&context, &spot_cases, 5).unwrap();
+    for (i, a) in angles.into_iter().enumerate() {
+        let p = DVec3::new(spot_cases[i].p[0] as f64, 0.0, spot_cases[i].p[2] as f64);
+        let l = (DVec3::new(0.0, 0.0, 2.0) - p).normalize();
+        let nv = l.dot((DVec3::new(0.0, 0.0, 4.0) - p).normalize());
+        let t = ((a.cos() - f64::from(0.7f32.cos())) / f64::from(0.2f32.cos() - 0.7f32.cos()))
+            .clamp(0.0, 1.0);
+        let cone = t * t * (3.0 - 2.0 * t);
+        let incident = (1.0 - 0.2f64.powi(4)).powi(2) * cone / 4.0;
+        let expected = incident / (std::f64::consts::PI * 2.0 * (nv + 1.0));
+        assert!(
+            (f64::from(spot[i][0][0]) - expected).abs() < 0.0000001,
+            "spot angle{a}: {:?} != {expected}",
+            spot[i][0]
+        );
+        assert!(spot[i][0][..3].iter().all(|v| v.is_finite() && *v >= 0.0));
+    }
+    assert_eq!(&spot[4][0][..3], &[0.0; 3]);
+    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 actual production direct evaluator {:?}: point d0/radius/1/9.9/R/outside={:?}; spot 0/inner/shoulder/outer/outside={:?}\n", renderer.headless_adapter_for_test(), point.iter().map(|r|r[0]).collect::<Vec<_>>(),spot.iter().map(|r|r[0]).collect::<Vec<_>>())).unwrap();
+}
+
+#[test]
+fn r024_actual_controlled_brdf_f32_roughness_metals_grazing_and_guard_domain() {
+    let renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("UNVERIFIED R024: actual Device required");
+    let context = Context3D::new(renderer.gpu_resources()).unwrap();
+    let p = |c: [f32; 3], m, r, n: [f32; 3], v: [f32; 3], l: [f32; 3]| {
+        [
+            [c[0], c[1], c[2], 0.0],
+            [m, r, 0.0, 0.0],
+            [n[0], n[1], n[2], 0.0],
+            [v[0], v[1], v[2], 0.0],
+            [l[0], l[1], l[2], 0.0],
+        ]
+    };
+    let z = [0.0, 0.0, 1.0];
+    let cases = [
+        p([0.5; 3], 1.0, 0.0, z, z, z),
+        p([0.5; 3], 1.0, 0.045, z, z, z),
+        p([0.5; 3], 1.0, 1.0, z, z, z),
+        p([0.5; 3], 0.0, 1.0, z, z, z),
+        p(
+            [0.5; 3],
+            0.0,
+            0.0,
+            z,
+            [1.0, 0.0, 0.0001],
+            [-1.0, 0.0, 0.0001],
+        ),
+        p([0.5; 3], 0.0, 1.0, z, [0.0; 3], z),
+        p([0.5; 3], 0.0, 1.0, z, z, [0.0, 0.0, -1.0]),
+        p([0.5; 3], 0.0, 1.0, z, [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+    ];
+    let values = crate::three_d::pbr::material_brdf_probe_for_test(&context, &cases).unwrap();
+    assert_eq!(values[0], values[1]);
+    assert!(values.iter().flatten().all(|v| v.is_finite() && *v >= 0.0));
+    let metal = 0.5 / (4.0 * std::f32::consts::PI);
+    let dielectric = 0.96 * 0.5 / std::f32::consts::PI + 0.04 / (4.0 * std::f32::consts::PI);
+    assert!((values[2][0] - metal).abs() < 1e-6);
+    assert!((values[3][0] - dielectric).abs() < 1e-6);
+    for v in &values[5..] {
+        assert_eq!(&v[..3], &[0.0; 3]);
+    }
+    let a2 = 0.045f64.powi(4);
+    let expected = 0.5 / (4.0 * std::f64::consts::PI * a2);
+    assert!((f64::from(values[0][0]) / expected - 1.0).abs() < 1e-5);
+    std::io::Write::write_fmt(
+        &mut std::io::stderr(),
+        format_args!(
+            "R024 actual production BRDF on {:?}: r0/r.045={:?}; grazing={:?}; guards={:?}\n",
+            renderer.headless_adapter_for_test(),
+            values[0],
+            values[4],
+            &values[5..]
+        ),
+    )
+    .unwrap();
+}
+
 fn setup(policy: PolicyLimits3D) -> Option<(WgpuRenderer, GpuResources, Context3D)> {
     let renderer = pollster::block_on(WgpuRenderer::new_headless())?;
     let gpu = renderer.gpu_resources();

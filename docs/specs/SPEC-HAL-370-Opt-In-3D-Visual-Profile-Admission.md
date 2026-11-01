@@ -4,11 +4,15 @@
 **Architectural author / supervisor:** Daedalus, historical review  
 **Executor:** Halcyon Actual, Codex thread  
 **Date:** 2026-10-31  
-**Status:** Draft / Proposed / INACTIVE / NOT BINDING / NOT IMPLEMENTATION-READY / NOT ADOPTED  
-**Implementation:** None admitted or established by this document.  
+**Status:** Adopted / Binding [S1] — narrow opt-in addition to HAL-355  
+**Adoption:** PERFORMED 2026-10-31 by Daedalus under JC's express decision delegation; JC retains final veto.  
+**Implementation:** NOT IMPLEMENTED; S2 engineering authorization NOT GRANTED; S3 source/numerical/compiler/Device/backend proof OPEN; S4 native/performance/JC acceptance OPEN. NOT IMPLEMENTATION-READY for engineering or user-facing capability admission.  
 **Design mandate:** HAL-370-COORDINATED-3D-VISUAL-PARENT-ADMISSION-DRAFT-01; documentary resolution of B-01/B-02/B-03/B-04 only.
+**Current adoption mandate / report:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01; Daedalus.
 
-## Pre-Flight
+## Pre-Flight — historical S0 authoring record, 2026-10-31
+
+This pre-flight and the following Halcyon Pre-Flight retain the original draft-task facts and boundaries. Their inactive/no-adoption statements are historical; the current header and §1 record the subsequent coordinated S1 decision. No historical source or executed-proof receipt is upgraded.
 
 - Objective: specify the exact proposed optional material/light/source/HDR parent deltas and proof-producing engineering stages; clarify only R-024's S2/S3 terminology.
 - Standing objective: lawful, bounded native 3D visual implementation readiness; architecture selection, binding adoption, implementation and executed evidence remain separate.
@@ -42,16 +46,18 @@
 
 ## 1. Purpose, authority and exact admission boundary
 
-This proposed law selects the narrow parent exceptions needed for the already specified optional R-series family. It is not operative permission to execute an excluded HAL-355 feature. Its SHALL/MUST clauses describe the proposed contract after separate exact adoption; they do not amend a binding parent while this file is Draft.
+This law is Adopted / Binding at S1 for the narrow optional R-series family. Its SHALL/MUST clauses bind the selected architecture, source domains, algorithms, interfaces and prohibitions, with only the precise HAL-355 exceptions in §8 and the parent's §17.1 acknowledgment. It grants no S2 engineering work or implemented/public capability.
 
-| Gap | Selected documentary resolution | Operative prerequisite still OPEN |
+**Current adoption record — 2026-10-31.** Independent architectural review makes the affirmative S1 decision pursuant to JC's express delegation to decide technical acceptance. This records delegated technical adoption; it does not claim that JC personally read or reviewed the technical SPECs. JC retains final ownership, constitutional authority and veto. The exact coordinated corpus is this HAL-370, HAL-355's narrow acknowledgment, and [R-023](SPEC-R-023-3D-Visual-Rendering-Extension-Architecture.md), [R-024](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md), [R-025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md), [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md), [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md). Their selected feature scopes are binding only as coordinated here. No other Draft, future version or unlisted feature inherits adoption.
+
+| Gap | Selected S1 binding resolution | Implementation prerequisite still OPEN |
 |---|---|---|
-| B-01 | Closed versioned material/direct/E/G/HDR/mip family, exact ABI and parent deltas | JC-approved coordinated parent AND exact feature adoption; source engineering authorization |
+| B-01 | Closed versioned material/direct/E/G/HDR/mip family, exact ABI and parent deltas; coordinated parent/feature S1 adoption PERFORMED | Separate source engineering authorization and actual source/backend proof |
 | B-02 | Complete extension-source revision, unlinked flat publication and D-only metric packing | Concrete checked source/CPU/host integration, real producer and precision evidence |
-| B-03 | Existing private front owner with profile-specific linear-FP16 final pair and existing low-level Image ingress | Adopted internal-format/target interfaces and actual format/filter/sample/lifetime proof |
+| B-03 | Existing private front owner with profile-specific linear-FP16 final pair and existing low-level Image ingress; internal-format/target contract adopted at S1 | Separately authorized engineering and actual format/filter/sample/lifetime proof |
 | B-04 | S2 complete private proof-producing engineering versus S3 public capability admission | Separate S2 authorization, same-scope executed S3 evidence, then the independently required S4 claim |
 
-JC alone supplies final adoption/veto. A future approval must identify the exact coordinated parent and feature text/version; quoting this draft cannot automatically adopt R-023–028, all optional profiles, an implementation or a backend claim. No constitutional exception is proposed.
+JC retains final adoption authority and veto; the express delegation above supplies Daedalus's authority for this exact S1 decision. Quoting this law cannot adopt a later version, authorize S2, establish implementation or prove a backend. No constitutional exception is granted.
 
 ## 2. Source-qualified baseline and owners
 
@@ -72,9 +78,9 @@ The producer/application owns asset decoding, physical meaning, authored calibra
 
 ## 3. B-01: closed opt-in family and combined ABI
 
-The proposed family is closed to the following selected profiles. A selection is explicit typed immutable source content; no product-name, image, feature-presence guess or application WGSL selects a pipeline. A packet has exactly LegacyAppearance OR PbrMaterial, never both. The D-enabled restriction in §5 further rejects mixed legacy packets.
+The S1-adopted family is closed to the following selected profiles. A selection is explicit typed immutable source content; no product-name, image, feature-presence guess or application WGSL selects a pipeline. A packet has exactly LegacyAppearance OR PbrMaterial, never both. The D-enabled restriction in §5 further rejects mixed legacy packets.
 
-| Profile / source owner | Exact proposed grant; other original obligations retained |
+| Profile / source owner | Exact S1 contract; other original obligations retained |
 |---|---|
 | [R-024](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md), PbrMetallicRoughnessRealtimeF32V1 | Typed immutable material generations/role leases; local-first Gram–Schmidt and dual transforms; source normal/tangent cones, MikkTSpace provenance, positive-scale domain;52-byte stream, tangent offset36; Material64 and the dedicated controlled evaluator. Source roughness remains unchanged; r_eff=max(r,.045), GGX/Smith/Schlick/F0=.04 and all source/color/mask/default rules remain exact. |
 | [R-025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md), PbrDirectLightShadowV1 | At most1 directional/4 point/4 spot; source-calibrated metric inputs and complete off-camera casters; group3/b0–5, Light608/Transform1984, seven1024² 2D depth layers/four512² depth cubes,54,525,952-byte pool. Both comparison samplers have GreaterEqual, Nearest mag/min/mipmap, ClampToEdge U/V/W, LOD0/0, anisotropy1; exactly nine Boolean observations. Original bias, near/far, reverse-Z, D7 six-chart/tie/U/B=T×q/cross-face/depth rules remain exact. |
@@ -82,11 +88,11 @@ The proposed family is closed to the following selected profiles. A selection is
 | [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md), HdrSceneColorToneMapV1 | Private Rgba16Float scene at sample1 or4 with matching Depth32Float; no scene resolve; tone each covered sample before averaging; linear Rgba16Float sample1 final pair; ToneMapUniform16; unchanged coverage, EV and<=60000 complete radiance certificate. |
 | [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md), PbrTextureMipSamplingF32V2 | Explicit additional 2D material full-chain/role-correct sampler/gradient version paired with the EXACT R-024 V1 evaluator. Six MIN modes, authored U/V/MAG and derivative-before-discard remain exact. V1's one-mip normal profile stays selectable; V1 does not enable V2. No E cube, shadow or HDR mip change. |
 
-R-023 remains the inactive foundational ownership/quality architecture, not an additional runtime or blanket grant. This law neither duplicates the R feature algorithms nor relaxes their independently selected source, numerical, resource and native gates.
+R-023 is the S1-adopted foundational ownership/quality architecture, not an additional runtime or blanket grant. This law neither duplicates the R feature algorithms nor relaxes their independently selected source, numerical, resource and native gates.
 
 ### 3.1 Fixed material-pass resources
 
-| Group/binding | Exact proposed resource / significance |
+| Group/binding | Exact S1 resource contract / significance |
 |---|---|
 | 0/b0 | ViewBlock80, same field types/offsets and view purpose; §5 explicitly changes D-enabled PBR numeric packing only |
 | 1/b0 | ObjectBlock112, model_relative at0 and normal_to_world at64; PBR-only VERTEX\|FRAGMENT visibility; §5 D-only numeric exception |
@@ -101,6 +107,8 @@ R-023 remains the inactive foundational ownership/quality architecture, not an a
 | 3/b7 / b8 / b9 / b10 | E-only diffuse cube / eight-cube array / BRDF LUT / one clamp-to-edge linear filtering sampler, all original one-mip resources |
 
 The full all-present fragment interface totals10 sampled/depth textures,8 samplers and6 uniform blocks: View, Object, Material, DirectLight, ShadowTransform, Indirect. Count alone proves no support: actual Device stage/binding/interstage/offset/format limits, Naga25.0.1/wgpu25.0.2 and backend programs must pass. No fifth group, application-assigned binding, public raw shader entry, new mandatory Device feature or second rendering framework is admitted. Pipeline identity includes the exact family/ABI/profile, fixed controlled shader, raster/cull/target/depth/sample and presence variant, not material identity alone.
+
+**Binding D-only face-normal amendment, 2026-10-31:** Independent architectural review under JC's express technical delegation and retained veto adopts R-025's supplemental geometric-normal interface. D=0 retains the original PbrVertex52, five vertex attributes/user varyings and16 interstage scalar components. D present retains that primary52-byte layout/locations0–4 and adds ONLY a second stride12 Float32x3 vertex buffer at input location5 and matching VS-output/FS-input location5 vec3<f32> `@interpolate(flat)`: two buffers, six attributes/user locations,19 scalars. The D-only nonindexed GPU expansion follows original source triangle/index order, copies three primary52 corners and the SAME qualified local source-winding face normal to all three supplemental corners. Context/source/generation, both buffers/uploads/metadata and old/in-flight leases remain fully charged. Actual Device limits must admit at least2 vertex buffers,6 attributes and19 interstage components before writes. No binding, group, required feature, semantic mesh, legacy36 or D=0 change is admitted. Source geometric N, transformed by the existing true normal matrix and reversed on a double-sided back-facing receiver, serves geometric shadow terms/bias only; independent shading N serves the unchanged R-024 BRDF. Derivatives of centroid position, shading Ni substitution and reserved-slot reuse are forbidden. This narrow S1 amendment resolves the receiver-normal delivery gap; actual S2/compiler/Device proof and S3/S4 remain independent.
 
 Genuinely absent material roles retain R-024's typed constant defaults and FALSE presence bits; a present invalid role never receives a default. Those selected-family defaults are charged resources, and absent normal sampling/TBN stays bypassed. They do not authorize dummy direct/E/G resources or any allocation for an unselected family.
 
@@ -152,7 +160,7 @@ Requested, prepared, committed, enqueue, GPU completion and actual display remai
 
 After separate S1/S2 admission, the first version permits direct checked publication ONLY by an explicitly UNLINKED caller owning an ordinary flat Viewport3D source. The existing HAL-354 mounted G1 tuple is not widened. A linked target SHALL explicitly refuse the extended request as unsupported under its exclusive-writer boundary before modifying requested, committed or target state. It must not strip new fields, tunnel them through ModelState, impersonate a cutoff or bypass the canonical writer, including for an otherwise equal request.
 
-Existing linked G1 and ordinary unlinked legacy clients keep their complete original functions/identities. A future mounted extended transfer needs separate exact HAL-354/HAL-266A owner admission; this draft supplies none. Optional HAL-357 may produce already-qualified flat geometry/world placements before this first-version boundary; it supplies no renderer hierarchy, new semantic owner or automatic extended composition/mounted transport API.
+Existing linked G1 and ordinary unlinked legacy clients keep their complete original functions/identities. A future mounted extended transfer needs separate exact HAL-354/HAL-266A owner admission; this S1 contract supplies none. Optional HAL-357 may produce already-qualified flat geometry/world placements before this first-version boundary; it supplies no renderer hierarchy, new semantic owner or automatic extended composition/mounted transport API.
 
 ## 5. B-02: explicit D-only metric packing exception
 
@@ -214,7 +222,7 @@ qualified complete source + actual HAL-266A target W,H,N
 
 Scene clear is(0,0,0,0); surviving opaque/mask/depth samples write nonnegative finite straight scene RGB and alpha1 by REPLACE, not blending/alpha-to-coverage. R-027's full source certificate bounds every covered RGB component<=60000 before dispatch. EV is explicitly immutable in[-16,+16], e=2^EV checked positive finite; ToneMapUniform16 carries e and three zero components, with no autoexposure.
 
-The two exact tone pipeline/layout classes use texture_2d<f32> for N1 and texture_multisampled_2d<f32> for N4. Each physical output pixel uses textureLoad at its corresponding in-bounds scene texel; N4 loads sample indices0,1,2,3 separately. No sampler, hardware scene resolve or out-of-bounds observation supplies a missing sample. This is the existing proposed R-027 interface, not a new public shader API.
+The two exact tone pipeline/layout classes use texture_2d<f32> for N1 and texture_multisampled_2d<f32> for N4. Each physical output pixel uses textureLoad at its corresponding in-bounds scene texel; N4 loads sample indices0,1,2,3 separately. No sampler, hardware scene resolve or out-of-bounds observation supplies a missing sample. This is the S1-adopted R-027 interface, not a new public shader API.
 
 ```text
 T_e(x) = e*x/(1+e*x)
@@ -224,7 +232,7 @@ final.a = covered_sample_count / N
 
 Tone occurs BEFORE averaging. For N4 with one covered(4,2,1), e1, final=(1/5,1/6,1/8,1/4); tone-after-resolve would be wrong. FINAL front AND back are fixed LINEAR Rgba16Float, sample1,8 bytes/texel, not surface-dependent or sRGB. Coverage alpha is exactly representable in ideal binary16; monotone nearest conversion preserves RGB<=alpha and convex filtering preserves ideal premultiplication. Actual shader/f32/FP16/filtering errors and Image sampling remain S3 obligations, not proof from that algebra.
 
-The final-format selector is PRIVATE to the already-admitted 3D participant's existing CustomRenderPass resource/configuration owner after adoption. No public Image/renderer format selector, second publisher, raw texture escape or generic2D tone pass is granted. HAL-263A's existing preassociated LOW-LEVEL ingress receives the filterable FP16 final without conversion or extra gamma/alpha association; the ordinary compositor owns eventual native surface encoding. The HDR scene is never an Image front.
+The final-format selector is PRIVATE to the already-admitted 3D participant's existing CustomRenderPass resource/configuration owner under this S1 contract; its engineering and proof remain gated. No public Image/renderer format selector, second publisher, raw texture escape or generic2D tone pass is granted. HAL-263A's existing preassociated LOW-LEVEL ingress receives the filterable FP16 final without conversion or extra gamma/alpha association; the ordinary compositor owns eventual native surface encoding. The HDR scene is never an Image front.
 
 Require actual Device support for scene Rgba16Float render/sample1|4 and exact single-/multisampled textureLoad, matching depth, final Rgba16Float render attachment/filterable float Image view/sampler, dimensions, limits and all reservations. Unsupported format/sample/filter/load/capacity refuses before writes: no Bgra8 fallback, sample4-to1 downgrade, alpha repair, invented success or new Device feature negotiation. The real native surface format and generic Image shader remain unchanged.
 
@@ -234,21 +242,21 @@ These are distinct owner decisions/evidence states, not extra UI phases, new cal
 
 | Stage | Required decision/evidence | What it DOES NOT establish |
 |---|---|---|
-| S0 | Architecture selected and recorded in inactive documents, including this draft | No binding parent exception, engineering grant or implemented capability |
-| S1 | Explicit JC-approved exact coordinated parent AND feature binding admission | No source implementation, compiler/Device/native success or automatic S2 work |
+| S0 | Historical stage: architecture selected and recorded in inactive documents; this corpus has since reached S1 | No binding parent exception, engineering grant or implemented capability from S0 |
+| S1 | CURRENT: exact coordinated parent AND feature binding adoption performed 2026-10-31 by Daedalus under JC's express decision delegation | No source implementation, compiler/Device/native success or automatic S2 work |
 | S2 | After S1, separate bounded authorization to implement a COMPLETE correct proof-producing source/CPU/host/GPU unit, with actual tests and private/unexposed capability until qualified | No mock/placeholder, temporary fallback, public partial rendering feature or self-selected changed domain |
 | S3 | Executed source/CPU/math/f32 and pinned Naga/Device/ABI/backend PASS at that SAME owning scope; only then admit the corresponding COMPLETE user-facing opt-in capability as implemented | No unsampled backend, full-family readiness from one component or native/quality/performance acceptance |
 | S4 | Actual canonical App::run output at sample1/4, failure/current-target/old-front/lifetime and stated native/quality/performance gates, with independent JC acceptance | No broader product/backend/physical truth than the observed scope |
 
 S2 is how real evidence can be produced; demanded proof BEFORE implementation admission means BEFORE S3 PUBLIC CAPABILITY ADMISSION, not a prohibition on separately authorized S2 proof execution. An S2 unit must itself be complete and verified at its bounded owner boundary even when the full feature stays gated. Its private status cannot expose a partial new rendering capability or hide an architecture-degrading workaround.
 
-If a real implementation cannot meet the selected source/domain certificate, stop that affected unit and return its exact evidence to Daedalus/JC. Never revise .75,64,128,1024,.045, light/shadow rules, FP16 output or quality thresholds to obtain a pass. Unexecuted producer, compiler, Device/backend and native gates remain OPEN. Neither S1 nor source compilation fakes S3/S4; neither a draft nor this stage terminology authorizes S2 now.
+If a real implementation cannot meet the selected source/domain certificate, stop that affected unit and return its exact evidence to Daedalus/JC. Never revise .75,64,128,1024,.045, light/shadow rules, FP16 output or quality thresholds to obtain a pass. Unexecuted producer, compiler, Device/backend and native gates remain OPEN. Neither S1 nor source compilation fakes S3/S4; this adoption and stage terminology do not authorize S2 now.
 
-## 8. Exact proposed parent-delta and no-change matrix
+## 8. Exact binding opt-in parent-delta and no-change matrix
 
-Every DELTA below applies ONLY to the separately admitted optional family, never the baseline. The current parent files remain byte-unchanged and binding; future coordinated adoption must identify these narrow exceptions explicitly. No row grants arbitrary geometry/GPU/light behavior.
+Every DELTA below is adopted at S1 ONLY for the expressly selected optional family, never the baseline. HAL-355 §17.1 acknowledges these exact exceptions and their limited precedence; its baseline text remains unchanged. HAL-002/002A/354/357/266A/295A/263A/309 are not amended. The same-owner offscreen/linear-preassociated Image path stays within HAL-295A/266A/263A, so no new ingress or amendment of those parents is granted or needed for this selected boundary. Linked G1 remains excluded from extended requests. No row grants arbitrary geometry/GPU/light behavior or S2 engineering.
 
-| Controlling owner / clause | Precise proposed DELTA or mandatory preserved boundary |
+| Controlling owner / clause | Precise S1 DELTA or mandatory preserved boundary |
 |---|---|
 | HAL-355 §3.5 | Extend the complete flat structural snapshot with exactly the tagged shading/material association and retain its complete ModelState against the same structural identity/packet count. No new scene hierarchy, partial placement stream or semantic owner. |
 | HAL-355 §3.6 | Admit only the named new typed resource kinds with the existing context/kind/slot/nonwrapping-generation and lease ownership discipline; every snapshot/pipeline/view/committed or in-flight user keeps the exact generation live. No slot rebinding through an old lease. |
@@ -256,12 +264,12 @@ Every DELTA below applies ONLY to the separately admitted optional family, never
 | HAL-355 §3.8 | Qualify new profile/scene/final format/sample/resource classes in the current per-target compatibility key; renderer still supplies actual metrics. No caller-chosen extent or incompatible old front sampling. |
 | HAL-355 §6 | Add ONLY §5's D-enabled PBR common metric packing under checked positive k; retain right-handed world, checked TRS/precision, winding, camera orientation and reverse-Z. D=0 and legacy scene units unchanged. |
 | HAL-355 §7 | Admit only the named typed material/light/E/G/mip/float resource generations and finite capacities within the existing Context3D Device/Queue/lease owner; no public raw resource service or source decoder. |
-| HAL-355 §8.1 | Add opt-in52-byte tangent stream and selected source normal/UV/tangent/sign certificate; legacy36-byte stream unchanged. No synthesized tangent/UV/default source presence. |
+| HAL-355 §8.1 | Add opt-in52-byte tangent stream and selected source normal/UV/tangent/sign certificate; legacy36-byte stream unchanged. D present ONLY additionally admits §3.1/R-025's stride12 source-winding face-normal stream and checked deindexed two-buffer GPU expansion; D=0 primary52 packing/cache is unchanged. No synthesized tangent/UV/default source presence. |
 | HAL-355 §8.2 | Preserve checked placements; apply R-024 positive-scale/cone/local-first obligations and §5's explicit calibrated working-space values, with actual representability proof before dispatch. |
 | HAL-355 §8.3 | Admit tagged LegacyAppearance OR immutable PbrMaterial and affected structural successors; material/texture/sampler generations remain source-qualified and leased. D-enabled mixed legacy request refuses. |
 | HAL-355 §8.4 | Extend full source admission/identity to the closed complete §4 content, independent extension revision and writer scope. No ancillary updates smuggled into old structural/model/view identities. |
 | HAL-355 §9.1 | Add separate fixed PBR groups/material roles, PBR Object fragment visibility, conditional group3 and the EXPLICIT D-only numeric packing exception; old80/112/16 layouts/stages/values remain the baseline. |
-| HAL-355 §9.2 | Add fixed PBR local-normal/local-tangent varyings and local-first fragment basis order. Existing legacy vertex/wrapper/world-normal interface remains exact. |
+| HAL-355 §9.2 | Add fixed PBR local-normal/local-tangent varyings and local-first fragment basis order. D present ONLY adds §3.1/R-025's matching flat geometric-normal location5, giving six user locations/19 scalars; the original centroid0/1/3/4 and center2 qualifiers remain exact. D=0 stays five locations/16 scalars. Existing legacy vertex/wrapper/world-normal interface remains exact. |
 | HAL-355 §9.3 | Admit the fixed R-024 evaluator, R-025 direct, R-026 qualified E/G and R-027 bounded scene color/tone as their distinct controlled opt-in stages; do not silently remove legacy clamp/alpha1 or add general transparency. |
 | HAL-355 §9.4 | Controlled Halcyon-owned shader/IR validation for the exact family/variants; no new public application WGSL globals/entry/bind-layout escape. Actual pinned validation required. |
 | HAL-355 §9.5 | Add distinct family/ABI/profile/presence/fixed-shader/raster/target/depth/sample pipeline identities. No old-pipeline migration or material-identity-as-variant churn. |
@@ -274,17 +282,17 @@ Every DELTA below applies ONLY to the separately admitted optional family, never
 | HAL-355 §12 | Add exact typed source/profile/metric/writer/capability failure causes under their real owners, without inventing Rust enum variants here. Refusal is not success/absence/default or a fragment-to-CPU error callback. |
 | HAL-355 §13 | Charge every new logical/actual allocation, full source chain, fixed pool, slot, in-flight/old generation, compiler/pipeline and bounded pass/draw/tap work using effective finite limits; no guessed global capacity. |
 | HAL-355 §14 | Capability/portability evidence is per actual pinned Device/backend/format/sample/limits; no browser/new-feature support from API names or draft arithmetic. |
-| HAL-355 §15 | Keep all source/phase/2D/private-GPU/false-publication/unlimited-budget/private-scheduler prohibitions. Only the expressly listed family interfaces receive future exceptions to the baseline feature/ABI/format exclusions. |
-| HAL-355 §17 | Narrowly admit only these named optional material/direct/E/G/HDR/mip features after adoption; importer, runtime GI/physics/camera/new renderer/translucency/nonlisted features remain excluded. |
+| HAL-355 §15 | Keep all source/phase/2D/private-GPU/false-publication/unlimited-budget/private-scheduler prohibitions. Only the expressly listed family interfaces receive S1 exceptions to the baseline feature/ABI/format exclusions. |
+| HAL-355 §17 | Narrowly admit only these named optional material/direct/E/G/HDR/mip feature contracts at S1; importer, runtime GI/physics/camera/new renderer/translucency/nonlisted features remain excluded. |
 | HAL-354 §4.1 and mounted G1 | NO-CHANGE CHECK: one Update and exact exclusive mounted transfer stay binding. This first version refuses linked extended requests; a future tuple/cutoff extension requires separate HAL-354/HAL-266A owner adoption. |
 | HAL-357 §§2/4/6–8 | NO-CHANGE CHECK: optional checked producer lowering and association remain mechanical, complete and flat; any new typed content transport requires its exact owner admission. No domain traversal or automatic extended API. |
 | HAL-266A §§3–6, INV-014 | NO-CHANGE CHECK / compatibility review: actual current immutable target, indexed post-layout/pre-Paint GPU-local preparation and already-published input only. No semantic callback, target authoring, Timeline or G1 bypass. |
 | HAL-295A §§3.2–3.4, INV-008 | Coordinate the existing participant's PRIVATE per-profile final-format configuration, never a new publisher. Existing admission/privacy/Device/Queue/enqueue/swap/registration/unregister/retirement authority remains exact. |
 | HAL-263A §3.2, INV-002/004/005/006/008 | NO NEW INGRESS: existing low-level registration takes already premultiplied-linear filterable FP16 final. No normalization, second alpha, shader gamma or native surface-format change. Existing exact Image modulation remains. |
-| HAL-309 §2 | NO-CHANGE CHECK: inactive architecture, adoption, source implementation and executed proof are independent. No status or acceptance implied by drafting this law. |
+| HAL-309 §2 | NO-CHANGE CHECK: historical draft intent, S1 binding adoption, source implementation and executed proof are independent. S1 is recorded from the express delegated decision, not inferred from drafting or source presence. |
 | HAL-002/002A | NO-CHANGE CHECK: sole WidgetTree/ID/phase/snapshot/sovereignty and amendment supremacy. No constitutional exception, extra UI phase or executor-created authority. |
 
-R-023–028 equations, byte formats and limitations remain their separately owned selections, effective only after their own exact adoption. The only companion wording change in this unit is R-024 §§8.2.3–8.2.4's S2/S3 distinction; no other feature body or parent is rewritten.
+R-023–028 equations, byte formats and limitations are adopted at S1 in their exact coordinated feature scopes. Their technical bodies are unchanged by this adoption. R-024 §§8.2.3–8.2.4's existing S2/S3 distinction is now binding sequencing law, not an assertion of executed proof. The original authoring unit's narrower R-024-only companion edit is a historical fact, not the scope of the present eight-document adoption.
 
 ## 9. Finite combined admission and resource proof
 
@@ -317,10 +325,10 @@ Source/model/material/target/capability/capacity failure keeps an existing compa
 
 Unselected optional profiles, no Context3D, inactive/zero/retired targets and genuinely absent D/E/G have no unrequested allocation, scan, shader pass, job, upload or idle demand. Inactive-target lifecycle withdrawal is still performed by its existing owner when required; no hidden rendering work is created. Equal complete inputs and stable metrics reuse a compatible front without dynamic writes/encode/submit/swap/registration. No background rebuild, automatic GI rebake, extra clock, semantic post-layout fetch or2D branch is added.
 
-## 11. Proposed paired invariants and prohibitions
+## 11. Paired invariants and prohibitions
 
 **INV-H370-SCOPE.** Only exact separately JC-adopted parent/feature versions and later bounded engineering grants can operate the listed optional family.  
-**FORBID-H370-SCOPE.** No self-adoption, blanket R-series activation, constitutional exception or implementation permission from this Draft.
+**FORBID-H370-SCOPE.** No self-adoption, blanket R-series activation, constitutional exception or implementation permission from S1 adoption alone.
 
 **INV-H370-LEGACY.** Baseline ABI/pipelines/appearances, D=0 packing and existing legacy/linked clients remain exact and selectable.  
 **FORBID-H370-LEGACY.** No automatic migration, changed old shader meaning, generic2D branch or D-enabled mixed-legacy substitution.
@@ -392,7 +400,7 @@ Future mechanical proof belongs at existing src/tests/three_d_context.rs, three_
 
 ## 13. Documentary verification and disposition
 
-Read the complete artifact through Grip, its exact SHA, the R-024 stage wording and only the owned diff; verify the prior R-023/R-025/R-028 working bytes, sibling/parent/code state and HEAD/index are preserved. Verify links, matched invariant/prohibition names, eight presence cases, all-present resource counts and checked logical arithmetic. Do not run Rust/shader/GPU/native work to pretend an inactive law is proved.
+For S1 verification, read the amended authoritative header, §§1/7/8/13, HAL-355's exact acknowledgment and all amended operative status/dependency clauses in R-023–028. Check the eight owned diffs, unchanged technical bodies and invariant/prohibition order, historical receipts, links, eight presence cases, resource counts and source/index state. The original creation-unit full-read/hash commands below remain documentary inspection commands, not runtime proof. No Rust/shader/GPU/native work is part of this adoption.
 
 ```text
 ws halcyon
@@ -402,6 +410,6 @@ read docs/specs/SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.m
 state git
 ```
 
-Current result can be only an S0 documentary candidate. B-01/B-02/B-03/B-04 proposed cuts are specified; exact JC parent/feature adoption, separately bounded S2 engineering, actual producer/f32/Naga/Device/ABI/lifetime S3 evidence and native/performance/JC S4 remain OPEN. There is no runtime, source conformance, browser/physical claim, effective parent exception or automatic implementation readiness.
+Current result is S1 coordinated binding adoption of the exact B-01/B-02/B-03/B-04 architecture and this HAL-370 §8 delta map, acknowledged by HAL-355 §17.1. S2 engineering authorization is NOT GRANTED. Producer/f32/Naga/Device/ABI/lifetime S3 evidence and native/performance/JC S4 remain OPEN. There is no source implementation, runtime/browser/physical claim or automatic implementation readiness.
 
-Return the exact document/source evidence to Daedalus for independent review and stop this unit. **HAL-370 remains Draft / Proposed / INACTIVE / NOT BINDING / NOT IMPLEMENTATION-READY / NOT ADOPTED; JC retains final veto.**
+Return the exact eight-document evidence to Daedalus for independent review and stop this unit. **HAL-370 is Adopted / Binding [S1], a narrow opt-in HAL-355 addition; NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3–S4 OPEN / NOT IMPLEMENTATION-READY. JC retains final veto.**

@@ -1,3 +1,7 @@
+use super::mip_sampling::{
+    MaterialSamplerGpu3D, MaterialSamplerLease3D, MaterialTextureGpu3D, MaterialTextureLease3D,
+    SamplingFamily3D,
+};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Condvar, Mutex};
@@ -260,6 +264,8 @@ enum PipelineCacheEntry {
 #[derive(Default)]
 struct PipelineCache {
     entries: HashMap<PipelineKey, PipelineCacheEntry>,
+    controlled_reserved: u32,
+    controlled_ready: u32,
 }
 
 impl PipelineCache {
@@ -268,6 +274,7 @@ impl PipelineCache {
             .values()
             .filter(|entry| matches!(entry, PipelineCacheEntry::Ready(_)))
             .count()
+            + self.controlled_ready as usize
     }
 }
 
@@ -364,10 +371,77 @@ pub(super) struct GpuState3D {
     fallback_view: wgpu::TextureView,
     fallback_sampler: wgpu::Sampler,
     layout_contract: GpuLayoutContract3D,
-    pipelines: Mutex<PipelineCache>,
+    pipelines: Arc<Mutex<PipelineCache>>,
+}
+
+// Retain the shared accounting/cache, never the Device/Queue owner in a Queue
+// completion callback. A strong GpuState3D here would form a retirement cycle.
+pub(super) struct ControlledPipelineResidency {
+    cache: Arc<Mutex<PipelineCache>>,
+    ready: bool,
+}
+
+impl ControlledPipelineResidency {
+    pub(super) fn commit(&mut self) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!self.ready);
+        cache.controlled_reserved = cache
+            .controlled_reserved
+            .checked_sub(1)
+            .expect("reserved controlled pipeline");
+        cache.controlled_ready = cache
+            .controlled_ready
+            .checked_add(1)
+            .expect("bounded controlled pipeline count");
+        self.ready = true;
+    }
+}
+
+impl Drop for ControlledPipelineResidency {
+    fn drop(&mut self) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let count = if self.ready {
+            &mut cache.controlled_ready
+        } else {
+            &mut cache.controlled_reserved
+        };
+        *count = count
+            .checked_sub(1)
+            .expect("controlled pipeline residency released once");
+    }
 }
 
 impl GpuState3D {
+    pub(super) fn reserve_controlled_pipeline(
+        self: &Arc<Self>,
+        maximum: u32,
+    ) -> Result<ControlledPipelineResidency, Context3DError> {
+        let mut cache = self
+            .pipelines
+            .lock()
+            .map_err(|_| Context3DError::PipelineCacheUnavailable)?;
+        let requested = cache.entries.len() as u64
+            + u64::from(cache.controlled_reserved)
+            + u64::from(cache.controlled_ready)
+            + 1;
+        validate_budget(
+            PolicyBudget3D::PipelineVariants,
+            requested,
+            u64::from(maximum),
+        )?;
+        cache.controlled_reserved =
+            cache
+                .controlled_reserved
+                .checked_add(1)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "reserving controlled pipeline",
+                })?;
+        Ok(ControlledPipelineResidency {
+            cache: self.pipelines.clone(),
+            ready: false,
+        })
+    }
+
     pub(super) fn new(
         gpu: &GpuResources,
         abi: AbiLayout3D,
@@ -524,7 +598,7 @@ impl GpuState3D {
                 appearance_has_dynamic_offset: true,
                 exact_bind_group_count: 3,
             },
-            pipelines: Mutex::new(PipelineCache::default()),
+            pipelines: Arc::new(Mutex::new(PipelineCache::default())),
         })
     }
 
@@ -622,13 +696,17 @@ impl GpuState3D {
             }
         }
 
-        let requested = cache.entries.len().checked_add(missing.len()).ok_or(
-            Context3DError::PolicyBudgetExceeded {
+        let requested = cache
+            .entries
+            .len()
+            .checked_add(cache.controlled_reserved as usize)
+            .and_then(|count| count.checked_add(cache.controlled_ready as usize))
+            .and_then(|count| count.checked_add(missing.len()))
+            .ok_or(Context3DError::PolicyBudgetExceeded {
                 budget: PolicyBudget3D::PipelineVariants,
                 requested: u64::MAX,
                 maximum: u64::from(maximum),
-            },
-        )?;
+            })?;
         validate_budget(
             PolicyBudget3D::PipelineVariants,
             u64::try_from(requested).map_err(|_| Context3DError::ArithmeticOverflow {
@@ -735,6 +813,3561 @@ fn validate_budget(
         });
     }
     Ok(())
+}
+
+/// One fixed R024 program; its module and every retained pipeline use the same
+/// Context3D ledgers as legacy appearance and the private R027 tone owner.
+pub(super) struct PbrProgram3D {
+    pub(super) module: wgpu::ShaderModule,
+    pub(super) layouts: [wgpu::BindGroupLayout; 3],
+    layout: wgpu::PipelineLayout,
+    pipelines: Mutex<std::collections::HashMap<(u32, bool, bool), Arc<PbrPipeline3D>>>,
+    direct_layout: Option<wgpu::BindGroupLayout>,
+    color_layout: Option<wgpu::BindGroupLayout>,
+    profile: super::indirect::Presence3D,
+    sampling: SamplingFamily3D,
+    shadow_layout: Option<wgpu::PipelineLayout>,
+    shadow_pipelines: Mutex<HashMap<(bool, bool), Arc<PbrPipeline3D>>>,
+    _module_charge: super::context::ShaderModuleResidency,
+    #[cfg(test)]
+    pub(crate) observation_layout: wgpu::BindGroupLayout,
+    #[cfg(test)]
+    observation_pipeline_layout: wgpu::PipelineLayout,
+}
+
+pub(super) struct PbrPipeline3D {
+    pub(super) pipeline: wgpu::RenderPipeline,
+    _charge: ControlledPipelineResidency,
+}
+
+pub(super) struct PbrGeometryGpu3D {
+    pub(super) vertex: wgpu::Buffer,
+    pub(super) face: Option<wgpu::Buffer>,
+    pub(super) index: Option<wgpu::Buffer>,
+    pub(super) vertex_count: u32,
+    pub(super) index_count: u32,
+    pub(super) index_format: Option<wgpu::IndexFormat>,
+    pub(super) _charge: super::context::GeometryGpuResidency,
+}
+
+struct DirectTarget3D {
+    _depth_2d: wgpu::Texture,
+    _depth_cube: wgpu::Texture,
+    faces: Vec<wgpu::TextureView>,
+    light: wgpu::Buffer,
+    transforms: wgpu::Buffer,
+    views: wgpu::Buffer,
+    view_binding: wgpu::BindGroup,
+    binding: wgpu::BindGroup,
+    sampled_2d: wgpu::TextureView,
+    sampled_cube: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    _programs: Vec<Arc<PbrProgram3D>>,
+    #[cfg(test)]
+    passes_encoded: std::sync::atomic::AtomicU64,
+    frame: super::direct_shadow::DirectFrame3D,
+    view_bytes: Vec<u8>,
+    view_stride: u32,
+    pipelines: HashMap<(SamplingFamily3D, bool, bool), Arc<PbrPipeline3D>>,
+    _attachments: super::context::TargetBudgetLease3D,
+    _textures: super::context::TextureGpuResidency,
+    _storage: DynamicStorageLease3D,
+}
+
+fn direct_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    direct_bind_layout_stage(device, wgpu::ShaderStages::FRAGMENT)
+}
+fn direct_bind_layout_stage(
+    device: &wgpu::Device,
+    visibility: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("R025 exact group3 b0..b5"),
+        entries: &direct_bind_entries(visibility),
+    })
+}
+fn direct_bind_entries(visibility: wgpu::ShaderStages) -> Vec<wgpu::BindGroupLayoutEntry> {
+    let mut entries = Vec::new();
+    for (binding, size) in [(0, 608), (1, 1984)] {
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: NonZeroU64::new(size),
+            },
+            count: None,
+        });
+    }
+    for (binding, dimension) in [
+        (2, wgpu::TextureViewDimension::D2Array),
+        (4, wgpu::TextureViewDimension::CubeArray),
+    ] {
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: dimension,
+                multisampled: false,
+            },
+            count: None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: binding + 1,
+            visibility,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+            count: None,
+        });
+    }
+    entries
+}
+fn indirect_bind_layout(
+    device: &wgpu::Device,
+    profile: super::indirect::Presence3D,
+) -> wgpu::BindGroupLayout {
+    indirect_bind_layout_stage(device, profile, wgpu::ShaderStages::FRAGMENT)
+}
+fn indirect_bind_layout_stage(
+    device: &wgpu::Device,
+    profile: super::indirect::Presence3D,
+    visibility: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayout {
+    let mut entries = if profile.direct() {
+        direct_bind_entries(visibility)
+    } else {
+        Vec::new()
+    };
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 6,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: true,
+            min_binding_size: NonZeroU64::new(112),
+        },
+        count: None,
+    });
+    if profile.environment() {
+        for (binding, view_dimension) in [
+            (7, wgpu::TextureViewDimension::Cube),
+            (8, wgpu::TextureViewDimension::CubeArray),
+            (9, wgpu::TextureViewDimension::D2),
+        ] {
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension,
+                    multisampled: false,
+                },
+                count: None,
+            });
+        }
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 10,
+            visibility,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        });
+    }
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("R026 exact selected D/E/G group3"),
+        entries: &entries,
+    })
+}
+
+impl DirectTarget3D {
+    fn new(
+        context: &Context3D,
+        scene: &super::pbr::MaterialSceneSource3D,
+        source: &super::direct_shadow::DirectSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        extent: (u32, u32),
+        programs: &[Arc<PbrProgram3D>],
+        packed: &MaterialFrameBytes3D,
+        upload: &mut super::context::PreparationUploadBudget3D,
+        material_bytes: u64,
+    ) -> Result<Self, super::pbr::PbrError3D> {
+        use super::direct_shadow::POOL_BYTES;
+        use super::pbr::PbrError3D;
+        let program = &programs[0];
+        let gpu = context.gpu_resources()?;
+        let p = context.limits().policy;
+        let hdr = u64::from(extent.0)
+            .checked_mul(u64::from(extent.1))
+            .and_then(|n| n.checked_mul(12 * u64::from(scene.samples) + 16))
+            .ok_or(PbrError3D::Association(
+                "complete direct/HDR target byte overflow",
+            ))?;
+        let complete = hdr.checked_add(POOL_BYTES).ok_or(PbrError3D::Association(
+            "complete direct target byte overflow",
+        ))?;
+        validate_budget(
+            PolicyBudget3D::SingleTargetAttachmentBytes,
+            complete,
+            p.max_single_target_attachment_bytes,
+        )?;
+        validate_budget(
+            PolicyBudget3D::TextureDimension2D,
+            1024,
+            u64::from(p.max_texture_dimension_2d),
+        )?;
+        let feature = DEPTH_FORMAT.guaranteed_format_features(gpu.device.features());
+        if !feature
+            .allowed_usages
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
+            || !feature.flags.sample_count_supported(1)
+        {
+            return Err(PbrError3D::Direct {
+                field: "depth capability",
+                cause: "Depth32Float attachment/comparison sampling unavailable",
+            });
+        }
+        let align = u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment).max(16);
+        let round = |n: u64| (n + align - 1) / align * align;
+        let stride = round(80);
+        let view_size = stride * 31;
+        let light_size = round(608);
+        let transforms_size = round(1984);
+        let storage = view_size + light_size + transforms_size;
+        validate_budget(
+            PolicyBudget3D::DynamicStorageBytesPerTarget,
+            material_bytes
+                .checked_add(storage)
+                .ok_or(PbrError3D::Association("direct uniform size overflow"))?,
+            p.max_dynamic_storage_bytes_per_target,
+        )?;
+        validate_budget(
+            PolicyBudget3D::DynamicUploadBytesPerFrame,
+            material_bytes + view_size + 2592 + 16,
+            p.max_dynamic_upload_bytes_per_frame,
+        )?;
+        if [view_size, light_size, transforms_size]
+            .iter()
+            .any(|n| *n > gpu.device.limits().max_buffer_size)
+        {
+            return Err(PbrError3D::Association(
+                "shadow uniform buffer exceeds Device limit",
+            ));
+        }
+        upload.consume(view_size + 2592)?;
+        let corners = scene.snapshot.packets.iter().try_fold(0u64, |n, p| {
+            let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = p else {
+                return Err(PbrError3D::Association("D mixed packet"));
+            };
+            n.checked_add(geometry.data.source.element_count() as u64)
+                .ok_or(PbrError3D::Association(
+                    "shadow source corner count overflow",
+                ))
+        })?;
+        // Temporary source-space projection polygons, per-cascade coordinates,
+        // retained packed View80 and actual target-owned handles are charged.
+        let host_bytes = corners
+            .checked_mul(24 * 6)
+            .and_then(|n| {
+                n.checked_add(
+                    view_size * 2
+                        + std::mem::size_of::<Self>() as u64
+                        + 31 * (std::mem::size_of::<wgpu::TextureView>() as u64 + 80),
+                )
+            })
+            .ok_or(PbrError3D::Association(
+                "shadow source/metadata byte overflow",
+            ))?;
+        let storage_charge = context.reserve_dynamic_storage(
+            storage,
+            scene.snapshot.packets.len() as u64,
+            1,
+            host_bytes,
+        )?;
+        let frame = source.prepare_frame(scene, view, origin, extent.0, extent.1)?;
+        for &face in &frame.active_faces {
+            let size = if face < 7 { 1024 } else { 512 };
+            qualify_material_uvs(scene, packed, frame.transforms.matrices[face], (size, size))?;
+        }
+        let draws = (frame.active_faces.len() as u64)
+            .checked_mul(scene.snapshot.packets.len() as u64)
+            .ok_or(PbrError3D::Association("shadow face/caster work overflow"))?;
+        validate_budget(
+            PolicyBudget3D::DrawPacketsPerSnapshot,
+            draws,
+            u64::from(p.max_draw_packets_per_snapshot),
+        )?;
+        let attachment_charge = context.reserve_target_budget(0, POOL_BYTES)?;
+        let texture_charge = context.reserve_shadow_texture_bytes(POOL_BYTES)?;
+        let mut pipelines = HashMap::new();
+        for packet in scene.snapshot.packets.iter() {
+            let super::snapshot::CommittedMaterialPacket3D::PbrMaterial {
+                raster, material, ..
+            } = packet
+            else {
+                unreachable!()
+            };
+            let family = material.data.source.sampling;
+            let program = programs
+                .iter()
+                .find(|p| p.sampling == family)
+                .expect("captured sampling program");
+            for cube in [false, true] {
+                let cull = raster.culls_back_faces();
+                if !pipelines.contains_key(&(family, cull, cube)) {
+                    pipelines.insert(
+                        (family, cull, cube),
+                        program.shadow_pipeline(context, cull, cube)?,
+                    );
+                }
+            }
+        }
+        let make_depth = |size, layers, label| {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: layers,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+        };
+        let depth_2d = make_depth(1024, 7, "R025 fixed seven1024 depth layers");
+        let depth_cube = make_depth(512, 24, "R025 fixed four512 depth cubes");
+        let sampled_2d = depth_2d.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("R025 2D array seven"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let sampled_cube = depth_cube.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("R025 cube array four"),
+            dimension: Some(wgpu::TextureViewDimension::CubeArray),
+            ..Default::default()
+        });
+        let mut faces = Vec::with_capacity(31);
+        for i in 0..31 {
+            let (texture, layer) = if i < 7 {
+                (&depth_2d, i)
+            } else {
+                (&depth_cube, i - 7)
+            };
+            faces.push(texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("R025 exact writable single face; never sampled in depth pass"),
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                ..Default::default()
+            }));
+        }
+        let make_uniform = |label, size| {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let light = make_uniform("R025 Direct608", light_size);
+        let transforms = make_uniform("R025 Shadow1984", transforms_size);
+        let views = make_uniform("R025 per-active-face exact View80 arena", view_size);
+        let sampler = direct_comparison_sampler(&gpu.device);
+        let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("R025 source-qualified current pool and uniforms"),
+            layout: program.direct_layout.as_ref().expect("D layout"),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &light,
+                        offset: 0,
+                        size: NonZeroU64::new(608),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &transforms,
+                        offset: 0,
+                        size: NonZeroU64::new(1984),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&sampled_2d),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&sampled_cube),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        let view_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("R025 exact shadow View80"),
+            layout: &program.layouts[0],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &views,
+                    offset: 0,
+                    size: NonZeroU64::new(80),
+                }),
+            }],
+        });
+        let mut view_bytes = vec![0u8; view_size as usize];
+        for &i in &frame.active_faces {
+            let view = ViewBlockBytes::new(frame.transforms.matrices[i], [0.0; 3]);
+            let at = i * stride as usize;
+            view_bytes[at..at + 80].copy_from_slice(bytemuck::bytes_of(&view));
+        }
+        Ok(Self {
+            _depth_2d: depth_2d,
+            _depth_cube: depth_cube,
+            faces,
+            light,
+            transforms,
+            views,
+            view_binding,
+            binding,
+            sampled_2d,
+            sampled_cube,
+            sampler,
+            _programs: programs.to_vec(),
+            #[cfg(test)]
+            passes_encoded: std::sync::atomic::AtomicU64::new(0),
+            frame,
+            view_bytes,
+            view_stride: stride as u32,
+            pipelines,
+            _attachments: attachment_charge,
+            _textures: texture_charge,
+            _storage: storage_charge,
+        })
+    }
+    fn upload(&self, queue: &wgpu::Queue) {
+        queue.write_buffer(&self.light, 0, bytemuck::bytes_of(&self.frame.light));
+        queue.write_buffer(
+            &self.transforms,
+            0,
+            bytemuck::bytes_of(&self.frame.transforms),
+        );
+        queue.write_buffer(&self.views, 0, &self.view_bytes);
+    }
+}
+
+fn encode_direct_shadows(
+    state: Option<&MaterialGpuRetention3D>,
+    packed: &MaterialFrameBytes3D,
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let Some(state) = state else {
+        return;
+    };
+    let Some(direct) = &state.direct else {
+        return;
+    };
+    for &face in &direct.frame.active_faces {
+        #[cfg(test)]
+        direct
+            .passes_encoded
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("R025 complete geometric caster depth; no sampled-pool feedback"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &direct.faces[face],
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        for (i, draw) in state.draws.iter().enumerate() {
+            let MaterialGeometry3D::Pbr { gpu, .. } = &draw.geometry else {
+                unreachable!("D source family qualified")
+            };
+            let cull = !draw
+                ._material
+                .as_ref()
+                .expect("D material")
+                .data
+                .source
+                .double_sided;
+            let sampling = draw._material.as_ref().unwrap().data.source.sampling;
+            pass.set_pipeline(&direct.pipelines[&(sampling, cull, face >= 7)].pipeline);
+            pass.set_bind_group(0, &direct.view_binding, &[face as u32 * direct.view_stride]);
+            pass.set_bind_group(
+                1,
+                state.uniforms.pbr_objects.as_ref().expect("D Object112"),
+                &[packed.object_offsets[i]],
+            );
+            pass.set_bind_group(2, &draw.binding, &[packed.material_offsets[i]]);
+            pass.set_vertex_buffer(0, gpu.vertex.slice(..));
+            pass.set_vertex_buffer(
+                1,
+                gpu.face.as_ref().expect("D source face stream").slice(..),
+            );
+            pass.draw(0..gpu.vertex_count, 0..1);
+        }
+    }
+}
+
+struct MaterialFrameBytes3D {
+    view: Vec<u8>,
+    objects: Vec<u8>,
+    materials: Vec<u8>,
+    object_offsets: Vec<u32>,
+    material_offsets: Vec<u32>,
+}
+
+fn material_frame_bytes(
+    context: &Context3D,
+    source: &super::pbr::MaterialSceneSource3D,
+    view: ViewDescriptor3,
+    origin: WorldPoint3,
+    width: u32,
+    height: u32,
+) -> Result<MaterialFrameBytes3D, super::pbr::PbrError3D> {
+    use super::pbr::PbrError3D;
+    use super::snapshot::CommittedMaterialPacket3D;
+    source.validate(context)?;
+    if width == 0 || height == 0 {
+        return Err(PbrError3D::Association("inactive material target"));
+    }
+    if source.snapshot.packets.is_empty() && source.direct.is_none() && source.indirect.is_none() {
+        return Ok(MaterialFrameBytes3D {
+            view: Vec::new(),
+            objects: Vec::new(),
+            materials: Vec::new(),
+            object_offsets: Vec::new(),
+            material_offsets: Vec::new(),
+        });
+    }
+    let align = u64::from(context.limits().hard.min_uniform_buffer_offset_alignment).max(16);
+    let round = |size: u64| {
+        size.checked_add(align - 1)
+            .map(|n| n / align * align)
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "aligning PBR uniform storage",
+            })
+    };
+    let object_stride = round(112)?;
+    let material_stride = round(64)?;
+    let count = source.snapshot.packets.len() as u64;
+    let [view_size, object_size, material_size] = [
+        Some(round(80)?),
+        object_stride.checked_mul(count.max(1)),
+        material_stride.checked_mul(count.max(1)),
+    ]
+    .map(|n| {
+        n.ok_or(Context3DError::ArithmeticOverflow {
+            operation: "sizing material uniform arenas",
+        })
+    });
+    let sizes = [view_size?, object_size?, material_size?];
+    let mut arenas: Vec<Vec<u8>> = Vec::new();
+    for size in sizes {
+        if size > context.limits().hard.max_buffer_size {
+            return Err(Context3DError::HardDeviceLimitExceeded {
+                limit: super::HardLimit3D::BufferSize,
+                requested: size,
+                maximum: context.limits().hard.max_buffer_size,
+            }
+            .into());
+        }
+        let len = usize::try_from(size)
+            .map_err(|_| PbrError3D::Association("uniform arena not addressable"))?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(len)
+            .map_err(|_| PbrError3D::Association("uniform CPU storage unavailable"))?;
+        bytes.resize(len, 0);
+        arenas.push(bytes);
+    }
+    let vb = if let Some(direct) = &source.direct {
+        super::direct_shadow::metric_view(
+            view,
+            origin,
+            direct.meters_per_scene_unit,
+            width,
+            height,
+        )?
+    } else {
+        let projection = view.prepared_matrices(origin, width, height)?;
+        let camera = view.pose().translation().render_relative_to(origin)?;
+        super::appearance::ViewBlockBytes::new(
+            projection.view_projection().columns(),
+            [camera.x(), camera.y(), camera.z()],
+        )
+    };
+    arenas[0][..80].copy_from_slice(bytemuck::bytes_of(&vb));
+    let mut object_offsets = Vec::new();
+    let mut material_offsets = Vec::new();
+    for (i, (packet, placement)) in source
+        .snapshot
+        .packets
+        .iter()
+        .zip(source.model.placements.iter())
+        .enumerate()
+    {
+        let transform = placement.checked_transform(origin)?;
+        let normal = transform
+            .normal_to_world()
+            .columns()
+            .map(|v| [v[0], v[1], v[2], 0.0]);
+        let ob = if let Some(direct) = &source.direct {
+            super::direct_shadow::metric_object(*placement, origin, direct.meters_per_scene_unit)?
+        } else {
+            super::appearance::ObjectBlockBytes::new(transform.model_to_render().columns(), normal)
+        };
+        let oo = (i as u64)
+            .checked_mul(object_stride)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or(PbrError3D::Association(
+                "object dynamic offset exceeds actual u32 domain",
+            ))?;
+        let mo = (i as u64)
+            .checked_mul(material_stride)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or(PbrError3D::Association(
+                "material dynamic offset exceeds actual u32 domain",
+            ))?;
+        arenas[1][oo as usize..oo as usize + 112].copy_from_slice(bytemuck::bytes_of(&ob));
+        match packet {
+            CommittedMaterialPacket3D::PbrMaterial {
+                geometry, material, ..
+            } => {
+                let block = material.data.source.block();
+                arenas[2][mo as usize..mo as usize + 64]
+                    .copy_from_slice(bytemuck::bytes_of(&block));
+                // Admission is geometric/source-side, never a sampled-pixel CPU authority.
+                for vertex in geometry.data.source.vertices.iter() {
+                    let p = [
+                        vertex.position.x(),
+                        vertex.position.y(),
+                        vertex.position.z(),
+                    ];
+                    let model: [[f32; 4]; 4] =
+                        bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&ob)[..64]);
+                    let world = glam::Mat4::from_cols_array_2d(&model)
+                        * glam::Vec3::from_array(p).extend(1.0);
+                    if !world.is_finite() {
+                        return Err(PbrError3D::Association(
+                            "nonfinite checked vertex transform",
+                        ));
+                    }
+                    let vp: [[f32; 4]; 4] =
+                        bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&vb)[..64]);
+                    let clip = glam::Mat4::from_cols_array_2d(&vp) * world;
+                    if !clip.is_finite() {
+                        return Err(PbrError3D::Association(
+                            "nonfinite checked vertex projection",
+                        ));
+                    }
+                }
+            }
+            CommittedMaterialPacket3D::LegacyAppearance { .. } => {
+                let block = super::appearance::AppearanceBlockBytes::new(DEFAULT_COLOR_FACTOR);
+                arenas[2][mo as usize..mo as usize + 16]
+                    .copy_from_slice(bytemuck::bytes_of(&block));
+            }
+        }
+        object_offsets.push(oo);
+        material_offsets.push(mo);
+    }
+    let mut it = arenas.into_iter();
+    Ok(MaterialFrameBytes3D {
+        view: it.next().expect("view arena"),
+        objects: it.next().expect("object arena"),
+        materials: it.next().expect("material arena"),
+        object_offsets,
+        material_offsets,
+    })
+}
+
+struct MaterialUniforms3D {
+    view: wgpu::Buffer,
+    objects: wgpu::Buffer,
+    materials: wgpu::Buffer,
+    legacy_view: wgpu::BindGroup,
+    legacy_objects: wgpu::BindGroup,
+    pbr_view: Option<wgpu::BindGroup>,
+    pbr_objects: Option<wgpu::BindGroup>,
+    _charge: DynamicStorageLease3D,
+    #[cfg(test)]
+    observation: Option<MaterialObservation3D>,
+}
+
+#[cfg(test)]
+pub(crate) struct MaterialObservation3D {
+    pub(crate) values: wgpu::Buffer,
+    _header: wgpu::Buffer,
+    binding: wgpu::BindGroup,
+    pub(crate) bytes: u64,
+}
+
+enum MaterialGeometry3D {
+    Legacy(GeometryGpuLease),
+    Pbr {
+        gpu: Arc<PbrGeometryGpu3D>,
+        _source: super::pbr::PbrGeometryLease3D,
+    },
+}
+enum MaterialPipeline3D {
+    Legacy {
+        pipeline: Arc<wgpu::RenderPipeline>,
+        _module: AppearanceGpuLease,
+    },
+    Pbr(Arc<PbrPipeline3D>),
+}
+struct MaterialDraw3D {
+    geometry: MaterialGeometry3D,
+    pipeline: MaterialPipeline3D,
+    binding: wgpu::BindGroup,
+    _material: Option<super::pbr::PbrMaterialLease3D>,
+    textures: Vec<MaterialTextureGpu3D>,
+    samplers: Vec<MaterialSamplerGpu3D>,
+}
+
+struct MaterialGpuRetention3D {
+    uniforms: MaterialUniforms3D,
+    draws: Vec<MaterialDraw3D>,
+    _programs: Vec<Arc<PbrProgram3D>>,
+    direct: Option<Arc<DirectTarget3D>>,
+    indirect: Option<IndirectTarget3D>,
+}
+
+struct IndirectTarget3D {
+    binding: wgpu::BindGroup,
+    buffer: wgpu::Buffer,
+    bytes: Vec<u8>,
+    stride: u32,
+    _assets: Vec<Arc<super::indirect::EnvironmentGpu3D>>,
+    _sampler: Option<super::context::SamplerGpuLease>,
+    _source: Arc<super::indirect::IndirectSource3D>,
+    _storage: DynamicStorageLease3D,
+}
+impl IndirectTarget3D {
+    fn new(
+        context: &Context3D,
+        source: &Arc<super::indirect::IndirectSource3D>,
+        scene: &super::pbr::MaterialSceneSource3D,
+        program: &PbrProgram3D,
+        direct: Option<&DirectTarget3D>,
+        upload: &mut super::context::PreparationUploadBudget3D,
+        material_bytes: u64,
+    ) -> Result<(Self, Vec<super::indirect::DeferredEnvironmentUpload3D>), super::pbr::PbrError3D>
+    {
+        use super::pbr::PbrError3D;
+        let gpu = context.gpu_resources()?;
+        let align = u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment).max(16);
+        let stride = (112 + align - 1) / align * align;
+        let size = stride
+            .checked_mul((scene.snapshot.packets.len() as u64).max(1))
+            .ok_or(PbrError3D::Association("indirect arena overflow"))?;
+        let combined = material_bytes
+            .checked_add(size)
+            .ok_or(PbrError3D::Association(
+                "combined material/indirect storage overflow",
+            ))?;
+        validate_budget(
+            PolicyBudget3D::DynamicStorageBytesPerTarget,
+            combined,
+            context.limits().policy.max_dynamic_storage_bytes_per_target,
+        )?;
+        if size > gpu.device.limits().max_buffer_size || size > u64::from(u32::MAX) {
+            return Err(PbrError3D::Association(
+                "indirect uniform Device/offset limit",
+            ));
+        }
+        upload.consume(size)?;
+        let metadata = size
+            .checked_add(std::mem::size_of::<Self>() as u64)
+            .ok_or(PbrError3D::Association("indirect metadata overflow"))?;
+        let storage = context.reserve_dynamic_storage(
+            size,
+            scene.snapshot.packets.len() as u64,
+            1,
+            metadata,
+        )?;
+        let mut bytes = vec![0u8; size as usize];
+        for i in 0..scene.snapshot.packets.len().max(1) {
+            let at = i * stride as usize;
+            bytes[at..at + 112].copy_from_slice(bytemuck::bytes_of(&source.block(i)));
+        }
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("R026 exact per-draw Indirect112 slots"),
+            size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut assets = Vec::with_capacity(3);
+        let mut pending = Vec::with_capacity(3);
+        let mut sampler = None;
+        if let Some(e) = &source.environment {
+            for asset in &e.assets {
+                let (resident, write) = context.prepare_environment_asset(asset, upload)?;
+                assets.push(resident);
+                if let Some(write) = write {
+                    pending.push(write);
+                }
+            }
+            sampler = Some(context.materialize_sampler_lease(&e.sampler)?);
+        }
+        let mut entries = Vec::with_capacity(11);
+        if let Some(d) = direct {
+            entries.extend([
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: d.light.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: d.transforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&d.sampled_2d),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&d.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&d.sampled_cube),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&d.sampler),
+                },
+            ]);
+        }
+        entries.push(wgpu::BindGroupEntry {
+            binding: 6,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &buffer,
+                offset: 0,
+                size: NonZeroU64::new(112),
+            }),
+        });
+        if let Some(s) = &sampler {
+            for (binding, asset) in (7..=9).zip(&assets) {
+                entries.push(wgpu::BindGroupEntry {
+                    binding,
+                    resource: wgpu::BindingResource::TextureView(&asset.view),
+                });
+            }
+            entries.push(wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::Sampler(s.sampler()),
+            });
+        }
+        let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("R026 complete captured D/E/G color association"),
+            layout: program.color_layout.as_ref().expect("E/G color layout"),
+            entries: &entries,
+        });
+        Ok((
+            Self {
+                binding,
+                buffer,
+                bytes,
+                stride: stride as u32,
+                _assets: assets,
+                _sampler: sampler,
+                _source: source.clone(),
+                _storage: storage,
+            },
+            pending,
+        ))
+    }
+}
+
+struct PbrGeometryUpload3D {
+    source: Arc<super::pbr::PbrGeometryData3D>,
+    gpu: Arc<PbrGeometryGpu3D>,
+    vertices: Vec<u8>,
+    indices: Vec<u8>,
+    faces: Vec<u8>,
+    _staging: DynamicStorageLease3D,
+}
+struct MaterialSceneUploads3D {
+    geometry: Vec<PbrGeometryUpload3D>,
+    legacy_geometry: Vec<super::context::DeferredGeometry3D>,
+    textures: Vec<super::context::DeferredTexture3D>,
+    environment: Vec<super::indirect::DeferredEnvironmentUpload3D>,
+    mips: Vec<super::mip_sampling::MipUpload3D>,
+    #[cfg(test)]
+    header: Option<(wgpu::Buffer, [u32; 4])>,
+}
+impl MaterialSceneUploads3D {
+    fn commit(self, queue: &wgpu::Queue) {
+        for write in self.mips {
+            write.commit(queue);
+        }
+        for write in self.environment {
+            write.commit(queue);
+        }
+        for upload in self.geometry {
+            queue.write_buffer(&upload.gpu.vertex, 0, &upload.vertices);
+            if let Some(index) = &upload.gpu.index {
+                queue.write_buffer(index, 0, &upload.indices);
+            }
+            if let Some(face) = &upload.gpu.face {
+                queue.write_buffer(face, 0, &upload.faces);
+            }
+            if upload.gpu.face.is_some() {
+                if let Ok(mut cache) = upload.source.direct_gpu.lock() {
+                    if cache.as_ref().and_then(std::sync::Weak::upgrade).is_none() {
+                        *cache = Some(Arc::downgrade(&upload.gpu));
+                    }
+                }
+            } else if let Ok(mut cache) = upload.source.gpu.lock() {
+                if cache.is_none() {
+                    *cache = Some(upload.gpu);
+                }
+            }
+        }
+        for upload in self.legacy_geometry {
+            upload.commit(queue);
+        }
+        for upload in self.textures {
+            let _ = upload.commit(queue);
+        }
+        #[cfg(test)]
+        if let Some((buffer, header)) = self.header {
+            queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&header));
+        }
+    }
+}
+
+pub(crate) struct PreparedMaterialScene3D {
+    source: Arc<super::pbr::MaterialSceneSource3D>,
+    view: ViewDescriptor3,
+    origin: WorldPoint3,
+    extent: (u32, u32),
+    retained: Option<MaterialGpuRetention3D>,
+    packed: MaterialFrameBytes3D,
+    queue: Arc<wgpu::Queue>,
+    write_scene: bool,
+    write_shadows: bool,
+    uploads: Option<MaterialSceneUploads3D>,
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct DirectProof3D {
+    pub(crate) pool_identity: usize,
+    pub(crate) passes_encoded: u64,
+    pub(crate) counts: [u32; 4],
+    pub(crate) faces: Vec<usize>,
+    pub(crate) depth_2d: wgpu::Extent3d,
+    pub(crate) depth_cube: wgpu::Extent3d,
+    pub(crate) depth_format: wgpu::TextureFormat,
+    pub(crate) depth_samples: u32,
+    pub(crate) light_bytes: u64,
+    pub(crate) transform_bytes: u64,
+    pub(crate) primary_and_face_bytes: Vec<(u64, u64)>,
+}
+
+impl Drop for PreparedMaterialScene3D {
+    fn drop(&mut self) {
+        if let Some(retained) = self.retained.take() {
+            // Only actual resource/charge custody, not Context/Device/Queue owner,
+            // enters this existing same-Queue completion observation.
+            self.queue.on_submitted_work_done(move || drop(retained));
+        }
+    }
+}
+
+impl PreparedMaterialScene3D {
+    #[cfg(test)]
+    pub(crate) fn direct_proof_for_test(&self) -> Option<DirectProof3D> {
+        let state = self.retained.as_ref()?;
+        let direct = state.direct.as_ref()?;
+        Some(DirectProof3D {
+            counts: direct.frame.light.counts,
+            pool_identity: Arc::as_ptr(direct) as usize,
+            passes_encoded: direct
+                .passes_encoded
+                .load(std::sync::atomic::Ordering::Relaxed),
+            faces: direct.frame.active_faces.clone(),
+            depth_2d: direct._depth_2d.size(),
+            depth_cube: direct._depth_cube.size(),
+            depth_format: direct._depth_2d.format(),
+            depth_samples: direct._depth_2d.sample_count(),
+            light_bytes: direct.light.size(),
+            transform_bytes: direct.transforms.size(),
+            primary_and_face_bytes: state
+                .draws
+                .iter()
+                .map(|d| match &d.geometry {
+                    MaterialGeometry3D::Pbr { gpu, .. } => (
+                        gpu.vertex.size(),
+                        gpu.face.as_ref().map_or(0, wgpu::Buffer::size),
+                    ),
+                    _ => unreachable!(),
+                })
+                .collect(),
+        })
+    }
+    pub(crate) fn source(&self) -> &Arc<super::pbr::MaterialSceneSource3D> {
+        &self.source
+    }
+    #[cfg(test)]
+    pub(crate) fn observation(&self) -> Option<&MaterialObservation3D> {
+        self.retained.as_ref()?.uniforms.observation.as_ref()
+    }
+    pub(crate) fn encode(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+    ) {
+        if let Some(uploads) = self.uploads.take() {
+            uploads.commit(&self.queue);
+        }
+        if !self.write_scene {
+            return;
+        }
+        if let Some(state) = self.retained.as_ref() {
+            let u = &state.uniforms;
+            self.queue.write_buffer(&u.view, 0, &self.packed.view);
+            self.queue.write_buffer(&u.objects, 0, &self.packed.objects);
+            self.queue
+                .write_buffer(&u.materials, 0, &self.packed.materials);
+            if let Some(direct) = &state.direct {
+                if self.write_shadows {
+                    direct.upload(&self.queue);
+                }
+            }
+            if let Some(indirect) = &state.indirect {
+                self.queue
+                    .write_buffer(&indirect.buffer, 0, &indirect.bytes);
+            }
+        }
+        if self.write_shadows {
+            encode_direct_shadows(self.retained.as_ref(), &self.packed, encoder);
+        }
+        encode_material_scene(self.retained.as_ref(), &self.packed, encoder, scene, depth);
+    }
+}
+
+fn encode_material_scene(
+    state: Option<&MaterialGpuRetention3D>,
+    packed: &MaterialFrameBytes3D,
+    encoder: &mut wgpu::CommandEncoder,
+    scene: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+) {
+    #[cfg(test)]
+    if let Some(observation) = state.and_then(|s| s.uniforms.observation.as_ref()) {
+        encoder.clear_buffer(&observation.values, 0, None);
+    }
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("R024 actual typed geometry/material -> R027 private scene; no resolve"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: scene,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth,
+            depth_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0.0),
+                store: wgpu::StoreOp::Store,
+            }),
+            stencil_ops: None,
+        }),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+    });
+    let Some(state) = state else {
+        return;
+    };
+    let u = &state.uniforms;
+    for (i, draw) in state.draws.iter().enumerate() {
+        match &draw.pipeline {
+            MaterialPipeline3D::Legacy { pipeline, .. } => {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &u.legacy_view, &[0]);
+                pass.set_bind_group(1, &u.legacy_objects, &[packed.object_offsets[i]]);
+            }
+            MaterialPipeline3D::Pbr(p) => {
+                pass.set_pipeline(&p.pipeline);
+                pass.set_bind_group(0, u.pbr_view.as_ref().expect("PBR view binding"), &[0]);
+                pass.set_bind_group(
+                    1,
+                    u.pbr_objects.as_ref().expect("PBR object binding"),
+                    &[packed.object_offsets[i]],
+                );
+                if let Some(indirect) = &state.indirect {
+                    pass.set_bind_group(3, &indirect.binding, &[i as u32 * indirect.stride]);
+                } else if let Some(direct) = &state.direct {
+                    pass.set_bind_group(3, &direct.binding, &[]);
+                }
+                #[cfg(test)]
+                if let Some(observation) = &u.observation {
+                    if state.direct.is_some() {
+                        pass.set_bind_group(0, &observation.binding, &[0]);
+                    } else {
+                        pass.set_bind_group(3, &observation.binding, &[]);
+                    }
+                }
+            }
+        }
+        pass.set_bind_group(2, &draw.binding, &[packed.material_offsets[i]]);
+        match &draw.geometry {
+            MaterialGeometry3D::Legacy(g) => {
+                pass.set_vertex_buffer(0, g.vertex_buffer().slice(..));
+                if let Some(index) = g.index_buffer() {
+                    let format = match g.index_format() {
+                        CanonicalIndexFormat::Uint16 => wgpu::IndexFormat::Uint16,
+                        CanonicalIndexFormat::Uint32 => wgpu::IndexFormat::Uint32,
+                        CanonicalIndexFormat::Unindexed => unreachable!("indexed source"),
+                    };
+                    pass.set_index_buffer(index.slice(..), format);
+                    pass.draw_indexed(0..g.index_count(), 0, 0..1);
+                } else {
+                    pass.draw(0..g.vertex_count(), 0..1);
+                }
+            }
+            MaterialGeometry3D::Pbr { gpu, .. } => {
+                pass.set_vertex_buffer(0, gpu.vertex.slice(..));
+                if let Some(face) = &gpu.face {
+                    pass.set_vertex_buffer(1, face.slice(..));
+                }
+                if let (Some(index), Some(format)) = (&gpu.index, gpu.index_format) {
+                    pass.set_index_buffer(index.slice(..), format);
+                    pass.draw_indexed(0..gpu.index_count, 0, 0..1);
+                } else {
+                    pass.draw(0..gpu.vertex_count, 0..1);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) enum MaterialScenePreparation3D {
+    New(PreparedMaterialScene3D),
+    Dynamic {
+        source: Arc<super::pbr::MaterialSceneSource3D>,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        packed: MaterialFrameBytes3D,
+        view_changed: bool,
+        objects_changed: bool,
+        write_scene: bool,
+    },
+}
+
+impl MaterialScenePreparation3D {
+    pub(crate) fn encode(
+        &mut self,
+        current: Option<&PreparedMaterialScene3D>,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+    ) {
+        match self {
+            Self::New(next) => next.encode(encoder, scene, depth),
+            Self::Dynamic {
+                packed,
+                view_changed,
+                objects_changed,
+                write_scene,
+                ..
+            } => {
+                if !*write_scene {
+                    return;
+                }
+                let current = current.expect("validated retained material target");
+                if let Some(state) = &current.retained {
+                    if *view_changed {
+                        current
+                            .queue
+                            .write_buffer(&state.uniforms.view, 0, &packed.view);
+                    }
+                    if *objects_changed {
+                        current
+                            .queue
+                            .write_buffer(&state.uniforms.objects, 0, &packed.objects);
+                    }
+                }
+                encode_material_scene(current.retained.as_ref(), packed, encoder, scene, depth);
+            }
+        }
+    }
+    pub(crate) fn commit(self, target: &mut Option<PreparedMaterialScene3D>) {
+        match self {
+            Self::New(next) => {
+                *target = Some(next);
+            }
+            Self::Dynamic {
+                source,
+                view,
+                origin,
+                packed,
+                ..
+            } => {
+                let current = target.as_mut().expect("retained material target");
+                current.source = source;
+                current.view = view;
+                current.origin = origin;
+                current.packed = packed;
+            }
+        }
+    }
+}
+
+fn material_program(
+    context: &Context3D,
+    profile: super::indirect::Presence3D,
+    sampling: SamplingFamily3D,
+) -> Result<Arc<PbrProgram3D>, super::pbr::PbrError3D> {
+    if sampling == SamplingFamily3D::V2 {
+        return context.mip_program(profile);
+    }
+    if profile.indirect() {
+        return context.indirect_program(profile);
+    }
+    if profile.direct() {
+        return context.direct_program();
+    }
+    let state = context.pbr_state()?;
+    let mut p = state
+        .program
+        .lock()
+        .map_err(|_| super::pbr::PbrError3D::Lock("PBR module cache"))?;
+    if p.is_none() {
+        *p = Some(Arc::new(PbrProgram3D::new(context)?));
+    }
+    Ok(p.as_ref().unwrap().clone())
+}
+
+fn qualify_material_uvs(
+    source: &super::pbr::MaterialSceneSource3D,
+    packed: &MaterialFrameBytes3D,
+    projection: [[f32; 4]; 4],
+    extent: (u32, u32),
+) -> Result<(), super::pbr::PbrError3D> {
+    for (i, packet) in source.snapshot.packets.iter().enumerate() {
+        let super::snapshot::CommittedMaterialPacket3D::PbrMaterial {
+            geometry, material, ..
+        } = packet
+        else {
+            continue;
+        };
+        if material.data.source.sampling != SamplingFamily3D::V2 {
+            continue;
+        }
+        let mut role_extent = [0; 2];
+        for texture in &material.data.textures {
+            if let MaterialTextureLease3D::V2(t) = texture {
+                role_extent[0] = role_extent[0].max(t.source.levels[0].width);
+                role_extent[1] = role_extent[1].max(t.source.levels[0].height);
+            }
+        }
+        // Genuine absence does not require a UV, derivative or texture probe.
+        if role_extent == [0; 2] {
+            continue;
+        }
+        let at = packed.object_offsets[i] as usize;
+        let object = bytemuck::pod_read_unaligned::<[[f32; 4]; 4]>(&packed.objects[at..at + 64]);
+        super::mip_sampling::qualify_uv_domain(
+            &geometry.data.source,
+            object,
+            projection,
+            extent,
+            role_extent,
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_material_scene(
+    context: &Context3D,
+    source: Arc<super::pbr::MaterialSceneSource3D>,
+    view: ViewDescriptor3,
+    origin: WorldPoint3,
+    extent: (u32, u32),
+    current: Option<&PreparedMaterialScene3D>,
+) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
+    use super::pbr::PbrError3D;
+    use super::snapshot::CommittedMaterialPacket3D;
+    let packed = material_frame_bytes(context, &source, view, origin, extent.0, extent.1)?;
+    if !packed.view.is_empty() {
+        let projection = bytemuck::pod_read_unaligned::<[[f32; 4]; 4]>(&packed.view[..64]);
+        qualify_material_uvs(&source, &packed, projection, extent)?;
+    }
+    let gpu = context.gpu_resources()?;
+    if !gpu.private_hdr_owner_live() {
+        return Err(PbrError3D::Association("renderer retired"));
+    }
+    if source.snapshot.packets.is_empty() && source.direct.is_none() && source.indirect.is_none() {
+        return Ok(MaterialScenePreparation3D::New(PreparedMaterialScene3D {
+            source,
+            view,
+            origin,
+            extent,
+            retained: None,
+            packed,
+            queue: gpu.queue.clone(),
+            write_scene: true,
+            write_shadows: false,
+            uploads: None,
+        }));
+    }
+    let mut upload = context.begin_preparation_upload_budget();
+    upload.consume(16)?; // same frame's R027 Tone16
+    let p = context.limits().policy;
+    if let Some(old) = current.filter(|old| {
+        Arc::ptr_eq(&old.source.snapshot, &source.snapshot)
+            && old.source.direct.is_none()
+            && source.direct.is_none()
+            && match (&old.source.indirect, &source.indirect) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+            && old.extent == extent
+            && old.source.samples == source.samples
+            && {
+                #[cfg(test)]
+                {
+                    old.source.observe == source.observe
+                }
+                #[cfg(not(test))]
+                {
+                    true
+                }
+            }
+    }) {
+        let view_changed = old.packed.view != packed.view;
+        let objects_changed = old.packed.objects != packed.objects;
+        let bytes = u64::from(view_changed) * packed.view.len() as u64
+            + u64::from(objects_changed) * packed.objects.len() as u64;
+        upload.consume(bytes)?;
+        validate_budget(
+            PolicyBudget3D::DynamicUploadBytesPerFrame,
+            bytes
+                .checked_add(16)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "charging PBR dynamic writes",
+                })?,
+            p.max_dynamic_upload_bytes_per_frame,
+        )?;
+        let write_scene = view_changed || objects_changed;
+        return Ok(MaterialScenePreparation3D::Dynamic {
+            source,
+            view,
+            origin,
+            packed,
+            view_changed,
+            objects_changed,
+            write_scene,
+        });
+    }
+    let scalar_bytes = (packed.view.len() as u64)
+        .checked_add(packed.objects.len() as u64)
+        .and_then(|n| n.checked_add(packed.materials.len() as u64))
+        .ok_or(Context3DError::ArithmeticOverflow {
+            operation: "charging PBR uniform arenas",
+        })?;
+    upload.consume(scalar_bytes)?;
+    validate_budget(
+        PolicyBudget3D::DynamicUploadBytesPerFrame,
+        scalar_bytes
+            .checked_add(16)
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "charging PBR initial uniform writes",
+            })?,
+        p.max_dynamic_upload_bytes_per_frame,
+    )?;
+    let raster = context.raster_gpu()?;
+    let has_pbr = source.direct.is_some()
+        || source.indirect.is_some()
+        || source
+            .snapshot
+            .packets
+            .iter()
+            .any(|p| matches!(p, CommittedMaterialPacket3D::PbrMaterial { .. }));
+    let profile = source.indirect.as_ref().map_or(
+        super::indirect::Presence3D(u8::from(source.direct.is_some())),
+        |s| s.presence(source.direct.is_some()),
+    );
+    let mut programs = Vec::with_capacity(2);
+    if has_pbr {
+        if source.snapshot.sampling_families[0] || !source.snapshot.sampling_families[1] {
+            programs.push(material_program(context, profile, SamplingFamily3D::V1)?);
+        }
+        if source.snapshot.sampling_families[1] {
+            programs.push(material_program(context, profile, SamplingFamily3D::V2)?);
+        }
+    }
+    let program = programs.first().cloned();
+    let mut observer_bytes = 0u64;
+    #[cfg(test)]
+    if source.observe && has_pbr {
+        let row_bytes = if source.direct.is_some() { 320 } else { 176 };
+        observer_bytes = u64::from(extent.0)
+            .checked_mul(u64::from(extent.1))
+            .and_then(|n| n.checked_mul(row_bytes))
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "sizing exact numeric observation",
+            })?;
+        if observer_bytes > u64::from(gpu.device.limits().max_storage_buffer_binding_size) {
+            return Err(PbrError3D::Association(
+                "numeric observation exceeds actual storage binding limit",
+            ));
+        }
+        upload.consume(16)?;
+        validate_budget(
+            PolicyBudget3D::DynamicUploadBytesPerFrame,
+            scalar_bytes
+                .checked_add(32)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "charging complete observed target writes",
+                })?,
+            p.max_dynamic_upload_bytes_per_frame,
+        )?;
+    }
+    let storage_bytes = scalar_bytes
+        .checked_add(observer_bytes)
+        .and_then(|n| n.checked_add(if observer_bytes == 0 { 0 } else { 16 }))
+        .ok_or(Context3DError::ArithmeticOverflow {
+            operation: "charging complete material target storage",
+        })?;
+    validate_budget(
+        PolicyBudget3D::DynamicStorageBytesPerTarget,
+        storage_bytes,
+        p.max_dynamic_storage_bytes_per_target,
+    )?;
+    let retained_cpu = scalar_bytes
+        .checked_mul(2)
+        .and_then(|n| {
+            n.checked_add((source.snapshot.packets.len() as u64).checked_mul(
+                (std::mem::size_of::<MaterialDraw3D>()
+                    + 5 * (std::mem::size_of::<MaterialTextureGpu3D>()
+                        + std::mem::size_of::<MaterialSamplerGpu3D>())) as u64,
+            )?)
+        })
+        .ok_or(Context3DError::ArithmeticOverflow {
+            operation: "charging retained material packing/custody",
+        })?;
+    let charge = context.reserve_dynamic_storage(
+        storage_bytes,
+        source.snapshot.packets.len() as u64,
+        1,
+        retained_cpu,
+    )?;
+    let mut uploads = MaterialSceneUploads3D {
+        geometry: Vec::new(),
+        legacy_geometry: Vec::new(),
+        textures: Vec::new(),
+        environment: Vec::new(),
+        mips: Vec::new(),
+        #[cfg(test)]
+        header: None,
+    };
+    gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let built = (|| -> Result<(MaterialGpuRetention3D, MaterialSceneUploads3D), PbrError3D> {
+        // Every allocation below is uninitialized. No Queue write occurs before this
+        // complete candidate, all reservations and its Device error scopes succeed.
+        let create_buffer = |label, size, usage| {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let make_uniform = |label, bytes: &[u8]| {
+            create_buffer(
+                label,
+                bytes.len() as u64,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            )
+        };
+        let view_buffer = make_uniform("PBR target View80 arena", &packed.view);
+        let objects = make_uniform("PBR target Object112 arena", &packed.objects);
+        let materials = make_uniform("PBR target Material64/legacy16 arena", &packed.materials);
+        let bind_uniform = |layout: &wgpu::BindGroupLayout, buffer: &wgpu::Buffer, size: u64| {
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("exact target-local uniform binding"),
+                layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer,
+                        offset: 0,
+                        size: NonZeroU64::new(size),
+                    }),
+                }],
+            })
+        };
+        let legacy_view = bind_uniform(&raster.layouts.view, &view_buffer, 80);
+        let legacy_objects = bind_uniform(&raster.layouts.object, &objects, 112);
+        let pbr_view = program
+            .as_ref()
+            .map(|p| bind_uniform(&p.layouts[0], &view_buffer, 80));
+        let pbr_objects = program
+            .as_ref()
+            .map(|p| bind_uniform(&p.layouts[1], &objects, 112));
+        #[cfg(test)]
+        let observation = if observer_bytes > 0 {
+            let values = create_buffer(
+                "actual per-covered-fragment numeric observations",
+                observer_bytes,
+                wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+            );
+            let header = create_buffer(
+                "actual target observation extent",
+                16,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            );
+            let entries = if source.direct.is_some() {
+                vec![
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &view_buffer,
+                            offset: 0,
+                            size: NonZeroU64::new(80),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: values.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: header.as_entire_binding(),
+                    },
+                ]
+            } else {
+                vec![
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: values.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: header.as_entire_binding(),
+                    },
+                ]
+            };
+            let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("test observer only"),
+                layout: &program
+                    .as_ref()
+                    .expect("observed PBR program")
+                    .observation_layout,
+                entries: &entries,
+            });
+            uploads.header = Some((header.clone(), [extent.0, extent.1, 0, 0]));
+            Some(MaterialObservation3D {
+                values,
+                _header: header,
+                binding,
+                bytes: observer_bytes,
+            })
+        } else {
+            None
+        };
+        let reusable_direct = current
+            .filter(|old| {
+                old.extent == extent
+                    && old.view == view
+                    && old.origin == origin
+                    && old.source.samples == source.samples
+                    && Arc::ptr_eq(&old.source.snapshot, &source.snapshot)
+                    && Arc::ptr_eq(&old.source.model, &source.model)
+                    && match (&old.source.direct, &source.direct) {
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        _ => false,
+                    }
+            })
+            .and_then(|old| old.retained.as_ref())
+            .and_then(|s| s.direct.clone());
+        let direct = if reusable_direct.is_some() {
+            reusable_direct
+        } else if let Some(direct) = &source.direct {
+            Some(Arc::new(DirectTarget3D::new(
+                context,
+                &source,
+                direct,
+                view,
+                origin,
+                extent,
+                &programs,
+                &packed,
+                &mut upload,
+                storage_bytes,
+            )?))
+        } else {
+            None
+        };
+        let indirect = if let Some(indirect) = &source.indirect {
+            let direct_bytes = direct
+                .as_ref()
+                .map_or(0, |d| d.light.size() + d.transforms.size() + d.views.size());
+            let (state, pending) = IndirectTarget3D::new(
+                context,
+                indirect,
+                &source,
+                program.as_ref().expect("E/G program"),
+                direct.as_deref(),
+                &mut upload,
+                storage_bytes
+                    .checked_add(direct_bytes)
+                    .ok_or(PbrError3D::Association("complete D/E/G storage overflow"))?,
+            )?;
+            uploads.environment = pending;
+            Some(state)
+        } else {
+            None
+        };
+        let mut texture_map = std::collections::HashMap::new();
+        let mut sampler_map = std::collections::HashMap::new();
+        let mut geometry_map = std::collections::HashMap::new();
+        let mut legacy_geometry_map = std::collections::HashMap::new();
+        let mut draws = Vec::new();
+        for packet in source.snapshot.packets.iter() {
+            match packet {
+                CommittedMaterialPacket3D::PbrMaterial {
+                    geometry,
+                    material,
+                    raster: class,
+                    ..
+                } => {
+                    let key = geometry.handle.0.slot_generation();
+                    let mesh = if let Some(mesh) = geometry_map.get(&key) {
+                        Arc::clone(mesh)
+                    } else {
+                        let cached = if source.direct.is_some() {
+                            geometry
+                                .data
+                                .direct_gpu
+                                .lock()
+                                .map_err(|_| PbrError3D::Lock("D geometry cache"))?
+                                .as_ref()
+                                .and_then(std::sync::Weak::upgrade)
+                        } else {
+                            geometry
+                                .data
+                                .gpu
+                                .lock()
+                                .map_err(|_| PbrError3D::Lock("PBR geometry cache"))?
+                                .clone()
+                        };
+                        let mesh = if let Some(mesh) = cached {
+                            mesh
+                        } else {
+                            let expanded = source.direct.is_some();
+                            let (pre_staging, pre_residency) = if expanded {
+                                let count = geometry.data.source.element_count() as u64;
+                                let bytes = count.checked_mul(64).ok_or(
+                                    PbrError3D::Association("D expanded geometry bytes overflow"),
+                                )?;
+                                validate_budget(
+                                    PolicyBudget3D::MeshVertices,
+                                    count,
+                                    u64::from(p.max_vertices_per_mesh),
+                                )?;
+                                validate_budget(
+                                    PolicyBudget3D::MeshBytes,
+                                    bytes,
+                                    p.max_mesh_bytes,
+                                )?;
+                                if count * 52 > context.limits().hard.max_buffer_size
+                                    || count * 12 > context.limits().hard.max_buffer_size
+                                {
+                                    return Err(PbrError3D::Association(
+                                        "D expanded buffer exceeds Device limit",
+                                    ));
+                                }
+                                upload.consume(bytes)?;
+                                let cpu = bytes
+                                    .checked_mul(2)
+                                    .and_then(|n| {
+                                        n.checked_add(
+                                            (geometry.data.source.vertices.len() as u64)
+                                                .checked_mul(52)?,
+                                        )
+                                    })
+                                    .ok_or(PbrError3D::Association(
+                                        "D packing/staging size overflow",
+                                    ))?;
+                                (
+                                    Some(context.reserve_dynamic_storage(0, 0, 0, cpu)?),
+                                    Some(context.reserve_controlled_geometry_bytes(bytes)?),
+                                )
+                            } else {
+                                (None, None)
+                            };
+                            let (vertices, faces) = if expanded {
+                                let count = geometry.data.source.element_count() as u64;
+                                validate_budget(
+                                    PolicyBudget3D::MeshVertices,
+                                    count,
+                                    u64::from(p.max_vertices_per_mesh),
+                                )?;
+                                let (v, f) = geometry.data.source.pack_direct()?;
+                                (
+                                    bytemuck::cast_slice(&v).to_vec(),
+                                    bytemuck::cast_slice(&f).to_vec(),
+                                )
+                            } else {
+                                (
+                                    bytemuck::cast_slice(&geometry.data.source.pack()?).to_vec(),
+                                    Vec::new(),
+                                )
+                            };
+                            let (mut indices, index_format) = if expanded {
+                                (Vec::new(), None)
+                            } else {
+                                match &geometry.data.source.indices {
+                                    super::GeometryIndices::Unindexed => (Vec::new(), None),
+                                    super::GeometryIndices::U16(v) => (
+                                        bytemuck::cast_slice(v.as_ref()).to_vec(),
+                                        Some(wgpu::IndexFormat::Uint16),
+                                    ),
+                                    super::GeometryIndices::U32(v) => (
+                                        bytemuck::cast_slice(v.as_ref()).to_vec(),
+                                        Some(wgpu::IndexFormat::Uint32),
+                                    ),
+                                }
+                            };
+                            let padded =
+                                indices.len().checked_add(3).ok_or(PbrError3D::Association(
+                                    "PBR index alignment overflow",
+                                ))? / 4
+                                    * 4;
+                            indices.resize(padded, 0);
+                            let bytes = (vertices.len() as u64)
+                                .checked_add(indices.len() as u64)
+                                .and_then(|n| n.checked_add(faces.len() as u64))
+                                .ok_or(Context3DError::ArithmeticOverflow {
+                                    operation: "charging PBR mesh storage",
+                                })?;
+                            validate_budget(PolicyBudget3D::MeshBytes, bytes, p.max_mesh_bytes)?;
+                            if !expanded {
+                                upload.consume(bytes)?;
+                            }
+                            let staging = match pre_staging {
+                                Some(s) => s,
+                                None => context.reserve_dynamic_storage(0, 0, 0, bytes)?,
+                            };
+                            let reserved = match pre_residency {
+                                Some(r) => r,
+                                None => context.reserve_controlled_geometry_bytes(bytes)?,
+                            };
+                            let vertex = create_buffer(
+                                "R024 exact52 vertex stream",
+                                vertices.len() as u64,
+                                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                            );
+                            let face = if faces.is_empty() {
+                                None
+                            } else {
+                                Some(create_buffer(
+                                    "R025 source-winding face12 stream",
+                                    faces.len() as u64,
+                                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                                ))
+                            };
+                            let index = if indices.is_empty() {
+                                None
+                            } else {
+                                Some(create_buffer(
+                                    "R024 qualified indices",
+                                    indices.len() as u64,
+                                    wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                                ))
+                            };
+                            let mesh = Arc::new(PbrGeometryGpu3D {
+                                vertex,
+                                face,
+                                index,
+                                vertex_count: if expanded {
+                                    geometry.data.source.element_count() as u32
+                                } else {
+                                    geometry.data.source.vertices.len() as u32
+                                },
+                                index_count: if index_format.is_some() {
+                                    geometry.data.source.element_count() as u32
+                                } else {
+                                    0
+                                },
+                                index_format,
+                                _charge: reserved.commit(),
+                            });
+                            uploads.geometry.push(PbrGeometryUpload3D {
+                                source: geometry.data.clone(),
+                                gpu: mesh.clone(),
+                                vertices,
+                                indices,
+                                faces,
+                                _staging: staging,
+                            });
+                            mesh
+                        };
+                        geometry_map.insert(key, mesh.clone());
+                        mesh
+                    };
+                    let mut textures = Vec::new();
+                    let mut samplers = Vec::new();
+                    for i in 0..5 {
+                        let t = &material.data.textures[i];
+                        let tk = (
+                            matches!(t, MaterialTextureLease3D::V2(_)),
+                            t.handle().slot(),
+                            t.handle().generation(),
+                        );
+                        if !texture_map.contains_key(&tk) {
+                            match t {
+                                MaterialTextureLease3D::V1(t) => {
+                                    let plan =
+                                        context.prepare_controlled_texture(t, &mut upload)?;
+                                    texture_map.insert(
+                                        tk,
+                                        MaterialTextureGpu3D::V1(plan.lease.retained_clone()),
+                                    );
+                                    uploads.textures.push(plan);
+                                }
+                                MaterialTextureLease3D::V2(t) => {
+                                    let (gpu, plan) = context.prepare_mip_chain(t, &mut upload)?;
+                                    texture_map.insert(tk, MaterialTextureGpu3D::V2(gpu));
+                                    if let Some(plan) = plan {
+                                        uploads.mips.push(plan);
+                                    }
+                                }
+                            }
+                        }
+                        textures.push(texture_map[&tk].retained_clone());
+                        let s = &material.data.samplers[i];
+                        let sk = (
+                            matches!(s, MaterialSamplerLease3D::V2(_)),
+                            s.handle().slot(),
+                            s.handle().generation(),
+                        );
+                        if !sampler_map.contains_key(&sk) {
+                            let gpu = match (s, t) {
+                                (MaterialSamplerLease3D::V1(s), _) => {
+                                    MaterialSamplerGpu3D::V1(context.materialize_sampler_lease(s)?)
+                                }
+                                (MaterialSamplerLease3D::V2(s), MaterialTextureLease3D::V2(t)) => {
+                                    MaterialSamplerGpu3D::V2(context.prepare_mip_sampler(s, t)?)
+                                }
+                                _ => {
+                                    return Err(PbrError3D::Association(
+                                        "mismatched typed texture/sampler family",
+                                    ));
+                                }
+                            };
+                            sampler_map.insert(sk, gpu);
+                        }
+                        samplers.push(sampler_map[&sk].retained_clone());
+                    }
+                    let program = programs
+                        .iter()
+                        .find(|p| p.sampling == material.data.source.sampling)
+                        .expect("typed sampling program");
+                    let mut entries = vec![wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &materials,
+                            offset: 0,
+                            size: NonZeroU64::new(64),
+                        }),
+                    }];
+                    for i in 0..5 {
+                        entries.push(wgpu::BindGroupEntry {
+                            binding: i as u32 + 1,
+                            resource: wgpu::BindingResource::TextureView(textures[i].view()),
+                        });
+                    }
+                    for i in 0..5 {
+                        entries.push(wgpu::BindGroupEntry {
+                            binding: i as u32 + 6,
+                            resource: wgpu::BindingResource::Sampler(samplers[i].sampler()),
+                        });
+                    }
+                    let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("typed immutable PBR roles"),
+                        layout: &program.layouts[2],
+                        entries: &entries,
+                    });
+                    let observe = {
+                        #[cfg(test)]
+                        {
+                            source.observe
+                        }
+                        #[cfg(not(test))]
+                        {
+                            false
+                        }
+                    };
+                    let pipeline = program.pipeline(
+                        context,
+                        source.samples,
+                        class.culls_back_faces(),
+                        observe,
+                    )?;
+                    draws.push(MaterialDraw3D {
+                        geometry: MaterialGeometry3D::Pbr {
+                            gpu: mesh,
+                            _source: geometry.clone(),
+                        },
+                        pipeline: MaterialPipeline3D::Pbr(pipeline),
+                        binding,
+                        _material: Some(material.clone()),
+                        textures,
+                        samplers,
+                    });
+                }
+                CommittedMaterialPacket3D::LegacyAppearance {
+                    geometry,
+                    appearance,
+                    raster: class,
+                    ..
+                } => {
+                    let key = (geometry.handle().slot(), geometry.handle().generation());
+                    if !legacy_geometry_map.contains_key(&key) {
+                        let plan =
+                            context.prepare_controlled_legacy_geometry(geometry, &mut upload)?;
+                        legacy_geometry_map.insert(key, plan.lease.retained_clone());
+                        uploads.legacy_geometry.push(plan);
+                    }
+                    let mesh = legacy_geometry_map[&key].retained_clone();
+                    let module = context
+                        .admit_appearance_lease(appearance, geometry.descriptor().semantics())?;
+                    let request = PipelineRequest {
+                        key: PipelineKey::new(
+                            &module,
+                            *class,
+                            super::hdr::FINAL_FORMAT,
+                            source.samples,
+                        ),
+                        appearance: &module,
+                    };
+                    let pipeline = raster
+                        .prepare_pipelines(&[request], p.max_pipeline_variants)?
+                        .remove(0);
+                    let mut textures = Vec::new();
+                    let mut samplers = Vec::new();
+                    if let (Some(t), Some(s)) = (appearance.texture(), appearance.sampler()) {
+                        let tk = (false, t.handle().slot(), t.handle().generation());
+                        if !texture_map.contains_key(&tk) {
+                            let plan = context.prepare_controlled_texture(t, &mut upload)?;
+                            texture_map
+                                .insert(tk, MaterialTextureGpu3D::V1(plan.lease.retained_clone()));
+                            uploads.textures.push(plan);
+                        }
+                        textures.push(texture_map[&tk].retained_clone());
+                        let sk = (false, s.handle().slot(), s.handle().generation());
+                        if !sampler_map.contains_key(&sk) {
+                            sampler_map.insert(
+                                sk,
+                                MaterialSamplerGpu3D::V1(context.materialize_sampler_lease(s)?),
+                            );
+                        }
+                        samplers.push(sampler_map[&sk].retained_clone());
+                    }
+                    let texture = textures.first().map_or(&raster.fallback_view, |t| t.view());
+                    let sampler = samplers
+                        .first()
+                        .map_or(&raster.fallback_sampler, |s| s.sampler());
+                    let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("unchanged legacy appearance in selected HDR source"),
+                        layout: &raster.layouts.appearance,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                    buffer: &materials,
+                                    offset: 0,
+                                    size: NonZeroU64::new(16),
+                                }),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(texture),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::Sampler(sampler),
+                            },
+                        ],
+                    });
+                    draws.push(MaterialDraw3D {
+                        geometry: MaterialGeometry3D::Legacy(mesh),
+                        pipeline: MaterialPipeline3D::Legacy {
+                            pipeline,
+                            _module: module,
+                        },
+                        binding,
+                        _material: None,
+                        textures,
+                        samplers,
+                    });
+                }
+            }
+        }
+        let uniforms = MaterialUniforms3D {
+            view: view_buffer,
+            objects,
+            materials,
+            legacy_view,
+            legacy_objects,
+            pbr_view,
+            pbr_objects,
+            _charge: charge,
+            #[cfg(test)]
+            observation,
+        };
+        Ok((
+            MaterialGpuRetention3D {
+                uniforms,
+                draws,
+                _programs: programs.clone(),
+                direct,
+                indirect,
+            },
+            uploads,
+        ))
+    })();
+    let validation = pollster::block_on(gpu.device.pop_error_scope());
+    let allocation = pollster::block_on(gpu.device.pop_error_scope());
+    if let Some(error) = validation.or(allocation) {
+        return Err(PbrError3D::Shader(error.to_string()));
+    }
+    let (retained, uploads) = built?;
+    let write_shadows = retained.direct.as_ref().is_some_and(|d| {
+        !current
+            .and_then(|o| o.retained.as_ref())
+            .and_then(|s| s.direct.as_ref())
+            .is_some_and(|old| Arc::ptr_eq(d, old))
+    });
+    Ok(MaterialScenePreparation3D::New(PreparedMaterialScene3D {
+        source,
+        view,
+        origin,
+        extent,
+        packed,
+        queue: gpu.queue.clone(),
+        write_scene: true,
+        write_shadows,
+        retained: Some(retained),
+        uploads: Some(uploads),
+    }))
+}
+
+impl PbrProgram3D {
+    fn shadow_pipeline(
+        &self,
+        context: &Context3D,
+        cull: bool,
+        cube: bool,
+    ) -> Result<Arc<PbrPipeline3D>, super::pbr::PbrError3D> {
+        use super::pbr::PbrError3D;
+        let mut cache = self
+            .shadow_pipelines
+            .lock()
+            .map_err(|_| PbrError3D::Lock("shadow pipeline cache"))?;
+        if let Some(p) = cache.get(&(cull, cube)) {
+            return Ok(p.clone());
+        }
+        let mut charge = context
+            .raster_gpu()?
+            .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
+        let gpu = context.gpu_resources()?;
+        const PRIMARY: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Unorm8x4,4=>Float32x4];
+        const FACE: [wgpu::VertexAttribute; 1] = [wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x3,
+            offset: 0,
+            shader_location: 5,
+        }];
+        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pipeline = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("R025 actual source geometry/Mask reverse-Z depth"),
+                layout: self.shadow_layout.as_ref(),
+                vertex: wgpu::VertexState {
+                    module: &self.module,
+                    entry_point: Some("pbr_vertex"),
+                    buffers: &[
+                        wgpu::VertexBufferLayout {
+                            array_stride: 52,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &PRIMARY,
+                        },
+                        wgpu::VertexBufferLayout {
+                            array_stride: 12,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &FACE,
+                        },
+                    ],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.module,
+                    entry_point: Some("shadow_fragment"),
+                    targets: &[],
+                    compilation_options: Default::default(),
+                }),
+                // Native cube U/V orientation reverses projected winding relative
+                // to the ordinary camera. Compensate the raster classification,
+                // retaining the SAME original source front/cull semantics.
+                primitive: wgpu::PrimitiveState {
+                    front_face: if cube {
+                        wgpu::FrontFace::Cw
+                    } else {
+                        wgpu::FrontFace::Ccw
+                    },
+                    cull_mode: if cull { Some(wgpu::Face::Back) } else { None },
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Greater,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            });
+        if let Some(e) = pollster::block_on(gpu.device.pop_error_scope()) {
+            return Err(PbrError3D::Shader(e.to_string()));
+        }
+        charge.commit();
+        let p = Arc::new(PbrPipeline3D {
+            pipeline,
+            _charge: charge,
+        });
+        cache.insert((cull, cube), p.clone());
+        Ok(p)
+    }
+    pub(super) fn new(context: &Context3D) -> Result<Self, super::pbr::PbrError3D> {
+        Self::new_family(context, false)
+    }
+    pub(super) fn new_family(
+        context: &Context3D,
+        direct_enabled: bool,
+    ) -> Result<Self, super::pbr::PbrError3D> {
+        Self::new_profile(
+            context,
+            super::indirect::Presence3D(u8::from(direct_enabled)),
+        )
+    }
+    pub(super) fn new_profile(
+        context: &Context3D,
+        profile: super::indirect::Presence3D,
+    ) -> Result<Self, super::pbr::PbrError3D> {
+        Self::new_sampling_profile(context, profile, SamplingFamily3D::V1)
+    }
+    pub(super) fn new_sampling_profile(
+        context: &Context3D,
+        profile: super::indirect::Presence3D,
+        sampling: SamplingFamily3D,
+    ) -> Result<Self, super::pbr::PbrError3D> {
+        use super::pbr::{PBR_WGSL, PbrError3D};
+        if profile.0 >= 8 {
+            return Err(PbrError3D::Association("unknown controlled D/E/G profile"));
+        }
+        let direct_enabled = profile.direct();
+        let gpu = context.gpu_resources()?;
+        let limits = gpu.device.limits();
+        if limits.max_bind_groups < 3
+            || limits.max_bindings_per_bind_group < 11
+            || limits.max_sampled_textures_per_shader_stage < 5
+            || limits.max_samplers_per_shader_stage < 5
+            || limits.max_uniform_buffers_per_shader_stage < 3
+            || limits.max_uniform_buffer_binding_size < 112
+            || limits.max_vertex_attributes < 5
+            || limits.max_vertex_buffer_array_stride < 52
+            || limits.max_inter_stage_shader_components < 16
+        {
+            return Err(PbrError3D::Association(
+                "Device cannot admit exact R024 ABI/stage limits",
+            ));
+        }
+        if direct_enabled
+            && (limits.max_bind_groups < 4
+                || limits.max_vertex_buffers < 2
+                || limits.max_vertex_attributes < 6
+                || limits.max_inter_stage_shader_components < 19
+                || limits.max_sampled_textures_per_shader_stage < 7
+                || limits.max_samplers_per_shader_stage < 7
+                || limits.max_uniform_buffers_per_shader_stage < 5
+                || limits.max_uniform_buffer_binding_size < 1984
+                || limits.max_texture_array_layers < 24
+                || limits.max_texture_dimension_2d < 1024)
+        {
+            return Err(PbrError3D::Direct {
+                field: "Device limits",
+                cause: "exact four-group/six-attribute/19-component/depth-array R025 family unsupported",
+            });
+        }
+        if profile.indirect()
+            && (limits.max_bind_groups < 4
+                || limits.max_sampled_textures_per_shader_stage
+                    < 5 + u32::from(direct_enabled) * 2 + u32::from(profile.environment()) * 3
+                || limits.max_samplers_per_shader_stage
+                    < 5 + u32::from(direct_enabled) * 2 + u32::from(profile.environment())
+                || limits.max_uniform_buffers_per_shader_stage < 4 + u32::from(direct_enabled) * 2
+                || (profile.environment()
+                    && (limits.max_texture_array_layers < 48
+                        || limits.max_texture_dimension_2d < 128)))
+        {
+            return Err(PbrError3D::Indirect {
+                field: "Device limits",
+                cause: "exact selected four-group E/G stage/array layout unavailable",
+            });
+        }
+        let reservation = context.reserve_controlled_shader_module()?;
+        let material = if sampling == SamplingFamily3D::V2 {
+            super::mip_sampling::shader_source()
+        } else {
+            String::from(PBR_WGSL)
+        };
+        let mut source = if profile.indirect() {
+            super::indirect::shader_source_with_material(profile, &material)
+        } else if direct_enabled {
+            super::direct_shadow::shader_source_with_material(&material)
+        } else {
+            material
+        };
+        #[cfg(test)]
+        if !direct_enabled && !profile.indirect() {
+            if sampling == SamplingFamily3D::V2 {
+                source.push_str(
+                    &PBR_OBSERVATION_WGSL
+                        .replace(
+                            "let s=surface(i);",
+                            "let sampled=sample_surface(i);let s=sampled.value;",
+                        )
+                        .replace(
+                            "vec4(i.tangent.xyz,length(i.tangent.xyz)),vec4(i.uv0,0.0,1.0)",
+                            "vec4(sampled.dx,sampled.dy),vec4(i.uv0,s.normal_sample.z,1.0)",
+                        ),
+                );
+            } else {
+                source.push_str(PBR_OBSERVATION_WGSL);
+            }
+        }
+        #[cfg(test)]
+        if direct_enabled && !profile.indirect() {
+            source.push_str(super::direct_shadow::PROOF_WGSL);
+        }
+        #[cfg(test)]
+        if profile.indirect() && !direct_enabled {
+            source.push_str(super::indirect::PROBE_WGSL);
+        }
+        let ir = naga::front::wgsl::parse_str(&source)
+            .map_err(|e| PbrError3D::Shader(e.emit_to_string(&source)))?;
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            if direct_enabled || profile.environment() {
+                naga::valid::Capabilities::CUBE_ARRAY_TEXTURES
+            } else {
+                naga::valid::Capabilities::empty()
+            },
+        )
+        .validate(&ir)
+        .map_err(|e| PbrError3D::Shader(e.emit_to_string(&source)))?;
+        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Halcyon private controlled R024 PBR V1"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+        let uniform = |binding, visibility, size| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: true,
+                min_binding_size: NonZeroU64::new(size),
+            },
+            count: None,
+        };
+        let view = gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("R024 View80"),
+                entries: &[uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT, 80)],
+            });
+        let object = gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("R024 Object112 VERTEX FRAGMENT"),
+                entries: &[uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT, 112)],
+            });
+        let mut entries = vec![uniform(0, wgpu::ShaderStages::FRAGMENT, 64)];
+        for binding in 1..=5 {
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            });
+        }
+        for binding in 6..=10 {
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            });
+        }
+        let material = gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("R024 Material64 five roles"),
+                entries: &entries,
+            });
+        let layouts = [view, object, material];
+        let direct_layout = if direct_enabled {
+            Some(direct_bind_layout(&gpu.device))
+        } else {
+            None
+        };
+        let color_layout = if profile.indirect() {
+            Some(indirect_bind_layout(&gpu.device, profile))
+        } else {
+            direct_layout.clone()
+        };
+        let mut group_layouts = vec![&layouts[0], &layouts[1], &layouts[2]];
+        if let Some(d) = &color_layout {
+            group_layouts.push(d);
+        }
+        let layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("R024 exact three groups; group3 absent"),
+                bind_group_layouts: &group_layouts,
+                push_constant_ranges: &[],
+            });
+        let shadow_layout = if direct_enabled {
+            Some(
+                gpu.device
+                    .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some(
+                            "R025 shadow depth reads material/source only, never writable depth",
+                        ),
+                        bind_group_layouts: &[&layouts[0], &layouts[1], &layouts[2]],
+                        push_constant_ranges: &[],
+                    }),
+            )
+        } else {
+            None
+        };
+        #[cfg(test)]
+        let observation_layout = if direct_enabled {
+            gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("test-only D observations beside View80; production group0 remains View80 only"),entries:&[
+                uniform(0,wgpu::ShaderStages::VERTEX_FRAGMENT,80),
+                wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:false},has_dynamic_offset:false,min_binding_size:None},count:None},
+                wgpu::BindGroupLayoutEntry{binding:4,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:NonZeroU64::new(16)},count:None},
+            ]})
+        } else {
+            gpu.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(
+                        "test observation only; absent from production R024 entry interface",
+                    ),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: NonZeroU64::new(16),
+                            },
+                            count: None,
+                        },
+                    ],
+                })
+        };
+        #[cfg(test)]
+        let observation_groups = if let Some(direct) = &direct_layout {
+            vec![&observation_layout, &layouts[1], &layouts[2], direct]
+        } else {
+            vec![&layouts[0], &layouts[1], &layouts[2], &observation_layout]
+        };
+        #[cfg(test)]
+        let observation_pipeline_layout =
+            gpu.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("private numeric observation of exact PBR routines"),
+                    bind_group_layouts: &observation_groups,
+                    push_constant_ranges: &[],
+                });
+        let validation = pollster::block_on(gpu.device.pop_error_scope());
+        let allocation = pollster::block_on(gpu.device.pop_error_scope());
+        if let Some(error) = validation.or(allocation) {
+            return Err(PbrError3D::Shader(error.to_string()));
+        }
+        Ok(Self {
+            module,
+            layouts,
+            layout,
+            pipelines: Mutex::new(std::collections::HashMap::new()),
+            direct_layout,
+            color_layout,
+            profile,
+            sampling,
+            shadow_layout,
+            shadow_pipelines: Mutex::new(HashMap::new()),
+            _module_charge: reservation.commit_one(),
+            #[cfg(test)]
+            observation_layout,
+            #[cfg(test)]
+            observation_pipeline_layout,
+        })
+    }
+
+    pub(super) fn pipeline(
+        &self,
+        context: &Context3D,
+        samples: u32,
+        cull: bool,
+        observe: bool,
+    ) -> Result<Arc<PbrPipeline3D>, super::pbr::PbrError3D> {
+        use super::pbr::PbrError3D;
+        if !matches!(samples, 1 | 4) {
+            return Err(PbrError3D::Association("PBR sample count must be1 or4"));
+        }
+        #[cfg(not(test))]
+        if observe {
+            return Err(PbrError3D::Association("numeric observation is test-only"));
+        }
+        let mut pipelines = self
+            .pipelines
+            .lock()
+            .map_err(|_| PbrError3D::Lock("PBR pipeline cache"))?;
+        if let Some(p) = pipelines.get(&(samples, cull, observe)) {
+            return Ok(p.clone());
+        }
+        let mut charge = context
+            .raster_gpu()?
+            .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
+        let gpu = context.gpu_resources()?;
+        const ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: 0,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: 12,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 24,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Unorm8x4,
+                offset: 32,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 36,
+                shader_location: 4,
+            },
+        ];
+        let mut layout = &self.layout;
+        let mut entry = if self.direct_layout.is_some() {
+            "direct_fragment"
+        } else {
+            "pbr_fragment"
+        };
+        if self.profile.indirect() {
+            entry = "indirect_fragment";
+            if observe {
+                return Err(PbrError3D::Association(
+                    "R026 uses its separate exact numeric probe, not the R024 observation ABI",
+                ));
+            }
+        }
+        #[cfg(test)]
+        if observe {
+            layout = &self.observation_pipeline_layout;
+            entry = if self.direct_layout.is_some() {
+                "direct_observe_fragment"
+            } else {
+                "pbr_observe_fragment"
+            };
+        }
+        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let face_attributes = [wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x3,
+            offset: 0,
+            shader_location: 5,
+        }];
+        let mut vertex_buffers = vec![wgpu::VertexBufferLayout {
+            array_stride: 52,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &ATTRIBUTES,
+        }];
+        if self.direct_layout.is_some() {
+            vertex_buffers.push(wgpu::VertexBufferLayout {
+                array_stride: 12,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &face_attributes,
+            });
+        }
+        let pipeline = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Halcyon controlled PbrMetallicRoughnessRealtimeF32V1"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: &self.module,
+                    entry_point: Some("pbr_vertex"),
+                    buffers: &vertex_buffers,
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.module,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: super::hdr::FINAL_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: if cull { Some(wgpu::Face::Back) } else { None },
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Greater,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            });
+        if let Some(e) = pollster::block_on(gpu.device.pop_error_scope()) {
+            return Err(PbrError3D::Shader(e.to_string()));
+        }
+        charge.commit();
+        let result = Arc::new(PbrPipeline3D {
+            pipeline,
+            _charge: charge,
+        });
+        pipelines.insert((samples, cull, observe), result.clone());
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+const PBR_OBSERVATION_WGSL: &str = r#"
+struct BrdfProbe { base:vec4<f32>, mr:vec4<f32>, N:vec4<f32>, V:vec4<f32>, L:vec4<f32> }
+@group(3) @binding(2) var<storage,read> brdf_probe_input:array<BrdfProbe>;
+@group(3) @binding(3) var<storage,read_write> brdf_probe_output:array<vec4<f32>>;
+// Fixed test incident directions exercise the production evaluator without a
+// production light binding, alternate BRDF or scene-radiance provider.
+@compute @workgroup_size(1) fn pbr_brdf_probe(@builtin(global_invocation_id) id:vec3<u32>) {
+ if id.x<arrayLength(&brdf_probe_input) {
+  let p=brdf_probe_input[id.x];
+  brdf_probe_output[id.x]=vec4(reflected_brdf(p.base.xyz,p.mr.x,p.mr.y,p.N.xyz,p.V.xyz,p.L.xyz),1.0);
+ }
+}
+struct Observation { local_n:vec4<f32>, local_g:vec4<f32>, world_n:vec4<f32>, world_t:vec4<f32>,
+ color:vec4<f32>, receiver:vec4<f32>, base_alpha:vec4<f32>, mr_ao:vec4<f32>, brdf:vec4<f32>,
+ local_t:vec4<f32>, center_uv:vec4<f32> }
+struct ObservationHeader { width:u32, height:u32, unused0:u32, unused1:u32 }
+@group(3) @binding(0) var<storage,read_write> observations:array<Observation>;
+@group(3) @binding(1) var<uniform> observation_header:ObservationHeader;
+// This observer is never the production material entry. It observes the SAME
+// vertex interface, surface/frame/BRDF functions, then emits the same emission.
+@fragment fn pbr_observe_fragment(i:FragmentIn,@builtin(front_facing) front:bool)->@location(0) vec4<f32> {
+ let s=surface(i); if material.role_mode.y==1u && s.alpha<material.mr_ao_cutoff.w {discard;}
+ let f=frame(i,s.normal_sample,front);
+ let p=vec2<u32>(i.clip.xy); let index=p.y*observation_header.width+p.x;
+ if p.x<observation_header.width && p.y<observation_header.height {
+  observations[index]=Observation(vec4(f.local_n,length(f.local_n)),vec4(f.g,length(f.g)),
+   vec4(f.N,1.0),vec4(f.T,1.0),i.color,vec4(i.position,1.0),vec4(s.base,s.alpha),
+   vec4(s.metallic,s.roughness,s.ao,1.0),
+   vec4(reflected_brdf(s.base,s.metallic,s.roughness,f.N,view.camera_relative-i.position,vec3(0.0,0.0,1.0)),1.0),
+   vec4(i.tangent.xyz,length(i.tangent.xyz)),vec4(i.uv0,0.0,1.0));
+ }
+ return vec4(s.emission,1.0);
+}
+"#;
+
+fn direct_comparison_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("R025 nearest single-Boolean GreaterEqual comparison"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Nearest,
+        mipmap_filter: wgpu::FilterMode::Nearest,
+        lod_min_clamp: 0.0,
+        lod_max_clamp: 0.0,
+        compare: Some(wgpu::CompareFunction::GreaterEqual),
+        anisotropy_clamp: 1,
+        ..Default::default()
+    })
+}
+
+/// Actual R-025 comparison functions on a bounded test-owned depth source.
+/// This observes the production nine-test routines, never CPU depth emulation.
+#[cfg(test)]
+pub(crate) fn direct_compare_probe_for_test(
+    context: &Context3D,
+    inputs: &[super::direct_shadow::DirectProbeInput3D],
+    pattern: u32,
+) -> Result<Vec<[[f32; 4]; 20]>, super::pbr::PbrError3D> {
+    use super::direct_shadow::{LightBlock608, POOL_BYTES, ShadowBlock1984};
+    use super::pbr::PbrError3D;
+    use bytemuck::Zeroable;
+    if inputs.is_empty() || pattern > 5 {
+        return Err(PbrError3D::Association("fixed comparison fixture input"));
+    }
+    for i in inputs {
+        if i.mode[0] > 2
+            || (i.mode[0] == 0 && i.mode[1] >= 7)
+            || (i.mode[0] == 1 && (i.mode[1] >= 4 || i.p[3] <= 0.0 || i.light[3] <= 0.01))
+            || i.p
+                .iter()
+                .chain(i.geometric.iter())
+                .chain(i.light.iter())
+                .any(|v| !v.is_finite())
+        {
+            return Err(PbrError3D::Association("unqualified comparison probe"));
+        }
+    }
+    let gpu = context.gpu_resources()?;
+    let raster = context.raster_gpu()?;
+    let program = PbrProgram3D::new_family(context, true)?;
+    let align = u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment).max(16);
+    let input_bytes = (inputs.len() as u64)
+        .checked_mul(64)
+        .ok_or(PbrError3D::Association("comparison input byte overflow"))?;
+    let output_bytes = (inputs.len() as u64)
+        .checked_mul(320)
+        .ok_or(PbrError3D::Association("comparison output byte overflow"))?;
+    if input_bytes > u64::from(gpu.device.limits().max_storage_buffer_binding_size)
+        || output_bytes > u64::from(gpu.device.limits().max_storage_buffer_binding_size)
+    {
+        return Err(PbrError3D::Association("comparison Device storage limit"));
+    }
+    let storage = input_bytes + output_bytes * 2 + 2672 + 31 * align;
+    validate_budget(
+        PolicyBudget3D::DynamicStorageBytesPerTarget,
+        storage,
+        context.limits().policy.max_dynamic_storage_bytes_per_target,
+    )?;
+    validate_budget(
+        PolicyBudget3D::SingleTargetAttachmentBytes,
+        POOL_BYTES,
+        context.limits().policy.max_single_target_attachment_bytes,
+    )?;
+    let _storage = context.reserve_dynamic_storage(
+        storage,
+        0,
+        1,
+        input_bytes + output_bytes + 31 * align + std::mem::size_of::<DirectTarget3D>() as u64,
+    )?;
+    let _attachments = context.reserve_target_budget(0, POOL_BYTES)?;
+    let _textures = context.reserve_shadow_texture_bytes(POOL_BYTES)?;
+    let mut upload = context.begin_preparation_upload_budget();
+    upload.consume(input_bytes + 2672 + 31 * align)?;
+    let mut fixture_charge =
+        raster.reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
+    let mut compute_charge =
+        raster.reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
+    gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let create_buffer = |label, size, usage| {
+        gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size,
+            usage,
+            mapped_at_creation: false,
+        })
+    };
+    let input = create_buffer(
+        "R025 immutable numeric probe source",
+        input_bytes,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    );
+    let output = create_buffer(
+        "R025 real comparison observations",
+        output_bytes,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    );
+    let readback = create_buffer(
+        "R025 observation readback",
+        output_bytes,
+        wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+    );
+    let light = create_buffer(
+        "R025 probe Light608",
+        608,
+        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    );
+    let transforms = create_buffer(
+        "R025 probe Shadow1984",
+        1984,
+        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    );
+    let view = create_buffer(
+        "R025 probe source-qualified camera View80",
+        80,
+        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    );
+    let config = create_buffer(
+        "R025 bounded fixed-depth source configuration",
+        31 * align,
+        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    );
+    let make_depth = |size, layers| {
+        gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("R025 full qualified comparison-fixture depth pool"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+    };
+    let depth_2d = make_depth(1024, 7);
+    let depth_cube = make_depth(512, 24);
+    let sampled_2d = depth_2d.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let sampled_cube = depth_cube.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::CubeArray),
+        ..Default::default()
+    });
+    let sampler = direct_comparison_sampler(&gpu.device);
+    let compute_direct = direct_bind_layout_stage(&gpu.device, wgpu::ShaderStages::COMPUTE);
+    let direct_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("R025 exact production comparison resources at compute observation stage"),
+        layout: &compute_direct,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: light.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: transforms.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&sampled_2d),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&sampled_cube),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ],
+    });
+    let io_layout = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("test-only numeric observation buffers, absent from production entry"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: NonZeroU64::new(80),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+    let io = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &io_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: view.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: input.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: output.as_entire_binding(),
+            },
+        ],
+    });
+    let empty = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[],
+        });
+    let empty_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &empty,
+        entries: &[],
+    });
+    let compute_layout = gpu
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("actual R025 functions; four groups"),
+            bind_group_layouts: &[&io_layout, &empty, &empty, &compute_direct],
+            push_constant_ranges: &[],
+        });
+    let compute = gpu
+        .device
+        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("R025 actual nine-Boolean production-routine observation"),
+            layout: Some(&compute_layout),
+            module: &program.module,
+            entry_point: Some("comparison_probe"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+    let config_layout = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: NonZeroU64::new(16),
+                },
+                count: None,
+            }],
+        });
+    let config_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &config_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &config,
+                offset: 0,
+                size: NonZeroU64::new(16),
+            }),
+        }],
+    });
+    let fixture_layout = gpu
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[&config_layout],
+            push_constant_ranges: &[],
+        });
+    let fixture = gpu
+        .device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("bounded numeric depth source, not production shadow geometry"),
+            layout: Some(&fixture_layout),
+            vertex: wgpu::VertexState {
+                module: &program.module,
+                entry_point: Some("fixed_depth_vertex"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &program.module,
+                entry_point: Some("fixed_depth_fragment"),
+                targets: &[],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Greater,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+    let error = pollster::block_on(gpu.device.pop_error_scope())
+        .or(pollster::block_on(gpu.device.pop_error_scope()));
+    if let Some(e) = error {
+        return Err(PbrError3D::Shader(e.to_string()));
+    }
+    fixture_charge.commit();
+    compute_charge.commit();
+    let mut light_data = LightBlock608::zeroed();
+    light_data.counts = [1, 4, 4, 0];
+    if pattern >= 4 {
+        let light = super::direct_shadow::Light64 {
+            a: [0.0, 0.0, 2.0, 0.1],
+            b: [1.0, 1.0, 1.0, 10.0],
+            c: [0.0, 0.0, -1.0, 0.2f32.cos()],
+            d: [0.7f32.cos(), 0.0, 0.0, 0.0],
+        };
+        light_data.counts = if pattern == 4 {
+            [0, 1, 0, 0]
+        } else {
+            [0, 0, 1, 0]
+        };
+        light_data.points[0] = light;
+        light_data.spots[0] = light;
+    }
+    let mut shadow_data = ShadowBlock1984::zeroed();
+    for m in &mut shadow_data.matrices {
+        *m = glam::Mat4::IDENTITY.to_cols_array_2d();
+    }
+    if pattern >= 4 {
+        for m in &mut shadow_data.matrices {
+            *m = glam::Mat4::from_scale_rotation_translation(
+                glam::Vec3::splat(0.25),
+                glam::Quat::IDENTITY,
+                glam::Vec3::new(0.0, 0.0, 0.25),
+            )
+            .to_cols_array_2d();
+        }
+    }
+    let mut config_bytes = vec![0u8; (31 * align) as usize];
+    for i in 0..31 {
+        let face = if i < 7 { i } else { (i - 7) % 6 };
+        let c = [
+            if i < 7 { 1024.0 } else { 512.0 },
+            pattern as f32,
+            0.1 + 0.1 * face as f32,
+            0.0,
+        ];
+        let at = (i * align) as usize;
+        config_bytes[at..at + 16].copy_from_slice(bytemuck::bytes_of(&c));
+    }
+    gpu.queue
+        .write_buffer(&light, 0, bytemuck::bytes_of(&light_data));
+    gpu.queue
+        .write_buffer(&transforms, 0, bytemuck::bytes_of(&shadow_data));
+    gpu.queue.write_buffer(
+        &view,
+        0,
+        bytemuck::bytes_of(&ViewBlockBytes::new(
+            glam::Mat4::IDENTITY.to_cols_array_2d(),
+            [0.0, 0.0, 4.0],
+        )),
+    );
+    gpu.queue
+        .write_buffer(&input, 0, bytemuck::cast_slice(inputs));
+    gpu.queue.write_buffer(&config, 0, &config_bytes);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    for i in 0..31u32 {
+        let (texture, layer) = if i < 7 {
+            (&depth_2d, i)
+        } else {
+            (&depth_cube, i - 7)
+        };
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_array_layer: layer,
+            array_layer_count: Some(1),
+            ..Default::default()
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("test numeric depth source write"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&fixture);
+        pass.set_bind_group(0, &config_binding, &[i * align as u32]);
+        pass.draw(0..3, 0..1);
+    }
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&compute);
+        pass.set_bind_group(0, &io, &[]);
+        pass.set_bind_group(1, &empty_binding, &[]);
+        pass.set_bind_group(2, &empty_binding, &[]);
+        pass.set_bind_group(3, &direct_binding, &[]);
+        pass.dispatch_workgroups(inputs.len() as u32, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_bytes);
+    gpu.queue.submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    gpu.device
+        .poll(wgpu::PollType::Wait)
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?;
+    rx.recv()
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?;
+    let bytes = readback.slice(..).get_mapped_range();
+    let result = bytes
+        .chunks_exact(320)
+        .map(bytemuck::pod_read_unaligned)
+        .collect();
+    drop(bytes);
+    readback.unmap();
+    Ok(result)
+}
+
+#[cfg(test)]
+pub(crate) fn material_brdf_probe_for_test(
+    context: &Context3D,
+    inputs: &[[[f32; 4]; 5]],
+) -> Result<Vec<[f32; 4]>, super::pbr::PbrError3D> {
+    use super::pbr::PbrError3D;
+    let state = context.pbr_state()?;
+    let program = {
+        let mut guard = state
+            .program
+            .lock()
+            .map_err(|_| PbrError3D::Lock("PBR fixed program"))?;
+        if guard.is_none() {
+            *guard = Some(Arc::new(PbrProgram3D::new(context)?));
+        }
+        guard.as_ref().unwrap().clone()
+    };
+    let gpu = context.gpu_resources()?;
+    let input_bytes = bytemuck::cast_slice(inputs);
+    let output_bytes = (inputs.len() as u64)
+        .checked_mul(16)
+        .ok_or(PbrError3D::Association("probe extent overflow"))?;
+    if inputs.is_empty()
+        || input_bytes.len() as u64 > u64::from(gpu.device.limits().max_storage_buffer_binding_size)
+        || output_bytes > u64::from(gpu.device.limits().max_storage_buffer_binding_size)
+    {
+        return Err(PbrError3D::Association(
+            "probe exceeds actual Device domain",
+        ));
+    }
+    for p in inputs {
+        if !p.iter().flatten().all(|x| x.is_finite())
+            || !p[0][..3].iter().all(|x| (0.0..=1.0).contains(x))
+            || !(0.0..=1.0).contains(&p[1][0])
+            || !(0.0..=1.0).contains(&p[1][1])
+        {
+            return Err(PbrError3D::Association("unqualified test-only BRDF source"));
+        }
+    }
+    let mut charge = context
+        .raster_gpu()?
+        .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
+    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let empty = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("no production light binding"),
+            entries: &[],
+        });
+    let entries = [(2, true), (3, false)].map(|(binding, read_only)| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    });
+    let layout = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fixed test direction numeric probe"),
+            entries: &entries,
+        });
+    let pl = gpu
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("test observation only"),
+            bind_group_layouts: &[&empty, &empty, &empty, &layout],
+            push_constant_ranges: &[],
+        });
+    let pipeline = gpu
+        .device
+        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("actual R024 reflected_brdf"),
+            layout: Some(&pl),
+            module: &program.module,
+            entry_point: Some("pbr_brdf_probe"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+    let make = |label, size, usage| {
+        gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size,
+            usage,
+            mapped_at_creation: false,
+        })
+    };
+    let input = make(
+        "qualified BRDF fixture",
+        input_bytes.len() as u64,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    );
+    let output = make(
+        "actual BRDF numeric result",
+        output_bytes,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    );
+    let readback = make(
+        "BRDF readback",
+        output_bytes,
+        wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+    );
+    let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: input.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: output.as_entire_binding(),
+            },
+        ],
+    });
+    let empty_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &empty,
+        entries: &[],
+    });
+    if let Some(e) = pollster::block_on(gpu.device.pop_error_scope()) {
+        return Err(PbrError3D::Shader(e.to_string()));
+    }
+    charge.commit();
+    gpu.queue.write_buffer(&input, 0, input_bytes);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        for i in 0..3 {
+            pass.set_bind_group(i, &empty_binding, &[]);
+        }
+        pass.set_bind_group(3, &binding, &[]);
+        pass.dispatch_workgroups(inputs.len() as u32, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, output_bytes);
+    gpu.queue.submit([encoder.finish()]);
+    let (s, r) = std::sync::mpsc::channel();
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |v| s.send(v).unwrap());
+    gpu.device
+        .poll(wgpu::PollType::Wait)
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?;
+    r.recv()
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?;
+    let bytes = readback.slice(..).get_mapped_range();
+    let values = bytemuck::cast_slice::<u8, [f32; 4]>(&bytes).to_vec();
+    drop(bytes);
+    readback.unmap();
+    Ok(values)
+}
+
+/// Isolated numeric observation of the real controlled indirect_color routine.
+/// Raw textures here are explicitly ARITHMETIC operands, not admitted producer
+/// assets or a scene/source certificate. Full geometry/Image tests use the
+/// actual qualified upload/target path instead.
+#[cfg(test)]
+pub(crate) fn indirect_probe_for_test(
+    context: &Context3D,
+    profile: super::indirect::Presence3D,
+    block: super::indirect::IndirectBlock112,
+    operands: Option<&[Arc<[u16]>; 3]>,
+    inputs: &[[[f32; 4]; 4]],
+) -> Result<Vec<[f32; 4]>, super::pbr::PbrError3D> {
+    use super::{
+        indirect::{EnvironmentRole3D, decode_half},
+        pbr::PbrError3D,
+    };
+    if profile.direct()
+        || !profile.indirect()
+        || profile.0 >= 8
+        || profile.environment() != operands.is_some()
+        || block.header
+            != [
+                u32::from(profile.environment()),
+                u32::from(profile.gi()),
+                0,
+                0,
+            ]
+        || inputs.is_empty()
+        || inputs.len() > 4096
+    {
+        return Err(PbrError3D::Association(
+            "invalid bounded indirect observation",
+        ));
+    }
+    for p in inputs {
+        if p.iter().flatten().any(|v| !v.is_finite())
+            || p[0].iter().any(|v| !(0.0..=1.0).contains(v))
+            || !(0.0..=1.0).contains(&p[1][0])
+            || !(0.0..=1.0).contains(&p[1][1])
+        {
+            return Err(PbrError3D::Association(
+                "invalid indirect observation source",
+            ));
+        }
+        if p[2][..3].iter().all(|v| *v == 0.0) {
+            return Err(PbrError3D::Association("zero observation normal"));
+        }
+    }
+    let roles = [
+        EnvironmentRole3D::Diffuse,
+        EnvironmentRole3D::Specular,
+        EnvironmentRole3D::BrdfLut,
+    ];
+    if let Some(assets) = operands {
+        for (role, bits) in roles.into_iter().zip(assets) {
+            let (w, h, l, c) = role.dimensions();
+            if bits.len() as u64 != u64::from(w) * u64::from(h) * u64::from(l) * u64::from(c) {
+                return Err(PbrError3D::Association("arithmetic operand extent"));
+            }
+            for p in bits.chunks_exact(c as usize) {
+                let mut v = [0.0f32; 4];
+                for (v, b) in v.iter_mut().zip(p) {
+                    *v = decode_half(*b);
+                }
+                if v.iter().any(|x| !x.is_finite() || *x < 0.0)
+                    || (role == EnvironmentRole3D::BrdfLut
+                        && f64::from(v[0]) + f64::from(v[1]) > 1.0)
+                {
+                    return Err(PbrError3D::Association("arithmetic operand domain"));
+                }
+            }
+        }
+    }
+    let program = context.indirect_program(profile)?;
+    let gpu = context.gpu_resources()?;
+    let in_bytes = bytemuck::cast_slice(inputs);
+    let out_bytes = inputs.len() as u64 * 16;
+    let texture_bytes = if operands.is_some() {
+        super::indirect::ENVIRONMENT_BYTES
+    } else {
+        0
+    };
+    let _textures_charge = if texture_bytes > 0 {
+        Some(context.reserve_shadow_texture_bytes(texture_bytes)?)
+    } else {
+        None
+    };
+    let _storage = context.reserve_dynamic_storage(
+        in_bytes.len() as u64 + out_bytes * 2 + 112,
+        1,
+        3,
+        in_bytes.len() as u64 + out_bytes,
+    )?;
+    let mut upload = context.begin_preparation_upload_budget();
+    upload.consume(texture_bytes + in_bytes.len() as u64 + 112)?;
+    let mut pipeline_charge = context
+        .raster_gpu()?
+        .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
+    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let empty = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[],
+        });
+    let io = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[(1, true), (2, false)].map(|(binding, read_only)| {
+                wgpu::BindGroupLayoutEntry {
+                    binding,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }
+            }),
+        });
+    let layout = indirect_bind_layout_stage(&gpu.device, profile, wgpu::ShaderStages::COMPUTE);
+    let pl = gpu
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("numeric observation, production evaluator"),
+            bind_group_layouts: &[&io, &empty, &empty, &layout],
+            push_constant_ranges: &[],
+        });
+    let pipeline = gpu
+        .device
+        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("R026 exact indirect_color observation"),
+            layout: Some(&pl),
+            module: &program.module,
+            entry_point: Some("indirect_probe"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+    let make = |size, usage| {
+        gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage,
+            mapped_at_creation: false,
+        })
+    };
+    let input = make(
+        in_bytes.len() as u64,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    );
+    let output = make(
+        out_bytes,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    );
+    let readback = make(
+        out_bytes,
+        wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+    );
+    let uniform = make(
+        112,
+        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    );
+    let mut textures = Vec::new();
+    let mut views = Vec::new();
+    if operands.is_some() {
+        for role in roles {
+            let (w, h, l, _) = role.dimensions();
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ARITHMETIC operand, not producer admission"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: l,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: role.format(),
+                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            views.push(texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(role.view()),
+                ..Default::default()
+            }));
+            textures.push(texture);
+        }
+    }
+    let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let mut entries = vec![wgpu::BindGroupEntry {
+        binding: 6,
+        resource: uniform.as_entire_binding(),
+    }];
+    if operands.is_some() {
+        for (binding, view) in (7..10).zip(&views) {
+            entries.push(wgpu::BindGroupEntry {
+                binding,
+                resource: wgpu::BindingResource::TextureView(view),
+            });
+        }
+        entries.push(wgpu::BindGroupEntry {
+            binding: 10,
+            resource: wgpu::BindingResource::Sampler(&sampler),
+        });
+    }
+    let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &layout,
+        entries: &entries,
+    });
+    let io_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &io,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: input.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: output.as_entire_binding(),
+            },
+        ],
+    });
+    let empty_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &empty,
+        entries: &[],
+    });
+    if let Some(e) = pollster::block_on(gpu.device.pop_error_scope()) {
+        return Err(PbrError3D::Shader(e.to_string()));
+    }
+    pipeline_charge.commit();
+    gpu.queue.write_buffer(&input, 0, in_bytes);
+    gpu.queue
+        .write_buffer(&uniform, 0, bytemuck::bytes_of(&block));
+    if let Some(assets) = operands {
+        for ((texture, role), bits) in textures.iter().zip(roles).zip(assets) {
+            let (w, h, l, c) = role.dimensions();
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(bits),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * c * 2),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: l,
+                },
+            );
+        }
+    }
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &io_binding, &[]);
+        pass.set_bind_group(1, &empty_binding, &[]);
+        pass.set_bind_group(2, &empty_binding, &[]);
+        pass.set_bind_group(3, &binding, &[0]);
+        pass.dispatch_workgroups(inputs.len() as u32, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, out_bytes);
+    gpu.queue.submit([encoder.finish()]);
+    let (s, r) = std::sync::mpsc::channel();
+    readback.slice(..).map_async(wgpu::MapMode::Read, move |v| {
+        let _ = s.send(v);
+    });
+    gpu.device
+        .poll(wgpu::PollType::Wait)
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?;
+    r.recv()
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?;
+    let bytes = readback.slice(..).get_mapped_range();
+    let values = bytemuck::cast_slice::<u8, [f32; 4]>(&bytes).to_vec();
+    drop(bytes);
+    readback.unmap();
+    Ok(values)
 }
 
 #[derive(Clone)]

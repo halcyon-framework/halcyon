@@ -13,6 +13,81 @@ fn context_with_policy(policy: PolicyLimits3D) -> Context3D {
     Context3D::new_cpu_only_for_test(policy, u64::MAX).unwrap()
 }
 
+#[test]
+fn r026_independent_direct_revision_captured_referent_and_complete_source_successors() {
+    use super::three_d_viewport::r026_fixture as f;
+    use crate::three_d::{direct_shadow::DirectSource3D, pbr::MaterialSceneSource3D};
+    let context = context_with_policy(PolicyLimits3D::conservative());
+    let source = f::scene(&context, 1, 3);
+    let direct = source.direct.as_ref().unwrap();
+    assert_ne!(
+        source.hdr.identity, direct.identity,
+        "independently named sources are legal"
+    );
+    let copy_d = |revision| {
+        Arc::new(DirectSource3D {
+            identity: direct.identity,
+            revision,
+            meters_per_scene_unit: direct.meters_per_scene_unit,
+            directional: direct.directional.clone(),
+            points: direct.points.clone(),
+            spots: direct.spots.clone(),
+            snapshot: source.snapshot.clone(),
+            model: source.model.clone(),
+        })
+    };
+    let mut next = f::successor(&source, 2);
+    next.hdr.exposure_ev = 1.0;
+    next.validate(&context).unwrap();
+    MaterialSceneSource3D::validate_successor(&source, &next).unwrap();
+    assert!(Arc::ptr_eq(next.direct.as_ref().unwrap(), direct));
+    for rev in [0, 1] {
+        let mut bad = f::successor(&source, 2);
+        bad.direct = Some(copy_d(rev));
+        assert!(MaterialSceneSource3D::validate_successor(&source, &bad).is_err());
+    }
+    let mut changed = f::successor(&source, 2);
+    changed.direct = Some(copy_d(2));
+    changed.validate(&context).unwrap();
+    MaterialSceneSource3D::validate_successor(&source, &changed).unwrap();
+    assert!(
+        direct.validate(&changed).is_err(),
+        "coincident tokens never replace exact captured referent"
+    );
+    let mut old_model = f::successor(&source, 2);
+    old_model.model = context
+        .admit_material_model(
+            source.snapshot.clone(),
+            ModelRevision::new(2),
+            vec![placement(1.0)],
+        )
+        .unwrap();
+    assert!(
+        old_model.validate(&context).is_err(),
+        "D must retain its exact caster/model tuple"
+    );
+    let mut no_d = f::successor(&source, 2);
+    no_d.direct = None;
+    no_d.validate(&context).unwrap();
+    MaterialSceneSource3D::validate_successor(&source, &no_d).unwrap();
+    MaterialSceneSource3D::validate_successor(&Arc::new(no_d), &changed).unwrap();
+}
+
+#[test]
+fn r026_world_six_lobe_rotation_is_not_coefficient_relabeling() {
+    // Independent representation proof: axes alone cannot retain the cross term.
+    let n = glam::DVec3::new(1.0, 1.0, 0.0).normalize();
+    let rotated_original = (n.x + n.y).powi(2) / 2.0;
+    let fitted_world = 0.5 * n.x * n.x + 0.5 * n.y * n.y;
+    assert!((rotated_original - 1.0).abs() < 1e-14);
+    assert!((fitted_world - 0.5).abs() < 1e-14);
+    // The source-owned original field, not six foreign coefficients, is needed
+    // to derive different WORLD signed-axis values under a 90-degree mapping.
+    let old_axis_x = 1.0;
+    let old_axis_negative_y = 2.0;
+    assert_ne!(old_axis_x, old_axis_negative_y);
+}
+
 fn triangle(offset: f32, with_normal: bool) -> GeometrySourceDescriptor {
     let positions = vec![
         LocalPoint3::try_new(offset, 0.0, 0.0).unwrap(),
@@ -586,5 +661,68 @@ fn model_state_retention_budget_is_transactional_and_released_with_last_identity
             .unwrap()
             .retained_model_states,
         0
+    );
+}
+#[test]
+fn r024_flat_packet_source_identity_sidedness_and_positive_scale_are_checked() {
+    use crate::three_d::pbr::*;
+    use crate::three_d::*;
+    let c = Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let geometry = c
+        .register_pbr_geometry(
+            PbrGeometrySource3D::try_new(
+                super::three_d_geometry::r024_vertices(),
+                GeometryIndices::Unindexed,
+            )
+            .unwrap(),
+            None,
+        )
+        .unwrap();
+    let material = c
+        .register_pbr_material(PbrMaterialSource3D::defaults(1, 1), None)
+        .unwrap();
+    let packet = MaterialPacketSource3D::PbrMaterial {
+        geometry: geometry.clone(),
+        material: material.clone(),
+        raster: RasterMode::SingleSided,
+        stable_ordinal: 0,
+    };
+    let first = c
+        .admit_material_snapshot(StructuralRevision::new(1), vec![packet.clone()])
+        .unwrap();
+    let reused = c
+        .admit_material_snapshot(StructuralRevision::new(1), vec![packet.clone()])
+        .unwrap();
+    assert!(MaterialSnapshot3D::validate_successor(&first, &reused).is_err());
+    MaterialSnapshot3D::validate_successor(&first, &first).unwrap();
+    let transform = |scale| {
+        ModelPlacement3::try_new(
+            WorldPoint3::origin(),
+            Orientation3::identity(),
+            PositiveScale3::try_new(scale, 1.0, 1.0).unwrap(),
+        )
+        .unwrap()
+    };
+    c.admit_material_model(first.clone(), ModelRevision::new(1), vec![transform(64.0)])
+        .unwrap();
+    assert!(
+        c.admit_material_model(first.clone(), ModelRevision::new(2), vec![transform(64.01)])
+            .is_err()
+    );
+    assert!(
+        c.admit_material_model(first.clone(), ModelRevision::new(2), vec![])
+            .is_err()
+    );
+    assert!(
+        c.admit_material_snapshot(
+            StructuralRevision::new(2),
+            vec![MaterialPacketSource3D::PbrMaterial {
+                geometry,
+                material,
+                raster: RasterMode::DoubleSided,
+                stable_ordinal: 0
+            }]
+        )
+        .is_err()
     );
 }

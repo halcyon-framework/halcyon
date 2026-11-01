@@ -4,12 +4,16 @@
 **Supervising architect/verifier:** Daedalus, historical review  
 **Executor:** Halcyon Actual, Codex thread  
 **Date:** 2026-10-31  
-**Status:** Draft / Proposed / INACTIVE / NOT BINDING / NOT IMPLEMENTATION-READY / NOT ADOPTED  
-**Implementation status:** Not implemented; no CPU generator, shader, Device, GPU, native or performance conformance executed by this document.  
-**Design authority for this proposal:** HAL-R028-TEXTURE-SAMPLING-QUALITY-ARCHITECTURE-DRAFT-01; JC retains final ownership and veto.  
+**Status:** Adopted / Binding [S1 — PbrTextureMipSamplingF32V2 under HAL-370]  
+**Adoption:** PERFORMED 2026-10-31 through Daedalus's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
+**Current adoption / report:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01; Daedalus.
+**Implementation status:** NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3 source/numerical/compiler/Device/backend OPEN / S4 native/performance/JC OPEN. NOT IMPLEMENTATION-READY for engineering or user-facing admission.  
+**Original design mandate:** HAL-R028-TEXTURE-SAMPLING-QUALITY-ARCHITECTURE-DRAFT-01; JC retains final ownership and veto.  
 **Layer:** Optional typed 2D material mip content, controlled PBR sampling and stage-qualified rendering conformance
 
-## Pre-Flight
+## Pre-Flight — historical original authoring record, 2026-10-31
+
+This and the following Halcyon Pre-Flight retain the original inactive-draft task and one-file scope. The current header and §1 supersede only their present-status reading; original source/proof receipts are not rewritten.
 
 - Objective: Create one complete inactive R-028 with the architect-fixed role filters, chain dimensions, sampler/gradient rules, finite leases, transaction, numeric oracles and quality/performance gates.
 - Standing objective: Complete the finite R-023 through R-028 native-quality architecture without changing existing functionality.
@@ -42,23 +46,23 @@
 
 ## 1. Purpose, status and version boundary
 
-**PbrTextureMipSamplingF32V2** is a new opt-in SAMPLING profile paired with EXACT R-024 **PbrMetallicRoughnessRealtimeF32V1 material EVALUATOR**. V2 is not a new BRDF. It extends only qualified2D material content/sampling, after exact future R-024/HAL-355 versioned admission.
+**PbrTextureMipSamplingF32V2** is a new opt-in SAMPLING profile paired with EXACT R-024 **PbrMetallicRoughnessRealtimeF32V1 material EVALUATOR**. V2 is not a new BRDF. It extends only qualified2D material content/sampling, under the exact S1 R-024/HAL-355 versioned admission coordinated by HAL-370.
 
 R-024 §8.2.3 fixes V1 normal content to one mip with nearest/linear single-level sampling. That contract stays unchanged. V2 retains R-024 source tangents/UV0/normal cones, fragment-local Gram–Schmidt before dual L^-T/L transforms,52-byte stream, Material64, controlled family and r_eff=max(source_r,.045). No automatic V1 migration or roughness/normal interpretation change.
 
 R-025/026 group3 and R-027 HDR/tone/coverage/linear-FP16 output stay separate and unchanged. V2 does not generate mips for their depth maps, E cubes/LUT or scene/final textures. Unselected V2 adds zero resource/work/idle demand.
 
-Every SHALL/MUST below is a PROPOSED requirement conditional on exact adoption and engineering admission. This document activates no parent, feature, Device capability or native-quality claim.
+Every SHALL/MUST below is binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records the delegated Daedalus decision; S2 engineering is NOT AUTHORIZED and S3/S4 remain OPEN. This adopts architecture only, not an implemented feature, Device capability or native-quality claim.
 
 ## 2. Current baseline and sovereign owners
 
-| Concern | Existing fact / owner | Proposed V2 boundary |
+| Concern | Existing fact / owner | S1 V2 boundary |
 |---|---|---|
 | Texture data | content.rs:58–133: Rgba8Unorm or Rgba8UnormSrgb; one width/height/texels; exact one-level byte validation | New complete typed chain admission, not a claim Texture3D already stores levels. |
 | Sampler | content.rs:136–218: U/V, Nearest/Linear min/mag | Source-resolved independent MAG/within-level MIN/between-level mode; no silent LINEAR_CLAMP default. |
 | GPU upload | context.rs:2590–2654: bounded upload, mip_level_count1, write level0 | Future bounded reservation/upload of every supplied level on existing Queue. |
 | Sampler materialization | context.rs:2696–2706: mipmap_filter tied to min_filter | Future exact6-mode mapping/LOD proof; today's descriptor cannot represent the selected independent semantics. |
-| Shader/layout | raster.rs:387–456: legacy three-group layout; R-024 PBR remains proposed | Distinct controlled V2 sampling implementation, same proposed five role textures/samplers and material evaluator. |
+| Shader/layout | raster.rs:387–456: legacy three-group layout; R-024 PBR is S1 adopted but not implemented | Distinct controlled V2 sampling implementation, same five role textures/samplers and material evaluator. |
 | Source meaning | Application/independent producer | Own decoding, encoding/roles/UV/sampler/generator provenance, complete CPU generation and tile-seam claims. |
 | GPU resources/front | Context3D/per-view/HAL-266A/295A, with HAL-263A final Image | Mechanical validation, complete leases, exact target and one same-Queue publication; no semantic writeback. |
 
@@ -276,7 +280,7 @@ These are required cause distinctions, not invented Rust enum/API signatures. Ne
 
 ## 11. Worked numeric and conformance cases
 
-These are documentary ideal oracles, not tests executed by this Draft. Source/generator/representation and actual GPU stages remain distinct.
+These are documentary ideal oracles, not tests executed by this documentary adoption. Source/generator/representation and actual GPU stages remain distinct.
 
 1. **Odd3×5 area integration.** Use the same numeric row value in each of3 columns. For source rows(0,0,0,0,1), the two1×2 child values are0 and2/5 before quantization; the final1×1 is1/5. Blind2×2 dropping the last row would produce0 and is wrong. A single nonzero center-row texel contributes1/15 to each intersecting child and1/15 to the final ideal average; no boundary data disappears. Complete dimensions total18 texels/72 bytes.
 
@@ -376,9 +380,9 @@ For the isolated texture-sampling workload, warmed all-role LinearMipLinear p95 
 
 Unchanged source content requires ZERO steady-state content uploads after warm-up. Any view/model dynamic-buffer writes are identified separately rather than hidden as zero texture uploads; they cannot mask a source-chain reupload. Account complete resident/in-flight bytes and resource churn; the gate is not a license to omit source roles, lower quality or hide work outside the measurement window.
 
-Missing timer, actual backend, pinned comparable workload, native evidence or JC observation leaves the corresponding gate UNVERIFIED. This Draft executes none of them and promises no measured speedup or GPU duration.
+Missing timer, actual backend, pinned comparable workload, native evidence or JC observation leaves the corresponding gate UNVERIFIED. This documentary adoption executes none of them and promises no measured speedup or GPU duration.
 
-## 13. Proposed invariant/prohibition pairs
+## 13. Invariant/prohibition pairs
 
 **INV-R028-PROFILE.** V2 is explicit/versioned sampling paired with the exact V1 evaluator; V1 remains unchanged and selectable.  
 **FORBID-R028-PROFILE.** No automatic migration, BRDF/roughness/cone/normal-policy rewrite or feature adoption from a Draft.
@@ -407,7 +411,7 @@ Missing timer, actual backend, pinned comparable workload, native evidence or JC
 **INV-R028-GRADIENT.** Controlled V2 computes UV derivatives before nonuniform presence/discard and uses per-role explicit-gradient-equivalent sampling within a qualified numerical/backend domain.  
 **FORBID-R028-GRADIENT.** No undefined derivative masked as success, guessed gradient, application WGSL, post-fragment CPU failure or fallback role drop.
 
-**INV-R028-ABI.** Existing proposed groups0–2/material bytes/five roles and independent group3/output contracts stay exact; profile identity distinguishes V2.  
+**INV-R028-ABI.** S1-adopted groups0–2/material bytes/five roles and independent group3/output contracts stay exact; profile identity distinguishes V2.  
 **FORBID-R028-ABI.** No fifth group, raw GPU entry, ownerless sampler/binding or cube/depth/HDR/2D mip contamination.
 
 **INV-R028-LEASES.** One complete-chain generation is retained and retired through Context3D/flat source/front owners with all old/pending/in-flight uses qualified.  
@@ -427,25 +431,27 @@ Missing timer, actual backend, pinned comparable workload, native evidence or JC
 
 ## 14. Exact parent/dependency and compatibility matrix
 
-| Owner / affected clause | Preserved boundary | Required separate future admission/proof |
+HAL-370 §8/HAL-355 §17.1 adopt only the exact opt-in V2 extensions below. HAL-354/357/266A/295A/263A/309 remain unchanged; the first extended source version is unlinked flat-only and refuses linked G1. S2 authorization and actual source/Device/native proof remain required.
+
+| Owner / affected clause | Preserved boundary | S1 contract and remaining engineering/proof |
 |---|---|---|
 | HAL-002/002A | Sole owner/ID, phases, immutable values and sovereignty | No constitutional exception proposed; producer facts never become semantic renderer authority. |
 | HAL-355 §§7–8.4,11–13 | Typed complete resources, flat structure/models, original-front/lease/budget truth | Exact typed full-chain and independent sampler admission, complete revisions/finite bytes and bounded upload/retirement; current single-level content is insufficient. |
-| HAL-355 §§9.1–9.5 | Legacy ABI/wrapper and distinct controlled shader/pipeline identity | Coordinated versioned V2 sampler/derivative/controlled PBR implementation with same proposed material bindings and actual limits/format/IR proof, not arbitrary shader access. |
-| HAL-355 §§10–13,15–17 | Actual current target, same-Queue execution, no partial front/2D bleed/unbounded work; mip generation excluded from baseline | Admit only the typed optional source chain/mechanical sampling after parent decision; no blanket baseline feature change or engine mip generator. |
+| HAL-355 §§9.1–9.5 | Legacy ABI/wrapper and distinct controlled shader/pipeline identity | Coordinated versioned V2 sampler/derivative/controlled PBR implementation with same material bindings and actual limits/format/IR proof, not arbitrary shader access. |
+| HAL-355 §§10–13,15–17 | Actual current target, same-Queue execution, no partial front/2D bleed/unbounded work; mip generation excluded from baseline | Admit only the typed optional source chain/mechanical sampling under the exact S1 parent decision; no blanket baseline feature change or engine mip generator. |
 | HAL-354 §4.1, mounted transfer and §4.4 | One source Update before mechanical preparation, complete publication | Any extended material/source tuple is explicitly coordinated; no silent G1 widening or second Update. |
 | HAL-357 §§2,4,6–8 | Optional complete flat lowering and qualified associations | Preserve source-role/chain/material identity when composition is used; no shader-time domain traversal or semantic source conversion. |
 | HAL-266A §§3–6 | Current immutable target metrics/indexed GPU-local preparation | Admit bounded per-target resource work, no independent DPR/target inference, Timeline or semantic writes. |
 | HAL-295A §§3.2–3.4 and INV-008 | Existing Device/Queue, enqueue-before-swap, front registration/lifetime | Full chain/sampler leases and work ordered before one truthful final commit; no material publisher or second offscreen system. |
 | HAL-263A §3.2 and INV-002/004/005/006/008 | Sampled premultiplied-linear FINAL Image and exact ingress/modulation | Material straight color/alpha/numeric mip data never use Image normalization; R-027 final remains independently conforming, no new ingress selected. |
-| HAL-309 §2 and status/evidence rules | Intent, binding authority, source implementation and executed proof remain distinct | Keep this file inactive; record actual later source/Device/native gates without documentary self-adoption. |
-| R-023 §§6/11–13, inactive | Role-correct sampling owner, finite resource/quality and stage truth | This file supplies the selected proposed mip design, not adoption or implementation of the rendering family. |
-| R-024 §§5–8.4/10, inactive | Exact scalar/channels, r_eff, cone/TBN/tangents, Material64/52-byte stream and V1 single-mip normal | Explicit V2 sampling admission while preserving V1 §8.2.3; no implicit normal mip relaxation or changed material evaluator. |
-| R-025 §§5–10, inactive | Fixed depth maps/shadows/direct source and group3 | No depth-map mip/filter/visibility/resource change; real source/light/shadow proof stays separate. |
-| R-026 §§3–9, inactive | World-qualified E/G, independent eight SINGLE-MIP cubes, LUT and group3 | No E cube/LUT mip chain or GI variation from V2. Eight roughness cubes are not a general mip implementation. |
-| R-027 §§4–9/11–13, inactive | Complete<=60000 radiance certificate, tone-before-average, coverage and linear-FP16 final | New sampled material values remain part of its complete bound/source tuple; no scene/final mip or output-transform change. |
+| HAL-309 §2 and status/evidence rules | Intent, binding authority, source implementation and executed proof remain distinct | Record delegated S1 adoption independently of absent implementation, ungranted S2 engineering and unexecuted S3/S4; no self-adoption from drafting. |
+| R-023 §§6/11–13, S1 binding under HAL-370 | Role-correct sampling owner, finite resource/quality and stage truth | This file supplies the S1-adopted mip contract, not implementation of the rendering family. |
+| R-024 §§5–8.4/10, S1 binding under HAL-370 | Exact scalar/channels, r_eff, cone/TBN/tangents, Material64/52-byte stream and V1 single-mip normal | Explicit V2 sampling admission while preserving V1 §8.2.3; no implicit normal mip relaxation or changed material evaluator. |
+| R-025 §§5–10, S1 binding under HAL-370 | Fixed depth maps/shadows/direct source and group3 | No depth-map mip/filter/visibility/resource change; real source/light/shadow proof stays separate. |
+| R-026 §§3–9, S1 binding under HAL-370 | World-qualified E/G, independent eight SINGLE-MIP cubes, LUT and group3 | No E cube/LUT mip chain or GI variation from V2. Eight roughness cubes are not a general mip implementation. |
+| R-027 §§4–9/11–13, S1 binding under HAL-370 | Complete<=60000 radiance certificate, tone-before-average, coverage and linear-FP16 final | New sampled material values remain part of its complete bound/source tuple; no scene/final mip or output-transform change. |
 
-All predecessor documents and accepted HAL parents remain byte-external to this unit. Referencing their inactive design does not promote it. Parent/source/capability admission must precede any source work.
+The coordinated S1 decision adopts the exact predecessor/parent exceptions, not source support. Separate S2 authorization must precede source work; real S3 capability proof and S4 native/performance/JC acceptance remain OPEN. No automatic producer implementation or source authority follows.
 
 ## 15. Future proof ownership and OPEN gates
 
@@ -460,7 +466,7 @@ All predecessor documents and accepted HAL parents remain byte-external to this 
 
 | Gate | Current disposition / responsible boundary |
 |---|---|
-| BLOCK-R028-PARENT | OPEN — exact HAL-355/R-024 V2 and affected transfer/resource/target admission plus separate source-engineering authorization. |
+| BLOCK-R028-PARENT | Exact HAL-355/R-024 V2/resource/target contract S1 ADOPTED under HAL-370; OPEN — separate S2 authorization, concrete integration and actual S3 owner/transfer/Device compatibility proof. |
 | BLOCK-R028-PRODUCER | OPEN — real versioned CPU role-specific area generator, image/UV/sampler provenance, actual complete immutable chains and finite work/error proof. |
 | BLOCK-R028-NUMERIC | OPEN — actual source/f32/Unorm/sRGB/normal/derivative domains and margins; ideal positive-Z/area proofs are not backend execution. |
 | BLOCK-R028-NAGA-DEVICE | OPEN — pinned controlled modules, independent six-mode mapping/LOD, helper-lane/discard/gradient behavior, all actual formats/views/stages/offsets/limits. |
@@ -477,11 +483,11 @@ No numerical tolerance, sampler approximation, generator fallback or test measur
 | [content.rs](../../src/three_d/content.rs):58–218 | One2D RGBA8 source level; exact stored byte count; U/V address modes; coupled limited sampler fields. |
 | [context.rs](../../src/three_d/context.rs):2590–2719 | Current limits/residency/upload, mip_level_count1/write level0 and min_filter-linked mipmap_filter. |
 | [raster.rs](../../src/three_d/raster.rs):387–456 | Current legacy groups0–2, not an implemented V2 material sampling family. |
-| R-024 §§6/8.2.3/8.4 | Exact current proposed role/encoding/UV and one-mip normal restriction; preserved material ABI/evaluator. |
+| R-024 §§6/8.2.3/8.4 | Exact S1 role/encoding/UV and one-mip normal restriction; preserved material ABI/evaluator. |
 | R-026 §§4/8–9; R-027 §§4/8–9 | Independent single-mip E assets/group3 and complete radiance/FP16 target/front budgets; no mip authority borrowed. |
 
 The [Khronos glTF2.0.1 sampler reference](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) identifies the six source MIN choices and U/V semantics; it does not supply a Halcyon importer, generator or selected default. The [official WGSL textureSampleGrad reference](https://gpuweb.github.io/gpuweb/wgsl/#texturesamplegrad) describes explicit-gradient sampling; its current text does not prove pinned Naga25/backend capability. These are references, not adopted Halcyon authority or execution evidence.
 
 Documentary verification checks whole-file readback/hash, actual links, paired INV/FORBID names, complete fixed task coverage, area/normal/sRGB/cost mathematics, six sampler modes, source/ABI/currentness matrix and all OPEN gates. No Rust build/test, CPU mip producer, shader compilation, GPU, native run, performance measurement or screenshot golden was executed by this unit.
 
-Only this new file is authored. Existing R-023 through R-027, ComboBox/TagInput and all unrelated source/state are preserved; no history/index/external effect. Next legitimate boundary is independent review by Daedalus. No automatic successor or implementation follows. **R-028 remains NOT ADOPTED and NOT IMPLEMENTATION-READY; JC retains final veto.**
+Historical creation-unit receipt: only this file was authored by the original R-028 task; its predecessor/ComboBox/TagInput protection and no-history/index/external boundaries applied to that unit. Current disposition is **Adopted / Binding [S1] under HAL-370; NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3–S4 OPEN / NOT IMPLEMENTATION-READY**. Return the coordinated adoption evidence to Daedalus; no successor or implementation follows. JC retains final veto.

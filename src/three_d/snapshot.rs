@@ -83,6 +83,189 @@ pub struct DrawPacketDescriptor {
     stable_ordinal: u64,
 }
 
+/// Private S2 source carrier, separate from the unchanged public legacy packet.
+/// Both alternatives retain their actual context-qualified resource leases.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MaterialPacketSource3D {
+    LegacyAppearance(DrawPacketDescriptor),
+    PbrMaterial {
+        geometry: super::pbr::PbrGeometryHandle3D,
+        material: super::pbr::PbrMaterialHandle3D,
+        raster: RasterMode,
+        stable_ordinal: u64,
+    },
+}
+
+pub(crate) enum CommittedMaterialPacket3D {
+    LegacyAppearance {
+        geometry: GeometryLease,
+        appearance: AppearanceLease,
+        raster: RasterMode,
+        ordinal: u64,
+    },
+    PbrMaterial {
+        geometry: super::pbr::PbrGeometryLease3D,
+        material: super::pbr::PbrMaterialLease3D,
+        raster: RasterMode,
+        ordinal: u64,
+    },
+}
+
+pub(crate) struct MaterialSnapshot3D {
+    pub(super) context: Context3D,
+    pub(super) revision: StructuralRevision,
+    pub(super) source: Arc<[MaterialPacketSource3D]>,
+    pub(super) packets: Arc<[CommittedMaterialPacket3D]>,
+    pub(super) sampling_families: [bool; 2],
+}
+
+impl MaterialSnapshot3D {
+    #[cfg(test)]
+    pub(crate) fn source_packets(&self) -> &[MaterialPacketSource3D] {
+        &self.source
+    }
+    pub(crate) fn validate_successor(
+        current: &Arc<Self>,
+        next: &Arc<Self>,
+    ) -> Result<(), super::pbr::PbrError3D> {
+        if !current.context.same_resource_family(&next.context) {
+            return Err(Context3DError::ContextMismatch.into());
+        }
+        if next.revision < current.revision
+            || (next.revision == current.revision && !Arc::ptr_eq(current, next))
+        {
+            return Err(super::pbr::PbrError3D::Association(
+                "stale/reused material structural revision",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct MaterialModelState3D {
+    pub(super) snapshot: Arc<MaterialSnapshot3D>,
+    pub(super) revision: ModelRevision,
+    pub(super) placements: Arc<[ModelPlacement3]>,
+    _lease: super::context::ModelStateLease3D,
+}
+
+impl Context3D {
+    pub(crate) fn admit_material_snapshot(
+        &self,
+        revision: StructuralRevision,
+        source: Vec<MaterialPacketSource3D>,
+    ) -> Result<Arc<MaterialSnapshot3D>, super::pbr::PbrError3D> {
+        use super::pbr::PbrError3D;
+        let count = u64::try_from(source.len())
+            .map_err(|_| PbrError3D::Association("material packet count"))?;
+        super::pbr::budget(
+            self,
+            super::PolicyBudget3D::DrawPacketsPerSnapshot,
+            count,
+            u64::from(self.limits().policy.max_draw_packets_per_snapshot),
+        )?;
+        let mut packets = Vec::new();
+        packets.try_reserve_exact(source.len()).map_err(|_| {
+            PbrError3D::Association("bounded material packet lease storage unavailable")
+        })?;
+        for packet in &source {
+            packets.push(match packet {
+                MaterialPacketSource3D::LegacyAppearance(p) => {
+                    let geometry = self.lease_geometry(p.geometry())?;
+                    let appearance = self.lease_appearance(p.appearance())?;
+                    let required = appearance.descriptor().required_semantics();
+                    let available = geometry.descriptor().semantics();
+                    if !available.contains(required) {
+                        return Err(Context3DError::MissingGeometrySemantics {
+                            required,
+                            available,
+                        }
+                        .into());
+                    }
+                    CommittedMaterialPacket3D::LegacyAppearance {
+                        geometry,
+                        appearance,
+                        raster: p.raster_mode(),
+                        ordinal: p.stable_ordinal(),
+                    }
+                }
+                MaterialPacketSource3D::PbrMaterial {
+                    geometry,
+                    material,
+                    raster,
+                    stable_ordinal,
+                } => {
+                    let geometry = self.lease_pbr_geometry(geometry)?;
+                    let material = self.lease_pbr_material(material)?;
+                    geometry.data.source.validate_roles(&material.data.source)?;
+                    if raster.culls_back_faces() == material.data.source.double_sided {
+                        return Err(PbrError3D::Association(
+                            "PBR sidedness and packet raster class disagree",
+                        ));
+                    }
+                    CommittedMaterialPacket3D::PbrMaterial {
+                        geometry,
+                        material,
+                        raster: *raster,
+                        ordinal: *stable_ordinal,
+                    }
+                }
+            });
+        }
+        let mut sampling_families = [false; 2];
+        for p in &packets {
+            if let CommittedMaterialPacket3D::PbrMaterial { material, .. } = p {
+                sampling_families[usize::from(
+                    material.data.source.sampling == super::mip_sampling::SamplingFamily3D::V2,
+                )] = true;
+            }
+        }
+        Ok(Arc::new(MaterialSnapshot3D {
+            context: self.clone(),
+            revision,
+            source: source.into(),
+            packets: packets.into(),
+            sampling_families,
+        }))
+    }
+
+    pub(crate) fn admit_material_model(
+        &self,
+        snapshot: Arc<MaterialSnapshot3D>,
+        revision: ModelRevision,
+        placements: Vec<ModelPlacement3>,
+    ) -> Result<Arc<MaterialModelState3D>, super::pbr::PbrError3D> {
+        use super::pbr::PbrError3D;
+        if !self.same_resource_family(&snapshot.context) {
+            return Err(Context3DError::ContextMismatch.into());
+        }
+        if placements.len() != snapshot.packets.len() {
+            return Err(PbrError3D::Association(
+                "complete material model placement count",
+            ));
+        }
+        for (packet, placement) in snapshot.packets.iter().zip(&placements) {
+            if matches!(packet, CommittedMaterialPacket3D::PbrMaterial { .. }) {
+                let s = placement.scale();
+                let lo = s.x().min(s.y()).min(s.z());
+                let hi = s.x().max(s.y()).max(s.z());
+                if f64::from(hi) / f64::from(lo) > 64.0 {
+                    return Err(PbrError3D::Association(
+                        "PBR positive-scale ratio exceeds64",
+                    ));
+                }
+            }
+        }
+        let lease = self.reserve_model_state()?;
+        Ok(Arc::new(MaterialModelState3D {
+            snapshot,
+            revision,
+            placements: placements.into(),
+            _lease: lease,
+        }))
+    }
+}
+
 impl DrawPacketDescriptor {
     pub fn new(
         geometry: GeometryHandle,

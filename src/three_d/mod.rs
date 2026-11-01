@@ -1,10 +1,22 @@
 mod appearance;
 mod content;
 mod context;
+#[allow(dead_code)]
+pub(crate) mod direct_shadow;
 mod domain;
 mod geometry;
+// S2 proof owner only. No public profile/source admission is exposed.
+#[allow(dead_code)]
+pub(crate) mod hdr;
+#[allow(dead_code)]
+pub(crate) mod indirect;
+#[allow(dead_code)]
+pub(crate) mod mip_sampling;
+// Separately authorized private S2 material/geometry proof. No public admission.
 pub(crate) mod math;
 mod navigation;
+#[allow(dead_code)]
+pub(crate) mod pbr;
 mod raster;
 mod snapshot;
 pub(crate) mod transfer;

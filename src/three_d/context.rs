@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -802,6 +803,34 @@ pub(super) struct TargetBudgetLease3D {
     attachment_bytes: u64,
 }
 
+impl TargetBudgetLease3D {
+    // Partition one already-admitted complete target; never admit its parts separately.
+    pub(super) fn split_hdr(mut self, scene_bytes: u64, final_bytes: u64) -> (Self, Self, Self) {
+        assert_eq!(
+            scene_bytes.checked_add(final_bytes),
+            Some(self.attachment_bytes)
+        );
+        let active = Self {
+            accounting: self.accounting.clone(),
+            active_target_pixels: self.active_target_pixels,
+            attachment_bytes: 0,
+        };
+        let scene = Self {
+            accounting: self.accounting.clone(),
+            active_target_pixels: 0,
+            attachment_bytes: scene_bytes,
+        };
+        let finals = Self {
+            accounting: self.accounting.clone(),
+            active_target_pixels: 0,
+            attachment_bytes: final_bytes,
+        };
+        self.active_target_pixels = 0;
+        self.attachment_bytes = 0;
+        (active, scene, finals)
+    }
+}
+
 impl Drop for TargetBudgetLease3D {
     fn drop(&mut self) {
         let mut state = match self.accounting.state.lock() {
@@ -810,8 +839,12 @@ impl Drop for TargetBudgetLease3D {
         };
         state.active_target_pixels = state
             .active_target_pixels
-            .saturating_sub(self.active_target_pixels);
-        state.attachment_bytes = state.attachment_bytes.saturating_sub(self.attachment_bytes);
+            .checked_sub(self.active_target_pixels)
+            .expect("target pixel lease released exactly once");
+        state.attachment_bytes = state
+            .attachment_bytes
+            .checked_sub(self.attachment_bytes)
+            .expect("target attachment lease released exactly once");
     }
 }
 
@@ -1330,7 +1363,7 @@ impl GeometryGpuAccounting {
     }
 }
 
-struct GeometryGpuReservation<'a> {
+pub(super) struct GeometryGpuReservation<'a> {
     accounting: &'a Arc<GeometryGpuAccounting>,
     _gate: MutexGuard<'a, ()>,
     resident_bytes: u64,
@@ -1338,7 +1371,7 @@ struct GeometryGpuReservation<'a> {
 }
 
 impl GeometryGpuReservation<'_> {
-    fn commit(self) -> GeometryGpuResidency {
+    pub(super) fn commit(self) -> GeometryGpuResidency {
         let residency = GeometryGpuResidency {
             accounting: self.accounting.clone(),
             resident_bytes: self.resident_bytes,
@@ -1350,7 +1383,7 @@ impl GeometryGpuReservation<'_> {
     }
 }
 
-struct GeometryGpuResidency {
+pub(super) struct GeometryGpuResidency {
     accounting: Arc<GeometryGpuAccounting>,
     resident_bytes: u64,
 }
@@ -1452,7 +1485,7 @@ impl TextureGpuReservation<'_> {
     }
 }
 
-struct TextureGpuResidency {
+pub(super) struct TextureGpuResidency {
     accounting: Arc<TextureGpuAccounting>,
     resident_bytes: u64,
 }
@@ -1526,7 +1559,7 @@ impl ShaderModuleAccounting {
     }
 }
 
-struct ShaderModuleReservation<'a> {
+pub(super) struct ShaderModuleReservation<'a> {
     accounting: &'a Arc<ShaderModuleAccounting>,
     _gate: MutexGuard<'a, ()>,
     modules: u32,
@@ -1534,7 +1567,7 @@ struct ShaderModuleReservation<'a> {
 }
 
 impl ShaderModuleReservation<'_> {
-    fn commit_one(self) -> ShaderModuleResidency {
+    pub(super) fn commit_one(self) -> ShaderModuleResidency {
         debug_assert_eq!(self.modules, 1);
         let residency = ShaderModuleResidency {
             accounting: self.accounting.clone(),
@@ -1563,7 +1596,7 @@ impl ShaderModuleReservation<'_> {
     }
 }
 
-struct ShaderModuleResidency {
+pub(super) struct ShaderModuleResidency {
     accounting: Arc<ShaderModuleAccounting>,
     modules: u32,
 }
@@ -1586,6 +1619,10 @@ struct Context3DCore {
     appearance_module_accounting: Arc<ShaderModuleAccounting>,
     canonical_vertex_module: Mutex<Option<Arc<CanonicalVertexModule>>>,
     raster_gpu: Mutex<Option<Arc<GpuState3D>>>,
+    pbr_state: Mutex<Weak<super::pbr::PbrState3D>>,
+    direct_program: Mutex<Weak<super::raster::PbrProgram3D>>,
+    indirect_programs: Mutex<[Weak<super::raster::PbrProgram3D>; 8]>,
+    mip_programs: Mutex<[Weak<super::raster::PbrProgram3D>; 8]>,
     viewport_accounting: Arc<ViewportAccounting>,
     dynamic_state_accounting: Arc<DynamicStateAccounting>,
     pending_work_accounting: Arc<PendingWorkAccounting>,
@@ -1695,6 +1732,10 @@ impl Context3D {
                 appearance_module_accounting: Arc::new(ShaderModuleAccounting::new()),
                 canonical_vertex_module: Mutex::new(None),
                 raster_gpu: Mutex::new(None),
+                pbr_state: Mutex::new(Weak::new()),
+                direct_program: Mutex::new(Weak::new()),
+                indirect_programs: Mutex::new(std::array::from_fn(|_| Weak::new())),
+                mip_programs: Mutex::new(std::array::from_fn(|_| Weak::new())),
                 viewport_accounting: Arc::new(ViewportAccounting::default()),
                 dynamic_state_accounting: Arc::new(DynamicStateAccounting::default()),
                 pending_work_accounting: Arc::new(PendingWorkAccounting::default()),
@@ -1819,6 +1860,116 @@ impl Context3D {
 
     pub(super) fn gpu_resources(&self) -> Result<GpuResources, Context3DError> {
         self.core.binding.gpu().cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn gpu_resources_for_test(&self) -> GpuResources {
+        self.gpu_resources().unwrap()
+    }
+
+    pub(super) fn reserve_controlled_shader_module(
+        &self,
+    ) -> Result<ShaderModuleReservation<'_>, Context3DError> {
+        self.core
+            .appearance_module_accounting
+            .reserve_modules(1, self.core.limits.policy.max_shader_modules)
+    }
+
+    pub(super) fn direct_program(
+        &self,
+    ) -> Result<Arc<super::raster::PbrProgram3D>, super::pbr::PbrError3D> {
+        let mut cache = self
+            .core
+            .direct_program
+            .lock()
+            .map_err(|_| super::pbr::PbrError3D::Lock("context D program cache"))?;
+        if let Some(program) = cache.upgrade() {
+            return Ok(program);
+        }
+        let program = Arc::new(super::raster::PbrProgram3D::new_family(self, true)?);
+        *cache = Arc::downgrade(&program);
+        Ok(program)
+    }
+
+    pub(super) fn indirect_program(
+        &self,
+        profile: super::indirect::Presence3D,
+    ) -> Result<Arc<super::raster::PbrProgram3D>, super::pbr::PbrError3D> {
+        if profile.0 >= 8 || !profile.indirect() {
+            return Err(super::pbr::PbrError3D::Association(
+                "invalid private E/G shader profile",
+            ));
+        }
+        let mut cache = self
+            .core
+            .indirect_programs
+            .lock()
+            .map_err(|_| super::pbr::PbrError3D::Lock("context E/G program cache"))?;
+        if let Some(program) = cache[profile.0 as usize].upgrade() {
+            return Ok(program);
+        }
+        let program = Arc::new(super::raster::PbrProgram3D::new_profile(self, profile)?);
+        cache[profile.0 as usize] = Arc::downgrade(&program);
+        Ok(program)
+    }
+    pub(super) fn mip_program(
+        &self,
+        profile: super::indirect::Presence3D,
+    ) -> Result<Arc<super::raster::PbrProgram3D>, super::pbr::PbrError3D> {
+        if profile.0 >= 8 {
+            return Err(super::pbr::PbrError3D::Association(
+                "invalid V2 D/E/G profile",
+            ));
+        }
+        let mut cache = self
+            .core
+            .mip_programs
+            .lock()
+            .map_err(|_| super::pbr::PbrError3D::Lock("V2 controlled program cache"))?;
+        if let Some(p) = cache[profile.0 as usize].upgrade() {
+            return Ok(p);
+        }
+        let p = Arc::new(super::raster::PbrProgram3D::new_sampling_profile(
+            self,
+            profile,
+            super::mip_sampling::SamplingFamily3D::V2,
+        )?);
+        cache[profile.0 as usize] = Arc::downgrade(&p);
+        Ok(p)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn target_charges_for_test(&self) -> (u64, u64) {
+        self.target_budget_usage().unwrap()
+    }
+
+    pub(super) fn target_budget_usage(&self) -> Result<(u64, u64), Context3DError> {
+        let state = self
+            .core
+            .viewport_accounting
+            .state
+            .lock()
+            .map_err(|_| Context3DError::ViewportAccountingUnavailable)?;
+        Ok((state.active_target_pixels, state.attachment_bytes))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn split_hdr_charges_for_test(
+        &self,
+        pixels: u64,
+        scene: u64,
+        finals: u64,
+    ) -> Result<[Box<dyn Send + Sync>; 3], Context3DError> {
+        let full = self.reserve_target_budget(
+            pixels,
+            scene
+                .checked_add(finals)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "sizing HDR test reservation",
+                })?,
+        )?;
+        let (active, scene, finals) = full.split_hdr(scene, finals);
+        Ok([Box::new(active), Box::new(scene), Box::new(finals)])
     }
 
     pub(super) fn identity_token(&self) -> usize {
@@ -2535,7 +2686,7 @@ impl Context3D {
         };
         let residency = residency_reservation.commit();
         let geometry = Arc::new(MaterializedGeometry {
-            device: gpu.device.clone(),
+            device: Arc::downgrade(&gpu.device),
             vertex_buffer,
             index_buffer,
             vertex_count: packed.vertex_count(),
@@ -2655,7 +2806,6 @@ impl Context3D {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let residency = residency_reservation.commit();
         let texture = Arc::new(MaterializedTexture {
-            device: gpu.device.clone(),
             texture,
             view,
             upload_bytes,
@@ -2705,10 +2855,7 @@ impl Context3D {
             mipmap_filter: descriptor.min_filter().as_wgpu(),
             ..Default::default()
         });
-        let sampler = Arc::new(MaterializedSampler {
-            device: gpu.device.clone(),
-            sampler,
-        });
+        let sampler = Arc::new(MaterializedSampler { sampler });
         *cached = Some(sampler.clone());
         #[cfg(test)]
         super::audit::record_gpu_sampler();
@@ -3182,7 +3329,9 @@ impl Drop for ResourceLeaseOwnership {
 
 #[allow(dead_code)]
 struct MaterializedGeometry {
-    device: Arc<wgpu::Device>,
+    // Identity only. Context3D owns the captured Device; cached resources can
+    // enter Queue completion custody and must not keep its callback owner alive.
+    device: Weak<wgpu::Device>,
     vertex_buffer: Arc<wgpu::Buffer>,
     index_buffer: Option<Arc<wgpu::Buffer>>,
     vertex_count: u32,
@@ -3194,7 +3343,6 @@ struct MaterializedGeometry {
 
 #[allow(dead_code)]
 struct MaterializedTexture {
-    device: Arc<wgpu::Device>,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     upload_bytes: u64,
@@ -3217,7 +3365,6 @@ impl TextureGpuLease {
 
 #[allow(dead_code)]
 struct MaterializedSampler {
-    device: Arc<wgpu::Device>,
     sampler: wgpu::Sampler,
 }
 
@@ -3328,7 +3475,7 @@ impl GeometryGpuLease {
     }
 
     pub(crate) fn matches_device(&self, gpu: &GpuResources) -> bool {
-        Arc::ptr_eq(&self.geometry.device, &gpu.device)
+        Weak::ptr_eq(&self.geometry.device, &Arc::downgrade(&gpu.device))
     }
 }
 
@@ -3524,11 +3671,22 @@ enum SlotState {
     Exhausted {
         last_generation: u64,
     },
+    Controlled {
+        kind: ControlledResourceKind3D,
+        generation: u64,
+        record: Arc<ControlledResourceRecord3D>,
+    },
+    ControlledRetiring {
+        kind: ControlledResourceKind3D,
+        generation: u64,
+        record: Weak<ControlledResourceRecord3D>,
+    },
 }
 
 struct ResourceSlot {
     state: SlotState,
     retired: Vec<Weak<ResourceGeneration>>,
+    controlled_retired: Vec<Weak<ControlledResourceRecord3D>>,
 }
 
 struct ResourceRegistry {
@@ -3536,6 +3694,7 @@ struct ResourceRegistry {
     limits: EffectiveLimits3D,
     generation_ceiling: u64,
     slots: Vec<ResourceSlot>,
+    controlled_defaults: Option<(Weak<super::pbr::PbrState3D>, Vec<ResourceKey>)>,
 }
 
 impl ResourceRegistry {
@@ -3545,6 +3704,7 @@ impl ResourceRegistry {
             limits,
             generation_ceiling,
             slots: Vec::new(),
+            controlled_defaults: None,
         }
     }
 
@@ -3592,6 +3752,7 @@ impl ResourceRegistry {
             self.slots.push(ResourceSlot {
                 state: SlotState::Vacant { next_generation: 1 },
                 retired: Vec::new(),
+                controlled_retired: Vec::new(),
             });
             self.slots.len() - 1
         };
@@ -3767,6 +3928,10 @@ impl ResourceRegistry {
                     })?,
             ),
             SlotState::Exhausted { last_generation } => self.freed_or_stale(key, *last_generation),
+            SlotState::Controlled { generation, .. }
+            | SlotState::ControlledRetiring { generation, .. } => {
+                self.freed_or_stale(key, *generation)
+            }
         }
     }
 
@@ -3913,8 +4078,32 @@ impl ResourceRegistry {
     }
 
     fn collect(&mut self) -> Result<(), Context3DError> {
+        if self
+            .controlled_defaults
+            .as_ref()
+            .is_some_and(|(owner, _)| owner.strong_count() == 0)
+        {
+            let (_, keys) = self
+                .controlled_defaults
+                .take()
+                .expect("matched default family");
+            for key in keys {
+                if let Ok((index, record, generation, no_further_generations)) =
+                    self.validate_current(&key, key.kind)
+                {
+                    self.slots[index].state = SlotState::Retiring {
+                        kind: key.kind,
+                        generation,
+                        no_further_generations,
+                        record: Arc::downgrade(&record),
+                    };
+                }
+            }
+        }
         for slot in &mut self.slots {
             slot.retired.retain(|record| record.strong_count() > 0);
+            slot.controlled_retired
+                .retain(|record| record.strong_count() > 0);
             let transition = match &slot.state {
                 SlotState::Retiring {
                     generation,
@@ -3934,6 +4123,23 @@ impl ResourceRegistry {
                         )?,
                     }
                 }),
+                SlotState::ControlledRetiring {
+                    generation, record, ..
+                } if record.strong_count() == 0 => {
+                    Some(if *generation >= self.generation_ceiling {
+                        SlotState::Exhausted {
+                            last_generation: *generation,
+                        }
+                    } else {
+                        SlotState::Vacant {
+                            next_generation: generation.checked_add(1).ok_or(
+                                Context3DError::ArithmeticOverflow {
+                                    operation: "advancing a controlled slot generation",
+                                },
+                            )?,
+                        }
+                    })
+                }
                 _ => None,
             };
             if let Some(transition) = transition {
@@ -3950,6 +4156,7 @@ impl ResourceRegistry {
 
     fn usage_without_collect(&self) -> Result<ResourceUsage3D, Context3DError> {
         let mut usage = ResourceUsage3D::default();
+        self.add_controlled_usage(&mut usage)?;
         for slot in &self.slots {
             match &slot.state {
                 SlotState::Occupied { record, .. } => {
@@ -3979,7 +4186,10 @@ impl ResourceRegistry {
                         add_record_usage(&mut usage, &record)?;
                     }
                 }
-                SlotState::Vacant { .. } | SlotState::Exhausted { .. } => {}
+                SlotState::Vacant { .. }
+                | SlotState::Exhausted { .. }
+                | SlotState::Controlled { .. }
+                | SlotState::ControlledRetiring { .. } => {}
             }
             for record in &slot.retired {
                 if let Some(record) = record.upgrade() {
@@ -3988,6 +4198,665 @@ impl ResourceRegistry {
             }
         }
         Ok(usage)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ControlledResourceKind3D {
+    PbrGeometry,
+    PbrMaterial,
+    EnvironmentDiffuse,
+    EnvironmentSpecular,
+    EnvironmentLut,
+    StaticIrradiance,
+    MaterialMipChain,
+    MaterialMipSampler,
+}
+
+#[derive(Clone)]
+pub(super) struct ControlledResourceKey3D {
+    context: ContextId,
+    kind: ControlledResourceKind3D,
+    slot: u32,
+    generation: u64,
+}
+
+impl PartialEq for ControlledResourceKey3D {
+    fn eq(&self, other: &Self) -> bool {
+        self.context.same_as(&other.context)
+            && self.kind == other.kind
+            && self.slot == other.slot
+            && self.generation == other.generation
+    }
+}
+impl Eq for ControlledResourceKey3D {}
+impl ControlledResourceKey3D {
+    pub(super) fn slot_generation(&self) -> (u32, u64) {
+        (self.slot, self.generation)
+    }
+}
+impl fmt::Debug for ControlledResourceKey3D {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ControlledResourceKey3D")
+            .field("kind", &self.kind)
+            .field("slot", &self.slot)
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
+pub(crate) enum ControlledResourceError3D {
+    #[error(transparent)]
+    Context(#[from] Context3DError),
+    #[error("controlled resource kind mismatch: expected {expected:?}, got {actual:?}")]
+    Kind {
+        expected: ControlledResourceKind3D,
+        actual: ControlledResourceKind3D,
+    },
+    #[error("controlled resource slot {slot} generation {generation} is no longer current")]
+    Stale { slot: u32, generation: u64 },
+    #[error("controlled resource payload does not match its admitted kind")]
+    Payload,
+}
+
+pub(super) struct DeferredTexture3D {
+    pub(super) lease: TextureGpuLease,
+    pending: Option<(Arc<ResourceGeneration>, Texture3D)>,
+    bytes_per_row: u32,
+}
+
+pub(super) struct DeferredGeometry3D {
+    pub(super) lease: GeometryGpuLease,
+    pending: Option<Arc<ResourceGeneration>>,
+    vertices: Vec<u8>,
+    indices: Vec<u8>,
+    _staging: Option<DynamicStorageLease3D>,
+}
+impl DeferredGeometry3D {
+    pub(super) fn commit(self, queue: &wgpu::Queue) {
+        if let Some(record) = self.pending {
+            queue.write_buffer(&self.lease.geometry.vertex_buffer, 0, &self.vertices);
+            if let Some(index) = &self.lease.geometry.index_buffer {
+                queue.write_buffer(index, 0, &self.indices);
+            }
+            if let Ok(mut cache) = record.materialized_geometry.lock() {
+                if cache.is_none() {
+                    *cache = Some(self.lease.geometry.clone());
+                }
+            }
+        }
+    }
+}
+
+impl GeometryGpuLease {
+    pub(super) fn retained_clone(&self) -> Self {
+        Self {
+            handle: self.handle.clone(),
+            geometry: self.geometry.clone(),
+            _ownership: self._ownership.clone(),
+        }
+    }
+}
+impl TextureGpuLease {
+    pub(super) fn retained_clone(&self) -> Self {
+        Self {
+            handle: self.handle.clone(),
+            texture: self.texture.clone(),
+            _ownership: self._ownership.clone(),
+        }
+    }
+}
+impl SamplerGpuLease {
+    pub(super) fn retained_clone(&self) -> Self {
+        Self {
+            handle: self.handle.clone(),
+            sampler: self.sampler.clone(),
+            _ownership: self._ownership.clone(),
+        }
+    }
+}
+
+impl DeferredTexture3D {
+    pub(super) fn commit(self, queue: &wgpu::Queue) -> TextureGpuLease {
+        if let Some((record, source)) = self.pending {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.lease.texture.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                source.texels(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.bytes_per_row),
+                    rows_per_image: Some(source.height()),
+                },
+                wgpu::Extent3d {
+                    width: source.width(),
+                    height: source.height(),
+                    depth_or_array_layers: 1,
+                },
+            );
+            // A concurrent materialization may already own the canonical cache;
+            // this independently charged lease stays valid until its own use ends.
+            if let Ok(mut cache) = record.materialized_texture.lock() {
+                if cache.is_none() {
+                    *cache = Some(self.lease.texture.clone());
+                }
+            }
+            #[cfg(test)]
+            super::audit::record_gpu_texture();
+        }
+        self.lease
+    }
+}
+
+pub(super) struct ControlledResourceRecord3D {
+    source: Arc<dyn Any + Send + Sync>,
+    bytes: u64,
+}
+
+#[derive(Clone)]
+pub(super) struct ControlledResourceLease3D {
+    pub(super) key: ControlledResourceKey3D,
+    record: Arc<ControlledResourceRecord3D>,
+}
+
+impl ControlledResourceLease3D {
+    pub(super) fn source<T: Any + Send + Sync>(&self) -> Result<Arc<T>, ControlledResourceError3D> {
+        self.record
+            .source
+            .clone()
+            .downcast()
+            .map_err(|_| ControlledResourceError3D::Payload)
+    }
+
+    pub(super) fn belongs_to(&self, context: &Context3D) -> bool {
+        self.key.context.same_as(&context.core.id)
+    }
+}
+
+impl ResourceRegistry {
+    fn add_controlled_usage(&self, usage: &mut ResourceUsage3D) -> Result<(), Context3DError> {
+        let mut add = |record: &ControlledResourceRecord3D| -> Result<(), Context3DError> {
+            usage.retained_generations = usage.retained_generations.checked_add(1).ok_or(
+                Context3DError::ArithmeticOverflow {
+                    operation: "counting private controlled generations",
+                },
+            )?;
+            usage.retained_cpu_descriptor_bytes = usage
+                .retained_cpu_descriptor_bytes
+                .checked_add(record.bytes)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "charging private controlled source bytes",
+                })?;
+            Ok(())
+        };
+        for slot in &self.slots {
+            match &slot.state {
+                SlotState::Controlled { record, .. } => {
+                    usage.live_resource_slots = usage.live_resource_slots.checked_add(1).ok_or(
+                        Context3DError::ArithmeticOverflow {
+                            operation: "counting controlled slots",
+                        },
+                    )?;
+                    add(record)?;
+                }
+                SlotState::ControlledRetiring { record, .. } => {
+                    if let Some(record) = record.upgrade() {
+                        usage.live_resource_slots = usage
+                            .live_resource_slots
+                            .checked_add(1)
+                            .ok_or(Context3DError::ArithmeticOverflow {
+                                operation: "counting retiring controlled slots",
+                            })?;
+                        add(&record)?;
+                    }
+                }
+                _ => {}
+            }
+            for record in slot.controlled_retired.iter().filter_map(Weak::upgrade) {
+                add(&record)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn controlled_current(
+        &self,
+        key: &ControlledResourceKey3D,
+        kind: ControlledResourceKind3D,
+    ) -> Result<Arc<ControlledResourceRecord3D>, ControlledResourceError3D> {
+        if !key.context.same_as(&self.context) {
+            return Err(Context3DError::ContextMismatch.into());
+        }
+        if key.kind != kind {
+            return Err(ControlledResourceError3D::Kind {
+                expected: kind,
+                actual: key.kind,
+            });
+        }
+        let slot = self
+            .slots
+            .get(key.slot as usize)
+            .ok_or(ControlledResourceError3D::Stale {
+                slot: key.slot,
+                generation: key.generation,
+            })?;
+        match &slot.state {
+            SlotState::Controlled {
+                kind: actual,
+                generation,
+                record,
+            } => {
+                if *actual != kind {
+                    return Err(ControlledResourceError3D::Kind {
+                        expected: kind,
+                        actual: *actual,
+                    });
+                }
+                if *generation == key.generation {
+                    return Ok(record.clone());
+                }
+            }
+            SlotState::ControlledRetiring { kind: actual, .. } if *actual != kind => {
+                return Err(ControlledResourceError3D::Kind {
+                    expected: kind,
+                    actual: *actual,
+                });
+            }
+            _ => {}
+        }
+        Err(ControlledResourceError3D::Stale {
+            slot: key.slot,
+            generation: key.generation,
+        })
+    }
+
+    fn insert_controlled(
+        &mut self,
+        kind: ControlledResourceKind3D,
+        source: Arc<dyn Any + Send + Sync>,
+        bytes: u64,
+        previous: Option<&ControlledResourceKey3D>,
+    ) -> Result<ControlledResourceKey3D, ControlledResourceError3D> {
+        self.collect()?;
+        let replaced = previous
+            .map(|key| self.controlled_current(key, kind))
+            .transpose()?;
+        let reusable = self
+            .slots
+            .iter()
+            .position(|s| matches!(s.state, SlotState::Vacant { .. }));
+        let slot_index = previous
+            .map(|k| k.slot as usize)
+            .or(reusable)
+            .unwrap_or(self.slots.len());
+        let new_slot = slot_index == self.slots.len();
+        let generation = if let Some(key) = previous {
+            key.generation.checked_add(1)
+        } else if new_slot {
+            Some(1)
+        } else {
+            match self.slots[slot_index].state {
+                SlotState::Vacant { next_generation } => Some(next_generation),
+                _ => None,
+            }
+        }
+        .filter(|g| *g <= self.generation_ceiling)
+        .ok_or(Context3DError::GenerationExhausted {
+            slot: slot_index as u32,
+        })?;
+        let retained_old = replaced.as_ref().is_some_and(|r| Arc::strong_count(r) > 2);
+        let usage = self.usage_without_collect()?;
+        let old_bytes = replaced
+            .as_ref()
+            .filter(|_| !retained_old)
+            .map_or(0, |r| r.bytes);
+        let removed = u32::from(replaced.is_some() && !retained_old);
+        validate_policy_budget(
+            PolicyBudget3D::ResourceSlots,
+            (self.slots.len() as u64)
+                .checked_add(u64::from(new_slot))
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "counting shared resource slots",
+                })?,
+            u64::from(self.limits.policy.max_resource_slots),
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::RetainedGenerations,
+            u64::from(
+                usage
+                    .retained_generations
+                    .checked_sub(removed)
+                    .and_then(|n| n.checked_add(1))
+                    .ok_or(Context3DError::ArithmeticOverflow {
+                        operation: "charging private controlled generations",
+                    })?,
+            ),
+            u64::from(self.limits.policy.max_retained_generations),
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::CacheResidencyBytes,
+            usage
+                .retained_cpu_descriptor_bytes
+                .checked_sub(old_bytes)
+                .and_then(|n| n.checked_add(bytes))
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "charging private controlled metadata",
+                })?,
+            self.limits.policy.max_cache_residency_bytes,
+        )?;
+        let record = Arc::new(ControlledResourceRecord3D { source, bytes });
+        if new_slot {
+            self.slots.push(ResourceSlot {
+                state: SlotState::Vacant {
+                    next_generation: generation,
+                },
+                retired: Vec::new(),
+                controlled_retired: Vec::new(),
+            });
+        }
+        let slot = &mut self.slots[slot_index];
+        if let Some(old) = replaced {
+            slot.controlled_retired.push(Arc::downgrade(&old));
+        }
+        slot.state = SlotState::Controlled {
+            kind,
+            generation,
+            record,
+        };
+        #[cfg(test)]
+        super::audit::record_resource_generation();
+        Ok(ControlledResourceKey3D {
+            context: self.context.clone(),
+            kind,
+            slot: slot_index as u32,
+            generation,
+        })
+    }
+}
+
+impl Context3D {
+    pub(super) fn register_controlled_source<T: Any + Send + Sync>(
+        &self,
+        kind: ControlledResourceKind3D,
+        source: Arc<T>,
+        bytes: u64,
+        previous: Option<&ControlledResourceKey3D>,
+    ) -> Result<ControlledResourceKey3D, ControlledResourceError3D> {
+        self.registry()?
+            .insert_controlled(kind, source, bytes, previous)
+    }
+
+    pub(super) fn pbr_state(&self) -> Result<Arc<super::pbr::PbrState3D>, super::pbr::PbrError3D> {
+        let mut held = self
+            .core
+            .pbr_state
+            .lock()
+            .map_err(|_| super::pbr::PbrError3D::Lock("PBR state"))?;
+        if let Some(state) = held.upgrade() {
+            return Ok(state);
+        }
+        let state = Arc::new(super::pbr::PbrState3D::new(self)?);
+        let keys = state
+            .default_handles()
+            .into_iter()
+            .flat_map(|(t, s)| [t.key, s.key])
+            .collect();
+        self.registry()?.controlled_defaults = Some((Arc::downgrade(&state), keys));
+        *held = Arc::downgrade(&state);
+        Ok(state)
+    }
+
+    pub(super) fn reserve_controlled_geometry_bytes(
+        &self,
+        bytes: u64,
+    ) -> Result<GeometryGpuReservation<'_>, Context3DError> {
+        self.core
+            .geometry_gpu_accounting
+            .reserve_resident_bytes(bytes, self.core.limits.policy.max_resident_geometry_bytes)
+    }
+
+    pub(super) fn reserve_shadow_texture_bytes(
+        &self,
+        bytes: u64,
+    ) -> Result<TextureGpuResidency, Context3DError> {
+        validate_policy_budget(
+            PolicyBudget3D::TextureBytes,
+            bytes,
+            self.core.limits.policy.max_texture_bytes,
+        )?;
+        let fallback = self.raster_gpu()?.resident_texture_bytes();
+        Ok(self
+            .core
+            .texture_gpu_accounting
+            .reserve_resident_bytes(
+                bytes,
+                fallback,
+                self.core.limits.policy.max_resident_texture_bytes,
+            )?
+            .commit())
+    }
+
+    /// Prepare an immutable source texture without enqueueing any upload. The
+    /// whole target candidate reserves/validates first, then commits its writes.
+    pub(super) fn prepare_controlled_texture(
+        &self,
+        lease: &TextureLease,
+        upload: &mut PreparationUploadBudget3D,
+    ) -> Result<DeferredTexture3D, Context3DError> {
+        if !self.core.id.same_as(&lease.handle.key.context)
+            || !self.core.id.same_as(&upload.context)
+        {
+            return Err(Context3DError::ContextMismatch);
+        }
+        let ownership = lease._ownership.clone();
+        let record = ownership.record.clone();
+        let cached = record
+            .materialized_texture
+            .lock()
+            .map_err(|_| Context3DError::TextureCacheUnavailable)?;
+        if let Some(texture) = cached.as_ref() {
+            return Ok(DeferredTexture3D {
+                lease: TextureGpuLease {
+                    handle: lease.handle.clone(),
+                    texture: texture.clone(),
+                    _ownership: ownership,
+                },
+                pending: None,
+                bytes_per_row: 0,
+            });
+        }
+        drop(cached);
+        let descriptor = lease.descriptor.clone();
+        let bytes_per_row =
+            descriptor
+                .width()
+                .checked_mul(4)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "sizing controlled texture upload row",
+                })?;
+        let bytes = descriptor.texel_byte_len();
+        let remaining = upload.remaining_after(bytes)?;
+        let gpu = self.gpu_resources()?;
+        let raster = self.raster_gpu()?;
+        let reserved = self.core.texture_gpu_accounting.reserve_resident_bytes(
+            bytes,
+            raster.resident_texture_bytes(),
+            self.limits().policy.max_resident_texture_bytes,
+        )?;
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("R024 qualified immutable material source"),
+            size: wgpu::Extent3d {
+                width: descriptor.width(),
+                height: descriptor.height(),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: descriptor.format().as_wgpu(),
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let texture = Arc::new(MaterializedTexture {
+            texture,
+            view,
+            upload_bytes: bytes,
+            residency: reserved.commit(),
+        });
+        upload.remaining_bytes = remaining;
+        Ok(DeferredTexture3D {
+            lease: TextureGpuLease {
+                handle: lease.handle.clone(),
+                texture,
+                _ownership: ownership,
+            },
+            pending: Some((record, descriptor)),
+            bytes_per_row,
+        })
+    }
+
+    pub(super) fn prepare_controlled_legacy_geometry(
+        &self,
+        lease: &GeometryLease,
+        upload: &mut PreparationUploadBudget3D,
+    ) -> Result<DeferredGeometry3D, Context3DError> {
+        if !self.core.id.same_as(&lease.handle.key.context)
+            || !self.core.id.same_as(&upload.context)
+        {
+            return Err(Context3DError::ContextMismatch);
+        }
+        let ownership = lease._ownership.clone();
+        let record = ownership.record.clone();
+        let cached = record
+            .materialized_geometry
+            .lock()
+            .map_err(|_| Context3DError::GeometryCacheUnavailable)?;
+        if let Some(geometry) = cached.as_ref() {
+            return Ok(DeferredGeometry3D {
+                lease: GeometryGpuLease {
+                    handle: lease.handle.clone(),
+                    geometry: geometry.clone(),
+                    _ownership: ownership,
+                },
+                pending: None,
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                _staging: None,
+            });
+        }
+        drop(cached);
+        let packed = CanonicalGeometryBytes::pack(&lease.descriptor)?;
+        let mut indices = packed.index_bytes().to_vec();
+        let index_bytes = usize::try_from(packed.index_buffer_size()).map_err(|_| {
+            Context3DError::ArithmeticOverflow {
+                operation: "addressing controlled index upload",
+            }
+        })?;
+        indices
+            .try_reserve_exact(index_bytes - indices.len())
+            .map_err(|_| Context3DError::ArithmeticOverflow {
+                operation: "reserving controlled index upload",
+            })?;
+        indices.resize(index_bytes, 0);
+        let vertices = packed.vertex_bytes().to_vec();
+        let bytes = (vertices.len() as u64)
+            .checked_add(indices.len() as u64)
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "sizing deferred legacy geometry",
+            })?;
+        validate_hard_limit(
+            HardLimit3D::BufferSize,
+            vertices.len() as u64,
+            self.limits().hard.max_buffer_size,
+        )?;
+        validate_hard_limit(
+            HardLimit3D::BufferSize,
+            indices.len() as u64,
+            self.limits().hard.max_buffer_size,
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::MeshBytes,
+            bytes,
+            self.limits().policy.max_mesh_bytes,
+        )?;
+        let remaining = upload.remaining_after(bytes)?;
+        let staging = self.reserve_dynamic_storage(0, 0, 0, bytes)?;
+        let reservation = self.reserve_controlled_geometry_bytes(bytes)?;
+        let gpu = self.gpu_resources()?;
+        let vertex_buffer = Arc::new(gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("private scene canonical legacy vertices"),
+            size: vertices.len() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+        let index_buffer = if indices.is_empty() {
+            None
+        } else {
+            Some(Arc::new(gpu.device.create_buffer(
+                &wgpu::BufferDescriptor {
+                    label: Some("private scene canonical legacy indices"),
+                    size: indices.len() as u64,
+                    usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            )))
+        };
+        let geometry = Arc::new(MaterializedGeometry {
+            device: Arc::downgrade(&gpu.device),
+            vertex_buffer,
+            index_buffer,
+            vertex_count: packed.vertex_count(),
+            index_count: packed.index_count(),
+            index_format: packed.index_format(),
+            upload_bytes: bytes,
+            residency: reservation.commit(),
+        });
+        upload.remaining_bytes = remaining;
+        Ok(DeferredGeometry3D {
+            lease: GeometryGpuLease {
+                handle: lease.handle.clone(),
+                geometry,
+                _ownership: ownership,
+            },
+            pending: Some(record),
+            vertices,
+            indices,
+            _staging: Some(staging),
+        })
+    }
+
+    pub(super) fn lease_controlled_source(
+        &self,
+        key: &ControlledResourceKey3D,
+        kind: ControlledResourceKind3D,
+    ) -> Result<ControlledResourceLease3D, ControlledResourceError3D> {
+        let record = self.registry()?.controlled_current(key, kind)?;
+        Ok(ControlledResourceLease3D {
+            key: key.clone(),
+            record,
+        })
+    }
+
+    pub(super) fn retire_controlled_source(
+        &self,
+        key: &ControlledResourceKey3D,
+        kind: ControlledResourceKind3D,
+    ) -> Result<(), ControlledResourceError3D> {
+        let mut registry = self.registry()?;
+        let record = registry.controlled_current(key, kind)?;
+        let slot = &mut registry.slots[key.slot as usize];
+        slot.state = SlotState::ControlledRetiring {
+            kind,
+            generation: key.generation,
+            record: Arc::downgrade(&record),
+        };
+        Ok(())
     }
 }
 

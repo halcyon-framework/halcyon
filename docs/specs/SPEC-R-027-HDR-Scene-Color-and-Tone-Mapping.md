@@ -1,6 +1,8 @@
 # SPEC-R-027: HDR Scene Color and Tone Mapping
 
-## Pre-Flight
+## Pre-Flight — historical FP16-correction record, 2026-10-31
+
+This and the following Halcyon Pre-Flight retain the original correction-task status, one-file scope and receipts. Their inactive/no-adoption statements were true at that cut; the current S1 header and §1 govern present authority without upgrading any source/backend evidence.
 
 This is the current HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02 documentary unit. The original A–J authoring unit and its beforeimages are historical provenance in §14; the architect's fixed linear-FP16 final-front decision below supersedes only the contradicted surface-format final-storage premise, not the other selected A–J decisions.
 
@@ -33,30 +35,32 @@ This is the current HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02 docum
 
 **Author:** JC  
 **Date:** 2026-10-31  
-**Status:** Draft / Proposed / INACTIVE / NOT BINDING / NOT IMPLEMENTATION-READY  
+**Status:** Adopted / Binding [S1 — HdrSceneColorToneMapV1 under HAL-370]  
 **Layer:** Optional 3D scene-color and final-output profile  
 **Technical decisions:** Daedalus, original HAL-R027-HDR-COLOR-ALPHA-ARCHITECTURE-DRAFT-01 A–J, with final-storage premise corrected by HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02  
 **Sole executor:** Halcyon Actual  
-**Report recipient for THIS task only:** Daedalus  
+**Original FP16-correction reviewer:** Daedalus.  
 **Final owner/veto:** JC  
-**Adoption / implementation / shader or backend execution / native visual acceptance:** NOT PERFORMED BY THIS UNIT
+**Adoption:** PERFORMED 2026-10-31 through Daedalus's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
+**Implementation / proof:** NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3 source/numerical/compiler/Device/backend OPEN / S4 native/performance/JC OPEN. NOT IMPLEMENTATION-READY for engineering or user-facing admission.  
+**Current adoption record:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01.
 
 ## 1. Purpose and profile boundary
 
-The named opt-in proposed profile is **HdrSceneColorToneMapV1**. It preserves scene-linear values above one in a private scene attachment, applies the selected exposure/tone curve to each covered sample before coverage averaging, and publishes a **linear Rgba16Float single-sample final front containing display-LDR premultiplied color**. Its final pair is independent of native surface format; the unchanged 2D output owns the surface's ordinary encoding after Image composition. Neither a floating-point storage format nor this profile is HDR display output or a colorimetric/photorealistic/physical-validity claim.
+The named opt-in profile is **HdrSceneColorToneMapV1**. It preserves scene-linear values above one in a private scene attachment, applies the selected exposure/tone curve to each covered sample before coverage averaging, and publishes a **linear Rgba16Float single-sample final front containing display-LDR premultiplied color**. Its final pair is independent of native surface format; the unchanged 2D output owns the surface's ordinary encoding after Image composition. Neither a floating-point storage format nor this profile is HDR display output or a colorimetric/photorealistic/physical-validity claim.
 
-HAL-355's current legacy LDR profile remains byte/behavior compatible at sample count1 and4. It retains its existing appearance shader ABI, direct surface-format attachment, wrapper clamp and hardware resolve. This draft does not repurpose that wrapper, reinterpret an old appearance, change a default, or migrate any unlinked/2D consumer.
+HAL-355's current legacy LDR profile remains byte/behavior compatible at sample count1 and4. It retains its existing appearance shader ABI, direct surface-format attachment, wrapper clamp and hardware resolve. This opt-in contract does not repurpose that wrapper, reinterpret an old appearance, change a default, or migrate any unlinked/2D consumer.
 
-This document selects neither light units nor a lighting/GI algorithm. R-024's proposed material response cannot create incident illumination. R-025/R-026 must separately admit the actual bounded light/environment inputs and their complete integration. Emission is part of the bounded scene-color result, not authority for an engine light source or indirect transport.
+This document selects neither light units nor a lighting/GI algorithm. R-024's material response cannot create incident illumination. R-025/R-026 must separately admit the actual bounded light/environment inputs and their complete integration. Emission is part of the bounded scene-color result, not authority for an engine light source or indirect transport.
 
-All normative language is inactive. Before engineering, the exact parent clauses in §11 need independent coordinated adoption and the implementation unit needs separate authorization. The existence or independent documentary review of R-023/R-024/R-027 is not that authorization.
+Normative language is binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records delegated Daedalus adoption, not implementation or JC's personal technical review. S2 engineering requires separate authorization; S3/S4 remain OPEN. Ordinary draft existence or documentary review alone never supplies adoption or runtime proof.
 
 ## 2. Binding authority and verified baseline
 
 | Owner | Live binding seam / actual inspected source | Boundary preserved or requiring extension |
 |---|---|---|
 | HAL-002/002A | Retained sole ownership, immutable IDs/snapshots, semantic Update versus read phases | No constitutional amendment, cross-widget reference, semantic GPU state or extra phase is proposed. |
-| HAL-354 §4.1 and mounted transfer contract | Immutable complete Update-owned values before target preparation | Future color settings travel in a qualified complete source request; this draft changes no existing G1 signature, receipt or writer rule. |
+| HAL-354 §4.1 and mounted transfer contract | Immutable complete Update-owned values before target preparation | Future color settings travel in a qualified complete source request; this contract changes no existing G1 signature, receipt or writer rule. |
 | HAL-355 §§9.1–9.5 | Fixed legacy ABI and fragment finite-to-zero/[0,1]/alpha-one wrapper; appearance.rs:1685–1732, raster.rs:387–456 | That wrapper cannot be used to preserve HDR. A distinct admitted profile/evaluator and pipeline key are required; no source implementation exists. |
 | HAL-355 §§10.1–10.3 | Legacy sample1 back attachment; sample4 surface-format MSAA directly resolves to back; raster.rs:1556–1575, viewport.rs:465–525 | Both private HDR scene storage and the fixed linear Rgba16Float final pair/tone-before-resolve require express opt-in extension; the baseline is unchanged. |
 | HAL-266A §§3–6 | Renderer-owned final physical extent/activity; custom_render_prepare.rs:177–253 | Consume actual current metrics after Layout. Do not derive another extent/DPR, public navigation eligibility or semantic resize event. |
@@ -65,7 +69,7 @@ All normative language is inactive. Before engineering, the exact parent clauses
 | HAL-357 §§2/6–8 | Optional producer composition lowers to complete flat requests | No new scene/light hierarchy, environment transport or HDR permission follows from lowering. |
 | HAL-309 §§2/7–8/12–14 | Status/source/proof truth | Source existence, proposal, adoption, compilation, GPU output and native/JC acceptance remain separate. |
 
-Current Context3D public texture content admits RGBA8 numeric/sRGB descriptions, not an HDR scene attachment (content.rs:59–134). Current target resources reserve existing budgets, create matching Depth32Float and optional surface-format4× color, then use CustomRenderPass (viewport.rs:465–525). That pass currently allocates its sample1 front/back in gpu.format (custom_render_pass.rs:611–633), and target-bound Paint emits WHITE Image (viewport.rs:1502–1511). Headless WgpuRenderer selects Bgra8UnormSrgb (wgpu_renderer.rs:1435–1436); Image requires filterable float sampling (:2082–2097). These are unchanged legacy source facts, not an existing configurable FP16-front API or executed backend proof. The proposed fixed FP16 final format needs exact HAL-355 §10.1 and private-pass owner adoption; the native 2D surface format stays unchanged.
+Current Context3D public texture content admits RGBA8 numeric/sRGB descriptions, not an HDR scene attachment (content.rs:59–134). Current target resources reserve existing budgets, create matching Depth32Float and optional surface-format4× color, then use CustomRenderPass (viewport.rs:465–525). That pass currently allocates its sample1 front/back in gpu.format (custom_render_pass.rs:611–633), and target-bound Paint emits WHITE Image (viewport.rs:1502–1511). Headless WgpuRenderer selects Bgra8UnormSrgb (wgpu_renderer.rs:1435–1436); Image requires filterable float sampling (:2082–2097). These are unchanged legacy source facts, not an existing configurable FP16-front API or executed backend proof. HAL-370 §8/HAL-355 §17.1 now adopt the exact §10.1/private-pass opt-in format contract, not its implementation; the native 2D surface format stays unchanged.
 
 Cargo.toml:14–15 pins wgpu25.0.2 and Naga25.0.1. General WebGPU/WGSL descriptions or a newer library release cannot establish acceptance by that exact compiler/device/backend. This unit executes neither compiler nor device.
 
@@ -73,7 +77,7 @@ Cargo.toml:14–15 pins wgpu25.0.2 and Naga25.0.1. General WebGPU/WGSL descripti
 
 All RGB quantities use the **same declared linear sRGB/Rec.709 primaries** as correctly decoded material color. R-027 introduces no second primary conversion. Role-specific material decode stays R-024 work; numeric normal/MR/AO textures remain numeric.
 
-| Quantity / stage | Proposed domain and association | Storage / transfer owner |
+| Quantity / stage | Defined domain and association | Storage / transfer owner |
 |---|---|---|
 | Complete shaded scene result L_i | Straight RGB, finite, nonnegative and<=60000 per covered sample; coverage separately0/1 | Complete separately admitted surface/light/environment/emission result and upstream certificate |
 | Private scene C_i | Rgba16Float[N] representation of L_i; straight RGB, exact alpha1 if written/0 if clear | Scene attachment and unfiltered textureLoad; no HDR hardware resolve |
@@ -99,7 +103,7 @@ Before dispatch or any HDR write, a complete qualified upstream source SHALL pro
 
 The actual light/environment/integration owner supplies the finite bounds, source/version references and combination proof. Halcyon's mechanical admission verifies that the evidence matches the complete tuple and admitted evaluator domain; it never invents light units, lights, integration semantics or a guessed coefficient bound. No per-pixel enumeration or GPU readback can replace this pre-write certificate. An absent, stale, incomplete or unprovable certificate is a typed source/profile refusal, not a black frame, clamp, partial draw or successful fallback.
 
-R-024's regularized evaluator/f32 proof and R-025/R-026 radiance contracts remain OPEN. This draft does not establish that any real furniture/material/light request can already satisfy the certificate. A future producer's concrete certificate representation and validator require exact coordinated parent/source admission; this draft specifies their complete obligation without inventing a Rust type or method.
+Executed R-024 regularized-evaluator/f32 proof and actual R-025/R-026 radiance certification remain OPEN. This contract does not establish that any real furniture/material/light request can already satisfy the certificate. A future producer's concrete certificate representation and validator require separately authorized S2 engineering and S3 qualification under the S1 complete-source contract; no Rust type or method is invented here.
 
 ### 4.2 Semantic and mechanical qualification
 
@@ -114,7 +118,7 @@ At the existing HAL-266A preparation boundary, the participant combines that imm
 - Every private scene-HDR/depth/final-front/back resource generation/lease, both8-byte-per-texel final textures and reservations, tone ABI/shader/pipeline class, final format/sample/filter identity and exact final Image registration binding/generation.
 - Requested-versus-committed stage and original content provenance, including a compatible reused HDR-content identity when §5.3 applies.
 
-This is a proposed complete association, not testimony that the current public Viewport3D request already contains color/light/HDR fields. The mechanical preparation may mutate admitted rebuildable GPU/cache state only; it may not author scene semantics, run another Update, or let Layout/Paint alter the request.
+This is the required complete association, not testimony that the current public Viewport3D request already contains color/light/HDR fields. The mechanical preparation may mutate admitted rebuildable GPU/cache state only; it may not author scene semantics, run another Update, or let Layout/Paint alter the request.
 
 ## 5. Exposure, fixed tone curve and controlled uniform
 
@@ -124,7 +128,7 @@ The application owns one immutable signed exposure_ev in inclusive [-16,+16] sto
 
 The CPU computes e=2^exposure_ev as checked finite positive f32 and captures its exact bytes with the source revision. The admitted endpoints give e in [2^-16,2^16], i.e. [1/65536,65536]. Exposure does not change the source ceiling60000; it is applied once, after HDR storage, by the tone pass. No auto exposure, histogram, prior-frame feedback, focus/OS brightness, hidden white point, per-view global singleton or consumer-selected raw tone shader exists in this profile.
 
-### 5.2 Exact proposed ABI and curve
+### 5.2 Exact ABI and curve
 
 ToneMapUniform is exactly one16-byte,16-byte-aligned vec4<f32>:
 
@@ -137,7 +141,7 @@ ToneMapUniform is exactly one16-byte,16-byte-aligned vec4<f32>:
 
 The four components occupy bytes0..15; there is no hidden EV, curve selector, time, color matrix or auto-exposure state. Host packing, actual uniform binding offset/alignment and every queue-safe in-flight slot require proof against Device limits. The16-byte block size is not a claim that all buffer offsets have16-byte device alignment.
 
-For each covered sample and RGB component x, the fixed proposed curve is:
+For each covered sample and RGB component x, the fixed curve is:
 
 ~~~text
 0 <= x <= 60000
@@ -165,7 +169,7 @@ For each admitted active nonzero view, the **SCENE** attachment remains private 
 
 No scene HDR hardware resolve target is attached, even at N4. Individual scene samples stay available until tone. The **FINAL** private front/back pair SHALL instead be fixed **Rgba16Float, linear, sample count1**, exact W×H, one2D layer and one mip, with render-attachment and texture-binding use. Both final textures contain display-LDR premultiplied toned color; they are not HDR scene sources, sRGB views or surface-format-dependent allocations. The tone pass replaces final back RGBA with §7's P, then the same private pass owner submits/swaps/publishes it.
 
-Current CustomRenderPass::create_offscreen_texture forces gpu.format, and HAL-355 §10.1 binds the legacy pair to surface-compatible format. This draft therefore requires a separately adopted **profile-specific internal final-format extension of that same pass/registration owner**. It selects no new Rust method, public raw texture API, second publisher or parallel subsystem. Legacy LDR/pass callers remain gpu.format; the real native2D surface format and compositor are unchanged.
+Current CustomRenderPass::create_offscreen_texture forces gpu.format, and HAL-355 §10.1 binds the legacy pair to surface-compatible format. HAL-370 §8/HAL-355 §17.1 adopt the exact **profile-specific internal final-format extension of that same pass/registration owner**. Its implementation still needs S2 authorization and S3 proof. This contract selects no new Rust method, public raw texture API, second publisher or parallel subsystem. Legacy LDR/pass callers remain gpu.format; the real native2D surface format and compositor are unchanged.
 
 Actual captured Device capabilities must independently qualify: scene Rgba16Float render+texture binding and N4 sample loads if requested; matching Depth32Float; and final Rgba16Float render+texture binding, sample1, **FILTERABLE float view** compatible with the existing Image filtering sampler/layout. No table or format name proves runtime support. Unsupported final filtering/view/format or scene/count/limit refuses the opt-in profile; there is no8-bit, LDR, count or format fallback and no guessed optional-feature demand.
 
@@ -284,7 +288,7 @@ For any real nonnegative filtering weights w_j summing to1, F_j.channel<=F_j.a i
 
 #### 7.3.3 Final Image and unchanged native surface
 
-The tone shader outputs linear P into the final Rgba16Float back. There is no sRGB transfer at this final3D write or at Image sampling of its linear view, and the private HDR scene view is never registered as Image. The existing low-level preassociated ingress, filtering sampler and target-bound WHITE tint are reused only after Device/parent qualification; this draft does not claim CustomRenderPass already accepts the final format.
+The tone shader outputs linear P into the final Rgba16Float back. There is no sRGB transfer at this final3D write or at Image sampling of its linear view, and the private HDR scene view is never registered as Image. The existing low-level preassociated ingress, filtering sampler and target-bound WHITE tint are reused only after Device/parent qualification; this contract does not claim CustomRenderPass already accepts the final format.
 
 HAL-263A's existing equation remains exact: for sampled premultiplied T, straight tint C and clip coverage K, source RGB=T.rgb*C.rgb*C.a, source alpha=T.a*C.a, then all four multiply once by K and use existing source-over. No extra T.a, tone, exposure, gamma or alpha repair is added to Image, SceneGraph, Batcher, DrawPlan or RenderGraph.
 
@@ -318,7 +322,7 @@ For an unused HDR profile, no Context3D, inactive/zero target or absent 3D parti
 
 All fallible source/target/capability validation, reservation, shader/pipeline/layout compatibility and resource preparation finish before HDR writes. After preparation the owner encodes scene then tone into the captured submission order; it cannot discover a routine source/profile failure after publishing part of a result. Queue/device asynchronous failure retains its actual terminal stage and cannot be relabeled as a synchronous source rejection.
 
-The following are required distinguishable **proposed typed failure causes**, not claims that Rust variants exist today:
+The following are distinguishable **required typed failure causes**, not claims that Rust variants exist today:
 
 | Cause class | Required qualification / outcome |
 |---|---|
@@ -334,7 +338,7 @@ A failed candidate cannot advance committed tuple, swap/publication status or an
 
 The sequence is scene writes -> tone writes -> same Queue submit returns -> final front swap -> authorized Image registration/publication -> atomic committed association. Existing deferred registration may be queued at its lawful boundary; the consuming renderer must resolve the correct target-bound registration before sampling. CPU enqueue/commit is not GPU completion or native scan-out. No new GPU-readback requirement may fabricate a synchronous pixel-domain result.
 
-## 10. Proposed invariant / prohibition pairs
+## 10. Invariant / prohibition pairs
 
 **INV-R027-COLOR-DOMAIN.** Scene radiance and final display-LDR are distinct: fixed linear Rgba16Float final count1, no sRGB transfer before Image; only unchanged native output encodes its surface. Role/source/format/alpha associations remain attributable.  
 **FORBID-R027-COLOR-DOMAIN.** No guessed transfer/primary conversion, UI/HDR conflation, negative/nonfinite scene, implicit LDR clamp, surface-format final inheritance or8-bit/sRGB final fallback.
@@ -371,28 +375,28 @@ The sequence is scene writes -> tone writes -> same Queue submit returns -> fina
 
 ## 11. Exact parent compatibility and adoption matrix
 
-Every row is a future separately reviewed coordination requirement. This unit changes none of the listed parents.
+The exact opt-in HAL-355 deltas below are S1 adopted through HAL-370 §8/HAL-355 §17.1. HAL-263A/295A/266A retain their existing same-owner/current-target/closed-ingress contracts; no amendment or new ingress is needed for this boundary. S2 authorization and actual source/backend proof remain separate.
 
-| Current owner / exact clause | Why current contract is insufficient or must remain exact | Required future disposition |
+| Current owner / exact clause | Baseline boundary or required compatibility | S1 disposition and remaining proof |
 |---|---|---|
 | HAL-002 §§3–5/8–10; HAL-002A §2.2 | Sole tree/IDs, immutable Update snapshots, no read-phase semantic mutation, GPU not application authority | Preserve; no constitutional exception, cross-widget peer reference or new phase. |
 | HAL-355 §9.3 | Sole baseline wrapper sanitizes/clamps linear RGB and writes alpha1 | Explicit distinct HDR-capable controlled evaluator/profile that preserves certified scene RGB; legacy source/wrapper unchanged. |
 | HAL-355 §§9.1/9.4/9.5 | Closed binding/controlled IR/pipeline key | Admit controlled tone source classes and fixed Rgba16Float sample1 output/pipeline key; Image filter binding remains exact. No public shader escape or light group3. |
 | HAL-355 §10.1 | Baseline requires surface-compatible final pair, direct LDR resolve; actual private pass allocation forces gpu.format | Exact profile-specific internal-format extension of the same CustomRenderPass owner: scene Rgba16Float[N]/Depth32Float[N], final linear Rgba16Float[1] pair, tone before average. Legacy gpu.format and native2D surface unchanged; no existing configurable API claimed. |
-| HAL-355 §10.3 | Current legacy color/resolve contract cannot implicitly supply new final profile | Adopt unchanged per-sample tone/coverage math plus fixed linear-FP16 final storage, exact alpha-domain/monotone proof, actual conversion/filter margins and no3D sRGB stage. No baseline defect/adoption declaration. |
+| HAL-355 §10.3 | Current legacy color/resolve contract cannot implicitly supply new final profile | S1 adopts unchanged per-sample tone/coverage math, fixed linear-FP16 final storage and exact ideal alpha-domain/monotone proof; actual conversion/filter margins remain OPEN. No3D sRGB stage, baseline defect or baseline behavior change is declared. |
 | HAL-355 §10.4 | One validated tuple, prepare/encode/submit/swap/publish order | Extend complete candidate/certificate/exposure and scene->tone ordering within existing preparation/submission, no new scheduler. |
 | HAL-355 §11 | Complete requested/committed/front and original last-good truth | Associate distinct scene[N], final Rgba16Float[1]/filter/view/registration generations and native target compatibility; keep original last-good tuple, no relabel or partial commit. |
 | HAL-355 §13 | Finite typed resource/budget admission before work | Fixed b_final8, minimum(12*N+16)*W*H plus actual alignment, both final/live old textures, slots/bindings/variants; separately require scene MSAA load and final render/binding/FILTERABLE Image capabilities; no guessed feature/capacity. |
-| HAL-355 §17 | HDR/tone mapping and illumination are explicit non-goals | Separately admit only this opt-in output profile and other independently adopted light/material profiles; no blanket baseline relaxation. |
+| HAL-355 §17 | HDR/tone mapping and illumination are explicit non-goals | S1 admits only this opt-in output profile and the coordinated light/material profiles under HAL-370; no blanket baseline relaxation. |
 | HAL-263A §3.2, INV-002/004/005/006/008, §5 | Exact sampled premultiplied linear, closed low-level ingress, no alpha conversion, sole modulation | Final linear Rgba16Float filterable view must satisfy existing Image layout/sampler and actual sampled RGB<=alpha; no Image alpha/gamma repair or new ingress selected. Any actual new ingress still needs explicit amendment. |
 | HAL-295A §§3.2–3.4, INV-003/004/005/006/007/008/009/010 | Existing private offscreen identity, Queue/swap/registration/lifetime/absence | Scoped private per-profile final-format configuration and bounded HDR->tone->same-owner FP16 publication; no second publisher, surface/graph change, raw public format escape or completion wait. |
 | HAL-266A §§3–6, INV-001/002/003/005/006/007/009/010/011/013/014 | Final target metrics, GPU-cache mutation only, per-target preparation and Image-only Paint | Preserve and prove new mechanical work stays indexed/target-local in that existing boundary; no semantic edits, all-widget traversal, second Update or eligibility invention. |
-| HAL-354 §4.1 and mounted G1 clauses | Complete semantic publication before mechanical preparation | Exact later color/light profile input admission is needed; current G1 remains unchanged until expressly coordinated, no new writer/receipt semantics from this draft. |
+| HAL-354 §4.1 and mounted G1 clauses | Complete semantic publication before mechanical preparation | HAL-370 §4 admits only unlinked flat extended requests at S1; linked extended requests refuse until separate exact HAL-354/266A admission. Current G1 writer/receipt/cutoff semantics remain unchanged. |
 | HAL-357 §§2/6–8 | Optional lowering yields complete flat substrate request, not shader/light/output authority | A future extended tuple must lower completely before preparation; no separate domain renderer or scene store. |
-| R-023 §§11–13, inactive; R-024 §§7–8.4/10, inactive | Optional architecture and selected conservative material/ABI proof gates are not live law or radiance | Keep inactive; obtain parent adoption, material numeric proof, R-025/R-026 bounded integration and source certificate before claiming HDR indoor quality. |
-| HAL-309 §§2/7–8/12–14 | Repository authority/status/source/proof distinctions | Record every gate truthfully; no implementation-ready/adopted declaration from this documentary unit. |
+| R-023 §§11–13; R-024 §§7–8.4/10, S1 binding under HAL-370 | Optional architecture and conservative material/ABI constraints are binding, not implemented radiance | Require separate S2 authorization, material numeric proof, R-025/R-026 bounded integration and source certificate before claiming HDR indoor quality. |
+| HAL-309 §§2/7–8/12–14 | Repository authority/status/source/proof distinctions | Record every gate truthfully; record delegated S1 adoption independently of absent implementation, ungranted S2 and unexecuted S3/S4. |
 
-The earlier authoring unit changed R-023's status text only. THIS correction changes no R-023/R-024 byte or parent: required protected hashes remain those in §§14–15. All other A–J decisions, the exact per-sample curve/order/exposure, original tone-order/mixed-sample examples and eleven named pairs are retained; only the contradicted final-storage premise and its necessary obligations are superseded.
+Historical FP16-correction receipt: The earlier authoring unit changed R-023's status text only. THIS correction changes no R-023/R-024 byte or parent: required protected hashes remain those in §§14–15. All other A–J decisions, the exact per-sample curve/order/exposure, original tone-order/mixed-sample examples and eleven named pairs are retained; only the contradicted final-storage premise and its necessary obligations are superseded.
 
 ## 12. Future conformance obligations — none executed here
 
@@ -408,7 +412,7 @@ The earlier authoring unit changed R-023's status text only. THIS correction cha
 | Complete provenance | Exposure-only identical-content reuse versus scene/view/model/light/material/target change; no stale lease, partial commit or old-front relabel | three_d_context.rs, three_d_viewport.rs |
 | Budget/lifetime | Checked8WHN/4WHN/16WH minimum final-pair payload, alignment/live slots/variants/in-flight retirement, fixed final/filter versus scene format/count, target/lifetime and last-good truth | three_d_context.rs, three_d_viewport.rs |
 
-These are live intended profile ingress/ownership distinctions, not a mandate to test infinite unsupported formats, features or tone curves. No new test file, dummy public API, sampler fallback or shader experiment is created by this draft.
+These are live intended profile ingress/ownership distinctions, not a mandate to test infinite unsupported formats, features or tone curves. No new test file, dummy public API, sampler fallback or shader experiment is created by this documentary adoption.
 
 ### 12.2 Pinned compiler and GPU sample/output oracles
 
@@ -433,7 +437,7 @@ Compatibility proof includes unchanged ordinary 2D/legacy LDR1×/4× behavior, n
 | Gate | Current disposition / reserved owner |
 |---|---|
 | Selected ideal profile/color/coverage/curve/order | Original A–J retained except architect-corrected final storage: fixed linear-FP16 final, ideal monotone/coverage/filter proof and known8-bit rejection. No implementation or GPU proof. |
-| BLOCK-R027-PARENT-ADOPTION | OPEN — exact HAL-355 §10.1/profile-specific private pass final-format extension plus §11 matrix, existing Image ingress compatibility and separate engineering authorization; no parent change here. |
+| BLOCK-R027-PARENT-ADOPTION | Exact HAL-355/private-pass final-format contract and §11 coordination S1 ADOPTED under HAL-370; OPEN — separate S2 authorization, concrete integration and actual Image/target/filter/format compatibility proof. |
 | BLOCK-R027-RADIANCE-CERTIFICATE | OPEN — real source/integration owner must provide truthful complete finite<=60000 certificate; exact admitted validator/source compatibility not implemented or proved. |
 | BLOCK-R027-MATERIAL-LIGHT | OPEN — R-024 conservative source/f32/evaluator/producer and future R-025/R-026 actual bounded incident/integrated radiance. Group3/light ABI, transport and real-asset support are not chosen by R-027. |
 | BLOCK-R027-NUMERIC-TRANSFER | OPEN — actual source/exposure/tone/average f32, scene/final FP16 conversion and filtered sampled association/margins. Ideal binary16/convex proof is not GPU execution; known8-bit excess is architecturally removed, never accepted by tolerance. |
@@ -441,7 +445,7 @@ Compatibility proof includes unchanged ordinary 2D/legacy LDR1×/4× behavior, n
 | BLOCK-R027-RESOURCE-FRONT | OPEN — same private owner with newly admitted internal format, fixed8-byte final pair and all in-flight budgets/generations, target/filter currentness, reuse/submit/swap/registration/commit and original last-good proof. |
 | BLOCK-R027-CONSUMER-NATIVE | OPEN — complete real consumer inputs/native frames/quality, unchanged baseline/absence evidence and JC visual acceptance. No Vera edit or support claim. |
 
-The draft can be documentarily complete while all implementation gates remain open. Neither this status table nor proposed typed causes are a runtime capability. No R-025/026/028 drafting, parent activation or source work follows automatically.
+The S1 contract is adopted while implementation and proof gates remain open. Neither this status table nor typed failure causes constitute a runtime capability. No source work, new authority change or successor follows automatically.
 
 ## 14. Documentary verification and historical beforeimage receipts
 
@@ -498,8 +502,8 @@ Paths in this section are relative to the Halcyon repository. These current hash
 | R-023, protected current before/after | bc3cbed9c0bfc8e3df5bdcbdfeda4f893d04b0b62c94f5f081eccb404a0c7f36 |
 | R-024, protected current before/after | 99d745f68e26690c7c695444a3126627d13ef17b2c60e488b088a2a055b36e53 |
 
-The official [WGSL specification, §§14.4.1/14.4.5 and17.7.4](https://gpuweb.github.io/gpuweb/wgsl/) defines vec4<f32> size/alignment16 and distinct unfiltered single-/multisampled textureLoad forms. It is reference evidence for this proposed interface, not proof of acceptance by pinned Naga25.
+The official [WGSL specification, §§14.4.1/14.4.5 and17.7.4](https://gpuweb.github.io/gpuweb/wgsl/) defines vec4<f32> size/alignment16 and distinct unfiltered single-/multisampled textureLoad forms. It is reference evidence for this selected interface, not proof of acceptance by pinned Naga25.
 
 Pinned [wgpu25.0.2 wgpu-types](https://github.com/gfx-rs/wgpu/blob/v25.0.2/wgpu-types/src/lib.rs) supplies allowed_usages, MULTISAMPLE_X4, sample_count_supported and FILTERABLE/sample_type metadata; Rgba16Float has8-byte texel payload. These declarations are not actual Device/filter/pipeline/output proof. The [WebGPU format reference](https://gpuweb.github.io/gpuweb/#texture-formats) distinguishes sRGB transfer from filterable float sampling; native Image layout is separately source-qualified above. No newer wgpu feature or automatic backend success is inferred.
 
-Correction disposition: complete inactive documentary design for independent review only. The architect's known8-bit contradiction and ideal linear-FP16 solution are recorded; all seven implementation gates stay OPEN. No profile/parent/source adoption, actual numeric/backend/native conformance or successor is self-authorized.
+Historical FP16-correction disposition: the known8-bit contradiction and ideal linear-FP16 solution were delivered as an inactive design for independent review, with no implementation proof. Current disposition is **Adopted / Binding [S1] under HAL-370; NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3–S4 OPEN / NOT IMPLEMENTATION-READY**. All seven gate names remain; only their exact parent-adoption portion is now recorded as S1 performed. Actual numeric/backend/native conformance and successor authorization are not established.

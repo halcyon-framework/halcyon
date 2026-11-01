@@ -1,0 +1,1408 @@
+//! Private R-025 source qualification and controlled geometric-shadow family.
+//! No application shader, light default, public source ingress or second output
+//! owner is introduced. D=0 never constructs any object in this module.
+
+use super::pbr::{MaterialSceneSource3D, PbrError3D};
+use super::snapshot::CommittedMaterialPacket3D;
+use super::{ModelPlacement3, PerspectiveFar, Projection3, ViewDescriptor3, WorldPoint3};
+use bytemuck::{Pod, Zeroable};
+use glam::{DMat3, DMat4, DVec3, DVec4};
+use std::sync::Arc;
+
+pub(crate) const POOL_BYTES: u64 = 54_525_952;
+pub(crate) const NEAR: f64 = 0.01;
+
+fn point64(p: WorldPoint3) -> DVec3 {
+    DVec3::new(p.x(), p.y(), p.z())
+}
+fn orientation64(q: super::Orientation3) -> glam::DQuat {
+    glam::DQuat::from_xyzw(
+        f64::from(q.x()),
+        f64::from(q.y()),
+        f64::from(q.z()),
+        f64::from(q.w()),
+    )
+}
+
+fn source(field: &'static str, cause: &'static str) -> PbrError3D {
+    PbrError3D::Direct { field, cause }
+}
+fn checked(v: f64, field: &'static str) -> Result<f32, PbrError3D> {
+    let f = v as f32;
+    if !v.is_finite() || !f.is_finite() || (v != 0.0 && f == 0.0) {
+        return Err(source(field, "not finite/representable in f32"));
+    }
+    Ok(f)
+}
+fn unit(v: DVec3, field: &'static str) -> Result<DVec3, PbrError3D> {
+    let m = v.abs().max_element();
+    if !m.is_finite() || m == 0.0 {
+        return Err(source(field, "undefined direction"));
+    }
+    let n = (v / m).normalize();
+    if !n.is_finite() {
+        return Err(source(field, "undefined unit direction"));
+    }
+    Ok(n)
+}
+fn matrix(m: DMat4) -> Result<[[f32; 4]; 4], PbrError3D> {
+    let mut result = [[0.0; 4]; 4];
+    for (dst, src) in result.iter_mut().zip(m.to_cols_array_2d()) {
+        for (d, s) in dst.iter_mut().zip(src) {
+            *d = checked(s, "shadow/metric matrix")?;
+        }
+    }
+    Ok(result)
+}
+
+/// Directed binary32 enclosures. Every endpoint is a representable f32 value
+/// promoted exactly to f64. Each operation includes both its exact result and
+/// its rounded result, so contraction to FMA cannot escape the enclosure.
+#[derive(Clone, Copy, Debug)]
+struct F32Interval {
+    lo: f64,
+    hi: f64,
+}
+
+impl F32Interval {
+    const ZERO: Self = Self { lo: 0.0, hi: 0.0 };
+    const ONE: Self = Self { lo: 1.0, hi: 1.0 };
+
+    fn rounded(lo: f64, hi: f64) -> Result<Self, PbrError3D> {
+        if !lo.is_finite()
+            || !hi.is_finite()
+            || lo > hi
+            || lo < -f64::from(f32::MAX)
+            || hi > f64::from(f32::MAX)
+        {
+            return Err(source(
+                "directional f32 coverage",
+                "unbounded/overflowing IEEE interval",
+            ));
+        }
+        let mut lower = lo as f32;
+        let mut upper = hi as f32;
+        if f64::from(lower) > lo {
+            lower = lower.next_down();
+        }
+        if f64::from(upper) < hi {
+            upper = upper.next_up();
+        }
+        let mut result = Self {
+            lo: f64::from(lower),
+            hi: f64::from(upper),
+        };
+        // Gradual underflow is enclosed by the directed endpoints. Also enclose
+        // flushing a subnormal input/result to zero; no relative-error model is
+        // silently applied in the subnormal range.
+        let minimum = f64::from(f32::MIN_POSITIVE);
+        if (lo != 0.0 && lo.abs() < minimum) || (hi != 0.0 && hi.abs() < minimum) {
+            result.lo = result.lo.min(0.0);
+            result.hi = result.hi.max(0.0);
+        }
+        if !result.lo.is_finite() || !result.hi.is_finite() {
+            return Err(source(
+                "directional f32 coverage",
+                "nonfinite directed endpoint",
+            ));
+        }
+        Ok(result)
+    }
+
+    fn scalar(v: f64) -> Result<Self, PbrError3D> {
+        Self::rounded(v, v)
+    }
+
+    fn mul(self, rhs: Self) -> Result<Self, PbrError3D> {
+        // Products of two promoted binary32 endpoints need at most48 significant
+        // bits and are exact in binary64, including binary32 subnormal endpoints.
+        let products = [
+            self.lo * rhs.lo,
+            self.lo * rhs.hi,
+            self.hi * rhs.lo,
+            self.hi * rhs.hi,
+        ];
+        Self::rounded(
+            products.into_iter().fold(f64::INFINITY, f64::min),
+            products.into_iter().fold(f64::NEG_INFINITY, f64::max),
+        )
+    }
+
+    fn add(self, rhs: Self) -> Result<Self, PbrError3D> {
+        let lo = self.lo + rhs.lo;
+        let hi = self.hi + rhs.hi;
+        // Account for the binary64 computation used to form the directed bound.
+        // A zero sum of binary32 endpoints is exact cancellation (or exact0+0).
+        Self::rounded(
+            if lo == 0.0 { 0.0 } else { lo.next_down() },
+            if hi == 0.0 { 0.0 } else { hi.next_up() },
+        )
+    }
+
+    fn hull(self, rhs: Self) -> Self {
+        Self {
+            lo: self.lo.min(rhs.lo),
+            hi: self.hi.max(rhs.hi),
+        }
+    }
+}
+
+fn interval_dot(row: [f32; 4], input: [F32Interval; 4]) -> Result<F32Interval, PbrError3D> {
+    // All15 subsets bound every binary addition tree/order of the four terms.
+    // Including the unrounded product/sum in each node also bounds FMA trees;
+    // this is not certification of one host SIMD reduction order.
+    let mut subsets = [F32Interval::ZERO; 16];
+    for i in 0..4 {
+        subsets[1 << i] = F32Interval::scalar(f64::from(row[i]))?.mul(input[i])?;
+    }
+    for mask in 1usize..16 {
+        if mask.count_ones() == 1 {
+            continue;
+        }
+        let mut enclosure: Option<F32Interval> = None;
+        let mut left = (mask - 1) & mask;
+        while left != 0 {
+            let right = mask ^ left;
+            if right != 0 {
+                let value = subsets[left].add(subsets[right])?;
+                enclosure = Some(enclosure.map_or(value, |old| old.hull(value)));
+            }
+            left = (left - 1) & mask;
+        }
+        subsets[mask] = enclosure.expect("nontrivial dot subset");
+    }
+    Ok(subsets[15])
+}
+
+fn metric_position_intervals(
+    columns: [[f32; 4]; 4],
+    local: DVec3,
+) -> Result<[F32Interval; 3], PbrError3D> {
+    let input = [
+        F32Interval::scalar(local.x)?,
+        F32Interval::scalar(local.y)?,
+        F32Interval::scalar(local.z)?,
+        F32Interval::ONE,
+    ];
+    Ok([
+        interval_dot(columns.map(|c| c[0]), input)?,
+        interval_dot(columns.map(|c| c[1]), input)?,
+        interval_dot(columns.map(|c| c[2]), input)?,
+    ])
+}
+
+#[cfg(test)]
+pub(crate) struct CascadeDepthProof3D {
+    pub(crate) t: f64,
+    pub(crate) row: [f32; 4],
+    pub(crate) range: [f64; 2],
+    pub(crate) corners: [[f64; 2]; 8],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Directional3D {
+    pub(crate) surface_to_source: [f64; 3],
+    pub(crate) irradiance: [f32; 3],
+    pub(crate) shadow_far_m: f64,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PointLight3D {
+    pub(crate) position: WorldPoint3,
+    pub(crate) intensity: [f32; 3],
+    pub(crate) radius_m: f64,
+    pub(crate) range_m: f64,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SpotLight3D {
+    pub(crate) point: PointLight3D,
+    pub(crate) emitter_to_scene: [f64; 3],
+    pub(crate) inner_radians: f64,
+    pub(crate) outer_radians: f64,
+}
+
+/// One complete immutable extension generation. The same captured snapshot and
+/// model are the receiver and complete caster set; no camera-culling subset is
+/// built. Only the existing private fixture ingress can currently submit this.
+pub(crate) struct DirectSource3D {
+    pub(crate) identity: u64,
+    pub(crate) revision: u64,
+    pub(crate) meters_per_scene_unit: f64,
+    pub(crate) directional: Option<Directional3D>,
+    pub(crate) points: Arc<[PointLight3D]>,
+    pub(crate) spots: Arc<[SpotLight3D]>,
+    pub(crate) snapshot: Arc<super::snapshot::MaterialSnapshot3D>,
+    pub(crate) model: Arc<super::snapshot::MaterialModelState3D>,
+}
+impl std::fmt::Debug for DirectSource3D {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectSource3D")
+            .field("identity", &self.identity)
+            .field("revision", &self.revision)
+            .field("k", &self.meters_per_scene_unit)
+            .finish()
+    }
+}
+
+impl DirectSource3D {
+    pub(crate) fn validate(&self, scene: &MaterialSceneSource3D) -> Result<(), PbrError3D> {
+        if self.identity == 0
+            || self.revision == 0
+            || !self.meters_per_scene_unit.is_finite()
+            || self.meters_per_scene_unit <= 0.0
+        {
+            return Err(source(
+                "source/calibration",
+                "missing identity/revision or positive finite authored k",
+            ));
+        }
+        if !scene
+            .direct
+            .as_ref()
+            .is_some_and(|captured| std::ptr::eq(self, captured.as_ref()))
+        {
+            return Err(source(
+                "source provenance",
+                "direct instance is not the exact captured source",
+            ));
+        }
+        if self.points.len() > 4
+            || self.spots.len() > 4
+            || (self.directional.is_none() && self.points.is_empty() && self.spots.is_empty())
+        {
+            return Err(source(
+                "counts",
+                "D present requires1..9 sources within1/4/4 slots",
+            ));
+        }
+        if !Arc::ptr_eq(&self.snapshot, &scene.snapshot) || !Arc::ptr_eq(&self.model, &scene.model)
+        {
+            return Err(source(
+                "casters",
+                "complete caster/receiver snapshot/model generation mismatch",
+            ));
+        }
+        let rgb = |v: [f32; 3]| -> Result<(), PbrError3D> {
+            if v.iter()
+                .all(|c| c.is_finite() && (0.0..=4096.0).contains(c))
+            {
+                Ok(())
+            } else {
+                Err(source("light RGB", "outside finite [0,4096]"))
+            }
+        };
+        let direction = |v: [f64; 3]| -> Result<(), PbrError3D> {
+            let n = DVec3::from_array(v);
+            // Same explicit producer-unit qualification used by the material
+            // source; normalize only after this source property is established.
+            super::geometry::PbrUnitDirection3D::try_new(v)?;
+            let f = n.to_array().map(|v| checked(v, "light direction"));
+            for c in f {
+                c?;
+            }
+            Ok(())
+        };
+        let point = |p: &PointLight3D| -> Result<(), PbrError3D> {
+            rgb(p.intensity)?;
+            if !p.radius_m.is_finite()
+                || !(0.01..=0.5).contains(&p.radius_m)
+                || !p.range_m.is_finite()
+                || p.range_m <= p.radius_m
+                || p.range_m > 50.0
+            {
+                return Err(source(
+                    "point/spot radius/range",
+                    "requires .01<=r<=.5 and r<R<=50 metres",
+                ));
+            }
+            let radius = checked(p.radius_m, "radius")?;
+            let range = checked(p.range_m, "range")?;
+            if range <= radius {
+                return Err(source(
+                    "point/spot radius/range",
+                    "strict support interval collapsed after f32 packing",
+                ));
+            }
+            Ok(())
+        };
+        if let Some(d) = &self.directional {
+            rgb(d.irradiance)?;
+            direction(d.surface_to_source)?;
+            if !d.shadow_far_m.is_finite() || d.shadow_far_m <= 0.0 || d.shadow_far_m > 50.0 {
+                return Err(source(
+                    "directional far",
+                    "outside positive finite <=50 metres",
+                ));
+            }
+        }
+        for p in self.points.iter() {
+            point(p)?;
+        }
+        for s in self.spots.iter() {
+            point(&s.point)?;
+            direction(s.emitter_to_scene)?;
+            if !s.inner_radians.is_finite()
+                || !s.outer_radians.is_finite()
+                || s.inner_radians < 0.0
+                || s.inner_radians >= s.outer_radians
+                || s.outer_radians >= std::f64::consts::FRAC_PI_2
+            {
+                return Err(source("spot cone", "requires0<=inner<outer<pi/2"));
+            }
+            let ci = checked(s.inner_radians.cos(), "spot inner cosine")?;
+            let co = checked(s.outer_radians.cos(), "spot outer cosine")?;
+            if co <= 0.0 || ci <= co {
+                return Err(source(
+                    "spot cone",
+                    "cosines not strictly ordered after f32 conversion",
+                ));
+            }
+        }
+        // A complete conservative envelope, not a per-pixel estimate. For each
+        // material, c,F<=1, diffuse*cos<=1 and D<=1/r_eff^4. The cancelled
+        // Smith expression gives spec*cos<=D/r_eff^2. Summing EACH source's
+        // irradiance bound and independent emission therefore bounds all
+        // covered samples, including zero/grazing guarded branches and V<=1.
+        let mut incident = [0.0f64; 3];
+        if let Some(d) = &self.directional {
+            for c in 0..3 {
+                incident[c] += f64::from(d.irradiance[c]);
+            }
+        }
+        for p in self
+            .points
+            .iter()
+            .chain(self.spots.iter().map(|s| &s.point))
+        {
+            for c in 0..3 {
+                incident[c] += f64::from(p.intensity[c]) / (p.radius_m * p.radius_m);
+            }
+        }
+        for packet in scene.snapshot.packets.iter() {
+            let CommittedMaterialPacket3D::PbrMaterial { material, .. } = packet else {
+                return Err(source(
+                    "D material family",
+                    "mixed legacy positional shading is unsupported",
+                ));
+            };
+            let m = &material.data.source;
+            let min_g = if m.roles[2].is_some() {
+                material.data.textures[2]
+                    .descriptor()
+                    .texels()
+                    .chunks_exact(4)
+                    .map(|t| f64::from(t[1]) / 255.0)
+                    .fold(1.0f64, f64::min)
+            } else {
+                1.0
+            };
+            let re = (f64::from(m.roughness) * min_g).max(0.045);
+            let response = 1.0 + 1.0 / re.powi(6);
+            for c in 0..3 {
+                let bound = response * incident[c] + f64::from(m.emissive_rgb[c]);
+                if !bound.is_finite() || bound > f64::from(scene.hdr.maximum_rgb[c]) {
+                    return Err(source(
+                        "radiance certificate",
+                        "complete BRDF*cos*all-source+emission envelope exceeds producer certificate",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct Light64 {
+    pub(crate) a: [f32; 4],
+    pub(crate) b: [f32; 4],
+    pub(crate) c: [f32; 4],
+    pub(crate) d: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct LightBlock608 {
+    pub(crate) counts: [u32; 4],
+    pub(crate) splits: [f32; 4],
+    pub(crate) directional: Light64,
+    pub(crate) points: [Light64; 4],
+    pub(crate) spots: [Light64; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct ShadowBlock1984 {
+    pub(crate) matrices: [[[f32; 4]; 4]; 31],
+}
+const _: [(); 608] = [(); std::mem::size_of::<LightBlock608>()];
+const _: [(); 1984] = [(); std::mem::size_of::<ShadowBlock1984>()];
+
+pub(crate) fn metric_object(
+    placement: ModelPlacement3,
+    origin: WorldPoint3,
+    k: f64,
+) -> Result<super::appearance::ObjectBlockBytes, PbrError3D> {
+    placement.checked_transform(origin)?;
+    let scale = placement.scale();
+    let s = DVec3::new(
+        f64::from(scale.x()),
+        f64::from(scale.y()),
+        f64::from(scale.z()),
+    ) * k;
+    if !s.is_finite() || s.min_element() <= 0.0 {
+        return Err(source("metric model", "invalid positive metric scale"));
+    }
+    let q = orientation64(placement.orientation());
+    let t = (point64(placement.translation()) - point64(origin)) * k;
+    let model = DMat4::from_scale_rotation_translation(s, q, t);
+    let linear = DMat3::from_quat(q) * DMat3::from_diagonal(s);
+    let normal = linear.inverse().transpose();
+    let mc = matrix(model)?;
+    let mut nc = [[0.0f32; 4]; 3];
+    for (dst, col) in nc.iter_mut().zip(normal.to_cols_array_2d()) {
+        for j in 0..3 {
+            dst[j] = checked(col[j], "true metric normal matrix")?;
+        }
+    }
+    let lf = glam::Mat3::from_cols_array_2d(&[
+        mc[0][..3].try_into().unwrap(),
+        mc[1][..3].try_into().unwrap(),
+        mc[2][..3].try_into().unwrap(),
+    ]);
+    if !lf.determinant().is_finite() || lf.determinant() <= 0.0 {
+        return Err(source(
+            "metric model",
+            "f32 positive invertibility is unqualified",
+        ));
+    }
+    Ok(super::appearance::ObjectBlockBytes::new(mc, nc))
+}
+
+pub(crate) fn metric_view(
+    view: ViewDescriptor3,
+    origin: WorldPoint3,
+    k: f64,
+    width: u32,
+    height: u32,
+) -> Result<super::appearance::ViewBlockBytes, PbrError3D> {
+    if width == 0 || height == 0 {
+        return Err(source("metric view", "inactive extent"));
+    }
+    let camera = (point64(view.pose().translation()) - point64(origin)) * k;
+    let q = orientation64(view.pose().orientation());
+    let v = DMat4::from_rotation_translation(q.conjugate(), -(q.conjugate() * camera));
+    let aspect = f64::from(width) / f64::from(height);
+    let p = match view.projection() {
+        Projection3::Perspective(p) => {
+            let n = f64::from(p.near()) * k;
+            let (a, b) = match p.far() {
+                PerspectiveFar::Finite(f) => {
+                    let f = f64::from(f) * k;
+                    (n / (f - n), n * f / (f - n))
+                }
+                PerspectiveFar::Infinite => (0.0, n),
+            };
+            let focal = 1.0 / (f64::from(p.vertical_fov_radians()) * 0.5).tan();
+            DMat4::from_cols(
+                DVec4::new(focal / aspect, 0.0, 0.0, 0.0),
+                DVec4::new(0.0, focal, 0.0, 0.0),
+                DVec4::new(0.0, 0.0, a, -1.0),
+                DVec4::new(0.0, 0.0, b, 0.0),
+            )
+        }
+        Projection3::Orthographic(p) => {
+            let n = f64::from(p.near()) * k;
+            let f = f64::from(p.far()) * k;
+            let y = 2.0 / (f64::from(p.vertical_span()) * k);
+            DMat4::from_cols(
+                DVec4::new(y / aspect, 0.0, 0.0, 0.0),
+                DVec4::new(0.0, y, 0.0, 0.0),
+                DVec4::new(0.0, 0.0, 1.0 / (f - n), 0.0),
+                DVec4::new(0.0, 0.0, f / (f - n), 1.0),
+            )
+        }
+    };
+    let c = camera.to_array().map(|v| checked(v, "metric camera"));
+    Ok(super::appearance::ViewBlockBytes::new(
+        matrix(p * v)?,
+        [c[0].clone()?, c[1].clone()?, c[2].clone()?],
+    ))
+}
+
+pub(crate) fn cascade_splits(near: f64, far: f64) -> Result<[f32; 4], PbrError3D> {
+    if !near.is_finite() || !far.is_finite() || near <= 0.0 || near >= far || far > 50.0 {
+        return Err(source(
+            "directional interval",
+            "requires0<metric view near<shadow_far<=50",
+        ));
+    }
+    let mut s = [0.0; 4];
+    for j in 1..=3 {
+        let t = j as f64 / 3.0;
+        s[j - 1] = checked(
+            0.5 * near * (far / near).powf(t) + 0.5 * (near + (far - near) * t),
+            "cascade split",
+        )?;
+    }
+    s[3] = checked(far, "shadow far")?;
+    if !(s[0] > near as f32 && s[1] > s[0] && s[2] > s[1]) {
+        return Err(source(
+            "cascade split",
+            "f32 boundaries not strictly increasing",
+        ));
+    }
+    Ok(s)
+}
+
+pub(crate) fn point_face(q: DVec3) -> usize {
+    let a = q.abs();
+    if a.x >= a.y && a.x >= a.z {
+        if q.x >= 0.0 { 0 } else { 1 }
+    } else if a.y >= a.z {
+        if q.y >= 0.0 { 2 } else { 3 }
+    } else if q.z >= 0.0 {
+        4
+    } else {
+        5
+    }
+}
+pub(crate) fn point_taps(q: DVec3) -> Result<[DVec3; 9], PbrError3D> {
+    let q = unit(q, "point PCF base")?;
+    let u = [-DVec3::Z, DVec3::Z, DVec3::X, DVec3::X, DVec3::X, -DVec3::X][point_face(q)];
+    let t = unit(u - u.dot(q) * q, "point chart T")?;
+    let b = t.cross(q);
+    let mut taps = [DVec3::ZERO; 9];
+    for y in -1..=1 {
+        for x in -1..=1 {
+            taps[((y + 1) * 3 + x + 1) as usize] = unit(
+                q + (2.0 / 512.0) * (x as f64 * t + y as f64 * b),
+                "point PCF tap",
+            )?;
+        }
+    }
+    Ok(taps)
+}
+
+pub(crate) struct DirectFrame3D {
+    pub(crate) light: LightBlock608,
+    pub(crate) transforms: ShadowBlock1984,
+    pub(crate) active_faces: Vec<usize>,
+    #[cfg(test)]
+    pub(crate) depth_proofs: Vec<CascadeDepthProof3D>,
+}
+
+fn clip_polygon(mut poly: Vec<DVec3>, plane: impl Fn(DVec3) -> f64) -> Vec<DVec3> {
+    if poly.is_empty() {
+        return poly;
+    }
+    let mut out = Vec::new();
+    let mut a = *poly.last().unwrap();
+    let mut da = plane(a);
+    for b in poly.drain(..) {
+        let db = plane(b);
+        if (da >= 0.0) != (db >= 0.0) {
+            out.push(a + (b - a) * (da / (da - db)));
+        }
+        if db >= 0.0 {
+            out.push(b);
+        }
+        a = b;
+        da = db;
+    }
+    out
+}
+fn basis(forward: DVec3) -> Result<(DVec3, DVec3), PbrError3D> {
+    let a = forward.abs();
+    let axis = if a.x <= a.y && a.x <= a.z {
+        DVec3::X
+    } else if a.y <= a.z {
+        DVec3::Y
+    } else {
+        DVec3::Z
+    };
+    let right = unit(forward.cross(axis), "shadow right")?;
+    Ok((right, right.cross(forward)))
+}
+fn perspective_from_axes(
+    origin: DVec3,
+    right: DVec3,
+    up: DVec3,
+    forward: DVec3,
+    near: f64,
+    far: f64,
+    focal: f64,
+) -> DMat4 {
+    let rows = [
+        right * focal,
+        up * focal,
+        forward * (-near / (far - near)),
+        forward,
+    ];
+    DMat4::from_cols(
+        DVec4::new(rows[0].x, rows[1].x, rows[2].x, rows[3].x),
+        DVec4::new(rows[0].y, rows[1].y, rows[2].y, rows[3].y),
+        DVec4::new(rows[0].z, rows[1].z, rows[2].z, rows[3].z),
+        DVec4::new(
+            -rows[0].dot(origin),
+            -rows[1].dot(origin),
+            near * far / (far - near) - rows[2].dot(origin),
+            -rows[3].dot(origin),
+        ),
+    )
+}
+
+impl DirectSource3D {
+    pub(crate) fn prepare_frame(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        width: u32,
+        height: u32,
+    ) -> Result<DirectFrame3D, PbrError3D> {
+        self.validate(scene)?;
+        let k = self.meters_per_scene_unit;
+        let source_corners = scene
+            .snapshot
+            .packets
+            .iter()
+            .try_fold(0usize, |count, packet| {
+                let CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = packet else {
+                    unreachable!("D family validated")
+                };
+                count
+                    .checked_add(geometry.data.source.element_count())
+                    .ok_or(source(
+                        "directional source storage",
+                        "source corner count overflow",
+                    ))
+            })?;
+        // Exact capacities keep the complete source/interval/fit temporaries
+        // inside the existing reserved144 bytes per source corner, rather than
+        // allowing geometric Vec growth to double the new interval allocation.
+        let mut triangles = Vec::<[DVec3; 3]>::with_capacity(source_corners / 3);
+        let mut metric_intervals =
+            Vec::<[F32Interval; 3]>::with_capacity(if self.directional.is_some() {
+                source_corners
+            } else {
+                0
+            });
+        for (packet, placement) in scene
+            .snapshot
+            .packets
+            .iter()
+            .zip(scene.model.placements.iter())
+        {
+            let CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = packet else {
+                unreachable!("D family validated")
+            };
+            let object = metric_object(*placement, origin, k)?;
+            let model_columns: [[f32; 4]; 4] =
+                bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&object)[..64]);
+            let normal_columns: [[f32; 4]; 3] =
+                bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&object)[64..112]);
+            let normal_matrix =
+                glam::Mat3::from_cols_array_2d(&normal_columns.map(|c| [c[0], c[1], c[2]]));
+            let q = orientation64(placement.orientation());
+            let s = placement.scale();
+            let scale = DVec3::new(f64::from(s.x()), f64::from(s.y()), f64::from(s.z())) * k;
+            let translation = (point64(placement.translation()) - point64(origin)) * k;
+            for t in 0..geometry.data.source.element_count() / 3 {
+                let p = geometry.data.source.triangle_positions(t)?;
+                let original = p.map(DVec3::from_array);
+                let face = unit(
+                    (original[1] - original[0]).cross(original[2] - original[0]),
+                    "source winding face",
+                )?
+                .as_vec3();
+                let transformed_face = normal_matrix * face;
+                if !transformed_face.is_finite() || transformed_face.abs().max_element() == 0.0 {
+                    return Err(source(
+                        "geometric face f32",
+                        "true normal transform is not finite/nonzero",
+                    ));
+                }
+                let p = p.map(|p| q * (DVec3::from_array(p) * scale) + translation);
+                if p.iter().any(|p| !p.is_finite()) {
+                    return Err(source("metric geometry", "nonfinite transformed source"));
+                }
+                if self.directional.is_some() {
+                    for local in original {
+                        metric_intervals.push(metric_position_intervals(model_columns, local)?);
+                    }
+                }
+                triangles.push(p);
+            }
+        }
+        let mut light = LightBlock608::zeroed();
+        let mut transforms = ShadowBlock1984::zeroed();
+        #[cfg(test)]
+        let mut depth_proofs = Vec::new();
+        let mut active_faces = Vec::new();
+        light.counts = [
+            u32::from(self.directional.is_some()),
+            self.points.len() as u32,
+            self.spots.len() as u32,
+            0,
+        ];
+        let camera = (point64(view.pose().translation()) - point64(origin)) * k;
+        let camera_rotation = orientation64(view.pose().orientation());
+        let vb = metric_view(view, origin, k, width, height)?;
+        let columns: [[f32; 4]; 4] = bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&vb)[..64]);
+        let vp = DMat4::from_cols_array_2d(&columns.map(|c| c.map(f64::from)));
+        if let Some(d) = &self.directional {
+            let n = match view.projection() {
+                Projection3::Perspective(p) => f64::from(p.near()) * k,
+                Projection3::Orthographic(p) => f64::from(p.near()) * k,
+            };
+            light.splits = cascade_splits(n, d.shadow_far_m)?;
+            let l = unit(DVec3::from_array(d.surface_to_source), "directional L")?;
+            light.directional.a = [
+                checked(l.x, "L")?,
+                checked(l.y, "L")?,
+                checked(l.z, "L")?,
+                0.0,
+            ];
+            light.directional.b[..3].copy_from_slice(&d.irradiance);
+            // Clip actual source triangles to the actual camera volume. Only
+            // potentially visible receivers impose the finite cascade-far cut.
+            for triangle in &triangles {
+                let mut poly = triangle.to_vec();
+                for plane in 0..6 {
+                    poly = clip_polygon(poly, |p| {
+                        let c = vp * p.extend(1.0);
+                        match plane {
+                            0 => c.w + c.x,
+                            1 => c.w - c.x,
+                            2 => c.w + c.y,
+                            3 => c.w - c.y,
+                            4 => c.z,
+                            _ => c.w - c.z,
+                        }
+                    });
+                }
+                if poly
+                    .iter()
+                    .any(|p| -(camera_rotation.conjugate() * (*p - camera)).z > d.shadow_far_m)
+                {
+                    return Err(source(
+                        "directional coverage",
+                        "potentially lit visible receiver beyond all cascades",
+                    ));
+                }
+            }
+            let (right, up) = basis(-l)?;
+            let mut start = n;
+            for cascade in 0..3 {
+                let end = f64::from(light.splits[cascade]);
+                let mut points =
+                    Vec::<DVec3>::with_capacity(source_corners.checked_add(8).ok_or(source(
+                        "directional source storage",
+                        "frustum corner count overflow",
+                    ))?);
+                points.extend(triangles.iter().flatten().copied());
+                for depth in [start, end] {
+                    let y = match view.projection() {
+                        Projection3::Perspective(p) => {
+                            depth * (f64::from(p.vertical_fov_radians()) * 0.5).tan()
+                        }
+                        Projection3::Orthographic(p) => f64::from(p.vertical_span()) * k * 0.5,
+                    };
+                    let x = y * f64::from(width) / f64::from(height);
+                    for sx in [-1.0, 1.0] {
+                        for sy in [-1.0, 1.0] {
+                            points.push(
+                                camera + camera_rotation * DVec3::new(sx * x, sy * y, -depth),
+                            );
+                        }
+                    }
+                }
+                let coordinates = points
+                    .iter()
+                    .map(|p| DVec3::new(right.dot(*p), up.dot(*p), l.dot(*p)))
+                    .collect::<Vec<_>>();
+                let mut lo = coordinates
+                    .iter()
+                    .copied()
+                    .fold(DVec3::splat(f64::INFINITY), DVec3::min);
+                let mut hi = coordinates
+                    .iter()
+                    .copied()
+                    .fold(DVec3::splat(f64::NEG_INFINITY), DVec3::max);
+                for axis in 0..2 {
+                    let step = (hi[axis] - lo[axis]) / (1024.0 - 4.0);
+                    if !step.is_finite() || step <= 0.0 {
+                        return Err(source(
+                            "directional footprint",
+                            "undefined finite conservative fit",
+                        ));
+                    }
+                    lo[axis] = (lo[axis] / step).floor() * step - 2.0 * step;
+                    hi[axis] = (hi[axis] / step).ceil() * step + 2.0 * step;
+                }
+                if hi.z <= lo.z {
+                    return Err(source(
+                        "directional depth",
+                        "undefined conservative depth interval",
+                    ));
+                }
+                let rx = right * (2.0 / (hi.x - lo.x));
+                let uy = up * (2.0 / (hi.y - lo.y));
+                let distance = hi.z - lo.z;
+                let center = lo.z + distance * 0.5;
+                if !distance.is_finite() || !center.is_finite() {
+                    return Err(source(
+                        "directional f32 coverage",
+                        "nonfinite fitted depth envelope",
+                    ));
+                }
+                let mut selected = None;
+                // Architect-selected finite sequence: exact fit, then24..1.
+                // The first certified candidate wins; no tolerance/heuristic loop.
+                for candidate in 0..25 {
+                    let t = if candidate == 0 {
+                        1.0
+                    } else {
+                        1.0 - 2.0f64.powi(-(25 - candidate))
+                    };
+                    let zz = l * (t / distance);
+                    let m = DMat4::from_cols(
+                        DVec4::new(rx.x, uy.x, zz.x, 0.0),
+                        DVec4::new(rx.y, uy.y, zz.y, 0.0),
+                        DVec4::new(rx.z, uy.z, zz.z, 0.0),
+                        DVec4::new(
+                            -(hi.x + lo.x) / (hi.x - lo.x),
+                            -(hi.y + lo.y) / (hi.y - lo.y),
+                            0.5 - (t / distance) * center,
+                            1.0,
+                        ),
+                    );
+                    let Ok(packed) = matrix(m) else {
+                        continue;
+                    };
+                    let row = packed.map(|c| c[2]);
+                    #[cfg(test)]
+                    let mut range = F32Interval {
+                        lo: f64::INFINITY,
+                        hi: f64::NEG_INFINITY,
+                    };
+                    #[cfg(test)]
+                    let mut corners = [[0.0; 2]; 8];
+                    let mut certified = true;
+                    for (i, point) in points.iter().enumerate() {
+                        let input = if let Some(b) = metric_intervals.get(i) {
+                            Ok(*b)
+                        } else {
+                            (|| {
+                                Ok([
+                                    F32Interval::scalar(point.x)?,
+                                    F32Interval::scalar(point.y)?,
+                                    F32Interval::scalar(point.z)?,
+                                ])
+                            })()
+                        };
+                        let z = input
+                            .and_then(|p| interval_dot(row, [p[0], p[1], p[2], F32Interval::ONE]));
+                        match z {
+                            Ok(z) if z.lo > 0.0 && z.hi < 1.0 => {
+                                #[cfg(test)]
+                                {
+                                    range = range.hull(z);
+                                    if i >= metric_intervals.len() {
+                                        corners[i - metric_intervals.len()] = [z.lo, z.hi];
+                                    }
+                                }
+                            }
+                            _ => {
+                                certified = false;
+                                break;
+                            }
+                        }
+                    }
+                    if certified {
+                        #[cfg(test)]
+                        depth_proofs.push(CascadeDepthProof3D {
+                            t,
+                            row,
+                            range: [range.lo, range.hi],
+                            corners,
+                        });
+                        selected = Some(packed);
+                        break;
+                    }
+                }
+                let packed = selected.ok_or(source(
+                    "directional f32 coverage",
+                    "no finite certified depth envelope among25 candidates",
+                ))?;
+                // Preserve the prior actual-f32 XY/PCF check exactly. Depth now
+                // has the stronger source-transform + shadow-dot certificate.
+                let mf = glam::Mat4::from_cols_array_2d(&packed);
+                for p in &points {
+                    let p = mf * p.as_vec3().extend(1.0);
+                    if !p.is_finite()
+                        || p.x.abs() > 1.0 - 2.0 / 1024.0
+                        || p.y.abs() > 1.0 - 2.0 / 1024.0
+                    {
+                        return Err(source(
+                            "directional f32 coverage",
+                            "source/PCF footprint not contained after packing",
+                        ));
+                    }
+                }
+                transforms.matrices[cascade] = packed;
+                active_faces.push(cascade);
+                start = end;
+            }
+        }
+        let pack_point = |p: &PointLight3D| -> Result<Light64, PbrError3D> {
+            let position = (point64(p.position) - point64(origin)) * k;
+            let mut l = Light64::zeroed();
+            l.a = [
+                checked(position.x, "light position")?,
+                checked(position.y, "light position")?,
+                checked(position.z, "light position")?,
+                checked(p.radius_m, "radius")?,
+            ];
+            l.b = [
+                p.intensity[0],
+                p.intensity[1],
+                p.intensity[2],
+                checked(p.range_m, "range")?,
+            ];
+            Ok(l)
+        };
+        for (p, point) in self.points.iter().enumerate() {
+            light.points[p] = pack_point(point)?;
+            let pos = (point64(point.position) - point64(origin)) * k;
+            for triangle in &triangles {
+                // The closest source triangle point bounds every displaced tap:
+                // d_major_i>=d/sqrt(3). This geometric proof includes interiors.
+                let min = closest_triangle_squared(*triangle, pos);
+                if !min.is_finite() || min <= 3.0 * NEAR * NEAR {
+                    return Err(source(
+                        "point near cap",
+                        "caster/receiver triangle lacks complete nine-tap near coverage",
+                    ));
+                }
+            }
+            let axes = [
+                (DVec3::X, -DVec3::Z, DVec3::Y),
+                (-DVec3::X, DVec3::Z, DVec3::Y),
+                (DVec3::Y, DVec3::X, -DVec3::Z),
+                (-DVec3::Y, DVec3::X, DVec3::Z),
+                (DVec3::Z, DVec3::X, DVec3::Y),
+                (-DVec3::Z, -DVec3::X, DVec3::Y),
+            ];
+            for (f, (forward, right, up)) in axes.into_iter().enumerate() {
+                let index = 7 + 6 * p + f;
+                transforms.matrices[index] = matrix(perspective_from_axes(
+                    pos,
+                    right,
+                    up,
+                    forward,
+                    NEAR,
+                    point.range_m,
+                    1.0,
+                ))?;
+                active_faces.push(index);
+            }
+        }
+        for (s, spot) in self.spots.iter().enumerate() {
+            light.spots[s] = pack_point(&spot.point)?;
+            let axis = unit(DVec3::from_array(spot.emitter_to_scene), "spot axis")?;
+            light.spots[s].c = [
+                checked(axis.x, "spot axis")?,
+                checked(axis.y, "spot axis")?,
+                checked(axis.z, "spot axis")?,
+                checked(spot.inner_radians.cos(), "spot inner")?,
+            ];
+            light.spots[s].d[0] = checked(spot.outer_radians.cos(), "spot outer")?;
+            let pos = (point64(spot.point.position) - point64(origin)) * k;
+            let (right, up) = basis(axis)?;
+            let tan = spot.outer_radians.tan();
+            for triangle in &triangles {
+                let mut poly = triangle.to_vec();
+                for plane in 0..5 {
+                    poly = clip_polygon(poly, |p| {
+                        let h = p - pos;
+                        let d = h.dot(axis);
+                        match plane {
+                            0 => d * tan + h.dot(right),
+                            1 => d * tan - h.dot(right),
+                            2 => d * tan + h.dot(up),
+                            3 => d * tan - h.dot(up),
+                            _ => spot.point.range_m - d,
+                        }
+                    });
+                }
+                if poly.iter().any(|p| (*p - pos).dot(axis) <= NEAR) {
+                    return Err(source(
+                        "spot near cap",
+                        "relevant triangle intersects the light near cap",
+                    ));
+                }
+            }
+            let index = 3 + s;
+            let packed = matrix(perspective_from_axes(
+                pos,
+                right,
+                up,
+                axis,
+                NEAR,
+                spot.point.range_m,
+                1.0 / tan,
+            ))?;
+            let projector = glam::Mat4::from_cols_array_2d(&packed);
+            for triangle in &triangles {
+                let mut visible = triangle.to_vec();
+                for plane in 0..6 {
+                    visible = clip_polygon(visible, |p| {
+                        let c = vp * p.extend(1.0);
+                        match plane {
+                            0 => c.w + c.x,
+                            1 => c.w - c.x,
+                            2 => c.w + c.y,
+                            3 => c.w - c.y,
+                            4 => c.z,
+                            _ => c.w - c.z,
+                        }
+                    });
+                }
+                visible = clip_polygon(visible, |p| (p - pos).dot(axis));
+                let mut potentially_lit = false;
+                for j in 1..visible.len().saturating_sub(1) {
+                    let t = [visible[0] - pos, visible[j] - pos, visible[j + 1] - pos];
+                    if closest_triangle_squared(t, DVec3::ZERO) < spot.point.range_m.powi(2)
+                        && cone_minimum(t, axis, tan) < 0.0
+                    {
+                        potentially_lit = true;
+                    }
+                }
+                if !potentially_lit {
+                    continue;
+                }
+                // Convex projection bounds contain every source-bound covered
+                // receiver and all nine tap addresses. An unqualified footprint
+                // refuses before writes, even though the sampler clamps.
+                for p in &visible {
+                    let c = projector * p.as_vec3().extend(1.0);
+                    let ndc = c.truncate() / c.w;
+                    if !c.is_finite()
+                        || c.w <= 0.0
+                        || !ndc.is_finite()
+                        || ndc.x.abs() > 1.0 - 2.0 / 1024.0
+                        || ndc.y.abs() > 1.0 - 2.0 / 1024.0
+                        || ndc.z < 0.0
+                        || ndc.z > 1.0
+                    {
+                        return Err(source(
+                            "spot PCF coverage",
+                            "potentially lit visible receiver lacks full f32 nine-tap footprint",
+                        ));
+                    }
+                }
+            }
+            transforms.matrices[index] = packed;
+            active_faces.push(index);
+        }
+        Ok(DirectFrame3D {
+            light,
+            transforms,
+            active_faces,
+            #[cfg(test)]
+            depth_proofs,
+        })
+    }
+}
+
+fn cone_minimum(t: [DVec3; 3], axis: DVec3, tan: f64) -> f64 {
+    let quadratic = |a: DVec3, b: DVec3| a.dot(b) - (1.0 + tan * tan) * a.dot(axis) * b.dot(axis);
+    let value = |p: DVec3| quadratic(p, p);
+    let mut minimum = t.into_iter().map(value).fold(f64::INFINITY, f64::min);
+    for i in 0..3 {
+        let a = t[i];
+        let edge = t[(i + 1) % 3] - a;
+        let aa = quadratic(edge, edge);
+        if aa > 0.0 {
+            let u = -quadratic(a, edge) / aa;
+            if u > 0.0 && u < 1.0 {
+                minimum = minimum.min(value(a + u * edge));
+            }
+        }
+    }
+    let a = t[0];
+    let b = t[1] - a;
+    let c = t[2] - a;
+    let bb = quadratic(b, b);
+    let cc = quadratic(c, c);
+    let bc = quadratic(b, c);
+    let det = bb * cc - bc * bc;
+    if det != 0.0 {
+        let ab = quadratic(a, b);
+        let ac = quadratic(a, c);
+        let u = (-ab * cc + ac * bc) / det;
+        let v = (-ac * bb + ab * bc) / det;
+        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+            minimum = minimum.min(value(a + u * b + v * c));
+        }
+    }
+    minimum
+}
+
+fn closest_triangle_squared(t: [DVec3; 3], p: DVec3) -> f64 {
+    // Closed convex triangle distance, including edges/vertices, not a vertex-
+    // only radius check that could miss an emitter inside a large triangle.
+    let [a, b, c] = t;
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return ap.length_squared();
+    }
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return bp.length_squared();
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return (p - (a + ab * (d1 / (d1 - d3)))).length_squared();
+    }
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return cp.length_squared();
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return (p - (a + ac * (d2 / (d2 - d6)))).length_squared();
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        return (p - (b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))))).length_squared();
+    }
+    let inv = 1.0 / (va + vb + vc);
+    (p - (a + ab * (vb * inv) + ac * (vc * inv))).length_squared()
+}
+
+/// Fixed composition of the SAME R-024 evaluator, with only R-025's admitted
+/// additional face interface and controlled direct/shadow entry points.
+pub(crate) fn shader_source() -> String {
+    shader_source_with_material(super::pbr::PBR_WGSL)
+}
+pub(super) fn shader_source_with_material(material: &str) -> String {
+    let base = material
+        .split("@fragment fn pbr_fragment")
+        .next()
+        .expect("fixed R024 evaluator");
+    let base=base.replace("@location(4) tangent:vec4<f32>\n}","@location(4) tangent:vec4<f32>, @location(5) face_normal:vec3<f32>\n}")
+        .replace("@location(4) @interpolate(perspective,centroid) tangent:vec4<f32>\n}","@location(4) @interpolate(perspective,centroid) tangent:vec4<f32>,\n @location(5) @interpolate(flat) face_normal:vec3<f32>\n}")
+        .replace("o.tangent=v.tangent; return o;","o.tangent=v.tangent; o.face_normal=v.face_normal; return o;");
+    format!("{base}\n{DIRECT_WGSL}")
+}
+
+pub(crate) const DIRECT_WGSL: &str = r#"
+struct Light64 { a:vec4<f32>, b:vec4<f32>, c:vec4<f32>, d:vec4<f32> }
+struct Direct608 { counts:vec4<u32>, splits:vec4<f32>, directional:Light64, points:array<Light64,4>, spots:array<Light64,4> }
+struct Shadow1984 { matrices:array<mat4x4<f32>,31> }
+@group(3) @binding(0) var<uniform> direct:Direct608;
+@group(3) @binding(1) var<uniform> shadow:Shadow1984;
+@group(3) @binding(2) var shadow_2d:texture_depth_2d_array;
+@group(3) @binding(3) var compare_2d:sampler_comparison;
+@group(3) @binding(4) var shadow_cube:texture_depth_cube_array;
+@group(3) @binding(5) var compare_cube:sampler_comparison;
+fn receiver_bias(z:f32,Ng:vec3<f32>,L:vec3<f32>)->f32 {
+ return min(1.0,z+1.0/65536.0+(1.0/4096.0)*max(0.0,1.0-clamp(dot(Ng,L),-1.0,1.0)));
+}
+fn visibility_2d(p:vec3<f32>,Ng:vec3<f32>,L:vec3<f32>,layer:u32)->f32 {
+ let clip=shadow.matrices[layer]*vec4(p,1.0);let ndc=clip.xyz/clip.w;
+ let uv=vec2(0.5+0.5*ndc.x,0.5-0.5*ndc.y);let z=receiver_bias(ndc.z,Ng,L);
+ var count=0.0;
+ for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
+  let observation=compare_2d_tap(uv,layer,z,x,y);
+  count+=observation;
+ }}
+ return count/9.0;
+}
+fn compare_2d_tap(uv:vec2<f32>,layer:u32,z:f32,x:i32,y:i32)->f32 {
+ return textureSampleCompareLevel(shadow_2d,compare_2d,uv+vec2(f32(x),f32(y))/1024.0,i32(layer),z);
+}
+fn owning_face(q:vec3<f32>)->u32 {
+ let a=abs(q);
+ if a.x>=a.y && a.x>=a.z {if q.x>=0.0{return 0u;}return 1u;}
+ if a.y>=a.z {if q.y>=0.0{return 2u;}return 3u;}
+ if q.z>=0.0{return 4u;}return 5u;
+}
+fn chart_u(face:u32)->vec3<f32> {
+ switch face {case 0u:{return vec3(0.0,0.0,-1.0);}case 1u:{return vec3(0.0,0.0,1.0);}
+ case 5u:{return vec3(-1.0,0.0,0.0);}default:{return vec3(1.0,0.0,0.0);}}
+}
+fn visibility_point(h:vec3<f32>,d:f32,Ng:vec3<f32>,L:vec3<f32>,p:u32,far:f32)->f32 {
+ let q=unit_nonzero(h);let U=chart_u(owning_face(q));
+ let T=unit_nonzero(U-dot(U,q)*q);let B=cross(T,q);var count=0.0;
+ for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
+  let tap=unit_nonzero(q+(2.0/512.0)*(f32(x)*T+f32(y)*B));
+  // Each actual displaced ray performs its own native cube-face lookup.
+  let observation=compare_point_tap(tap,d,Ng,L,p,far);
+  count+=observation;
+ }}
+ return count/9.0;
+}
+fn point_reference(tap:vec3<f32>,d:f32,far:f32)->f32 {
+ let major=d*max(max(abs(tap.x),abs(tap.y)),abs(tap.z));
+ return 0.01*(far-major)/(major*(far-0.01));
+}
+fn compare_point_tap(tap:vec3<f32>,d:f32,Ng:vec3<f32>,L:vec3<f32>,p:u32,far:f32)->f32 {
+ return textureSampleCompareLevel(shadow_cube,compare_cube,tap,i32(p),receiver_bias(point_reference(tap,d,far),Ng,L));
+}
+fn view_depth(p:vec3<f32>)->f32 {
+ let wrow=vec3(view.view_projection[0].w,view.view_projection[1].w,view.view_projection[2].w);
+ if any(wrow!=vec3(0.0)){return (view.view_projection*vec4(p,1.0)).w;}
+ let zrow=vec3(view.view_projection[0].z,view.view_projection[1].z,view.view_projection[2].z);
+ return -dot(unit_nonzero(zrow),p-view.camera_relative);
+}
+fn direct_color(i:FragmentIn,s:Surface,N:vec3<f32>,Ng:vec3<f32>)->vec3<f32> {
+ let V=view.camera_relative-i.position;var result=vec3(0.0);
+ if direct.counts.x==1u {
+  let L=unit_nonzero(direct.directional.a.xyz);let z=view_depth(i.position);
+  var cascade=0u;if z>direct.splits.x{cascade=1u;}if z>direct.splits.y{cascade=2u;}
+  let visibility=visibility_2d(i.position,Ng,L,cascade);
+  result+=reflected_brdf(s.base,s.metallic,s.roughness,N,V,L)*max(0.0,dot(N,L))*direct.directional.b.xyz*visibility;
+ }
+ for(var p=0u;p<direct.counts.y;p++){
+  let light=direct.points[p];let delta=light.a.xyz-i.position;
+  let magnitude=max(max(abs(delta.x),abs(delta.y)),abs(delta.z));
+  if magnitude>0.0 {
+   let scaled=delta/magnitude;let d=magnitude*sqrt(dot(scaled,scaled));
+   if d<light.b.w {
+    let L=unit_nonzero(delta);let ratio=d/light.b.w;let r2=ratio*ratio;let w=(1.0-r2*r2)*(1.0-r2*r2);
+    let incident=light.b.xyz*w/max(d*d,light.a.w*light.a.w);
+    let visibility=visibility_point(-delta,d,Ng,L,p,light.b.w);
+    result+=reflected_brdf(s.base,s.metallic,s.roughness,N,V,L)*max(0.0,dot(N,L))*incident*visibility;
+   }
+  }
+ }
+ for(var p=0u;p<direct.counts.z;p++){
+  let light=direct.spots[p];let delta=light.a.xyz-i.position;
+  let magnitude=max(max(abs(delta.x),abs(delta.y)),abs(delta.z));
+  if magnitude>0.0 {
+   let scaled=delta/magnitude;let d=magnitude*sqrt(dot(scaled,scaled));
+   if d<light.b.w {
+    let L=unit_nonzero(delta);let cosine=clamp(dot(light.c.xyz,-L),-1.0,1.0);
+    let t=clamp((cosine-light.d.x)/(light.c.w-light.d.x),0.0,1.0);let cone=t*t*(3.0-2.0*t);
+    if cone>0.0 {
+     let ratio=d/light.b.w;let r2=ratio*ratio;let w=(1.0-r2*r2)*(1.0-r2*r2);
+     let incident=light.b.xyz*w*cone/max(d*d,light.a.w*light.a.w);
+     let visibility=visibility_2d(i.position,Ng,L,3u+p);
+     result+=reflected_brdf(s.base,s.metallic,s.roughness,N,V,L)*max(0.0,dot(N,L))*incident*visibility;
+    }
+   }
+  }
+ }
+ return result;
+}
+@fragment fn direct_fragment(i:FragmentIn,@builtin(front_facing) front:bool)->@location(0) vec4<f32> {
+ let s=surface(i);if material.role_mode.y==1u&&s.alpha<material.mr_ao_cutoff.w{discard;}
+ let f=frame(i,s.normal_sample,front);
+ let Ng=geometric_normal(i,front);
+ return vec4(direct_color(i,s,f.N,Ng)+s.emission,1.0);
+}
+fn geometric_normal(i:FragmentIn,front:bool)->vec3<f32>{
+ var Ng=unit_nonzero(object.normal_to_world*i.face_normal);if !front{Ng=-Ng;}return Ng;
+}
+@fragment fn shadow_fragment(i:FragmentIn) {
+ var base_alpha=1.0;
+ if present(0u){base_alpha=textureSample(base_tex,base_sampler,i.uv0).a;}
+ let alpha=base_alpha*material.base_rgba.a*i.color.a;
+ if material.role_mode.y==1u&&alpha<material.mr_ao_cutoff.w{discard;}
+}
+"#;
+
+#[cfg(test)]
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct DirectProbeInput3D {
+    pub(crate) p: [f32; 4],
+    pub(crate) geometric: [f32; 4],
+    pub(crate) light: [f32; 4],
+    pub(crate) mode: [u32; 4],
+}
+#[cfg(test)]
+pub(crate) use super::raster::direct_compare_probe_for_test;
+
+#[cfg(test)]
+pub(crate) const PROOF_WGSL: &str = r#"
+struct ComparisonInput {p:vec4<f32>,geometric:vec4<f32>,light:vec4<f32>,mode:vec4<u32>}
+struct ComparisonOutput {values:array<vec4<f32>,20>}
+@group(0) @binding(1) var<storage,read> comparison_inputs:array<ComparisonInput>;
+@group(0) @binding(2) var<storage,read_write> comparison_outputs:array<ComparisonOutput>;
+@group(0) @binding(3) var<uniform> fixed_depth_config:vec4<f32>;
+@group(0) @binding(4) var<uniform> direct_observation_header:vec4<u32>;
+// Test-only observations of the actual source interface and SAME production
+// evaluation. The four-group production entry has no observation resources.
+@fragment fn direct_observe_fragment(i:FragmentIn,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{
+ let s=surface(i);if material.role_mode.y==1u&&s.alpha<material.mr_ao_cutoff.w{discard;}
+ let f=frame(i,s.normal_sample,front);let Ng=geometric_normal(i,front);
+ let color=direct_color(i,s,f.N,Ng)+s.emission;
+ let index=u32(i.clip.y)*direct_observation_header.x+u32(i.clip.x);
+ if index<arrayLength(&comparison_outputs){
+  comparison_outputs[index].values[0]=vec4(Ng,1.0);
+  comparison_outputs[index].values[1]=vec4(f.N,select(0.0,1.0,front));
+  comparison_outputs[index].values[2]=vec4(i.face_normal,1.0);
+  comparison_outputs[index].values[3]=vec4(i.position,1.0);
+  comparison_outputs[index].values[4]=i.color;
+  comparison_outputs[index].values[5]=vec4(receiver_bias(0.5,Ng,vec3(0.0,0.0,1.0)),receiver_bias(0.5,f.N,vec3(0.0,0.0,1.0)),s.alpha,1.0);
+  comparison_outputs[index].values[6]=vec4(color,1.0);
+  comparison_outputs[index].values[7]=vec4(f.local_n,length(f.local_n));
+  comparison_outputs[index].values[8]=vec4(f.g,length(f.g));
+  comparison_outputs[index].values[9]=vec4(i.uv0,0.0,0.0);
+ }
+ return vec4(color,1.0);
+}
+@vertex fn fixed_depth_vertex(@builtin(vertex_index) v:u32)->@builtin(position) vec4<f32> {
+ let positions=array<vec2<f32>,3>(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0));return vec4(positions[v],0.5,1.0);
+}
+// A bounded test-owned DEPTH source, not an illumination provider, final pixel
+// upload, shadow implementation or replacement material/tone evaluator.
+@fragment fn fixed_depth_fragment(@builtin(position) p:vec4<f32>)->@builtin(frag_depth) f32 {
+ if fixed_depth_config.y>=4.0{return 0.0;}
+ if fixed_depth_config.y==1.0{return 0.5+1.0/32768.0;}
+ if fixed_depth_config.y==2.0{return fixed_depth_config.z;}
+ if fixed_depth_config.y==3.0 {
+  return 0.125+select(0.0,0.25,p.x>=fixed_depth_config.x*0.5)+select(0.0,0.125,p.y>=fixed_depth_config.x*0.5);
+ }
+ return select(0.25,0.75,p.x>=fixed_depth_config.x*0.5);
+}
+@compute @workgroup_size(1) fn comparison_probe(@builtin(global_invocation_id) id:vec3<u32>) {
+ if id.x>=arrayLength(&comparison_inputs){return;}
+ let p=comparison_inputs[id.x];var total=0.0;var actual=0.0;var q=vec3(0.0);var T=vec3(0.0);var B=vec3(0.0);
+ if p.mode.x==2u {
+  var i:FragmentIn;i.position=p.p.xyz;
+  let s=Surface(vec3(1.0),1.0,1.0,1.0,1.0,vec3(0.0),vec3(0.0,0.0,1.0));
+  comparison_outputs[id.x].values[0]=vec4(direct_color(i,s,p.geometric.xyz,p.geometric.xyz),1.0);
+  return;
+ }
+ if p.mode.x==0u{actual=visibility_2d(p.p.xyz,p.geometric.xyz,p.light.xyz,p.mode.y);}
+ else{q=unit_nonzero(p.p.xyz);let U=chart_u(owning_face(q));T=unit_nonzero(U-dot(U,q)*q);B=cross(T,q);actual=visibility_point(q*p.p.w,p.p.w,p.geometric.xyz,p.light.xyz,p.mode.y,p.light.w);}
+ for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
+  let index=u32((y+1)*3+x+1);var observation=0.0;var tap=vec3(0.0);var reference=0.0;var face=0u;
+  if p.mode.x==0u {
+   let clip=shadow.matrices[p.mode.y]*vec4(p.p.xyz,1.0);let ndc=clip.xyz/clip.w;
+   reference=ndc.z;let uv=vec2(0.5+0.5*ndc.x,0.5-0.5*ndc.y);
+   observation=compare_2d_tap(uv,p.mode.y,receiver_bias(reference,p.geometric.xyz,p.light.xyz),x,y);
+  }else{
+   tap=unit_nonzero(q+(2.0/512.0)*(f32(x)*T+f32(y)*B));reference=point_reference(tap,p.p.w,p.light.w);face=owning_face(tap);
+   observation=compare_point_tap(tap,p.p.w,p.geometric.xyz,p.light.xyz,p.mode.y,p.light.w);
+  }
+  comparison_outputs[id.x].values[1u+index]=vec4(tap,observation);
+  comparison_outputs[id.x].values[10u+index]=vec4(f32(face),reference,receiver_bias(reference,p.geometric.xyz,p.light.xyz),0.0);
+  total+=observation;
+ }}
+ comparison_outputs[id.x].values[0]=vec4(actual,total/9.0,receiver_bias(0.5,p.geometric.xyz,p.light.xyz),f32(owning_face(q)));
+ comparison_outputs[id.x].values[19]=vec4(T,length(B));
+}
+"#;

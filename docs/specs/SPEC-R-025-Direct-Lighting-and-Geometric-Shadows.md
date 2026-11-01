@@ -2,6 +2,8 @@
 
 ## Pre-Flight
 
+This and the following Halcyon Pre-Flight preserve the historical 2026-10-31 draft-authoring task. Their inactive/no-adoption and single-file scope statements are task-time receipts, not current authority; the S1 header and §1 govern present status.
+
 - Objective: Specify the complete architect-selected inactive PbrDirectLightShadowV1 direct-light/geometric-shadow profile, including the supplied six-chart Decision7 topology resolution, while preserving all existing substrate/alpha/target owners.
 - Mandatory startup and authority entry chain completed: Current AGENTS.md, PRE-FLIGHT.md, docs/ENGINEERING.md, PROJECT-ENTRY.md, HAL-002/002A/309 and current R-023/R-024/R-027 read completely once. Exact affected HAL-355/263A/295A/266A/354/357 clauses and live raster/appearance/context/viewport/pass source inspected. This is documentary rendering design; no UI/widget/demo/runtime-bug branch is triggered.
 - Governing authority and status: HAL-002 Foundational supreme, HAL-002A Permanent; HAL-355/263A/295A/266A/354/357 binding and HAL-309 adopted. R-023/R-024/R-027 are inactive proposals. The explicit HAL-R025-DIRECT-LIGHT-SHADOW-ARCHITECTURE-DRAFT-01 mandate authorizes this draft only.
@@ -31,23 +33,25 @@
 
 **Author:** JC  
 **Date:** 2026-10-31  
-**Status:** Draft / Proposed / INACTIVE / NOT BINDING / NOT IMPLEMENTATION-READY  
+**Status:** Adopted / Binding [S1 — PbrDirectLightShadowV1 under HAL-370]  
 **Technical decisions:** Daedalus, HAL-R025-DIRECT-LIGHT-SHADOW-ARCHITECTURE-DRAFT-01 decisions1–13, with HAL-R025-D7-POINT-PCF-TOPOLOGY-DECISION-RESOLUTION  
 **Executor:** Halcyon Actual  
-**Task-specific review/report:** Daedalus  
+**Original design-task reviewer:** Daedalus.  
 **Final owner/veto:** JC  
 **Point-PCF design disposition:** Six-chart deterministic face-local rule selected; ideal nondegeneracy proved in §7.3. Actual f32/cube/PCF/native quality remains OPEN.  
-**Adoption / implementation / GPU / native acceptance:** NOT PERFORMED
+**Adoption:** PERFORMED 2026-10-31 through Daedalus's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
+**Implementation / proof:** NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3 source/numerical/compiler/Device/backend OPEN / S4 native/performance/JC OPEN. NOT IMPLEMENTATION-READY for engineering or user-facing admission.  
+**Current adoption record:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01.
 
 ## 1. Scope, compatibility and bounded profile
 
-The proposed opt-in **PbrDirectLightShadowV1** is compatible only with proposed **PbrMetallicRoughnessRealtimeF32V1** and **HdrSceneColorToneMapV1**. It specifies direct radiometric-RGB-proxy lighting plus geometric visibility from the exact authored scene. It is not spectral accuracy, distributed area transport, environment/GI, photorealism or physical validation.
+The opt-in **PbrDirectLightShadowV1** is compatible only with **PbrMetallicRoughnessRealtimeF32V1** and **HdrSceneColorToneMapV1**. It specifies direct radiometric-RGB-proxy lighting plus geometric visibility from the exact authored scene. It is not spectral accuracy, distributed area transport, environment/GI, photorealism or physical validation.
 
 At most one directional, four point and four spot sources are admitted; each count may be0. Every admitted direct source casts the qualified geometry shadow prescribed here. No implicit sun/lamp/ambient, point-for-spot substitution, missing-light default, unannounced shadow disable, VSM/EVSM, raytracing, SSAO, analytical UI shadow, emissive bounce or blob/contact heuristic is allowed.
 
 When all three counts are0, no R-025 group3, shadow pool/binding/uniform/pass/job or idle demand exists. Independent R-024 emission or separately admitted R-026 work keeps its own identity/cost. No default2D or legacy shader acquires group3, resources or a clock. A nonzero source with zero RGB remains an explicit validated source; zero coefficients cannot conceal stale or missing declared resources.
 
-All requirements below are proposed only. Existing parent law wins until exact adoption; a draft/review/compiler result is not permission to implement. The §7.3 atlas resolves the original global-frame obstruction with declared face-boundary discontinuities, not a guarantee of invisible seams.
+Requirements below are binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records the delegated Daedalus adoption; it grants no S2 engineering permission or S3/S4 proof. The §7.3 atlas resolves the original global-frame obstruction with declared face-boundary discontinuities, not a guarantee of invisible seams.
 
 ## 2. Authority, real baseline and semantic owners
 
@@ -59,9 +63,9 @@ All requirements below are proposed only. Existing parent law wins until exact a
 | HAL-266A §§3–6 | Actual final physical extent/activity and indexed post-Layout/pre-Paint mechanical preparation; no inferred DPR/aspect or new phase. |
 | HAL-295A INV-003–010 | Same private offscreen owner/Device/Queue/front publication and baseline lifetime, no private recovery or surface/graph authority. |
 | HAL-263A §3.2, INV-002/004/005/006/008 | Final preassociated linear sampled Image, unchanged closed ingress/modulation/one alpha. Shadow maps never become public Image. |
-| R-023 §7, inactive | Complete light/caster/model/mask generation association and no2D decorative substitute. |
-| R-024 §§7–8.4, inactive | Exact conservative source/local-frame/normal/BRDF and typed PBR groups0–2; no current light access. |
-| R-027 §§4–13, inactive | Complete finite scene radiance certificate, tone each sample before averaging, separate linear-FP16 final and original-front truth. |
+| R-023 §7, S1 binding under HAL-370 | Complete light/caster/model/mask generation association and no2D decorative substitute. |
+| R-024 §§7–8.4, S1 binding under HAL-370 | Exact conservative source/local-frame/normal/BRDF and typed PBR groups0–2; no current light access. |
+| R-027 §§4–13, S1 binding under HAL-370 | Complete finite scene radiance certificate, tone each sample before averaging, separate linear-FP16 final and original-front truth. |
 | HAL-309 | Source, documentary review, adoption, implementation, GPU output, native observation and JC visual acceptance are distinct. |
 
 Source inspected for this unit: raster.rs:387–456/667–722/1556–1619, appearance.rs:1790–1902/2020–2105, context.rs:896–980/2085–2180, viewport.rs:465–525/1310–1374, custom_render_pass.rs:498–542/611–633. They establish the existing three-group ABI, model/view packing, typed resource/target and Queue/publication seams; they contain no admitted R-025 group3/light/shadow implementation.
@@ -76,7 +80,7 @@ Each complete light request SHALL bind explicit source identity/revision/order, 
 
 Every position used together for attenuation and shadowing must be in one qualified render-relative metric domain before checked f32 GPU admission. Apply calibration consistently to source/receiver/caster positions and corresponding model/view/shadow transforms; directions remain normalized directions. Never mix a metre-valued radius/range with an unconverted scene-unit vector. This is an explicit new profile/source-packing obligation in the future parent admission; current HAL-355/R-024 matrices and legacy shader semantics do not silently change. Calibration is part of complete identity, never hidden in a reserved zero slot or inferred in the shader.
 
-| Quantity | Exact proposed admitted domain |
+| Quantity | Exact admitted domain |
 |---|---|
 | Directional E | Finite channelwise nonnegative RGB irradiance proxy, W/m²; each channel<=4096 |
 | Point/spot I | Finite channelwise nonnegative RGB radiant-intensity proxy, W/sr; each channel<=4096 |
@@ -94,6 +98,10 @@ Source calibration and f32 representability are independent conditions. Even a p
 ## 4. Direct material evaluation and finite support
 
 At each surviving covered sample, use R-024's qualified mapped/back-face-correct shading normal N, view direction V and exact regularized GGX/separable-Smith/Schlick/diffuse response f_material(N,V,L). Use source geometric positions/normals for shadow projection/bias, not a decorative shading normal.
+
+**Binding face-normal resolution, 2026-10-31:** Independent architectural review adopts the following D-present-only interface under JC's express technical delegation and retained veto, coordinated with HAL-370 §3.1/§8 and R-024 §8.4.3. For each original indexed/unindexed source triangle, promote its admitted f32 p0,p1,p2 to f64 and compute the existing winding-validated unit N_face=unit(cross(p1-p0,p2-p0)). Checked f32 conversion must retain finite components/nonzero length usable under the proper checked model normal matrix, without a guessed epsilon or fallback. In original triangle/index order, a D-only mechanical GPU expansion copies three canonical PbrVertex52 corners and supplies three IDENTICAL local N_face Float32x3 values in a second stride12 stream. Draw this expansion NONINDEXED; original semantic mesh/handles/generation and D=0 packing remain unchanged. A shared source vertex may belong to different source faces; its separate expanded corners retain each true original triangle identity. Both buffers, metadata/uploads and current/old/in-flight generations are charged before writes.
+
+D-only vertex input location5 carries that face normal; matching VS-output/FS-input location5 vec3<f32> uses exactly `@interpolate(flat)` without a sampling modifier. Existing locations0/1/3/4 remain perspective-centroid and2 perspective-center. Compute N_geometric_world=unit(Object112.normal_to_world*N_face_local); negate ONLY for a double-sided back-facing receiver, retaining source orientation on the front and existing back-culling for single-sided geometry. Equal normal copies make provoking-vertex choice and lawful clipping preserve face identity. Geometric N serves shadow/bias terms; R-024 shading Ni/mapped N alone serves BRDF. No centroid derivative, shading-N substitution, primitive_index feature, new uniform/binding/group or source pixel-center restriction is admitted. The original separately authorized private R-025 S2 unit continues; this amendment grants no public S3/native S4 claim.
 
 ~~~text
 direct_rgb = sum_j [
@@ -203,11 +211,13 @@ V_shadow = count(passing nine comparisons) / 9
 
 N_geometric and L must be actually qualified unit directions; guard dot/normal domain and proper face/source attribution. This is receiver bias only, not a new arbitrary raster depth bias. A normal valid dot in[-1,1] bounds the additive bias by33/65536 before min1. The model is a declared finite geometric-shadow approximation; it does not prove exact ray visibility or absence of acne/leaks.
 
+Here N_geometric is EXACTLY §4's flat source-winding face normal after true normal-matrix transformation and receiving-side reversal, not a vertex shading normal or derivative of centroid position. Mandatory counterexample: N_geometric=(0,0,1), legal smooth Ni=(3/5,0,4/5), L=+Z, model I,k=1, z_receiver=1/2, stored depth=1/2+1/32768. Correct bias delta is1/65536=5/327680, below stored-minus-receiver10/327680: GreaterEqual returns0. Substituting Ni gives21/327680 and incorrectly returns1. Actual pinned shader/Device PCF observations must prove0 versus1; ideal arithmetic alone does not close the gate.
+
 The selected count-of-nine rule requires exactly nine independent Boolean point-depth comparison observations, each returning0 or1 at LOD0, followed by their sum divided by9. At each prescribed directional/spot grid tap or §7.3 point-cube tap, one qualified comparison-sampling observation supplies one Boolean. The normalized point tap retains its explicit per-tap cube-face lookup and face-axis depth reference; no tap is relocated or re-anchored.
 
-Both proposed group3/b3 and group3/b5 SHALL use this SAME exact comparison-sampler state:
+Both group3/b3 and group3/b5 SHALL use this SAME exact comparison-sampler state:
 
-| Sampler property | Required proposed value |
+| Sampler property | Required value |
 |---|---|
 | compare | GreaterEqual: depth_ref=z_compare versus the stored reverse-Z texel |
 | magFilter / minFilter / mipmapFilter | Nearest / Nearest / Nearest |
@@ -222,7 +232,7 @@ The Depth32Float2D-array and cube-array maps remain single-mip. No bilinear comp
 
 Visibility is in[0,1] and can only attenuate a qualified direct contribution. A disabled/absent light contributes0, never an unshadowed placeholder. Unavailable/stale/unsupported maps, invalid tap addresses, bad near/far/face projection or mismatched source identity refuse; clamping/wrapping/out-of-range API behavior is not a proof of valid visibility.
 
-All contact effects are consequences of these same current caster/receiver maps and bias/PCF. No analytical2D SDF, ambient silhouette, decorative blob or automatic “contact” darkening term is admitted. PCF/cascade/contact quality must be falsified on real geometry and native output, not named correct by a draft.
+All contact effects are consequences of these same current caster/receiver maps and bias/PCF. No analytical2D SDF, ambient silhouette, decorative blob or automatic “contact” darkening term is admitted. PCF/cascade/contact quality must be falsified on real geometry and native output, not named correct by documentary adoption.
 
 ### 7.3 Point-PCF: fixed six-chart face-local frame
 
@@ -299,11 +309,13 @@ complete changed-dependency shadow-depth writes
 
 No independent shadow publication, partial color front or new-light/old-shadow mixture. A compatible last-good front keeps its original complete tuple; an incompatible front is withdrawn. Source acceptance/preparation/submit/commit/GPU completion/native presentation remain distinct. GPU readback is not runtime source admission or a post-publish success/failure rewrite.
 
-## 9. Proposed typed PBR group3 ABI
+## 9. Typed PBR group3 ABI
 
-This is a DISTINCT opt-in PBR layout, not current source, a legacy layout change, public raw WGSL or a light assignment in R-024. Existing proposed PBR groups0–2 remain separately governed; the native four-group boundary admits no automatic extra R-026 group.
+This is a DISTINCT opt-in PBR layout, not current source, a legacy layout change, public raw WGSL or a light assignment in R-024. S1-adopted PBR groups0–2 remain separately governed; the native four-group boundary admits no automatic extra R-026 group.
 
-| Binding | Exact proposed resource |
+The D-only vertex/interstage addition is §4's two streams52+12, six vertex attributes and six user varyings/19 scalar components: original locations0–4 unchanged, supplemental input5 Float32x3 and matching output/input5 flat vec3<f32>. Actual max_vertex_buffers>=2, max_vertex_attributes>=6, max_inter_stage_shader_components>=19 and all existing buffer/format/budget limits must pass BEFORE candidate allocation/upload/writes. This adds no group3 field and does not relax any bound below. D=0 keeps original52/five/16 and zero supplemental geometry resources/cache work; legacy36 is untouched.
+
+| Binding | Exact resource contract |
 |---|---|
 | group3/b0 | DirectLightBlock, read-only uniform,608-byte payload |
 | group3/b1 | ShadowTransformBlock, read-only uniform,1984-byte payload |
@@ -341,7 +353,7 @@ ShadowTransformBlock has exactly31 column-major mat4x4<f32>, stride64, alignment
 | 3+s, s0..3 | Spot s; depth2D layer3+s |
 | 7+6*p+f, p0..3/f0..5 | Point p face f; cube p/layer6*p+f |
 
-Unused matrix slots are zero and never indexed as valid projections. Actual stage visibility, private depth-pass face selection, mask evaluation and non-aliasing attachments must be proved by the exact admitted controlled programs/layouts; source/Device validation cannot be inferred from these byte counts. Both uniforms require actual binding-size/offset/alignment/in-flight-slot and aggregate stage-limit checks. R-026's future environment schema must coordinate within the same four-group limit and cannot reinterpret this version's fields.
+Unused matrix slots are zero and never indexed as valid projections. Actual stage visibility, private depth-pass face selection, mask evaluation and non-aliasing attachments must be proved by the exact admitted controlled programs/layouts; source/Device validation cannot be inferred from these byte counts. Both uniforms require actual binding-size/offset/alignment/in-flight-slot and aggregate stage-limit checks. R-026's S1-adopted environment schema must coordinate within the same four-group limit and cannot reinterpret this version's fields.
 
 At least one light reserves the entire two-pool set and associated bindings/capacity. All-zero direct source reserves NONE: no dummy group3, map, comparison sampler or light buffer may appear on that path. The concrete program/layout must prove this absence without changing R-024 emission/indirect or the legacy shader ABI.
 
@@ -367,7 +379,7 @@ All resources use the existing Device/Queue/context, typed generations and lease
 
 The source integration owner supplies truthful issuer/domain/combination evidence; Halcyon mechanically validates its exact tuple and admitted model. Certificate representation/source admission, actual f32 margins and real furniture applicability remain OPEN, not a fabricated Rust API. No per-pixel CPU/GPU readback, post-publish relabel or60000 clamp substitutes for proof.
 
-## 11. Proposed paired invariants and prohibitions
+## 11. Paired invariants and prohibitions
 
 **INV-R025-LIGHTS.** Complete immutable source counts/kinds/order and every descriptor are explicit, bounded and current; all admitted lights own qualified geometry shadows.  
 **FORBID-R025-LIGHTS.** No implicit light/ambient/GI, invalid-to-absent default, spot substitution, stale source or silent shadow disable.
@@ -405,9 +417,11 @@ The source integration owner supplies truthful issuer/domain/combination evidenc
 **INV-R025-PROOF.** Architect-selected equations/atlas and ideal nondegeneracy, source/certificate, host/ABI/compiler/GPU/native and JC quality acceptance are separately recorded.  
 **FORBID-R025-PROOF.** No adoption or runtime support from a draft, source coefficients, compiled shader, statistics, screenshot golden or ideal arithmetic.
 
-## 12. Exact future parent-extension and compatibility matrix
+## 12. Exact S1 parent-extension and compatibility matrix
 
-| Owner / clauses | Required independently adopted future admission; none changed here |
+HAL-370 §8 and HAL-355 §17.1 adopt only the exact optional deviations below; existing HAL-354/357/266A/295A/263A/309 boundaries are preserved, not amended. The first extended request version is unlinked flat-only and refuses linked G1. S2 authorization, source integration and actual proof remain required; no runtime support is established.
+
+| Owner / clauses | S1-coordinated obligation and remaining engineering/proof |
 |---|---|
 | HAL-002/002A | Preserve sole ownership/IDs/immutable semantics/read phases/sovereignty. No new clock, generic registry, peer reference or constitutional exception. |
 | HAL-355 §§6.1–6.5/8 | Exact calibrated render-relative light/receiver/caster/projection qualification and shadow source domain; no legacy unit/matrix/ray/depth change. |
@@ -420,10 +434,10 @@ The source integration owner supplies truthful issuer/domain/combination evidenc
 | HAL-266A §§3–6 | Actual current physical metrics/activity, indexed mechanical preparation, read-only Paint; fixed shadow resolution does not become target/DPR authority. |
 | HAL-295A INV-003–010 | Same private offscreen/Device/Queue/final Image publisher, enqueue before swap/registration, no graph/surface/recovery or independent shadow publication. |
 | HAL-263A §3.2, INV-002/004/005/006/008 | Only R-027 fixed linear-FP16 display-LDR final crosses existing qualified Image ingress; shadow/HDR scene resources never do. No alpha/gamma repair or new2D pass. |
-| R-023 §7, inactive | Source-qualified light/caster/mask/model coherence, real moving-object/contact proof; no R-013 decorative2D equivalence. |
-| R-024 §§5/7–8.4, inactive | Same factors/channel/mask/normal domain/regularized BRDF and proposed PBR groups0–2; current source/producer/f32/parent proof still OPEN. |
-| R-027 §§4–13, inactive | Complete<=60000 source bound, sceneN1|4/no HDR resolve, per-sample tone then average, fixed linear-FP16 final[1], exact finite target/front publication. |
-| [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), separate inactive Draft | World-aligned source-qualified E and independent static two-bounce G use proposed b6–b10; R-025 b0–b5 remain unchanged. Coordinate eight Direct/E/G cases, including zero-direct cases, within four groups; AO affects only indirect diffuse and complete source-certified radiance includes all actual terms. Producer, parent, numerical/backend/native gates remain OPEN; no implicit environment/GI/ambient is supplied here. |
+| R-023 §7, S1 binding under HAL-370 | Source-qualified light/caster/mask/model coherence, real moving-object/contact proof; no R-013 decorative2D equivalence. |
+| R-024 §§5/7–8.4, S1 binding under HAL-370 | Same factors/channel/mask/normal domain/regularized BRDF and S1-adopted PBR groups0–2; current source/producer/f32/backend proof still OPEN. |
+| R-027 §§4–13, S1 binding under HAL-370 | Complete<=60000 source bound, sceneN1|4/no HDR resolve, per-sample tone then average, fixed linear-FP16 final[1], exact finite target/front publication. |
+| [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), separate S1 binding feature under HAL-370 | World-aligned source-qualified E and independent static two-bounce G use b6–b10; R-025 b0–b5 remain unchanged. Coordinate eight Direct/E/G cases, including zero-direct cases, within four groups; AO affects only indirect diffuse and complete source-certified radiance includes all actual terms. S2 authorization and producer/numerical/backend/native gates remain OPEN; no implicit environment/GI/ambient is supplied here. |
 | HAL-309 | No automatic adoption, implementation-ready claim, test/native acceptance or successor from this document. |
 
 The point-frame rule is now exactly the architect-selected §7.3 atlas. No inactive parent/helper name/industry convention changes it. Topology closure is not parent adoption, source implementation or f32/native proof.
@@ -438,6 +452,7 @@ No test/source/shader/GPU work is executed in this unit.
 | Math / appearance/raster | Exact R-024 response/direct/AO/emission partition; spot center/penumbra/outside cubic, directional split order/endpoints, guarded normalization/grazing cases; actual f32 margins. |
 | Projection / raster/backend | HAL-355 winding/reverse-Z/Greater/clear0 and GreaterEqual bias, point1/666 versus radial1/999, all six frame centers/12 edge ties/8 corners/opposites, base-frame preservation and cross-face taps, atlas discontinuities, near-cap/cascade/target coverage. |
 | Point comparison / raster/backend | For adjacent stored depth texels0.25 and0.75 with depth_ref0.5, §7.1 point observations SHALL return1 and0 respectively. A LINEAR compare can mix those tests to a fractional value (e.g.0.5 at the midpoint), which is not one admitted Boolean. At an exact nearest-texel edge tie either Boolean may be selected, never a fractional result. Validate both b3/b5 states, 2D/spot and cross-face point taps, and exactly nine independent0/1 observations summed/9 on the pinned compiler/Device/backend; no executed proof is claimed here. |
+| Geometric face / geometry/raster/backend | Prove original triangle/index order, exact deindex copies and identical per-face f32 normal triples on adjacent shared-index triangles with different faces. Actual Naga25/wgpu25/Device validates52+12/two buffers/six attributes, matching flat location5/19 scalars and unchanged original qualifiers; executes N1/N4 clipping/partial coverage, proper positive nonuniform normal transform and double-sided back-face reversal. Run §7.1's exact bias witness through real PCF: geometric normal comparison0, deliberately incorrect shading-N probe1. The earlier hypothetical centroid-derivative quad witness is ideal only, not an observed Metal sample pattern. Preserve D=0 five/16, zero work, all R-024/R-027 regressions and independent shading N. |
 | ABI / context/backend | Reflect608/1984, all fields/zero slots,31 matrix/layer/cube indices, exact sampler nine-test semantics, all-zero group3 absence and aggregate Device/stage/layer/format/limit validation in Naga25/wgpu25. |
 | Shadow source / viewport | Off-camera opaque/mask occluders, material alpha cutoff/texture change, moving furniture/light invalidation, no old map with fresh source; view-only directional versus unchanged local-light reuse. |
 | Resource/lifetime | Entire fixed pools,2592 per live slot plus real overhead/in-flight history,31 face/draw bounds/9 per light, refusal without downgrade, target collapse/retirement/mount/device failures and original last-good provenance. |
@@ -447,7 +462,7 @@ Actual GPU pixel/sample observation belongs in existing owner tests/backend fixt
 
 | Gate | Current status / actual missing evidence |
 |---|---|
-| BLOCK-R025-PARENT | OPEN — exact independently adopted parent/profile/source interfaces and concrete engineering admission. |
+| BLOCK-R025-PARENT | Exact parent/profile/source contract S1 ADOPTED under HAL-370; OPEN — separate S2 authorization, concrete integration and actual S3 owner/Device compatibility proof. |
 | BLOCK-R025-SOURCE-CALIBRATION | OPEN — truthful source units/completeness, metric conversion/geometry/mask/view/coverage and real producer representability. |
 | BLOCK-R025-RADIANCE | OPEN — complete R-024/direct/R-026/emission source certificate and actual f32 response bound; no60000 clamp/readback. |
 | BLOCK-R025-DEVICE-ABI | OPEN — actual Naga25/wgpu25 controlled programs, four-group/stage/layer/format/sampler/usage/limits and zero-use absence. |
@@ -455,7 +470,7 @@ Actual GPU pixel/sample observation belongs in existing owner tests/backend fixt
 | BLOCK-R025-RESOURCE-LIFETIME | OPEN — finite real reservation/work/in-flight generations, dependency reuse, same-Queue transaction/current target and compatible old-front integration. |
 | BLOCK-R025-CONSUMER-NATIVE | OPEN — complete real consumer inputs/native frames, actual material/light/shadow/contact quality and JC visual acceptance. |
 
-The complete selected design, including the topology resolution, is documented; all implementation/parent/source/backend/native gates remain OPEN. No source/parent/R-026/R-028 work follows from this draft or report.
+The complete selected design, including the topology resolution, is Adopted / Binding [S1] under HAL-370. S2 authorization and all implementation/source/backend/native proof gates remain OPEN; no source work or successor follows from adoption.
 
 ## 14. Documentary verification and evidence references
 

@@ -4,12 +4,16 @@
 **Supervising architect/verifier:** Daedalus, historical review  
 **Executor:** Halcyon Actual, Codex thread  
 **Date:** 2026-10-31  
-**Status:** Draft / Proposed / INACTIVE / NOT BINDING / NOT IMPLEMENTATION-READY / NOT ADOPTED  
-**Implementation status:** Not implemented or tested by this document. No GPU, backend or native conformance claimed.  
+**Status:** Adopted / Binding [S1 — PbrEnvironmentIndirectV1 under HAL-370]  
+**Adoption:** PERFORMED 2026-10-31 through coordinated S1 technical adoption under JC's express decision delegation; JC retains final veto.  
+**Adoption record:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01.
+**Implementation status:** NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3 source/numerical/compiler/Device/backend OPEN / S4 native/performance/JC OPEN. NOT IMPLEMENTATION-READY for engineering or user-facing admission.  
 **Layer:** Optional specialized 3D environment/material evaluation and source-qualified static diffuse transport  
 **Design provenance:** HAL-R026-ENVIRONMENT-INDIRECT-LIGHTING-DRAFT-01, corrected by HAL-R026-EG-WORLD-FRAME-ADMISSION-RESOLUTION-01. JC retains final ownership and veto.
 
-## Pre-Flight
+## Pre-Flight — historical original authoring record, 2026-10-31
+
+This and the following Halcyon Pre-Flight retain the original inactive-draft task and single-file scope. The current header and §1 supersede their status statements only; original source/proof receipts remain historical.
 
 - Objective: Produce one complete inactive environment/indirect contract with the architect-fixed E/G algorithms, world-frame admission, ABI, finite bounds, lifetime and proof obligations.
 - Standing objective: Complete the finite R-023 through R-028 native-quality architecture without changing existing engine behavior.
@@ -47,24 +51,24 @@
 
 Let D mean at least one separately admitted R-025 direct source. D/E/G have exactly eight finite presence combinations (§8). E=G=0 has no R-026 resource, bind, pass, allocation, scan, job or idle cost, whether D is present or not. Retiring previously live resources remains necessary lifetime work.
 
-This is a proposed companion to PbrMetallicRoughnessRealtimeF32V1, PbrDirectLightShadowV1 and HdrSceneColorToneMapV1. All MUST/SHALL statements describe the selected future contract only, conditional on exact parent adoption and separate implementation admission. No existing baseline appearance or 2D consumer is migrated.
+This is an S1 binding companion to PbrMetallicRoughnessRealtimeF32V1, PbrDirectLightShadowV1 and HdrSceneColorToneMapV1 within [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records the express delegated Daedalus decision; no S2 engineering permission or S3/S4 proof follows. No existing baseline appearance or 2D consumer is migrated.
 
 Distant IBL does not evaluate scene occlusion or interreflection. G requires separately proved source geometry/material/visibility transport. A plausible sampled cube or six numbers establishes neither.
 
 ## 2. Authority, actual baseline and owners
 
-| Boundary | Current owner and evidence | R-026 proposed role |
+| Boundary | Current owner and evidence | R-026 S1 role |
 |---|---|---|
 | Semantics, physical calibration, scene/light meaning | Application/producer; HAL-355 §§3.3–4 | Consume attributable immutable facts; never infer them from rendering. |
 | Widget/tree identity, phases and sovereignty | HAL-002/002A | No new UI owner, peer reference, semantic GPU callback or phase. |
 | Flat geometry/model/view and typed leases | HAL-355 §§3.5–3.8,7–8 | Extend complete qualification, not a scene hierarchy. |
-| Material/evaluator | R-024 §§5–8, inactive | Preserve roles, r_eff, local-frame-first normal and BRDF; add only selected indirect approximation. |
-| Direct sources/shadows | R-025 §§3–10, inactive | Preserve b0–b5, calibrated source and shadow truth. No E/G-created direct source. |
+| Material/evaluator | R-024 §§5–8, S1 binding under HAL-370 | Preserve roles, r_eff, local-frame-first normal and BRDF; add only selected indirect approximation. |
+| Direct sources/shadows | R-025 §§3–10, S1 binding under HAL-370 | Preserve b0–b5, calibrated source and shadow truth. No E/G-created direct source. |
 | Target, GPU execution and publication | HAL-266A, HAL-295A, HAL-355 §§10–13 | Existing per-target participant, Device/Queue and one final Image publisher. |
-| HDR bound/coverage/final transfer | R-027 §§4–9, inactive; HAL-263A binding | Supply complete bounded scene radiance, then unchanged proposed tone-before-average and linear-FP16 final. |
+| HDR bound/coverage/final transfer | R-027 §§4–9, S1 binding under HAL-370; HAL-263A binding | Supply complete bounded scene radiance, then unchanged tone-before-average and linear-FP16 final. |
 | Status and proof | HAL-309 §2 | Draft, source support, compiler/GPU proof and JC quality acceptance remain distinct. |
 
-Live source at the inspected baseline has legacy groups0–2 only: `raster.rs:387–456`. Its ObjectBlock visibility is VERTEX only; R-024's PBR fragment visibility is still a proposal. `appearance.rs:1811–1860` defines View80 and Object112 without E/G orientation. `content.rs:59–62,80–131` exposes only Rgba8Unorm/Rgba8UnormSrgb 2D texture content, not these float cube assets. `viewport.rs:465–525` owns existing target/depth/MSAA resources; `custom_render_pass.rs:611–634` fixes the legacy final texture to gpu.format. None establishes environment, static GI, new float asset leases or R-027 implementation.
+Live source at the inspected baseline has legacy groups0–2 only: `raster.rs:387–456`. Its ObjectBlock visibility is VERTEX only; R-024's PBR fragment visibility is S1 adopted but not implemented. `appearance.rs:1811–1860` defines View80 and Object112 without E/G orientation. `content.rs:59–62,80–131` exposes only Rgba8Unorm/Rgba8UnormSrgb 2D texture content, not these float cube assets. `viewport.rs:465–525` owns existing target/depth/MSAA resources; `custom_render_pass.rs:611–634` fixes the legacy final texture to gpu.format. None establishes environment, static GI, new float asset leases or R-027 implementation.
 
 Halcyon owns future mechanical validation/shading/resource lifetime. The independent producer owns original asset decoding, orientation, semantic units, preintegration, source patches and transport. No renderer callback discovers or repairs that source.
 
@@ -166,7 +170,7 @@ There is no N_G transform. Source owns spatial patch partition and mapping; a la
 
 Affected source geometry/model/material/light/environment/visibility/patch changes make the bake stale. Complete dependency attribution must include relevant offscreen geometry as source data; rendering visibility is not a substitute. No delayed repair, automatic rebake, silent G removal or dynamic bounce-response claim is admitted.
 
-## 6. Exact proposed indirect evaluation
+## 6. Exact indirect evaluation
 
 Use R-024's resolved linear base c, metallic m, AO and emission without reinterpretation:
 
@@ -234,13 +238,13 @@ R-027 still requires a conservative COMPLETE pre-write certificate for every cov
 
 The actual certificate issuer, source-domain validator and f32/FP16/backend margins require future source/parent admission and executed evidence. Missing or unprovable certificate refuses before any candidate write. No 60000 clamp, per-pixel CPU enumeration, synchronous GPU readback error or post-publish failure relabel is selected.
 
-## 8. Fixed proposed ABI and eight presence variants
+## 8. Fixed ABI and eight presence variants
 
 ### 8.1 Preserved and extended bindings
 
 R-024 groups0/1/2 remain View80, Object112 and Material64 with their exact selected bytes/stages. No frame data is hidden in them. R-025 group3 b0–b5 retain their exact Light608/ShadowTransform1984/depth-array/cube-array/comparison-sampler contract.
 
-| Group3 binding | Proposed exact resource / presence |
+| Group3 binding | Exact resource / presence |
 |---|---|
 | b0 | R-025 DirectLightBlock608, only D |
 | b1 | R-025 ShadowTransformBlock1984, only D |
@@ -334,7 +338,7 @@ Inactive/zero/retired targets perform no extension allocation/growth/upload/pass
 
 ## 10. Currentness, source refusals and absence truth
 
-| Changed or failed fact | Exact proposed outcome |
+| Changed or failed fact | Exact outcome |
 |---|---|
 | Original/world mapping unknown or changes | Reject unknown mapping; a changed world-axis interpretation invalidates both E and G derived outputs. |
 | Foreign G6 only, without transport field/proof | Unsupported/unresolved G admission; no shader normal rotation, coefficient repair or false G omission. |
@@ -373,7 +377,7 @@ The arithmetic cases below are exact ideal evaluation fixtures CONDITIONAL on in
 
 10. **Sampled IBL is not source proof.** A finite cube and A/B table may pass simple numeric-domain checks and look plausible yet lack original orientation, matching prefilter/LUT integration or producer revision. They refuse E source admission. Likewise unknown GI source frame or six values without transport provenance cannot claim two-bounce GI. A compiled shader, source file, renderer image or native appearance proves neither physical measurement nor transport correctness.
 
-## 12. Proposed invariant/prohibition pairs
+## 12. Invariant/prohibition pairs
 
 **INV-R026-OWNER.** Producer owns content/meaning/preintegration/bake; existing Halcyon 3D owner alone validates/mechanically shades and publishes.  
 **FORBID-R026-OWNER.** No hidden scene/light/GI semantic owner, renderer source callback, physical inference, peer widget or second runtime.
@@ -419,26 +423,28 @@ The arithmetic cases below are exact ideal evaluation fixtures CONDITIONAL on in
 
 ## 13. Exact parent/dependency compatibility matrix
 
-| Owner / exact affected boundary | What stays authoritative | Separately required before implementation |
+HAL-370 §8/HAL-355 §17.1 supply the exact S1 opt-in extensions; existing HAL-354/357/266A/295A/263A/309 boundaries are unchanged. S2 authorization and actual producer/CPU/f32/compiler/Device/native evidence remain separate.
+
+| Owner / exact affected boundary | What stays authoritative | S1 contract and remaining implementation proof |
 |---|---|---|
 | HAL-002/002A | Sole ownership/IDs, immutable values, phases and sovereignty | No constitutional exception proposed; qualify source/technical decisions without semantic GPU authority. |
 | HAL-355 §§3.3–4,6.1–6.3 | Checked world/local/render-relative and application/engine roles | Express canonical E/G source-world association and precision/producer qualification in the opt-in profile, not a new global coordinate owner. |
-| HAL-355 §§7–8.4,11–13 | Typed nonwrapping leases, complete flat source/model, front lifecycle and finite budgets | Adopt new float cube/cube-array/LUT content/resource admission, per-draw G source association and complete E/G generations/limits; current Rgba8 2D Texture3D is insufficient. |
-| HAL-355 §§9.1–9.5 | Exact legacy ABI, controlled shader and pipeline identity | Separately adopt distinct R-024/R-025/R-026 controlled PBR family, exact group3 variants/112-byte block and actual format/stage/limit proof. Legacy three groups/wrapper remain unchanged. |
+| HAL-355 §§7–8.4,11–13 | Typed nonwrapping leases, complete flat source/model, front lifecycle and finite budgets | S1 adopts new float cube/cube-array/LUT content/resource admission, per-draw G source association and complete E/G generations/limits; current Rgba8 2D Texture3D is insufficient. |
+| HAL-355 §§9.1–9.5 | Exact legacy ABI, controlled shader and pipeline identity | S1 adopts the distinct R-024/R-025/R-026 controlled PBR family and exact group3 variants/112-byte block; actual format/stage/limit proof remains OPEN. Legacy three groups/wrapper remain unchanged. |
 | HAL-355 §§10.1–10.5,11,13,17 | Current target/submission/front/absence; lighting/environment/HDR excluded from baseline | Exact scoped optional feature/resource/target admission; R-027 internal final-format/HDR changes remain its separate dependency. No blanket non-goal relaxation. |
 | HAL-354 §4.1, mounted publication and §4.4 | One lawful Update/source publication before mechanical preparation | Coordinate any extended complete public tuple/currentness transfer explicitly; existing G1 is not silently widened or changed. |
 | HAL-357 §§2,4,6–8 | Optional checked lowering to one complete flat HAL world | If composition participates, preserve complete world/source/patch association at flat boundary; no semantic domain interpretation or renderer traversal. |
 | HAL-266A §§3–6 | Exact immutable current target, indexed GPU-local preparation, Image-only Paint | Qualify E/G resources/work with target/current lifetime in the existing boundary; no extra preparation, Timeline or source mutation. |
 | HAL-295A §§3.2–3.4 and INV-008 | Private same-Queue writer, swap/registration and lifetime | Keep one complete publisher; R-027's separate profile-specific final-format admission and real ordered resource retirement proof. |
 | HAL-263A §3.2, INV-002/004/005/006/008 | Final sampled premultiplied-linear Image, closed ingress, one alpha modulation | E/G/material textures do not enter Image normalization; R-027 final association/filter proof, no new ingress/repair selected here. |
-| HAL-309 §2 and status/proof clauses | Declared status, source truth and executed evidence remain distinct | Keep this proposal inactive until exact owner/JC adoption; no code, runtime or visual claim from document review. |
-| R-023 §§7–13, inactive | Distinct IBL/GI, finite leases/targets, complete light/material/output seams | This file supplies selected E/G design; parent/material/direct/output/producer/native gates remain OPEN. No R-023 edit. |
-| R-024 §§5–8.4/10, inactive | Roles, regularized r_eff, guarded world normal, Material64/PBR stream | Prove actual selected material/source/f32 path; no new tangent/normal transfer or material default. |
-| R-025 §§3,8–10, inactive | Direct/shadow source+meters, exact b0–b5,54,525,952-byte pool | Coordinate independent direct-absent/E/G-present group3 cases; R-025 data/algorithm/budgets untouched. |
-| R-027 §§4–9/11–13, inactive | Complete<=60000 certificate, per-sample tone/coverage and fixed linear-FP16 final | Real complete source/integration certificate, actual f32/format/filter/front proof and parent adoption; no output algorithm change. |
-| [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md), separate inactive Draft | Distinct PbrTextureMipSamplingF32V2 for role-correct 2D material mip chains, complete immutable chain generations and six MIN modes; unchanged R-024 V1 material evaluator/one-mip normal contract | Separate parent/V2 admission and producer/sampled/backend/native/performance proof remain OPEN. R-026 E's eight independent one-mip cubes, diffuse cube and LUT are explicitly excluded; their existence does not establish general mip support. |
+| HAL-309 §2 and status/proof clauses | Declared status, source truth and executed evidence remain distinct | Record delegated S1 adoption separately from ungranted S2 engineering and unexecuted S3/S4 proof; no code, runtime or visual claim from adoption. |
+| R-023 §§7–13, S1 binding under HAL-370 | Distinct IBL/GI, finite leases/targets, complete light/material/output seams | This file supplies selected E/G design; S2 authorization and material/direct/output/producer/native proof gates remain OPEN. |
+| R-024 §§5–8.4/10, S1 binding under HAL-370 | Roles, regularized r_eff, guarded world normal, Material64/PBR stream | Prove actual selected material/source/f32 path; no new tangent/normal transfer or material default. |
+| R-025 §§3,8–10, S1 binding under HAL-370 | Direct/shadow source+meters, exact b0–b5,54,525,952-byte pool | Coordinate independent direct-absent/E/G-present group3 cases; R-025 data/algorithm/budgets untouched. |
+| R-027 §§4–9/11–13, S1 binding under HAL-370 | Complete<=60000 certificate, per-sample tone/coverage and fixed linear-FP16 final | Real complete source/integration certificate, actual f32/format/filter/front proof; parent scope is S1 adopted; no output algorithm change. |
+| [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md), separate S1 binding feature under HAL-370 | Distinct PbrTextureMipSamplingF32V2 for role-correct 2D material mip chains, complete immutable chain generations and six MIN modes; unchanged R-024 V1 material evaluator/one-mip normal contract | Parent/V2 S1 adoption is performed; S2 authorization and producer/sampled/backend/native/performance proof remain OPEN. R-026 E's eight independent one-mip cubes, diffuse cube and LUT are explicitly excluded; their existence does not establish general mip support. |
 
-No direct parent, sibling R document, source, test, manifest or consumer is edited by this proposal. Parent extension is required, not already granted by a feature name or a review receipt.
+HAL-370 §8 defines the exact opt-in parent deltas acknowledged by HAL-355 §17.1; no feature name or ordinary review receipt supplies authority by itself. Current S1 adoption changes documentary authority only, not source, tests, manifest or consumer behavior.
 
 ## 14. Future proof oracles and remaining OPEN gates
 
@@ -458,7 +464,7 @@ All executions below are FUTURE obligations, not tests added/run here.
 
 | Gate | Current disposition / required owner |
 |---|---|
-| BLOCK-R026-PARENT | OPEN — exact coordinated HAL-355/source/material/direct/HDR/target/publication adoption and separate engineering authorization; no parent permission from this Draft. |
+| BLOCK-R026-PARENT | Exact coordinated parent/source/material/direct/HDR contract S1 ADOPTED under HAL-370; OPEN — separate S2 authorization, concrete integration and actual S3 owner/target/publication compatibility proof. |
 | BLOCK-R026-SOURCE-WORLD | Architecture SELECTED, producer proof OPEN — original-to-exact-world mapping, actual cube convention and transport-derived world G6, no six-lobe-only rotation fallback. |
 | BLOCK-R026-E-PRODUCER | OPEN — identified real source/preintegration/LUT generation, bounded work/error and supported-domain evidence. |
 | BLOCK-R026-G-PRODUCER | OPEN — executed finite two-bounce transport, patch/source mapping, static invalidation and world projection proof; no dynamic GI claim. |
@@ -478,13 +484,13 @@ The world-frame representation gap is architecturally resolved; it is not proof 
 | R-025 §3:71–92; §9:289–333 | Explicit metric/world light source and exact direct-only group3 resources; no runtime E/G orientation. |
 | R-027 §4:94–118; §8:295–315 | Complete source radiance and target association, fixed FP16 output/resource/absence obligations. |
 | [appearance.rs](../../src/three_d/appearance.rs):1811–1860 | Actual View80/Object112 contents; no environment/GI frame slot. |
-| [raster.rs](../../src/three_d/raster.rs):387–456 | Current legacy groups0–2 and vertex-only ObjectBlock visibility, not this proposed four-group family. |
+| [raster.rs](../../src/three_d/raster.rs):387–456 | Current legacy groups0–2 and vertex-only ObjectBlock visibility, not the S1-adopted four-group family. |
 | [content.rs](../../src/three_d/content.rs):59–62,80–131; [context.rs](../../src/three_d/context.rs):896–980 | Current2D Rgba8 content and context/kind/slot/generation ownership; new float assets need admission. |
 | [viewport.rs](../../src/three_d/viewport.rs):465–525,1310–1374 | Existing private target/depth and encode/same-owner swap/complete commit. |
 | [custom_render_pass.rs](../../src/renderer/custom_render_pass.rs):611–634 | Current legacy gpu.format final allocation; R-027's different profile final remains unimplemented. |
 
 Documentary verification checks whole-file readback, links,14 matched INV/FORBID pairs,8 presence cases, exact bytes/offsets/equations, original rotated-frame witness and all new world-source rules. It is not Cargo, shader compilation, GPU execution, a GI bake, native presentation or measured performance.
 
-Explicitly excluded: runtime GI bake/solver, path/ray tracing, probe discovery/update, dynamic local-geometry reflections, import/decoder, normal mip generation, extra glTF coordinates, skybox, scene-geometry environment occlusion/shadows, general translucency, multiple scattering, changed direct model and dynamic-GI quality. General mip/LOD/filter quality stays with prospective R-028.
+Explicitly excluded: runtime GI bake/solver, path/ray tracing, probe discovery/update, dynamic local-geometry reflections, import/decoder, normal mip generation, extra glTF coordinates, skybox, scene-geometry environment occlusion/shadows, general translucency, multiple scattering, changed direct model and dynamic-GI quality. General mip/LOD/filter quality stays with the separate S1-adopted R-028 V2 contract.
 
-Only this file is authored. R-023/024/025/027, all HAL parents and the independent TagInput change remain outside this unit. No stage/commit/push or successor is authorized. Next legitimate boundary is independent review by Daedalus, with JC's veto retained. **R-026 is NOT ADOPTED, NOT IMPLEMENTATION-READY and confers no runtime authority.**
+The original drafting unit was limited to this document and did not authorize changes to related specifications or implementation. Current disposition: **Adopted / Binding [S1] under HAL-370; NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3–S4 OPEN / NOT IMPLEMENTATION-READY**. JC retains final veto.

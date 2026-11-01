@@ -2,7 +2,7 @@
 
 ## Pre-Flight
 
-This pre-flight records the original authoring unit. Its original source receipt and the historical adversarial receipt in §17 are retained. The current paired architect decision lock/dual-space correction, beforeimages and mandatory pre-flight are in §18.
+This pre-flight and the following Halcyon Pre-Flight record the historical original authoring unit. Its original source receipt and the historical adversarial receipt in §17 are retained; §18 preserves the subsequent decision-lock/dual-space authoring receipt. Their task-time inactive/no-adoption statements do not override the current S1 header and §1.
 
 - Objective: Specify one optional, domain-neutral 3D visual-quality extension foundation over HAL-355, with explicit parent-contract dependencies and source-to-native proof gates. This unit creates a draft, not a renderer or an implementation task.
 - Mandatory startup and authority entry chain completed: Entire current AGENTS.md, PRE-FLIGHT.md, docs/ENGINEERING.md, PROJECT-ENTRY.md, HAL-002 and HAL-002A read. Applicable HAL-355, HAL-357, HAL-295A, HAL-266A, HAL-263A and adopted HAL-309 read; HAL-000 §11 and HAL-354's Update/publication boundary checked. All 20 existing R-series filenames and declared statuses inspected, including the relevant R-013, R-021 and R-022 bodies. No bug correction, widget interaction, example modification or guide migration is undertaken; those conditional branches are not triggered.
@@ -33,34 +33,34 @@ This pre-flight records the original authoring unit. Its original source receipt
 
 **Author:** JC  
 **Date:** 2026-10-31  
-**Status:** Draft / Proposed / INACTIVE / NOT BINDING  
+**Status:** Adopted / Binding [S1 — foundational optional visual architecture under HAL-370]  
 **Layer:** Optional 3D visual-quality extension architecture  
 **Technical decision source:** Daedalus task HAL-R-023-3D-VISUAL-RENDERING-EXTENSION-ARCHITECTURE-01  
-**Supervising Daedalus:**  
 **Related source work:** Vera.  
 **Final owner and veto:** JC  
-**Adoption:** NOT PERFORMED  
-**Implementation and backend conformance:** NOT ESTABLISHED BY THIS DOCUMENT  
-**Implementation readiness:** NOT IMPLEMENTATION-READY — R-024's named profile, ABI and corrected ideal local-frame-first solution are now selected proposed design; remaining parent/producer/integration/f32/Naga/backend/consumer/native gates are distinguished in §13.1.  
-**Current correction / required report:** HAL-R024-ARCH-DECISIONS-LOCK-01 with HAL-R024-D3-D5-DUAL-SPACE-CERTIFICATE-CORRECTION-02; Daedalus for these tasks only. Original supervisory identifiers and §17 are historical provenance.
+**Adoption:** PERFORMED 2026-10-31 through Daedalus's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
+**Implementation and proof:** NOT IMPLEMENTED; S2 NOT AUTHORIZED; S3 source/numerical/compiler/Device/backend and S4 native/performance/JC proof OPEN.  
+**Implementation readiness:** NOT IMPLEMENTATION-READY for engineering or user-facing capability admission; the selected architecture is binding, while the remaining gates are distinguished in §13.1.  
+**Current adoption record:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01. Earlier decision-lock/correction identifiers retain historical provenance.
 
 ## 1. Purpose, scope and status gate
 
-HAL-355 already supplies the retained, typed, depth-correct offscreen 3D substrate. It deliberately excludes a material/lighting/shadow/environment/HDR/mipmap system. A modern indoor view needs those capabilities to have explicit owners and compatible contracts before engineering can introduce them. Replacing the substrate or hiding new inputs in its fixed appearance ABI would defeat that boundary.
+HAL-355 already supplies the retained, typed, depth-correct offscreen 3D substrate. Its BASELINE deliberately excludes a material/lighting/shadow/environment/HDR/mipmap system. A modern indoor view needs those capabilities to have explicit owners and compatible contracts before engineering can introduce them. Replacing the substrate or hiding new inputs in its fixed appearance ABI would defeat that boundary.
 
-R-023 proposes the common architecture for optional visual-quality extensions: one complete immutable render intent, mechanical engine evaluation, finite typed resources, current target qualification, atomic front publication and the existing Image composition seam. Feature-specific mathematical models, public contracts and implementation admissions belong to separately reviewed subordinate units.
+R-023 defines the common architecture for optional visual-quality extensions: one complete immutable render intent, mechanical engine evaluation, finite typed resources, current target qualification, atomic front publication and the existing Image composition seam. Feature-specific mathematical models and contracts belong to the coordinated R-024–028 scopes; implementation admissions remain separate.
 
 The first demonstrable vertical is a modest native indoor room with actual textured floor, walls and furniture, source-qualified lights, and shadows that respond to moving occluders. It is not a promise of photorealism, physically validated dimensions, indoor collision/Walk, offline path tracing or a game engine. Opaque and alpha-mask geometry come first. Glass and general fractional translucency are deferred and receive no authority here.
 
-All MUST/SHALL/FORBID language below is **proposed contract text only**. Existing binding authority wins now and after any future R-023 adoption unless its exact owning clauses are separately and expressly extended or amended. Adopting R-023 alone would not activate R-024–028, approve their unresolved technical choices, implement them, or relax HAL-355.
+All MUST/SHALL/FORBID language below is binding at S1 within [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's narrow acknowledgment. HAL-370 §1 records Daedalus's affirmative adoption under JC's express acceptance delegation; JC did not thereby personally review the technical SPECs and retains final veto. This coordinated decision adopts R-023–028 together, not by inheritance from R-023. Constitution and all unextended parent boundaries remain controlling. S1 supplies no S2 engineering grant, implemented capability or S3/S4 proof.
 
 ## 2. Governing authorities and existing R-series boundary
 
-| Authority | Exact declared status / affected scope | Relationship to this draft |
+| Authority | Exact declared status / affected scope | Relationship to this S1 contract |
 |---|---|---|
 | [HAL-002](SPEC-HAL-002-Constitution-and-Architectural-Invariants.md), §§2–5, 8–10 | Foundational; immutable except explicit amendments | Permanent retained ownership, IDs, snapshots, phase separation and sovereignty remain intact; no constitutional amendment is proposed. |
 | [HAL-002A](SPEC-HAL-002A-Constitution-Amendment-Guidelines.md), §2.2 | Permanent Appendix | No non-amendable principle may be weakened. |
-| [HAL-355](SPEC-HAL-355-Native-3D-Rendering-Substrate.md), §§3–17 | Adopted / Binding | Sole baseline 3D substrate; explicit future profile extensions must obey §11 below. |
+| [HAL-355](SPEC-HAL-355-Native-3D-Rendering-Substrate.md), §§3–17 | Adopted / Binding | Sole baseline 3D substrate; §17.1 acknowledges only HAL-370 §8's opt-in exceptions. §11 below preserves the exact boundaries. |
+| [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md), §§1/4–8/12–13 | Adopted / Binding [S1] | Exact coordinated family/source/metric/ABI/final-format exceptions and stage gates; no S2 grant. |
 | [HAL-357](SPEC-HAL-357-Shared-3D-Spatial-Domain-Composition.md), §§1–2, 4.2, 6–8, 12 | Adopted / Binding | Optional one-level producer composition still lowers before flat raster preparation; it does not admit lights, a renderer hierarchy or new material ABI. |
 | [HAL-354](SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md), §4.1 | Binding | Existing Update/cadence, complete immutable publication, mounted G1 transfer and proportional invalidation are preserved. |
 | [HAL-295A](SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md), §§2–4 | Adopted / Binding | Admitted offscreen ownership, same Queue, enqueue/swap/publication, privacy and baseline device lifetime. |
@@ -71,13 +71,13 @@ All MUST/SHALL/FORBID language below is **proposed contract text only**. Existin
 | [R-021](SPEC-R-021-RoundedRect-Pipeline-Contract.md), §3 | Active (Binding) | 2D RoundedRect routing/scissor contract remains untouched. |
 | [R-022](SPEC-R-022-SDF-RoundedRect-Pipeline.md), §§1, 6–10 | Draft | Its proposed 2D pipeline does not become binding through R-023. |
 
-The paired HAL-363/364 provisions marked Proposed inside existing documents remain inactive. R-023 imports no historical-capture, choreography, device-epoch or execution permission from them. Camera/gesture conflicts and pre-Update target-eligibility proposals remain separate; this draft resolves neither.
+The paired HAL-363/364 provisions marked Proposed inside existing documents remain inactive. R-023 imports no historical-capture, choreography, device-epoch or execution permission from them. Camera/gesture conflicts and pre-Update target-eligibility proposals remain separate; this contract resolves neither.
 
 The full filename/status inventory is in §16. Status testimony in that inventory is not a fresh implementation or runtime audit of those 2D systems.
 
 ## 3. Current verified baseline — source facts, not native proof
 
-The following is the inspected HAL-355 baseline at the exact working-tree hashes in §15. It is not evidence that any proposed extension is implemented or that a backend is conforming.
+The following is the inspected HAL-355 baseline at the exact historical working-tree hashes in §15. It is not evidence that an S1-adopted extension is implemented or that a backend is conforming.
 
 | Boundary | Existing authority and actual source | Consequence for extension work |
 |---|---|---|
@@ -91,9 +91,9 @@ The following is the inspected HAL-355 baseline at the exact working-tree hashes
 | Target/preparation | HAL-266A §§3–6; `custom_render_prepare.rs:177–253`; `widget_tree.rs:1393–1435`; `app.rs:3267–3275` | Final logical geometry and renderer metrics determine activity/physical render extent. Indexed participants prepare before Paint. Local zero coverage can be inactive even when the root target is positive. This says nothing new about a navigation consumer's earlier eligibility. |
 | Publication/composition | HAL-355 §§10.4–11.6; `viewport.rs:1250–1372, 1442–1479, 1502–1528`; `custom_render_pass.rs:518–542`; `app.rs:18952–19008` | Submitted offscreen writes precede swap/registration and committed state. Paint emits ordinary target-bound full-UV WHITE Image. Normal compile/render/output submission remains engine-owned. Call sites do not prove GPU completion, scan-out or visual acceptance. |
 
-HAL-355 §17 explicitly excludes lighting/PBR/shadows/environment, asset loaders/mip generation and HDR/tone mapping from baseline. Those are extension admission boundaries, not evidence that normals, UVs, textures or depth are absent. No glTF/GLB importer or decoded-image file format is supplied by this draft; applications must deliver validated resource content through an independently admitted producer.
+HAL-355 §17 explicitly excludes lighting/PBR/shadows/environment, asset loaders/mip generation and HDR/tone mapping from baseline. HAL-355 §17.1/HAL-370 §8 now admit only the named opt-in contracts, without implementing them or changing those baseline exclusions. These boundaries are not evidence that normals, UVs, textures or depth are absent. No glTF/GLB importer or decoded-image file format is supplied by this contract; applications must deliver validated resource content through an independently admitted producer.
 
-## 4. Proposed ownership and integration contract
+## 4. Ownership and integration contract
 
 The extension SHALL retain this single ownership chain:
 
@@ -121,7 +121,7 @@ This is an ownership sequence, not a new public API or extra frame phase. “One
 | Final Image color/alpha/composition | HAL-263A and existing Image/compositor owners | Deliver already conforming sampled content; no repair or tone map in generic 2D. |
 | Cadence, Timeline and invalidation | Existing App/HAL-354/HAL-021 owners | Consume published values; no private clock, worker policy or wake loop. |
 
-## 5. Proposed immutable input and stage truth
+## 5. Immutable input and stage truth
 
 A visual-quality request SHALL be complete and immutable for its declared rendering profile. Its qualification SHALL bind the exact source/context, structural snapshot and geometry generations, complete model state, view, material/texture/sampler generations, authored light/environment values, mechanical quality/color policy and target-compatible preparation. No invented Rust carrier is specified here.
 
@@ -140,23 +140,23 @@ The feature contract SHALL define complete mechanical coherence, not claim that 
 
 The observable stages remain distinct: source admitted; request accepted; target prepared; GPU writes enqueued; front published/tuple committed; renderer composed/submitted/presented; actual visible result observed. An accepted request is not a committed image; submission is not GPU completion or proof of display.
 
-## 6. Proposed materials and texture-role boundary
+## 6. Materials and texture-role boundary
 
-R-024's prospective metallic-roughness material scope SHALL explicitly own base color, tangent/normal interpretation, roughness, metallic, occlusion and emissive roles. Admission must bind every used channel/resource and any required geometry semantic to the exact material generation. Missing required data, unsupported representation or stale/cross-context resource is a typed refusal, not an invisible substitute.
+R-024's S1-adopted metallic-roughness material scope SHALL explicitly own base color, tangent/normal interpretation, roughness, metallic, occlusion and emissive roles. Admission must bind every used channel/resource and any required geometry semantic to the exact material generation. Missing required data, unsupported representation or stale/cross-context resource is a typed refusal, not an invisible substitute.
 
 Color roles and numeric data roles SHALL be distinguished before sampling:
 
 - Base/albedo color and emissive color must declare their source encoding and decode into the admitted linear-light working representation exactly once.
 - Normal, roughness, metallic and occlusion channels are numeric data. They must not receive an sRGB color decode or Image alpha normalization merely because their bytes are stored in a texture.
 - Existing vertex-color values remain linear numeric `b/255` under HAL-355 §8.1. Texture storage interpretation cannot silently reinterpret them.
-- R-024 now selects PbrMetallicRoughnessRealtimeF32V1: declared effective roughness max(source r,.045), conservative source cones/normal texture/scale domain, fragment-LOCAL Gram–Schmidt before L^-T/L dual transforms, a52-byte opt-in tangent stream and a dedicated typed material family. Producer-side default MikkTSpace is selected for eligible missing-TANGENT glTF normal maps. Absent normal role bypasses tangent/TBN work. These are inactive profile choices, not current baseline features; producer execution, f32/Naga/backend conformance and exact parent adoption remain OPEN.
+- R-024 selects PbrMetallicRoughnessRealtimeF32V1: declared effective roughness max(source r,.045), conservative source cones/normal texture/scale domain, fragment-LOCAL Gram–Schmidt before L^-T/L dual transforms, a52-byte opt-in tangent stream and a dedicated typed material family. Producer-side default MikkTSpace is selected for eligible missing-TANGENT glTF normal maps. Absent normal role bypasses tangent/TBN work. These are S1 binding opt-in choices, not current baseline features; S2 authorization, producer execution and f32/Naga/backend conformance remain OPEN.
 - Opaque/mask classification retains alpha-one surviving fragments and explicit discard. Alpha in a material texture does not authorize general translucent geometry.
 
 The current single texture/sampler can serve its admitted baseline role. It SHALL NOT be repurposed through undeclared binding arrays, ownerless global bindings, shader tricks or an invented packing scheme to claim the new multi-channel contract. A changed material ABI or geometry stream must be expressly admitted alongside its HAL-355 dependency; existing baseline appearances keep their ABI and behavior.
 
-Mip construction/filtering for each role must preserve that role's interpretation under R-028. Color, normals and scalar data cannot be assumed to share one correct reduction merely because they share storage dimensions. This draft chooses neither channel packing nor a mip-generation algorithm.
+Mip construction/filtering for each role must preserve that role's interpretation under R-028. Color, normals and scalar data cannot be assumed to share one correct reduction merely because they share storage dimensions. R-024/R-028 own the selected channel/filter algorithms; this foundation adds no alternative.
 
-## 7. Proposed light, shadow and environment boundary
+## 7. Light, shadow and environment boundary
 
 Application-authored light and environment inputs SHALL be explicit immutable values with attributable source, revision and lifetime. The application owns their placement, intended meaning and relationship to its content. Halcyon owns only validated mechanical evaluation. The feature-specific contract must state coordinate, intensity/unit, finite-value and color interpretation; neither rendered brightness nor a geometry scale may establish physical truth.
 
@@ -168,7 +168,7 @@ R-026 SHALL distinguish environment radiance/IBL from direct lights, and IBL fro
 
 The selected shadow and indirect algorithms, light kinds/counts, units, update dependencies and quality limits belong to the later architect-owned contracts. R-023 assigns their owners and proof obligations without selecting an algorithm or allowing implementation to decide one silently.
 
-## 8. Proposed resources, targets and failure transaction
+## 8. Resources, targets and failure transaction
 
 All additional textures, samplers, buffers, material/light/environment values, pipelines, shader modules, intermediate attachments and in-flight work SHALL remain explicitly owned by the existing 3D context/view infrastructure. Public ownership remains typed context/kind/slot/nonwrapping generation plus lease, not raw wgpu resources or caller-supplied binding authority.
 
@@ -184,11 +184,11 @@ Typed outcomes SHALL distinguish invalid source/representation, stale identity/r
 
 If the old complete front remains compatible, HAL-355's `FailedWithLastGood` truth remains: old front and every associated material/light/model/view identity stay old; requested failure is separately visible. An incompatible target or ended lifetime withdraws the front. One target's failure cannot reattribute or corrupt another target or block unrelated 2D output.
 
-## 9. Proposed HDR and final Image seam
+## 9. HDR and final Image seam
 
 Current HAL-355 baseline output stays finite linear RGB clamped to [0,1], alpha 1 for surviving samples, transparent clear and coverage-derived premultiplied front. Its direct surface-compatible target and sample-1/4 resolve path SHALL remain unchanged for baseline consumers.
 
-Any HDR scene-color capability requires R-027 and the explicit HAL-355 extensions in §11. The same admitted color/HDR/tone-mapping chain is also a prerequisite to physically based indoor **quality acceptance whenever the required valid scene radiance exceeds [0,1]**, even if an experiment never allocates an HDR attachment. Clamping that radiance through the baseline wrapper before the chain loses the response and cannot establish the target quality. Explicitly limited LDR experiments remain possible only under their separately admitted scope and must be labeled as such; they do not close this quality gate. R-024 §8.3 carries the same dependency. Radiance representation, attachment formats, exposure and tone-mapping policy are not supplied by this draft. The admitted extension SHALL own exactly one explicit scene-color-to-final-color transform before the existing Image composition seam. Generic UI/Image composition must not tone-map the scene again or tone-map ordinary 2D colors as a side effect.
+Any HDR scene-color capability requires R-027 and the explicit HAL-355 extensions in §11/HAL-370 §8. The same admitted color/HDR/tone-mapping chain is also a prerequisite to physically based indoor **quality acceptance whenever the required valid scene radiance exceeds [0,1]**, even if an experiment never allocates an HDR attachment. Clamping that radiance through the baseline wrapper before the chain loses the response and cannot establish the target quality. Explicitly limited LDR experiments remain possible only under their separately admitted scope and must be labeled as such; they do not close this quality gate. R-024 §8.3 carries the same dependency. R-027 owns the selected radiance representation, attachment formats, exposure and tone-mapping policy. The admitted extension SHALL own exactly one explicit scene-color-to-final-color transform before the existing Image composition seam. Generic UI/Image composition must not tone-map the scene again or tone-map ordinary 2D colors as a side effect.
 
 The final registered front SHALL sample as premultiplied linear RGBA under HAL-263A, with zero RGB at zero alpha; viewport tint remains straight-linear opaque WHITE. Storage sRGB encoding/decoding, linear-light computation, tone mapping, coverage/resolve and alpha association must have an explicit ordered derivation and actual production-path proof. “sRGB” without a declared boundary is insufficient.
 
@@ -196,7 +196,7 @@ A nonlinear tone curve applied blindly to coverage-premultiplied RGB need not pr
 
 Material color input is not an Image publication. HAL-263A's high-level straight-sRGB-to-premultiplied normalization must not be applied to every 3D albedo/normal/data texture. Conversely a low-level final front is already conforming when registered: Image cannot repair it or multiply texture alpha twice. A new operative Image ingress requires explicit amendment of HAL-263A INV-004's closed set.
 
-## 10. Proposed invariant/prohibition pairs
+## 10. Invariant/prohibition pairs
 
 **INV-R-023-AUTHORITY.** Every feature requires separately accepted exact feature and affected-parent authority before engineering admission; authority, source implementation, backend conformance and JC visual acceptance are independent states.  
 **FORBID-R-023-AUTHORITY.** No draft/status inheritance, self-adoption, implicit parent override, or activation of R-024–028/HAL-363/364 through this document.
@@ -242,11 +242,11 @@ Material color input is not an Image publication. HAL-263A's high-level straight
 
 ## 11. Exact parent-extension and compatibility matrix
 
-“Required” below means a later separately authorized coordinated contract is a prerequisite to implementation. It is not a request to edit those parents in this unit. A preserving extension may leave a parent's normative body unchanged only when an explicit review proves it stays inside that body's admitted boundary; an actual contradiction requires an exact amendment before code.
+The exact opt-in authority cuts below are adopted through HAL-370 §8 and HAL-355 §17.1. HAL-263A/295A/266A retain their existing contracts: the same private publisher and preassociated-linear Image seam require no new ingress or parent amendment. S2 engineering authorization and actual source/backend proof remain prerequisites; a later real owner contradiction still requires exact resolution before code.
 
-| Prospective capability | Exact current controlling clauses | Required later authority; unchanged seam |
+| Selected capability | Exact controlling baseline clauses | S1-coordinated contract; unchanged seam |
 |---|---|---|
-| Multi-texture typed material and independent parameters | HAL-355 §§6.1, 8.1–8.4, 9.1 (including no independent parameters), 9.1.1, 9.2–9.5, 13–14, 17 | R-024 §§7/8.2/8.4 select the named realtime profile, source-domain proof, tagged LegacyAppearance OR PbrMaterial,52-byte stream, local normal/tangent varyings and64-byte group2 b0 plus5role textures/5samplers. PBR-only ObjectBlock112 visibility becomes VERTEX\|FRAGMENT; current baseline group1 remains VERTEX. Exact coordinated parent adoption, concrete integration/capacities and f32/Naga/Device proof remain OPEN. Fixed baseline/controlled resources/offscreen privacy unchanged. |
+| Multi-texture typed material and independent parameters | HAL-355 §§6.1, 8.1–8.4, 9.1 (including no independent parameters), 9.1.1, 9.2–9.5, 13–14, 17 | R-024 §§7/8.2/8.4 select the named realtime profile, source-domain proof, tagged LegacyAppearance OR PbrMaterial,52-byte stream, local normal/tangent varyings and64-byte group2 b0 plus5role textures/5samplers. PBR-only ObjectBlock112 visibility becomes VERTEX\|FRAGMENT; current baseline group1 remains VERTEX. Coordinated parent adoption is S1 PERFORMED; S2 authorization, concrete integration/capacities and f32/Naga/Device proof remain OPEN. Fixed baseline/controlled resources/offscreen privacy unchanged. |
 | Independent light input and direct mechanical lighting | HAL-355 §§3.5/3.7, 8.3–8.4, 9.1–9.4, 10.4–10.5, 11–13, 17 | R-025 plus explicit HAL-355 complete input, shader and light-resource/work extension. HAL-266A §§3.4/4 and INV-005/014 consume already-authorized inputs only; preserve Update/preparation cut and admit no semantic callback. HAL-295A INV-007 preserves application sovereignty. |
 | Shadow resources and multiple offscreen passes | HAL-355 §§6.5, 9.4–9.5, 10.1/10.3–10.5, 11, 13–14, 17; HAL-295A §3.2 and INV-003/005/006/008; HAL-266A §§3.2–3.4/4 and INV-001/003/005/007/010 | R-025 explicitly extends HAL-355's target/pass/ABI/budget contract and defines any private shadow-depth convention without changing baseline reverse-Z. Coordinated HAL-295A/266A compatibility admission must keep every pass participant-owned, same-Queue, inside existing preparation and before final publication. Renderer-owned graph access/new callbacks remain forbidden; if required, STOP for an exact parent amendment. |
 | Environment resources, IBL and a GI approach | HAL-355 §§7–10, 11, 13–14, 17; HAL-295A INV-003/007/008; HAL-266A §§3.4/4, INV-005/007 | R-026 plus exact HAL-355 resource-dimension/sampler/binding/input/work extension, and coordinated offscreen/target compatibility review. A current 2D appearance texture is not an environment/cubemap or GI API. No private continuous transport scheduler is admitted. |
@@ -255,17 +255,17 @@ Material color input is not an Image publication. HAL-263A's high-level straight
 | Complete extension request and optional domain producer | HAL-355 §§3.5–3.8, 8.3–8.4, 11.2; HAL-357 §§1–2, 4.2, 6–8; HAL-354 §4.1; HAL-266A INV-014 | Each feature admission must close its actual immutable input/public transfer boundary. If it changes the flat tuple or optional composition metadata, expressly coordinate HAL-355/357 and affected HAL-354/266A scope. Do not infer extension carriage from existing flat G1 or require synthetic domains for flat consumers. |
 | New device feature, recovery or runtime topology | HAL-355 §§7.4, 14–15, 17; HAL-295A runtime scope and INV-009 | Not authorized by this roadmap. Optional device negotiation, generic recovery or split runtime needs its actual parent owner decision; no feature may force it into baseline or 2D device creation. |
 
-The first five feature scopes cannot be implemented by merely labeling the current fragment function “PBR.” Their contracts must explicitly resolve the exact fixed ABI, output, resource and target clauses above. R-023 leaves those clauses binding and unchanged.
+The first five feature scopes cannot be implemented by merely labeling the current fragment function “PBR.” HAL-370 §8 resolves their exact S1 ABI/output/resource/target exceptions; all baseline clauses remain binding and unchanged for unopted consumers. Real implementation and conformance remain unperformed.
 
-## 12. Prospective decomposition and staged conformance
+## 12. Feature ownership and staged conformance
 
 ### 12.1 Subordinate scope ownership only
 
-The architect-selected feature scopes below now each have a separate file: [R-024](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md), [R-025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md), [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md) and [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md). All six documents, including this nonbinding R-023 foundation, remain Draft / Proposed / INACTIVE / NOT BINDING / NOT ADOPTED / NOT IMPLEMENTATION-READY. File existence or documentary review is not feature adoption, implementation or proof. Numbering identifies independent feature ownership, not execution or acceptance order: R-027's admitted color/HDR/tone-map chain must precede any earlier-numbered feature's indoor quality acceptance that needs out-of-range scene radiance. No unadopted dependency may be bypassed; these separate inactive drafts do not activate this roadmap.
+The architect-selected scopes in [R-024](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md), [R-025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md), [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md) and [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md), together with this R-023 foundation, are Adopted / Binding [S1] under HAL-370. Adoption was an express delegated Daedalus decision, not an inference from file existence or documentary review. All remain NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3–S4 OPEN / NOT IMPLEMENTATION-READY. Numbering identifies independent feature ownership, not execution or acceptance order: R-027's admitted color/HDR/tone-map chain must precede any earlier-numbered feature's indoor quality acceptance that needs out-of-range scene radiance. No required authority, engineering or proof gate may be bypassed.
 
-| Feature SPEC | Separate feature scope (current draft status above) | Admission dependencies |
+| Feature SPEC | Separate S1 binding feature scope | Remaining engineering/proof dependencies |
 |---|---|---|
-| [R-024 — Typed PBR Metallic-Roughness Materials and Textures](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md) | PbrMetallicRoughnessRealtimeF32V1; r_eff=max(r,.045), local-frame-first GS/dual-transform certificate, qualified tangent profile, 52-byte geometry/64-byte material ABI and producer-side default MikkTSpace route | Selected architecture and ideal math remain INACTIVE. Exact parent/ABI adoption and integration, actual producer output, source f32 margins and Naga/Device/backend/target/native proof remain OPEN. Baseline and one-mip V1 normal semantics unchanged. |
+| [R-024 — Typed PBR Metallic-Roughness Materials and Textures](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md) | PbrMetallicRoughnessRealtimeF32V1; r_eff=max(r,.045), local-frame-first GS/dual-transform certificate, qualified tangent profile, 52-byte geometry/64-byte material ABI and producer-side default MikkTSpace route | Selected architecture and exact parent/ABI exceptions are S1 binding. S2 authorization/integration, actual producer output, source f32 margins and Naga/Device/backend/target/native proof remain OPEN. Baseline and one-mip V1 normal semantics unchanged. |
 | [R-025 — Direct Lighting and Geometric Shadows](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md) | PbrDirectLightShadowV1; at most one directional/four point/four spot sources, geometry shadows with PCF9, six-chart point-PCF D7 and 54,525,952-byte fixed logical depth pools | Requires admitted R-024 material/local-frame evaluation, calibrated complete light/caster/mask source, group3 b0–b5 within four groups, finite complete radiance and shadow/pass/front ownership. Parent, producer, numerical/backend/native proof remain OPEN; R-027 precedes quality needing radiance>1. R-013 supplies no substitute. |
 | [R-026 — Environment and Indirect Lighting](SPEC-R-026-Environment-and-Indirect-Lighting.md) | PbrEnvironmentIndirectV1; world-qualified distant E with six 32² irradiance faces, eight independent one-mip 128² specular cubes and 128² BRDF LUT; independent source-baked STATIC two-bounce diffuse GI6; group3 b6–b10 and eight Direct/E/G static variants | Exact source-world canonicalization, producer preintegration/static transport, same R-024 material policy, conditional bindings within four groups, complete certified radiance and finite lifetime/resources remain required. Parent, producer, f32/backend/native proof remain OPEN. No implicit ambient or dynamic GI; R-027 precedes quality needing radiance>1. |
 | [R-027 — HDR Scene Color and Tone Mapping](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md) | HdrSceneColorToneMapV1; per-covered-sample tone before coverage averaging and fixed single-sample LINEAR Rgba16Float display-LDR final | Complete <=60000 scene-radiance certificate, exact parent/internal-format/ABI/target/pass admission and actual f32/FP16/filter/Device/backend/native proof remain OPEN. Required before HDR storage and indoor quality acceptance needing radiance beyond [0,1]; final premultiplied-linear Image and native surface ownership remain distinct. |
@@ -277,7 +277,7 @@ The first indoor-materials/shadows vertical uses only the separately admitted de
 
 | Gate | Required evidence and falsifiable outcome | Nearest actual owner / proof limit |
 |---|---|---|
-| C0 — Exact authority and source | Reviewed feature text, exact parent extension/amendment decisions, source/manifest/ABI revision and independent engineering admission | Governing owners/JC; this draft alone passes none of the feature gates. |
+| C0 — Exact authority and source | Reviewed feature text, exact parent extension/amendment decisions, source/manifest/ABI revision and independent engineering admission | Governing owners/JC; S1 records the exact authority decision only, not the remaining source/S2/proof requirements. |
 | C1 — Immutable admission and lifetime | Complete geometry/model/view/material/light/environment/policy association; equal/no-op behavior; current generations/leases; finite admission refusal on intended supported ingress; removal/in-flight retirement without history growth | Existing `src/tests/three_d_context.rs`, `three_d_geometry.rs`, `three_d_snapshot.rs`, `three_d_domain.rs`, `three_d_viewport.rs`; CPU proof is not rendering proof. |
 | C2 — Shader, transfer and real GPU stages | Exact PBR family/ABI/stage and role transfer; actual sampling; source cones/normal blue/scale certificate; LOCAL normal/tangent interpolation/GS and dual-transform counterexample oracle; source r=0 versus r_eff=.045, safe cancelled visibility and actual f32 margins; mask/depth/sidedness. Light/HDR/mips only if admitted | `three_d_appearance.rs`, `three_d_raster.rs`, `three_d_backend.rs` and actual resource/pass owners. Selected ideal proof, parsing, layout arithmetic and regular coefficients are not actual Naga/device/native conformance. |
 | C3 — Real native indoor vertical | One real canonical App::run room with actual glTF-origin furniture decoded into admitted resources and separately source-qualified consumer-owned UV/textured floor and walls. Evidence binds actual mesh/UV/texture sources, per-surface material-channel mapping, authored light identities/revisions, model/view/target associations, real GPU stages and sampled native frames. R-027's admitted chain is required before quality acceptance needing radiance beyond [0,1] | External consumer/runtime proof extends `tests/app_frame_realization_native.rs` under a later task. The producer supplies lawful content and missing UV/textured room surfaces explicitly; Halcyon does not invent them. No loader or quality result is established here. |
@@ -294,12 +294,12 @@ Supervisor-supplied Vera evidence showed solid-palette appearance and geometry w
 
 ## 13. Constitutional consistency and reserved decisions
 
-| Governing boundary | Proposed result / exact condition |
+| Governing boundary | S1 result / exact condition |
 |---|---|
 | HAL-002 §§3.1/3.4/4.1/4.6; HAL-002A §2.2 | Sole WidgetTree ownership and ID relationships unchanged; immutable resource/input values contain no peer widgets or durable UI references. |
 | HAL-002 §§3.2/3.3/3.6/4.7/4.10/5/8–9 | No async UI writer, read-phase mutation or new frame phase; snapshots and existing render-local preparation consume already-authorized input. |
 | HAL-002 sovereignty | Platform remains transport; application scene semantics and engine UI/render authority stay separate. No capture/routing policy is inferred from GPU output. |
-| HAL-355 §§5, 9–17 | Baseline ABI/output/lifecycle remains binding; proposed capability is inactive until exact feature/parent admission, with 2D zero-use and finite budgets retained. |
+| HAL-355 §§5, 9–17 | Baseline ABI/output/lifecycle remains binding; only HAL-370 §8's named opt-in exceptions are S1 adopted through HAL-355 §17.1, with 2D zero-use and finite budgets retained. No implementation is authorized. |
 | HAL-357 §§1–2/6–8/12 | Optional lowering remains one-level/flat and semantically neutral. No renderer domain graph, new light-domain inference or synthetic flat-consumer domain. |
 | HAL-295A §§3–4 | Same offscreen privacy, one baseline device/Queue, per-front enqueue-before-publication and unregister-before-final-drop. No compositor/graph access. |
 | HAL-266A §§3–7 | Current final immutable metrics, indexed preparation, no Timeline or semantic fetch, no late paint GPU work and no inactive-target render. |
@@ -308,34 +308,34 @@ Supervisor-supplied Vera evidence showed solid-palette appearance and geometry w
 | R-013 / R-021 / R-022 | No 2D shadow/rounded-rect contract is repurposed, overridden or promoted. |
 | HAL-309 §§2/7/13–14 | Draft intent, inspected baseline implementation, executed tests, backend support and native visual acceptance are stated independently. |
 
-No concrete conflict prevents **drafting** this subordinate inactive foundation. There is also no conclusion that future implementations fit every binding clause unchanged: §11 identifies the actual authority cuts that must be resolved before code. No constitutional weakening is proposed or inferred as necessary.
+The coordinated S1 decision resolves the exact authority cuts identified in §11 through HAL-370 §8, without constitutional weakening or a blanket parent override. It does not establish that an implementation passes source, numeric, Device, lifetime or native proof.
 
-The following architect-selected proposed profiles, algorithms and ABIs are documented in the separate inactive R-024–028 Drafts; they are not unassigned choices for an executor. Exact parent adoption, runtime engineering authorization and actual producer/CPU/f32/Naga/Device/backend/native/perceptual proof remain reserved/open at their respective owners:
+The following architect-selected profiles, algorithms and ABIs are S1 binding in R-024–028/HAL-370; they are not unassigned choices for an executor. Runtime engineering authorization and actual producer/CPU/f32/Naga/Device/backend/native/perceptual proof remain reserved/open at their respective owners:
 
-- R-024's exact proposed profile, typed shader/geometry bytes/stages, roughness/guard policy, local-frame-first ideal certificate and producer MikkTSpace route are architect-selected in §§7/8.2/8.4. They are no longer missing design preferences. Exact parent adoption, concrete public/code/capacity integration and producer/f32/Naga/backend/native proof still require their owning decisions/evidence; no executor may weaken the selected domain to manufacture success.
+- R-024's exact profile, typed shader/geometry bytes/stages, roughness/guard policy, local-frame-first ideal certificate and producer MikkTSpace route are S1 adopted in §§7/8.2/8.4 under HAL-370. S2 authorization, concrete public/code/capacity integration and producer/f32/Naga/backend/native proof still require their owning decisions/evidence; no executor may weaken the selected domain to manufacture success.
 - R-025 documents PbrDirectLightShadowV1's calibrated light model/limits, geometry-shadow pools, PCF9/six-chart point D7, group3 b0–b5 and coherent failure/publication dependencies. Its parent, source-radiance, numerical/device/resource and native-quality gates remain OPEN.
 - R-026 documents PbrEnvironmentIndirectV1's canonical world-aligned distant E, source-baked static two-bounce diffuse G6, group3 b6–b10, eight Direct/E/G variants and finite retention/currentness. Producer transport/preintegration, parent and executed numerical/backend/native proof remain OPEN.
-- R-027 documents HdrSceneColorToneMapV1's scene/final LINEAR FP16 formats, explicit exposure, per-sample tone-before-coverage ordering and complete <=60000 source certificate. Parent-format adoption and actual source/f32/Device/filter/native proof remain OPEN.
+- R-027 documents HdrSceneColorToneMapV1's scene/final LINEAR FP16 formats, explicit exposure, per-sample tone-before-coverage ordering and complete <=60000 source certificate. Parent-format S1 adoption is PERFORMED; S2 authorization and actual source/f32/Device/filter/native proof remain OPEN.
 - R-028 documents PbrTextureMipSamplingF32V2's role-correct chains, six MIN modes, explicit-gradient sampling, finite resource law and selected quality/performance thresholds. V1 remains unchanged; parent admission, producer and sampled/backend/native/performance proof remain OPEN.
 
-These documented architectural selections are inactive design contracts, not adopted feature authority or an executable implementation task. The foundation retains ownership, coherence, compatibility, failure and proof obligations; documentary review cannot close parent adoption, runtime engineering authorization or actual source/compiler/device/native/JC acceptance. A later capability needing more than those boundaries permits must return the precise owner conflict for independent decision.
+These selections are adopted S1 architecture contracts, not an executable implementation task. The foundation retains ownership, coherence, compatibility, failure and proof obligations; the delegated adoption decision does not close runtime engineering authorization or actual source/compiler/device/native/JC acceptance. A later capability needing more than these boundaries permit must return the precise owner conflict for independent decision.
 
-### 13.1 Selected architecture versus remaining adoption/proof blocks
+### 13.1 S1-adopted architecture versus remaining engineering/proof blocks
 
-**Neither R-023 nor R-024 is IMPLEMENTATION-READY.** HAL-R024-ARCH-DECISIONS-LOCK-01 and its explicit D3/D5/D7 dual-space correction now supply the material-profile architecture and ideal-math solution. They do not adopt the feature or demonstrate source/backend conformance. Historical missing-choice wording is superseded ONLY for this named profile as follows; these gates remain OPEN in their precise remaining scope.
+**Neither R-023 nor R-024 is IMPLEMENTATION-READY for engineering or user-facing admission.** The material-profile architecture and ideal-math solution from HAL-R024-ARCH-DECISIONS-LOCK-01 and its D3/D5/D7 correction are now S1 adopted through HAL-370. Their ideal proof does not demonstrate source/backend conformance. Historical missing-choice wording is superseded only in the named scope; the following gates retain their names and remain OPEN for the precise S2/S3/S4 requirements, with S1 adoption recorded rather than repeatedly demanded.
 
-| Tracked gate | Architect-selected proposed result | Remaining true block / responsible owner |
+| Tracked gate | Architect-selected S1 result | Remaining true block / responsible owner |
 |---|---|---|
-| BLOCK-R024-PARENT-ABI | PbrMetallicRoughnessRealtimeF32V1, tagged immutable MaterialHandle association,64-byte group2/5+5roles,52-byte geometry/LOCAL varyings, PBR-only Object112 VERTEX\|FRAGMENT layout (§8.4) | Parent adoption and concrete integration/finite capacity/Naga/device compatibility proof OPEN under HAL-355 §§6.1/8/9/13/17 and affected adjacent owners/JC. Legacy stages/ABI are not changed by draft text. |
+| BLOCK-R024-PARENT-ABI | PbrMetallicRoughnessRealtimeF32V1, tagged immutable MaterialHandle association,64-byte group2/5+5roles,52-byte geometry/LOCAL varyings, PBR-only Object112 VERTEX\|FRAGMENT layout (§8.4) | Exact parent exceptions S1 adopted; S2 authorization and concrete integration/finite capacity/Naga/device compatibility proof OPEN under HAL-370. Legacy stages/ABI remain unchanged. |
 | BLOCK-R024-TANGENT-PRODUCER | Producer-side default MikkTSpace route and source/UV/seam/sign provenance requirements SELECTED | Actual source producer supplies versioned generator/revision, real furniture output, conservative-profile validation, bounded failure and conformance proof. Halcyon architect/JC admits finished data; no framework importer or executed generator is inferred. |
 | BLOCK-R024-FINITE-EVALUATOR | Ideal solution SELECTED: convex LOCAL source cones, local GS norm(g)>=3/32, then exact L^-T/L dual-transform orthogonality; normal-map positive-z certificate and guarded direction/BRDF policy | Actual f32 host/source/normalization/GS/transform/filter/evaluator error margins plus Naga/backend/target proof OPEN. An implementation unable to meet the selected constants returns concrete evidence to architect/JC; no guessed epsilon/fallback. |
 | BLOCK-R024-ZERO-ROUGHNESS | Architecture DECIDED for this limited profile: source zero retained; all direct/indirect material evaluation uses r_eff=max(r,.045) and selected cancelled Smith algebra | Actual shader/backend r=0/r=.045/near-grazing bounded-light proof OPEN. No ideal-delta/full glTF optical accuracy claim or alternative floor/model admitted. |
-| BLOCK-R023-MATERIAL-LIGHT-TRANSFER | Material structural association is selected; group3 is unbound/unallocated and reserved only for separately admitted future light/environment schema | HAL-355/354/266A and affected357 plus future R-025/026 owners must adopt exact complete immutable material/light/model/view input, public transfer/currentness and finite incident radiance/integration. Flat G1 is not silently widened. |
-| BLOCK-R023-QUALITY-OUTPUT | R-027 prerequisite before physically based indoor quality requiring valid radiance>1 is unchanged | R-027 plus affected355/263A/266A/295A adoption, implemented ordered HDR/tone-map/coverage chain and proof OPEN. Limited LDR experiments do not close quality. |
+| BLOCK-R023-MATERIAL-LIGHT-TRANSFER | Material association and R-025/R-026 conditional group3 interfaces are S1 adopted; material-only group3 remains unbound/unallocated | HAL-370 §§4–5 bind complete immutable input and unlinked flat-only first-version admission. S2 integration, public/currentness and finite radiance proof remain OPEN; linked extended requests refuse until separate exact HAL-354/266A admission. Flat G1 is not widened. |
+| BLOCK-R023-QUALITY-OUTPUT | R-027 prerequisite before physically based indoor quality requiring valid radiance>1 is unchanged; exact output extension S1 adopted | S2 authorization, implemented ordered HDR/tone-map/coverage chain and S3/S4 proof OPEN under existing355/263A/266A/295A owners. Limited LDR experiments do not close quality. |
 | BLOCK-R023-CONSUMER-SURFACES | Actual source-qualified furniture AND consumer-supplied UV/textured floor/walls required | Consumer/asset owner supplies real content and generated tangent provenance/profile evidence. AABB bounds, palette rendering and engine support do not supply missing content or prove contact/shadows. |
 | BLOCK-R023-NATIVE-ACCEPTANCE | Existing C0–C7/D0–D9 stage-aware compatibility/target/no-use and JC native quality gates retained | Authorized implementation owners must execute actual source-to-backend/native evidence and JC review. Draft/math/layout arithmetic cannot close it. |
 
-The local-frame-first proof resolves the former mathematical architecture error, not the GPU numerical proof. The old world-interpolate-then-GS counterexample remains a mandatory oracle (§8.2). R-025–028 now exist as separately authored inactive Drafts with selected proposed designs; no source work, adoption, proof closure or successor authorization follows from their existence or this factual correction.
+The local-frame-first proof resolves the former mathematical architecture error, not the GPU numerical proof. The old world-interpolate-then-GS counterexample remains a mandatory oracle (§8.2). R-025–028 are separately scoped S1 binding contracts under the express coordinated decision; no source work, proof closure or successor authorization follows from their existence or adoption.
 
 ## 14. Documentary verification and adoption gate
 
@@ -349,13 +349,13 @@ read docs/specs/SPEC-R-023-3D-Visual-Rendering-Extension-Architecture.md hash
 git status
 ```
 
-Complete all emitted continuations. Compare every current-baseline assertion with the cited owner/source and every proposed assertion with the architect's bounded decisions. The original creation-unit preservation receipt below remains historical; this correction changes only R-023/R-024, under §17's beforeimages and protected-state comparison. Preserve HEAD, index, Constitution, parent SPECs and all other bytes. No build/test/native job is part of this verification.
+Complete all emitted continuations. Compare baseline assertions with their cited source and amended S1 status/dependency clauses with HAL-370's delegated adoption record and HAL-355's narrow acknowledgment. The original creation-unit and later paired-correction receipts below remain historical. Verify exactly the eight adoption-owned document diffs and unchanged technical contracts, source, Constitution, other parents, HEAD and index. No build/test/native job is part of this verification.
 
-Before any later implementation, independent review must accept exact proposed text, separately authorize the required coordinated parent changes and concrete feature/API/resource/test unit, and retain all status distinctions. JC retains final veto. No review receipt automatically starts R-024 or another successor.
+Before any later implementation, a separately bounded S2 feature/API/resource/test unit must be authorized under HAL-370 §7. S1 adoption is performed, not proof of source support or permission to execute that unit. JC retains final veto; no review/adoption receipt automatically starts a successor.
 
-Current disposition: **complete inactive architecture draft with selected R-024 profile/dual-space solution for independent review; NOT IMPLEMENTATION-READY**. Parent adoption, concrete integration and producer/f32/Naga/backend/target/consumer/native evidence remain OPEN in §13.1. No runtime implementation, release/native/G1 acceptance or successor is claimed.
+Current disposition: **Adopted / Binding [S1] under HAL-370; NOT IMPLEMENTED / S2 NOT AUTHORIZED / NOT IMPLEMENTATION-READY**. Concrete integration and producer/f32/Naga/backend/target/consumer/native evidence remain OPEN in §13.1. No runtime implementation, release/native/G1 acceptance or successor is claimed.
 
-## 15. Exact source bindings and read coverage
+## 15. Historical authoring source bindings and read coverage
 
 All hashes below are complete-file SHA-256, observed on 2026-10-31 against HEAD `17884db5b09862d8013805cefa232c7c71b2f810` plus the explicitly preserved working-tree state. A path with local changes is bound to these bytes, not silently to its HEAD blob. Source lines cited above are relative to these bindings.
 
@@ -420,9 +420,9 @@ Inventory before this draft: 20 files. The status column quotes the document's d
 
 There is no standalone R-009 or R-014 file in this inventory. R-012 and R-013 declare their respective older documents superseded; this draft neither recreates nor activates those absent files. At this historical inventory cut, R-023 was the one new inactive artifact and R-024–028 were prospective scopes only.
 
-Current status note — 2026-10-31, HAL-R027-HDR-COLOR-ALPHA-ARCHITECTURE-DRAFT-01: R-024 and R-027 now exist as separate Draft / Proposed / INACTIVE / NOT BINDING / NOT IMPLEMENTATION-READY files. R-025/R-026/R-028 remain prospective without separate files. This note updates file/status facts only; the historical inventory rows, selected D1–D10, parent laws, authority, implementation and native-proof gates are unchanged.
+Historical task-time status note — 2026-10-31, HAL-R027-HDR-COLOR-ALPHA-ARCHITECTURE-DRAFT-01: R-024 and R-027 now exist as separate Draft / Proposed / INACTIVE / NOT BINDING / NOT IMPLEMENTATION-READY files. R-025/R-026/R-028 remain prospective without separate files. This note updates file/status facts only; the historical inventory rows, selected D1–D10, parent laws, authority, implementation and native-proof gates are unchanged.
 
-Current status — 2026-10-31, HAL-R023-R026-CURRENT-R-SERIES-COHERENCE-CORRECTION-01: R-023–028 now all exist as Draft / Proposed / INACTIVE / NOT BINDING / NOT ADOPTED / NOT IMPLEMENTATION-READY files. This supersedes only the present-inventory reading of the preceding historical R-027 task-time note; no parent authority, source, adoption, implementation or executed-proof stage changes.
+Historical task-time status — 2026-10-31, HAL-R023-R026-CURRENT-R-SERIES-COHERENCE-CORRECTION-01: R-023–028 now all exist as Draft / Proposed / INACTIVE / NOT BINDING / NOT ADOPTED / NOT IMPLEMENTATION-READY files. This supersedes only the present-inventory reading of the preceding historical R-027 task-time note; no parent authority, source, adoption, implementation or executed-proof stage changes.
 
 ## 17. Historical adversarial correction receipt — 2026-10-31
 
@@ -454,7 +454,7 @@ Fresh protected authority/source hashes match R-024 §15's listed baseline (excl
 
 Disposition: documentary correction delivered for independent review; every §13.1 implementation/quality block remains explicit. No source/backend/native acceptance or successor work follows.
 
-## 18. Current paired architect decision-lock pre-flight and source receipt — 2026-10-31
+## 18. Historical paired architect decision-lock pre-flight and source receipt — 2026-10-31
 
 HAL-R024-ARCH-DECISIONS-LOCK-01 is completed with the architect's HAL-R024-D3-D5-DUAL-SPACE-CERTIFICATE-CORRECTION-02 replacing ONLY the false D3/D5 world-space premise and its D7 varying/stage dependency. All other D1–D10 choices remain selected as supplied. JC retains final authority/veto.
 

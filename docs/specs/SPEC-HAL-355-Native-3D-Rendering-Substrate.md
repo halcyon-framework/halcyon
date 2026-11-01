@@ -19,6 +19,7 @@
 **Extends without amending:** SPEC-HAL-295A admitted offscreen production, SPEC-HAL-263A Image alpha, and SPEC-HAL-266A per-target preparation
 **Extended without amendment by:** SPEC-HAL-356 optional application/widget 3D camera navigation policy
 **Binding extension:** SPEC-HAL-357 adds optional checked one-level local-domain/content composition that lowers to this SPEC's exact flat snapshot/model boundary
+**Binding opt-in visual extension (S1, 2026-10-31):** [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md) §8 coordinates the exact R-023–R-028 feature contracts; §17.1 below limits their precedence to the separately selected new family. S2 engineering is NOT AUTHORIZED.
 **Implementation status:** Not implemented by this document
 
 This document is adopted and binding. It establishes the baseline public 3D
@@ -1846,6 +1847,14 @@ requires the live path.
 Exclusion does not mean a system can never exist. It means that system must earn
 separate authority and cannot be smuggled into baseline implementation as a
 helper, convenience, or speculative generalization.
+
+### 17.1 Binding opt-in visual-profile extension — coordinated S1 adoption, 2026-10-31
+
+Daedalus, acting under JC's express delegation to decide technical acceptance, adopts [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md) as this substrate's narrow opt-in extension, together with [R-023](SPEC-R-023-3D-Visual-Rendering-Extension-Architecture.md), [R-024](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md), [R-025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md), [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md) and [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md). JC retains constitutional supremacy and final veto; this does not assert that JC personally reviewed the technical SPECs.
+
+ONLY for the expressly selected new opt-in family, HAL-370 §8's exact per-clause DELTAs take precedence over this SPEC's listed fixed source/ABI/format/feature restrictions. All other clauses remain controlling. The §17 exclusions still apply to the BASELINE and to every unlisted feature. Legacy 36-byte vertices, three groups and View80/Object112/Appearance16, old source/view/model packing, wrapper, surface-compatible final and the existing exclusive HAL-354 linked transfer remain unchanged. HAL-370's first extended source version refuses linked requests; no G1 widening follows.
+
+The admitted architecture reuses the same HAL-266A current-target preparation, HAL-295A private same-Queue/front publisher and HAL-263A closed preassociated Image ingress. It does not amend those parents, create a second publisher or change generic 2D/native-surface behavior. This S1 decision binds the selected contracts and prohibitions only: source implementation is NOT PERFORMED, S2 engineering authorization is NOT GRANTED, S3 producer/f32/Naga/Device/backend proof and S4 native/performance/JC acceptance remain OPEN. No default migration or public capability claim follows.
 
 ---
 

@@ -1,5 +1,6 @@
 use crate::renderer::wgpu_renderer::{
-    GpuResources, PendingImageRegistration, PendingImageUnregistration, WgpuRenderer,
+    GpuResources, HdrFinalCustody, PendingImageRegistration, PendingImageUnregistration,
+    WgpuRenderer,
 };
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -262,6 +263,8 @@ pub struct CustomRenderPass {
     gpu: GpuResources,
     rect: PhysicalRect,
     nearest: bool,
+    final_format: wgpu::TextureFormat,
+    hdr_custody: Option<Arc<HdrFinalCustody>>,
     front_texture: Option<wgpu::Texture>,
     back_texture: Option<wgpu::Texture>,
     swap_count: u64,
@@ -375,16 +378,74 @@ impl CustomRenderPass {
         nearest: bool,
         publish_initial_front: bool,
     ) -> CustomRenderPassResult<Self> {
+        let format = gpu.format;
+        Self::new_with_format(
+            texture_id,
+            gpu,
+            rect,
+            nearest,
+            publish_initial_front,
+            format,
+        )
+    }
+
+    pub(crate) fn new_private_hdr_final(
+        texture_id: u64,
+        gpu: GpuResources,
+        rect: PhysicalRect,
+        charge: Box<dyn Send + Sync>,
+    ) -> Result<Self, &'static str> {
+        if !gpu.private_hdr_owner_live() {
+            return Err("renderer retired");
+        }
+        let mut pass = Self::new_with_format(
+            texture_id,
+            gpu,
+            rect,
+            false,
+            false,
+            wgpu::TextureFormat::Rgba16Float,
+        )
+        .map_err(|_| "invalid private HDR final extent")?;
+        let textures = [
+            pass.front_texture.as_ref().unwrap().clone(),
+            pass.back_texture.as_ref().unwrap().clone(),
+        ];
+        match pass
+            .gpu
+            .reserve_hdr_final_custody(texture_id, charge, textures)
+        {
+            Ok(custody) => {
+                pass.hdr_custody = Some(custody);
+                Ok(pass)
+            }
+            Err(error) => {
+                pass.release_textures();
+                Err(error)
+            }
+        }
+    }
+
+    fn new_with_format(
+        texture_id: u64,
+        gpu: GpuResources,
+        rect: PhysicalRect,
+        nearest: bool,
+        publish_initial_front: bool,
+        format: wgpu::TextureFormat,
+    ) -> CustomRenderPassResult<Self> {
         Self::validate_rect(rect)?;
 
         let front_texture = Some(Self::create_offscreen_texture(
             &gpu,
             rect,
+            format,
             "CustomRenderPass Front Texture",
         ));
         let back_texture = Some(Self::create_offscreen_texture(
             &gpu,
             rect,
+            format,
             "CustomRenderPass Back Texture",
         ));
 
@@ -402,6 +463,8 @@ impl CustomRenderPass {
             gpu,
             rect,
             nearest,
+            final_format: format,
+            hdr_custody: None,
             front_texture,
             back_texture,
             swap_count: 0,
@@ -429,7 +492,7 @@ impl CustomRenderPass {
     }
 
     pub fn texture_format(&self) -> wgpu::TextureFormat {
-        self.gpu.format
+        self.final_format
     }
 
     #[cfg(test)]
@@ -465,17 +528,24 @@ impl CustomRenderPass {
         &self,
         retained_textures: Vec<wgpu::Texture>,
     ) -> CustomRenderPassResult<()> {
-        self.ensure_live()?;
+        if self.destroyed {
+            return Err(CustomRenderPassError::Destroyed);
+        }
         self.discard_pending_registrations();
         let mut pending = self
             .gpu
             .pending_unregistrations
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        pending.push(PendingImageUnregistration {
-            texture_id: self.texture_id,
-            retained_textures,
-        });
+        if let Some(custody) = &self.hdr_custody {
+            self.gpu
+                .queue_hdr_final_removal(&mut pending, custody, retained_textures);
+        } else {
+            pending.push(PendingImageUnregistration {
+                texture_id: self.texture_id,
+                retained_textures,
+            });
+        }
         #[cfg(test)]
         audit::record_unregistration();
         Ok(())
@@ -496,6 +566,7 @@ impl CustomRenderPass {
     }
 
     pub fn begin_frame(&self, label: Option<&str>) -> CustomRenderPassResult<CustomRenderFrame> {
+        self.ensure_live()?;
         let back_texture = self
             .back_texture
             .as_ref()
@@ -582,7 +653,9 @@ impl CustomRenderPass {
     }
 
     pub fn destroy_deferred(mut self) -> CustomRenderPassResult<()> {
-        self.ensure_live()?;
+        if self.destroyed {
+            return Err(CustomRenderPassError::Destroyed);
+        }
         let retained_textures = self.take_textures();
         self.queue_unregistration(retained_textures)?;
         self.destroyed = true;
@@ -590,7 +663,12 @@ impl CustomRenderPass {
     }
 
     fn ensure_live(&self) -> CustomRenderPassResult<()> {
-        if self.destroyed {
+        if self.destroyed
+            || self
+                .hdr_custody
+                .as_ref()
+                .is_some_and(|custody| !self.gpu.hdr_final_is_live(custody))
+        {
             Err(CustomRenderPassError::Destroyed)
         } else {
             Ok(())
@@ -611,6 +689,7 @@ impl CustomRenderPass {
     fn create_offscreen_texture(
         gpu: &GpuResources,
         rect: PhysicalRect,
+        format: wgpu::TextureFormat,
         label: &'static str,
     ) -> wgpu::Texture {
         #[cfg(test)]
@@ -625,7 +704,7 @@ impl CustomRenderPass {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: gpu.format,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
@@ -637,11 +716,13 @@ impl CustomRenderPass {
         self.front_texture = Some(Self::create_offscreen_texture(
             &self.gpu,
             rect,
+            self.final_format,
             "CustomRenderPass Front Texture",
         ));
         self.back_texture = Some(Self::create_offscreen_texture(
             &self.gpu,
             rect,
+            self.final_format,
             "CustomRenderPass Back Texture",
         ));
         self.rect = rect;
@@ -751,6 +832,7 @@ impl CustomRenderPass {
     }
 
     pub(super) fn front_registration(&self) -> CustomRenderPassResult<PendingImageRegistration> {
+        self.ensure_live()?;
         let front_texture = self
             .front_texture
             .as_ref()

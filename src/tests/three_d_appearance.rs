@@ -7,6 +7,191 @@ use crate::three_d::{
     WGPU_ADAPTER_VERSION,
 };
 
+#[test]
+fn r026_exact_eight_presence_abis_and_unchanged_pbr_qualifiers() {
+    use crate::three_d::indirect::{IndirectBlock112, Presence3D, shader_source};
+    assert_eq!(std::mem::size_of::<IndirectBlock112>(), 112);
+    for bits in 0..8 {
+        let p = Presence3D(bits);
+        let source = if p.indirect() {
+            shader_source(p)
+        } else if p.direct() {
+            crate::three_d::direct_shadow::shader_source()
+        } else {
+            crate::three_d::pbr::PBR_WGSL.to_owned()
+        };
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("profile{bits}: {}", e.emit_to_string(&source)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            if p.direct() || p.environment() {
+                naga::valid::Capabilities::CUBE_ARRAY_TEXTURES
+            } else {
+                naga::valid::Capabilities::empty()
+            },
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("profile{bits}: {}", e.emit_to_string(&source)));
+        let mut actual: Vec<_> = module
+            .global_variables
+            .iter()
+            .filter_map(|(_, g)| {
+                g.binding
+                    .as_ref()
+                    .filter(|b| b.group == 3)
+                    .map(|b| b.binding)
+            })
+            .collect();
+        actual.sort();
+        let mut expected = Vec::new();
+        if p.direct() {
+            expected.extend(0..6);
+        }
+        if p.indirect() {
+            expected.push(6);
+        }
+        if p.environment() {
+            expected.extend(7..11);
+        }
+        assert_eq!(actual, expected, "profile{bits}");
+        let vertex = module
+            .entry_points
+            .iter()
+            .find(|e| e.name == "pbr_vertex")
+            .unwrap();
+        let fragment = module
+            .entry_points
+            .iter()
+            .find(|e| {
+                e.name
+                    == if p.indirect() {
+                        "indirect_fragment"
+                    } else if p.direct() {
+                        "direct_fragment"
+                    } else {
+                        "pbr_fragment"
+                    }
+            })
+            .unwrap();
+        let ty = vertex.function.result.as_ref().unwrap().ty;
+        assert_eq!(fragment.function.arguments[0].ty, ty);
+        let naga::TypeInner::Struct { members, .. } = &module.types[ty].inner else {
+            panic!()
+        };
+        let mut count = 0;
+        for m in members {
+            if let Some(naga::Binding::Location {
+                location,
+                interpolation,
+                sampling,
+                ..
+            }) = m.binding
+            {
+                count += 1;
+                if location == 5 {
+                    assert!(p.direct());
+                    assert_eq!(interpolation, Some(naga::Interpolation::Flat));
+                } else {
+                    assert_eq!(interpolation, Some(naga::Interpolation::Perspective));
+                    assert_eq!(
+                        sampling,
+                        Some(if location == 2 {
+                            naga::Sampling::Center
+                        } else {
+                            naga::Sampling::Centroid
+                        })
+                    );
+                }
+            }
+        }
+        assert_eq!(count, if p.direct() { 6 } else { 5 });
+    }
+}
+
+#[test]
+fn r024_fixed_material_abi_and_matching_covered_centroid_interface() {
+    use crate::three_d::pbr::{MaterialBlock64, PBR_WGSL};
+    let module = naga::front::wgsl::parse_str(PBR_WGSL).unwrap();
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap();
+    let vertex = module
+        .entry_points
+        .iter()
+        .find(|e| e.name == "pbr_vertex")
+        .unwrap();
+    let fragment = module
+        .entry_points
+        .iter()
+        .find(|e| e.name == "pbr_fragment")
+        .unwrap();
+    let ty = vertex.function.result.as_ref().unwrap().ty;
+    assert_eq!(
+        fragment.function.arguments[0].ty, ty,
+        "same exact VS output and FS input declaration"
+    );
+    let naga::TypeInner::Struct { members, .. } = &module.types[ty].inner else {
+        panic!("interstage struct")
+    };
+    let mut locations = Vec::new();
+    for m in members {
+        if let Some(naga::Binding::Location {
+            location,
+            interpolation,
+            sampling,
+            ..
+        }) = m.binding
+        {
+            assert_eq!(interpolation, Some(naga::Interpolation::Perspective));
+            assert_eq!(
+                sampling,
+                Some(if location == 2 {
+                    naga::Sampling::Center
+                } else {
+                    naga::Sampling::Centroid
+                })
+            );
+            locations.push(location);
+        }
+    }
+    assert_eq!(locations, [0, 1, 2, 3, 4]);
+    let material = module
+        .types
+        .iter()
+        .find(|(_, t)| t.name.as_deref() == Some("Material64"))
+        .unwrap()
+        .1;
+    let naga::TypeInner::Struct { members, span } = &material.inner else {
+        panic!("Material64")
+    };
+    assert_eq!(*span, 64);
+    assert_eq!(
+        members.iter().map(|m| m.offset).collect::<Vec<_>>(),
+        [0, 16, 32, 48]
+    );
+    assert_eq!(std::mem::size_of::<MaterialBlock64>(), 64);
+    assert_eq!(
+        module
+            .global_variables
+            .iter()
+            .filter_map(|(_, v)| v.binding.as_ref())
+            .filter(|b| b.group == 2)
+            .map(|b| b.binding)
+            .collect::<Vec<_>>(),
+        (0..=10).collect::<Vec<_>>()
+    );
+    assert!(
+        module
+            .global_variables
+            .iter()
+            .filter_map(|(_, v)| v.binding.as_ref())
+            .all(|b| b.group < 3)
+    );
+}
+
 const TEXTURED_SOURCE: &str = r#"
 fn halcyon_appearance(
     position_render_relative: vec3<f32>,
@@ -67,6 +252,139 @@ const UV_SEMANTICS: GeometrySemantics = GeometrySemantics::new(false, true, fals
 
 fn cpu_context(policy: PolicyLimits3D) -> Context3D {
     Context3D::new_cpu_only_for_test(policy, u64::MAX).unwrap()
+}
+
+#[test]
+fn actual_hdr_tone_and_appearance_modules_share_one_capacity_and_raii_in_both_orders() {
+    use crate::renderer::wgpu_renderer::WgpuRenderer;
+    use crate::three_d::hdr::{HdrError3D, ToneProgram3D};
+    let renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("UNVERIFIED R027: actual Device required");
+    println!(
+        "R027 shared module Device: {:?}",
+        renderer.headless_adapter_for_test()
+    );
+    for tone_first in [false, true] {
+        let mut policy = PolicyLimits3D::conservative();
+        policy.max_shader_modules = 3;
+        let context = Context3D::with_policy(renderer.gpu_resources(), policy).unwrap();
+        let tone = tone_first.then(|| ToneProgram3D::new(&context, 1).unwrap());
+        assert_eq!(
+            context.resource_usage().unwrap().admitted_shader_modules,
+            u32::from(tone_first)
+        );
+        let source = context
+            .register_appearance(descriptor(
+                TEXTURED_SOURCE,
+                TEXTURED_SEMANTICS,
+                AppearanceMode::Opaque,
+            ))
+            .unwrap();
+        let appearance = context
+            .admit_appearance_for_test(source.handle(), TEXTURED_SEMANTICS)
+            .unwrap();
+        let actual_modules = appearance
+            .materialize_shader_modules(&renderer.gpu_resources().device)
+            .unwrap();
+        let tone = tone.or_else(|| Some(ToneProgram3D::new(&context, 1).unwrap()));
+        assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 3);
+        let error = ToneProgram3D::new(&context, 4)
+            .err()
+            .expect("distinct N4 module cannot fit");
+        assert!(matches!(
+            error,
+            HdrError3D::Context(Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::ShaderModules,
+                requested: 4,
+                maximum: 3
+            })
+        ));
+        let another = context
+            .register_appearance(descriptor(
+                SANITIZER_SOURCE,
+                GeometrySemantics::NONE,
+                AppearanceMode::Opaque,
+            ))
+            .unwrap();
+        assert_eq!(
+            context
+                .admit_appearance_for_test(another.handle(), GeometrySemantics::NONE)
+                .unwrap_err(),
+            Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::ShaderModules,
+                requested: 4,
+                maximum: 3
+            }
+        );
+        assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 3);
+        drop(tone);
+        assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 2);
+        let next = context
+            .admit_appearance_for_test(another.handle(), GeometrySemantics::NONE)
+            .unwrap();
+        let next_actual = next
+            .materialize_shader_modules(&renderer.gpu_resources().device)
+            .unwrap();
+        assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 3);
+        drop((
+            next_actual,
+            actual_modules,
+            next,
+            appearance,
+            another,
+            source,
+        ));
+    }
+    // An N1 and an N4 program are two actual retained module generations, not
+    // two pipelines hidden behind one nominal fixture count.
+    let context =
+        Context3D::with_policy(renderer.gpu_resources(), PolicyLimits3D::conservative()).unwrap();
+    let one = ToneProgram3D::new(&context, 1).unwrap();
+    let four = ToneProgram3D::new(&context, 4).unwrap();
+    assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 2);
+    drop(one);
+    assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 1);
+    drop(four);
+    assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 0);
+}
+
+#[test]
+fn concurrent_actual_tone_admissions_cannot_overbook_shared_shader_capacity() {
+    use crate::renderer::wgpu_renderer::WgpuRenderer;
+    use crate::three_d::hdr::{HdrError3D, ToneProgram3D};
+    use std::sync::{Arc, Barrier, mpsc};
+    let renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("UNVERIFIED R027: actual Device required");
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_shader_modules = 3;
+    let context = Arc::new(Context3D::with_policy(renderer.gpu_resources(), policy).unwrap());
+    let barrier = Arc::new(Barrier::new(5));
+    let (send, receive) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            let (context, barrier, send) = (context.clone(), barrier.clone(), send.clone());
+            scope.spawn(move || {
+                let program = ToneProgram3D::new(&context, 1);
+                send.send(match &program {
+                    Ok(_) => true,
+                    Err(HdrError3D::Context(Context3DError::PolicyBudgetExceeded {
+                        budget: PolicyBudget3D::ShaderModules,
+                        requested: 4,
+                        maximum: 3,
+                    })) => false,
+                    Err(error) => panic!("unexpected actual module admission: {error}"),
+                })
+                .unwrap();
+                barrier.wait();
+                drop(program);
+            });
+        }
+        let successes = (0..4).filter(|_| receive.recv().unwrap()).count();
+        assert_eq!(successes, 3);
+        assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 3);
+        barrier.wait();
+    });
+    assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 0);
 }
 
 fn descriptor(

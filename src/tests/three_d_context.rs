@@ -12,6 +12,818 @@ fn local_point(x: f32, y: f32, z: f32) -> LocalPoint3 {
     LocalPoint3::try_new(x, y, z).unwrap()
 }
 
+/// Complete CPU producer for this private proof only. No runtime owner calls it.
+pub(super) mod r028_fixture {
+    use crate::three_d::mip_sampling::*;
+    use std::sync::Arc;
+    pub fn decode(b: u8) -> f64 {
+        let x = f64::from(b) / 255.0;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    fn encode(x: f64) -> f64 {
+        if x <= 0.0031308 {
+            12.92 * x
+        } else {
+            1.055 * x.powf(1.0 / 2.4) - 0.055
+        }
+    }
+    fn byte(x: f64) -> u8 {
+        assert!(x.is_finite() && (0.0..=255.0).contains(&x));
+        let n = x.floor();
+        let f = x - n;
+        (if f < 0.5 {
+            n
+        } else if f > 0.5 {
+            n + 1.0
+        } else if (n as u64) & 1 == 0 {
+            n
+        } else {
+            n + 1.0
+        }) as u8
+    }
+    fn ratio(n: u128, d: u128) -> u8 {
+        let q = n / d;
+        let r = n % d;
+        (if 2 * r < d {
+            q
+        } else if 2 * r > d {
+            q + 1
+        } else if q & 1 == 0 {
+            q
+        } else {
+            q + 1
+        }) as u8
+    }
+    pub fn produce(
+        role: MipRole3D,
+        w: u32,
+        h: u32,
+        original: Vec<u8>,
+        image: u64,
+        revision: u64,
+        full: bool,
+    ) -> MipChainSource3D {
+        assert_eq!(original.len(), w as usize * h as usize * 4);
+        assert!(w > 0 && h > 0);
+        let original: Arc<[u8]> = original.into();
+        let mut raw = original.to_vec();
+        let mut levels = vec![MipLevel3D {
+            width: w,
+            height: h,
+            offset: 0,
+            bytes: raw.len() as u64,
+        }];
+        let (mut pw, mut ph) = (w, h);
+        let mut parent = original.to_vec();
+        let mut work = u64::from(w) * u64::from(h);
+        while full && (pw > 1 || ph > 1) {
+            let cw = (pw / 2).max(1);
+            let ch = (ph / 2).max(1);
+            let mut child = vec![0u8; cw as usize * ch as usize * 4];
+            for y in 0..ch {
+                for x in 0..cw {
+                    let mut numeric = [0u128; 4];
+                    let mut linear = [0.0; 3];
+                    let mut alpha_sum = 0u128;
+                    let mut moments = [0i128; 3];
+                    // Integer intersection lengths represent the EXACT normalized
+                    // area weights dx*dy/(pw*ph), including both odd edge rows.
+                    let ix0 = u64::from(x) * u64::from(pw) / u64::from(cw);
+                    let ix1 =
+                        (u64::from(x + 1) * u64::from(pw) + u64::from(cw) - 1) / u64::from(cw);
+                    let iy0 = u64::from(y) * u64::from(ph) / u64::from(ch);
+                    let iy1 =
+                        (u64::from(y + 1) * u64::from(ph) + u64::from(ch) - 1) / u64::from(ch);
+                    for j in iy0..iy1 {
+                        for i in ix0..ix1 {
+                            let dx = ((i + 1) * u64::from(cw))
+                                .min(u64::from(x + 1) * u64::from(pw))
+                                - (i * u64::from(cw)).max(u64::from(x) * u64::from(pw));
+                            let dy = ((j + 1) * u64::from(ch))
+                                .min(u64::from(y + 1) * u64::from(ph))
+                                - (j * u64::from(ch)).max(u64::from(y) * u64::from(ph));
+                            let weight = u128::from(dx) * u128::from(dy);
+                            let p = &parent[(j as usize * pw as usize + i as usize) * 4..][..4];
+                            for c in 0..4 {
+                                numeric[c] += weight * u128::from(p[c]);
+                            }
+                            for c in 0..3 {
+                                let mask = role == MipRole3D::MaskBase;
+                                linear[c] += decode(p[c])
+                                    * weight as f64
+                                    * if mask { f64::from(p[3]) } else { 1.0 };
+                                // Signed first moments, without per-parent normalization.
+                                moments[c] += (2 * i128::from(p[c]) - 255) * weight as i128;
+                            }
+                            alpha_sum += weight * u128::from(p[3]);
+                            work += 1;
+                        }
+                    }
+                    let den = u128::from(pw) * u128::from(ph);
+                    let out = &mut child[(y as usize * cw as usize + x as usize) * 4..][..4];
+                    for c in 0..4 {
+                        out[c] = ratio(numeric[c], den);
+                    }
+                    if role.format() == crate::three_d::TextureFormat3D::Rgba8UnormSrgb {
+                        for c in 0..3 {
+                            let v = if role == MipRole3D::MaskBase {
+                                if alpha_sum == 0 {
+                                    0.0
+                                } else {
+                                    linear[c] / alpha_sum as f64
+                                }
+                            } else {
+                                linear[c] / den as f64
+                            };
+                            out[c] = byte(255.0 * encode(v));
+                        }
+                    } else if role == MipRole3D::Normal {
+                        for c in 0..3 {
+                            out[c] = ratio((moments[c] + 255 * den as i128) as u128, 2 * den);
+                        }
+                    }
+                }
+            }
+            levels.push(MipLevel3D {
+                width: cw,
+                height: ch,
+                offset: raw.len() as u64,
+                bytes: child.len() as u64,
+            });
+            raw.extend(&child);
+            parent = child;
+            pw = cw;
+            ph = ch;
+        }
+        let raw: Arc<[u8]> = raw.into();
+        let provenance = Arc::new(ChainProvenance3D {
+            image_identity: image,
+            content_revision: revision,
+            producer_identity: 28001,
+            producer_revision: 1,
+            generator_identity: 28002,
+            generator_revision: 1,
+            generator: Some(ChainGenerator3D::RecursiveStoredAreaR028V1),
+            origin: Some(ImageOrigin3D::TopLeft),
+            uv_set: 0,
+            work,
+            error_bound: 0.5,
+            original,
+            derived: Arc::downgrade(&raw),
+        });
+        let source = MipChainSource3D {
+            role,
+            format: role.format(),
+            levels: levels.into(),
+            texels: raw,
+            provenance,
+        };
+        source.validate().unwrap();
+        source
+    }
+    pub fn checker(role: MipRole3D, n: u32, image: u64) -> MipChainSource3D {
+        let mut b = Vec::with_capacity(n as usize * n as usize * 4);
+        for y in 0..n {
+            for x in 0..n {
+                let c = if (x + y) % 2 == 0 { 0 } else { 255 };
+                b.extend([c, c, if role == MipRole3D::Normal { 128 } else { c }, 255]);
+            }
+        }
+        produce(role, n, n, b, image, 1, true)
+    }
+    pub fn multiscale() -> MipChainSource3D {
+        let mut bytes = Vec::with_capacity(1024 * 1024 * 4);
+        let (mut lo, mut hi) = (255, 0);
+        for y in 0..1024 {
+            for x in 0..1024 {
+                let bit = |t: u32, k: u32| 2 * ((t >> k) & 1) as i32 - 1;
+                let c = 128
+                    + 24 * bit(x, 0)
+                    + 20 * bit(x, 2)
+                    + 16 * bit(x, 4)
+                    + 12 * bit(x, 6)
+                    + 8 * bit(x, 8)
+                    + 16 * bit(y, 1)
+                    + 12 * bit(y, 3)
+                    + 8 * bit(y, 5)
+                    + 4 * bit(y, 7);
+                lo = lo.min(c);
+                hi = hi.max(c);
+                bytes.extend([c as u8, c as u8, c as u8, 255]);
+            }
+        }
+        assert_eq!((lo, hi), (8, 248));
+        produce(MipRole3D::OpaqueBase, 1024, 1024, bytes, 28011, 1, true)
+    }
+    pub fn sampler(
+        source: &MipChainSource3D,
+        id: u64,
+        min: MipMin3D,
+        mag: crate::three_d::SamplerFilterMode,
+        u: crate::three_d::SamplerAddressMode,
+        v: crate::three_d::SamplerAddressMode,
+    ) -> MipSamplerSource3D {
+        MipSamplerSource3D {
+            identity: id,
+            revision: 1,
+            image_identity: source.provenance.image_identity,
+            image_revision: source.provenance.content_revision,
+            u,
+            v,
+            mag,
+            min,
+            extent: [source.levels[0].width, source.levels[0].height],
+        }
+    }
+}
+
+#[test]
+fn r028_exact_stored_area_roles_npot_moments_and_multiscale_source_bytes() {
+    use crate::three_d::mip_sampling::*;
+    use r028_fixture as f;
+    let mut rows = vec![0; 3 * 5 * 4];
+    for x in 0..3 {
+        rows[(4 * 3 + x) * 4] = 255;
+    }
+    let s = f::produce(MipRole3D::NumericMrAo, 3, 5, rows, 1, 1, true);
+    assert_eq!(s.texels.len(), 72);
+    assert_eq!(
+        s.levels
+            .iter()
+            .map(|l| (l.width, l.height))
+            .collect::<Vec<_>>(),
+        [(3, 5), (1, 2), (1, 1)]
+    );
+    assert_eq!(s.level_bytes(1).unwrap()[0], 0);
+    assert_eq!(s.level_bytes(1).unwrap()[4], 102);
+    assert_eq!(s.level_bytes(2).unwrap()[0], 51);
+    let mut center = vec![0; 3 * 5 * 4];
+    center[(2 * 3 + 1) * 4] = 255;
+    let center = f::produce(MipRole3D::NumericMrAo, 3, 5, center, 2, 1, true);
+    assert_eq!(center.level_bytes(1).unwrap()[0], 17);
+    assert_eq!(center.level_bytes(1).unwrap()[4], 17);
+    assert_eq!(center.level_bytes(2).unwrap()[0], 17);
+    let strip = f::produce(MipRole3D::Occlusion, 1, 8, vec![128; 32], 3, 1, true);
+    assert_eq!(strip.texels.len(), 60);
+    assert!(strip.texels.iter().all(|b| *b == 128));
+    let color = f::checker(MipRole3D::OpaqueBase, 1024, 4);
+    assert_eq!(color.texels.len(), 5_592_404);
+    assert_eq!(5 * color.texels.len(), 27_962_020);
+    assert_eq!(color.levels.len(), 11);
+    for level in 1..11 {
+        assert!(
+            color
+                .level_bytes(level)
+                .unwrap()
+                .chunks_exact(4)
+                .all(|p| p == [188, 188, 188, 255])
+        );
+    }
+    let numeric = f::checker(MipRole3D::NumericMrAo, 4, 5);
+    assert_eq!(&numeric.level_bytes(1).unwrap()[..3], &[128; 3]);
+    let mask = f::produce(
+        MipRole3D::MaskBase,
+        2,
+        1,
+        vec![255, 0, 0, 255, 0, 255, 0, 0],
+        6,
+        1,
+        true,
+    );
+    assert_eq!(mask.level_bytes(1).unwrap(), [255, 0, 0, 128]);
+    let opaque = f::produce(
+        MipRole3D::OpaqueBase,
+        2,
+        1,
+        vec![255, 0, 0, 255, 0, 255, 0, 0],
+        7,
+        1,
+        true,
+    );
+    assert_eq!(opaque.level_bytes(1).unwrap(), [188, 188, 0, 128]);
+    let normal = f::produce(
+        MipRole3D::Normal,
+        2,
+        1,
+        vec![255, 128, 128, 255, 128, 255, 255, 1],
+        8,
+        1,
+        true,
+    );
+    assert_eq!(normal.level_bytes(1).unwrap(), [192, 192, 192, 128]);
+    let boundary = f::checker(MipRole3D::Normal, 8, 9);
+    assert!(boundary.texels.chunks_exact(4).all(|p| p[2] >= 128));
+    let mr = f::produce(
+        MipRole3D::NumericMrAo,
+        2,
+        1,
+        vec![10, 0, 255, 255, 30, 255, 0, 1],
+        10,
+        1,
+        true,
+    );
+    assert_eq!(mr.level_bytes(1).unwrap(), [20, 128, 128, 128]);
+    let m = f::multiscale();
+    for (l, expected) in [168, 147, 132, 115, 127, 144, 136, 125, 129]
+        .into_iter()
+        .enumerate()
+    {
+        let d = m.levels[l];
+        let x = 101 >> l;
+        let y = 307 >> l;
+        assert_eq!(
+            m.level_bytes(l).unwrap()[(y * d.width as usize + x) * 4],
+            expected,
+            "level{l}"
+        );
+    }
+}
+
+#[test]
+fn r028_typed_chain_sampler_and_material_source_refusals_and_old_generation_leases() {
+    use crate::three_d::mip_sampling::*;
+    use crate::three_d::pbr::*;
+    use r028_fixture as f;
+    use std::sync::Arc;
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let source = f::checker(MipRole3D::OpaqueBase, 4, 11);
+    let handle = context.register_mip_chain(source.clone(), None).unwrap();
+    let held = context.lease_mip_chain(&handle).unwrap();
+    let sample = f::sampler(
+        &source,
+        1,
+        MipMin3D::LinearMipLinear,
+        SamplerFilterMode::Linear,
+        SamplerAddressMode::ClampToEdge,
+        SamplerAddressMode::ClampToEdge,
+    );
+    let sh = context.register_mip_sampler(sample, None).unwrap();
+    assert!(
+        context
+            .register_mip_sampler(
+                MipSamplerSource3D {
+                    extent: [0, 4],
+                    ..sample
+                },
+                None
+            )
+            .is_err()
+    );
+    let sampler = context.lease_mip_sampler(&sh).unwrap();
+    validate_pair(&held, &sampler).unwrap();
+    let base = f::produce(
+        MipRole3D::OpaqueBase,
+        4,
+        4,
+        source.level_bytes(0).unwrap().to_vec(),
+        11,
+        1,
+        false,
+    );
+    let base = context.register_mip_chain(base, None).unwrap();
+    assert!(validate_pair(&context.lease_mip_chain(&base).unwrap(), &sampler).is_err());
+    for case in 0..5 {
+        let mut bad = source.clone();
+        match case {
+            0 => {
+                let mut levels = bad.levels.to_vec();
+                levels.pop();
+                bad.levels = levels.into();
+            }
+            1 => {
+                let mut levels = bad.levels.to_vec();
+                levels.push(*levels.last().unwrap());
+                bad.levels = levels.into();
+            }
+            2 => bad.format = TextureFormat3D::Rgba8Unorm,
+            3 => Arc::make_mut(&mut bad.provenance).origin = None,
+            _ => Arc::make_mut(&mut bad.provenance).uv_set = 1,
+        }
+        assert!(context.register_mip_chain(bad, None).is_err(), "case{case}");
+    }
+    let mut normal = f::checker(MipRole3D::Normal, 4, 12);
+    let mut bytes = normal.texels.to_vec();
+    let at = normal.levels[1].offset as usize + 2;
+    bytes[at] = 127;
+    normal.texels = bytes.into();
+    Arc::make_mut(&mut normal.provenance).derived = Arc::downgrade(&normal.texels);
+    assert!(normal.validate().is_err());
+    let mut material = PbrMaterialSource3D::defaults(28, 1);
+    material.roles[0] = Some(PbrRoleBinding3D::V2 {
+        texture: handle.clone(),
+        sampler: sh.clone(),
+    });
+    assert!(
+        context
+            .register_pbr_material(material.clone(), None)
+            .is_err()
+    );
+    material.sampling = SamplingFamily3D::V2;
+    let m = context.register_pbr_material(material, None).unwrap();
+    let model = context.lease_pbr_material(&m).unwrap();
+    assert_eq!(model.data.source.sampling, SamplingFamily3D::V2);
+    let foreign =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    assert!(foreign.lease_mip_chain(&handle).is_err());
+    assert!(foreign.lease_mip_sampler(&sh).is_err());
+    let mut next = source.clone();
+    Arc::make_mut(&mut next.provenance).content_revision = 2;
+    let new = context.register_mip_chain(next, Some(&handle)).unwrap();
+    assert!(context.lease_mip_chain(&handle).is_err());
+    assert_eq!(held.source.levels.len(), 3);
+    context.retire_mip_chain(&new).unwrap();
+    assert!(context.lease_mip_chain(&new).is_err());
+    context.retire_mip_sampler(&sh).unwrap();
+    assert!(context.lease_mip_sampler(&sh).is_err());
+    assert_eq!(context.resource_usage().unwrap().resident_texture_bytes, 0);
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_texture_dimension_2d = 1;
+    let limited = Context3D::new_cpu_only_for_test(policy, u64::MAX).unwrap();
+    assert!(matches!(
+        limited.register_mip_chain(source, None),
+        Err(PbrError3D::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::TextureDimension2D,
+            requested: 4,
+            maximum: 1
+        }))
+    ));
+}
+
+#[test]
+fn r026_packed_half_assets_required_roles_context_generations_and_source_evidence() {
+    use super::three_d_viewport::r026_fixture as f;
+    use crate::three_d::indirect::*;
+    use std::sync::Arc;
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let assets = f::assets(glam::DVec3::X, 0.0, [0.25, 0.5, 0.75]);
+    let make_evidence = |bits: &[Arc<[u16]>; 3]| {
+        f::evidence(
+            26001,
+            SourceDerivation3D::Environment {
+                method: Arc::from(
+                    "packed-domain validation of separately derived analytical fixture",
+                ),
+                original_field: vec![0.25, 0.5, 0.75].into(),
+                reference_observations: vec![std::f64::consts::PI].into(),
+                derived: bits.each_ref().map(Arc::downgrade),
+            },
+            1,
+        )
+    };
+    let evidence = make_evidence(&assets);
+    let roles = [
+        EnvironmentRole3D::Diffuse,
+        EnvironmentRole3D::Specular,
+        EnvironmentRole3D::BrdfLut,
+    ];
+    let handles: Vec<_> = roles
+        .into_iter()
+        .zip(&assets)
+        .map(|(r, b)| {
+            context
+                .register_environment_asset(
+                    26010 + r as u64,
+                    1,
+                    r,
+                    evidence.clone(),
+                    b.clone(),
+                    None,
+                )
+                .unwrap()
+        })
+        .collect();
+    let sampler = context.register_sampler(Sampler3D::LINEAR_CLAMP).unwrap();
+    let source = EnvironmentSource3D::from_handles(
+        &context,
+        evidence.clone(),
+        std::array::from_fn(|i| Some(handles[i].clone())),
+        Some(sampler.handle().clone()),
+    )
+    .unwrap();
+    drop(source);
+    for missing in 0..3 {
+        let mut h: [Option<EnvironmentHandle3D>; 3] =
+            std::array::from_fn(|i| Some(handles[i].clone()));
+        h[missing] = None;
+        assert!(
+            EnvironmentSource3D::from_handles(
+                &context,
+                evidence.clone(),
+                h,
+                Some(sampler.handle().clone())
+            )
+            .is_err()
+        );
+    }
+    for (role, index, bad) in [
+        (EnvironmentRole3D::Diffuse, 0, 0x7e00),
+        (EnvironmentRole3D::Diffuse, 0, 0x7c00),
+        (EnvironmentRole3D::Diffuse, 0, 0xbc00),
+        (EnvironmentRole3D::Specular, 1, 0x6c01),
+        (EnvironmentRole3D::BrdfLut, 2, 0x3801),
+    ] {
+        let mut bytes = assets.clone();
+        let mut v = bytes[index].to_vec();
+        v[0] = bad;
+        if role == EnvironmentRole3D::BrdfLut {
+            v[1] = 0x3800;
+        }
+        bytes[index] = v.into();
+        let proof = make_evidence(&bytes);
+        assert!(
+            context
+                .register_environment_asset(26100, 1, role, proof, bytes[index].clone(), None)
+                .is_err(),
+            "bad packed half {bad:x}"
+        );
+    }
+    let foreign =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    assert!(foreign.lease_environment_asset(&handles[0]).is_err());
+    let held = context.lease_environment_asset(&handles[0]).unwrap();
+    let usage = context.resource_usage().unwrap();
+    let next = context
+        .register_environment_asset(
+            26010,
+            2,
+            roles[0],
+            evidence.clone(),
+            assets[0].clone(),
+            Some(&handles[0]),
+        )
+        .unwrap();
+    assert!(context.lease_environment_asset(&handles[0]).is_err());
+    assert!(
+        context
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes
+            > usage.retained_cpu_descriptor_bytes
+    );
+    drop(held);
+    context.retire_environment_asset(&next).unwrap();
+    assert!(context.lease_environment_asset(&next).is_err());
+    // Unknown original mapping and a copied, unattributed array refuse before GPU.
+    let mut unknown = (*evidence).clone();
+    unknown.original_to_world = None;
+    assert!(
+        context
+            .register_environment_asset(1, 1, roles[0], Arc::new(unknown), assets[0].clone(), None)
+            .is_err()
+    );
+    assert!(
+        context
+            .register_environment_asset(1, 1, roles[0], evidence, assets[0].to_vec().into(), None)
+            .is_err()
+    );
+}
+
+#[test]
+fn r026_complete_bound_stale_world_and_g_dependency_refusals_and_no_registry_cycle() {
+    use super::three_d_viewport::r026_fixture as f;
+    use std::sync::Arc;
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let scene = f::scene(&context, 1, 7);
+    scene.validate(&context).unwrap();
+    let mut low = f::successor(&scene, 2);
+    low.hdr.maximum_rgb = [2.2; 3];
+    low.direct.as_ref().unwrap().validate(&low).unwrap();
+    assert!(
+        matches!(
+            low.validate(&context),
+            Err(crate::three_d::pbr::PbrError3D::Indirect {
+                field: "complete radiance certificate",
+                ..
+            })
+        ),
+        "D sub-bound is insufficient for E+G"
+    );
+    let e = f::environment(&context, 27000, glam::DVec3::X, 0.0, [0.5; 3]);
+    let mut stale = f::successor(&scene, 2);
+    let old = stale.indirect.as_ref().unwrap();
+    stale.indirect = Some(Arc::new(crate::three_d::indirect::IndirectSource3D {
+        identity: old.identity,
+        revision: 2,
+        world_identity: 26,
+        environment: Some(e),
+        gi: old.gi.clone(),
+        visibility_revision: 1,
+    }));
+    assert!(
+        stale.validate(&context).is_err(),
+        "changed E cannot relabel stale G"
+    );
+    let old = scene.indirect.as_ref().unwrap();
+    let mut wrong = f::successor(&scene, 2);
+    wrong.indirect = Some(Arc::new(crate::three_d::indirect::IndirectSource3D {
+        identity: old.identity,
+        revision: 2,
+        world_identity: 27,
+        environment: old.environment.clone(),
+        gi: old.gi.clone(),
+        visibility_revision: 1,
+    }));
+    assert!(wrong.validate(&context).is_err());
+    let weak_snapshot = Arc::downgrade(&scene.snapshot);
+    let weak_model = Arc::downgrade(&scene.model);
+    drop(low);
+    drop(stale);
+    drop(wrong);
+    drop(scene);
+    drop(context);
+    assert!(weak_snapshot.upgrade().is_none());
+    assert!(
+        weak_model.upgrade().is_none(),
+        "G registry may not retain context through its own snapshot/model"
+    );
+}
+
+#[test]
+fn r026_original_to_world_90_degree_producer_reintegration_requires_different_cube_bytes() {
+    use super::three_d_viewport::r026_fixture as f;
+    use crate::three_d::{Orientation3, indirect::SourceDerivation3D};
+    use std::sync::Arc;
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let original = f::environment(&context, 31001, glam::DVec3::X, 0.125, [0.5; 3]);
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    let q = Orientation3::try_from_xyzw(0.0, 0.0, h, h).unwrap();
+    let rotated = f::environment_mapped(&context, 31002, glam::DVec3::X, 0.125, [0.5; 3], q);
+    let SourceDerivation3D::Environment { derived: old, .. } =
+        original.evidence.derivation.as_ref()
+    else {
+        panic!()
+    };
+    let SourceDerivation3D::Environment { derived: new, .. } = rotated.evidence.derivation.as_ref()
+    else {
+        panic!()
+    };
+    let a = old[0].upgrade().unwrap();
+    let b = new[0].upgrade().unwrap();
+    assert_ne!(&*a, &*b);
+    assert!(!Arc::ptr_eq(&original.evidence, &rotated.evidence));
+    assert_eq!(rotated.evidence.original_to_world, Some(q));
+    // The shader gets the differently derived WORLD cube, never q.
+    let plus_x = (16 * 32 + 16) * 4;
+    let plus_y = (2 * 32 * 32 + 16 * 32 + 16) * 4;
+    assert!(
+        crate::three_d::indirect::decode_half(a[plus_x])
+            > crate::three_d::indirect::decode_half(a[plus_y])
+    );
+    assert!(
+        crate::three_d::indirect::decode_half(b[plus_y])
+            > crate::three_d::indirect::decode_half(b[plus_x])
+    );
+}
+
+#[test]
+fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refusals_are_pre_gpu() {
+    use crate::three_d::{
+        Orientation3, OrthographicProjection, RigidPose3, ViewDescriptor3, WorldPoint3,
+    };
+    use std::sync::Arc;
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    for (near, far) in [(0.1, 8.0), (0.01, 50.0), (0.2, 16.0)] {
+        let splits = crate::three_d::direct_shadow::cascade_splits(near, far).unwrap();
+        for j in 1..=3 {
+            let t = j as f64 / 3.0;
+            let expected = (near * (far / near).powf(t) + near + (far - near) * t) * 0.5;
+            assert_eq!(splits[j - 1], expected as f32);
+        }
+        assert_eq!(splits[2], far as f32);
+        assert_eq!(splits[3], far as f32);
+    }
+    for case in 0..14 {
+        let kind = if case == 7 || case == 8 { 2 } else { 1 };
+        let mut scene = super::three_d_viewport::r025_source(&context, 1, kind, 1.0);
+        let s = Arc::get_mut(&mut scene).unwrap();
+        let d = Arc::get_mut(s.direct.as_mut().unwrap()).unwrap();
+        match case {
+            0 => d.meters_per_scene_unit = 0.0,
+            1 => d.meters_per_scene_unit = f64::NAN,
+            2 => Arc::make_mut(&mut d.points)[0].radius_m = 0.009,
+            3 => {
+                let p = &mut Arc::make_mut(&mut d.points)[0];
+                p.range_m = p.radius_m;
+            }
+            4 => Arc::make_mut(&mut d.points)[0].intensity[0] = 4097.0,
+            5 => Arc::make_mut(&mut d.points)[0].range_m = 50.1,
+            6 => {
+                let p = &mut Arc::make_mut(&mut d.points)[0];
+                p.radius_m = 0.5;
+                p.range_m = 0.500000001;
+            }
+            7 => {
+                let spot = &mut Arc::make_mut(&mut d.spots)[0];
+                spot.outer_radians = spot.inner_radians;
+            }
+            8 => {
+                let spot = &mut Arc::make_mut(&mut d.spots)[0];
+                spot.inner_radians = 0.2;
+                spot.outer_radians = 0.2000000001;
+            }
+            9 => d.points = vec![d.points[0].clone(); 5].into(),
+            10 => d.identity = 0,
+            11 => d.revision = 0,
+            12 => s.hdr.maximum_rgb = [0.0; 3],
+            _ => {
+                d.points = Arc::from([]);
+                d.spots = Arc::from([]);
+                d.directional = None;
+            }
+        }
+        assert!(
+            scene.validate(&context).is_err(),
+            "invalid direct source case{case} silently admitted"
+        );
+    }
+    let view = super::three_d_viewport::r025_view();
+    for (kind, cap) in [(1, "point"), (2, "spot")] {
+        let mut scene = super::three_d_viewport::r025_source(&context, 1, kind, 1.0);
+        let s = Arc::get_mut(&mut scene).unwrap();
+        let d = Arc::get_mut(s.direct.as_mut().unwrap()).unwrap();
+        if kind == 1 {
+            Arc::make_mut(&mut d.points)[0].position =
+                WorldPoint3::try_new(0.0, 0.0, 0.005).unwrap();
+        } else {
+            Arc::make_mut(&mut d.spots)[0].point.position =
+                WorldPoint3::try_new(0.0, 0.0, 0.005).unwrap();
+        }
+        assert!(
+            scene
+                .direct
+                .as_ref()
+                .unwrap()
+                .prepare_frame(&scene, view, WorldPoint3::origin(), 32, 32)
+                .is_err(),
+            "{cap} near-cap triangle interior was checked only at vertices"
+        );
+    }
+    let scene = super::three_d_viewport::r025_source(&context, 1, 0, 1.0);
+    let zero_near = ViewDescriptor3::new(
+        RigidPose3::new(
+            WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(),
+            Orientation3::identity(),
+        ),
+        OrthographicProjection::try_new(2.0, 0.0, 10.0)
+            .unwrap()
+            .into(),
+    );
+    assert!(
+        scene
+            .direct
+            .as_ref()
+            .unwrap()
+            .prepare_frame(&scene, zero_near, WorldPoint3::origin(), 32, 32)
+            .is_err()
+    );
+    let mut far = super::three_d_viewport::r025_source(&context, 1, 0, 1.0);
+    Arc::get_mut(Arc::get_mut(&mut far).unwrap().direct.as_mut().unwrap())
+        .unwrap()
+        .directional
+        .as_mut()
+        .unwrap()
+        .shadow_far_m = 1.0;
+    assert!(
+        far.direct
+            .as_ref()
+            .unwrap()
+            .prepare_frame(&far, view, WorldPoint3::origin(), 32, 32)
+            .is_err()
+    );
+    let mut spot = super::three_d_viewport::r025_source(&context, 1, 2, 1.0);
+    {
+        let s = &mut Arc::make_mut(
+            &mut Arc::get_mut(Arc::get_mut(&mut spot).unwrap().direct.as_mut().unwrap())
+                .unwrap()
+                .spots,
+        )[0];
+        s.inner_radians = 0.05;
+        s.outer_radians = 0.1;
+    }
+    assert!(
+        spot.direct
+            .as_ref()
+            .unwrap()
+            .prepare_frame(&spot, view, WorldPoint3::origin(), 32, 32)
+            .is_err(),
+        "clamped sampler cannot certify missing spot PCF footprint"
+    );
+    let usage = context.resource_usage().unwrap();
+    assert_eq!(usage.admitted_shader_modules, 0);
+    assert_eq!(usage.resident_geometry_bytes, 0);
+    assert_eq!(usage.resident_texture_bytes, 0);
+    assert_eq!(context.target_charges_for_test(), (0, 0));
+}
+
 fn local_vector(x: f32, y: f32, z: f32) -> LocalVector3 {
     LocalVector3::try_new(x, y, z).unwrap()
 }
@@ -37,6 +849,163 @@ fn appearance(source: &str) -> AppearanceSourceDescriptor {
 
 fn cpu_context(policy: PolicyLimits3D, generation_ceiling: u64) -> Context3D {
     Context3D::new_cpu_only_for_test(policy, generation_ceiling).unwrap()
+}
+
+#[test]
+fn r024_typed_material_roles_defaults_generations_and_shared_slots_are_qualified() {
+    use crate::three_d::pbr::*;
+    let context = cpu_context(PolicyLimits3D::conservative(), 2);
+    assert_eq!(context.resource_usage().unwrap(), Default::default());
+    for role in ROLES {
+        let mut m = PbrMaterialSource3D::defaults(1, 1);
+        m.required[role as usize] = true;
+        assert_eq!(
+            context.register_pbr_material(m, None).unwrap_err(),
+            PbrError3D::RequiredRole(role)
+        );
+    }
+    assert_eq!(context.resource_usage().unwrap(), Default::default());
+    let mat = context
+        .register_pbr_material(PbrMaterialSource3D::defaults(1, 1), None)
+        .unwrap();
+    let held = context.lease_pbr_material(&mat).unwrap();
+    assert_eq!(held.data.source.block().role_mode, [0, 0, 0, 0]);
+    assert_eq!(held.data.source.metallic, 1.0);
+    assert_eq!(held.data.source.emissive_rgb, [0.0; 3]);
+    assert_eq!(context.resource_usage().unwrap().live_resource_slots, 11);
+    for (i, role) in ROLES.into_iter().enumerate() {
+        assert_eq!(
+            held.data.textures[i].descriptor().format(),
+            if matches!(role, PbrRole3D::Base | PbrRole3D::Emissive) {
+                TextureFormat3D::Rgba8UnormSrgb
+            } else {
+                TextureFormat3D::Rgba8Unorm
+            }
+        );
+    }
+    let mut next = PbrMaterialSource3D::defaults(1, 2);
+    next.roughness = 0.0;
+    let next = context.register_pbr_material(next, Some(&mat)).unwrap();
+    assert_eq!(
+        context
+            .lease_pbr_material(&next)
+            .unwrap()
+            .data
+            .source
+            .block()
+            .mr_ao_cutoff[1],
+        0.0
+    );
+    let mut near = PbrMaterialSource3D::defaults(4, 1);
+    near.roughness = 0.045;
+    let near = context.register_pbr_material(near, None).unwrap();
+    assert_ne!(near, next);
+    assert_eq!(
+        context
+            .lease_pbr_material(&near)
+            .unwrap()
+            .data
+            .source
+            .block()
+            .mr_ao_cutoff[1],
+        0.045
+    );
+    context.retire_pbr_material(&near).unwrap();
+    assert!(context.lease_pbr_material(&mat).is_err());
+    assert_eq!(held.data.source.roughness, 1.0);
+    let mut third = PbrMaterialSource3D::defaults(1, 3);
+    third.roughness = 0.045;
+    assert!(matches!(
+        context.register_pbr_material(third, Some(&next)),
+        Err(PbrError3D::Resource(_))
+    ));
+    let foreign = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    assert!(matches!(
+        foreign.lease_pbr_material(&next),
+        Err(PbrError3D::Resource(_))
+    ));
+    let numeric = context
+        .register_texture(
+            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![128, 128, 127, 255])
+                .unwrap(),
+        )
+        .unwrap();
+    let sampler = context.register_sampler(Sampler3D::default()).unwrap();
+    for role in [PbrRole3D::Base, PbrRole3D::Normal, PbrRole3D::Emissive] {
+        let mut m = PbrMaterialSource3D::defaults(3, 1);
+        m.roles[role as usize] = Some(PbrRoleBinding3D::V1 {
+            texture: numeric.handle().clone(),
+            sampler: sampler.handle().clone(),
+        });
+        assert!(matches!(
+            context.register_pbr_material(m, None),
+            Err(PbrError3D::Role { .. })
+        ));
+    }
+    for x in [f32::NAN, -1024.01, 1024.01] {
+        let mut m = PbrMaterialSource3D::defaults(3, 1);
+        m.normal_scale = x;
+        assert!(context.register_pbr_material(m, None).is_err());
+    }
+    context.retire_pbr_material(&next).unwrap();
+    drop(held);
+    context.resource_usage().unwrap();
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_resource_slots = 1;
+    let c = cpu_context(policy, u64::MAX);
+    let geometry = PbrGeometrySource3D::try_new(
+        super::three_d_geometry::r024_vertices(),
+        GeometryIndices::Unindexed,
+    )
+    .unwrap();
+    let pbr = c.register_pbr_geometry(geometry, None).unwrap();
+    assert!(matches!(
+        c.register_geometry(triangle(0.0)),
+        Err(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::ResourceSlots,
+            ..
+        })
+    ));
+    c.retire_pbr_geometry(&pbr).unwrap();
+    let legacy = c.register_geometry(triangle(0.0)).unwrap();
+    assert_eq!(legacy.handle().generation(), 2);
+    assert_eq!(c.resource_usage().unwrap().live_resource_slots, 1);
+}
+
+#[test]
+fn hdr_complete_target_charge_splits_without_gap_or_duplicate_and_refuses_old_plus_new() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_total_attachment_bytes = 65_536;
+    let context = cpu_context(policy, u64::MAX);
+    let [active, scene, finals] = context
+        .split_hdr_charges_for_test(1024, 49_152, 16_384)
+        .unwrap();
+    assert_eq!(context.target_charges_for_test(), (1024, 65_536));
+    drop(active);
+    assert_eq!(context.target_charges_for_test(), (0, 65_536));
+    drop(scene);
+    assert_eq!(context.target_charges_for_test(), (0, 16_384));
+    let error = context
+        .split_hdr_charges_for_test(1024, 49_152, 16_384)
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::TotalAttachmentBytes,
+            requested: 81_920,
+            maximum: 65_536
+        }
+    );
+    assert_eq!(context.target_charges_for_test(), (0, 16_384));
+    drop(finals);
+    assert_eq!(context.target_charges_for_test(), (0, 0));
+    let successor = context
+        .split_hdr_charges_for_test(1024, 49_152, 16_384)
+        .unwrap();
+    assert_eq!(context.target_charges_for_test(), (1024, 65_536));
+    drop(successor);
+    assert_eq!(context.target_charges_for_test(), (0, 0));
 }
 
 #[test]

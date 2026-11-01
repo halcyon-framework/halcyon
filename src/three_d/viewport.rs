@@ -23,6 +23,7 @@ use super::audit;
 #[cfg(feature = "render-audit")]
 use super::cadence_audit;
 use super::context::{TargetBudgetLease3D, ViewLease3D};
+use super::hdr::{HdrError3D, HdrOutput3D, HdrSource3D};
 use super::raster::{
     DEPTH_FORMAT, HeadlessRaster3DError, PreparedRaster3D, Viewport3DRasterTarget,
     prepare_viewport_snapshot_raster, validate_viewport_raster_target,
@@ -431,12 +432,20 @@ impl From<HeadlessRaster3DError> for Viewport3DError {
 enum Viewport3DRequestKind {
     Flat,
     DomainAware(DomainFrame3),
+    // No public source admission. Only the separately authorized S2 fixture can
+    // currently supply scene color; the reusable output owner is production code.
+    #[allow(dead_code)] // S2 remains unreachable through public constructors.
+    PrivateHdr(HdrSource3D),
+    #[cfg(test)]
+    PrivateMaterial(Arc<super::pbr::MaterialSceneSource3D>),
 }
 
 impl Viewport3DRequestKind {
     fn domain_frame(&self) -> Option<&DomainFrame3> {
         match self {
-            Self::Flat => None,
+            Self::Flat | Self::PrivateHdr(_) => None,
+            #[cfg(test)]
+            Self::PrivateMaterial(_) => None,
             Self::DomainAware(frame) => Some(frame),
         }
     }
@@ -444,10 +453,22 @@ impl Viewport3DRequestKind {
     fn same_identity(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Flat, Self::Flat) => true,
+            (Self::PrivateHdr(a), Self::PrivateHdr(b)) => a == b,
+            #[cfg(test)]
+            (Self::PrivateMaterial(a), Self::PrivateMaterial(b)) => Arc::ptr_eq(a, b),
             (Self::DomainAware(current), Self::DomainAware(requested)) => {
                 current.same_identity(requested)
             }
             _ => false,
+        }
+    }
+
+    fn hdr_source(&self) -> Option<&HdrSource3D> {
+        match self {
+            Self::PrivateHdr(source) => Some(source),
+            #[cfg(test)]
+            Self::PrivateMaterial(source) => Some(&source.hdr),
+            _ => None,
         }
     }
 }
@@ -577,12 +598,21 @@ impl Drop for Viewport3DTargetResources {
 struct Viewport3DTargetState {
     key: Option<Viewport3DTargetCompatibilityKey>,
     resources: Option<Viewport3DTargetResources>,
+    hdr: Option<HdrOutput3D>,
+    hdr_failure: Option<(Viewport3DRequestSerial, HdrError3D)>,
+    last_hdr_budget_attempt: Option<(u64, u64)>,
     status: Viewport3DStatus,
     render_origin: WorldPoint3,
     last_metrics: Option<CustomRenderTargetMetrics>,
     composition_coverage: Option<PhysicalRect>,
     terminal_publication_withdrawal_pending: bool,
     last_dynamic_budget_attempt_revision: u64,
+    #[cfg(test)]
+    material: Option<super::raster::PreparedMaterialScene3D>,
+    #[cfg(test)]
+    material_failure: Option<super::pbr::PbrError3D>,
+    #[cfg(test)]
+    material_capacity_attempt: Option<(u32, u32, u64, u64)>,
 }
 
 impl Viewport3DTargetState {
@@ -590,12 +620,21 @@ impl Viewport3DTargetState {
         Self {
             key: None,
             resources: None,
+            hdr: None,
+            hdr_failure: None,
+            last_hdr_budget_attempt: None,
             status: Viewport3DStatus::uninitialized(),
             render_origin,
             last_metrics: None,
             composition_coverage: None,
             terminal_publication_withdrawal_pending: false,
             last_dynamic_budget_attempt_revision: 0,
+            #[cfg(test)]
+            material: None,
+            #[cfg(test)]
+            material_failure: None,
+            #[cfg(test)]
+            material_capacity_attempt: None,
         }
     }
 
@@ -605,6 +644,9 @@ impl Viewport3DTargetState {
 
     fn sampleable_texture_id(&self) -> Option<u64> {
         self.status.committed.as_ref()?;
+        if let Some(hdr) = &self.hdr {
+            return hdr.is_live().then(|| hdr.texture_id());
+        }
         self.resources
             .as_ref()
             .and_then(Viewport3DTargetResources::texture_id)
@@ -654,6 +696,13 @@ impl Viewport3DTargetState {
     }
 
     fn retire_incompatible(&mut self) {
+        #[cfg(test)]
+        {
+            drop(self.material.take());
+            self.material_failure = None;
+        }
+        drop(self.hdr.take());
+        self.hdr_failure = None;
         if let Some(mut resources) = self.resources.take() {
             resources.retire();
         }
@@ -681,8 +730,34 @@ impl Viewport3DTargetState {
         self.status.device_failure = None;
     }
 
+    fn record_hdr_failure(&mut self, serial: Viewport3DRequestSerial, error: HdrError3D) {
+        // Keep S2-only diagnostics private; do not add variants to the public
+        // legacy error enum or fabricate an unrelated legacy failure cause.
+        self.status.state = if self.has_sampleable_front() {
+            Viewport3DLifecycleState::FailedWithLastGood
+        } else {
+            Viewport3DLifecycleState::ReadyWithoutCommit
+        };
+        self.status.failure = if let HdrError3D::Context(ref cause) = error {
+            Some(Viewport3DFailure {
+                request_serial: serial,
+                error: cause.clone().into(),
+            })
+        } else {
+            None
+        };
+        self.hdr_failure = Some((serial, error));
+    }
+
     fn mark_terminal(&mut self, failure: GpuDeviceFailure) {
+        #[cfg(test)]
+        {
+            drop(self.material.take());
+            self.material_failure = None;
+        }
         self.terminal_publication_withdrawal_pending |= self.has_sampleable_front();
+        drop(self.hdr.take());
+        self.hdr_failure = None;
         if let Some(mut resources) = self.resources.take() {
             resources.retire();
         }
@@ -697,6 +772,13 @@ impl Viewport3DTargetState {
     }
 
     fn retire(&mut self, state: Viewport3DLifecycleState) {
+        #[cfg(test)]
+        {
+            drop(self.material.take());
+            self.material_failure = None;
+        }
+        drop(self.hdr.take());
+        self.hdr_failure = None;
         if let Some(mut resources) = self.resources.take() {
             resources.retire();
         }
@@ -721,6 +803,8 @@ pub struct Viewport3D {
     targets: HashMap<SurfaceId, Viewport3DTargetState>,
     current_prepared_surface: Option<SurfaceId>,
     flat_viewport3d_writer: Option<FlatViewport3DWriterAuthority>,
+    #[cfg(test)]
+    hdr_writer: Option<Arc<dyn super::hdr::HdrProofSceneWriter3D>>,
 }
 
 impl Viewport3D {
@@ -799,6 +883,8 @@ impl Viewport3D {
             targets: HashMap::new(),
             current_prepared_surface: None,
             flat_viewport3d_writer: None,
+            #[cfg(test)]
+            hdr_writer: None,
         })
     }
 
@@ -1014,7 +1100,11 @@ impl Viewport3D {
             context_identity: self.context.identity_token(),
             surface_id,
             physical_render_extent,
-            color_format: self.context.surface_format(),
+            color_format: if self.requested.request_kind.hdr_source().is_some() {
+                super::hdr::FINAL_FORMAT
+            } else {
+                self.context.surface_format()
+            },
             sample_count: self.requested.sample_count,
         }
     }
@@ -1151,6 +1241,27 @@ impl Viewport3D {
         }
 
         let dynamic_release_revision = self.context.dynamic_storage_release_revision();
+        #[cfg(test)]
+        let material_capacity = if matches!(
+            self.requested.request_kind,
+            Viewport3DRequestKind::PrivateMaterial(_)
+        ) {
+            self.context.resource_usage().ok().map(|u| {
+                (
+                    u.admitted_shader_modules,
+                    u.resident_pipeline_variants,
+                    u.resident_geometry_bytes,
+                    u.resident_texture_bytes,
+                )
+            })
+        } else {
+            None
+        };
+        let hdr_budget = if self.requested.request_kind.hdr_source().is_some() {
+            self.context.target_budget_usage().ok()
+        } else {
+            None
+        };
         let needs_attempt = self
             .targets
             .get(&surface_id)
@@ -1158,6 +1269,39 @@ impl Viewport3D {
                 !target.requested_matches(key, &self.requested)
                     || target.has_retryable_pending_budget_failure()
                     || target.has_released_dynamic_budget_failure(dynamic_release_revision)
+                    || {
+                        #[cfg(test)]
+                        {
+                            material_capacity != target.material_capacity_attempt
+                                && target.material_failure.as_ref().is_some_and(|e| {
+                                    matches!(
+                                        e,
+                                        super::pbr::PbrError3D::Context(
+                                            Context3DError::PolicyBudgetExceeded { .. }
+                                        ) | super::pbr::PbrError3D::Resource(
+                                            super::context::ControlledResourceError3D::Context(
+                                                Context3DError::PolicyBudgetExceeded { .. }
+                                            )
+                                        )
+                                    )
+                                })
+                        }
+                        #[cfg(not(test))]
+                        {
+                            false
+                        }
+                    }
+                    || (hdr_budget != target.last_hdr_budget_attempt
+                        && target.hdr_failure.as_ref().is_some_and(|(_, error)| {
+                            matches!(
+                                error,
+                                HdrError3D::Context(Context3DError::PolicyBudgetExceeded {
+                                    budget: PolicyBudget3D::TotalAttachmentBytes
+                                        | PolicyBudget3D::ActiveTargetPixels,
+                                    ..
+                                })
+                            )
+                        }))
                     || (target.status.committed.is_some()
                         && target.sampleable_texture_id().is_none())
             })
@@ -1169,6 +1313,7 @@ impl Viewport3D {
         }
         if let Some(target) = self.targets.get_mut(&surface_id) {
             target.last_dynamic_budget_attempt_revision = dynamic_release_revision;
+            target.last_hdr_budget_attempt = hdr_budget;
         }
 
         let request_serial = match self.allocate_request_serial() {
@@ -1211,6 +1356,49 @@ impl Viewport3D {
                 return self.preparation_outcome_for(surface_id, publication_changed);
             }
         };
+        if let Some(source) = self.requested.request_kind.hdr_source().cloned() {
+            let result =
+                self.render_private_hdr_target(surface_id, physical_render_extent, &source);
+            match result {
+                Ok(()) => {
+                    let target = self
+                        .targets
+                        .get_mut(&surface_id)
+                        .expect("prepared HDR target");
+                    target.status.committed = Some(committed_tuple);
+                    target.status.failure = None;
+                    target.hdr_failure = None;
+                    target.status.state = Viewport3DLifecycleState::Committed;
+                    #[cfg(test)]
+                    audit::record_publication();
+                    return self.preparation_outcome_for(surface_id, true);
+                }
+                Err(error) => {
+                    let target = self
+                        .targets
+                        .get_mut(&surface_id)
+                        .expect("requested HDR target");
+                    target.record_hdr_failure(request_serial, error);
+                    #[cfg(test)]
+                    if target.material_failure.is_some() {
+                        // Observe capacity after candidate rollback so its own
+                        // temporary release cannot create a per-frame retry loop.
+                        target.material_capacity_attempt =
+                            self.context.resource_usage().ok().map(|u| {
+                                (
+                                    u.admitted_shader_modules,
+                                    u.resident_pipeline_variants,
+                                    u.resident_geometry_bytes,
+                                    u.resident_texture_bytes,
+                                )
+                            });
+                        target.last_dynamic_budget_attempt_revision =
+                            self.context.dynamic_storage_release_revision();
+                    }
+                    return self.preparation_outcome_for(surface_id, publication_changed);
+                }
+            }
+        }
         {
             let Some(target) = self.targets.get_mut(&surface_id) else {
                 return CustomRenderPreparationOutcome::default();
@@ -1372,6 +1560,307 @@ impl Viewport3D {
         self.preparation_outcome_for(surface_id, true)
     }
 
+    fn render_private_hdr_target(
+        &mut self,
+        surface: SurfaceId,
+        extent: PhysicalExtent,
+        source: &HdrSource3D,
+    ) -> Result<(), HdrError3D> {
+        source.exposure()?;
+        // There is deliberately no production radiance provider or user-facing
+        // activation in S2. The test producer is checked before any allocation.
+        #[cfg(not(test))]
+        {
+            let _ = (surface, extent);
+            return Err(HdrError3D::Source("production scene source is not admitted at S2").into());
+        }
+        #[cfg(test)]
+        {
+            if let Viewport3DRequestKind::PrivateMaterial(material) =
+                self.requested.request_kind.clone()
+            {
+                return self.render_private_material_target(surface, extent, material);
+            }
+            let writer = self
+                .hdr_writer
+                .clone()
+                .ok_or(HdrError3D::Source("missing S2 scene fixture"))?;
+            if writer.source() != source {
+                return Err(HdrError3D::Source("scene/certificate provenance mismatch").into());
+            }
+            if writer.samples() != self.requested.sample_count.value()
+                || !self.context.matches_gpu_resources(writer.gpu_resources())
+            {
+                return Err(
+                    HdrError3D::Source("scene producer sample/Device/Queue mismatch").into(),
+                );
+            }
+            let target = self
+                .targets
+                .get_mut(&surface)
+                .expect("requested HDR target");
+            if target.hdr.is_none() {
+                target.hdr = Some(HdrOutput3D::new(
+                    &self.context,
+                    extent.width,
+                    extent.height,
+                    self.requested.sample_count.value(),
+                    source,
+                )?);
+            }
+            target
+                .hdr
+                .as_mut()
+                .expect("qualified HDR target")
+                .render(source, |encoder, scene, depth| {
+                    writer.encode(encoder, scene, depth)
+                })?;
+            audit::record_encode();
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    fn render_private_material_target(
+        &mut self,
+        surface: SurfaceId,
+        extent: PhysicalExtent,
+        source: Arc<super::pbr::MaterialSceneSource3D>,
+    ) -> Result<(), HdrError3D> {
+        use super::pbr::PbrError3D;
+        let target = self
+            .targets
+            .get_mut(&surface)
+            .expect("requested material target");
+        let result = (|| -> Result<(), PbrError3D> {
+            source.validate(&self.context)?;
+            if source.samples != self.requested.sample_count.value() {
+                return Err(PbrError3D::Association("source/target sample mismatch"));
+            }
+            let mut origin = target.render_origin;
+            let prepare = |origin| {
+                super::raster::prepare_material_scene(
+                    &self.context,
+                    source.clone(),
+                    self.requested.view,
+                    origin,
+                    (extent.width, extent.height),
+                    target.material.as_ref(),
+                )
+            };
+            let mut prepared = match prepare(origin) {
+                Err(PbrError3D::Math(
+                    super::Math3DError::NonRepresentableRenderRelativeTranslation
+                    | super::Math3DError::NonRepresentableViewTransform,
+                )) if origin != self.requested.view.pose().translation() => {
+                    origin = self.requested.view.pose().translation();
+                    prepare(origin)?
+                }
+                result => result?,
+            };
+            // Source/geometry/material validation and all of their reservations
+            // precede writes. The existing HDR owner performs its own complete
+            // attachment/tone reservation before invoking this scene writer.
+            if target.hdr.is_none() {
+                target.hdr = Some(
+                    HdrOutput3D::new(
+                        &self.context,
+                        extent.width,
+                        extent.height,
+                        source.samples,
+                        &source.hdr,
+                    )
+                    .map_err(|e| match e {
+                        HdrError3D::Context(e) => PbrError3D::Context(e),
+                        e => PbrError3D::Shader(e.to_string()),
+                    })?,
+                );
+            }
+            target
+                .hdr
+                .as_mut()
+                .expect("qualified HDR owner")
+                .render(&source.hdr, |encoder, scene, depth| {
+                    prepared.encode(target.material.as_ref(), encoder, scene, depth);
+                })
+                .map_err(|e| match e {
+                    HdrError3D::Context(e) => PbrError3D::Context(e),
+                    e => PbrError3D::Shader(e.to_string()),
+                })?;
+            prepared.commit(&mut target.material);
+            target.render_origin = origin;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                target.material_failure = None;
+                audit::record_encode();
+                Ok(())
+            }
+            Err(e) => {
+                target.material_failure = Some(e.clone());
+                Err(match e {
+                    PbrError3D::Context(e) => HdrError3D::Context(e),
+                    PbrError3D::Resource(super::context::ControlledResourceError3D::Context(e)) => {
+                        HdrError3D::Context(e)
+                    }
+                    e => HdrError3D::Shader(e.to_string()),
+                })
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_material_source_for_test(
+        &mut self,
+        source: Arc<super::pbr::MaterialSceneSource3D>,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+    ) -> Result<bool, super::pbr::PbrError3D> {
+        use super::pbr::PbrError3D;
+        if self.linked_writer_active()
+            || matches!(
+                self.requested.request_kind,
+                Viewport3DRequestKind::DomainAware(_)
+            )
+        {
+            return Err(PbrError3D::Association(
+                "private material source requires an unlinked ordinary flat viewport",
+            ));
+        }
+        source.validate(&self.context)?;
+        if let Viewport3DRequestKind::PrivateMaterial(current) = &self.requested.request_kind {
+            super::pbr::MaterialSceneSource3D::validate_successor(current, &source)?;
+            if source.hdr.identity != current.hdr.identity
+                || source.hdr.revision < current.hdr.revision
+                || (source.hdr.revision == current.hdr.revision && !Arc::ptr_eq(current, &source))
+            {
+                return Err(PbrError3D::Association(
+                    "stale/reused complete extension source revision",
+                ));
+            }
+        }
+        let samples = SampleCount3D::try_new(source.samples)
+            .map_err(|_| PbrError3D::Association("unsupported sample count"))?;
+        self.set_request_with_kind(
+            view_revision,
+            view,
+            self.requested.snapshot.clone(),
+            self.requested.model.clone(),
+            samples,
+            Viewport3DRequestKind::PrivateMaterial(source),
+        )
+        .map_err(|e| PbrError3D::Shader(e.to_string()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn material_failure_for_test(
+        &self,
+        surface: SurfaceId,
+    ) -> Option<&super::pbr::PbrError3D> {
+        self.targets.get(&surface)?.material_failure.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn direct_proof_for_test(
+        &self,
+        surface: SurfaceId,
+    ) -> Option<super::raster::DirectProof3D> {
+        self.targets
+            .get(&surface)?
+            .material
+            .as_ref()?
+            .direct_proof_for_test()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn material_observation_for_test(
+        &self,
+        surface: SurfaceId,
+    ) -> Option<&super::raster::MaterialObservation3D> {
+        self.targets.get(&surface)?.material.as_ref()?.observation()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn committed_material_source_for_test(
+        &self,
+        surface: SurfaceId,
+    ) -> Option<&Arc<super::pbr::MaterialSceneSource3D>> {
+        match &self
+            .targets
+            .get(&surface)?
+            .status
+            .committed
+            .as_ref()?
+            .request_kind
+        {
+            Viewport3DRequestKind::PrivateMaterial(source) => Some(source),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_hdr_fixture_for_test(
+        &mut self,
+        writer: Arc<dyn super::hdr::HdrProofSceneWriter3D>,
+        samples: SampleCount3D,
+    ) -> Result<(), HdrError3D> {
+        if self.linked_writer_active() {
+            return Err(HdrError3D::Source(
+                "linked G1 writer excludes the private proof request",
+            ));
+        }
+        if matches!(
+            self.requested.request_kind,
+            Viewport3DRequestKind::DomainAware(_)
+        ) {
+            return Err(HdrError3D::Source(
+                "private proof requires the ordinary flat source",
+            ));
+        }
+        let source = writer.source();
+        source.exposure()?;
+        if writer.samples() != samples.value()
+            || !self.context.matches_gpu_resources(writer.gpu_resources())
+        {
+            return Err(HdrError3D::Source("scene producer sample/Device/Queue mismatch").into());
+        }
+        if let Viewport3DRequestKind::PrivateHdr(current) = &self.requested.request_kind {
+            if source.revision < current.revision
+                || (source.revision == current.revision
+                    && (source != current
+                        || self
+                            .hdr_writer
+                            .as_ref()
+                            .is_some_and(|held| !Arc::ptr_eq(held, &writer))))
+            {
+                return Err(HdrError3D::Source("stale/reused extension source revision").into());
+            }
+        }
+        self.requested.request_kind = Viewport3DRequestKind::PrivateHdr(source.clone());
+        self.requested.sample_count = samples;
+        self.hdr_writer = Some(writer);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hdr_front_for_test(&self, surface: SurfaceId) -> &wgpu::Texture {
+        self.targets[&surface]
+            .hdr
+            .as_ref()
+            .unwrap()
+            .front_for_test()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hdr_swaps_for_test(&self, surface: SurfaceId) -> u64 {
+        self.targets[&surface]
+            .hdr
+            .as_ref()
+            .unwrap()
+            .swaps_for_test()
+    }
+
     #[cfg(test)]
     pub(crate) fn target_texture_id_for_test(&self, surface_id: SurfaceId) -> Option<u64> {
         self.targets
@@ -1450,6 +1939,21 @@ impl CustomRenderParticipant for Viewport3D {
             #[cfg(feature = "render-audit")]
             cadence_audit::record_failed_preparation();
             return self.prepare_terminal_device(metrics, failure);
+        }
+        if matches!(
+            self.requested.request_kind,
+            Viewport3DRequestKind::PrivateHdr(_)
+        ) && self
+            .context
+            .gpu_resources()
+            .is_ok_and(|gpu| !gpu.private_hdr_owner_live())
+        {
+            let mut withdrew = false;
+            for target in self.targets.values_mut() {
+                withdrew |= target.status.committed.is_some();
+                target.retire(Viewport3DLifecycleState::Retired);
+            }
+            return CustomRenderPreparationOutcome::new(withdrew);
         }
         let outcome = match metrics.activity {
             CustomRenderActivity::Active {

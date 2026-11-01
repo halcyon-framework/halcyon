@@ -1,4 +1,5 @@
 use crate::renderer::wgpu_renderer::WgpuRenderer;
+use crate::three_d::pbr::{PbrGeometrySource3D, PbrUnitDirection3D, PbrVertexSource3D};
 use crate::three_d::{
     CANONICAL_COLOR_OFFSET, CANONICAL_NORMAL_OFFSET, CANONICAL_POSITION_OFFSET,
     CANONICAL_UV_OFFSET, CANONICAL_VERTEX_STRIDE, CanonicalGeometryBytes, CanonicalIndexFormat,
@@ -11,8 +12,142 @@ fn point(x: f32, y: f32, z: f32) -> LocalPoint3 {
     LocalPoint3::try_new(x, y, z).unwrap()
 }
 
+pub(super) fn r024_vertices() -> Vec<PbrVertexSource3D> {
+    [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]]
+        .into_iter()
+        .zip([[0.0, 1.0], [1.0, 1.0], [0.5, 0.0]])
+        .map(|(p, uv)| PbrVertexSource3D {
+            position: point(p[0], p[1], p[2]),
+            normal: PbrUnitDirection3D::try_new([0.0, 0.0, 1.0]).unwrap(),
+            uv0: Some(TextureCoordinate2::try_new(uv[0], uv[1]).unwrap()),
+            color: None,
+            tangent: Some((PbrUnitDirection3D::try_new([1.0, 0.0, 0.0]).unwrap(), 1.0)),
+        })
+        .collect()
+}
+
+#[test]
+fn r024_source52_pack_offsets_cones_uv_and_sign_are_distinct_from_legacy36() {
+    use crate::three_d::pbr::{PbrMaterialSource3D, PbrRole3D, PbrRoleBinding3D};
+    let source = PbrGeometrySource3D::try_new(r024_vertices(), GeometryIndices::Unindexed).unwrap();
+    let packed = source.pack().unwrap();
+    let b = bytemuck::cast_slice::<_, u8>(&packed);
+    assert_eq!(b.len(), 156);
+    assert_eq!(f32_at(b, 12), 0.0);
+    assert_eq!(f32_at(b, 20), 1.0);
+    assert_eq!(f32_at(b, 24), 0.0);
+    assert_eq!(&b[32..36], &[255; 4]);
+    assert_eq!(f32_at(b, 36), 1.0);
+    assert_eq!(f32_at(b, 48), 1.0);
+    let mut v = r024_vertices();
+    v[0].normal = PbrUnitDirection3D::try_new([1.0, 0.0, 0.0]).unwrap();
+    assert!(PbrGeometrySource3D::try_new(v, GeometryIndices::Unindexed).is_err());
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let texture = context
+        .register_texture(
+            crate::three_d::Texture3D::try_new(
+                1,
+                1,
+                crate::three_d::TextureFormat3D::Rgba8Unorm,
+                vec![128, 128, 255, 255],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let sampler = context
+        .register_sampler(crate::three_d::Sampler3D::default())
+        .unwrap();
+    let mut m = PbrMaterialSource3D::defaults(1, 1);
+    m.roles[PbrRole3D::Normal as usize] = Some(PbrRoleBinding3D::V1 {
+        texture: texture.handle().clone(),
+        sampler: sampler.handle().clone(),
+    });
+    source.validate_roles(&m).unwrap();
+    let mut v = r024_vertices();
+    v[1].tangent.as_mut().unwrap().1 = -1.0;
+    assert!(
+        PbrGeometrySource3D::try_new(v, GeometryIndices::Unindexed)
+            .unwrap()
+            .validate_roles(&m)
+            .is_err()
+    );
+    let mut v = r024_vertices();
+    for x in &mut v {
+        x.uv0 = Some(TextureCoordinate2::try_new(0.0, 0.0).unwrap());
+    }
+    assert!(
+        PbrGeometrySource3D::try_new(v, GeometryIndices::Unindexed)
+            .unwrap()
+            .validate_roles(&m)
+            .is_err()
+    );
+    let mut v = r024_vertices();
+    for x in &mut v {
+        x.uv0 = None;
+        x.tangent = None;
+    }
+    let no_map = PbrGeometrySource3D::try_new(v, GeometryIndices::Unindexed).unwrap();
+    no_map
+        .validate_roles(&PbrMaterialSource3D::defaults(2, 1))
+        .unwrap();
+    assert!(no_map.validate_roles(&m).is_err());
+    assert!(PbrUnitDirection3D::try_new([0.0, 0.0, 0.5]).is_err());
+    assert!(PbrUnitDirection3D::try_new([f64::NAN, 0.0, 1.0]).is_err());
+    assert_eq!(CANONICAL_VERTEX_STRIDE, 36);
+}
+
 fn vector(x: f32, y: f32, z: f32) -> LocalVector3 {
     LocalVector3::try_new(x, y, z).unwrap()
+}
+
+#[test]
+fn r025_direct_deindex_keeps_original_triangle_faces_and_d0_primary52() {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, -1.0, -0.5],
+    ];
+    let vertices = positions
+        .into_iter()
+        .map(|p| PbrVertexSource3D {
+            position: point(p[0], p[1], p[2]),
+            normal: PbrUnitDirection3D::try_new([0.0, 0.0, 1.0]).unwrap(),
+            uv0: None,
+            color: None,
+            tangent: None,
+        })
+        .collect();
+    let source =
+        PbrGeometrySource3D::try_new(vertices, GeometryIndices::from_u16(vec![0, 1, 2, 1, 0, 3]))
+            .unwrap();
+    let before = source.pack().unwrap();
+    let (primary, faces) = source.pack_direct().unwrap();
+    assert_eq!(before.len(), 4);
+    assert_eq!(primary.len(), 6);
+    assert_eq!(faces.len(), 6);
+    for (i, src) in [0, 1, 2, 1, 0, 3].into_iter().enumerate() {
+        assert_eq!(
+            bytemuck::bytes_of(&primary[i]),
+            bytemuck::bytes_of(&before[src])
+        );
+    }
+    assert_eq!(faces[0].0, [0.0, 0.0, 1.0]);
+    assert_eq!(faces[0].0, faces[1].0);
+    assert_eq!(faces[1].0, faces[2].0);
+    assert_eq!(faces[3].0, faces[4].0);
+    assert_eq!(faces[4].0, faces[5].0);
+    assert_ne!(faces[0].0, faces[3].0);
+    assert!((faces[3].0[1] + 0.5 / 1.25f32.sqrt()).abs() < 1e-7);
+    assert!((faces[3].0[2] - 1.0 / 1.25f32.sqrt()).abs() < 1e-7);
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&source.pack().unwrap()),
+        bytemuck::cast_slice::<_, u8>(&before)
+    );
+    assert_eq!(bytemuck::cast_slice::<_, u8>(&primary).len(), 6 * 52);
+    assert_eq!(bytemuck::cast_slice::<_, u8>(&faces).len(), 6 * 12);
+    assert_eq!(CANONICAL_VERTEX_STRIDE, 36);
 }
 
 fn positions() -> Vec<LocalPoint3> {

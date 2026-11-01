@@ -37,6 +37,224 @@ fn setup_renderer() -> Option<WgpuRenderer> {
     pollster::block_on(WgpuRenderer::new_headless())
 }
 
+struct HdrRetirementDropProbe(Arc<std::sync::atomic::AtomicUsize>);
+impl Drop for HdrRetirementDropProbe {
+    fn drop(&mut self) {
+        assert_eq!(
+            self.0.fetch_sub(1, Ordering::AcqRel),
+            1,
+            "one exact final custody release"
+        );
+    }
+}
+
+fn private_hdr_pass(gpu: &GpuResources) -> (CustomRenderPass, Arc<std::sync::atomic::AtomicUsize>) {
+    let alive = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+    let pass = CustomRenderPass::new_private_hdr_final(
+        crate::utils::id::WidgetInternalId::new().raw(),
+        gpu.clone(),
+        PhysicalRect::new(0, 0, 32, 32),
+        Box::new(HdrRetirementDropProbe(alive.clone())),
+    )
+    .unwrap();
+    (pass, alive)
+}
+
+fn publish_private_hdr_clear(pass: &mut CustomRenderPass) {
+    let mut frame = pass
+        .begin_frame(Some("R027 custody actual writer"))
+        .unwrap();
+    {
+        let (encoder, view) = frame.encoder_and_view();
+        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("premultiplied clear final for lifecycle owner proof"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+    }
+    pass.submit_and_swap(frame).unwrap();
+}
+
+#[test]
+fn hdr_final_custody_requires_both_actual_removal_and_queue_completion_in_both_orders() {
+    let mut renderer = setup_renderer().expect("UNVERIFIED R027: actual Device required");
+    let gpu = renderer.gpu_resources();
+    for complete_first in [false, true] {
+        let (mut pass, alive) = private_hdr_pass(&gpu);
+        let id = pass.texture_id();
+        assert_eq!(pass.texture_format(), wgpu::TextureFormat::Rgba16Float);
+        publish_private_hdr_clear(&mut pass);
+        renderer.drain_pending_image_registrations();
+        assert!(renderer.admit_image(id).is_ok());
+        pass.destroy_deferred().unwrap();
+        if complete_first {
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(
+                alive.load(Ordering::Acquire),
+                1,
+                "completion cannot drop pending-removal custody"
+            );
+            assert!(renderer.admit_image(id).is_ok(), "removal has not run yet");
+        }
+        renderer.drain_pending_image_registrations();
+        assert!(
+            renderer.admit_image(id).is_err(),
+            "registry removal must precede final drop"
+        );
+        if !complete_first {
+            assert_eq!(
+                alive.load(Ordering::Acquire),
+                1,
+                "drain alone cannot release unobserved GPU completion"
+            );
+        }
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(alive.load(Ordering::Acquire), 0);
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(alive.load(Ordering::Acquire), 0, "no repeated release");
+    }
+    let legacy =
+        CustomRenderPass::new(TEX_ID + 270, gpu.clone(), PhysicalRect::new(0, 0, 32, 32)).unwrap();
+    assert_eq!(legacy.texture_format(), gpu.format);
+    legacy.destroy_deferred().unwrap();
+    renderer.drain_pending_image_registrations();
+}
+
+#[test]
+fn hdr_private_custody_rejects_duplicate_and_protected_removal_without_losing_claims() {
+    let mut renderer = setup_renderer().expect("UNVERIFIED R027: actual Device required");
+    let gpu = renderer.gpu_resources();
+    let (mut a, alive_a) = private_hdr_pass(&gpu);
+    let id = a.texture_id();
+    let (mut b, alive_b) = private_hdr_pass(&gpu);
+    assert_ne!(id, b.texture_id());
+    publish_private_hdr_clear(&mut a);
+    publish_private_hdr_clear(&mut b);
+    renderer.drain_pending_image_registrations();
+    a.destroy_deferred().unwrap();
+    b.destroy_deferred().unwrap();
+    renderer.set_hdr_removal_protected_for_test(id, true);
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || renderer.drain_pending_image_registrations()
+        ))
+        .is_err()
+    );
+    assert_eq!(gpu.pending_unregistrations.lock().unwrap().len(), 2);
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    assert_eq!(alive_a.load(Ordering::Acquire), 1);
+    assert_eq!(alive_b.load(Ordering::Acquire), 1);
+    renderer.set_hdr_removal_protected_for_test(id, false);
+    gpu.pending_unregistrations.lock().unwrap().push(
+        crate::renderer::wgpu_renderer::PendingImageUnregistration {
+            texture_id: id,
+            retained_textures: vec![],
+        },
+    );
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || renderer.drain_pending_image_registrations()
+        ))
+        .is_err()
+    );
+    assert_eq!(gpu.pending_unregistrations.lock().unwrap().len(), 3);
+    gpu.pending_unregistrations.lock().unwrap().pop();
+    // A bare-ID replacement cannot steal the exact paired texture custody.
+    let retained = {
+        let mut entries = gpu.pending_unregistrations.lock().unwrap();
+        std::mem::take(
+            &mut entries
+                .iter_mut()
+                .find(|entry| entry.texture_id == id)
+                .unwrap()
+                .retained_textures,
+        )
+    };
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || renderer.drain_pending_image_registrations()
+        ))
+        .is_err()
+    );
+    assert_eq!(alive_a.load(Ordering::Acquire), 1);
+    gpu.pending_unregistrations
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry.texture_id == id)
+        .unwrap()
+        .retained_textures = retained;
+    assert!(renderer.admit_image(id).is_ok());
+    renderer.drain_pending_image_registrations();
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    assert_eq!(alive_a.load(Ordering::Acquire), 0);
+    assert_eq!(alive_b.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn hdr_renderer_shutdown_retires_registry_and_custody_without_a_queue_cycle_or_leak() {
+    for queued in [false, true] {
+        let mut renderer = setup_renderer().expect("UNVERIFIED R027: actual Device required");
+        let gpu = renderer.gpu_resources();
+        let (mut pass, alive) = private_hdr_pass(&gpu);
+        publish_private_hdr_clear(&mut pass);
+        renderer.drain_pending_image_registrations();
+        if queued {
+            pass.destroy_deferred().unwrap();
+            drop(renderer);
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(alive.load(Ordering::Acquire), 0);
+        } else {
+            drop(renderer);
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(
+                alive.load(Ordering::Acquire),
+                1,
+                "live pass still owns final handles"
+            );
+            assert!(
+                pass.begin_frame(None).is_err(),
+                "closed renderer cannot accept another HDR write"
+            );
+            pass.destroy_deferred().unwrap();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(alive.load(Ordering::Acquire), 0);
+        }
+        assert!(gpu.pending_unregistrations.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn closed_renderer_rejects_first_hdr_custody_without_allocating_a_final_pair() {
+    let renderer = setup_renderer().expect("UNVERIFIED R027: actual Device required");
+    let gpu = renderer.gpu_resources();
+    drop(renderer);
+    let alive = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+    let before = audit::snapshot();
+    assert!(
+        CustomRenderPass::new_private_hdr_final(
+            crate::utils::id::WidgetInternalId::new().raw(),
+            gpu.clone(),
+            PhysicalRect::new(0, 0, 32, 32),
+            Box::new(HdrRetirementDropProbe(alive.clone()))
+        )
+        .is_err()
+    );
+    assert_eq!(alive.load(Ordering::Acquire), 0);
+    assert_eq!(audit::snapshot(), before);
+    assert!(gpu.pending_unregistrations.lock().unwrap().is_empty());
+}
+
 fn build_image_scene(texture_id: u64) -> crate::core::scene::SceneGraph {
     let mut builder = SceneBuilder::new();
     builder.push_image(
