@@ -983,7 +983,7 @@ impl Context3D {
             })
             .ok_or(error("normal verification workspace", "size overflow"))?;
         let scratch = self.reserve_dynamic_storage(0, 0, 0, workspace)?;
-        let summary = verify_normal_domain::<true, true, true>(
+        let summary = verify_normal_domain::<true, true, true, true>(
             &source,
             &s.source,
             normal_scale,
@@ -1233,7 +1233,11 @@ fn normal_texel<const REUSE_BYTE_INTERVALS: bool>(
     }
     Ok(q)
 }
-fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bool>(
+fn normal_level_corner<
+    const REUSE_BYTE_INTERVALS: bool,
+    const REUSE_LOCAL_QUAD: bool,
+    const REUSE_AXIS_WEIGHTS: bool,
+>(
     source: &MipChainSource3D,
     branch: NormalBranch3D,
     level_index: usize,
@@ -1245,6 +1249,8 @@ fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD:
     scale: f32,
     bytes: &NormalByteIntervals3D,
     quad_texels: &mut Option<[[Interval; 3]; 4]>,
+    axis_weights: &mut [[Option<Interval>; 2]; 2],
+    endpoints: [usize; 2],
 ) -> Result<[Interval; 3], PbrError3D> {
     let level = if level_index == 0 {
         branch.lower
@@ -1257,27 +1263,50 @@ fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD:
     if !branch.linear {
         return normal_texel::<REUSE_BYTE_INTERVALS>(source, level, bx, by, policy, scale, bytes);
     }
-    let tx = u
-        .mul(Interval::point(f64::from(l.width)))
-        .sub(Interval::point(0.5 + bx as f64));
-    let ty = v
-        .mul(Interval::point(f64::from(l.height)))
-        .sub(Interval::point(0.5 + by as f64));
+    let cached = if REUSE_AXIS_WEIGHTS {
+        [axis_weights[0][endpoints[0]], axis_weights[1][endpoints[1]]]
+    } else {
+        [None; 2]
+    };
+    // Preserve the original tx, ty, intersection and pair-check order. A hit
+    // is already intersected; copying it must not apply another max/min.
+    let tx = cached[0].unwrap_or_else(|| {
+        u.mul(Interval::point(f64::from(l.width)))
+            .sub(Interval::point(0.5 + bx as f64))
+    });
+    let ty = cached[1].unwrap_or_else(|| {
+        v.mul(Interval::point(f64::from(l.height)))
+            .sub(Interval::point(0.5 + by as f64))
+    });
     // Intersection with the known ideal cell weight range tightens numerical
     // enclosures; no source coordinate or GPU result is clamped or altered.
-    let tx = Interval {
-        lo: tx.lo.max(0.0),
-        hi: tx.hi.min(1.0),
+    let tx = if cached[0].is_some() {
+        tx
+    } else {
+        Interval {
+            lo: tx.lo.max(0.0),
+            hi: tx.hi.min(1.0),
+        }
     };
-    let ty = Interval {
-        lo: ty.lo.max(0.0),
-        hi: ty.hi.min(1.0),
+    let ty = if cached[1].is_some() {
+        ty
+    } else {
+        Interval {
+            lo: ty.lo.max(0.0),
+            hi: ty.hi.min(1.0),
+        }
     };
     if !tx.finite() || !ty.finite() || tx.lo > tx.hi || ty.lo > ty.hi {
         return Err(error(
             "normal domain corner",
             "joint-cell weights not enclosed",
         ));
+    }
+    if REUSE_AXIS_WEIGHTS {
+        // No new endpoint entry becomes usable before this original pair is
+        // valid, even when only the other axis was already cached.
+        axis_weights[0][endpoints[0]] = Some(tx);
+        axis_weights[1][endpoints[1]] = Some(ty);
     }
     // Weights are checked before a hit or the first a/b/c/d source access.
     // The caller owns this entry for one leaf and one fixed level/index pair.
@@ -1305,6 +1334,17 @@ fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD:
         quad
     };
     let one = Interval::point(1.0);
+    if REUSE_AXIS_WEIGHTS {
+        let complement_x = one.sub(tx);
+        let complement_y = one.sub(ty);
+        return Ok(std::array::from_fn(|k| {
+            a[k].mul(complement_x)
+                .mul(complement_y)
+                .add(b[k].mul(tx).mul(complement_y))
+                .add(c[k].mul(complement_x).mul(ty))
+                .add(d[k].mul(tx).mul(ty))
+        }));
+    }
     Ok(std::array::from_fn(|k| {
         a[k].mul(one.sub(tx))
             .mul(one.sub(ty))
@@ -1421,7 +1461,11 @@ fn normal_box_bounds(leaf: NormalBox3D) -> Result<[[f64; 2]; 3], PbrError3D> {
     let den = f64::from(1u32 << leaf.depth);
     Ok(at.map(|x| [f64::from(x) / den, f64::from(x + 1) / den]))
 }
-fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bool>(
+fn check_normal_box<
+    const REUSE_BYTE_INTERVALS: bool,
+    const REUSE_LOCAL_QUAD: bool,
+    const REUSE_AXIS_WEIGHTS: bool,
+>(
     source: &MipChainSource3D,
     policy: &MipSamplerSource3D,
     scale: f32,
@@ -1453,6 +1497,9 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
     // leaf; no reads occur until the original work and weight checks succeed.
     let mut lower_texels: Option<[[Interval; 3]; 4]> = None;
     let mut upper_texels: Option<[[Interval; 3]; 4]> = None;
+    // Per level: x[endpoint0/1], y[endpoint0/1]. Never shared with another leaf.
+    let mut lower_weights = [[None; 2]; 2];
+    let mut upper_weights = [[None; 2]; 2];
     for i in 0..8 {
         work.take(1)?;
         let (u, v) = if let Some([us, vs]) = default_axes {
@@ -1472,7 +1519,11 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
                 // no later source error can overtake an earlier projection or
                 // work refusal. rho1 reuses the identical immutable UV pair.
                 let corners = [
-                    normal_level_corner::<REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD>(
+                    normal_level_corner::<
+                        REUSE_BYTE_INTERVALS,
+                        REUSE_LOCAL_QUAD,
+                        REUSE_AXIS_WEIGHTS,
+                    >(
                         source,
                         branch,
                         0,
@@ -1484,8 +1535,14 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
                         scale,
                         bytes,
                         &mut lower_texels,
+                        &mut lower_weights,
+                        [i & 1, (i >> 1) & 1],
                     )?,
-                    normal_level_corner::<REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD>(
+                    normal_level_corner::<
+                        REUSE_BYTE_INTERVALS,
+                        REUSE_LOCAL_QUAD,
+                        REUSE_AXIS_WEIGHTS,
+                    >(
                         source,
                         branch,
                         1,
@@ -1497,6 +1554,8 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
                         scale,
                         bytes,
                         &mut upper_texels,
+                        &mut upper_weights,
+                        [i & 1, (i >> 1) & 1],
                     )?,
                 ];
                 uv_corners[i & 3] = Some(corners);
@@ -1504,7 +1563,7 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
             }
         } else {
             [
-                normal_level_corner::<REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD>(
+                normal_level_corner::<REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD, REUSE_AXIS_WEIGHTS>(
                     source,
                     branch,
                     0,
@@ -1516,8 +1575,10 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
                     scale,
                     bytes,
                     &mut lower_texels,
+                    &mut lower_weights,
+                    [i & 1, (i >> 1) & 1],
                 )?,
-                normal_level_corner::<REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD>(
+                normal_level_corner::<REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD, REUSE_AXIS_WEIGHTS>(
                     source,
                     branch,
                     1,
@@ -1529,6 +1590,8 @@ fn check_normal_box<const REUSE_BYTE_INTERVALS: bool, const REUSE_LOCAL_QUAD: bo
                     scale,
                     bytes,
                     &mut upper_texels,
+                    &mut upper_weights,
+                    [i & 1, (i >> 1) & 1],
                 )?,
             ]
         };
@@ -1560,6 +1623,7 @@ fn verify_normal_domain<
     const REUSE_DEFAULT_CORNERS: bool,
     const REUSE_BYTE_INTERVALS: bool,
     const REUSE_LOCAL_QUAD: bool,
+    const REUSE_AXIS_WEIGHTS: bool,
 >(
     source: &MipChainSource3D,
     policy: &MipSamplerSource3D,
@@ -1739,7 +1803,11 @@ fn verify_normal_domain<
                                     ));
                                 }
                                 at = end;
-                                check_normal_box::<REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD>(
+                                check_normal_box::<
+                                    REUSE_BYTE_INTERVALS,
+                                    REUSE_LOCAL_QUAD,
+                                    REUSE_AXIS_WEIGHTS,
+                                >(
                                     source,
                                     policy,
                                     scale,
@@ -1764,7 +1832,11 @@ fn verify_normal_domain<
                                 depth: 0,
                                 witness: certificate.default,
                             };
-                            check_normal_box::<REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD>(
+                            check_normal_box::<
+                                REUSE_BYTE_INTERVALS,
+                                REUSE_LOCAL_QUAD,
+                                REUSE_AXIS_WEIGHTS,
+                            >(
                                 source,
                                 policy,
                                 scale,
@@ -1808,18 +1880,19 @@ pub(crate) fn verify_normal_domain_for_test<
     const REUSE_DEFAULT_CORNERS: bool,
     const REUSE_BYTE_INTERVALS: bool,
     const REUSE_LOCAL_QUAD: bool,
+    const REUSE_AXIS_WEIGHTS: bool,
 >(
     source: &MipChainSource3D,
     policy: &MipSamplerSource3D,
     scale: f32,
     certificate: &NormalDomainCertificate3D,
 ) -> Result<NormalDomainSummary3D, PbrError3D> {
-    verify_normal_domain::<REUSE_DEFAULT_CORNERS, REUSE_BYTE_INTERVALS, REUSE_LOCAL_QUAD>(
-        source,
-        policy,
-        scale,
-        certificate,
-    )
+    verify_normal_domain::<
+        REUSE_DEFAULT_CORNERS,
+        REUSE_BYTE_INTERVALS,
+        REUSE_LOCAL_QUAD,
+        REUSE_AXIS_WEIGHTS,
+    >(source, policy, scale, certificate)
 }
 
 #[cfg(test)]

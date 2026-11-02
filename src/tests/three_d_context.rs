@@ -495,7 +495,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     fn evaluate<const REUSE: bool>(
         c: &NormalDomainCertificate3D,
     ) -> Result<NormalDomainSummary3D, PbrError3D> {
-        verify_normal_domain_for_test::<REUSE, REUSE, REUSE>(
+        verify_normal_domain_for_test::<REUSE, REUSE, REUSE, REUSE>(
             &c.source,
             &c.policy,
             f32::from_bits(c.normal_scale_bits),
@@ -504,7 +504,16 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     }
     fn without_quad(c: &NormalDomainCertificate3D) -> Result<NormalDomainSummary3D, PbrError3D> {
         // Previous production: identical default-corner and byte-table reuse.
-        verify_normal_domain_for_test::<true, true, false>(
+        verify_normal_domain_for_test::<true, true, false, false>(
+            &c.source,
+            &c.policy,
+            f32::from_bits(c.normal_scale_bits),
+            c,
+        )
+    }
+    fn without_axis(c: &NormalDomainCertificate3D) -> Result<NormalDomainSummary3D, PbrError3D> {
+        // Previous production: default corners, byte tables and local texel quad.
+        verify_normal_domain_for_test::<true, true, true, false>(
             &c.source,
             &c.policy,
             f32::from_bits(c.normal_scale_bits),
@@ -534,9 +543,11 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     fn exact(c: &NormalDomainCertificate3D) -> Option<NormalDomainSummary3D> {
         let original = evaluate::<false>(c);
         let previous = without_quad(c);
+        let quad = without_axis(c);
         let reused = evaluate::<true>(c);
         let _ = compare(&original, &previous);
-        compare(&previous, &reused)
+        let _ = compare(&previous, &quad);
+        compare(&quad, &reused)
     }
     // Every encoded byte, including both sides of BLUE127/128, retains exact
     // outward endpoint bits at signed zero, subnormal and admitted scale limits.
@@ -624,6 +635,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
                             }
                             assert!(compare(&evaluate::<false>(&invalid), &reused).is_none());
                             assert!(compare(&without_quad(&invalid), &reused).is_none());
+                            assert!(compare(&without_axis(&invalid), &reused).is_none());
                         }
                     }
                     let chain = context
@@ -1008,7 +1020,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     let original = evaluate::<false>(&certificate);
     let original_time = start.elapsed();
     let start = std::time::Instant::now();
-    let scalar_corners = verify_normal_domain_for_test::<true, false, false>(
+    let scalar_corners = verify_normal_domain_for_test::<true, false, false, false>(
         &certificate.source,
         &certificate.policy,
         f32::from_bits(certificate.normal_scale_bits),
@@ -1019,14 +1031,18 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     let previous = without_quad(&certificate);
     let previous_time = start.elapsed();
     let start = std::time::Instant::now();
+    let quad = without_axis(&certificate);
+    let quad_time = start.elapsed();
+    let start = std::time::Instant::now();
     let reused = evaluate::<true>(&certificate);
     let reused_time = start.elapsed();
     compare(&original, &scalar_corners).unwrap();
     compare(&scalar_corners, &previous).unwrap();
-    let summary = compare(&previous, &reused).unwrap();
+    compare(&previous, &quad).unwrap();
+    let summary = compare(&quad, &reused).unwrap();
     std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-        "R028 EXACT LOCAL QUAD REUSE test-owned256x256/full9levels/negativeBLUE127/LinearMipLinear+Linear/Repeat+Mirror/scale1: original_reference_ms={:.6} scalar_corner_reuse_ms={:.6} corner_and_byte_reuse_ms={:.6} local_quad_reuse_ms={:.6}; exact_summary_bits={:?}; eight checks/work per default cell unchanged; no native/Vera speed claim\n",
-        original_time.as_secs_f64() * 1000.0, scalar_corner_time.as_secs_f64() * 1000.0, previous_time.as_secs_f64() * 1000.0, reused_time.as_secs_f64() * 1000.0,
+        "R028 EXACT LEAF AXIS REUSE test-owned256x256/full9levels/negativeBLUE127/LinearMipLinear+Linear/Repeat+Mirror/scale1: original_reference_ms={:.6} scalar_corner_reuse_ms={:.6} corner_and_byte_reuse_ms={:.6} local_quad_reuse_ms={:.6} leaf_axis_reuse_ms={:.6}; exact_summary_bits={:?}; eight checks/work per default cell unchanged; no native/Vera speed claim\n",
+        original_time.as_secs_f64() * 1000.0, scalar_corner_time.as_secs_f64() * 1000.0, previous_time.as_secs_f64() * 1000.0, quad_time.as_secs_f64() * 1000.0, reused_time.as_secs_f64() * 1000.0,
         summary_bits(summary),
     )).unwrap();
 }
