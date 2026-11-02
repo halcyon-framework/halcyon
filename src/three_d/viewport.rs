@@ -984,22 +984,44 @@ impl Viewport3DTargetState {
     }
 }
 
-/// Opt-in, per-viewport CPU wall measurements for one test request only.
-#[cfg(test)]
+/// Opt-in, per-viewport CPU wall measurements for one diagnostic request.
+///
+/// Available only in unit tests or with `test-harness`. This copied receipt
+/// contains no renderer handles and does not measure GPU completion or display.
+/// Enable/reset it immediately before one request, then read it after the
+/// matching current committed tuple. An unchanged preparation retains the prior
+/// receipt; callers must match the public source/view/target/request status.
+///
+/// Durations are nested, not additive. `render_total` encloses
+/// `prepare_validation`, `raster.total`, `hdr_allocation`, `hdr_total` and
+/// `material_commit`; `active_total` additionally encloses `publication` and
+/// unisolated active-preparation work. Their checked differences are unmeasured
+/// remainders, not attribution to a specific operation. The public request and
+/// preparation call boundaries, caller handoff, GPU waits/readback and Image or
+/// native presentation are not an end-to-end timer in this receipt.
+#[cfg(any(test, feature = "test-harness"))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct PbrViewTiming3D {
+pub struct PbrViewTiming3D {
+    /// Inclusive time inside the existing material-source setter.
     pub request_total: std::time::Duration,
+    /// Source validation nested inside `request_total`.
     pub request_validation: std::time::Duration,
+    /// Source validation nested inside `render_total`.
     pub prepare_validation: std::time::Duration,
+    /// Inclusive private material/HDR rendering preparation.
     pub render_total: std::time::Duration,
     pub raster: super::raster::PbrPreparationTiming3D,
     pub hdr_allocation: std::time::Duration,
     pub hdr_reused: bool,
+    /// Includes `hdr.encode_cpu` and `hdr.submit_swap_cpu`; remainder unisolated.
     pub hdr_total: std::time::Duration,
     pub hdr: super::hdr::HdrRenderTiming3D,
     pub material_commit: std::time::Duration,
+    /// CPU committed-tuple publication after successful submission, not display.
     pub publication: std::time::Duration,
+    /// Inclusive active-target preparation; excludes the outer public boundary.
     pub active_total: std::time::Duration,
+    /// Successful local commit/publication reached; not proof of GPU completion.
     pub complete: bool,
 }
 
@@ -1015,7 +1037,7 @@ pub struct Viewport3D {
     flat_viewport3d_writer: Option<FlatViewport3DWriterAuthority>,
     #[cfg(test)]
     hdr_writer: Option<Arc<dyn super::hdr::HdrProofSceneWriter3D>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     pbr_timing: Option<PbrViewTiming3D>,
 }
 
@@ -1109,7 +1131,7 @@ impl Viewport3D {
             flat_viewport3d_writer: None,
             #[cfg(test)]
             hdr_writer: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             pbr_timing: None,
         })
     }
@@ -1670,7 +1692,7 @@ impl Viewport3D {
         physical_render_extent: PhysicalExtent,
         physical_composition_coverage: PhysicalRect,
     ) -> CustomRenderPreparationOutcome {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         let active_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
         let surface_id = metrics.surface_id;
         let key = self.key_for(surface_id, physical_render_extent);
@@ -1796,17 +1818,17 @@ impl Viewport3D {
             }
         };
         if let Some(source) = self.requested.source.hdr_source().cloned() {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             let render_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
             let result =
                 self.render_private_hdr_target(surface_id, physical_render_extent, &source);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), render_start) {
                 t.render_total += start.elapsed();
             }
             match result {
                 Ok(()) => {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-harness"))]
                     let publication_start =
                         self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
                     let target = self
@@ -1828,7 +1850,7 @@ impl Viewport3D {
                     #[cfg(test)]
                     audit::record_publication();
                     let outcome = self.preparation_outcome_for(surface_id, true);
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-harness"))]
                     if let (Some(t), Some(start), Some(active)) =
                         (self.pbr_timing.as_mut(), publication_start, active_start)
                     {
@@ -2091,17 +2113,17 @@ impl Viewport3D {
         source: Arc<super::pbr::MaterialSceneSource3D>,
     ) -> Result<(), HdrError3D> {
         use super::pbr::PbrError3D;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         let mut timing = self.pbr_timing.as_mut();
         let target = self
             .targets
             .get_mut(&surface)
             .expect("requested material target");
         let result = (|| -> Result<(), PbrError3D> {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             let validation_start = timing.as_ref().map(|_| std::time::Instant::now());
             let validation = source.validate(&self.context);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), validation_start) {
                 t.prepare_validation += start.elapsed();
             }
@@ -2110,9 +2132,9 @@ impl Viewport3D {
                 return Err(PbrError3D::Association("source/target sample mismatch"));
             }
             let mut origin = target.render_origin;
-            #[cfg_attr(not(test), allow(unused_mut))]
+            #[cfg_attr(not(any(test, feature = "test-harness")), allow(unused_mut))]
             let mut prepare = |origin| {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-harness"))]
                 let raster_start = timing.as_ref().map(|_| std::time::Instant::now());
                 let result = super::raster::prepare_material_scene(
                     &self.context,
@@ -2121,10 +2143,10 @@ impl Viewport3D {
                     origin,
                     (extent.width, extent.height),
                     target.material.as_ref(),
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-harness"))]
                     timing.as_deref_mut().map(|t| &mut t.raster),
                 );
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-harness"))]
                 if let (Some(t), Some(start)) = (timing.as_deref_mut(), raster_start) {
                     t.raster.total += start.elapsed();
                 }
@@ -2143,12 +2165,12 @@ impl Viewport3D {
             // Source/geometry/material validation and all of their reservations
             // precede writes. The existing HDR owner performs its own complete
             // attachment/tone reservation before invoking this scene writer.
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             if let Some(t) = timing.as_deref_mut() {
                 t.hdr_reused = target.hdr.is_some();
             }
             if target.hdr.is_none() {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-harness"))]
                 let allocation_start = timing.as_ref().map(|_| std::time::Instant::now());
                 target.hdr = Some(
                     HdrOutput3D::new(
@@ -2163,12 +2185,12 @@ impl Viewport3D {
                         e => PbrError3D::Shader(e.to_string()),
                     })?,
                 );
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-harness"))]
                 if let (Some(t), Some(start)) = (timing.as_deref_mut(), allocation_start) {
                     t.hdr_allocation += start.elapsed();
                 }
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             if timing.is_some() {
                 target
                     .hdr
@@ -2176,7 +2198,7 @@ impl Viewport3D {
                     .expect("qualified HDR owner")
                     .time_next_render_for_test();
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             let hdr_start = timing.as_ref().map(|_| std::time::Instant::now());
             target
                 .hdr
@@ -2189,7 +2211,7 @@ impl Viewport3D {
                     HdrError3D::Context(e) => PbrError3D::Context(e),
                     e => PbrError3D::Shader(e.to_string()),
                 })?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), hdr_start) {
                 t.hdr_total += start.elapsed();
                 t.hdr = target
@@ -2199,11 +2221,11 @@ impl Viewport3D {
                     .take_render_timing_for_test()
                     .expect("enabled HDR timing");
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             let commit_start = timing.as_ref().map(|_| std::time::Instant::now());
             prepared.commit(&mut target.material);
             target.render_origin = origin;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), commit_start) {
                 t.material_commit += start.elapsed();
             }
@@ -2238,7 +2260,7 @@ impl Viewport3D {
         view: ViewDescriptor3,
     ) -> Result<bool, super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         let request_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
         if self.linked_writer_active()
             || !matches!(
@@ -2253,10 +2275,10 @@ impl Viewport3D {
                 "private material source requires an unlinked ordinary flat viewport",
             ));
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         let validation_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
         let validation = source.validate(&self.context);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), validation_start) {
             t.request_validation += start.elapsed();
         }
@@ -2303,20 +2325,47 @@ impl Viewport3D {
             sample_count: samples,
             source: RequestedSource3D::Material(source),
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), request_start) {
             t.request_total = start.elapsed();
         }
         Ok(true)
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_pbr_timing_for_test(&mut self, enabled: bool) {
+    /// Enable/reset or disable owner-local PBR CPU timing for a test request.
+    ///
+    /// Disabled by default, including when `test-harness` is enabled. Enabling
+    /// starts an empty receipt; disabling removes it. This changes diagnostics
+    /// only and does not request, prepare or publish a frame.
+    ///
+    /// ```no_run
+    /// use halcyon::three_d::{
+    ///     HdrRenderTiming3D, PbrPreparationTiming3D, PbrViewTiming3D, Viewport3D,
+    /// };
+    ///
+    /// fn begin(viewport: &mut Viewport3D) {
+    ///     viewport.set_pbr_timing_for_test(true);
+    /// }
+    ///
+    /// // Call after the separately submitted request reaches its matching commit.
+    /// fn receipt(viewport: &Viewport3D) -> Option<PbrViewTiming3D> {
+    ///     let timing = viewport.pbr_timing_for_test()?;
+    ///     let _: PbrPreparationTiming3D = timing.raster;
+    ///     let _: HdrRenderTiming3D = timing.hdr;
+    ///     timing.complete.then_some(timing)
+    /// }
+    /// ```
+    #[cfg(any(test, feature = "test-harness"))]
+    pub fn set_pbr_timing_for_test(&mut self, enabled: bool) {
         self.pbr_timing = enabled.then(PbrViewTiming3D::default);
     }
 
-    #[cfg(test)]
-    pub(crate) fn pbr_timing_for_test(&self) -> Option<PbrViewTiming3D> {
+    /// Copy the current opt-in CPU receipt without consuming or mutating it.
+    ///
+    /// See [`PbrViewTiming3D`] for inclusive stages, unmeasured remainders and
+    /// the required association with the current committed request.
+    #[cfg(any(test, feature = "test-harness"))]
+    pub fn pbr_timing_for_test(&self) -> Option<PbrViewTiming3D> {
         self.pbr_timing
     }
 

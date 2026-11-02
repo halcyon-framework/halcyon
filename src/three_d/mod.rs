@@ -301,6 +301,8 @@ pub use domain::{
     PlanarDomainHit3, PlanarRayAccess3, PlanarRaySide3,
 };
 pub(crate) use geometry::{CanonicalGeometryBytes, CanonicalIndexFormat};
+#[cfg(any(test, feature = "test-harness"))]
+pub use hdr::HdrRenderTiming3D;
 pub use material_api::{
     PbrAlphaMode3D, PbrDirectDescriptor3D, PbrDirectSource3D, PbrDirectionalLight3D, PbrDrawPacket3D,
     PbrEnvironment3D, PbrEnvironmentAsset3D, PbrEnvironmentInput3D, PbrEnvironmentRole3D,
@@ -328,6 +330,8 @@ pub use navigation::{
     CameraPointerOperation3, CameraState3, CameraWheelOperation3, FlyKeyBindings3,
     FlyMotionOperation3,
 };
+#[cfg(any(test, feature = "test-harness"))]
+pub use raster::PbrPreparationTiming3D;
 #[cfg(test)]
 pub(crate) use raster::{HeadlessRaster3DError, HeadlessRasterOutput};
 pub use snapshot::{
@@ -340,6 +344,8 @@ pub use transfer::{
     FlatViewport3DPublicationStatus, FlatViewport3DRetirementReason, FlatViewport3DStaleReason,
     FlatViewport3DTransferError, FlatViewport3DTransferOutcome, FlatViewport3DTransferStage,
 };
+#[cfg(any(test, feature = "test-harness"))]
+pub use viewport::PbrViewTiming3D;
 #[cfg(feature = "test-harness")]
 pub use viewport::{PbrFrontPixelForTestHarness3D, PbrFrontProofError3D};
 pub use viewport::{

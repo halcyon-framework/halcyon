@@ -991,7 +991,7 @@ impl DirectTarget3D {
         packed: &MaterialFrameBytes3D,
         upload: &mut super::context::PreparationUploadBudget3D,
         material_bytes: u64,
-        #[cfg(test)] mut timing: Option<&mut PbrPreparationTiming3D>,
+        #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
     ) -> Result<Self, super::pbr::PbrError3D> {
         use super::direct_shadow::POOL_BYTES;
         use super::pbr::PbrError3D;
@@ -1085,10 +1085,10 @@ impl DirectTarget3D {
             1,
             host_bytes,
         )?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
         let frame = source.prepare_frame(scene, view, origin, extent.0, extent.1)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (timing.as_deref_mut(), projection_start) {
             t.direct_projection += start.elapsed();
             t.shadow_faces += frame.active_faces.len();
@@ -1101,7 +1101,7 @@ impl DirectTarget3D {
                 frame.transforms.matrices[face],
                 (size, size),
                 Some(face as u32),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-harness"))]
                 timing.as_deref_mut(),
             )?;
         }
@@ -1354,11 +1354,21 @@ struct MaterialFrameBytes3D {
     material_offsets: Vec<u32>,
 }
 
-/// One opt-in test request; durations named `total` enclose their named children.
-/// No clocks, records or extra fields exist in an ordinary build.
-#[cfg(test)]
+/// CPU preparation stages for one opt-in diagnostic request.
+///
+/// `total` encloses `frame_total`, `uv_main`, and `direct_total`.
+/// `frame_total` encloses `frame_validation` and `vertex_projection`.
+/// `direct_total` encloses `direct_projection` and `uv_shadow`.
+/// Each `uv_*_domain` is nested inside its corresponding `uv_*` total.
+/// Subtract children from their parent before combining stages. Each remainder
+/// is unisolated CPU work: in particular, allocation, resource preparation and
+/// synchronous error-scope waits have no separate timers here. These durations
+/// do not isolate GPU execution. Counters describe visited/planned work and do
+/// not establish an upload count or GPU completion.
+/// No clocks, records or extra fields exist without tests or `test-harness`.
+#[cfg(any(test, feature = "test-harness"))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct PbrPreparationTiming3D {
+pub struct PbrPreparationTiming3D {
     pub total: std::time::Duration,
     pub frame_total: std::time::Duration,
     pub frame_validation: std::time::Duration,
@@ -1392,14 +1402,14 @@ fn material_frame_bytes(
     origin: WorldPoint3,
     width: u32,
     height: u32,
-    #[cfg(test)] mut timing: Option<&mut PbrPreparationTiming3D>,
+    #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<MaterialFrameBytes3D, super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
     use super::snapshot::CommittedMaterialPacket3D;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     let validation_start = timing.as_ref().map(|_| std::time::Instant::now());
     let validation = source.validate(context);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     if let (Some(t), Some(start)) = (timing.as_deref_mut(), validation_start) {
         t.frame_validation += start.elapsed();
     }
@@ -1514,7 +1524,7 @@ fn material_frame_bytes(
                 arenas[2][mo as usize..mo as usize + 64]
                     .copy_from_slice(bytemuck::bytes_of(&block));
                 // Admission is geometric/source-side, never a sampled-pixel CPU authority.
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-harness"))]
                 let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
                 for vertex in geometry.data.source.vertices.iter() {
                     let p = [
@@ -1540,7 +1550,7 @@ fn material_frame_bytes(
                         ));
                     }
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-harness"))]
                 if let (Some(t), Some(start)) = (timing.as_deref_mut(), projection_start) {
                     t.vertex_projection += start.elapsed();
                     t.vertices += geometry.data.source.vertices.len();
@@ -2135,9 +2145,9 @@ fn qualify_material_uvs(
     projection: [[f32; 4]; 4],
     extent: (u32, u32),
     shadow_face: Option<u32>,
-    #[cfg(test)] mut timing: Option<&mut PbrPreparationTiming3D>,
+    #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<(), super::pbr::PbrError3D> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     let uv_start = timing.as_ref().map(|_| std::time::Instant::now());
     for (i, packet) in source.snapshot.packets.iter().enumerate() {
         let super::snapshot::CommittedMaterialPacket3D::PbrMaterial {
@@ -2165,7 +2175,7 @@ fn qualify_material_uvs(
         }
         let at = packed.object_offsets[i] as usize;
         let object = bytemuck::pod_read_unaligned::<[[f32; 4]; 4]>(&packed.objects[at..at + 64]);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         let domain_start = timing.as_ref().map(|_| std::time::Instant::now());
         let proof = super::mip_sampling::qualify_uv_domain(
             &geometry.data.source,
@@ -2179,7 +2189,7 @@ fn qualify_material_uvs(
                 shadow_face,
             },
         );
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (timing.as_deref_mut(), domain_start) {
             if shadow_face.is_some() {
                 t.uv_shadow_domain += start.elapsed();
@@ -2191,7 +2201,7 @@ fn qualify_material_uvs(
         }
         proof?;
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     if let (Some(t), Some(start)) = (timing, uv_start) {
         if shadow_face.is_some() {
             t.uv_shadow += start.elapsed();
@@ -2209,11 +2219,11 @@ pub(crate) fn prepare_material_scene(
     origin: WorldPoint3,
     extent: (u32, u32),
     current: Option<&PreparedMaterialScene3D>,
-    #[cfg(test)] mut timing: Option<&mut PbrPreparationTiming3D>,
+    #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
     use super::snapshot::CommittedMaterialPacket3D;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     if let Some(t) = timing.as_deref_mut() {
         t.attempts += 1;
         t.direct_present = source.direct.is_some();
@@ -2221,7 +2231,7 @@ pub(crate) fn prepare_material_scene(
             current.is_some_and(|old| Arc::ptr_eq(&old.source.snapshot, &source.snapshot));
         t.view_changed = current.is_some_and(|old| old.view != view);
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     let frame_start = timing.as_ref().map(|_| std::time::Instant::now());
     let packed = material_frame_bytes(
         context,
@@ -2230,10 +2240,10 @@ pub(crate) fn prepare_material_scene(
         origin,
         extent.0,
         extent.1,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         timing.as_deref_mut(),
     );
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     if let (Some(t), Some(start)) = (timing.as_deref_mut(), frame_start) {
         t.frame_total += start.elapsed();
     }
@@ -2246,7 +2256,7 @@ pub(crate) fn prepare_material_scene(
             projection,
             extent,
             None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-harness"))]
             timing.as_deref_mut(),
         )?;
     }
@@ -2255,7 +2265,7 @@ pub(crate) fn prepare_material_scene(
         return Err(PbrError3D::Association("renderer retired"));
     }
     if source.snapshot.packets.is_empty() && source.direct.is_none() && source.indirect.is_none() {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         if let Some(t) = timing.as_deref_mut() {
             t.branch = "New(empty)";
         }
@@ -2312,7 +2322,7 @@ pub(crate) fn prepare_material_scene(
             p.max_dynamic_upload_bytes_per_frame,
         )?;
         let write_scene = view_changed || objects_changed;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         if let Some(t) = timing.as_deref_mut() {
             t.branch = "Dynamic";
         }
@@ -2536,7 +2546,7 @@ pub(crate) fn prepare_material_scene(
         } else {
             None
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         let direct_start = timing.as_ref().map(|_| std::time::Instant::now());
         let reusable_direct = current
             .filter(|old| {
@@ -2553,7 +2563,7 @@ pub(crate) fn prepare_material_scene(
             })
             .and_then(|old| old.retained.as_ref())
             .and_then(|s| s.direct.clone());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         if let Some(t) = timing.as_deref_mut() {
             t.direct_reused = reusable_direct.is_some();
         }
@@ -2571,13 +2581,13 @@ pub(crate) fn prepare_material_scene(
                 &packed,
                 &mut upload,
                 storage_bytes,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-harness"))]
                 timing.as_deref_mut(),
             )?))
         } else {
             None
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (timing.as_deref_mut(), direct_start) {
             t.direct_total += start.elapsed();
         }
@@ -3017,7 +3027,7 @@ pub(crate) fn prepare_material_scene(
         return Err(PbrError3D::Shader(error.to_string()));
     }
     let (retained, uploads) = built?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     if let Some(t) = timing {
         t.branch = "New";
         t.uniform_buffers += 3;

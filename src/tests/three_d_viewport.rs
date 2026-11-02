@@ -783,6 +783,27 @@ fn consumer_pbr_source(
 
 #[test]
 fn pbr_unlinked_material_source_metal_n1_n4() {
+    // Cargo.toml's existing self dev-dependency is a separate non-cfg(test)
+    // library with test-harness enabled. Type-check the actual external API;
+    // the closure is compilation proof, not a second renderer or GPU fixture.
+    extern crate halcyon as external_halcyon;
+    let _external_api: fn(
+        &mut external_halcyon::three_d::Viewport3D,
+    ) -> Option<external_halcyon::three_d::PbrViewTiming3D> = |viewport| {
+        viewport.set_pbr_timing_for_test(true);
+        let receipt = viewport.pbr_timing_for_test();
+        if let Some(timing) = receipt {
+            let _: external_halcyon::three_d::PbrPreparationTiming3D = timing.raster;
+            let _: external_halcyon::three_d::HdrRenderTiming3D = timing.hdr;
+            let _: bool = timing.complete;
+        }
+        viewport.set_pbr_timing_for_test(false);
+        receipt
+    };
+    // Use the exported test-harness surface, including all copied nested types.
+    let enable_timing: fn(&mut Viewport3D, bool) = Viewport3D::set_pbr_timing_for_test;
+    let timing_receipt: fn(&Viewport3D) -> Option<crate::three_d::PbrViewTiming3D> =
+        Viewport3D::pbr_timing_for_test;
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
         .expect("public consumer proof requires real Metal");
     let adapter = renderer.headless_adapter_for_test().clone();
@@ -808,6 +829,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             r025_view(),
         )
         .unwrap();
+        assert_eq!(timing_receipt(&viewport), None);
         r024_prepare(&mut viewport, &metrics);
         let positive_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
         viewport
@@ -952,7 +974,8 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         for (step, fov) in [52.0f32, 48.0, 44.0, 48.0].into_iter().enumerate() {
             let revision = Viewport3DViewRevision::new(5 + step as u64);
             let view = zoom_view(fov);
-            viewport.set_pbr_timing_for_test(true);
+            enable_timing(&mut viewport, true);
+            assert_eq!(timing_receipt(&viewport), Some(Default::default()));
             let start = std::time::Instant::now();
             let request_start = std::time::Instant::now();
             assert!(
@@ -966,7 +989,9 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let prepare_wall = prepare_start.elapsed();
             let total = start.elapsed(); // Stops BEFORE any Device wait/readback.
             assert!(outcome.front_publication_changed);
-            let timing = viewport.pbr_timing_for_test().unwrap();
+            let timing = timing_receipt(&viewport).unwrap();
+            let _: crate::three_d::PbrPreparationTiming3D = timing.raster;
+            let _: crate::three_d::HdrRenderTiming3D = timing.hdr;
             assert!(timing.complete && timing.hdr.complete);
             assert_eq!(timing.raster.attempts, 1);
             assert!(timing.raster.same_snapshot && timing.raster.view_changed);
@@ -1073,7 +1098,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                     .front_publication_changed
             );
             assert_eq!(custom_render_audit::snapshot(), audit);
-            assert_eq!(viewport.pbr_timing_for_test(), Some(timing));
+            assert_eq!(timing_receipt(&viewport), Some(timing));
             assert_eq!(viewport.target_texture_id_for_test(surface), Some(image_id));
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "PBR VIEW-ONLY STAGES {adapter:?} N{n} fixture=publicBquad6vertices2triangles/normal2x2 target32x32 view_revision={revision:?} FOVdeg={fov} serial={serial:?} source_structural=2/model=2 image_id={image_id} FP16={pixel:?} observe=false branch={} direct_present={} same_snapshot={} view_changed={} direct_reused={} hdr_reused={} vertices={} main_triangles={} shadow_triangles={} shadow_faces={} uniform_buffers={} geometry_plans={} texture_plans={} mip_plans={} request_ms={:.6} active_prepare_ms={:.6} frame_total_ms={:.6} raster_total_ms={:.6} direct_total_ms={:.6} total_request_to_committed_ms={:.6} exclusive_ms={:?}; CPU wall only; submit/swap/queued registration is not GPU completion or native display; FP16 readback excluded; unchanged prepare=0\n",
@@ -1084,7 +1109,8 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 exclusive.map(|(name, d)| (name, d.as_secs_f64()*1000.0)),
             )).unwrap();
         }
-        viewport.set_pbr_timing_for_test(false);
+        enable_timing(&mut viewport, false);
+        assert_eq!(timing_receipt(&viewport), None);
         viewport
             .request_pbr_scene(
                 negative.clone(),
