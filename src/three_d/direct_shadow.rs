@@ -174,6 +174,53 @@ fn interval_dot(row: [f32; 4], input: [F32Interval; 4]) -> Result<F32Interval, P
     Ok(subsets[15])
 }
 
+fn triangle_depth_hull(
+    row: [f32; 4],
+    triangle: &[[F32Interval; 3]],
+) -> Result<F32Interval, PbrError3D> {
+    let hull = triangle[1..].iter().fold(triangle[0], |a, b| {
+        [a[0].hull(b[0]), a[1].hull(b[1]), a[2].hull(b[2])]
+    });
+    interval_dot(row, [hull[0], hull[1], hull[2], F32Interval::ONE])
+}
+
+// The component hull contains each original corner interval. Directed add,
+// multiply, hull and every subset of interval_dot preserve inclusion, including
+// the existing subnormal/flush-to-zero enclosure. Thus strict containment of
+// this larger dot enclosure is sufficient for all three original predicates.
+// An error or inconclusive hull proves nothing: run the exact original corner
+// dots in their original order, stopping at the same first failed predicate.
+fn triangle_depth_certificate(row: [f32; 4], triangle: &[[F32Interval; 3]]) -> (bool, bool) {
+    if triangle_depth_hull(row, triangle).is_ok_and(|z| z.lo > 0.0 && z.hi < 1.0) {
+        return (true, true);
+    }
+    (
+        triangle.iter().all(|p| {
+            interval_dot(row, [p[0], p[1], p[2], F32Interval::ONE])
+                .is_ok_and(|z| z.lo > 0.0 && z.hi < 1.0)
+        }),
+        false,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn triangle_depth_certificate_for_test(
+    row: [f32; 4],
+    endpoints: [[[f64; 2]; 3]; 3],
+) -> (
+    Result<[f64; 2], PbrError3D>,
+    [Result<[f64; 2], PbrError3D>; 3],
+    (bool, bool),
+) {
+    let triangle = endpoints.map(|p| p.map(|[lo, hi]| F32Interval { lo, hi }));
+    (
+        triangle_depth_hull(row, &triangle).map(|z| [z.lo, z.hi]),
+        triangle
+            .map(|p| interval_dot(row, [p[0], p[1], p[2], F32Interval::ONE]).map(|z| [z.lo, z.hi])),
+        triangle_depth_certificate(row, &triangle),
+    )
+}
+
 fn metric_position_intervals(
     columns: [[f32; 4]; 4],
     local: DVec3,
@@ -850,6 +897,8 @@ impl DirectSource3D {
         let mut transforms = ShadowBlock1984::zeroed();
         #[cfg(test)]
         let mut depth_proofs = Vec::new();
+        #[cfg(feature = "test-harness")]
+        let mut hull_counts = [0u64; 3]; // candidate attempts, fast triangles, fallback triangles
         let mut active_faces = Vec::new();
         light.counts = [
             u32::from(self.directional.is_some()),
@@ -972,6 +1021,10 @@ impl DirectSource3D {
                 // Architect-selected finite sequence: exact fit, then24..1.
                 // The first certified candidate wins; no tolerance/heuristic loop.
                 for candidate in 0..25 {
+                    #[cfg(feature = "test-harness")]
+                    {
+                        hull_counts[0] += 1;
+                    }
                     let t = if candidate == 0 {
                         1.0
                     } else {
@@ -1001,33 +1054,58 @@ impl DirectSource3D {
                     #[cfg(test)]
                     let mut corners = [[0.0; 2]; 8];
                     let mut certified = true;
-                    for (i, point) in points.iter().enumerate() {
-                        let input = if let Some(b) = metric_intervals.get(i) {
-                            Ok(*b)
-                        } else {
-                            (|| {
+                    for triangle in metric_intervals.chunks(3) {
+                        let (accepted, _grouped) = triangle_depth_certificate(row, triangle);
+                        #[cfg(feature = "test-harness")]
+                        {
+                            hull_counts[if _grouped { 1 } else { 2 }] += 1;
+                        }
+                        #[cfg(test)]
+                        {
+                            // Keep the complete old witness, including its exact
+                            // range bits. Unit tests never substitute a hull for
+                            // the original per-corner observation.
+                            let mut original = true;
+                            for p in triangle {
+                                match interval_dot(row, [p[0], p[1], p[2], F32Interval::ONE]) {
+                                    Ok(z) if z.lo > 0.0 && z.hi < 1.0 => range = range.hull(z),
+                                    _ => {
+                                        original = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            assert_eq!(accepted, original, "triangle hull changed depth truth");
+                        }
+                        if !accepted {
+                            certified = false;
+                            break;
+                        }
+                    }
+                    if certified {
+                        // All eight view-frustum corners retain the original
+                        // conversion, dot predicate and visitation order.
+                        for (_i, point) in points[metric_intervals.len()..].iter().enumerate() {
+                            let z = (|| {
                                 Ok([
                                     F32Interval::scalar(point.x)?,
                                     F32Interval::scalar(point.y)?,
                                     F32Interval::scalar(point.z)?,
                                 ])
                             })()
-                        };
-                        let z = input
                             .and_then(|p| interval_dot(row, [p[0], p[1], p[2], F32Interval::ONE]));
-                        match z {
-                            Ok(z) if z.lo > 0.0 && z.hi < 1.0 => {
-                                #[cfg(test)]
-                                {
-                                    range = range.hull(z);
-                                    if i >= metric_intervals.len() {
-                                        corners[i - metric_intervals.len()] = [z.lo, z.hi];
+                            match z {
+                                Ok(z) if z.lo > 0.0 && z.hi < 1.0 => {
+                                    #[cfg(test)]
+                                    {
+                                        range = range.hull(z);
+                                        corners[_i] = [z.lo, z.hi];
                                     }
                                 }
-                            }
-                            _ => {
-                                certified = false;
-                                break;
+                                _ => {
+                                    certified = false;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -1217,6 +1295,14 @@ impl DirectSource3D {
             }
             transforms.matrices[index] = packed;
             active_faces.push(index);
+        }
+        #[cfg(feature = "test-harness")]
+        if self.directional.is_some() {
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R025_DEPTH_HULL source={} revision={} samples={} extent={}x{} view={view:?} candidate_attempts={} fast_triangles={} fallback_triangles={} full_original_witness={}\n",
+                self.identity, self.revision, scene.samples, width, height,
+                hull_counts[0], hull_counts[1], hull_counts[2], cfg!(test),
+            )).ok();
         }
         Ok((
             DirectFrame3D {

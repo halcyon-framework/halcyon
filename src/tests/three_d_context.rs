@@ -1497,6 +1497,80 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
     use std::sync::Arc;
     let context =
         Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    // The production shortcut must imply the complete original predicate. A
+    // correlated triangle deliberately defeats the component hull while every
+    // original corner still passes, so conservative grouping must fall back.
+    {
+        use crate::three_d::direct_shadow::triangle_depth_certificate_for_test;
+        let point = |p: [f32; 3]| p.map(|v| [f64::from(v); 2]);
+        let tiny = f32::from_bits(1);
+        let cases = [
+            (
+                [0.125, 0.0625, 0.125, 0.5],
+                [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+                (true, true),
+            ),
+            (
+                [0.25, -0.25, 0.0, 0.5],
+                [[1.0, 1.0, 0.0], [2.0, 2.0, 0.0], [3.0, 3.0, 0.0]],
+                (true, false),
+            ),
+            (
+                [-0.0, 0.0, 0.0, 0.5],
+                [[-tiny, tiny, 0.0], [tiny, -tiny, -0.0], [0.0, 0.0, tiny]],
+                (true, true),
+            ),
+            (
+                [f32::MIN_POSITIVE, 0.0, 0.0, 0.5],
+                [
+                    [-f32::MIN_POSITIVE, 0.0, 0.0],
+                    [0.0, 0.0, 0.0],
+                    [f32::MIN_POSITIVE.next_up(), 0.0, 0.0],
+                ],
+                (true, true),
+            ),
+            ([0.0, 0.0, 0.0, tiny], [[0.0; 3]; 3], (false, false)),
+            ([0.0; 4], [[0.0; 3]; 3], (false, false)),
+            ([0.0, 0.0, 0.0, 1.0], [[0.0; 3]; 3], (false, false)),
+            (
+                [f32::MAX, f32::MAX, 0.0, 0.5],
+                [[1.0, 1.0, 0.0]; 3],
+                (false, false),
+            ),
+        ];
+        for (case, (row, points, expected)) in cases.into_iter().enumerate() {
+            for widened in [false, true] {
+                let inputs = if widened {
+                    points.map(|p| p.map(|v| [f64::from(v.next_down()), f64::from(v.next_up())]))
+                } else {
+                    points.map(point)
+                };
+                let (hull, original, result) = triangle_depth_certificate_for_test(row, inputs);
+                let original_accepts = original
+                    .iter()
+                    .all(|z| z.as_ref().is_ok_and(|z| z[0] > 0.0 && z[1] < 1.0));
+                assert_eq!(result, expected, "depth hull branch case{case}");
+                assert_eq!(result.0, original_accepts, "depth truth case{case}");
+                assert_eq!(
+                    result.1,
+                    hull.as_ref().is_ok_and(|h| h[0] > 0.0 && h[1] < 1.0),
+                );
+                if let Ok(hull) = &hull {
+                    for corner in &original {
+                        let z = corner
+                            .as_ref()
+                            .expect("a successful hull encloses each original operation");
+                        assert!(hull[0] <= z[0] && hull[1] >= z[1]);
+                    }
+                } else {
+                    assert_eq!(
+                        hull.as_ref().unwrap_err(),
+                        original[0].as_ref().unwrap_err()
+                    );
+                }
+            }
+        }
+    }
     for (near, far) in [(0.1, 8.0), (0.01, 50.0), (0.2, 16.0)] {
         let splits = crate::three_d::direct_shadow::cascade_splits(near, far).unwrap();
         for j in 1..=3 {
