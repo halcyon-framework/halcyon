@@ -1810,9 +1810,19 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         let scene = super::three_d_viewport::r025_source(&context, 1, 0, 1.0);
         let direct = scene.direct.as_ref().unwrap();
         let origin = WorldPoint3::origin();
+        let mut cold_timing = crate::three_d::PbrPreparationTiming3D::default();
         let (initial, qualified) = direct
-            .prepare_frame_with_qualified_source(&scene, view, origin, 32, 32, None, None)
+            .prepare_frame_with_qualified_source(
+                &scene,
+                view,
+                origin,
+                32,
+                32,
+                None,
+                Some(&mut cold_timing),
+            )
             .unwrap();
+        assert!(!cold_timing.direct_source_validation_reused);
         let qualified = qualified.expect("cold source must be fully qualified");
         assert_frame(
             &direct.prepare_frame(&scene, view, origin, 32, 32).unwrap(),
@@ -1825,6 +1835,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             &initial,
         );
         assert!(qualified.matches(&context, &scene, origin));
+        assert!(qualified.matches_validated_radiance(direct, &context, &scene, origin));
         for degrees in [52.0f32, 48.0, 44.0, 48.0] {
             let changed_view = ViewDescriptor3::new(
                 view.pose(),
@@ -1851,6 +1862,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     .unwrap(),
                 &fresh,
             );
+            let mut timing = crate::three_d::PbrPreparationTiming3D::default();
             let (retained, replacement) = direct
                 .prepare_frame_with_qualified_source(
                     &scene,
@@ -1859,15 +1871,128 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     32,
                     32,
                     Some(&qualified),
-                    None,
+                    Some(&mut timing),
                 )
                 .unwrap();
             assert!(
                 replacement.is_none(),
                 "FOV-only must reuse the exact source basis"
             );
+            assert!(timing.direct_source_validation_reused);
             assert_frame(&fresh, &retained);
+            assert_frame(
+                &direct
+                    .prepare_frame_with_full_validation_for_test(
+                        &scene,
+                        changed_view,
+                        origin,
+                        32,
+                        32,
+                        &qualified,
+                    )
+                    .unwrap(),
+                &retained,
+            );
         }
+        let reheader = |hdr, samples| MaterialSceneSource3D {
+            snapshot: scene.snapshot.clone(),
+            model: scene.model.clone(),
+            hdr,
+            samples,
+            direct: scene.direct.clone(),
+            indirect: scene.indirect.clone(),
+            observe: false,
+        };
+        // HDR changes invalidate only the radiance receipt, not the immutable
+        // geometry basis. Even a single numeric bit with unchanged IDs matters.
+        let mut hdr_variants = Vec::new();
+        for field in 0..6 {
+            let mut hdr = scene.hdr.clone();
+            let mut samples = scene.samples;
+            match field {
+                0 => hdr.identity += 1,
+                1 => hdr.revision += 1,
+                2 => hdr.exposure_ev = 1.0,
+                3 => {
+                    assert_eq!(hdr.exposure_ev.to_bits(), 0.0f32.to_bits());
+                    hdr.exposure_ev = -0.0;
+                }
+                4 => hdr.maximum_rgb[1] = f32::from_bits(hdr.maximum_rgb[1].to_bits() + 1),
+                5 => samples = 4,
+                _ => unreachable!(),
+            }
+            hdr_variants.push(reheader(hdr, samples));
+        }
+        for changed in &hdr_variants {
+            changed.validate(&context).unwrap();
+            assert!(qualified.matches(&context, changed, origin));
+            assert!(!qualified.matches_validated_radiance(direct, &context, changed, origin));
+            let expected = direct
+                .prepare_frame_with_full_validation_for_test(
+                    changed, view, origin, 32, 32, &qualified,
+                )
+                .unwrap();
+            let mut timing = crate::three_d::PbrPreparationTiming3D::default();
+            let (actual, replacement) = direct
+                .prepare_frame_with_qualified_source(
+                    changed,
+                    view,
+                    origin,
+                    32,
+                    32,
+                    Some(&qualified),
+                    Some(&mut timing),
+                )
+                .unwrap();
+            assert!(!timing.direct_source_validation_reused);
+            assert!(
+                replacement.is_none(),
+                "HDR change retains compatible geometry"
+            );
+            assert_frame(&expected, &actual);
+        }
+        let mut invalid_hdr = scene.hdr.clone();
+        invalid_hdr.maximum_rgb[1] = 0.0;
+        let invalid = reheader(invalid_hdr, scene.samples);
+        assert!(qualified.matches(&context, &invalid, origin));
+        assert!(!qualified.matches_validated_radiance(direct, &context, &invalid, origin));
+        let expected = direct.validate(&invalid).unwrap_err();
+        assert_eq!(invalid.validate(&context).unwrap_err(), expected);
+        assert_eq!(
+            direct
+                .prepare_frame_with_qualified_source(
+                    &invalid,
+                    view,
+                    origin,
+                    32,
+                    32,
+                    Some(&qualified),
+                    None,
+                )
+                .err()
+                .unwrap(),
+            expected,
+        );
+        assert!(qualified.matches_validated_radiance(direct, &context, &scene, origin));
+        // A different receiver instance must not use the scene's valid receipt.
+        let other = super::three_d_viewport::r025_source(&context, 1, 0, 1.0);
+        let other_direct = other.direct.as_ref().unwrap();
+        assert!(!qualified.matches_validated_radiance(other_direct, &context, &scene, origin));
+        assert_eq!(
+            other_direct.validate(&scene).unwrap_err(),
+            other_direct
+                .prepare_frame_with_qualified_source(
+                    &scene,
+                    view,
+                    origin,
+                    32,
+                    32,
+                    Some(&qualified),
+                    None,
+                )
+                .err()
+                .unwrap(),
+        );
         // A valid source basis never proves new-view receiver/near coverage.
         assert_eq!(
             direct
@@ -1908,6 +2033,41 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                 observe: false,
             })
         };
+        let mut malformed = recapture(scene.model.clone(), 1.0, 2);
+        Arc::get_mut(
+            Arc::get_mut(&mut malformed)
+                .unwrap()
+                .direct
+                .as_mut()
+                .unwrap(),
+        )
+        .unwrap()
+        .directional
+        .as_mut()
+        .unwrap()
+        .irradiance[0] = -1.0;
+        let malformed_direct = malformed.direct.as_ref().unwrap();
+        assert!(!qualified.matches_validated_radiance(
+            malformed_direct,
+            &context,
+            &malformed,
+            origin,
+        ));
+        assert_eq!(
+            malformed_direct.validate(&malformed).unwrap_err(),
+            malformed_direct
+                .prepare_frame_with_qualified_source(
+                    &malformed,
+                    view,
+                    origin,
+                    32,
+                    32,
+                    Some(&qualified),
+                    None,
+                )
+                .err()
+                .unwrap(),
+        );
         let placements = vec![
             crate::three_d::ModelPlacement3::try_new(
                 WorldPoint3::try_new(0.125, 0.0, 0.125).unwrap(),
@@ -1945,6 +2105,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         ] {
             assert!(!qualified.matches(owner, &changed, changed_origin));
             let d = changed.direct.as_ref().unwrap();
+            assert!(!qualified.matches_validated_radiance(d, owner, &changed, changed_origin));
             let fresh = d
                 .prepare_frame(&changed, view, changed_origin, 32, 32)
                 .unwrap();
@@ -1959,6 +2120,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                 .unwrap(),
                 &fresh,
             );
+            let mut timing = crate::three_d::PbrPreparationTiming3D::default();
             let (retained, replacement) = d
                 .prepare_frame_with_qualified_source(
                     &changed,
@@ -1967,9 +2129,10 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     32,
                     32,
                     Some(&qualified),
-                    None,
+                    Some(&mut timing),
                 )
                 .unwrap();
+            assert!(!timing.direct_source_validation_reused);
             assert!(
                 replacement.is_some(),
                 "changed dependency must requalify complete source"

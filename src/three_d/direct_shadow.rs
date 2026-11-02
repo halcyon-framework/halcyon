@@ -779,9 +779,19 @@ pub(crate) struct QualifiedDirectSource3D {
     source: Arc<DirectSource3D>,
     origin_bits: [u64; 3],
     k_bits: u64,
+    validated_radiance: ValidatedDirectRadiance3D,
     source_corners: usize,
     triangles: Vec<[DVec3; 3]>,
     metric_intervals: Vec<[F32Interval; 3]>,
+}
+
+/// The successful full source proof's captured HDR inputs, not a view proof.
+struct ValidatedDirectRadiance3D {
+    hdr_identity: u64,
+    hdr_revision: u64,
+    exposure_bits: u32,
+    maximum_rgb_bits: [u32; 3],
+    samples: u32,
 }
 
 impl QualifiedDirectSource3D {
@@ -817,6 +827,22 @@ impl QualifiedDirectSource3D {
             && Arc::ptr_eq(&self.source.snapshot, &scene.snapshot)
             && Arc::ptr_eq(&self.source.model, &scene.model)
             && self.origin_bits == [origin.x(), origin.y(), origin.z()].map(f64::to_bits)
+    }
+
+    pub(crate) fn matches_validated_radiance(
+        &self,
+        direct: &DirectSource3D,
+        context: &super::Context3D,
+        scene: &MaterialSceneSource3D,
+        origin: WorldPoint3,
+    ) -> bool {
+        std::ptr::eq(direct, self.source.as_ref())
+            && self.matches(context, scene, origin)
+            && self.validated_radiance.hdr_identity == scene.hdr.identity
+            && self.validated_radiance.hdr_revision == scene.hdr.revision
+            && self.validated_radiance.exposure_bits == scene.hdr.exposure_ev.to_bits()
+            && self.validated_radiance.maximum_rgb_bits == scene.hdr.maximum_rgb.map(f32::to_bits)
+            && self.validated_radiance.samples == scene.samples
     }
 
     pub(crate) fn payload_bytes(corners: u64, directional: bool) -> Result<u64, PbrError3D> {
@@ -982,6 +1008,13 @@ impl DirectSource3D {
                 .clone(),
             origin_bits: [origin.x(), origin.y(), origin.z()].map(f64::to_bits),
             k_bits: k.to_bits(),
+            validated_radiance: ValidatedDirectRadiance3D {
+                hdr_identity: scene.hdr.identity,
+                hdr_revision: scene.hdr.revision,
+                exposure_bits: scene.hdr.exposure_ev.to_bits(),
+                maximum_rgb_bits: scene.hdr.maximum_rgb.map(f32::to_bits),
+                samples: scene.samples,
+            },
             source_corners,
             triangles,
             metric_intervals,
@@ -1009,8 +1042,8 @@ impl DirectSource3D {
         .map(|(frame, _)| frame)
     }
 
-    /// Only the complete immutable source geometry is reusable. Every call still
-    /// validates the current direct capture and executes all original view,
+    /// Geometry and a successful full source proof are reusable only for their
+    /// exact captured inputs. Every call executes all original current-view,
     /// clipping, light, cascade-candidate, f32 depth and XY/PCF qualification.
     /// A new basis is returned only with a successful complete frame.
     pub(crate) fn prepare_frame_with_qualified_source(
@@ -1025,7 +1058,7 @@ impl DirectSource3D {
             &mut super::raster::PbrPreparationTiming3D,
         >,
     ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
-        self.prepare_frame_source::<true>(
+        self.prepare_frame_source::<true, true>(
             scene,
             view,
             origin,
@@ -1046,11 +1079,33 @@ impl DirectSource3D {
         width: u32,
         height: u32,
     ) -> Result<DirectFrame3D, PbrError3D> {
-        self.prepare_frame_source::<false>(scene, view, origin, width, height, None, None)
+        self.prepare_frame_source::<false, false>(scene, view, origin, width, height, None, None)
             .map(|(frame, _)| frame)
     }
 
-    fn prepare_frame_source<const GROUPS: bool>(
+    #[cfg(test)]
+    pub(crate) fn prepare_frame_with_full_validation_for_test(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        width: u32,
+        height: u32,
+        qualified: &QualifiedDirectSource3D,
+    ) -> Result<DirectFrame3D, PbrError3D> {
+        self.prepare_frame_source::<true, false>(
+            scene,
+            view,
+            origin,
+            width,
+            height,
+            Some(qualified),
+            None,
+        )
+        .map(|(frame, _)| frame)
+    }
+
+    fn prepare_frame_source<const GROUPS: bool, const REUSE_VALIDATION: bool>(
         &self,
         scene: &MaterialSceneSource3D,
         view: ViewDescriptor3,
@@ -1058,13 +1113,23 @@ impl DirectSource3D {
         width: u32,
         height: u32,
         qualified: Option<&QualifiedDirectSource3D>,
-        #[cfg(any(test, feature = "test-harness"))] timing: Option<
+        #[cfg(any(test, feature = "test-harness"))] mut timing: Option<
             &mut super::raster::PbrPreparationTiming3D,
         >,
     ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
         #[cfg(any(test, feature = "test-harness"))]
         let mut clock = timing.as_ref().map(|_| DirectProjectionClock3D::new());
-        self.validate(scene)?;
+        let validation_reused = REUSE_VALIDATION
+            && qualified.is_some_and(|q| {
+                q.matches_validated_radiance(self, &scene.snapshot.context, scene, origin)
+            });
+        if !validation_reused {
+            self.validate(scene)?;
+        }
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(t) = timing.as_deref_mut() {
+            t.direct_source_validation_reused = validation_reused;
+        }
         #[cfg(any(test, feature = "test-harness"))]
         if let Some(c) = clock.as_mut() {
             c.mark(DirectProjectionClock3D::VALIDATION);

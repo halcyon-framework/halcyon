@@ -1077,7 +1077,8 @@ impl DirectTarget3D {
         // Preserve the existing complete source/scratch bound. Move only its
         // source-array payload into one independently charged immutable lease;
         // each target still reserves the remaining projection/fit scratch and
-        // metadata. New source-holder/Arc overhead is charged explicitly too.
+        // metadata. The holder size includes its inline HDR validation witness;
+        // source-holder/Arc overhead is charged explicitly too.
         let host_bytes = corners
             .checked_mul(24 * 6)
             .and_then(|n| {
@@ -1168,7 +1169,7 @@ impl DirectTarget3D {
             let _ = std::io::Write::write_fmt(
                 &mut std::io::stderr(),
                 format_args!(
-                    "R025_DIRECT_CPU source={} revision={} hdr_identity={} hdr_revision={} samples={} width={} height={} fov_bits={} source_basis_reused={} outer_ns={} validation_ns={} basis_ns={} clip_ns={} fit0_ns={} fit1_ns={} fit2_ns={} depth0_ns={} depth1_ns={} depth2_ns={} xy0_ns={} xy1_ns={} xy2_ns={} light_other_ns={} wrapper_ns={} body_ns={} partition_ns={} source_triangles={} receiver_triangles={} cascades={} candidate_attempts={} fast_triangle_visits={} fallback_triangle_visits={} frustum_corner_tests={} projection_complete={} view={view:?}\n",
+                    "R025_DIRECT_CPU source={} revision={} hdr_identity={} hdr_revision={} samples={} width={} height={} fov_bits={} source_basis_reused={} source_validation_reused={} outer_ns={} validation_ns={} basis_ns={} clip_ns={} fit0_ns={} fit1_ns={} fit2_ns={} depth0_ns={} depth1_ns={} depth2_ns={} xy0_ns={} xy1_ns={} xy2_ns={} light_other_ns={} wrapper_ns={} body_ns={} partition_ns={} source_triangles={} receiver_triangles={} cascades={} candidate_attempts={} fast_triangle_visits={} fallback_triangle_visits={} frustum_corner_tests={} projection_complete={} view={view:?}\n",
                     source.identity,
                     source.revision,
                     scene.hdr.identity,
@@ -1178,6 +1179,7 @@ impl DirectTarget3D {
                     extent.1,
                     fov_bits,
                     qualified.is_some(),
+                    t.direct_source_validation_reused,
                     t.direct_projection.as_nanos(),
                     t.direct_source_validation.as_nanos(),
                     t.direct_source_basis.as_nanos(),
@@ -1530,6 +1532,8 @@ pub struct PbrPreparationTiming3D {
     pub direct_reused: bool,
     /// Immutable CPU source basis only; does not mean shadow-map/frame reuse.
     pub direct_source_qualification_reused: bool,
+    /// Prior full direct-source proof matches the exact captured HDR inputs too.
+    pub direct_source_validation_reused: bool,
     pub vertices: usize,
     pub main_triangles: usize,
     /// Successful main-color host summaries, not GPU fragment coverage.

@@ -1178,6 +1178,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert_eq!(direct.direct_source_triangles, 2);
             assert_eq!(direct.direct_receiver_triangles, 2);
             assert_eq!(direct.direct_cascades, 3);
+            assert!(direct.direct_source_validation_reused);
             assert!((3..=75).contains(&direct.direct_candidate_attempts));
             assert!((24..=600).contains(&direct.direct_frustum_corner_tests));
             assert!(
@@ -1262,6 +1263,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let reference_timing = timing_receipt(&reference).unwrap();
             assert!(reference_timing.complete && reference_timing.hdr.complete);
             assert!(!reference_timing.raster.direct_source_qualification_reused);
+            assert!(!reference_timing.raster.direct_source_validation_reused);
             let reference_tuple = reference
                 .status_for(surface)
                 .unwrap()
@@ -1450,6 +1452,192 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 timing.request_total.as_secs_f64()*1000.0, timing.active_total.as_secs_f64()*1000.0,
                 r.frame_total.as_secs_f64()*1000.0, r.total.as_secs_f64()*1000.0, r.direct_total.as_secs_f64()*1000.0, total.as_secs_f64()*1000.0,
                 exclusive.map(|(name, d)| (name, d.as_secs_f64()*1000.0)),
+            )).unwrap();
+        }
+        {
+            use crate::three_d::pbr::MaterialSceneSource3D;
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            let charges_before = context.target_charges_for_test();
+            let mut control = Viewport3D::new_pbr(
+                context.clone(),
+                negative.clone(),
+                Viewport3DViewRevision::new(1),
+                r025_view(),
+            )
+            .unwrap();
+            enable_timing(&mut control, true);
+            r024_prepare(&mut control, &metrics);
+            assert!(
+                !timing_receipt(&control)
+                    .unwrap()
+                    .raster
+                    .direct_source_validation_reused
+            );
+            let control_image = control.target_texture_id_for_test(surface).unwrap();
+            let control_serial = control
+                .status_for(surface)
+                .unwrap()
+                .pbr_committed()
+                .unwrap()
+                .request_serial();
+            let control_pixel = read_r027_fp16(control.hdr_front_for_test(surface), &gpu);
+            renderer.drain_pending_image_registrations();
+            let control_rgba = renderer.render_registered_image_pixel_for_test(
+                control_image,
+                [16.5 / 32.0; 2],
+                [1.0; 4],
+                wgpu::Color::WHITE,
+            );
+            let reheader = |hdr| {
+                crate::three_d::PbrScene3D(Arc::new(MaterialSceneSource3D {
+                    snapshot: negative.0.snapshot.clone(),
+                    model: negative.0.model.clone(),
+                    hdr,
+                    samples: negative.0.samples,
+                    direct: negative.0.direct.clone(),
+                    indirect: negative.0.indirect.clone(),
+                    observe: false,
+                }))
+            };
+            let mut invalid_hdr = negative.0.hdr.clone();
+            invalid_hdr.maximum_rgb[1] = 0.0;
+            let invalid = reheader(invalid_hdr);
+            let expected: crate::three_d::PbrSourceError3D = negative
+                .0
+                .direct
+                .as_ref()
+                .unwrap()
+                .validate(&invalid.0)
+                .unwrap_err()
+                .into();
+            let audit = custom_render_audit::snapshot();
+            assert_eq!(
+                control
+                    .request_pbr_scene(invalid, Viewport3DViewRevision::new(2), r025_view())
+                    .unwrap_err(),
+                expected,
+            );
+            assert_eq!(custom_render_audit::snapshot(), audit);
+            assert_eq!(
+                control.target_texture_id_for_test(surface),
+                Some(control_image)
+            );
+            assert_eq!(
+                control
+                    .status_for(surface)
+                    .unwrap()
+                    .pbr_committed()
+                    .unwrap()
+                    .request_serial(),
+                control_serial
+            );
+            assert_eq!(
+                read_r027_fp16(control.hdr_front_for_test(surface), &gpu).map(f32::to_bits),
+                control_pixel.map(f32::to_bits)
+            );
+            renderer.drain_pending_image_registrations();
+            assert_eq!(
+                renderer.render_registered_image_pixel_for_test(
+                    control_image,
+                    [16.5 / 32.0; 2],
+                    [1.0; 4],
+                    wgpu::Color::WHITE,
+                ),
+                control_rgba
+            );
+
+            let mut corrected_hdr = negative.0.hdr.clone();
+            corrected_hdr.revision = 3;
+            corrected_hdr.maximum_rgb = [8.0; 3];
+            let corrected = reheader(corrected_hdr);
+            // This producer creates new material and normal-texture leases,
+            // captured by a new complete snapshot/model/direct generation.
+            let successor = consumer_pbr_source(&context, &geometry, n, true, 4);
+            assert!(!Arc::ptr_eq(&successor.0.snapshot, &negative.0.snapshot));
+            for (source, revision, geometry_reused) in
+                [(corrected, 2, true), (successor.clone(), 3, false)]
+            {
+                let changed_view = zoom_view(52.0);
+                enable_timing(&mut control, true);
+                control
+                    .request_pbr_scene(
+                        source.clone(),
+                        Viewport3DViewRevision::new(revision),
+                        changed_view,
+                    )
+                    .unwrap();
+                r024_prepare(&mut control, &metrics);
+                let timing = timing_receipt(&control).unwrap();
+                assert!(timing.complete);
+                assert_eq!(
+                    timing.raster.direct_source_qualification_reused,
+                    geometry_reused
+                );
+                assert!(!timing.raster.direct_source_validation_reused);
+                let tuple = control
+                    .status_for(surface)
+                    .unwrap()
+                    .pbr_committed()
+                    .unwrap();
+                assert!(tuple.source().same_identity(&source));
+                assert_eq!(tuple.view_revision(), Viewport3DViewRevision::new(revision));
+                assert_eq!(tuple.view(), changed_view);
+                let mut fresh = Viewport3D::new_pbr(
+                    context.clone(),
+                    source.clone(),
+                    Viewport3DViewRevision::new(revision),
+                    changed_view,
+                )
+                .unwrap();
+                r024_prepare(&mut fresh, &metrics);
+                assert_eq!(
+                    read_r027_fp16(control.hdr_front_for_test(surface), &gpu).map(f32::to_bits),
+                    read_r027_fp16(fresh.hdr_front_for_test(surface), &gpu).map(f32::to_bits)
+                );
+                renderer.drain_pending_image_registrations();
+                assert_eq!(
+                    renderer.render_registered_image_pixel_for_test(
+                        control.target_texture_id_for_test(surface).unwrap(),
+                        [16.5 / 32.0; 2],
+                        [1.0; 4],
+                        wgpu::Color::WHITE,
+                    ),
+                    renderer.render_registered_image_pixel_for_test(
+                        fresh.target_texture_id_for_test(surface).unwrap(),
+                        [16.5 / 32.0; 2],
+                        [1.0; 4],
+                        wgpu::Color::WHITE,
+                    )
+                );
+                drop(fresh);
+                renderer.drain_pending_image_registrations();
+                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            }
+            enable_timing(&mut control, true);
+            control
+                .request_pbr_scene(
+                    successor.clone(),
+                    Viewport3DViewRevision::new(4),
+                    zoom_view(48.0),
+                )
+                .unwrap();
+            r024_prepare(&mut control, &metrics);
+            let timing = timing_receipt(&control).unwrap();
+            assert!(timing.complete && timing.raster.direct_source_validation_reused);
+            let tuple = control
+                .status_for(surface)
+                .unwrap()
+                .pbr_committed()
+                .unwrap();
+            assert!(tuple.source().same_identity(&successor));
+            assert_eq!(tuple.view_revision(), Viewport3DViewRevision::new(4));
+            drop(control);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), charges_before);
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "PBR RADIANCE RECEIPT {adapter:?} N{n}: same-ID/revision invalid HDR typed refusal/no writes/old FP16+Image retained; corrected HDR full scan with geometry reuse; new material/texture generation full qualification, then warm validation reuse; complete current tuples and retirement checked\n",
             )).unwrap();
         }
         enable_timing(&mut viewport, false);
