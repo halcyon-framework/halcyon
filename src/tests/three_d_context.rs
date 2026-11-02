@@ -483,6 +483,48 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     use crate::three_d::pbr::*;
     use r028_normal_fixture as f;
     use std::sync::Arc;
+    fn summary_bits(s: NormalDomainSummary3D) -> [u64; 5] {
+        [
+            s.cells,
+            s.leaves,
+            s.work,
+            s.minimum_projection.to_bits(),
+            s.maximum_interval_width.to_bits(),
+        ]
+    }
+    fn evaluate<const REUSE: bool>(
+        c: &NormalDomainCertificate3D,
+    ) -> Result<NormalDomainSummary3D, PbrError3D> {
+        verify_normal_domain_for_test::<REUSE>(
+            &c.source,
+            &c.policy,
+            f32::from_bits(c.normal_scale_bits),
+            c,
+        )
+    }
+    fn compare(
+        original: Result<NormalDomainSummary3D, PbrError3D>,
+        reused: Result<NormalDomainSummary3D, PbrError3D>,
+    ) -> Option<NormalDomainSummary3D> {
+        match (original, reused) {
+            (Ok(a), Ok(b)) => {
+                assert_eq!(
+                    summary_bits(a),
+                    summary_bits(b),
+                    "exact normal proof summary"
+                );
+                Some(b)
+            }
+            (Err(a), Err(b)) => {
+                assert_eq!(a, b, "exact first typed normal proof refusal");
+                None
+            }
+            (a, b) => panic!("normal corner reuse changed admission: {a:?} versus {b:?}"),
+        }
+    }
+    fn exact(c: &NormalDomainCertificate3D) -> Option<NormalDomainSummary3D> {
+        compare(evaluate::<false>(c), evaluate::<true>(c))
+    }
     let context =
         Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
     let source = f::constant(88010, 2, 2);
@@ -512,6 +554,42 @@ fn r028_certified_negative_blue_chain_material_boundary() {
                     let policy = r028_fixture::sampler(&source, 88020 + ordinal, min, mag, u, v);
                     let sampler = context.register_mip_sampler(policy, None).unwrap();
                     let cert = f::certificate(&source, &sampler, policy, 1.0, [1.0, 0.0, 0.0]);
+                    // All 108 address/filter combinations include exact 0/1,
+                    // seam/tie choices and same/adjacent-level default cells.
+                    let expected = exact(&cert).unwrap();
+                    if ordinal == 1 {
+                        // Every one of the last eight projection visits still
+                        // consumes its original work unit after UV reuse.
+                        for missing in 0..=8 {
+                            let mut bounded = cert.clone();
+                            bounded.maximum_work = expected.work - missing;
+                            bounded.digest = bounded.computed_digest();
+                            assert_eq!(exact(&bounded).is_some(), missing == 0);
+                        }
+                        let before_cells = expected.work - 9 * expected.cells;
+                        for allowance in [1, 2] {
+                            let mut invalid = cert.clone();
+                            invalid.default.direction = [-1.0, 0.0, 0.0];
+                            invalid.maximum_work = before_cells + allowance;
+                            invalid.digest = invalid.computed_digest();
+                            let reused = evaluate::<true>(&invalid);
+                            if allowance == 1 {
+                                assert!(matches!(
+                                    &reused,
+                                    Err(PbrError3D::Sampling {
+                                        field: "normal verification work",
+                                        cause: "declared finite bound exceeded",
+                                    })
+                                ));
+                            } else {
+                                assert!(matches!(
+                                    &reused,
+                                    Err(PbrError3D::NormalCertificate { .. })
+                                ));
+                            }
+                            assert!(compare(evaluate::<false>(&invalid), reused).is_none());
+                        }
+                    }
                     let chain = context
                         .register_certified_normal_chain(
                             source.clone(),
@@ -521,6 +599,16 @@ fn r028_certified_negative_blue_chain_material_boundary() {
                             None,
                         )
                         .unwrap();
+                    assert_eq!(
+                        summary_bits(expected),
+                        summary_bits(
+                            context
+                                .lease_mip_chain(&chain)
+                                .unwrap()
+                                .normal_domain_summary()
+                                .unwrap()
+                        )
+                    );
                     let mut material = PbrMaterialSource3D::defaults(90000 + ordinal, 1);
                     material.sampling = SamplingFamily3D::V2;
                     material.roles[1] = Some(PbrRoleBinding3D::V2 {
@@ -548,6 +636,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     );
     let sampler = context.register_mip_sampler(policy, None).unwrap();
     let cert = f::correlated_certificate(&source, &sampler, policy);
+    let expected = exact(&cert).unwrap();
     let valid = context
         .register_certified_normal_chain(
             source.clone(),
@@ -564,6 +653,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
         .unwrap();
     assert_eq!(summary.cells, 25);
     assert!(summary.minimum_projection >= 0.1);
+    assert_eq!(summary_bits(summary), summary_bits(expected));
     for case in 0..8 {
         let mut bad = cert.clone();
         match case {
@@ -586,6 +676,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
             _ => bad.revision = 0,
         }
         bad.digest = bad.computed_digest();
+        let _ = exact(&bad);
         let before = context.resource_usage().unwrap();
         assert!(
             context
@@ -597,6 +688,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     }
     let mut forged = cert.clone();
     forged.digest[0] ^= 1;
+    assert!(exact(&forged).is_none());
     assert!(
         context
             .register_certified_normal_chain(source.clone(), &sampler, 1.0, Arc::new(forged), None)
@@ -733,6 +825,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     );
     let s = context.register_mip_sampler(p, None).unwrap();
     let z = f::certificate(&zero, &s, p, 0.0, [0.0, 0.0, 1.0]);
+    assert!(exact(&z).is_none());
     assert!(
         context
             .register_certified_normal_chain(zero, &s, 0.0, Arc::new(z), None)
@@ -751,6 +844,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     );
     let s = context.register_mip_sampler(p, None).unwrap();
     let c = f::certificate(&source, &s, p, 0.0, [0.0, 0.0, -1.0]);
+    exact(&c).unwrap();
     let h = context
         .register_certified_normal_chain(source, &s, 0.0, Arc::new(c), None)
         .unwrap();
@@ -857,6 +951,35 @@ fn r028_certified_negative_blue_chain_material_boundary() {
             .is_err()
     );
     assert_eq!(bounded.resource_usage().unwrap(), before);
+
+    // Bounded same-binary kernel timing: test-owned negative-BLUE bytes, not
+    // original Vera input or a native click-to-display measurement. No timing
+    // threshold changes test acceptance; exact summary equality remains required.
+    let source = f::constant(88500, 256, 256);
+    let policy = r028_fixture::sampler(
+        &source,
+        88501,
+        MipMin3D::LinearMipLinear,
+        SamplerFilterMode::Linear,
+        SamplerAddressMode::Repeat,
+        SamplerAddressMode::MirrorRepeat,
+    );
+    let sampler = context.register_mip_sampler(policy, None).unwrap();
+    let mut certificate = f::certificate(&source, &sampler, policy, 1.0, [1.0, 0.0, 0.0]);
+    certificate.maximum_work = 10_000_000;
+    certificate.digest = certificate.computed_digest();
+    let start = std::time::Instant::now();
+    let original = evaluate::<false>(&certificate);
+    let original_time = start.elapsed();
+    let start = std::time::Instant::now();
+    let reused = evaluate::<true>(&certificate);
+    let reused_time = start.elapsed();
+    let summary = compare(original, reused).unwrap();
+    std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+        "R028 EXACT CORNER REUSE test-owned256x256/full9levels/negativeBLUE127/LinearMipLinear+Linear/Repeat+Mirror/scale1: original_reference_ms={:.6} reused_ms={:.6}; exact_summary_bits={:?}; eight checks/work per default cell unchanged; no native/Vera speed claim\n",
+        original_time.as_secs_f64() * 1000.0, reused_time.as_secs_f64() * 1000.0,
+        summary_bits(summary),
+    )).unwrap();
 }
 
 #[test]

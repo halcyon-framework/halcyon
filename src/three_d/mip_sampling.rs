@@ -983,7 +983,7 @@ impl Context3D {
             })
             .ok_or(error("normal verification workspace", "size overflow"))?;
         let scratch = self.reserve_dynamic_storage(0, 0, 0, workspace)?;
-        let summary = verify_normal_domain(&source, &s.source, normal_scale, &certificate)?;
+        let summary = verify_normal_domain::<true>(&source, &s.source, normal_scale, &certificate)?;
         drop(scratch);
         self.insert_mip_chain(
             source,
@@ -1101,6 +1101,15 @@ struct NormalAxis3D {
     lo: NormalFraction3D,
     hi: NormalFraction3D,
     index: [i64; 2],
+}
+impl NormalAxis3D {
+    fn corner_intervals(self) -> [Interval; 2] {
+        let lo = self.lo.interval();
+        let delta = self.hi.interval().sub(lo);
+        // Retain the original fraction expression at BOTH endpoints. Returning
+        // lo/hi directly would change the outward add/sub/mul enclosures.
+        [0.0, 1.0].map(|t| lo.add(delta.mul(Interval::point(t))))
+    }
 }
 fn normal_mid_index(lo: NormalFraction3D, hi: NormalFraction3D, w: u32, linear: bool) -> i64 {
     let n =
@@ -1366,6 +1375,7 @@ fn check_normal_box(
     x: NormalAxis3D,
     y: NormalAxis3D,
     leaf: NormalBox3D,
+    default_axes: Option<[[Interval; 2]; 2]>,
     h: [Interval; 3],
     summary: &mut NormalDomainSummary3D,
     work: &mut NormalWork3D,
@@ -1381,13 +1391,40 @@ fn check_normal_box(
         a.interval()
             .add(b.interval().sub(a.interval()).mul(Interval::point(t)))
     };
+    // Only the unrefined DEFAULT leaf receives endpoint facts. Exceptions,
+    // including depth0 exceptions, retain the original evaluation below.
+    let mut uv_corners: [Option<[[Interval; 3]; 2]>; 4] = [None; 4];
     for i in 0..8 {
         work.take(1)?;
-        let u = fraction(x.lo, x.hi, bounds[0][i & 1]);
-        let v = fraction(y.lo, y.hi, bounds[1][(i >> 1) & 1]);
+        let (u, v) = if let Some([us, vs]) = default_axes {
+            (us[i & 1], vs[(i >> 1) & 1])
+        } else {
+            (
+                fraction(x.lo, x.hi, bounds[0][i & 1]),
+                fraction(y.lo, y.hi, bounds[1][(i >> 1) & 1]),
+            )
+        };
         let rho = Interval::point(bounds[2][(i >> 2) & 1]);
-        let a = normal_level_corner(source, branch, 0, u, v, x, y, policy, scale)?;
-        let b = normal_level_corner(source, branch, 1, u, v, x, y, policy, scale)?;
+        let [a, b] = if default_axes.is_some() {
+            if let Some(corners) = uv_corners[i & 3] {
+                corners
+            } else {
+                // Lazy, in the original corner and lower/upper-level order:
+                // no later source error can overtake an earlier projection or
+                // work refusal. rho1 reuses the identical immutable UV pair.
+                let corners = [
+                    normal_level_corner(source, branch, 0, u, v, x, y, policy, scale)?,
+                    normal_level_corner(source, branch, 1, u, v, x, y, policy, scale)?,
+                ];
+                uv_corners[i & 3] = Some(corners);
+                corners
+            }
+        } else {
+            [
+                normal_level_corner(source, branch, 0, u, v, x, y, policy, scale)?,
+                normal_level_corner(source, branch, 1, u, v, x, y, policy, scale)?,
+            ]
+        };
         let q = std::array::from_fn::<_, 3, _>(|k| {
             a[k].mul(Interval::point(1.0).sub(rho)).add(b[k].mul(rho))
         });
@@ -1412,7 +1449,7 @@ fn check_normal_box(
         .ok_or(error("normal coverage", "leaf count overflow"))?;
     Ok(())
 }
-fn verify_normal_domain(
+fn verify_normal_domain<const REUSE_DEFAULT_CORNERS: bool>(
     source: &MipChainSource3D,
     policy: &MipSamplerSource3D,
     scale: f32,
@@ -1514,6 +1551,12 @@ fn verify_normal_domain(
                 policy.u,
                 branch.lower == branch.upper,
             );
+            let mut x_corners = [[Interval::point(0.0); 2]; 4];
+            if REUSE_DEFAULT_CORNERS {
+                for a in 0..nx {
+                    x_corners[a] = xs[a].corner_intervals();
+                }
+            }
             for v in 0..nv {
                 let (ys, ny) = normal_axis(
                     &vs,
@@ -1523,6 +1566,12 @@ fn verify_normal_domain(
                     policy.v,
                     branch.lower == branch.upper,
                 );
+                let mut y_corners = [[Interval::point(0.0); 2]; 4];
+                if REUSE_DEFAULT_CORNERS {
+                    for b in 0..ny {
+                        y_corners[b] = ys[b].corner_intervals();
+                    }
+                }
                 for a in 0..nx {
                     for b in 0..ny {
                         work.take(1)?;
@@ -1584,6 +1633,7 @@ fn verify_normal_domain(
                                     xs[a],
                                     ys[b],
                                     leaf,
+                                    None,
                                     normal_witness(leaf.witness)?,
                                     &mut summary,
                                     &mut work,
@@ -1607,6 +1657,11 @@ fn verify_normal_domain(
                                 xs[a],
                                 ys[b],
                                 leaf,
+                                if REUSE_DEFAULT_CORNERS {
+                                    Some([x_corners[a], y_corners[b]])
+                                } else {
+                                    None
+                                },
                                 default_h,
                                 &mut summary,
                                 &mut work,
@@ -1628,6 +1683,18 @@ fn verify_normal_domain(
     }
     summary.work = work.used;
     Ok(summary)
+}
+
+/// The reference instantiation retains the original arithmetic and traversal;
+/// it exists only to compare exact summaries/refusals with production reuse.
+#[cfg(test)]
+pub(crate) fn verify_normal_domain_for_test<const REUSE_DEFAULT_CORNERS: bool>(
+    source: &MipChainSource3D,
+    policy: &MipSamplerSource3D,
+    scale: f32,
+    certificate: &NormalDomainCertificate3D,
+) -> Result<NormalDomainSummary3D, PbrError3D> {
+    verify_normal_domain::<REUSE_DEFAULT_CORNERS>(source, policy, scale, certificate)
 }
 
 /// Closed material-resource sum: V1 handles never become V2 chain handles.
