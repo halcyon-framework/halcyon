@@ -495,7 +495,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     fn evaluate<const REUSE: bool>(
         c: &NormalDomainCertificate3D,
     ) -> Result<NormalDomainSummary3D, PbrError3D> {
-        verify_normal_domain_for_test::<REUSE>(
+        verify_normal_domain_for_test::<REUSE, REUSE>(
             &c.source,
             &c.policy,
             f32::from_bits(c.normal_scale_bits),
@@ -524,6 +524,28 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     }
     fn exact(c: &NormalDomainCertificate3D) -> Option<NormalDomainSummary3D> {
         compare(evaluate::<false>(c), evaluate::<true>(c))
+    }
+    // Every encoded byte, including both sides of BLUE127/128, retains exact
+    // outward endpoint bits at signed zero, subnormal and admitted scale limits.
+    for scale in [
+        -1024.0,
+        f32::from_bits((-1024.0f32).to_bits() - 1),
+        -64.0,
+        -1.0,
+        -0.5,
+        -f32::MIN_POSITIVE,
+        -f32::from_bits(1),
+        -0.0,
+        0.0,
+        f32::from_bits(1),
+        f32::MIN_POSITIVE,
+        0.5,
+        1.0,
+        64.0,
+        f32::from_bits(1024.0f32.to_bits() - 1),
+        1024.0,
+    ] {
+        check_normal_byte_intervals_for_test(scale);
     }
     let context =
         Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
@@ -972,12 +994,21 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     let original = evaluate::<false>(&certificate);
     let original_time = start.elapsed();
     let start = std::time::Instant::now();
+    let scalar_corners = verify_normal_domain_for_test::<true, false>(
+        &certificate.source,
+        &certificate.policy,
+        f32::from_bits(certificate.normal_scale_bits),
+        &certificate,
+    );
+    let scalar_corner_time = start.elapsed();
+    let start = std::time::Instant::now();
     let reused = evaluate::<true>(&certificate);
     let reused_time = start.elapsed();
-    let summary = compare(original, reused).unwrap();
+    let summary = compare(original, scalar_corners).unwrap();
+    let summary = compare(Ok(summary), reused).unwrap();
     std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-        "R028 EXACT CORNER REUSE test-owned256x256/full9levels/negativeBLUE127/LinearMipLinear+Linear/Repeat+Mirror/scale1: original_reference_ms={:.6} reused_ms={:.6}; exact_summary_bits={:?}; eight checks/work per default cell unchanged; no native/Vera speed claim\n",
-        original_time.as_secs_f64() * 1000.0, reused_time.as_secs_f64() * 1000.0,
+        "R028 EXACT CORNER+BYTE REUSE test-owned256x256/full9levels/negativeBLUE127/LinearMipLinear+Linear/Repeat+Mirror/scale1: original_reference_ms={:.6} scalar_corner_reuse_ms={:.6} corner_and_byte_reuse_ms={:.6}; exact_summary_bits={:?}; eight checks/work per default cell unchanged; no native/Vera speed claim\n",
+        original_time.as_secs_f64() * 1000.0, scalar_corner_time.as_secs_f64() * 1000.0, reused_time.as_secs_f64() * 1000.0,
         summary_bits(summary),
     )).unwrap();
 }

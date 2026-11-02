@@ -983,7 +983,8 @@ impl Context3D {
             })
             .ok_or(error("normal verification workspace", "size overflow"))?;
         let scratch = self.reserve_dynamic_storage(0, 0, 0, workspace)?;
-        let summary = verify_normal_domain::<true>(&source, &s.source, normal_scale, &certificate)?;
+        let summary =
+            verify_normal_domain::<true, true>(&source, &s.source, normal_scale, &certificate)?;
         drop(scratch);
         self.insert_mip_chain(
             source,
@@ -1179,18 +1180,44 @@ fn normal_axis(
     }
     (out, count)
 }
-fn normal_texel(
+struct NormalByteIntervals3D {
+    unscaled: [Interval; 256],
+    scaled: [Interval; 256],
+}
+
+impl NormalByteIntervals3D {
+    fn new(scale: f32) -> Self {
+        let unscaled = std::array::from_fn(|byte| {
+            Interval::point(f64::from(2 * i32::from(byte as u8) - 255))
+                .div(Interval::point(255.0))
+                .expect("nonzero byte denominator")
+        });
+        let scaled = unscaled.map(|q| q.mul(Interval::point(f64::from(scale))));
+        Self { unscaled, scaled }
+    }
+}
+
+fn normal_texel<const REUSE_BYTE_INTERVALS: bool>(
     source: &MipChainSource3D,
     level: u32,
     x: i64,
     y: i64,
     policy: &MipSamplerSource3D,
     scale: f32,
+    bytes: &NormalByteIntervals3D,
 ) -> Result<[Interval; 3], PbrError3D> {
     let l = source.levels[level as usize];
     let x = normal_address(x, l.width, policy.u) as usize;
     let y = normal_address(y, l.height, policy.v) as usize;
     let p = &source.level_bytes(level as usize)?[(y * l.width as usize + x) * 4..][..4];
+    if REUSE_BYTE_INTERVALS {
+        return Ok([
+            bytes.scaled[usize::from(p[0])],
+            bytes.scaled[usize::from(p[1])],
+            bytes.unscaled[usize::from(p[2])],
+        ]);
+    }
+    // Only the cfg(test) reference instantiates the original scalar route.
     let mut q = [Interval::point(0.0); 3];
     for k in 0..3 {
         q[k] = Interval::point(f64::from(2 * i32::from(p[k]) - 255))
@@ -1202,7 +1229,7 @@ fn normal_texel(
     }
     Ok(q)
 }
-fn normal_level_corner(
+fn normal_level_corner<const REUSE_BYTE_INTERVALS: bool>(
     source: &MipChainSource3D,
     branch: NormalBranch3D,
     level_index: usize,
@@ -1212,6 +1239,7 @@ fn normal_level_corner(
     y: NormalAxis3D,
     policy: &MipSamplerSource3D,
     scale: f32,
+    bytes: &NormalByteIntervals3D,
 ) -> Result<[Interval; 3], PbrError3D> {
     let level = if level_index == 0 {
         branch.lower
@@ -1222,7 +1250,7 @@ fn normal_level_corner(
     let bx = x.index[level_index];
     let by = y.index[level_index];
     if !branch.linear {
-        return normal_texel(source, level, bx, by, policy, scale);
+        return normal_texel::<REUSE_BYTE_INTERVALS>(source, level, bx, by, policy, scale, bytes);
     }
     let tx = u
         .mul(Interval::point(f64::from(l.width)))
@@ -1246,10 +1274,11 @@ fn normal_level_corner(
             "joint-cell weights not enclosed",
         ));
     }
-    let a = normal_texel(source, level, bx, by, policy, scale)?;
-    let b = normal_texel(source, level, bx + 1, by, policy, scale)?;
-    let c = normal_texel(source, level, bx, by + 1, policy, scale)?;
-    let d = normal_texel(source, level, bx + 1, by + 1, policy, scale)?;
+    let a = normal_texel::<REUSE_BYTE_INTERVALS>(source, level, bx, by, policy, scale, bytes)?;
+    let b = normal_texel::<REUSE_BYTE_INTERVALS>(source, level, bx + 1, by, policy, scale, bytes)?;
+    let c = normal_texel::<REUSE_BYTE_INTERVALS>(source, level, bx, by + 1, policy, scale, bytes)?;
+    let d =
+        normal_texel::<REUSE_BYTE_INTERVALS>(source, level, bx + 1, by + 1, policy, scale, bytes)?;
     let one = Interval::point(1.0);
     Ok(std::array::from_fn(|k| {
         a[k].mul(one.sub(tx))
@@ -1367,10 +1396,11 @@ fn normal_box_bounds(leaf: NormalBox3D) -> Result<[[f64; 2]; 3], PbrError3D> {
     let den = f64::from(1u32 << leaf.depth);
     Ok(at.map(|x| [f64::from(x) / den, f64::from(x + 1) / den]))
 }
-fn check_normal_box(
+fn check_normal_box<const REUSE_BYTE_INTERVALS: bool>(
     source: &MipChainSource3D,
     policy: &MipSamplerSource3D,
     scale: f32,
+    bytes: &NormalByteIntervals3D,
     key: NormalCell3D,
     x: NormalAxis3D,
     y: NormalAxis3D,
@@ -1413,16 +1443,24 @@ fn check_normal_box(
                 // no later source error can overtake an earlier projection or
                 // work refusal. rho1 reuses the identical immutable UV pair.
                 let corners = [
-                    normal_level_corner(source, branch, 0, u, v, x, y, policy, scale)?,
-                    normal_level_corner(source, branch, 1, u, v, x, y, policy, scale)?,
+                    normal_level_corner::<REUSE_BYTE_INTERVALS>(
+                        source, branch, 0, u, v, x, y, policy, scale, bytes,
+                    )?,
+                    normal_level_corner::<REUSE_BYTE_INTERVALS>(
+                        source, branch, 1, u, v, x, y, policy, scale, bytes,
+                    )?,
                 ];
                 uv_corners[i & 3] = Some(corners);
                 corners
             }
         } else {
             [
-                normal_level_corner(source, branch, 0, u, v, x, y, policy, scale)?,
-                normal_level_corner(source, branch, 1, u, v, x, y, policy, scale)?,
+                normal_level_corner::<REUSE_BYTE_INTERVALS>(
+                    source, branch, 0, u, v, x, y, policy, scale, bytes,
+                )?,
+                normal_level_corner::<REUSE_BYTE_INTERVALS>(
+                    source, branch, 1, u, v, x, y, policy, scale, bytes,
+                )?,
             ]
         };
         let q = std::array::from_fn::<_, 3, _>(|k| {
@@ -1449,7 +1487,7 @@ fn check_normal_box(
         .ok_or(error("normal coverage", "leaf count overflow"))?;
     Ok(())
 }
-fn verify_normal_domain<const REUSE_DEFAULT_CORNERS: bool>(
+fn verify_normal_domain<const REUSE_DEFAULT_CORNERS: bool, const REUSE_BYTE_INTERVALS: bool>(
     source: &MipChainSource3D,
     policy: &MipSamplerSource3D,
     scale: f32,
@@ -1527,6 +1565,9 @@ fn verify_normal_domain<const REUSE_DEFAULT_CORNERS: bool>(
         minimum_projection: f64::INFINITY,
         maximum_interval_width: 0.0,
     };
+    // Exactly two fixed stack tables for this immutable scale and this call.
+    // No source access, validation, traversal or work charge is moved here.
+    let bytes = NormalByteIntervals3D::new(scale);
     for branch in branches {
         let lo = source.levels[branch.lower as usize];
         let hi = source.levels[branch.upper as usize];
@@ -1625,10 +1666,11 @@ fn verify_normal_domain<const REUSE_DEFAULT_CORNERS: bool>(
                                     ));
                                 }
                                 at = end;
-                                check_normal_box(
+                                check_normal_box::<REUSE_BYTE_INTERVALS>(
                                     source,
                                     policy,
                                     scale,
+                                    &bytes,
                                     key,
                                     xs[a],
                                     ys[b],
@@ -1649,10 +1691,11 @@ fn verify_normal_domain<const REUSE_DEFAULT_CORNERS: bool>(
                                 depth: 0,
                                 witness: certificate.default,
                             };
-                            check_normal_box(
+                            check_normal_box::<REUSE_BYTE_INTERVALS>(
                                 source,
                                 policy,
                                 scale,
+                                &bytes,
                                 key,
                                 xs[a],
                                 ys[b],
@@ -1688,13 +1731,49 @@ fn verify_normal_domain<const REUSE_DEFAULT_CORNERS: bool>(
 /// The reference instantiation retains the original arithmetic and traversal;
 /// it exists only to compare exact summaries/refusals with production reuse.
 #[cfg(test)]
-pub(crate) fn verify_normal_domain_for_test<const REUSE_DEFAULT_CORNERS: bool>(
+pub(crate) fn verify_normal_domain_for_test<
+    const REUSE_DEFAULT_CORNERS: bool,
+    const REUSE_BYTE_INTERVALS: bool,
+>(
     source: &MipChainSource3D,
     policy: &MipSamplerSource3D,
     scale: f32,
     certificate: &NormalDomainCertificate3D,
 ) -> Result<NormalDomainSummary3D, PbrError3D> {
-    verify_normal_domain::<REUSE_DEFAULT_CORNERS>(source, policy, scale, certificate)
+    verify_normal_domain::<REUSE_DEFAULT_CORNERS, REUSE_BYTE_INTERVALS>(
+        source,
+        policy,
+        scale,
+        certificate,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn check_normal_byte_intervals_for_test(scale: f32) {
+    let bytes = NormalByteIntervals3D::new(scale);
+    assert_eq!(
+        std::mem::size_of::<NormalByteIntervals3D>(),
+        2 * 256 * std::mem::size_of::<Interval>()
+    );
+    for byte in 0..=u8::MAX {
+        // Independently retain the exact original point/div/mul order.
+        let unscaled = Interval::point(f64::from(2 * i32::from(byte) - 255))
+            .div(Interval::point(255.0))
+            .expect("nonzero byte denominator");
+        let scaled = unscaled.mul(Interval::point(f64::from(scale)));
+        assert_eq!(
+            bytes.unscaled[usize::from(byte)].bits(),
+            unscaled.bits(),
+            "unscaled byte {byte}, scale bits {:08x}",
+            scale.to_bits()
+        );
+        assert_eq!(
+            bytes.scaled[usize::from(byte)].bits(),
+            scaled.bits(),
+            "scaled byte {byte}, scale bits {:08x}",
+            scale.to_bits()
+        );
+    }
 }
 
 /// Closed material-resource sum: V1 handles never become V2 chain handles.
