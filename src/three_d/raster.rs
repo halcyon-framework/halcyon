@@ -1236,6 +1236,7 @@ impl DirectTarget3D {
                 frame.transforms.matrices[face],
                 (size, size),
                 Some(face as u32),
+                None,
                 #[cfg(any(test, feature = "test-harness"))]
                 timing.as_deref_mut(),
             )?;
@@ -1613,6 +1614,14 @@ pub struct PbrPreparationTiming3D {
     pub main_uv_substages: [std::time::Duration; 9],
     pub main_uv_substage_wrapper: std::time::Duration,
     pub main_uv_substage_counts: [usize; 14],
+    pub main_object_dot_calls: usize,
+    pub main_projection_dot_calls: usize,
+    pub main_object_corner_reuses: usize,
+    /// Diagnostic full-checker replay, outside uv_main_domain but inside uv_main.
+    pub main_object_control: std::time::Duration,
+    /// Optional population replay, outside uv_main and after required reservations.
+    pub object_population: std::time::Duration,
+    pub object_interval_bytes: u64,
     pub shadow_triangles: usize,
     pub shadow_faces: usize,
     pub uniform_buffers: usize,
@@ -2234,6 +2243,7 @@ pub(crate) struct MaterialCapacity3D {
     origin: WorldPoint3,
     extent: (u32, u32),
     slots: Box<[Arc<MaterialCapacitySlot3D>]>,
+    object_intervals: Option<ObjectRelativeSet3D>,
     ready_revision: u64,
     #[cfg(any(test, feature = "test-harness"))]
     checkouts: u64,
@@ -2333,6 +2343,7 @@ impl MaterialCapacity3D {
             origin,
             extent,
             slots: Vec::new().into_boxed_slice(),
+            object_intervals: None,
             ready_revision: 0,
             #[cfg(any(test, feature = "test-harness"))]
             checkouts: 0,
@@ -3111,12 +3122,193 @@ fn material_program(
     Ok(p.as_ref().unwrap().clone())
 }
 
+fn material_uv_role_extent(material: &super::pbr::PbrMaterialLease3D, shadow: bool) -> [u32; 2] {
+    if material.data.source.sampling != SamplingFamily3D::V2 {
+        return [0; 2];
+    }
+    let textures = if shadow {
+        if material.data.source.alpha_mode != super::pbr::PbrAlphaMode3D::Mask
+            || material.data.source.roles[0].is_none()
+        {
+            return [0; 2];
+        }
+        &material.data.textures[..1]
+    } else {
+        &material.data.textures[..]
+    };
+    let mut extent = [0; 2];
+    for texture in textures {
+        if let MaterialTextureLease3D::V2(t) = texture {
+            extent[0] = extent[0].max(t.source.levels[0].width);
+            extent[1] = extent[1].max(t.source.levels[0].height);
+        }
+    }
+    extent
+}
+
+/// Optional CPU arithmetic captured by the original successful checker. The
+/// target owns one copy, independently of the number of mutable GPU slots.
+struct ObjectRelativeSet3D {
+    packets: Box<[Option<super::mip_sampling::ObjectRelativePacket3D>]>,
+    #[cfg(any(test, feature = "test-harness"))]
+    bytes: u64,
+    _cpu: DynamicStorageLease3D,
+}
+
+impl ObjectRelativeSet3D {
+    fn try_capture(
+        context: &Context3D,
+        source: &super::pbr::MaterialSceneSource3D,
+        packed: &MaterialFrameBytes3D,
+        extent: (u32, u32),
+        #[cfg(any(test, feature = "test-harness"))] timed: bool,
+    ) -> Option<Self> {
+        use super::mip_sampling::{ObjectRelativePacket3D, UvDomainContext3D};
+        let count = source.snapshot.packets.len();
+        let mut bytes = u64::try_from(count)
+            .ok()?
+            .checked_mul(std::mem::size_of::<Option<ObjectRelativePacket3D>>() as u64)?;
+        let mut useful = false;
+        for packet in source.snapshot.packets.iter() {
+            if let super::snapshot::CommittedMaterialPacket3D::PbrMaterial {
+                geometry,
+                material,
+                ..
+            } = packet
+            {
+                if material_uv_role_extent(material, false) != [0; 2] {
+                    useful = true;
+                    bytes = bytes.checked_add(ObjectRelativePacket3D::payload_bytes(geometry)?)?;
+                }
+            }
+        }
+        if !useful {
+            return None;
+        }
+        // Required frame/slot reservations already succeeded. Refusing this
+        // optional payload never changes render admissibility.
+        let cpu = context.reserve_dynamic_storage(0, 0, 0, bytes).ok()?;
+        let mut packets = Vec::new();
+        packets.try_reserve_exact(count).ok()?;
+        let projection = bytemuck::pod_read_unaligned(&packed.view[..64]);
+        #[cfg(any(test, feature = "test-harness"))]
+        let start = timed.then(std::time::Instant::now);
+        #[cfg(any(test, feature = "test-harness"))]
+        let mut dots = 0;
+        for (i, packet) in source.snapshot.packets.iter().enumerate() {
+            let super::snapshot::CommittedMaterialPacket3D::PbrMaterial {
+                geometry,
+                material,
+                ordinal,
+                ..
+            } = packet
+            else {
+                packets.push(None);
+                continue;
+            };
+            let role_extent = material_uv_role_extent(material, false);
+            if role_extent == [0; 2] {
+                packets.push(None);
+                continue;
+            }
+            let at = packed.object_offsets[i] as usize;
+            let object = bytemuck::pod_read_unaligned(&packed.objects[at..at + 64]);
+            let context = UvDomainContext3D {
+                packet: i,
+                ordinal: *ordinal,
+                shadow_face: None,
+            };
+            let mut output = ObjectRelativePacket3D::try_new(geometry, object, context)?;
+            #[cfg(any(test, feature = "test-harness"))]
+            let mut detail = super::mip_sampling::UvDomainTiming3D::default();
+            #[cfg(any(test, feature = "test-harness"))]
+            let full_start = timed.then(std::time::Instant::now);
+            let _original = super::mip_sampling::capture_uv_object_intervals(
+                geometry,
+                object,
+                projection,
+                extent,
+                role_extent,
+                context,
+                &mut output,
+                #[cfg(any(test, feature = "test-harness"))]
+                timed.then_some(&mut detail),
+            )
+            .ok()?;
+            if !output.is_complete() {
+                return None;
+            }
+            #[cfg(any(test, feature = "test-harness"))]
+            {
+                dots += detail.object_dot_calls;
+                if let Some(start) = full_start {
+                    let full_elapsed = start.elapsed();
+                    let mut warm = super::mip_sampling::UvDomainTiming3D::default();
+                    let start = std::time::Instant::now();
+                    let cached = super::mip_sampling::qualify_uv_domain_with_objects(
+                        geometry,
+                        object,
+                        projection,
+                        extent,
+                        role_extent,
+                        context,
+                        Some(&output),
+                        Some(&mut warm),
+                    );
+                    let cached_elapsed = start.elapsed();
+                    assert_eq!(cached, Ok(_original));
+                    assert_eq!(warm.counts, detail.counts);
+                    let _ = std::io::Write::write_fmt(
+                        &mut std::io::stderr(),
+                        format_args!(
+                            "R028_OBJECT_REUSE samples={} packet={} ordinal={} population=true retained_bytes={} object_dot_calls={} corner_reuses={} projection_dot_calls={} cached_ns={} control_ns={} control_object_dot_calls={} summary_equal=true\n",
+                            source.samples,
+                            i,
+                            ordinal,
+                            bytes,
+                            warm.object_dot_calls,
+                            warm.object_corner_reuses,
+                            warm.projection_dot_calls,
+                            cached_elapsed.as_nanos(),
+                            full_elapsed.as_nanos(),
+                            detail.object_dot_calls
+                        ),
+                    );
+                }
+            }
+            packets.push(Some(output));
+        }
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(start) = start {
+            let elapsed = start.elapsed();
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!(
+                    "R028_OBJECT_POPULATE samples={} packets={} retained_bytes={} object_dot_calls={} elapsed_ns={}\n",
+                    source.samples,
+                    count,
+                    bytes,
+                    dots,
+                    elapsed.as_nanos()
+                ),
+            );
+        }
+        Some(Self {
+            packets: packets.into_boxed_slice(),
+            #[cfg(any(test, feature = "test-harness"))]
+            bytes,
+            _cpu: cpu,
+        })
+    }
+}
+
 fn qualify_material_uvs(
     source: &super::pbr::MaterialSceneSource3D,
     packed: &MaterialFrameBytes3D,
     projection: [[f32; 4]; 4],
     extent: (u32, u32),
     shadow_face: Option<u32>,
+    objects: Option<&ObjectRelativeSet3D>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<(), super::pbr::PbrError3D> {
     #[cfg(any(test, feature = "test-harness"))]
@@ -3131,29 +3323,10 @@ fn qualify_material_uvs(
         else {
             continue;
         };
-        if material.data.source.sampling != SamplingFamily3D::V2 {
-            continue;
-        }
         // R025 shadow alpha depends only on a present Mask base role. Opaque
         // returns before sampling; absent-base Mask uses only factor/vertex
         // alpha. Ordinary color shading retains the complete five-role proof.
-        let textures = if shadow_face.is_some() {
-            if material.data.source.alpha_mode != super::pbr::PbrAlphaMode3D::Mask
-                || material.data.source.roles[0].is_none()
-            {
-                continue;
-            }
-            &material.data.textures[..1]
-        } else {
-            &material.data.textures[..]
-        };
-        let mut role_extent = [0; 2];
-        for texture in textures {
-            if let MaterialTextureLease3D::V2(t) = texture {
-                role_extent[0] = role_extent[0].max(t.source.levels[0].width);
-                role_extent[1] = role_extent[1].max(t.source.levels[0].height);
-            }
-        }
+        let role_extent = material_uv_role_extent(material, shadow_face.is_some());
         // Genuine absence does not require a UV, derivative or texture probe.
         if role_extent == [0; 2] {
             continue;
@@ -3165,28 +3338,71 @@ fn qualify_material_uvs(
             .as_ref()
             .filter(|_| shadow_face.is_none())
             .map(|_| super::mip_sampling::UvDomainTiming3D::default());
-        #[cfg(not(any(test, feature = "test-harness")))]
-        use super::mip_sampling::qualify_uv_domain as qualify;
-        #[cfg(any(test, feature = "test-harness"))]
-        use super::mip_sampling::qualify_uv_domain_with_timing as qualify;
+        let cached = objects
+            .filter(|_| shadow_face.is_none())
+            .and_then(|set| set.packets.get(i))
+            .and_then(Option::as_ref);
+        let domain_context = super::mip_sampling::UvDomainContext3D {
+            packet: i,
+            ordinal: *ordinal,
+            shadow_face,
+        };
         #[cfg(any(test, feature = "test-harness"))]
         let domain_start = timing.as_ref().map(|_| std::time::Instant::now());
-        let proof = qualify(
-            &geometry.data.source,
+        let proof = super::mip_sampling::qualify_uv_domain_with_objects(
+            geometry,
             object,
             projection,
             extent,
             role_extent,
-            super::mip_sampling::UvDomainContext3D {
-                packet: i,
-                ordinal: *ordinal,
-                shadow_face,
-            },
+            domain_context,
+            cached,
             #[cfg(any(test, feature = "test-harness"))]
             uv_internal.as_mut(),
         );
         #[cfg(any(test, feature = "test-harness"))]
         let domain_elapsed = domain_start.map(|start| start.elapsed());
+        #[cfg(any(test, feature = "test-harness"))]
+        if timing.is_some() && cached.is_some() {
+            let mut control = super::mip_sampling::UvDomainTiming3D::default();
+            let start = std::time::Instant::now();
+            let original = super::mip_sampling::qualify_uv_domain_with_timing(
+                &geometry.data.source,
+                object,
+                projection,
+                extent,
+                role_extent,
+                domain_context,
+                Some(&mut control),
+            );
+            let elapsed = start.elapsed();
+            assert_eq!(
+                proof, original,
+                "retained object intervals changed the complete UV result"
+            );
+            let actual = uv_internal.as_ref().unwrap();
+            assert_eq!(actual.counts, control.counts);
+            if let Some(t) = timing.as_deref_mut() {
+                t.main_object_control += elapsed;
+                t.object_interval_bytes = objects.unwrap().bytes;
+            }
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!(
+                    "R028_OBJECT_REUSE samples={} packet={} ordinal={} population=false retained_bytes={} object_dot_calls={} corner_reuses={} projection_dot_calls={} cached_ns={} control_ns={} control_object_dot_calls={} summary_equal=true\n",
+                    source.samples,
+                    i,
+                    ordinal,
+                    objects.unwrap().bytes,
+                    actual.object_dot_calls,
+                    actual.object_corner_reuses,
+                    actual.projection_dot_calls,
+                    domain_elapsed.unwrap().as_nanos(),
+                    elapsed.as_nanos(),
+                    control.object_dot_calls
+                ),
+            );
+        }
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(elapsed)) = (timing.as_deref_mut(), domain_elapsed) {
             if shadow_face.is_some() {
@@ -3206,6 +3422,9 @@ fn qualify_material_uvs(
                 t.main_uv_excluded += _summary.excluded;
                 t.main_uv_conditioned += _summary.conditioned;
                 if let Some(uv) = uv_internal.as_mut() {
+                    t.main_object_dot_calls += uv.object_dot_calls;
+                    t.main_projection_dot_calls += uv.projection_dot_calls;
+                    t.main_object_corner_reuses += uv.object_corner_reuses;
                     uv.enclose(elapsed);
                     t.main_uv_timed_packets += 1;
                     for (sum, value) in t.main_uv_substages.iter_mut().zip(uv.stages) {
@@ -3308,6 +3527,70 @@ fn qualify_material_uvs(
 }
 
 #[cfg(test)]
+pub(crate) fn object_intervals_optional_budget_for_test(
+    context: &Context3D,
+    source: &super::pbr::MaterialSceneSource3D,
+    view: ViewDescriptor3,
+) -> u64 {
+    let packed = material_frame_bytes(
+        context,
+        source,
+        view,
+        view.pose().translation(),
+        32,
+        32,
+        None,
+    )
+    .unwrap();
+    let projection = bytemuck::pod_read_unaligned(&packed.view[..64]);
+    let full = qualify_material_uvs(source, &packed, projection, (32, 32), None, None, None);
+    assert!(full.is_ok());
+    let before = context
+        .dynamic_state_accounting_for_test()
+        .unwrap()
+        .retained_cpu_bytes;
+    let set = ObjectRelativeSet3D::try_capture(context, source, &packed, (32, 32), false).unwrap();
+    let bytes = set.bytes;
+    assert_eq!(
+        context
+            .dynamic_state_accounting_for_test()
+            .unwrap()
+            .retained_cpu_bytes,
+        before + bytes
+    );
+    drop(set);
+    assert_eq!(
+        context
+            .dynamic_state_accounting_for_test()
+            .unwrap()
+            .retained_cpu_bytes,
+        before
+    );
+    let hold = context
+        .reserve_dynamic_storage(
+            0,
+            0,
+            0,
+            context.limits().policy.max_retained_dynamic_cpu_bytes - before,
+        )
+        .unwrap();
+    assert!(ObjectRelativeSet3D::try_capture(context, source, &packed, (32, 32), false).is_none());
+    assert_eq!(
+        qualify_material_uvs(source, &packed, projection, (32, 32), None, None, None),
+        full
+    );
+    drop(hold);
+    assert_eq!(
+        context
+            .dynamic_state_accounting_for_test()
+            .unwrap()
+            .retained_cpu_bytes,
+        before
+    );
+    bytes
+}
+
+#[cfg(test)]
 pub(crate) fn qualify_material_uvs_for_test(
     context: &Context3D,
     source: &super::pbr::MaterialSceneSource3D,
@@ -3335,6 +3618,7 @@ pub(crate) fn qualify_material_uvs_for_test(
         },
         shadow_face,
         None,
+        None,
     )
 }
 
@@ -3345,6 +3629,7 @@ fn refresh_capacity_frame(
     origin: WorldPoint3,
     extent: (u32, u32),
     inner: &mut MaterialCapacityInner3D,
+    objects: Option<&ObjectRelativeSet3D>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<(), super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
@@ -3395,6 +3680,7 @@ fn refresh_capacity_frame(
         projection,
         extent,
         None,
+        objects,
         #[cfg(any(test, feature = "test-harness"))]
         timing.as_deref_mut(),
     )?;
@@ -3454,6 +3740,7 @@ fn refresh_capacity_frame(
             frame.transforms.matrices[face],
             (size, size),
             Some(face as u32),
+            None,
             #[cfg(any(test, feature = "test-harness"))]
             timing.as_deref_mut(),
         )?;
@@ -3549,6 +3836,7 @@ pub(crate) fn prepare_material_scene_with_capacity(
                     origin,
                     extent,
                     unique.inner.as_mut().unwrap(),
+                    pool.object_intervals.as_ref(),
                     #[cfg(any(test, feature = "test-harness"))]
                     timing.as_deref_mut(),
                 )?;
@@ -3580,6 +3868,10 @@ pub(crate) fn prepare_material_scene_with_capacity(
                 }));
             }
         }
+    }
+    // Optional acceleration must not crowd out required capacity growth.
+    if let Some(pool) = capacity.as_mut() {
+        pool.object_intervals = None;
     }
     let mut prepared = prepare_material_scene(
         context,
@@ -3624,6 +3916,22 @@ pub(crate) fn prepare_material_scene_with_capacity(
                     timing.as_deref_mut(),
                 )?;
                 next.uploads = None;
+                #[cfg(any(test, feature = "test-harness"))]
+                let population_start = timing.as_ref().map(|_| std::time::Instant::now());
+                pool.object_intervals = ObjectRelativeSet3D::try_capture(
+                    context,
+                    &next.source,
+                    next.packed(),
+                    extent,
+                    #[cfg(any(test, feature = "test-harness"))]
+                    timing.is_some(),
+                );
+                #[cfg(any(test, feature = "test-harness"))]
+                if let (Some(t), Some(start)) = (timing.as_deref_mut(), population_start) {
+                    t.object_population += start.elapsed();
+                    t.object_interval_bytes =
+                        pool.object_intervals.as_ref().map_or(0, |set| set.bytes);
+                }
                 #[cfg(any(test, feature = "test-harness"))]
                 if let Some(t) = timing {
                     t.capacity_slots = pool.slots.len();
@@ -3678,6 +3986,7 @@ pub(crate) fn prepare_material_scene(
             &packed,
             projection,
             extent,
+            None,
             None,
             #[cfg(any(test, feature = "test-harness"))]
             timing.as_deref_mut(),

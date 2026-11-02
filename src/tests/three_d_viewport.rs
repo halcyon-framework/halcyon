@@ -782,6 +782,370 @@ fn consumer_pbr_source(
 }
 
 #[test]
+fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
+    use crate::three_d::mip_sampling::{
+        ObjectRelativePacket3D, UvDomainContext3D, UvDomainTiming3D, capture_uv_object_intervals,
+        qualify_uv_domain, qualify_uv_domain_with_objects,
+    };
+    let renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    let context = Context3D::new(gpu).unwrap();
+    let at = UvDomainContext3D {
+        packet: 2,
+        ordinal: 7,
+        shadow_face: None,
+    };
+    let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
+    for indices in [
+        GeometryIndices::Unindexed,
+        GeometryIndices::U16(vec![0, 1, 2, 0, 1, 2].into()),
+        GeometryIndices::U32(vec![3, 4, 5, 0, 1, 2].into()),
+    ] {
+        let geometry = context
+            .register_pbr_geometry(
+                PbrGeometrySource3D::try_new(r028_quad([1.0; 2], [0.0; 2]), indices).unwrap(),
+                None,
+            )
+            .unwrap();
+        let geometry = context.lease_pbr_geometry(&geometry).unwrap();
+        let mut memo = ObjectRelativePacket3D::try_new(&geometry, identity, at).unwrap();
+        // An allocated but incomplete capture cannot replace any operation.
+        let mut record = UvDomainTiming3D::default();
+        let expected = qualify_uv_domain(
+            &geometry.data.source,
+            identity,
+            identity,
+            (192, 128),
+            [1024; 2],
+            at,
+        );
+        assert_eq!(
+            qualify_uv_domain_with_objects(
+                &geometry,
+                identity,
+                identity,
+                (192, 128),
+                [1024; 2],
+                at,
+                Some(&memo),
+                Some(&mut record)
+            ),
+            expected
+        );
+        assert_eq!(record.object_dot_calls, 24);
+        assert_eq!(record.object_corner_reuses, 0);
+        assert_eq!(
+            capture_uv_object_intervals(
+                &geometry,
+                identity,
+                identity,
+                (192, 128),
+                [1024; 2],
+                at,
+                &mut memo,
+                None
+            ),
+            expected
+        );
+        assert!(memo.is_complete());
+        for fov in [52.0_f32, 48.0, 44.0, 48.0] {
+            let mut projection = identity;
+            projection[0][0] = 1.0 / (0.5 * fov.to_radians()).tan();
+            let mut record = UvDomainTiming3D::default();
+            let full = qualify_uv_domain(
+                &geometry.data.source,
+                identity,
+                projection,
+                (192, 128),
+                [1024; 2],
+                at,
+            );
+            let mut original = ObjectRelativePacket3D::try_new(&geometry, identity, at).unwrap();
+            assert_eq!(
+                capture_uv_object_intervals(
+                    &geometry,
+                    identity,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    at,
+                    &mut original,
+                    None
+                ),
+                full
+            );
+            assert!(memo.same_corner_bits_for_test(&original));
+            assert_eq!(
+                qualify_uv_domain_with_objects(
+                    &geometry,
+                    identity,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    at,
+                    Some(&memo),
+                    Some(&mut record)
+                ),
+                full
+            );
+            assert!(full.is_ok());
+            assert_eq!(
+                (
+                    record.object_dot_calls,
+                    record.object_corner_reuses,
+                    record.projection_dot_calls
+                ),
+                (0, 6, 24)
+            );
+        }
+        for case in 0..6 {
+            let mut object = identity;
+            let mut projection = identity;
+            let mut key = at;
+            match case {
+                0 => object[0][0] = f32::MAX,
+                1 => projection[0][0] = f32::MAX,
+                2 => object[3][0] = 0.25,
+                3 => object[3][1] = -0.0,
+                4 => key.ordinal += 1,
+                _ => key.packet += 1,
+            }
+            let full = qualify_uv_domain(
+                &geometry.data.source,
+                object,
+                projection,
+                (192, 128),
+                [1024; 2],
+                key,
+            );
+            let mut record = UvDomainTiming3D::default();
+            assert_eq!(
+                qualify_uv_domain_with_objects(
+                    &geometry,
+                    object,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    key,
+                    Some(&memo),
+                    Some(&mut record)
+                ),
+                full,
+                "case{case} typed first failure or summary bits"
+            );
+            if case < 2 {
+                assert!(full.is_err());
+            }
+            if case >= 2 {
+                assert_eq!(record.object_corner_reuses, 0);
+            }
+        }
+        let other = context
+            .register_pbr_geometry(
+                PbrGeometrySource3D::try_new(
+                    r028_quad([1.0; 2], [0.0; 2]),
+                    GeometryIndices::Unindexed,
+                )
+                .unwrap(),
+                None,
+            )
+            .unwrap();
+        let other = context.lease_pbr_geometry(&other).unwrap();
+        let mut record = UvDomainTiming3D::default();
+        let full = qualify_uv_domain(
+            &other.data.source,
+            identity,
+            identity,
+            (192, 128),
+            [1024; 2],
+            at,
+        );
+        assert_eq!(
+            qualify_uv_domain_with_objects(
+                &other,
+                identity,
+                identity,
+                (192, 128),
+                [1024; 2],
+                at,
+                Some(&memo),
+                Some(&mut record)
+            ),
+            full
+        );
+        assert_eq!(record.object_corner_reuses, 0);
+        // A failed capture never turns its partially computed corners into proof.
+        let mut invalid = identity;
+        invalid[0][0] = f32::MAX;
+        assert!(
+            capture_uv_object_intervals(
+                &geometry,
+                identity,
+                invalid,
+                (192, 128),
+                [1024; 2],
+                at,
+                &mut memo,
+                None
+            )
+            .is_err()
+        );
+        assert!(!memo.is_complete());
+    }
+}
+
+#[test]
+fn pbr_warm_v2_object_intervals_retained_source_cpu_budget_n1_n4() {
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    assert_eq!(
+        renderer.headless_adapter_for_test().backend,
+        wgpu::Backend::Metal
+    );
+    let gpu = renderer.gpu_resources();
+    let view = |fov: f32| {
+        ViewDescriptor3::new(
+            r025_view().pose(),
+            PerspectiveProjection::try_finite(fov.to_radians(), 0.1, 10.0)
+                .unwrap()
+                .into(),
+        )
+    };
+    for n in [1, 4] {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        let source = r028_presence_scene(&context, n, 1);
+        let bill = crate::three_d::mip_sampling::object_intervals_optional_budget_for_test(
+            &context,
+            &source,
+            view(56.0),
+        );
+        let mut viewport = r024_viewport(context.clone(), source.clone(), view(56.0));
+        let metrics = active_metrics(82000 + u64::from(n), 32, 32, 1.0);
+        r024_prepare(&mut viewport, &metrics);
+        viewport.set_pbr_timing_for_test(true);
+        for (i, fov) in [52.0, 48.0, 44.0, 48.0].into_iter().enumerate() {
+            viewport.set_pbr_timing_for_test(true);
+            viewport
+                .set_material_source(
+                    source.clone(),
+                    Viewport3DViewRevision::new(2 + i as u64),
+                    view(fov),
+                )
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            let t = viewport.pbr_timing_for_test().unwrap();
+            assert!(t.complete);
+            assert_eq!(t.raster.object_interval_bytes, bill);
+            assert_eq!(t.raster.main_uv_qualified + t.raster.main_uv_excluded, 2);
+            assert_eq!(t.raster.shadow_faces, 3);
+            if t.raster.capacity_reused {
+                assert_eq!(t.raster.main_object_dot_calls, 0);
+                assert_eq!(t.raster.main_object_corner_reuses, 6);
+                assert_eq!(t.raster.main_projection_dot_calls, 24);
+                assert_eq!(t.raster.gpu_creations, [0; 5]);
+            }
+        }
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        viewport.set_pbr_timing_for_test(true);
+        viewport
+            .set_material_source(source.clone(), Viewport3DViewRevision::new(6), view(40.0))
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        let t = viewport.pbr_timing_for_test().unwrap();
+        assert!(t.raster.capacity_reused);
+        assert_eq!(
+            (
+                t.raster.main_object_dot_calls,
+                t.raster.main_object_corner_reuses
+            ),
+            (0, 6)
+        );
+        let bits =
+            read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu).map(f32::to_bits);
+        let proof = viewport.direct_proof_for_test(metrics.surface_id).unwrap();
+        let mut fresh = r024_viewport(context.clone(), source.clone(), view(40.0));
+        let other = active_metrics(82100 + u64::from(n), 32, 32, 1.0);
+        r024_prepare(&mut fresh, &other);
+        assert_eq!(
+            bits,
+            read_r027_fp16(fresh.hdr_front_for_test(other.surface_id), &gpu).map(f32::to_bits)
+        );
+        let fresh_proof = fresh.direct_proof_for_test(other.surface_id).unwrap();
+        assert_eq!(proof.packed, fresh_proof.packed);
+        assert_eq!(proof.witnesses, fresh_proof.witnesses);
+        renderer.drain_pending_image_registrations();
+        let image = |v: &Viewport3D, surface| {
+            renderer.render_registered_image_pixel_for_test(
+                v.target_texture_id_for_test(surface).unwrap(),
+                [0.5; 2],
+                [1.0; 4],
+                wgpu::Color::WHITE,
+            )
+        };
+        assert_eq!(
+            image(&viewport, metrics.surface_id),
+            image(&fresh, other.surface_id)
+        );
+        // A new placement must not consult the previous target/source sidecar.
+        let model = context
+            .admit_material_model(
+                source.snapshot.clone(),
+                ModelRevision::new(2),
+                vec![
+                    ModelPlacement3::try_new(
+                        WorldPoint3::try_new(0.125, 0.0, 0.0).unwrap(),
+                        Orientation3::identity(),
+                        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
+                    )
+                    .unwrap(),
+                ],
+            )
+            .unwrap();
+        let d = source.direct.as_ref().unwrap();
+        let changed = Arc::new(MaterialSceneSource3D {
+            snapshot: source.snapshot.clone(),
+            model: model.clone(),
+            samples: n,
+            observe: false,
+            indirect: None,
+            hdr: crate::three_d::hdr::HdrSource3D {
+                revision: 2,
+                ..source.hdr.clone()
+            },
+            direct: Some(Arc::new(crate::three_d::direct_shadow::DirectSource3D {
+                identity: d.identity,
+                revision: 2,
+                meters_per_scene_unit: d.meters_per_scene_unit,
+                directional: d.directional.clone(),
+                points: d.points.clone(),
+                spots: d.spots.clone(),
+                snapshot: source.snapshot.clone(),
+                model,
+            })),
+        });
+        viewport.set_pbr_timing_for_test(true);
+        viewport
+            .set_material_source(changed, Viewport3DViewRevision::new(7), view(44.0))
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        let changed = viewport.pbr_timing_for_test().unwrap();
+        assert_eq!(changed.raster.main_object_corner_reuses, 0);
+        assert_eq!(changed.raster.main_object_dot_calls, 24);
+        assert_eq!(changed.raster.object_interval_bytes, 0);
+        viewport.on_unmount();
+        fresh.on_unmount();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(
+            context
+                .dynamic_state_accounting_for_test()
+                .unwrap()
+                .retained_cpu_bytes,
+            0
+        );
+    }
+}
+
+#[test]
 fn pbr_unlinked_material_source_metal_n1_n4() {
     // Cargo.toml's existing self dev-dependency is a separate non-cfg(test)
     // library with test-harness enabled. Type-check the actual external API;

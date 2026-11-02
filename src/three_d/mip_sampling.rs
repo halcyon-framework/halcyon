@@ -2206,6 +2206,149 @@ pub(crate) struct UvDomainSummary3D {
     pub minimum_helper_q_lower_bits: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
+struct ObjectRelativeCorner3D {
+    source_index: usize,
+    relative: [Interval; 4],
+}
+
+pub(crate) struct ObjectRelativePacket3D {
+    geometry: super::pbr::PbrGeometryLease3D,
+    object_bits: [[u32; 4]; 4],
+    packet: usize,
+    ordinal: u64,
+    corners: Box<[ObjectRelativeCorner3D]>,
+    complete: bool,
+}
+
+impl ObjectRelativePacket3D {
+    #[cfg(test)]
+    pub(crate) fn same_corner_bits_for_test(&self, other: &Self) -> bool {
+        self.complete
+            && other.complete
+            && self.corners.len() == other.corners.len()
+            && self.corners.iter().zip(&other.corners).all(|(a, b)| {
+                a.source_index == b.source_index
+                    && a.relative.map(Interval::bits) == b.relative.map(Interval::bits)
+            })
+    }
+
+    pub(crate) fn is_complete(&self) -> bool {
+        self.complete
+    }
+    pub(crate) fn payload_bytes(geometry: &super::pbr::PbrGeometryLease3D) -> Option<u64> {
+        u64::try_from(geometry.data.source.element_count())
+            .ok()?
+            .checked_mul(std::mem::size_of::<ObjectRelativeCorner3D>() as u64)
+    }
+
+    pub(crate) fn try_new(
+        geometry: &super::pbr::PbrGeometryLease3D,
+        object: [[f32; 4]; 4],
+        context: UvDomainContext3D,
+    ) -> Option<Self> {
+        let count = geometry.data.source.element_count();
+        let mut corners = Vec::new();
+        corners.try_reserve_exact(count).ok()?;
+        corners.resize(
+            count,
+            ObjectRelativeCorner3D {
+                source_index: usize::MAX,
+                relative: [Interval::point(0.0); 4],
+            },
+        );
+        Some(Self {
+            geometry: geometry.clone(),
+            object_bits: object.map(|c| c.map(f32::to_bits)),
+            packet: context.packet,
+            ordinal: context.ordinal,
+            corners: corners.into_boxed_slice(),
+            complete: false,
+        })
+    }
+
+    fn matches(
+        &self,
+        geometry: &super::pbr::PbrGeometryLease3D,
+        object: [[f32; 4]; 4],
+        context: UvDomainContext3D,
+    ) -> bool {
+        self.geometry.handle == geometry.handle
+            && Arc::ptr_eq(&self.geometry.data, &geometry.data)
+            && self.object_bits == object.map(|c| c.map(f32::to_bits))
+            && self.packet == context.packet
+            && self.ordinal == context.ordinal
+            && context.shadow_face.is_none()
+            && self.corners.len() == geometry.data.source.element_count()
+    }
+}
+
+enum ObjectRelativeAccess3D<'a> {
+    None,
+    Read(&'a [ObjectRelativeCorner3D]),
+    Capture(&'a mut [ObjectRelativeCorner3D]),
+}
+
+pub(crate) fn qualify_uv_domain_with_objects(
+    geometry: &super::pbr::PbrGeometryLease3D,
+    object: [[f32; 4]; 4],
+    projection: [[f32; 4]; 4],
+    extent: (u32, u32),
+    role_extent: [u32; 2],
+    context: UvDomainContext3D,
+    cached: Option<&ObjectRelativePacket3D>,
+    #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut UvDomainTiming3D>,
+) -> Result<UvDomainSummary3D, PbrError3D> {
+    let access = cached
+        .filter(|p| p.complete && p.matches(geometry, object, context))
+        .map_or(ObjectRelativeAccess3D::None, |p| {
+            ObjectRelativeAccess3D::Read(&p.corners)
+        });
+    qualify_uv_domain_impl(
+        &geometry.data.source,
+        object,
+        projection,
+        extent,
+        role_extent,
+        context,
+        access,
+        #[cfg(any(test, feature = "test-harness"))]
+        timing,
+    )
+}
+
+pub(crate) fn capture_uv_object_intervals(
+    geometry: &super::pbr::PbrGeometryLease3D,
+    object: [[f32; 4]; 4],
+    projection: [[f32; 4]; 4],
+    extent: (u32, u32),
+    role_extent: [u32; 2],
+    context: UvDomainContext3D,
+    output: &mut ObjectRelativePacket3D,
+    #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut UvDomainTiming3D>,
+) -> Result<UvDomainSummary3D, PbrError3D> {
+    let matches = output.matches(geometry, object, context);
+    output.complete = false;
+    let access = if matches {
+        ObjectRelativeAccess3D::Capture(&mut output.corners)
+    } else {
+        ObjectRelativeAccess3D::None
+    };
+    let result = qualify_uv_domain_impl(
+        &geometry.data.source,
+        object,
+        projection,
+        extent,
+        role_extent,
+        context,
+        access,
+        #[cfg(any(test, feature = "test-harness"))]
+        timing,
+    );
+    output.complete = matches && result.is_ok();
+    result
+}
+
 #[cfg(any(test, feature = "test-harness"))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct UvDomainTiming3D {
@@ -2218,6 +2361,9 @@ pub(crate) struct UvDomainTiming3D {
     pub counts: [usize; 14],
     pub wrapper: std::time::Duration,
     pub complete: bool,
+    pub object_dot_calls: usize,
+    pub projection_dot_calls: usize,
+    pub object_corner_reuses: usize,
 }
 
 #[cfg(any(test, feature = "test-harness"))]
@@ -2267,6 +2413,15 @@ impl UvDomainClock3D {
 }
 
 #[cfg(test)]
+pub(crate) fn object_intervals_optional_budget_for_test(
+    context: &super::Context3D,
+    source: &super::pbr::MaterialSceneSource3D,
+    view: super::ViewDescriptor3,
+) -> u64 {
+    super::raster::object_intervals_optional_budget_for_test(context, source, view)
+}
+
+#[cfg(test)]
 pub(crate) fn uv_control_geometry_for_test(
     scene: &super::pbr::MaterialSceneSource3D,
 ) -> &super::geometry::PbrGeometrySource3D {
@@ -2297,6 +2452,7 @@ pub(crate) fn qualify_uv_domain(
         extent,
         role_extent,
         context,
+        ObjectRelativeAccess3D::None,
         #[cfg(any(test, feature = "test-harness"))]
         None,
     )
@@ -2322,6 +2478,7 @@ pub(crate) fn qualify_uv_domain_with_timing(
         extent,
         role_extent,
         context,
+        ObjectRelativeAccess3D::None,
         timing,
     )
 }
@@ -2333,6 +2490,7 @@ fn qualify_uv_domain_impl(
     extent: (u32, u32),
     role_extent: [u32; 2],
     context: UvDomainContext3D,
+    mut objects: ObjectRelativeAccess3D<'_>,
     #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut UvDomainTiming3D>,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
     #[cfg(any(test, feature = "test-harness"))]
@@ -2373,9 +2531,16 @@ fn qualify_uv_domain_impl(
     if role_extent.contains(&0) {
         return Err(invalid("selected-role extent > 0", None, &template));
     }
-    let dot = |m: [[f32; 4]; 4], x: [Interval; 4]| -> Result<[Interval; 4], (usize, Interval)> {
+    let dot = |m: [[f32; 4]; 4],
+               x: [Interval; 4],
+               #[cfg(any(test, feature = "test-harness"))] mut calls: Option<&mut usize>|
+     -> Result<[Interval; 4], (usize, Interval)> {
         let mut out = [Interval::point(0.0); 4];
         for i in 0..4 {
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(n) = calls.as_deref_mut() {
+                *n += 1;
+            }
             out[i] = packed_dot(std::array::from_fn(|j| m[j][i]), x).map_err(|v| (i, v))?;
         }
         Ok(out)
@@ -2449,21 +2614,52 @@ fn qualify_uv_domain_impl(
                 c.record.counts[1] += 1;
                 c.mark(1);
             }
-            let relative = dot(object, p.map(|v| Interval::point(f64::from(v)))).map_err(
-                |(axis, bounds)| {
+            let cached = match &objects {
+                ObjectRelativeAccess3D::Read(corners) => corners
+                    .get(e)
+                    .filter(|c| c.source_index == index)
+                    .map(|c| c.relative),
+                _ => None,
+            };
+            let relative = if let Some(relative) = cached {
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(c) = clock.as_mut() {
+                    c.record.object_corner_reuses += 1;
+                }
+                relative
+            } else {
+                dot(
+                    object,
+                    p.map(|v| Interval::point(f64::from(v))),
+                    #[cfg(any(test, feature = "test-harness"))]
+                    clock.as_mut().map(|c| &mut c.record.object_dot_calls),
+                )
+                .map_err(|(axis, bounds)| {
                     evidence.axis = Some(axis as u8);
                     invalid(
                         "packed object dot finite and within f32",
                         Some(bounds),
                         &evidence,
                     )
-                },
-            )?;
+                })?
+            };
+            if let ObjectRelativeAccess3D::Capture(corners) = &mut objects {
+                corners[e] = ObjectRelativeCorner3D {
+                    source_index: index,
+                    relative,
+                };
+            }
             #[cfg(any(test, feature = "test-harness"))]
             if let Some(c) = clock.as_mut() {
                 c.mark(2);
             }
-            clip[i] = dot(projection, relative).map_err(|(axis, bounds)| {
+            clip[i] = dot(
+                projection,
+                relative,
+                #[cfg(any(test, feature = "test-harness"))]
+                clock.as_mut().map(|c| &mut c.record.projection_dot_calls),
+            )
+            .map_err(|(axis, bounds)| {
                 evidence.axis = Some(axis as u8);
                 invalid(
                     "packed clip dot finite and within f32",
