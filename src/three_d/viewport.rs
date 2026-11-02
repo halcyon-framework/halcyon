@@ -812,6 +812,9 @@ struct Viewport3DTargetState {
     material: Option<super::raster::PreparedMaterialScene3D>,
     material_failure: Option<super::pbr::PbrError3D>,
     material_capacity_attempt: Option<(u32, u32, u64, u64)>,
+    material_capacity: Option<super::raster::MaterialCapacity3D>,
+    material_capacity_budget: Option<Arc<super::raster::MaterialCapacityBudget3D>>,
+    last_capacity_ready_attempt: u64,
 }
 
 impl Viewport3DTargetState {
@@ -831,6 +834,9 @@ impl Viewport3DTargetState {
             material: None,
             material_failure: None,
             material_capacity_attempt: None,
+            material_capacity: None,
+            material_capacity_budget: None,
+            last_capacity_ready_attempt: 0,
         }
     }
 
@@ -886,6 +892,7 @@ impl Viewport3DTargetState {
                     failure.error,
                     Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
                         budget: PolicyBudget3D::TotalDynamicStorageBytes
+                            | PolicyBudget3D::DynamicStorageBytesPerTarget
                             | PolicyBudget3D::TotalDynamicObjectCapacity
                             | PolicyBudget3D::DynamicStorageSlots
                             | PolicyBudget3D::RetainedDynamicCpuBytes,
@@ -896,6 +903,8 @@ impl Viewport3DTargetState {
     }
 
     fn retire_incompatible(&mut self) {
+        drop(self.material_capacity.take());
+        drop(self.material_capacity_budget.take());
         drop(self.material.take());
         self.material_failure = None;
         drop(self.hdr.take());
@@ -947,6 +956,8 @@ impl Viewport3DTargetState {
     }
 
     fn mark_terminal(&mut self, failure: GpuDeviceFailure) {
+        drop(self.material_capacity.take());
+        drop(self.material_capacity_budget.take());
         drop(self.material.take());
         self.material_failure = None;
         self.terminal_publication_withdrawal_pending |= self.has_sampleable_front();
@@ -966,6 +977,8 @@ impl Viewport3DTargetState {
     }
 
     fn retire(&mut self, state: Viewport3DLifecycleState) {
+        drop(self.material_capacity.take());
+        drop(self.material_capacity_budget.take());
         drop(self.material.take());
         self.material_failure = None;
         drop(self.hdr.take());
@@ -1714,6 +1727,34 @@ impl Viewport3D {
             target.composition_coverage = Some(physical_composition_coverage);
         }
 
+        let mut capacity_progress_error = None;
+        if let Some(target) = self.targets.get_mut(&surface_id) {
+            let compatible = match &self.requested.source {
+                RequestedSource3D::Material(source) => {
+                    target.material_capacity.as_ref().is_none_or(|pool| {
+                        pool.matches(
+                            source,
+                            target.render_origin,
+                            (physical_render_extent.width, physical_render_extent.height),
+                        )
+                    })
+                }
+                _ => false,
+            };
+            if !compatible {
+                drop(target.material_capacity.take());
+            }
+            // Progress belongs to this already requested preparation, not an
+            // idle maintenance cadence or a new semantic render request.
+            if !target.requested_matches(key, &self.requested) || target.material_failure.is_some()
+            {
+                if let Some(pool) = target.material_capacity.as_mut() {
+                    capacity_progress_error = pool.progress(&self.context).err();
+                } else if let Some(budget) = target.material_capacity_budget.as_ref() {
+                    capacity_progress_error = budget.progress_retired(&self.context).err();
+                }
+            }
+        }
         let dynamic_release_revision = self.context.dynamic_storage_release_revision();
         let material_capacity = if matches!(self.requested.source, RequestedSource3D::Material(_)) {
             self.context.resource_usage().ok().map(|u| {
@@ -1737,6 +1778,24 @@ impl Viewport3D {
             .get(&surface_id)
             .map(|target| {
                 !target.requested_matches(key, &self.requested)
+                    || capacity_progress_error.is_some()
+                    || (target
+                        .material_capacity
+                        .as_ref()
+                        .map_or(0, |pool| pool.ready_revision())
+                        != target.last_capacity_ready_attempt
+                        && target.material_failure.as_ref().is_some_and(|e| {
+                            matches!(
+                                e,
+                                super::pbr::PbrError3D::Context(
+                                    Context3DError::PolicyBudgetExceeded { .. }
+                                ) | super::pbr::PbrError3D::Resource(
+                                    super::context::ControlledResourceError3D::Context(
+                                        Context3DError::PolicyBudgetExceeded { .. }
+                                    )
+                                )
+                            )
+                        }))
                     || target.has_retryable_pending_budget_failure()
                     || target.has_released_dynamic_budget_failure(dynamic_release_revision)
                     || (material_capacity != target.material_capacity_attempt
@@ -1775,6 +1834,10 @@ impl Viewport3D {
         if let Some(target) = self.targets.get_mut(&surface_id) {
             target.last_dynamic_budget_attempt_revision = dynamic_release_revision;
             target.last_hdr_budget_attempt = hdr_budget;
+            target.last_capacity_ready_attempt = target
+                .material_capacity
+                .as_ref()
+                .map_or(0, |pool| pool.ready_revision());
         }
 
         let request_serial = match self.allocate_request_serial() {
@@ -1820,8 +1883,18 @@ impl Viewport3D {
         if let Some(source) = self.requested.source.hdr_source().cloned() {
             #[cfg(any(test, feature = "test-harness"))]
             let render_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
-            let result =
-                self.render_private_hdr_target(surface_id, physical_render_extent, &source);
+            let result = if let Some(error) = capacity_progress_error {
+                self.targets
+                    .get_mut(&surface_id)
+                    .expect("requested target")
+                    .material_failure = Some(error.clone());
+                Err(match error {
+                    super::pbr::PbrError3D::Context(error) => HdrError3D::Context(error),
+                    error => HdrError3D::Shader(error.to_string()),
+                })
+            } else {
+                self.render_private_hdr_target(surface_id, physical_render_extent, &source)
+            };
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), render_start) {
                 t.render_total += start.elapsed();
@@ -1857,6 +1930,51 @@ impl Viewport3D {
                         t.publication += start.elapsed();
                         t.active_total = active.elapsed();
                         t.complete = true;
+                        if let RequestedSource3D::Material(source) = &self.requested.source {
+                            let r = t.raster;
+                            let capacity = self
+                                .targets
+                                .get(&surface_id)
+                                .and_then(|target| target.material_capacity.as_ref())
+                                .map(|pool| pool.diagnostic());
+                            let limits = self.context.limits().policy;
+                            let _ = std::io::Write::write_fmt(
+                                &mut std::io::stderr(),
+                                format_args!(
+                                    "PBR_CAPACITY_REQUEST samples={} hdr_identity={} hdr_revision={} source_direct={:?} view_revision={} staged={} reused={} creates={:?} slots={} ready={} shadow_faces={} direct_ns={} validation_ns={} main_uv_ns={} hdr_ns={} active_ns={} capacity_slots_owned_free_inflight_awaiting_ready_buffer_bytes_shadow_bytes_checkouts_observed_maps_ready_target_reserved_bytes={capacity:?} target_usage={:?} resident_texture_bytes={:?} slot_limit={} dynamic_byte_limit={} attachment_limit={} texture_limit={} view={:?}\n",
+                                    source.samples,
+                                    source.hdr.identity,
+                                    source.hdr.revision,
+                                    source.direct.as_ref().map(|d| (d.identity, d.revision)),
+                                    self.requested.view_revision.value(),
+                                    self.targets
+                                        .get(&surface_id)
+                                        .and_then(|target| target.material.as_ref())
+                                        .and_then(|p| p.encoder_completion())
+                                        .is_some_and(|c| c.submitted()),
+                                    r.capacity_reused,
+                                    r.gpu_creations,
+                                    r.capacity_slots,
+                                    r.capacity_ready_revision,
+                                    r.shadow_faces,
+                                    r.direct_projection.as_nanos(),
+                                    r.direct_source_validation.as_nanos(),
+                                    r.uv_main_domain.as_nanos(),
+                                    t.hdr_total.as_nanos(),
+                                    t.active_total.as_nanos(),
+                                    self.context.target_budget_usage(),
+                                    self.context
+                                        .resource_usage()
+                                        .ok()
+                                        .map(|u| u.resident_texture_bytes),
+                                    limits.max_dynamic_storage_slots,
+                                    limits.max_total_dynamic_storage_bytes,
+                                    limits.max_total_attachment_bytes,
+                                    limits.max_resident_texture_bytes,
+                                    self.requested.view
+                                ),
+                            );
+                        }
                     }
                     return outcome;
                 }
@@ -2136,13 +2254,15 @@ impl Viewport3D {
             let mut prepare = |origin| {
                 #[cfg(any(test, feature = "test-harness"))]
                 let raster_start = timing.as_ref().map(|_| std::time::Instant::now());
-                let result = super::raster::prepare_material_scene(
+                let result = super::raster::prepare_material_scene_with_capacity(
                     &self.context,
                     source.clone(),
                     self.requested.view,
                     origin,
                     (extent.width, extent.height),
-                    target.material.as_ref(),
+                    &mut target.material,
+                    &mut target.material_capacity,
+                    &mut target.material_capacity_budget,
                     #[cfg(any(test, feature = "test-harness"))]
                     timing.as_deref_mut().map(|t| &mut t.raster),
                 );
@@ -2200,17 +2320,26 @@ impl Viewport3D {
             }
             #[cfg(any(test, feature = "test-harness"))]
             let hdr_start = timing.as_ref().map(|_| std::time::Instant::now());
-            target
-                .hdr
-                .as_mut()
-                .expect("qualified HDR owner")
-                .render(&source.hdr, |encoder, scene, depth| {
+            let hdr = target.hdr.as_mut().expect("qualified HDR owner");
+            let rendered = if let Some(completion) = prepared.encoder_completion() {
+                hdr.render_encoder_bound(
+                    &source.hdr,
+                    completion,
+                    |encoder, scene, depth, tone, bytes| {
+                        prepared.encode_encoder_bound(encoder, scene, depth, tone, bytes);
+                    },
+                )
+                .map(|_| ())
+                .map_err(|(error, _)| error)
+            } else {
+                hdr.render(&source.hdr, |encoder, scene, depth| {
                     prepared.encode(target.material.as_ref(), encoder, scene, depth);
                 })
-                .map_err(|e| match e {
-                    HdrError3D::Context(e) => PbrError3D::Context(e),
-                    e => PbrError3D::Shader(e.to_string()),
-                })?;
+            };
+            rendered.map_err(|e| match e {
+                HdrError3D::Context(e) => PbrError3D::Context(e),
+                e => PbrError3D::Shader(e.to_string()),
+            })?;
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), hdr_start) {
                 t.hdr_total += start.elapsed();
@@ -2239,6 +2368,9 @@ impl Viewport3D {
                 Ok(())
             }
             Err(e) => {
+                if target.hdr.as_ref().is_some_and(|hdr| !hdr.is_live()) {
+                    drop(target.material_capacity.take());
+                }
                 target.material_failure = Some(e.clone());
                 Err(match e {
                     PbrError3D::Context(e) => HdrError3D::Context(e),
@@ -2397,6 +2529,26 @@ impl Viewport3D {
             .material
             .as_ref()?
             .direct_proof_for_test()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity_objects_for_test(
+        &self,
+        surface: SurfaceId,
+    ) -> Option<super::raster::MaterialCapacityObjects3D> {
+        self.targets
+            .get(&surface)?
+            .material
+            .as_ref()?
+            .capacity_objects_for_test()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity_counts_for_test(&self, surface: SurfaceId) -> (usize, usize, u64) {
+        self.targets
+            .get(&surface)
+            .and_then(|t| t.material_capacity.as_ref())
+            .map_or((0, 0, 0), |p| p.counts_for_test())
     }
 
     #[cfg(test)]

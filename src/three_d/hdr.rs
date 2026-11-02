@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 use crate::renderer::wgpu_renderer::GpuResources;
 use crate::renderer::{CustomRenderFrame, CustomRenderPass, PhysicalRect};
@@ -12,6 +13,11 @@ use crate::utils::id::WidgetInternalId;
 use super::context::{DynamicStorageLease3D, ShaderModuleResidency, TargetBudgetLease3D};
 use super::raster::{ControlledPipelineResidency, DEPTH_FORMAT};
 use super::{Context3D, Context3DError, PolicyBudget3D};
+
+#[cfg(test)]
+pub(crate) use super::raster::{
+    MaterialScenePreparation3D, prepare_material_scene, prepare_material_scene_with_capacity,
+};
 
 pub(crate) const FINAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -83,6 +89,40 @@ pub(crate) enum HdrSubmissionStage3D {
     WritesQueuedNoFrameSubmit,
     SubmittedSwappedUnpublished,
     Published,
+}
+
+#[derive(Default)]
+pub(crate) struct HdrWriterCompletion3D {
+    submitted: std::sync::atomic::AtomicBool,
+    complete: std::sync::atomic::AtomicBool,
+}
+
+impl HdrWriterCompletion3D {
+    pub(crate) fn submitted(&self) -> bool {
+        self.submitted.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn complete(&self) -> bool {
+        self.complete.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn reset(&self) {
+        self.submitted
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.complete
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn record(self: &Arc<Self>, queue: &wgpu::Queue) {
+        self.submitted
+            .store(true, std::sync::atomic::Ordering::Release);
+        let completion = self.clone();
+        queue.on_submitted_work_done(move || {
+            completion
+                .complete
+                .store(true, std::sync::atomic::Ordering::Release);
+        });
+    }
 }
 
 fn budget(kind: PolicyBudget3D, requested: u64, maximum: u64) -> Result<(), HdrError3D> {
@@ -478,11 +518,65 @@ impl HdrOutput3D {
     ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
         self.render_staged(
             source,
-            write_scene,
+            |encoder, scene, depth, _| write_scene(encoder, scene, depth),
+            None,
             #[cfg(test)]
             || {},
             #[cfg(test)]
             || {},
+        )
+    }
+
+    pub(crate) fn render_encoder_bound(
+        &mut self,
+        source: &HdrSource3D,
+        completion: Arc<HdrWriterCompletion3D>,
+        write_scene: impl FnOnce(
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+            &wgpu::TextureView,
+            &wgpu::Buffer,
+            &[u8; 16],
+        ),
+    ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
+        self.render_staged(
+            source,
+            |encoder, scene, depth, tone| {
+                let (destination, bytes) = tone.expect("selected encoder-bound tone");
+                write_scene(encoder, scene, depth, destination, bytes);
+            },
+            Some(completion),
+            #[cfg(test)]
+            || {},
+            #[cfg(test)]
+            || {},
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_encoder_bound_interposed_for_test(
+        &mut self,
+        source: &HdrSource3D,
+        completion: Arc<HdrWriterCompletion3D>,
+        write_scene: impl FnOnce(
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+            &wgpu::TextureView,
+            &wgpu::Buffer,
+            &[u8; 16],
+        ),
+        before_submit: impl FnOnce(),
+        before_registration: impl FnOnce(),
+    ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
+        self.render_staged(
+            source,
+            |encoder, scene, depth, tone| {
+                let (destination, bytes) = tone.expect("selected encoder-bound tone");
+                write_scene(encoder, scene, depth, destination, bytes);
+            },
+            Some(completion),
+            before_submit,
+            before_registration,
         )
     }
 
@@ -494,13 +588,25 @@ impl HdrOutput3D {
         before_submit: impl FnOnce(),
         before_registration: impl FnOnce(),
     ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
-        self.render_staged(source, write_scene, before_submit, before_registration)
+        self.render_staged(
+            source,
+            |encoder, scene, depth, _| write_scene(encoder, scene, depth),
+            None,
+            before_submit,
+            before_registration,
+        )
     }
 
     fn render_staged(
         &mut self,
         source: &HdrSource3D,
-        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+        write_scene: impl FnOnce(
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+            &wgpu::TextureView,
+            Option<(&wgpu::Buffer, &[u8; 16])>,
+        ),
+        completion: Option<Arc<HdrWriterCompletion3D>>,
         #[cfg(test)] after_encode: impl FnOnce(),
         #[cfg(test)] after_submit: impl FnOnce(),
     ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
@@ -519,11 +625,19 @@ impl HdrOutput3D {
             .map_err(|_| (HdrError3D::Target("retired renderer/target"), BeforeWrites))?;
         let work = self.work.as_ref().expect("live HDR work");
         let values = [e, 0.0, 0.0, 0.0];
-        self.gpu
-            .queue
-            .write_buffer(&work.uniform, 0, bytemuck::cast_slice(&values));
+        if completion.is_none() {
+            self.gpu
+                .queue
+                .write_buffer(&work.uniform, 0, bytemuck::cast_slice(&values));
+        }
         let (encoder, final_back) = frame.encoder_and_view();
-        write_scene(encoder, &work.scene_view, &work.depth_view);
+        let tone_bytes = bytemuck::cast::<[f32; 4], [u8; 16]>(values);
+        write_scene(
+            encoder,
+            &work.scene_view,
+            &work.depth_view,
+            completion.as_ref().map(|_| (&work.uniform, &tone_bytes)),
+        );
         {
             let mut tone = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Halcyon R027 per-sample tone before coverage average"),
@@ -556,6 +670,9 @@ impl HdrOutput3D {
             ));
         }
         debug_assert_eq!(pass.swap_count().wrapping_sub(swaps_before), 1);
+        if let Some(completion) = completion {
+            completion.record(&self.gpu.queue);
+        }
         #[cfg(test)]
         after_submit();
         pass.queue_front_registration().map_err(|_| {

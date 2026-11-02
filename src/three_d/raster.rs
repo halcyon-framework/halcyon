@@ -857,7 +857,7 @@ struct RetainedQualifiedDirectSource3D {
     _cpu: DynamicStorageLease3D,
 }
 
-struct DirectTarget3D {
+struct DirectGpuRetention3D {
     _depth_2d: wgpu::Texture,
     _depth_cube: wgpu::Texture,
     faces: Vec<wgpu::TextureView>,
@@ -870,16 +870,27 @@ struct DirectTarget3D {
     sampled_cube: wgpu::TextureView,
     sampler: wgpu::Sampler,
     _programs: Vec<Arc<PbrProgram3D>>,
+    pipelines: HashMap<(SamplingFamily3D, bool, bool), Arc<PbrPipeline3D>>,
+    _attachments: super::context::TargetBudgetLease3D,
+    _textures: super::context::TextureGpuResidency,
+    _storage: DynamicStorageLease3D,
+}
+
+struct DirectTarget3D {
+    resources: Arc<DirectGpuRetention3D>,
     #[cfg(test)]
     passes_encoded: std::sync::atomic::AtomicU64,
     frame: super::direct_shadow::DirectFrame3D,
     qualified_source: Arc<RetainedQualifiedDirectSource3D>,
     view_bytes: Vec<u8>,
     view_stride: u32,
-    pipelines: HashMap<(SamplingFamily3D, bool, bool), Arc<PbrPipeline3D>>,
-    _attachments: super::context::TargetBudgetLease3D,
-    _textures: super::context::TextureGpuResidency,
-    _storage: DynamicStorageLease3D,
+}
+
+impl std::ops::Deref for DirectTarget3D {
+    type Target = DirectGpuRetention3D;
+    fn deref(&self) -> &Self::Target {
+        &self.resources
+    }
 }
 
 fn direct_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -1084,7 +1095,9 @@ impl DirectTarget3D {
             .and_then(|n| {
                 n.checked_add(
                     view_size * 2
-                        + std::mem::size_of::<Self>() as u64
+                        + (std::mem::size_of::<Self>()
+                            + std::mem::size_of::<DirectGpuRetention3D>()
+                            + 2 * std::mem::size_of::<usize>()) as u64
                         + 31 * (std::mem::size_of::<wgpu::TextureView>() as u64 + 80),
                 )
             })
@@ -1260,7 +1273,11 @@ impl DirectTarget3D {
                 }
             }
         }
+        #[cfg(any(test, feature = "test-harness"))]
+        let creations = GpuCreations3D::default();
         let make_depth = |size, layers, label| {
+            #[cfg(any(test, feature = "test-harness"))]
+            creations.bump(2);
             gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -1280,11 +1297,15 @@ impl DirectTarget3D {
         };
         let depth_2d = make_depth(1024, 7, "R025 fixed seven1024 depth layers");
         let depth_cube = make_depth(512, 24, "R025 fixed four512 depth cubes");
+        #[cfg(any(test, feature = "test-harness"))]
+        creations.bump(3);
         let sampled_2d = depth_2d.create_view(&wgpu::TextureViewDescriptor {
             label: Some("R025 2D array seven"),
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
+        #[cfg(any(test, feature = "test-harness"))]
+        creations.bump(3);
         let sampled_cube = depth_cube.create_view(&wgpu::TextureViewDescriptor {
             label: Some("R025 cube array four"),
             dimension: Some(wgpu::TextureViewDimension::CubeArray),
@@ -1297,6 +1318,8 @@ impl DirectTarget3D {
             } else {
                 (&depth_cube, i - 7)
             };
+            #[cfg(any(test, feature = "test-harness"))]
+            creations.bump(3);
             faces.push(texture.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("R025 exact writable single face; never sampled in depth pass"),
                 dimension: Some(wgpu::TextureViewDimension::D2),
@@ -1306,6 +1329,8 @@ impl DirectTarget3D {
             }));
         }
         let make_uniform = |label, size| {
+            #[cfg(any(test, feature = "test-harness"))]
+            creations.bump(0);
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size,
@@ -1316,7 +1341,11 @@ impl DirectTarget3D {
         let light = make_uniform("R025 Direct608", light_size);
         let transforms = make_uniform("R025 Shadow1984", transforms_size);
         let views = make_uniform("R025 per-active-face exact View80 arena", view_size);
+        #[cfg(any(test, feature = "test-harness"))]
+        creations.bump(4);
         let sampler = direct_comparison_sampler(&gpu.device);
+        #[cfg(any(test, feature = "test-harness"))]
+        creations.bump(1);
         let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("R025 source-qualified current pool and uniforms"),
             layout: program.direct_layout.as_ref().expect("D layout"),
@@ -1355,6 +1384,8 @@ impl DirectTarget3D {
                 },
             ],
         });
+        #[cfg(any(test, feature = "test-harness"))]
+        creations.bump(1);
         let view_binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("R025 exact shadow View80"),
             layout: &program.layouts[0],
@@ -1373,29 +1404,33 @@ impl DirectTarget3D {
             let at = i * stride as usize;
             view_bytes[at..at + 80].copy_from_slice(bytemuck::bytes_of(&view));
         }
+        #[cfg(any(test, feature = "test-harness"))]
+        creations.add_to(timing.as_deref_mut());
         Ok(Self {
-            _depth_2d: depth_2d,
-            _depth_cube: depth_cube,
-            faces,
-            light,
-            transforms,
-            views,
-            view_binding,
-            binding,
-            sampled_2d,
-            sampled_cube,
-            sampler,
-            _programs: programs.to_vec(),
+            resources: Arc::new(DirectGpuRetention3D {
+                _depth_2d: depth_2d,
+                _depth_cube: depth_cube,
+                faces,
+                light,
+                transforms,
+                views,
+                view_binding,
+                binding,
+                sampled_2d,
+                sampled_cube,
+                sampler,
+                _programs: programs.to_vec(),
+                pipelines,
+                _attachments: attachment_charge,
+                _textures: texture_charge,
+                _storage: storage_charge,
+            }),
             #[cfg(test)]
             passes_encoded: std::sync::atomic::AtomicU64::new(0),
             frame,
             qualified_source,
             view_bytes,
             view_stride: stride as u32,
-            pipelines,
-            _attachments: attachment_charge,
-            _textures: texture_charge,
-            _storage: storage_charge,
         })
     }
     fn upload(&self, queue: &wgpu::Queue) {
@@ -1477,6 +1512,39 @@ struct MaterialFrameBytes3D {
     material_offsets: Vec<u32>,
 }
 
+impl MaterialFrameBytes3D {
+    fn empty() -> Self {
+        Self {
+            view: Vec::new(),
+            objects: Vec::new(),
+            materials: Vec::new(),
+            object_offsets: Vec::new(),
+            material_offsets: Vec::new(),
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-harness"))]
+#[derive(Default)]
+struct GpuCreations3D(std::cell::Cell<[u64; 5]>);
+
+#[cfg(any(test, feature = "test-harness"))]
+impl GpuCreations3D {
+    fn bump(&self, kind: usize) {
+        let mut counts = self.0.get();
+        counts[kind] += 1;
+        self.0.set(counts);
+    }
+
+    fn add_to(&self, timing: Option<&mut PbrPreparationTiming3D>) {
+        if let Some(timing) = timing {
+            for (total, count) in timing.gpu_creations.iter_mut().zip(self.0.get()) {
+                *total += count;
+            }
+        }
+    }
+}
+
 /// CPU preparation stages for one opt-in diagnostic request.
 ///
 /// `total` encloses `frame_total`, `uv_main`, and `direct_total`.
@@ -1551,6 +1619,11 @@ pub struct PbrPreparationTiming3D {
     pub geometry_plans: usize,
     pub texture_plans: usize,
     pub mip_plans: usize,
+    /// Actual buffer/bind-group/texture/view/sampler creation calls, in that order.
+    pub gpu_creations: [u64; 5],
+    pub capacity_reused: bool,
+    pub capacity_slots: usize,
+    pub capacity_ready_revision: u64,
 }
 
 fn material_frame_bytes(
@@ -1681,38 +1754,13 @@ fn material_frame_bytes(
                 let block = material.data.source.block();
                 arenas[2][mo as usize..mo as usize + 64]
                     .copy_from_slice(bytemuck::bytes_of(&block));
-                // Admission is geometric/source-side, never a sampled-pixel CPU authority.
-                #[cfg(any(test, feature = "test-harness"))]
-                let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
-                for vertex in geometry.data.source.vertices.iter() {
-                    let p = [
-                        vertex.position.x(),
-                        vertex.position.y(),
-                        vertex.position.z(),
-                    ];
-                    let model: [[f32; 4]; 4] =
-                        bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&ob)[..64]);
-                    let world = glam::Mat4::from_cols_array_2d(&model)
-                        * glam::Vec3::from_array(p).extend(1.0);
-                    if !world.is_finite() {
-                        return Err(PbrError3D::Association(
-                            "nonfinite checked vertex transform",
-                        ));
-                    }
-                    let vp: [[f32; 4]; 4] =
-                        bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&vb)[..64]);
-                    let clip = glam::Mat4::from_cols_array_2d(&vp) * world;
-                    if !clip.is_finite() {
-                        return Err(PbrError3D::Association(
-                            "nonfinite checked vertex projection",
-                        ));
-                    }
-                }
-                #[cfg(any(test, feature = "test-harness"))]
-                if let (Some(t), Some(start)) = (timing.as_deref_mut(), projection_start) {
-                    t.vertex_projection += start.elapsed();
-                    t.vertices += geometry.data.source.vertices.len();
-                }
+                qualify_packet_projection(
+                    geometry,
+                    &ob,
+                    &vb,
+                    #[cfg(any(test, feature = "test-harness"))]
+                    timing.as_deref_mut(),
+                )?;
             }
             CommittedMaterialPacket3D::LegacyAppearance { .. } => {
                 let block = super::appearance::AppearanceBlockBytes::new(DEFAULT_COLOR_FACTOR);
@@ -1731,6 +1779,44 @@ fn material_frame_bytes(
         object_offsets,
         material_offsets,
     })
+}
+
+fn qualify_packet_projection(
+    geometry: &super::pbr::PbrGeometryLease3D,
+    ob: &ObjectBlockBytes,
+    vb: &ViewBlockBytes,
+    #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
+) -> Result<(), super::pbr::PbrError3D> {
+    use super::pbr::PbrError3D;
+    #[cfg(any(test, feature = "test-harness"))]
+    let start = timing.as_ref().map(|_| std::time::Instant::now());
+    for vertex in geometry.data.source.vertices.iter() {
+        let p = [
+            vertex.position.x(),
+            vertex.position.y(),
+            vertex.position.z(),
+        ];
+        let model: [[f32; 4]; 4] = bytemuck::pod_read_unaligned(&bytemuck::bytes_of(ob)[..64]);
+        let world = glam::Mat4::from_cols_array_2d(&model) * glam::Vec3::from_array(p).extend(1.0);
+        if !world.is_finite() {
+            return Err(PbrError3D::Association(
+                "nonfinite checked vertex transform",
+            ));
+        }
+        let vp: [[f32; 4]; 4] = bytemuck::pod_read_unaligned(&bytemuck::bytes_of(vb)[..64]);
+        let clip = glam::Mat4::from_cols_array_2d(&vp) * world;
+        if !clip.is_finite() {
+            return Err(PbrError3D::Association(
+                "nonfinite checked vertex projection",
+            ));
+        }
+    }
+    #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(t), Some(start)) = (timing.as_deref_mut(), start) {
+        t.vertex_projection += start.elapsed();
+        t.vertices += geometry.data.source.vertices.len();
+    }
+    Ok(())
 }
 
 struct MaterialUniforms3D {
@@ -1950,6 +2036,28 @@ struct MaterialSceneUploads3D {
     header: Option<(wgpu::Buffer, [u32; 4])>,
 }
 impl MaterialSceneUploads3D {
+    fn has_no_new_uploads(&self, committed: &PreparedMaterialScene3D) -> bool {
+        self.geometry.is_empty()
+            && self.legacy_geometry.is_empty()
+            // A cached V1 plan contains no transfer. A pending plan owns a new
+            // texture/view, so only exact already-submitted views qualify here.
+            && self.textures.iter().all(|plan| committed.retained().is_some_and(|state|
+                state.draws.iter().flat_map(|draw| &draw.textures)
+                    .any(|texture| texture.view() == plan.lease.view())))
+            && self.environment.is_empty()
+            && self.mips.is_empty()
+            && {
+                #[cfg(test)]
+                {
+                    self.header.is_none()
+                }
+                #[cfg(not(test))]
+                {
+                    true
+                }
+            }
+    }
+
     fn commit(self, queue: &wgpu::Queue) {
         for write in self.mips {
             write.commit(queue);
@@ -1990,6 +2098,582 @@ impl MaterialSceneUploads3D {
     }
 }
 
+#[derive(Default)]
+struct CapacityMap3D {
+    done: std::sync::atomic::AtomicBool,
+    succeeded: std::sync::atomic::AtomicBool,
+    retiring: Mutex<Option<MaterialCapacityRetirement3D>>,
+}
+
+struct MaterialCapacityInner3D {
+    retained: MaterialGpuRetention3D,
+    packed: MaterialFrameBytes3D,
+    staging: wgpu::Buffer,
+    ledger: Vec<u8>,
+    initialized: bool,
+    _charge: DynamicStorageLease3D,
+    _target_charge: MaterialCapacityTargetCharge3D,
+}
+
+// Only GPU handles, immutable leaf leases and accounting enter callbacks. The
+// qualified source/snapshot/Context graph is released on the target's stack.
+struct MaterialCapacityRetirement3D {
+    _retained: MaterialGpuRetention3D,
+    _direct: Option<Arc<DirectGpuRetention3D>>,
+    _staging: wgpu::Buffer,
+    _charge: DynamicStorageLease3D,
+    _target_charge: MaterialCapacityTargetCharge3D,
+}
+
+impl MaterialCapacityInner3D {
+    fn into_retirement(mut self) -> MaterialCapacityRetirement3D {
+        assert!(self.retained.indirect.is_none());
+        let direct = self
+            .retained
+            .direct
+            .take()
+            .map(|target| target.resources.clone());
+        MaterialCapacityRetirement3D {
+            _retained: self.retained,
+            _direct: direct,
+            _staging: self.staging,
+            _charge: self._charge,
+            _target_charge: self._target_charge,
+        }
+    }
+}
+
+struct MaterialCapacitySlot3D {
+    // This Queue never enters either completion closure or the deferred payload.
+    queue: Arc<wgpu::Queue>,
+    completion: Arc<super::hdr::HdrWriterCompletion3D>,
+    mapping: Arc<CapacityMap3D>,
+    mapped: std::sync::atomic::AtomicBool,
+    remapping: bool,
+    available: bool,
+    inner: Option<MaterialCapacityInner3D>,
+}
+
+impl Drop for MaterialCapacitySlot3D {
+    fn drop(&mut self) {
+        let mut held = self
+            .inner
+            .take()
+            .map(MaterialCapacityInner3D::into_retirement);
+        if self.remapping {
+            // A pending map also retains native buffer custody. Keep its exact
+            // accounting until the callback, even if the target closes first.
+            let mut retiring = self.mapping.retiring.lock().expect("capacity map custody");
+            if !self.mapping.done.load(std::sync::atomic::Ordering::Acquire) {
+                *retiring = held.take();
+            }
+        }
+        if self.completion.submitted() && !self.completion.complete() {
+            // This is after a known covering submit. The payload owns no Queue,
+            // Context3D or Device, and cannot keep its callback's Queue alive.
+            self.queue.on_submitted_work_done(move || drop(held));
+        }
+    }
+}
+
+impl MaterialCapacitySlot3D {
+    fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        tone: &wgpu::Buffer,
+        tone_bytes: &[u8; 16],
+    ) {
+        use std::sync::atomic::Ordering;
+        let inner = self.inner.as_ref().expect("live target capacity");
+        assert!(self.mapped.swap(false, Ordering::AcqRel));
+        {
+            let mut mapped = inner.staging.slice(..).get_mapped_range_mut();
+            mapped[..16].copy_from_slice(tone_bytes);
+            let view_end = 16 + inner.packed.view.len();
+            mapped[16..view_end].copy_from_slice(&inner.ledger[16..view_end]);
+            let constants_end =
+                view_end + inner.packed.objects.len() + inner.packed.materials.len();
+            if !inner.initialized {
+                mapped[view_end..constants_end]
+                    .copy_from_slice(&inner.ledger[view_end..constants_end]);
+            }
+            mapped[constants_end..].copy_from_slice(&inner.ledger[constants_end..]);
+        }
+        inner.staging.unmap();
+        let mut offset = 0;
+        let mut copy = |destination: &wgpu::Buffer, size: usize, changed: bool| {
+            if changed && size != 0 {
+                encoder.copy_buffer_to_buffer(&inner.staging, offset, destination, 0, size as u64);
+            }
+            offset += size as u64;
+        };
+        let u = &inner.retained.uniforms;
+        let d = inner.retained.direct.as_ref().expect("D capacity");
+        copy(tone, 16, true);
+        copy(&u.view, inner.packed.view.len(), true);
+        copy(&u.objects, inner.packed.objects.len(), !inner.initialized);
+        copy(
+            &u.materials,
+            inner.packed.materials.len(),
+            !inner.initialized,
+        );
+        copy(&d.light, 608, true);
+        copy(&d.transforms, 1984, true);
+        copy(&d.views, d.view_bytes.len(), true);
+        encode_direct_shadows(Some(&inner.retained), &inner.packed, encoder);
+        encode_material_scene(Some(&inner.retained), &inner.packed, encoder, scene, depth);
+    }
+}
+
+/// One SurfaceId/target lifetime owns this reservoir. Prepared generations own
+/// separate Arc references, so a current, pending or last-good slot is not free.
+pub(crate) struct MaterialCapacity3D {
+    source: Arc<super::pbr::MaterialSceneSource3D>,
+    origin: WorldPoint3,
+    extent: (u32, u32),
+    slots: Box<[Arc<MaterialCapacitySlot3D>]>,
+    ready_revision: u64,
+    #[cfg(any(test, feature = "test-harness"))]
+    checkouts: u64,
+    #[cfg(any(test, feature = "test-harness"))]
+    map_completions: u64,
+    _metadata: DynamicStorageLease3D,
+    budget: Arc<MaterialCapacityBudget3D>,
+}
+
+pub(crate) struct MaterialCapacityBudget3D {
+    bytes: std::sync::atomic::AtomicU64,
+    _metadata: DynamicStorageLease3D,
+}
+
+struct MaterialCapacityTargetCharge3D {
+    owner: Arc<MaterialCapacityBudget3D>,
+    bytes: u64,
+}
+
+impl Drop for MaterialCapacityTargetCharge3D {
+    fn drop(&mut self) {
+        let old = self
+            .owner
+            .bytes
+            .fetch_sub(self.bytes, std::sync::atomic::Ordering::AcqRel);
+        debug_assert!(old >= self.bytes);
+    }
+}
+
+impl MaterialCapacityBudget3D {
+    fn new(context: &Context3D) -> Result<Arc<Self>, super::pbr::PbrError3D> {
+        Ok(Arc::new(Self {
+            bytes: std::sync::atomic::AtomicU64::new(0),
+            _metadata: context.reserve_dynamic_storage(
+                0,
+                0,
+                0,
+                (std::mem::size_of::<Self>() + 2 * std::mem::size_of::<usize>()) as u64,
+            )?,
+        }))
+    }
+
+    fn reserve(
+        self: &Arc<Self>,
+        context: &Context3D,
+        bytes: u64,
+        tone: u64,
+    ) -> Result<MaterialCapacityTargetCharge3D, super::pbr::PbrError3D> {
+        use std::sync::atomic::Ordering;
+        let maximum = context.limits().policy.max_dynamic_storage_bytes_per_target;
+        self.bytes
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+                old.checked_add(bytes)
+                    .filter(|total| total.checked_add(tone).is_some_and(|n| n <= maximum))
+            })
+            .map_err(|old| Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::DynamicStorageBytesPerTarget,
+                requested: old
+                    .checked_add(bytes)
+                    .and_then(|n| n.checked_add(tone))
+                    .unwrap_or(u64::MAX),
+                maximum,
+            })?;
+        Ok(MaterialCapacityTargetCharge3D {
+            owner: self.clone(),
+            bytes,
+        })
+    }
+
+    pub(crate) fn progress_retired(
+        &self,
+        context: &Context3D,
+    ) -> Result<(), super::pbr::PbrError3D> {
+        if self.bytes.load(std::sync::atomic::Ordering::Acquire) != 0 {
+            context
+                .gpu_resources()?
+                .device
+                .poll(wgpu::PollType::Poll)
+                .map_err(|_| {
+                    super::pbr::PbrError3D::Association("retired capacity completion poll failed")
+                })?;
+        }
+        Ok(())
+    }
+}
+
+impl MaterialCapacity3D {
+    fn new(
+        context: &Context3D,
+        source: Arc<super::pbr::MaterialSceneSource3D>,
+        origin: WorldPoint3,
+        extent: (u32, u32),
+        budget: Arc<MaterialCapacityBudget3D>,
+    ) -> Result<Self, super::pbr::PbrError3D> {
+        Ok(Self {
+            source,
+            origin,
+            extent,
+            slots: Vec::new().into_boxed_slice(),
+            ready_revision: 0,
+            #[cfg(any(test, feature = "test-harness"))]
+            checkouts: 0,
+            #[cfg(any(test, feature = "test-harness"))]
+            map_completions: 0,
+            budget,
+            _metadata: context.reserve_dynamic_storage(
+                0,
+                0,
+                0,
+                std::mem::size_of::<Self>() as u64,
+            )?,
+        })
+    }
+
+    fn retain(
+        &mut self,
+        context: &Context3D,
+        prepared: &mut PreparedMaterialScene3D,
+        was_committed: bool,
+        #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
+    ) -> Result<(), super::pbr::PbrError3D> {
+        use super::pbr::PbrError3D;
+        if prepared.capacity_slot.is_some() {
+            return Ok(());
+        }
+        let resources = prepared
+            .retained
+            .as_ref()
+            .ok_or(PbrError3D::Association("D capacity resources absent"))?;
+        let direct = resources.direct.as_ref().ok_or(PbrError3D::Association(
+            "D capacity shadow resources absent",
+        ))?;
+        let size = [
+            16u64,
+            prepared.packed.view.len() as u64,
+            prepared.packed.objects.len() as u64,
+            prepared.packed.materials.len() as u64,
+            608,
+            1984,
+            direct.view_bytes.len() as u64,
+        ]
+        .into_iter()
+        .try_fold(0u64, |n, x| n.checked_add(x))
+        .ok_or(PbrError3D::Association("capacity upload ledger overflow"))?;
+        let gpu = context.gpu_resources()?;
+        if size % 4 != 0 || size > gpu.device.limits().max_buffer_size {
+            return Err(PbrError3D::Association(
+                "capacity upload ledger Device/alignment limit",
+            ));
+        }
+        let storage = resources.uniforms.view.size()
+            + resources.uniforms.objects.size()
+            + resources.uniforms.materials.size()
+            + direct.light.size()
+            + direct.transforms.size()
+            + direct.views.size();
+        let target_charge = self.budget.reserve(
+            context,
+            storage
+                .checked_add(size)
+                .ok_or(PbrError3D::Association("capacity target storage overflow"))?,
+            u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment).max(16),
+        )?;
+        // Each slot charges its final slice entry. During growth the old slice
+        // additionally remains alive until the replacement slice is installed.
+        let _growth = context.reserve_dynamic_storage(
+            0,
+            0,
+            0,
+            (self.slots.len() * std::mem::size_of::<Arc<MaterialCapacitySlot3D>>()) as u64,
+        )?;
+        let mut slots = Vec::new();
+        slots
+            .try_reserve_exact(self.slots.len() + 1)
+            .map_err(|_| PbrError3D::Association("capacity owner storage unavailable"))?;
+        slots.extend(self.slots.iter().cloned());
+        let metadata = size
+            .checked_add(
+                (std::mem::size_of::<MaterialCapacitySlot3D>()
+                    + std::mem::size_of::<Arc<MaterialCapacitySlot3D>>()
+                    + std::mem::size_of::<super::hdr::HdrWriterCompletion3D>()
+                    + std::mem::size_of::<CapacityMap3D>()
+                    + 6 * std::mem::size_of::<usize>()) as u64,
+            )
+            .ok_or(PbrError3D::Association("capacity metadata overflow"))?;
+        let charge = context.reserve_dynamic_storage(size, 0, 1, metadata)?;
+        let mut ledger = Vec::new();
+        ledger
+            .try_reserve_exact(
+                usize::try_from(size)
+                    .map_err(|_| PbrError3D::Association("capacity ledger not addressable"))?,
+            )
+            .map_err(|_| PbrError3D::Association("capacity ledger storage unavailable"))?;
+        ledger.resize(size as usize, 0);
+        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("D target retained encoder-bound staging"),
+            size,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(t) = timing.as_deref_mut() {
+            t.gpu_creations[0] += 1;
+        }
+        let validation = pollster::block_on(gpu.device.pop_error_scope());
+        let allocation = pollster::block_on(gpu.device.pop_error_scope());
+        if let Some(error) = validation.or(allocation) {
+            return Err(PbrError3D::Shader(error.to_string()));
+        }
+        let completion = Arc::new(super::hdr::HdrWriterCompletion3D::default());
+        // A material installed in the target already has an actual successful
+        // writer submit. This new observation covers that earlier submitted use.
+        if was_committed {
+            completion.record(&gpu.queue);
+        }
+        let mut inner = MaterialCapacityInner3D {
+            retained: prepared
+                .retained
+                .take()
+                .expect("qualified capacity resources"),
+            packed: std::mem::replace(&mut prepared.packed, MaterialFrameBytes3D::empty()),
+            staging,
+            ledger,
+            initialized: was_committed,
+            _charge: charge,
+            _target_charge: target_charge,
+        };
+        inner.update_ledger(true);
+        let slot = Arc::new(MaterialCapacitySlot3D {
+            queue: gpu.queue.clone(),
+            completion,
+            mapping: Arc::new(CapacityMap3D::default()),
+            mapped: std::sync::atomic::AtomicBool::new(true),
+            remapping: false,
+            available: false,
+            inner: Some(inner),
+        });
+        prepared.capacity_slot = Some(slot.clone());
+        #[cfg(any(test, feature = "test-harness"))]
+        if !was_committed {
+            self.checkouts += 1;
+        }
+        slots.push(slot);
+        self.slots = slots.into_boxed_slice();
+        Ok(())
+    }
+
+    pub(crate) fn matches(
+        &self,
+        source: &super::pbr::MaterialSceneSource3D,
+        origin: WorldPoint3,
+        extent: (u32, u32),
+    ) -> bool {
+        let a = &self.source;
+        Arc::ptr_eq(&a.snapshot, &source.snapshot)
+            && Arc::ptr_eq(&a.model, &source.model)
+            && matches!((&a.direct, &source.direct), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+            && a.indirect.is_none()
+            && source.indirect.is_none()
+            && a.samples == source.samples
+            && self.origin == origin
+            && self.extent == extent
+            && a.hdr.identity == source.hdr.identity
+            && a.hdr.revision == source.hdr.revision
+            && a.hdr.exposure_ev.to_bits() == source.hdr.exposure_ev.to_bits()
+            && a.hdr.maximum_rgb.map(f32::to_bits) == source.hdr.maximum_rgb.map(f32::to_bits)
+            && {
+                #[cfg(test)]
+                {
+                    a.observe == source.observe
+                }
+                #[cfg(not(test))]
+                {
+                    true
+                }
+            }
+    }
+
+    pub(crate) fn ready_revision(&self) -> u64 {
+        self.ready_revision
+    }
+
+    #[cfg(any(test, feature = "test-harness"))]
+    pub(crate) fn diagnostic(&self) -> [u64; 11] {
+        let mut out = [0; 11];
+        out[0] = self.slots.len() as u64;
+        for slot in &self.slots {
+            let kind = if Arc::strong_count(slot) > 1 {
+                1
+            } else if slot.available {
+                2
+            } else if slot.completion.submitted() && !slot.completion.complete() {
+                3
+            } else {
+                4
+            };
+            out[kind] += 1;
+            let inner = slot.inner.as_ref().unwrap();
+            let u = &inner.retained.uniforms;
+            let d = inner.retained.direct.as_ref().unwrap();
+            out[5] += u.view.size()
+                + u.objects.size()
+                + u.materials.size()
+                + d.light.size()
+                + d.transforms.size()
+                + d.views.size()
+                + inner.staging.size();
+            out[6] += super::direct_shadow::POOL_BYTES;
+        }
+        out[7] = self.checkouts;
+        out[8] = self.map_completions;
+        out[9] = self.ready_revision;
+        out[10] = self.budget.bytes.load(std::sync::atomic::Ordering::Acquire);
+        out
+    }
+
+    #[cfg(test)]
+    pub(crate) fn counts_for_test(&self) -> (usize, usize, u64) {
+        (
+            self.slots.len(),
+            self.slots.iter().filter(|s| s.available).count(),
+            self.ready_revision,
+        )
+    }
+
+    pub(crate) fn progress(&mut self, context: &Context3D) -> Result<(), super::pbr::PbrError3D> {
+        use std::sync::atomic::Ordering;
+        let gpu = context.gpu_resources()?;
+        let pending = self.budget.bytes.load(Ordering::Acquire) != 0;
+        if !pending {
+            return Ok(());
+        }
+        gpu.device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|_| super::pbr::PbrError3D::Association("capacity completion poll failed"))?;
+        for slot in &mut self.slots {
+            let Some(slot) = Arc::get_mut(slot) else {
+                continue;
+            };
+            if slot.available || (slot.completion.submitted() && !slot.completion.complete()) {
+                continue;
+            }
+            let inner = slot.inner.as_mut().expect("capacity payload");
+            if inner
+                .retained
+                .direct
+                .as_ref()
+                .is_some_and(|d| Arc::strong_count(d) != 1)
+            {
+                continue;
+            }
+            if slot.completion.submitted() {
+                inner.initialized = true;
+            }
+            if !slot.mapped.load(Ordering::Acquire) && !slot.remapping {
+                slot.mapping.done.store(false, Ordering::Release);
+                slot.mapping.succeeded.store(false, Ordering::Release);
+                let mapping = slot.mapping.clone();
+                inner
+                    .staging
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Write, move |result| {
+                        mapping.succeeded.store(result.is_ok(), Ordering::Release);
+                        let retiring = {
+                            let mut retiring =
+                                mapping.retiring.lock().expect("capacity map custody");
+                            mapping.done.store(true, Ordering::Release);
+                            retiring.take()
+                        };
+                        drop(retiring);
+                    });
+                slot.remapping = true;
+            }
+        }
+        gpu.device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|_| super::pbr::PbrError3D::Association("capacity remap poll failed"))?;
+        for slot in &mut self.slots {
+            let Some(slot) = Arc::get_mut(slot) else {
+                continue;
+            };
+            if slot.available || (slot.completion.submitted() && !slot.completion.complete()) {
+                continue;
+            }
+            if slot.remapping && slot.mapping.done.load(Ordering::Acquire) {
+                if !slot.mapping.succeeded.load(Ordering::Acquire) {
+                    return Err(super::pbr::PbrError3D::Association(
+                        "capacity staging remap failed",
+                    ));
+                }
+                slot.remapping = false;
+                slot.mapped.store(true, Ordering::Release);
+                #[cfg(any(test, feature = "test-harness"))]
+                {
+                    self.map_completions += 1;
+                }
+            }
+            if slot.mapped.load(Ordering::Acquire)
+                && slot
+                    .inner
+                    .as_ref()
+                    .unwrap()
+                    .retained
+                    .direct
+                    .as_ref()
+                    .is_some_and(|d| Arc::strong_count(d) == 1)
+            {
+                slot.available = true;
+                self.ready_revision = self.ready_revision.checked_add(1).ok_or(
+                    super::pbr::PbrError3D::Association("capacity readiness revision exhausted"),
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl MaterialCapacityInner3D {
+    fn update_ledger(&mut self, constants: bool) {
+        let direct = self.retained.direct.as_ref().expect("D capacity");
+        let mut offset = 16;
+        for (bytes, changed) in [
+            (self.packed.view.as_slice(), true),
+            (self.packed.objects.as_slice(), constants),
+            (self.packed.materials.as_slice(), constants),
+            (bytemuck::bytes_of(&direct.frame.light), true),
+            (bytemuck::bytes_of(&direct.frame.transforms), true),
+            (direct.view_bytes.as_slice(), true),
+        ] {
+            if changed {
+                self.ledger[offset..offset + bytes.len()].copy_from_slice(bytes);
+            }
+            offset += bytes.len();
+        }
+        assert_eq!(offset, self.ledger.len());
+    }
+}
+
 pub(crate) struct PreparedMaterialScene3D {
     source: Arc<super::pbr::MaterialSceneSource3D>,
     view: ViewDescriptor3,
@@ -2001,6 +2685,7 @@ pub(crate) struct PreparedMaterialScene3D {
     write_scene: bool,
     write_shadows: bool,
     uploads: Option<MaterialSceneUploads3D>,
+    capacity_slot: Option<Arc<MaterialCapacitySlot3D>>,
 }
 
 #[cfg(test)]
@@ -2017,10 +2702,34 @@ pub(crate) struct DirectProof3D {
     pub(crate) light_bytes: u64,
     pub(crate) transform_bytes: u64,
     pub(crate) primary_and_face_bytes: Vec<(u64, u64)>,
+    pub(crate) packed: Vec<u8>,
+    pub(crate) witnesses: Vec<u64>,
+}
+
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct MaterialCapacityObjects3D {
+    pub(crate) buffers: Vec<wgpu::Buffer>,
+    pub(crate) bindings: Vec<wgpu::BindGroup>,
+    pub(crate) textures: [wgpu::Texture; 2],
+    pub(crate) views: Vec<wgpu::TextureView>,
+    pub(crate) sampler: wgpu::Sampler,
+    pub(crate) staging: Option<wgpu::Buffer>,
+    pub(crate) cpu: [usize; 5],
 }
 
 impl Drop for PreparedMaterialScene3D {
     fn drop(&mut self) {
+        if self.capacity_slot.take().is_some() {
+            return;
+        }
+        if self.uploads.is_some() && self.source.direct.is_some() && self.source.indirect.is_none()
+        {
+            // The writer has never run. These D-only candidate destinations
+            // have neither pending transfers nor submitted GPU use to retain.
+            drop(self.retained.take());
+            return;
+        }
         if let Some(retained) = self.retained.take() {
             // Only actual resource/charge custody, not Context/Device/Queue owner,
             // enters this existing same-Queue completion observation.
@@ -2030,9 +2739,30 @@ impl Drop for PreparedMaterialScene3D {
 }
 
 impl PreparedMaterialScene3D {
+    fn retained(&self) -> Option<&MaterialGpuRetention3D> {
+        self.capacity_slot
+            .as_ref()
+            .and_then(|slot| slot.inner.as_ref())
+            .map(|inner| &inner.retained)
+            .or(self.retained.as_ref())
+    }
+
+    fn packed(&self) -> &MaterialFrameBytes3D {
+        self.capacity_slot
+            .as_ref()
+            .and_then(|slot| slot.inner.as_ref())
+            .map_or(&self.packed, |inner| &inner.packed)
+    }
+
+    pub(crate) fn encoder_completion(&self) -> Option<Arc<super::hdr::HdrWriterCompletion3D>> {
+        self.capacity_slot
+            .as_ref()
+            .map(|slot| slot.completion.clone())
+    }
+
     #[cfg(test)]
     pub(crate) fn direct_proof_for_test(&self) -> Option<DirectProof3D> {
-        let state = self.retained.as_ref()?;
+        let state = self.retained()?;
         let direct = state.direct.as_ref()?;
         Some(DirectProof3D {
             counts: direct.frame.light.counts,
@@ -2058,6 +2788,66 @@ impl PreparedMaterialScene3D {
                     _ => unreachable!(),
                 })
                 .collect(),
+            packed: [
+                bytemuck::bytes_of(&direct.frame.light),
+                bytemuck::bytes_of(&direct.frame.transforms),
+            ]
+            .concat(),
+            witnesses: direct
+                .frame
+                .depth_proofs
+                .iter()
+                .flat_map(|p| {
+                    std::iter::once(p.t.to_bits())
+                        .chain(p.row.map(|x| u64::from(x.to_bits())))
+                        .chain(p.range.map(f64::to_bits))
+                        .chain(p.corners.into_iter().flatten().map(f64::to_bits))
+                })
+                .collect(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity_objects_for_test(&self) -> Option<MaterialCapacityObjects3D> {
+        let state = self.retained()?;
+        let u = &state.uniforms;
+        let d = state.direct.as_ref()?;
+        let packed = self.packed();
+        Some(MaterialCapacityObjects3D {
+            buffers: vec![
+                u.view.clone(),
+                u.objects.clone(),
+                u.materials.clone(),
+                d.light.clone(),
+                d.transforms.clone(),
+                d.views.clone(),
+            ],
+            bindings: [&u.legacy_view, &u.legacy_objects]
+                .into_iter()
+                .chain(u.pbr_view.iter())
+                .chain(u.pbr_objects.iter())
+                .chain([&d.binding, &d.view_binding])
+                .chain(state.draws.iter().map(|p| &p.binding))
+                .cloned()
+                .collect(),
+            textures: [d._depth_2d.clone(), d._depth_cube.clone()],
+            views: [&d.sampled_2d, &d.sampled_cube]
+                .into_iter()
+                .chain(d.faces.iter())
+                .cloned()
+                .collect(),
+            sampler: d.sampler.clone(),
+            staging: self
+                .capacity_slot
+                .as_ref()
+                .map(|s| s.inner.as_ref().unwrap().staging.clone()),
+            cpu: [
+                state.draws.as_ptr() as usize,
+                packed.objects.as_ptr() as usize,
+                packed.materials.as_ptr() as usize,
+                state.draws[0].textures.as_ptr() as usize,
+                state.draws[0].samplers.as_ptr() as usize,
+            ],
         })
     }
     pub(crate) fn source(&self) -> &Arc<super::pbr::MaterialSceneSource3D> {
@@ -2065,7 +2855,7 @@ impl PreparedMaterialScene3D {
     }
     #[cfg(test)]
     pub(crate) fn observation(&self) -> Option<&MaterialObservation3D> {
-        self.retained.as_ref()?.uniforms.observation.as_ref()
+        self.retained()?.uniforms.observation.as_ref()
     }
     pub(crate) fn encode(
         &mut self,
@@ -2214,6 +3004,30 @@ pub(crate) enum MaterialScenePreparation3D {
 }
 
 impl MaterialScenePreparation3D {
+    pub(crate) fn encoder_completion(&self) -> Option<Arc<super::hdr::HdrWriterCompletion3D>> {
+        match self {
+            Self::New(next) => next.encoder_completion(),
+            Self::Dynamic { .. } => None,
+        }
+    }
+
+    pub(crate) fn encode_encoder_bound(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        tone: &wgpu::Buffer,
+        tone_bytes: &[u8; 16],
+    ) {
+        let Self::New(next) = self else {
+            unreachable!("selected capacity preparation")
+        };
+        next.capacity_slot
+            .as_ref()
+            .expect("selected capacity slot")
+            .encode(encoder, scene, depth, tone, tone_bytes);
+    }
+
     pub(crate) fn encode(
         &mut self,
         current: Option<&PreparedMaterialScene3D>,
@@ -2234,7 +3048,7 @@ impl MaterialScenePreparation3D {
                     return;
                 }
                 let current = current.expect("validated retained material target");
-                if let Some(state) = &current.retained {
+                if let Some(state) = current.retained() {
                     if *view_changed {
                         current
                             .queue
@@ -2246,7 +3060,7 @@ impl MaterialScenePreparation3D {
                             .write_buffer(&state.uniforms.objects, 0, &packed.objects);
                     }
                 }
-                encode_material_scene(current.retained.as_ref(), packed, encoder, scene, depth);
+                encode_material_scene(current.retained(), packed, encoder, scene, depth);
             }
         }
     }
@@ -2524,6 +3338,303 @@ pub(crate) fn qualify_material_uvs_for_test(
     )
 }
 
+fn refresh_capacity_frame(
+    context: &Context3D,
+    source: &super::pbr::MaterialSceneSource3D,
+    view: ViewDescriptor3,
+    origin: WorldPoint3,
+    extent: (u32, u32),
+    inner: &mut MaterialCapacityInner3D,
+    #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
+) -> Result<(), super::pbr::PbrError3D> {
+    use super::pbr::PbrError3D;
+    #[cfg(any(test, feature = "test-harness"))]
+    let frame_start = timing.as_ref().map(|_| std::time::Instant::now());
+    #[cfg(any(test, feature = "test-harness"))]
+    let validation_start = timing.as_ref().map(|_| std::time::Instant::now());
+    let valid = source.validate(context);
+    #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(t), Some(start)) = (timing.as_deref_mut(), validation_start) {
+        t.frame_validation += start.elapsed();
+    }
+    valid?;
+    let direct_source = source.direct.as_ref().expect("selected D source");
+    let vb = super::direct_shadow::metric_view(
+        view,
+        origin,
+        direct_source.meters_per_scene_unit,
+        extent.0,
+        extent.1,
+    )?;
+    inner.packed.view.fill(0);
+    inner.packed.view[..80].copy_from_slice(bytemuck::bytes_of(&vb));
+    for (i, packet) in source.snapshot.packets.iter().enumerate() {
+        let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = packet
+        else {
+            return Err(PbrError3D::Association("D mixed packet"));
+        };
+        let at = inner.packed.object_offsets[i] as usize;
+        let ob =
+            bytemuck::pod_read_unaligned::<ObjectBlockBytes>(&inner.packed.objects[at..at + 112]);
+        qualify_packet_projection(
+            geometry,
+            &ob,
+            &vb,
+            #[cfg(any(test, feature = "test-harness"))]
+            timing.as_deref_mut(),
+        )?;
+    }
+    #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(t), Some(start)) = (timing.as_deref_mut(), frame_start) {
+        t.frame_total += start.elapsed();
+    }
+    let projection = bytemuck::pod_read_unaligned(&inner.packed.view[..64]);
+    qualify_material_uvs(
+        source,
+        &inner.packed,
+        projection,
+        extent,
+        None,
+        #[cfg(any(test, feature = "test-harness"))]
+        timing.as_deref_mut(),
+    )?;
+    #[cfg(any(test, feature = "test-harness"))]
+    let direct_start = timing.as_ref().map(|_| std::time::Instant::now());
+    let gpu = context.gpu_resources()?;
+    if !gpu.private_hdr_owner_live() {
+        return Err(PbrError3D::Association("renderer retired"));
+    }
+    let d = Arc::get_mut(
+        inner
+            .retained
+            .direct
+            .as_mut()
+            .expect("selected direct target"),
+    )
+    .ok_or(PbrError3D::Association(
+        "capacity shadow owner remains shared",
+    ))?;
+    #[cfg(any(test, feature = "test-harness"))]
+    let body_before = timing
+        .as_ref()
+        .map_or(std::time::Duration::ZERO, |t| t.direct_projection_body);
+    #[cfg(any(test, feature = "test-harness"))]
+    let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
+    let (frame, changed_basis) = direct_source.prepare_frame_with_qualified_source(
+        source,
+        view,
+        origin,
+        extent.0,
+        extent.1,
+        Some(&d.qualified_source.source),
+        #[cfg(any(test, feature = "test-harness"))]
+        timing.as_deref_mut(),
+    )?;
+    if changed_basis.is_some() {
+        return Err(PbrError3D::Association(
+            "retained source qualification changed",
+        ));
+    }
+    #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(t), Some(start)) = (timing.as_deref_mut(), projection_start) {
+        let elapsed = start.elapsed();
+        t.direct_projection += elapsed;
+        t.direct_projection_wrapper += elapsed
+            .checked_sub(t.direct_projection_body - body_before)
+            .expect("current direct phases fit enclosing clock");
+        t.direct_projection_partition_complete = true;
+        t.direct_source_qualification_reused = true;
+        t.shadow_faces += frame.active_faces.len();
+    }
+    for &face in &frame.active_faces {
+        let size = if face < 7 { 1024 } else { 512 };
+        qualify_material_uvs(
+            source,
+            &inner.packed,
+            frame.transforms.matrices[face],
+            (size, size),
+            Some(face as u32),
+            #[cfg(any(test, feature = "test-harness"))]
+            timing.as_deref_mut(),
+        )?;
+    }
+    let draws = (frame.active_faces.len() as u64)
+        .checked_mul(source.snapshot.packets.len() as u64)
+        .ok_or(PbrError3D::Association("shadow face/caster work overflow"))?;
+    validate_budget(
+        PolicyBudget3D::DrawPacketsPerSnapshot,
+        draws,
+        u64::from(context.limits().policy.max_draw_packets_per_snapshot),
+    )?;
+    d.view_bytes.fill(0);
+    for &face in &frame.active_faces {
+        let block = ViewBlockBytes::new(frame.transforms.matrices[face], [0.0; 3]);
+        let at = face * d.view_stride as usize;
+        d.view_bytes[at..at + 80].copy_from_slice(bytemuck::bytes_of(&block));
+    }
+    d.frame = frame;
+    let bytes = 16 + inner.packed.view.len() as u64 + 2592 + d.view_bytes.len() as u64;
+    inner.update_ledger(false);
+    #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(t), Some(start)) = (timing.as_deref_mut(), direct_start) {
+        t.direct_total += start.elapsed();
+    }
+    let mut upload = context.begin_preparation_upload_budget();
+    upload.consume(bytes)?;
+    validate_budget(
+        PolicyBudget3D::DynamicUploadBytesPerFrame,
+        bytes,
+        context.limits().policy.max_dynamic_upload_bytes_per_frame,
+    )?;
+    Ok(())
+}
+
+pub(crate) fn prepare_material_scene_with_capacity(
+    context: &Context3D,
+    source: Arc<super::pbr::MaterialSceneSource3D>,
+    view: ViewDescriptor3,
+    origin: WorldPoint3,
+    extent: (u32, u32),
+    current: &mut Option<PreparedMaterialScene3D>,
+    capacity: &mut Option<MaterialCapacity3D>,
+    capacity_budget: &mut Option<Arc<MaterialCapacityBudget3D>>,
+    #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
+) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
+    let eligible = current.as_ref().is_some_and(|old| {
+        old.view != view && old.view.pose() == view.pose()
+            && matches!((old.view.projection(), view.projection()),
+                (super::Projection3::Perspective(a), super::Projection3::Perspective(b)) if a.near().to_bits() == b.near().to_bits() && a.far() == b.far())
+            && old.origin == origin && old.extent == extent
+            && source.direct.is_some() && source.indirect.is_none()
+            && Arc::ptr_eq(&old.source.snapshot, &source.snapshot)
+            && Arc::ptr_eq(&old.source.model, &source.model)
+            && old.source.samples == source.samples && old.source.indirect.is_none()
+            && matches!((&old.source.direct, &source.direct), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+            && old.source.hdr.identity == source.hdr.identity && old.source.hdr.revision == source.hdr.revision
+            && old.source.hdr.exposure_ev.to_bits() == source.hdr.exposure_ev.to_bits()
+            && old.source.hdr.maximum_rgb.map(f32::to_bits) == source.hdr.maximum_rgb.map(f32::to_bits)
+            && {
+                #[cfg(test)]
+                { old.source.observe == source.observe }
+                #[cfg(not(test))]
+                { true }
+            }
+    });
+    if capacity
+        .as_ref()
+        .is_some_and(|pool| !pool.matches(&source, origin, extent))
+    {
+        *capacity = None;
+    }
+    if eligible {
+        if let Some(pool) = capacity.as_mut() {
+            #[cfg(any(test, feature = "test-harness"))]
+            let slot_count = pool.slots.len();
+            for slot in &mut pool.slots {
+                if Arc::strong_count(slot) != 1 || !slot.available {
+                    continue;
+                }
+                let unique = Arc::get_mut(slot).expect("exclusive free capacity");
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(t) = timing.as_deref_mut() {
+                    t.attempts += 1;
+                    t.direct_present = true;
+                    t.same_snapshot = true;
+                    t.view_changed = true;
+                }
+                refresh_capacity_frame(
+                    context,
+                    &source,
+                    view,
+                    origin,
+                    extent,
+                    unique.inner.as_mut().unwrap(),
+                    #[cfg(any(test, feature = "test-harness"))]
+                    timing.as_deref_mut(),
+                )?;
+                unique.available = false;
+                unique.completion.reset();
+                #[cfg(any(test, feature = "test-harness"))]
+                {
+                    pool.checkouts += 1;
+                }
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(t) = timing.as_deref_mut() {
+                    t.branch = "New";
+                    t.capacity_reused = true;
+                    t.capacity_slots = slot_count;
+                    t.capacity_ready_revision = pool.ready_revision;
+                }
+                return Ok(MaterialScenePreparation3D::New(PreparedMaterialScene3D {
+                    source,
+                    view,
+                    origin,
+                    extent,
+                    retained: None,
+                    packed: MaterialFrameBytes3D::empty(),
+                    queue: context.gpu_resources()?.queue,
+                    write_scene: true,
+                    write_shadows: true,
+                    uploads: None,
+                    capacity_slot: Some(slot.clone()),
+                }));
+            }
+        }
+    }
+    let mut prepared = prepare_material_scene(
+        context,
+        source.clone(),
+        view,
+        origin,
+        extent,
+        current.as_ref(),
+        #[cfg(any(test, feature = "test-harness"))]
+        timing.as_deref_mut(),
+    )?;
+    if eligible {
+        if let MaterialScenePreparation3D::New(next) = &mut prepared {
+            if next.uploads.as_ref().is_some_and(|uploads| {
+                uploads.has_no_new_uploads(current.as_ref().expect("eligible current source"))
+            }) {
+                if capacity.is_none() {
+                    if capacity_budget.is_none() {
+                        *capacity_budget = Some(MaterialCapacityBudget3D::new(context)?);
+                    }
+                    *capacity = Some(MaterialCapacity3D::new(
+                        context,
+                        source,
+                        origin,
+                        extent,
+                        capacity_budget.as_ref().unwrap().clone(),
+                    )?);
+                }
+                let pool = capacity.as_mut().unwrap();
+                pool.retain(
+                    context,
+                    current.as_mut().expect("eligible committed source"),
+                    true,
+                    #[cfg(any(test, feature = "test-harness"))]
+                    timing.as_deref_mut(),
+                )?;
+                pool.retain(
+                    context,
+                    next,
+                    false,
+                    #[cfg(any(test, feature = "test-harness"))]
+                    timing.as_deref_mut(),
+                )?;
+                next.uploads = None;
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(t) = timing {
+                    t.capacity_slots = pool.slots.len();
+                    t.capacity_ready_revision = pool.ready_revision;
+                }
+            }
+        }
+    }
+    Ok(prepared)
+}
+
 pub(crate) fn prepare_material_scene(
     context: &Context3D,
     source: Arc<super::pbr::MaterialSceneSource3D>,
@@ -2592,6 +3703,7 @@ pub(crate) fn prepare_material_scene(
             write_scene: true,
             write_shadows: false,
             uploads: None,
+            capacity_slot: None,
         }));
     }
     let mut upload = context.begin_preparation_upload_budget();
@@ -2619,8 +3731,8 @@ pub(crate) fn prepare_material_scene(
                 }
             }
     }) {
-        let view_changed = old.packed.view != packed.view;
-        let objects_changed = old.packed.objects != packed.objects;
+        let view_changed = old.packed().view != packed.view;
+        let objects_changed = old.packed().objects != packed.objects;
         let bytes = u64::from(view_changed) * packed.view.len() as u64
             + u64::from(objects_changed) * packed.objects.len() as u64;
         upload.consume(bytes)?;
@@ -2752,10 +3864,14 @@ pub(crate) fn prepare_material_scene(
     };
     gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    #[cfg(any(test, feature = "test-harness"))]
+    let creations = GpuCreations3D::default();
     let built = (|| -> Result<(MaterialGpuRetention3D, MaterialSceneUploads3D), PbrError3D> {
         // Every allocation below is uninitialized. No Queue write occurs before this
         // complete candidate, all reservations and its Device error scopes succeed.
         let create_buffer = |label, size, usage| {
+            #[cfg(any(test, feature = "test-harness"))]
+            creations.bump(0);
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
                 size,
@@ -2774,6 +3890,8 @@ pub(crate) fn prepare_material_scene(
         let objects = make_uniform("PBR target Object112 arena", &packed.objects);
         let materials = make_uniform("PBR target Material64/legacy16 arena", &packed.materials);
         let bind_uniform = |layout: &wgpu::BindGroupLayout, buffer: &wgpu::Buffer, size: u64| {
+            #[cfg(any(test, feature = "test-harness"))]
+            creations.bump(1);
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("exact target-local uniform binding"),
                 layout,
@@ -2840,6 +3958,7 @@ pub(crate) fn prepare_material_scene(
                     },
                 ]
             };
+            creations.bump(1);
             let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("test observer only"),
                 layout: &program
@@ -2873,7 +3992,7 @@ pub(crate) fn prepare_material_scene(
                         _ => false,
                     }
             })
-            .and_then(|old| old.retained.as_ref())
+            .and_then(PreparedMaterialScene3D::retained)
             .and_then(|s| s.direct.clone());
         #[cfg(any(test, feature = "test-harness"))]
         if let Some(t) = timing.as_deref_mut() {
@@ -2895,7 +4014,7 @@ pub(crate) fn prepare_material_scene(
                 storage_bytes,
                 current
                     .filter(|old| old.extent == extent && old.source.samples == source.samples)
-                    .and_then(|old| old.retained.as_ref())
+                    .and_then(PreparedMaterialScene3D::retained)
                     .and_then(|old| old.direct.as_deref()),
                 #[cfg(any(test, feature = "test-harness"))]
                 timing.as_deref_mut(),
@@ -3193,6 +4312,8 @@ pub(crate) fn prepare_material_scene(
                             resource: wgpu::BindingResource::Sampler(samplers[i].sampler()),
                         });
                     }
+                    #[cfg(any(test, feature = "test-harness"))]
+                    creations.bump(1);
                     let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("typed immutable PBR roles"),
                         layout: &program.layouts[2],
@@ -3278,6 +4399,8 @@ pub(crate) fn prepare_material_scene(
                     let sampler = samplers
                         .first()
                         .map_or(&raster.fallback_sampler, |s| s.sampler());
+                    #[cfg(any(test, feature = "test-harness"))]
+                    creations.bump(1);
                     let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("unchanged legacy appearance in selected HDR source"),
                         layout: &raster.layouts.appearance,
@@ -3342,6 +4465,8 @@ pub(crate) fn prepare_material_scene(
     if let Some(error) = validation.or(allocation) {
         return Err(PbrError3D::Shader(error.to_string()));
     }
+    #[cfg(any(test, feature = "test-harness"))]
+    creations.add_to(timing.as_deref_mut());
     let (retained, uploads) = built?;
     #[cfg(any(test, feature = "test-harness"))]
     if let Some(t) = timing {
@@ -3353,7 +4478,7 @@ pub(crate) fn prepare_material_scene(
     }
     let write_shadows = retained.direct.as_ref().is_some_and(|d| {
         !current
-            .and_then(|o| o.retained.as_ref())
+            .and_then(PreparedMaterialScene3D::retained)
             .and_then(|s| s.direct.as_ref())
             .is_some_and(|old| Arc::ptr_eq(d, old))
     });
@@ -3368,6 +4493,7 @@ pub(crate) fn prepare_material_scene(
         write_shadows,
         retained: Some(retained),
         uploads: Some(uploads),
+        capacity_slot: None,
     }))
 }
 

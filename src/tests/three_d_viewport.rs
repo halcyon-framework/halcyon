@@ -7123,6 +7123,721 @@ pub(super) fn r025_view() -> ViewDescriptor3 {
     )
 }
 
+#[test]
+fn pbr_direct_warm_fov_retained_capacity_encoder_bound_n1_n4() {
+    fn depth_layers(
+        gpu: &crate::renderer::wgpu_renderer::GpuResources,
+        texture: &wgpu::Texture,
+    ) -> Vec<u8> {
+        let bytes = 1024u64 * 1024 * 3 * 4;
+        let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("current three directional depth faces"),
+            size: bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::DepthOnly,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4096),
+                    rows_per_image: Some(1024),
+                },
+            },
+            wgpu::Extent3d {
+                width: 1024,
+                height: 1024,
+                depth_or_array_layers: 3,
+            },
+        );
+        gpu.queue.submit([encoder.finish()]);
+        let (send, receive) = std::sync::mpsc::channel();
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                send.send(result).unwrap();
+            });
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        receive.recv().unwrap().unwrap();
+        let result = readback.slice(..).get_mapped_range().to_vec();
+        readback.unmap();
+        result
+    }
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    assert_eq!(
+        renderer.headless_adapter_for_test().backend,
+        wgpu::Backend::Metal
+    );
+    assert_eq!(renderer.headless_adapter_for_test().name, "Apple M4 Max");
+    let gpu = renderer.gpu_resources();
+    let view = |degrees: f32| {
+        ViewDescriptor3::new(
+            r025_view().pose(),
+            PerspectiveProjection::try_finite(degrees.to_radians(), 0.1, 10.0)
+                .unwrap()
+                .into(),
+        )
+    };
+    for n in [1, 4] {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        let source = r025_source(&context, n, 0, 1.0);
+        let rect = RectF::new(0.0, 0.0, 32.0, 32.0);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(surface, (32, 32), 1.0)
+            .unwrap();
+        let metrics = active_metrics_for_surface(surface, 32, 32, 1.0);
+        let mut viewport = r024_viewport(context.clone(), source.clone(), view(56.0));
+        r024_prepare(&mut viewport, &metrics);
+        let initial = viewport.capacity_objects_for_test(surface).unwrap();
+        let mut objects = vec![initial];
+        let mut serial = viewport
+            .status_for(surface)
+            .unwrap()
+            .committed_material()
+            .unwrap()
+            .request_serial();
+        // No readback or blocking poll occurs between these overlapping requests.
+        for (i, fov) in [52.0, 48.0, 44.0, 48.0].into_iter().enumerate() {
+            viewport.set_pbr_timing_for_test(true);
+            let revision = Viewport3DViewRevision::new(2 + i as u64);
+            viewport
+                .set_material_source(source.clone(), revision, view(fov))
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            let committed = viewport
+                .status_for(surface)
+                .unwrap()
+                .committed_material()
+                .unwrap();
+            assert_eq!(committed.view_revision(), revision);
+            assert!(committed.request_serial() > serial);
+            serial = committed.request_serial();
+            let current = viewport.capacity_objects_for_test(surface).unwrap();
+            assert_ne!(
+                current.buffers,
+                objects.last().unwrap().buffers,
+                "current generation was overwritten"
+            );
+            assert_ne!(current.textures, objects.last().unwrap().textures);
+            let t = viewport.pbr_timing_for_test().unwrap();
+            assert!(t.complete);
+            assert_eq!(t.raster.shadow_faces, 3);
+            assert!(
+                current.staging.is_some(),
+                "selected path did not own a staging slot"
+            );
+            if t.raster.capacity_reused {
+                assert_eq!(t.raster.gpu_creations, [0; 5]);
+            }
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "PBR_CAPACITY_FIXTURE N{n} fov={fov} reused={} creates={:?} slots={} ready={} faces={}\n",
+                t.raster.capacity_reused,
+                t.raster.gpu_creations,
+                t.raster.capacity_slots,
+                t.raster.capacity_ready_revision,
+                t.raster.shadow_faces
+            )).unwrap();
+            objects.push(current);
+        }
+        assert!(viewport.capacity_counts_for_test(surface).0 >= 2);
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        viewport.set_pbr_timing_for_test(true);
+        viewport
+            .set_material_source(source.clone(), Viewport3DViewRevision::new(6), view(40.0))
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        let reused = viewport.capacity_objects_for_test(surface).unwrap();
+        let previous = objects
+            .iter()
+            .find(|p| p.buffers == reused.buffers)
+            .expect("existing capacity handle not reused");
+        assert_eq!(previous.bindings, reused.bindings);
+        assert_eq!(previous.textures, reused.textures);
+        assert_eq!(previous.views, reused.views);
+        assert_eq!(previous.sampler, reused.sampler);
+        assert_eq!(
+            previous.cpu, reused.cpu,
+            "immutable packet/role packing was rebuilt"
+        );
+        if previous.staging.is_some() {
+            assert_eq!(previous.staging, reused.staging);
+        }
+        assert!(
+            viewport
+                .pbr_timing_for_test()
+                .unwrap()
+                .raster
+                .capacity_reused
+        );
+        assert_eq!(
+            viewport.pbr_timing_for_test().unwrap().raster.gpu_creations,
+            [0; 5]
+        );
+        let proof = viewport.direct_proof_for_test(surface).unwrap();
+        let pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+        let mut fresh = r024_viewport(context.clone(), source.clone(), view(40.0));
+        let other = compositor.create_surface(1, rect, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(other, (32, 32), 1.0)
+            .unwrap();
+        let other_metrics = active_metrics_for_surface(other, 32, 32, 1.0);
+        r024_prepare(&mut fresh, &other_metrics);
+        let fresh_proof = fresh.direct_proof_for_test(other).unwrap();
+        assert_eq!(
+            proof.packed, fresh_proof.packed,
+            "Light608/Shadow1984 changed"
+        );
+        assert_eq!(
+            proof.witnesses, fresh_proof.witnesses,
+            "candidate/depth witnesses changed"
+        );
+        assert_eq!(
+            depth_layers(&gpu, &reused.textures[0]),
+            depth_layers(
+                &gpu,
+                &fresh.capacity_objects_for_test(other).unwrap().textures[0]
+            ),
+            "all current shadow texels differ from fresh complete rendering"
+        );
+        assert_eq!(
+            pixel.map(f32::to_bits),
+            read_r027_fp16(fresh.hdr_front_for_test(other), &gpu).map(f32::to_bits)
+        );
+        let fresh_objects = fresh.capacity_objects_for_test(other).unwrap();
+        assert_ne!(fresh_objects.buffers, reused.buffers);
+        assert_ne!(fresh_objects.textures, reused.textures);
+        renderer.drain_pending_image_registrations();
+        let image = |v: &Viewport3D, surface, renderer: &WgpuRenderer| {
+            renderer.render_registered_image_pixel_for_test(
+                v.target_texture_id_for_test(surface).unwrap(),
+                [16.5 / 32.0; 2],
+                [1.0; 4],
+                wgpu::Color::WHITE,
+            )
+        };
+        assert_eq!(
+            image(&viewport, surface, &renderer),
+            image(&fresh, other, &renderer)
+        );
+        let stable = custom_render_audit::snapshot();
+        let usage = context.resource_usage().unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        assert_eq!(stable, custom_render_audit::snapshot());
+        assert_eq!(usage, context.resource_usage().unwrap());
+        viewport.set_pbr_timing_for_test(true);
+        viewport
+            .set_material_source(source.clone(), Viewport3DViewRevision::new(7), view(38.0))
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        let second_reuse = viewport.capacity_objects_for_test(surface).unwrap();
+        let original = objects
+            .iter()
+            .find(|p| p.staging.is_some() && p.buffers == second_reuse.buffers)
+            .expect("a previously submitted staging slot was not rearmed");
+        assert_eq!(
+            original, &second_reuse,
+            "real staging/buffer/binding/map identity changed"
+        );
+        assert_eq!(
+            viewport.pbr_timing_for_test().unwrap().raster.gpu_creations,
+            [0; 5]
+        );
+        let pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+        drop(second_reuse);
+        // An invalid current view is refused before touching the retained front.
+        let old = viewport.target_texture_id_for_test(surface);
+        let bad = ViewDescriptor3::new(
+            RigidPose3::new(
+                WorldPoint3::try_new(1.0e300, 0.0, 2.0).unwrap(),
+                Orientation3::identity(),
+            ),
+            view(40.0).projection(),
+        );
+        viewport
+            .set_material_source(source.clone(), Viewport3DViewRevision::new(8), bad)
+            .unwrap();
+        viewport.prepare_custom_render(&metrics);
+        assert!(viewport.material_failure_for_test(surface).is_some());
+        assert_eq!(viewport.target_texture_id_for_test(surface), old);
+        assert_eq!(
+            viewport
+                .status_for(surface)
+                .unwrap()
+                .committed_material()
+                .unwrap()
+                .view_revision(),
+            Viewport3DViewRevision::new(7)
+        );
+        assert_eq!(
+            pixel.map(f32::to_bits),
+            read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu).map(f32::to_bits)
+        );
+        viewport
+            .set_material_source(source.clone(), Viewport3DViewRevision::new(9), view(42.0))
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        let reused_revision = Arc::new(MaterialSceneSource3D {
+            hdr: crate::three_d::hdr::HdrSource3D {
+                exposure_ev: -0.0,
+                ..source.hdr.clone()
+            },
+            snapshot: source.snapshot.clone(),
+            model: source.model.clone(),
+            direct: source.direct.clone(),
+            samples: n,
+            indirect: None,
+            observe: false,
+        });
+        let old = viewport.target_texture_id_for_test(surface);
+        assert!(
+            viewport
+                .set_material_source(reused_revision, Viewport3DViewRevision::new(10), view(44.0))
+                .is_err()
+        );
+        assert_eq!(viewport.target_texture_id_for_test(surface), old);
+        let changed_hdr = Arc::new(MaterialSceneSource3D {
+            hdr: crate::three_d::hdr::HdrSource3D {
+                revision: 2,
+                exposure_ev: -0.0,
+                ..source.hdr.clone()
+            },
+            snapshot: source.snapshot.clone(),
+            model: source.model.clone(),
+            direct: source.direct.clone(),
+            samples: n,
+            indirect: None,
+            observe: false,
+        });
+        viewport.set_pbr_timing_for_test(true);
+        viewport
+            .set_material_source(
+                changed_hdr.clone(),
+                Viewport3DViewRevision::new(10),
+                view(44.0),
+            )
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        assert!(
+            !viewport
+                .pbr_timing_for_test()
+                .unwrap()
+                .raster
+                .capacity_reused
+        );
+        assert_eq!(
+            viewport.capacity_counts_for_test(surface),
+            (0, 0, 0),
+            "HDR bits retained the old capacity family"
+        );
+        assert!(
+            viewport
+                .capacity_objects_for_test(surface)
+                .unwrap()
+                .staging
+                .is_none()
+        );
+        let bad_hdr = Arc::new(MaterialSceneSource3D {
+            hdr: crate::three_d::hdr::HdrSource3D {
+                maximum_rgb: [0.0; 3],
+                ..changed_hdr.hdr.clone()
+            },
+            snapshot: source.snapshot.clone(),
+            model: source.model.clone(),
+            direct: source.direct.clone(),
+            samples: n,
+            indirect: None,
+            observe: false,
+        });
+        let old = viewport.target_texture_id_for_test(surface);
+        assert!(
+            viewport
+                .set_material_source(bad_hdr, Viewport3DViewRevision::new(11), view(48.0))
+                .is_err()
+        );
+        assert_eq!(viewport.target_texture_id_for_test(surface), old);
+        viewport
+            .set_material_source(
+                changed_hdr.clone(),
+                Viewport3DViewRevision::new(11),
+                view(46.0),
+            )
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        assert!(viewport.capacity_counts_for_test(surface).0 >= 2);
+        let replacement = r024_source(
+            &context,
+            super::three_d_geometry::r024_vertices(),
+            PbrMaterialSource3D::defaults(1, 2),
+            n,
+            false,
+            r024_identity(),
+            2,
+        );
+        let snapshot = replacement.snapshot.clone();
+        let model = replacement.model.clone();
+        let direct = source.direct.as_ref().unwrap();
+        let next_source = Arc::new(MaterialSceneSource3D {
+            snapshot: snapshot.clone(),
+            model: model.clone(),
+            hdr: crate::three_d::hdr::HdrSource3D {
+                revision: 3,
+                ..source.hdr.clone()
+            },
+            samples: n,
+            observe: false,
+            indirect: None,
+            direct: Some(Arc::new(crate::three_d::direct_shadow::DirectSource3D {
+                identity: direct.identity,
+                revision: 2,
+                meters_per_scene_unit: direct.meters_per_scene_unit,
+                directional: direct.directional.clone(),
+                points: direct.points.clone(),
+                spots: direct.spots.clone(),
+                snapshot,
+                model,
+            })),
+        });
+        viewport.set_pbr_timing_for_test(true);
+        viewport
+            .set_material_source(
+                next_source.clone(),
+                Viewport3DViewRevision::new(12),
+                view(48.0),
+            )
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        assert_eq!(viewport.capacity_counts_for_test(surface), (0, 0, 0));
+        assert!(
+            !viewport
+                .pbr_timing_for_test()
+                .unwrap()
+                .raster
+                .capacity_reused
+        );
+        assert!(
+            viewport
+                .capacity_objects_for_test(surface)
+                .unwrap()
+                .staging
+                .is_none()
+        );
+        fresh.on_unmount();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        r024_prepare(&mut viewport, &other_metrics);
+        viewport
+            .set_material_source(next_source, Viewport3DViewRevision::new(13), view(44.0))
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        r024_prepare(&mut viewport, &other_metrics);
+        let one = viewport.capacity_objects_for_test(surface).unwrap();
+        let two = viewport.capacity_objects_for_test(other).unwrap();
+        assert_ne!(one.buffers, two.buffers);
+        assert_ne!(one.bindings, two.bindings);
+        assert_ne!(one.textures, two.textures);
+        assert_ne!(one.staging, two.staging);
+        assert!(one.staging.is_some() && two.staging.is_some());
+        let other_front = viewport.target_texture_id_for_test(other);
+        renderer.resize_render_target(surface, (34, 30)).unwrap();
+        let resized = active_metrics_for_surface(surface, 34, 30, 1.0);
+        r024_prepare(&mut viewport, &resized);
+        assert_eq!(viewport.capacity_counts_for_test(surface), (0, 0, 0));
+        assert_eq!(viewport.target_texture_id_for_test(other), other_front);
+        assert!(viewport.capacity_counts_for_test(other).0 >= 2);
+        let mut inactive = other_metrics;
+        inactive.activity = CustomRenderActivity::Inactive;
+        viewport.prepare_custom_render(&inactive);
+        assert_eq!(viewport.capacity_counts_for_test(other), (0, 0, 0));
+        assert!(viewport.target_texture_id_for_test(other).is_none());
+        drop((objects, reused, fresh_objects, one, two));
+        viewport.on_unmount();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(
+            context
+                .dynamic_state_accounting_for_test()
+                .unwrap()
+                .dynamic_storage_bytes,
+            0
+        );
+        assert_eq!(
+            context
+                .dynamic_state_accounting_for_test()
+                .unwrap()
+                .dynamic_storage_slots,
+            0
+        );
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+        renderer.unregister_render_target(surface).unwrap();
+        renderer.unregister_render_target(other).unwrap();
+        // A one-destination-slot budget cannot borrow the committed slot to
+        // prepare its successor, even when previous GPU work has completed.
+        for (slots, bytes, expected) in [
+            (4, 67_108_864, PolicyBudget3D::DynamicStorageSlots),
+            (64, 30_000, PolicyBudget3D::DynamicStorageBytesPerTarget),
+        ] {
+            let mut policy = PolicyLimits3D::conservative();
+            policy.max_dynamic_storage_slots = slots;
+            policy.max_dynamic_storage_bytes_per_target = bytes;
+            let bounded = Arc::new(Context3D::with_policy(gpu.clone(), policy).unwrap());
+            let bounded_source = r025_source(&bounded, n, 0, 1.0);
+            let mut limited = r024_viewport(bounded.clone(), bounded_source.clone(), view(56.0));
+            let metrics = active_metrics(9900 + u64::from(n), 32, 32, 1.0);
+            r024_prepare(&mut limited, &metrics);
+            let old_front = limited.target_texture_id_for_test(metrics.surface_id);
+            let old_swaps = limited.hdr_swaps_for_test(metrics.surface_id);
+            let before = bounded.dynamic_state_accounting_for_test().unwrap();
+            limited
+                .set_material_source(bounded_source, Viewport3DViewRevision::new(2), view(52.0))
+                .unwrap();
+            limited.prepare_custom_render(&metrics);
+            assert!(matches!(
+                limited.material_failure_for_test(metrics.surface_id),
+                Some(crate::three_d::pbr::PbrError3D::Context(
+                    Context3DError::PolicyBudgetExceeded {
+                        budget,
+                        ..
+                    }
+                )) if *budget == expected
+            ));
+            assert_eq!(
+                limited.target_texture_id_for_test(metrics.surface_id),
+                old_front
+            );
+            assert_eq!(limited.hdr_swaps_for_test(metrics.surface_id), old_swaps);
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            let rolled_back = bounded.dynamic_state_accounting_for_test().unwrap();
+            let staging_bytes = limited
+                .capacity_objects_for_test(metrics.surface_id)
+                .unwrap()
+                .staging
+                .as_ref()
+                .map_or(0, wgpu::Buffer::size);
+            assert_eq!(
+                before.dynamic_storage_slots + u32::from(staging_bytes != 0),
+                rolled_back.dynamic_storage_slots
+            );
+            assert_eq!(
+                before.dynamic_storage_bytes + staging_bytes,
+                rolled_back.dynamic_storage_bytes
+            );
+            limited.on_unmount();
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(
+                bounded
+                    .dynamic_state_accounting_for_test()
+                    .unwrap()
+                    .dynamic_storage_slots,
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn pbr_direct_warm_fov_encoder_abort_submit_custody_n1_n4() {
+    use crate::three_d::hdr::{
+        HdrOutput3D, HdrSubmissionStage3D as Stage, MaterialScenePreparation3D,
+        prepare_material_scene, prepare_material_scene_with_capacity,
+    };
+    let view = |degrees: f32| {
+        ViewDescriptor3::new(
+            r025_view().pose(),
+            PerspectiveProjection::try_finite(degrees.to_radians(), 0.1, 10.0)
+                .unwrap()
+                .into(),
+        )
+    };
+    for n in [1, 4] {
+        for submitted in [false, true] {
+            for observe_completion in [true, false] {
+                let renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+                assert_eq!(
+                    renderer.headless_adapter_for_test().backend,
+                    wgpu::Backend::Metal
+                );
+                let gpu = renderer.gpu_resources();
+                let queue = Arc::downgrade(&gpu.queue);
+                let device = Arc::downgrade(&gpu.device);
+                let context = Context3D::new(gpu.clone()).unwrap();
+                let source = r025_source(&context, n, 0, 1.0);
+                let mut output = HdrOutput3D::new(&context, 32, 32, n, &source.hdr).unwrap();
+                let mut current = None;
+                let mut first = prepare_material_scene(
+                    &context,
+                    source.clone(),
+                    view(56.0),
+                    view(56.0).pose().translation(),
+                    (32, 32),
+                    None,
+                    None,
+                )
+                .unwrap();
+                output
+                    .render(&source.hdr, |encoder, scene, depth| {
+                        first.encode(None, encoder, scene, depth)
+                    })
+                    .unwrap();
+                first.commit(&mut current);
+                let old_front = output.front_for_test().clone();
+                let old_pixel = observe_completion.then(|| read_r027_fp16(&old_front, &gpu));
+                let mut capacity = None;
+                let mut capacity_budget = None;
+                let mut candidate = prepare_material_scene_with_capacity(
+                    &context,
+                    source.clone(),
+                    view(52.0),
+                    view(56.0).pose().translation(),
+                    (32, 32),
+                    &mut current,
+                    &mut capacity,
+                    &mut capacity_budget,
+                    None,
+                )
+                .unwrap();
+                let completion = candidate
+                    .encoder_completion()
+                    .expect("real selected warm writer");
+                let before = custom_render_audit::snapshot();
+                let mut invalid_hdr = source.hdr.clone();
+                invalid_hdr.exposure_ev = f32::NAN;
+                let untouched = output.render_encoder_bound(
+                    &invalid_hdr,
+                    completion.clone(),
+                    |_, _, _, _, _| panic!("prewrite error invoked writer"),
+                );
+                assert!(matches!(untouched, Err((_, Stage::BeforeWrites))));
+                assert_eq!(
+                    before.custom_submissions,
+                    custom_render_audit::snapshot().custom_submissions
+                );
+                assert!(!completion.submitted());
+                let sentinel = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("selected upload abandoned-encoder witness"),
+                    size: 64,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                });
+                let staging = match &candidate {
+                    MaterialScenePreparation3D::New(p) => {
+                        p.capacity_objects_for_test().unwrap().staging.unwrap()
+                    }
+                    _ => panic!("selected candidate must own its capacity generation"),
+                };
+                let owner = std::cell::RefCell::new(Some(renderer));
+                let before = custom_render_audit::snapshot();
+                let swaps = output.swaps_for_test();
+                let result = output.render_encoder_bound_interposed_for_test(
+                    &source.hdr,
+                    completion.clone(),
+                    |encoder, scene, depth, tone, bytes| {
+                        candidate.encode_encoder_bound(encoder, scene, depth, tone, bytes);
+                        // This test-only copy witnesses the actual staging content
+                        // in the same encoder as every selected production upload.
+                        encoder.copy_buffer_to_buffer(&staging, 0, &sentinel, 0, 64);
+                    },
+                    || {
+                        if !submitted {
+                            drop(owner.borrow_mut().take());
+                        }
+                    },
+                    || {
+                        if submitted {
+                            drop(owner.borrow_mut().take());
+                        }
+                    },
+                );
+                assert!(
+                    matches!(result, Err((_, stage)) if stage == if submitted { Stage::SubmittedSwappedUnpublished } else { Stage::WritesQueuedNoFrameSubmit })
+                );
+                let after = custom_render_audit::snapshot();
+                assert_eq!(
+                    after.custom_submissions - before.custom_submissions,
+                    u64::from(submitted)
+                );
+                assert_eq!(output.swaps_for_test() - swaps, u64::from(submitted));
+                assert_eq!(after.custom_registrations, before.custom_registrations);
+                assert_eq!(completion.submitted(), submitted);
+                assert!(!output.is_live());
+                drop(candidate);
+                drop(current);
+                drop(capacity);
+                drop(capacity_budget);
+                drop(output);
+                if submitted && !completion.complete() {
+                    assert!(
+                        context
+                            .dynamic_state_accounting_for_test()
+                            .unwrap()
+                            .dynamic_storage_slots
+                            > 0,
+                        "uncompleted submitted destination/staging charge released early"
+                    );
+                }
+                if observe_completion {
+                    let actual = read_r027_upload_bytes(&gpu, &sentinel);
+                    let mut expected = [0u8; 64];
+                    if submitted {
+                        expected[..16]
+                            .copy_from_slice(bytemuck::bytes_of(&[1.0f32, 0.0, 0.0, 0.0]));
+                        let vb = crate::three_d::direct_shadow::metric_view(
+                            view(52.0),
+                            view(56.0).pose().translation(),
+                            1.0,
+                            32,
+                            32,
+                        )
+                        .unwrap();
+                        expected[16..].copy_from_slice(&bytemuck::bytes_of(&vb)[..48]);
+                    }
+                    assert_eq!(
+                        actual, expected,
+                        "unrelated submit executed an abandoned candidate"
+                    );
+                    assert_eq!(
+                        read_r027_fp16(&old_front, &gpu).map(f32::to_bits),
+                        old_pixel.unwrap().map(f32::to_bits)
+                    );
+                    assert_eq!(
+                        context
+                            .dynamic_state_accounting_for_test()
+                            .unwrap()
+                            .dynamic_storage_slots,
+                        0
+                    );
+                    assert_eq!(context.target_charges_for_test(), (0, 0));
+                }
+                drop((
+                    staging, sentinel, old_front, completion, source, context, gpu,
+                ));
+                // No completion poll in this control. Callback-held custody may
+                // retain native handles, but must not retain Queue/Context Arcs.
+                assert!(
+                    queue.upgrade().is_none(),
+                    "completion payload retained its own Queue"
+                );
+                assert!(
+                    device.upgrade().is_none(),
+                    "completion payload retained its Device/Context"
+                );
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                    "PBR_CAPACITY_CUSTODY N{n} submitted={submitted} observed={observe_completion} submit_delta={} swap_delta={} registration_delta=0 no_arc_cycle=true\n", u64::from(submitted), u64::from(submitted))).unwrap();
+            }
+        }
+    }
+}
+
 pub(super) fn r025_source(
     context: &Context3D,
     n: u32,
