@@ -2148,22 +2148,33 @@ fn plane(
     }
     Ok(p)
 }
-fn packed_dot(row: [f32; 4], x: [Interval; 4]) -> Result<Interval, Interval> {
-    let possible_flush = |a: Interval| {
-        let normal = f64::from(f32::MIN_POSITIVE);
-        if a.lo < normal && a.hi > -normal {
-            Interval {
-                lo: a.lo.min(0.0),
-                hi: a.hi.max(0.0),
-            }
-        } else {
-            a
+fn packed_possible_flush(a: Interval) -> Interval {
+    let normal = f64::from(f32::MIN_POSITIVE);
+    if a.lo < normal && a.hi > -normal {
+        Interval {
+            lo: a.lo.min(0.0),
+            hi: a.hi.max(0.0),
         }
-    };
+    } else {
+        a
+    }
+}
+
+fn packed_dot(row: [f32; 4], x: [Interval; 4]) -> Result<Interval, Interval> {
+    packed_dot_coefficients(
+        |j| packed_possible_flush(Interval::point(f64::from(row[j]))),
+        x,
+    )
+}
+
+fn packed_dot_coefficients(
+    coefficient: impl Fn(usize) -> Interval,
+    x: [Interval; 4],
+) -> Result<Interval, Interval> {
     let mut value = Interval::point(0.0);
     let mut magnitude = Interval::point(0.0);
     for j in 0..4 {
-        let term = possible_flush(Interval::point(f64::from(row[j]))).mul(possible_flush(x[j]));
+        let term = coefficient(j).mul(packed_possible_flush(x[j]));
         value = value.add(term);
         magnitude = magnitude.add(Interval::point(term.abs()));
     }
@@ -2181,6 +2192,54 @@ fn packed_dot(row: [f32; 4], x: [Interval; 4]) -> Result<Interval, Interval> {
     } else {
         Err(result)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn projection_dot_bits_for_test(
+    row: [f32; 4],
+    input: [[f64; 2]; 4],
+) -> [Result<[u64; 2], [u64; 2]>; 3] {
+    // Independent prior scalar expression, including its original flush closure.
+    let original = |row: [f32; 4], x: [Interval; 4]| {
+        let possible_flush = |a: Interval| {
+            let normal = f64::from(f32::MIN_POSITIVE);
+            if a.lo < normal && a.hi > -normal {
+                Interval {
+                    lo: a.lo.min(0.0),
+                    hi: a.hi.max(0.0),
+                }
+            } else {
+                a
+            }
+        };
+        let mut value = Interval::point(0.0);
+        let mut magnitude = Interval::point(0.0);
+        for j in 0..4 {
+            let term = possible_flush(Interval::point(f64::from(row[j]))).mul(possible_flush(x[j]));
+            value = value.add(term);
+            magnitude = magnitude.add(Interval::point(term.abs()));
+        }
+        let u = 2.0_f64.powi(-24);
+        let gamma7 = ((7.0 * u) / (1.0 - 7.0 * u)).next_up();
+        let roundoff = Interval::point(gamma7)
+            .mul(magnitude)
+            .add(Interval::point(7.0 * f64::from(f32::MIN_POSITIVE)))
+            .hi;
+        let result = value.expand(roundoff);
+        if result.finite() && result.abs() <= f64::from(f32::MAX) {
+            Ok(result)
+        } else {
+            Err(result)
+        }
+    };
+    let input = input.map(|[lo, hi]| Interval { lo, hi });
+    let prepared = row.map(|v| packed_possible_flush(Interval::point(f64::from(v))));
+    [
+        original(row, input),
+        packed_dot(row, input),
+        packed_dot_coefficients(|j| prepared[j], input),
+    ]
+    .map(|v| v.map(Interval::bits).map_err(Interval::bits))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2299,12 +2358,58 @@ pub(crate) fn qualify_uv_domain_with_objects(
     cached: Option<&ObjectRelativePacket3D>,
     #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut UvDomainTiming3D>,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
+    qualify_uv_domain_with_objects_impl::<true>(
+        geometry,
+        object,
+        projection,
+        extent,
+        role_extent,
+        context,
+        cached,
+        #[cfg(any(test, feature = "test-harness"))]
+        timing,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn qualify_uv_projection_control_for_test<const PREPARED_PROJECTION: bool>(
+    geometry: &super::pbr::PbrGeometryLease3D,
+    object: [[f32; 4]; 4],
+    projection: [[f32; 4]; 4],
+    extent: (u32, u32),
+    role_extent: [u32; 2],
+    context: UvDomainContext3D,
+    cached: Option<&ObjectRelativePacket3D>,
+    timing: Option<&mut UvDomainTiming3D>,
+) -> Result<UvDomainSummary3D, PbrError3D> {
+    qualify_uv_domain_with_objects_impl::<PREPARED_PROJECTION>(
+        geometry,
+        object,
+        projection,
+        extent,
+        role_extent,
+        context,
+        cached,
+        timing,
+    )
+}
+
+fn qualify_uv_domain_with_objects_impl<const PREPARED_PROJECTION: bool>(
+    geometry: &super::pbr::PbrGeometryLease3D,
+    object: [[f32; 4]; 4],
+    projection: [[f32; 4]; 4],
+    extent: (u32, u32),
+    role_extent: [u32; 2],
+    context: UvDomainContext3D,
+    cached: Option<&ObjectRelativePacket3D>,
+    #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut UvDomainTiming3D>,
+) -> Result<UvDomainSummary3D, PbrError3D> {
     let access = cached
         .filter(|p| p.complete && p.matches(geometry, object, context))
         .map_or(ObjectRelativeAccess3D::None, |p| {
             ObjectRelativeAccess3D::Read(&p.corners)
         });
-    qualify_uv_domain_impl(
+    qualify_uv_domain_impl::<PREPARED_PROJECTION>(
         &geometry.data.source,
         object,
         projection,
@@ -2334,7 +2439,7 @@ pub(crate) fn capture_uv_object_intervals(
     } else {
         ObjectRelativeAccess3D::None
     };
-    let result = qualify_uv_domain_impl(
+    let result = qualify_uv_domain_impl::<true>(
         &geometry.data.source,
         object,
         projection,
@@ -2363,6 +2468,7 @@ pub(crate) struct UvDomainTiming3D {
     pub complete: bool,
     pub object_dot_calls: usize,
     pub projection_dot_calls: usize,
+    pub projection_coefficient_preparations: usize,
     pub object_corner_reuses: usize,
 }
 
@@ -2445,7 +2551,7 @@ pub(crate) fn qualify_uv_domain(
     role_extent: [u32; 2],
     context: UvDomainContext3D,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
-    qualify_uv_domain_impl(
+    qualify_uv_domain_impl::<true>(
         geometry,
         object,
         projection,
@@ -2471,7 +2577,7 @@ pub(crate) fn qualify_uv_domain_with_timing(
     if timing.is_none() {
         return qualify_uv_domain(geometry, object, projection, extent, role_extent, context);
     }
-    qualify_uv_domain_impl(
+    qualify_uv_domain_impl::<true>(
         geometry,
         object,
         projection,
@@ -2483,7 +2589,7 @@ pub(crate) fn qualify_uv_domain_with_timing(
     )
 }
 
-fn qualify_uv_domain_impl(
+fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool>(
     geometry: &super::geometry::PbrGeometrySource3D,
     object: [[f32; 4]; 4],
     projection: [[f32; 4]; 4],
@@ -2531,20 +2637,46 @@ fn qualify_uv_domain_impl(
     if role_extent.contains(&0) {
         return Err(invalid("selected-role extent > 0", None, &template));
     }
-    let dot = |m: [[f32; 4]; 4],
-               x: [Interval; 4],
-               #[cfg(any(test, feature = "test-harness"))] mut calls: Option<&mut usize>|
-     -> Result<[Interval; 4], (usize, Interval)> {
-        let mut out = [Interval::point(0.0); 4];
-        for i in 0..4 {
-            #[cfg(any(test, feature = "test-harness"))]
-            if let Some(n) = calls.as_deref_mut() {
-                *n += 1;
+    let projection_coefficients: Option<[[Interval; 4]; 4]> = PREPARED_PROJECTION.then(|| {
+        std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                packed_possible_flush(Interval::point(f64::from(projection[j][i])))
+            })
+        })
+    });
+    #[cfg(any(test, feature = "test-harness"))]
+    if let Some(c) = clock.as_mut() {
+        c.record.projection_coefficient_preparations = if PREPARED_PROJECTION { 16 } else { 0 };
+    }
+    let dot =
+        |m: [[f32; 4]; 4],
+         x: [Interval; 4],
+         coefficients: Option<&[[Interval; 4]; 4]>,
+         #[cfg(any(test, feature = "test-harness"))] projection: bool,
+         #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut UvDomainTiming3D>|
+         -> Result<[Interval; 4], (usize, Interval)> {
+            let mut out = [Interval::point(0.0); 4];
+            for i in 0..4 {
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(t) = timing.as_deref_mut() {
+                    if projection {
+                        t.projection_dot_calls += 1;
+                        if coefficients.is_none() {
+                            t.projection_coefficient_preparations += 4;
+                        }
+                    } else {
+                        t.object_dot_calls += 1;
+                    }
+                }
+                out[i] = if let Some(rows) = coefficients {
+                    packed_dot_coefficients(|j| rows[i][j], x)
+                } else {
+                    packed_dot(std::array::from_fn(|j| m[j][i]), x)
+                }
+                .map_err(|v| (i, v))?;
             }
-            out[i] = packed_dot(std::array::from_fn(|j| m[j][i]), x).map_err(|v| (i, v))?;
-        }
-        Ok(out)
-    };
+            Ok(out)
+        };
     let u = 2.0_f64.powi(-24);
     let rounding_factor = Interval::point(1.0)
         .div(Interval::point(1.0 - u))
@@ -2631,8 +2763,11 @@ fn qualify_uv_domain_impl(
                 dot(
                     object,
                     p.map(|v| Interval::point(f64::from(v))),
+                    None,
                     #[cfg(any(test, feature = "test-harness"))]
-                    clock.as_mut().map(|c| &mut c.record.object_dot_calls),
+                    false,
+                    #[cfg(any(test, feature = "test-harness"))]
+                    clock.as_mut().map(|c| &mut c.record),
                 )
                 .map_err(|(axis, bounds)| {
                     evidence.axis = Some(axis as u8);
@@ -2656,8 +2791,11 @@ fn qualify_uv_domain_impl(
             clip[i] = dot(
                 projection,
                 relative,
+                projection_coefficients.as_ref(),
                 #[cfg(any(test, feature = "test-harness"))]
-                clock.as_mut().map(|c| &mut c.record.projection_dot_calls),
+                true,
+                #[cfg(any(test, feature = "test-harness"))]
+                clock.as_mut().map(|c| &mut c.record),
             )
             .map_err(|(axis, bounds)| {
                 evidence.axis = Some(axis as u8);

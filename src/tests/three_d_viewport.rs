@@ -785,8 +785,65 @@ fn consumer_pbr_source(
 fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
     use crate::three_d::mip_sampling::{
         ObjectRelativePacket3D, UvDomainContext3D, UvDomainTiming3D, capture_uv_object_intervals,
-        qualify_uv_domain, qualify_uv_domain_with_objects,
+        projection_dot_bits_for_test, qualify_uv_domain, qualify_uv_domain_with_objects,
+        qualify_uv_projection_control_for_test,
     };
+    let coefficients = [
+        0.0,
+        -0.0,
+        f32::from_bits(1),
+        -f32::from_bits(1),
+        f32::from_bits(0x007f_ffff),
+        -f32::from_bits(0x007f_ffff),
+        f32::MIN_POSITIVE,
+        -f32::MIN_POSITIVE,
+        1.0,
+        -1.0,
+        3.5,
+        f32::MAX,
+        -f32::MAX,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::from_bits(0x7fc1_2345),
+        f32::from_bits(0xffc5_4321),
+    ];
+    let inputs = [
+        [[0.0, 0.0], [-0.0, -0.0], [-0.0, 0.0], [1.0, 1.0]],
+        [[1.0, 1.0], [-2.0, -2.0], [0.75, 0.75], [1.0, 1.0]],
+        [[-1.0, 1.0], [0.0, 2.0], [-0.5, -0.25], [1.0, 1.0]],
+        [
+            [0.0, f64::from(f32::MIN_POSITIVE)],
+            [-f64::from(f32::MIN_POSITIVE), 0.0],
+            [f64::from_bits(1), f64::from_bits(1)],
+            [1.0, 1.0],
+        ],
+        [[f64::from(f32::MAX); 2]; 4],
+        [[f64::MAX; 2]; 4],
+        [[f64::INFINITY; 2]; 4],
+    ];
+    for coefficient in coefficients {
+        for row in [
+            [coefficient; 4],
+            [coefficient, 1.0, -1.0, -0.0],
+            [0.0, -coefficient, coefficient, 1.0],
+        ] {
+            for input in inputs {
+                let [original, scalar, prepared] = projection_dot_bits_for_test(row, input);
+                assert_eq!(
+                    scalar,
+                    original,
+                    "factored scalar row bits {:?}",
+                    row.map(f32::to_bits)
+                );
+                assert_eq!(
+                    prepared,
+                    original,
+                    "prepared row bits {:?}",
+                    row.map(f32::to_bits)
+                );
+            }
+        }
+    }
     let renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
     let gpu = renderer.gpu_resources();
     let context = Context3D::new(gpu).unwrap();
@@ -889,6 +946,67 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 full
             );
             assert!(full.is_ok());
+            let mut scalar_timing = UvDomainTiming3D::default();
+            let scalar = qualify_uv_projection_control_for_test::<false>(
+                &geometry,
+                identity,
+                projection,
+                (192, 128),
+                [1024; 2],
+                at,
+                Some(&memo),
+                Some(&mut scalar_timing),
+            );
+            assert_eq!(scalar, full);
+            assert_eq!(record.counts, scalar_timing.counts);
+            assert_eq!(record.projection_coefficient_preparations, 16);
+            assert_eq!(scalar_timing.projection_coefficient_preparations, 96);
+            assert_eq!(scalar_timing.object_dot_calls, 0);
+            // Each mode uses the same six original corners, object capture,
+            // projection and qualifier. Only coefficient preparation differs.
+            let mut samples = [[std::time::Duration::ZERO; 128]; 2];
+            for iteration in 0..128 {
+                for mode in [iteration & 1, 1 - (iteration & 1)] {
+                    let input = std::hint::black_box(&geometry);
+                    let projection = std::hint::black_box(projection);
+                    let start = std::time::Instant::now();
+                    let result = if mode == 0 {
+                        qualify_uv_projection_control_for_test::<false>(
+                            input,
+                            identity,
+                            projection,
+                            (192, 128),
+                            [1024; 2],
+                            at,
+                            Some(&memo),
+                            None,
+                        )
+                    } else {
+                        qualify_uv_projection_control_for_test::<true>(
+                            input,
+                            identity,
+                            projection,
+                            (192, 128),
+                            [1024; 2],
+                            at,
+                            Some(&memo),
+                            None,
+                        )
+                    };
+                    samples[mode][iteration] = start.elapsed();
+                    assert_eq!(result, full);
+                }
+            }
+            for (mode, mut values) in samples.into_iter().enumerate() {
+                values.sort_unstable();
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                    "R028_PROJECTION_COEFFICIENT_CONTROL indexed={:?} fov={} mode={} calls=128 triangles_per_call=2 corners_per_call=6 internal_clocks=false min_ns={} median_low_ns={} median_high_ns={} p95_ns={} max_ns={} sum_ns={} coefficient_preparations={} summary_equal=true\n",
+                    geometry.handle, fov, if mode == 0 { "scalar" } else { "prepared" },
+                    values[0].as_nanos(), values[63].as_nanos(), values[64].as_nanos(),
+                    values[121].as_nanos(), values[127].as_nanos(),
+                    values.iter().copied().sum::<std::time::Duration>().as_nanos(),
+                    if mode == 0 { 96 } else { 16 })).unwrap();
+            }
             assert_eq!(
                 (
                     record.object_dot_calls,
@@ -919,6 +1037,19 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 key,
             );
             let mut record = UvDomainTiming3D::default();
+            assert_eq!(
+                qualify_uv_projection_control_for_test::<false>(
+                    &geometry,
+                    object,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    key,
+                    Some(&memo),
+                    None
+                ),
+                full
+            );
             assert_eq!(
                 qualify_uv_domain_with_objects(
                     &geometry,
@@ -974,6 +1105,30 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             full
         );
         assert_eq!(record.object_corner_reuses, 0);
+        for (extent, role_extent) in [((0, 128), [1024; 2]), ((192, 128), [0, 1024])] {
+            let scalar = qualify_uv_projection_control_for_test::<false>(
+                &geometry,
+                identity,
+                identity,
+                extent,
+                role_extent,
+                at,
+                Some(&memo),
+                None,
+            );
+            let prepared = qualify_uv_projection_control_for_test::<true>(
+                &geometry,
+                identity,
+                identity,
+                extent,
+                role_extent,
+                at,
+                Some(&memo),
+                None,
+            );
+            assert_eq!(scalar, prepared);
+            assert!(prepared.is_err());
+        }
         // A failed capture never turns its partially computed corners into proof.
         let mut invalid = identity;
         invalid[0][0] = f32::MAX;
