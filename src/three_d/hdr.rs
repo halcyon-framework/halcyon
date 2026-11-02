@@ -76,6 +76,15 @@ pub(crate) enum HdrError3D {
     Shader(String),
 }
 
+/// Writer progress only. No stage certifies GPU completion or resource reuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HdrSubmissionStage3D {
+    BeforeWrites,
+    WritesQueuedNoFrameSubmit,
+    SubmittedSwappedUnpublished,
+    Published,
+}
+
 fn budget(kind: PolicyBudget3D, requested: u64, maximum: u64) -> Result<(), HdrError3D> {
     if requested > maximum {
         return Err(Context3DError::PolicyBudgetExceeded {
@@ -457,16 +466,57 @@ impl HdrOutput3D {
         source: &HdrSource3D,
         write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
     ) -> Result<(), HdrError3D> {
+        self.render_with_submission_stage(source, write_scene)
+            .map(|_| ())
+            .map_err(|(error, _)| error)
+    }
+
+    pub(crate) fn render_with_submission_stage(
+        &mut self,
+        source: &HdrSource3D,
+        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+    ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
+        self.render_staged(
+            source,
+            write_scene,
+            #[cfg(test)]
+            || {},
+            #[cfg(test)]
+            || {},
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_interposed_for_test(
+        &mut self,
+        source: &HdrSource3D,
+        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+        before_submit: impl FnOnce(),
+        before_registration: impl FnOnce(),
+    ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
+        self.render_staged(source, write_scene, before_submit, before_registration)
+    }
+
+    fn render_staged(
+        &mut self,
+        source: &HdrSource3D,
+        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+        #[cfg(test)] after_encode: impl FnOnce(),
+        #[cfg(test)] after_submit: impl FnOnce(),
+    ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
+        use HdrSubmissionStage3D::{
+            BeforeWrites, Published, SubmittedSwappedUnpublished, WritesQueuedNoFrameSubmit,
+        };
         #[cfg(any(test, feature = "test-harness"))]
         let timing_start = self.timing.as_ref().map(|_| std::time::Instant::now());
-        let e = source.exposure()?;
+        let e = source.exposure().map_err(|error| (error, BeforeWrites))?;
         let pass = self
             .pass
             .as_mut()
-            .ok_or(HdrError3D::Target("retired output"))?;
+            .ok_or((HdrError3D::Target("retired output"), BeforeWrites))?;
         let mut frame: CustomRenderFrame = pass
             .begin_frame(Some("Halcyon R027 scene -> tone"))
-            .map_err(|_| HdrError3D::Target("retired renderer/target"))?;
+            .map_err(|_| (HdrError3D::Target("retired renderer/target"), BeforeWrites))?;
         let work = self.work.as_ref().expect("live HDR work");
         let values = [e, 0.0, 0.0, 0.0];
         self.gpu
@@ -495,8 +545,25 @@ impl HdrOutput3D {
         }
         #[cfg(any(test, feature = "test-harness"))]
         let before_submit = timing_start.map(|start| start.elapsed());
-        pass.submit_and_swap(frame)
-            .map_err(|_| HdrError3D::Target("renderer retired before output publication"))?;
+        #[cfg(test)]
+        after_encode();
+        let swaps_before = pass.swap_count();
+        if pass.submit_and_swap_deferred_registration(frame).is_err() {
+            debug_assert_eq!(pass.swap_count(), swaps_before);
+            return Err((
+                HdrError3D::Target("renderer retired before output publication"),
+                WritesQueuedNoFrameSubmit,
+            ));
+        }
+        debug_assert_eq!(pass.swap_count().wrapping_sub(swaps_before), 1);
+        #[cfg(test)]
+        after_submit();
+        pass.queue_front_registration().map_err(|_| {
+            (
+                HdrError3D::Target("renderer retired before output publication"),
+                SubmittedSwappedUnpublished,
+            )
+        })?;
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start), Some(before)) =
             (self.timing.as_mut(), timing_start, before_submit)
@@ -505,7 +572,7 @@ impl HdrOutput3D {
             t.submit_swap_cpu = start.elapsed() - before;
             t.complete = true;
         }
-        Ok(())
+        Ok(Published)
     }
 
     #[cfg(any(test, feature = "test-harness"))]

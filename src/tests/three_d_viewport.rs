@@ -10639,6 +10639,188 @@ fn read_r027_fp16_at(
     result
 }
 
+fn r027_submission_stage_controls(renderer: &mut WgpuRenderer, context: &Context3D, n: u32) {
+    use crate::three_d::hdr::{HdrOutput3D, HdrProofSceneWriter3D, HdrSubmissionStage3D as Stage};
+    let gpu = renderer.gpu_resources();
+    let fixture = R027SceneFixture::new(context, n, 1, [[4.0, 2.0, 1.0]; 4], 1, 0.0);
+    let mut output = HdrOutput3D::new(context, 32, 32, n, &fixture.source).unwrap();
+    let id = output.texture_id();
+    let before = custom_render_audit::snapshot();
+    let event_start = custom_render_audit::events().len();
+    assert_eq!(
+        output.render_with_submission_stage(&fixture.source, |e, s, d| fixture.encode(e, s, d)),
+        Ok(Stage::Published)
+    );
+    let published = custom_render_audit::snapshot();
+    assert_eq!(published.custom_submissions, before.custom_submissions + 1);
+    assert_eq!(
+        published.custom_registrations,
+        before.custom_registrations + 1
+    );
+    assert_eq!(
+        published.custom_command_encoders,
+        before.custom_command_encoders + 1
+    );
+    assert_eq!(output.swaps_for_test(), 1);
+    assert_eq!(
+        &custom_render_audit::events()[event_start..],
+        &[
+            CustomRenderAuditEvent::Submission,
+            CustomRenderAuditEvent::Registration
+        ]
+    );
+    let staged_pixel = read_r027_fp16(output.front_for_test(), &gpu);
+    renderer.drain_pending_image_registrations();
+    let staged_image = renderer.render_registered_image_pixel_for_test(
+        id,
+        [16.5 / 32.0; 2],
+        [1.0; 4],
+        wgpu::Color::WHITE,
+    );
+    let before = custom_render_audit::snapshot();
+    output
+        .render(&fixture.source, |e, s, d| fixture.encode(e, s, d))
+        .unwrap();
+    let wrapped = custom_render_audit::snapshot();
+    assert_eq!(wrapped.custom_submissions, before.custom_submissions + 1);
+    assert_eq!(
+        wrapped.custom_registrations,
+        before.custom_registrations + 1
+    );
+    assert_eq!(output.swaps_for_test(), 2);
+    assert_eq!(output.texture_id(), id);
+    assert_eq!(
+        read_r027_fp16(output.front_for_test(), &gpu).map(f32::to_bits),
+        staged_pixel.map(f32::to_bits)
+    );
+    renderer.drain_pending_image_registrations();
+    assert_eq!(
+        renderer.render_registered_image_pixel_for_test(
+            id,
+            [16.5 / 32.0; 2],
+            [1.0; 4],
+            wgpu::Color::WHITE,
+        ),
+        staged_image
+    );
+    let mut invalid = fixture.source.clone();
+    invalid.exposure_ev = 17.0;
+    let expected = invalid.exposure().unwrap_err();
+    let before = custom_render_audit::snapshot();
+    for _ in 0..2 {
+        assert_eq!(
+            output.render_with_submission_stage(&invalid, |_, _, _| panic!("invalid source wrote")),
+            Err((expected.clone(), Stage::BeforeWrites))
+        );
+        assert_eq!(
+            output.render(&invalid, |_, _, _| panic!("invalid source wrote")),
+            Err(expected.clone())
+        );
+    }
+    assert_eq!(custom_render_audit::snapshot(), before);
+    assert_eq!(output.swaps_for_test(), 2);
+    assert_eq!(
+        output.render_with_submission_stage(&fixture.source, |e, s, d| fixture.encode(e, s, d)),
+        Ok(Stage::Published)
+    );
+    assert_eq!(
+        output.swaps_for_test(),
+        3,
+        "valid source recovers under the same live owner"
+    );
+    std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+        "R027 SUBMISSION STAGES N{n}: PUBLISHED frame submits=1 swaps=1 registrations=1; wrapper FP16={staged_pixel:?} Image={staged_image:?} exact; repeated BEFORE_WRITES source errors unchanged, valid recovery checked\n",
+    )).unwrap();
+    drop(output);
+    renderer.drain_pending_image_registrations();
+
+    for close_after_submit in [false, true] {
+        let mut owner = Some(
+            pollster::block_on(WgpuRenderer::new_headless()).expect("actual HDR stage Device"),
+        );
+        let gpu = owner.as_ref().unwrap().gpu_resources();
+        let context = Context3D::new(gpu.clone()).unwrap();
+        let fixture = R027SceneFixture::new(&context, n, 1, [[4.0, 2.0, 1.0]; 4], 1, 0.0);
+        let mut output = HdrOutput3D::new(&context, 32, 32, n, &fixture.source).unwrap();
+        let material = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("R027 stage-control material writes"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let block = PbrMaterialSource3D::defaults(1, 1).block();
+        let called = std::cell::Cell::new(false);
+        let before = custom_render_audit::snapshot();
+        let owner = std::cell::RefCell::new(owner.take());
+        let result = output.render_interposed_for_test(
+            &fixture.source,
+            |e, s, d| {
+                called.set(true);
+                gpu.queue
+                    .write_buffer(&material, 0, bytemuck::bytes_of(&block));
+                fixture.encode(e, s, d);
+            },
+            || {
+                if !close_after_submit {
+                    drop(owner.borrow_mut().take());
+                }
+            },
+            || {
+                if close_after_submit {
+                    drop(owner.borrow_mut().take());
+                }
+            },
+        );
+        let stage = if close_after_submit {
+            Stage::SubmittedSwappedUnpublished
+        } else {
+            Stage::WritesQueuedNoFrameSubmit
+        };
+        assert_eq!(
+            result,
+            Err((
+                crate::three_d::hdr::HdrError3D::Target(
+                    "renderer retired before output publication"
+                ),
+                stage
+            ))
+        );
+        assert!(called.get(), "the actual writer queued its material bytes");
+        let after = custom_render_audit::snapshot();
+        let submits = u64::from(close_after_submit);
+        assert_eq!(
+            after.custom_submissions,
+            before.custom_submissions + submits
+        );
+        assert_eq!(after.custom_registrations, before.custom_registrations);
+        assert_eq!(
+            after.custom_command_encoders,
+            before.custom_command_encoders + 1
+        );
+        assert_eq!(output.swaps_for_test(), submits);
+        assert!(!output.is_live(), "closed owner has no sampleable output");
+        let before = custom_render_audit::snapshot();
+        let expected = crate::three_d::hdr::HdrError3D::Target("retired renderer/target");
+        for _ in 0..2 {
+            assert_eq!(
+                output.render_with_submission_stage(&fixture.source, |_, _, _| panic!(
+                    "closed owner wrote"
+                )),
+                Err((expected.clone(), Stage::BeforeWrites))
+            );
+            assert_eq!(
+                output.render(&fixture.source, |_, _, _| panic!("closed owner wrote")),
+                Err(expected.clone())
+            );
+        }
+        assert_eq!(custom_render_audit::snapshot(), before);
+        assert_eq!(output.swaps_for_test(), submits);
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R027 SUBMISSION STAGES N{n}: controlled renderer close stage={stage:?} writer_called=true Tone16+Material64 queued; actual frame submits={submits} swaps={submits} registrations=0; repeated closed-owner errors BEFORE_WRITES, no flush/recycle/completion assertion\n",
+        )).unwrap();
+    }
+}
+
 #[test]
 fn r027_actual_n1_n4_tone_fp16_and_target_bound_image_composition() {
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
@@ -10679,6 +10861,9 @@ fn r027_actual_n1_n4_tone_fp16_and_target_bound_image_composition() {
         (1, 1, [[60000.0; 3]; 4], 16.0, [1.0; 4]),
     ];
     for (case, (n, k, colors, ev, expected)) in cases.into_iter().enumerate() {
+        if case < 2 {
+            r027_submission_stage_controls(&mut renderer, &context, n);
+        }
         let samples = SampleCount3D::try_new(n).unwrap();
         let fixture = R027SceneFixture::new(&context, n, case as u64 + 1, colors, k, ev);
         let viewport = r027_viewport(context.clone(), samples, fixture);
