@@ -1623,6 +1623,189 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             .is_err(),
         "clamped sampler cannot certify missing spot PCF footprint"
     );
+    // Retain only source-owned results. Compare a cached path against complete
+    // source requalification, including every packed output and depth witness.
+    {
+        use crate::three_d::direct_shadow::{DirectFrame3D, DirectSource3D};
+        use crate::three_d::pbr::MaterialSceneSource3D;
+        let assert_frame = |fresh: &DirectFrame3D, retained: &DirectFrame3D| {
+            assert_eq!(
+                bytemuck::bytes_of(&fresh.light),
+                bytemuck::bytes_of(&retained.light)
+            );
+            assert_eq!(
+                bytemuck::bytes_of(&fresh.transforms),
+                bytemuck::bytes_of(&retained.transforms)
+            );
+            assert_eq!(fresh.active_faces, retained.active_faces);
+            assert_eq!(fresh.depth_proofs.len(), retained.depth_proofs.len());
+            for (a, b) in fresh.depth_proofs.iter().zip(&retained.depth_proofs) {
+                assert_eq!(a.t.to_bits(), b.t.to_bits());
+                assert_eq!(a.row.map(f32::to_bits), b.row.map(f32::to_bits));
+                assert_eq!(a.range.map(f64::to_bits), b.range.map(f64::to_bits));
+                assert_eq!(
+                    a.corners.map(|c| c.map(f64::to_bits)),
+                    b.corners.map(|c| c.map(f64::to_bits))
+                );
+            }
+        };
+        let scene = super::three_d_viewport::r025_source(&context, 1, 0, 1.0);
+        let direct = scene.direct.as_ref().unwrap();
+        let origin = WorldPoint3::origin();
+        let (initial, qualified) = direct
+            .prepare_frame_with_qualified_source(&scene, view, origin, 32, 32, None)
+            .unwrap();
+        let qualified = qualified.expect("cold source must be fully qualified");
+        assert_frame(
+            &direct.prepare_frame(&scene, view, origin, 32, 32).unwrap(),
+            &initial,
+        );
+        assert!(qualified.matches(&context, &scene, origin));
+        for degrees in [52.0f32, 48.0, 44.0, 48.0] {
+            let changed_view = ViewDescriptor3::new(
+                view.pose(),
+                crate::three_d::PerspectiveProjection::try_new(
+                    degrees.to_radians(),
+                    0.1,
+                    crate::three_d::PerspectiveFar::Finite(10.0),
+                )
+                .unwrap()
+                .into(),
+            );
+            let fresh = direct
+                .prepare_frame(&scene, changed_view, origin, 32, 32)
+                .unwrap();
+            let (retained, replacement) = direct
+                .prepare_frame_with_qualified_source(
+                    &scene,
+                    changed_view,
+                    origin,
+                    32,
+                    32,
+                    Some(&qualified),
+                )
+                .unwrap();
+            assert!(
+                replacement.is_none(),
+                "FOV-only must reuse the exact source basis"
+            );
+            assert_frame(&fresh, &retained);
+        }
+        // A valid source basis never proves new-view receiver/near coverage.
+        assert_eq!(
+            direct
+                .prepare_frame(&scene, zero_near, origin, 32, 32)
+                .err()
+                .unwrap(),
+            direct
+                .prepare_frame_with_qualified_source(
+                    &scene,
+                    zero_near,
+                    origin,
+                    32,
+                    32,
+                    Some(&qualified)
+                )
+                .err()
+                .unwrap(),
+        );
+        let recapture = |model, k, revision| {
+            let captured = Arc::new(DirectSource3D {
+                identity: direct.identity,
+                revision,
+                meters_per_scene_unit: k,
+                directional: direct.directional.clone(),
+                points: direct.points.clone(),
+                spots: direct.spots.clone(),
+                snapshot: scene.snapshot.clone(),
+                model,
+            });
+            Arc::new(MaterialSceneSource3D {
+                snapshot: scene.snapshot.clone(),
+                model: captured.model.clone(),
+                hdr: scene.hdr.clone(),
+                samples: scene.samples,
+                indirect: scene.indirect.clone(),
+                direct: Some(captured),
+                observe: false,
+            })
+        };
+        let placements = vec![
+            crate::three_d::ModelPlacement3::try_new(
+                WorldPoint3::try_new(0.125, 0.0, 0.125).unwrap(),
+                Orientation3::identity(),
+                crate::three_d::PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
+            )
+            .unwrap(),
+        ];
+        let moved_model = context
+            .admit_material_model(
+                scene.snapshot.clone(),
+                crate::three_d::ModelRevision::new(2),
+                placements,
+            )
+            .unwrap();
+        let foreign_context =
+            Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+        assert!(!qualified.matches(&foreign_context, &scene, origin));
+        let foreign_scene = super::three_d_viewport::r025_source(&foreign_context, 1, 0, 1.0);
+        for (changed, changed_origin, owner) in [
+            (recapture(moved_model, 1.0, 2), origin, &context),
+            (
+                scene.clone(),
+                WorldPoint3::try_new(0.125, 0.25, 0.5).unwrap(),
+                &context,
+            ),
+            (recapture(scene.model.clone(), 2.0, 2), origin, &context),
+            (recapture(scene.model.clone(), 1.0, 2), origin, &context),
+            (
+                super::three_d_viewport::r025_source(&context, 1, 0, 1.0),
+                origin,
+                &context,
+            ),
+            (foreign_scene, origin, &foreign_context),
+        ] {
+            assert!(!qualified.matches(owner, &changed, changed_origin));
+            let d = changed.direct.as_ref().unwrap();
+            let fresh = d
+                .prepare_frame(&changed, view, changed_origin, 32, 32)
+                .unwrap();
+            let (retained, replacement) = d
+                .prepare_frame_with_qualified_source(
+                    &changed,
+                    view,
+                    changed_origin,
+                    32,
+                    32,
+                    Some(&qualified),
+                )
+                .unwrap();
+            assert!(
+                replacement.is_some(),
+                "changed dependency must requalify complete source"
+            );
+            assert_frame(&fresh, &retained);
+        }
+        // A changed metric representation cannot use a previously finite basis.
+        let invalid_origin = WorldPoint3::try_new(f64::MAX, 0.0, 0.0).unwrap();
+        assert_eq!(
+            direct
+                .prepare_frame(&scene, view, invalid_origin, 32, 32)
+                .err()
+                .unwrap(),
+            direct
+                .prepare_frame_with_qualified_source(
+                    &scene,
+                    view,
+                    invalid_origin,
+                    32,
+                    32,
+                    Some(&qualified)
+                )
+                .err()
+                .unwrap(),
+        );
+    }
     let usage = context.resource_usage().unwrap();
     assert_eq!(usage.admitted_shader_modules, 0);
     assert_eq!(usage.resident_geometry_bytes, 0);

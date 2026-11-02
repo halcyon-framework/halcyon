@@ -590,6 +590,67 @@ pub(crate) struct DirectFrame3D {
     pub(crate) depth_proofs: Vec<CascadeDepthProof3D>,
 }
 
+/// Immutable results of the view-independent source/metric checks. The strong
+/// source capture pins its exact snapshot, placements, resource generations and
+/// context; this is neither a digest receipt nor a camera/cascade cache.
+pub(crate) struct QualifiedDirectSource3D {
+    source: Arc<DirectSource3D>,
+    origin_bits: [u64; 3],
+    k_bits: u64,
+    source_corners: usize,
+    triangles: Vec<[DVec3; 3]>,
+    metric_intervals: Vec<[F32Interval; 3]>,
+}
+
+impl QualifiedDirectSource3D {
+    #[cfg(test)]
+    pub(crate) fn check_retired_cpu_budget_for_test(
+        context: &super::Context3D,
+    ) -> Result<(), super::Context3DError> {
+        // Exercise the existing Context3D accounting boundary without exposing
+        // its private lease or adding a second resource counter for tests.
+        drop(context.reserve_dynamic_storage(
+            0,
+            0,
+            0,
+            context.limits().policy.max_retained_dynamic_cpu_bytes,
+        )?);
+        Ok(())
+    }
+
+    pub(crate) fn matches(
+        &self,
+        context: &super::Context3D,
+        scene: &MaterialSceneSource3D,
+        origin: WorldPoint3,
+    ) -> bool {
+        self.source.snapshot.context.same_resource_family(context)
+            && scene.snapshot.context.same_resource_family(context)
+            && scene.direct.as_ref().is_some_and(|direct| {
+                Arc::ptr_eq(&self.source, direct)
+                    && self.source.identity == direct.identity
+                    && self.source.revision == direct.revision
+                    && self.k_bits == direct.meters_per_scene_unit.to_bits()
+            })
+            && Arc::ptr_eq(&self.source.snapshot, &scene.snapshot)
+            && Arc::ptr_eq(&self.source.model, &scene.model)
+            && self.origin_bits == [origin.x(), origin.y(), origin.z()].map(f64::to_bits)
+    }
+
+    pub(crate) fn payload_bytes(corners: u64, directional: bool) -> Result<u64, PbrError3D> {
+        let per_corner = std::mem::size_of::<DVec3>()
+            + if directional {
+                std::mem::size_of::<[F32Interval; 3]>()
+            } else {
+                0
+            };
+        corners.checked_mul(per_corner as u64).ok_or(source(
+            "directional source storage",
+            "qualified source byte count overflow",
+        ))
+    }
+}
+
 fn clip_polygon(mut poly: Vec<DVec3>, plane: impl Fn(DVec3) -> f64) -> Vec<DVec3> {
     if poly.is_empty() {
         return poly;
@@ -651,15 +712,13 @@ fn perspective_from_axes(
 }
 
 impl DirectSource3D {
-    pub(crate) fn prepare_frame(
+    // Called only after complete direct-source validation, and in production
+    // only after the target owner has reserved the exact retained CPU charge.
+    fn qualify_geometry(
         &self,
         scene: &MaterialSceneSource3D,
-        view: ViewDescriptor3,
         origin: WorldPoint3,
-        width: u32,
-        height: u32,
-    ) -> Result<DirectFrame3D, PbrError3D> {
-        self.validate(scene)?;
+    ) -> Result<QualifiedDirectSource3D, PbrError3D> {
         let k = self.meters_per_scene_unit;
         let source_corners = scene
             .snapshot
@@ -733,6 +792,60 @@ impl DirectSource3D {
                 triangles.push(p);
             }
         }
+        Ok(QualifiedDirectSource3D {
+            source: scene
+                .direct
+                .as_ref()
+                .expect("validated direct capture")
+                .clone(),
+            origin_bits: [origin.x(), origin.y(), origin.z()].map(f64::to_bits),
+            k_bits: k.to_bits(),
+            source_corners,
+            triangles,
+            metric_intervals,
+        })
+    }
+
+    pub(crate) fn prepare_frame(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        width: u32,
+        height: u32,
+    ) -> Result<DirectFrame3D, PbrError3D> {
+        self.prepare_frame_with_qualified_source(scene, view, origin, width, height, None)
+            .map(|(frame, _)| frame)
+    }
+
+    /// Only the complete immutable source geometry is reusable. Every call still
+    /// validates the current direct capture and executes all original view,
+    /// clipping, light, cascade-candidate, f32 depth and XY/PCF qualification.
+    /// A new basis is returned only with a successful complete frame.
+    pub(crate) fn prepare_frame_with_qualified_source(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        width: u32,
+        height: u32,
+        qualified: Option<&QualifiedDirectSource3D>,
+    ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
+        self.validate(scene)?;
+        let qualified = qualified.filter(|q| q.matches(&scene.snapshot.context, scene, origin));
+        let new_qualified = if qualified.is_none() {
+            Some(self.qualify_geometry(scene, origin)?)
+        } else {
+            None
+        };
+        let geometry = new_qualified
+            .as_ref()
+            .or(qualified)
+            .expect("qualified source geometry");
+        let k = self.meters_per_scene_unit;
+        let source_corners = geometry.source_corners;
+        let triangles = &geometry.triangles;
+        let metric_intervals = &geometry.metric_intervals;
         let mut light = LightBlock608::zeroed();
         let mut transforms = ShadowBlock1984::zeroed();
         #[cfg(test)]
@@ -765,7 +878,7 @@ impl DirectSource3D {
             light.directional.b[..3].copy_from_slice(&d.irradiance);
             // Clip actual source triangles to the actual camera volume. Only
             // potentially visible receivers impose the finite cascade-far cut.
-            for triangle in &triangles {
+            for triangle in triangles {
                 let mut poly = triangle.to_vec();
                 for plane in 0..6 {
                     poly = clip_polygon(poly, |p| {
@@ -974,7 +1087,7 @@ impl DirectSource3D {
         for (p, point) in self.points.iter().enumerate() {
             light.points[p] = pack_point(point)?;
             let pos = (point64(point.position) - point64(origin)) * k;
-            for triangle in &triangles {
+            for triangle in triangles {
                 // The closest source triangle point bounds every displaced tap:
                 // d_major_i>=d/sqrt(3). This geometric proof includes interiors.
                 let min = closest_triangle_squared(*triangle, pos);
@@ -1020,7 +1133,7 @@ impl DirectSource3D {
             let pos = (point64(spot.point.position) - point64(origin)) * k;
             let (right, up) = basis(axis)?;
             let tan = spot.outer_radians.tan();
-            for triangle in &triangles {
+            for triangle in triangles {
                 let mut poly = triangle.to_vec();
                 for plane in 0..5 {
                     poly = clip_polygon(poly, |p| {
@@ -1053,7 +1166,7 @@ impl DirectSource3D {
                 1.0 / tan,
             ))?;
             let projector = glam::Mat4::from_cols_array_2d(&packed);
-            for triangle in &triangles {
+            for triangle in triangles {
                 let mut visible = triangle.to_vec();
                 for plane in 0..6 {
                     visible = clip_polygon(visible, |p| {
@@ -1105,13 +1218,16 @@ impl DirectSource3D {
             transforms.matrices[index] = packed;
             active_faces.push(index);
         }
-        Ok(DirectFrame3D {
-            light,
-            transforms,
-            active_faces,
-            #[cfg(test)]
-            depth_proofs,
-        })
+        Ok((
+            DirectFrame3D {
+                light,
+                transforms,
+                active_faces,
+                #[cfg(test)]
+                depth_proofs,
+            },
+            new_qualified,
+        ))
     }
 }
 

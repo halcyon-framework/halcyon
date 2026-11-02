@@ -850,6 +850,13 @@ pub(super) struct PbrGeometryGpu3D {
     pub(super) _charge: super::context::GeometryGpuResidency,
 }
 
+struct RetainedQualifiedDirectSource3D {
+    source: super::direct_shadow::QualifiedDirectSource3D,
+    // One explicit charge follows the last immutable CPU user, including old
+    // in-flight target generations. No GPU handle or writable storage is shared.
+    _cpu: DynamicStorageLease3D,
+}
+
 struct DirectTarget3D {
     _depth_2d: wgpu::Texture,
     _depth_cube: wgpu::Texture,
@@ -866,6 +873,7 @@ struct DirectTarget3D {
     #[cfg(test)]
     passes_encoded: std::sync::atomic::AtomicU64,
     frame: super::direct_shadow::DirectFrame3D,
+    qualified_source: Arc<RetainedQualifiedDirectSource3D>,
     view_bytes: Vec<u8>,
     view_stride: u32,
     pipelines: HashMap<(SamplingFamily3D, bool, bool), Arc<PbrPipeline3D>>,
@@ -991,6 +999,7 @@ impl DirectTarget3D {
         packed: &MaterialFrameBytes3D,
         upload: &mut super::context::PreparationUploadBudget3D,
         material_bytes: u64,
+        previous: Option<&Self>,
         #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
     ) -> Result<Self, super::pbr::PbrError3D> {
         use super::direct_shadow::POOL_BYTES;
@@ -1065,8 +1074,10 @@ impl DirectTarget3D {
                     "shadow source corner count overflow",
                 ))
         })?;
-        // Temporary source-space projection polygons, per-cascade coordinates,
-        // retained packed View80 and actual target-owned handles are charged.
+        // Preserve the existing complete source/scratch bound. Move only its
+        // source-array payload into one independently charged immutable lease;
+        // each target still reserves the remaining projection/fit scratch and
+        // metadata. New source-holder/Arc overhead is charged explicitly too.
         let host_bytes = corners
             .checked_mul(24 * 6)
             .and_then(|n| {
@@ -1079,20 +1090,59 @@ impl DirectTarget3D {
             .ok_or(PbrError3D::Association(
                 "shadow source/metadata byte overflow",
             ))?;
+        let qualified_payload = super::direct_shadow::QualifiedDirectSource3D::payload_bytes(
+            corners,
+            source.directional.is_some(),
+        )?;
+        let host_bytes =
+            host_bytes
+                .checked_sub(qualified_payload)
+                .ok_or(PbrError3D::Association(
+                    "shadow source/scratch charge partition",
+                ))?;
+        let qualified_bytes = qualified_payload
+            .checked_add(std::mem::size_of::<RetainedQualifiedDirectSource3D>() as u64)
+            .and_then(|n| n.checked_add(2 * std::mem::size_of::<usize>() as u64))
+            .ok_or(PbrError3D::Association(
+                "qualified shadow source charge overflow",
+            ))?;
+        let qualified = previous
+            .map(|old| &old.qualified_source)
+            .filter(|q| q.source.matches(context, scene, origin));
         let storage_charge = context.reserve_dynamic_storage(
             storage,
             scene.snapshot.packets.len() as u64,
             1,
             host_bytes,
         )?;
+        let qualified_charge = if qualified.is_none() {
+            Some(context.reserve_dynamic_storage(0, 0, 0, qualified_bytes)?)
+        } else {
+            None
+        };
         #[cfg(any(test, feature = "test-harness"))]
         let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
-        let frame = source.prepare_frame(scene, view, origin, extent.0, extent.1)?;
+        let (frame, new_qualified) = source.prepare_frame_with_qualified_source(
+            scene,
+            view,
+            origin,
+            extent.0,
+            extent.1,
+            qualified.map(|q| &q.source),
+        )?;
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (timing.as_deref_mut(), projection_start) {
             t.direct_projection += start.elapsed();
             t.shadow_faces += frame.active_faces.len();
+            t.direct_source_qualification_reused = qualified.is_some();
         }
+        let qualified_source = match new_qualified {
+            Some(source) => Arc::new(RetainedQualifiedDirectSource3D {
+                source,
+                _cpu: qualified_charge.expect("new source reserved before qualification"),
+            }),
+            None => qualified.expect("exact qualified source retained").clone(),
+        };
         for &face in &frame.active_faces {
             let size = if face < 7 { 1024 } else { 512 };
             qualify_material_uvs(
@@ -1267,6 +1317,7 @@ impl DirectTarget3D {
             #[cfg(test)]
             passes_encoded: std::sync::atomic::AtomicU64::new(0),
             frame,
+            qualified_source,
             view_bytes,
             view_stride: stride as u32,
             pipelines,
@@ -1385,6 +1436,8 @@ pub struct PbrPreparationTiming3D {
     pub same_snapshot: bool,
     pub view_changed: bool,
     pub direct_reused: bool,
+    /// Immutable CPU source basis only; does not mean shadow-map/frame reuse.
+    pub direct_source_qualification_reused: bool,
     pub vertices: usize,
     pub main_triangles: usize,
     pub shadow_triangles: usize,
@@ -2581,6 +2634,10 @@ pub(crate) fn prepare_material_scene(
                 &packed,
                 &mut upload,
                 storage_bytes,
+                current
+                    .filter(|old| old.extent == extent && old.source.samples == source.samples)
+                    .and_then(|old| old.retained.as_ref())
+                    .and_then(|old| old.direct.as_deref()),
                 #[cfg(any(test, feature = "test-harness"))]
                 timing.as_deref_mut(),
             )?))

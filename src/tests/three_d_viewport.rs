@@ -996,6 +996,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert_eq!(timing.raster.attempts, 1);
             assert!(timing.raster.same_snapshot && timing.raster.view_changed);
             assert!(timing.raster.direct_present && !timing.raster.direct_reused);
+            assert!(timing.raster.direct_source_qualification_reused);
             assert_eq!(timing.raster.branch, "New");
             assert!(timing.hdr_reused);
             let status = viewport.status_for(surface).unwrap();
@@ -1018,6 +1019,126 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
             assert!(pixel.iter().all(|v| v.is_finite() && *v >= 0.0));
             assert_eq!(pixel[3], 1.0);
+            // Same exact source/view/target on a fresh participant has no basis
+            // to reuse. Its production FP16 and ordinary Image must be identical.
+            renderer.drain_pending_image_registrations();
+            let cached_image = renderer.render_registered_image_pixel_for_test(
+                image_id,
+                [16.5 / 32.0; 2],
+                [1.0; 4],
+                wgpu::Color::WHITE,
+            );
+            // Compare settled lifecycle boundaries on both sides. The Image
+            // readback submits work too and can finish earlier front retirement.
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            let charges_before_reference = context.target_charges_for_test();
+            let mut reference =
+                Viewport3D::new_pbr(context.clone(), negative.clone(), revision, view).unwrap();
+            enable_timing(&mut reference, true);
+            r024_prepare(&mut reference, &metrics);
+            let reference_timing = timing_receipt(&reference).unwrap();
+            assert!(reference_timing.complete && reference_timing.hdr.complete);
+            assert!(!reference_timing.raster.direct_source_qualification_reused);
+            let reference_tuple = reference
+                .status_for(surface)
+                .unwrap()
+                .pbr_committed()
+                .unwrap();
+            assert!(reference_tuple.source().same_identity(&negative));
+            assert_eq!(reference_tuple.view(), view);
+            assert_eq!(reference_tuple.view_revision(), revision);
+            let reference_key = reference_tuple.target_key();
+            assert_ne!(
+                reference_key, zoom_key,
+                "separate participants own separate keys"
+            );
+            assert_eq!(reference_key.surface_id(), zoom_key.surface_id());
+            assert_eq!(
+                reference_key.physical_render_extent(),
+                zoom_key.physical_render_extent()
+            );
+            assert_eq!(reference_key.color_format(), zoom_key.color_format());
+            assert_eq!(reference_key.sample_count(), zoom_key.sample_count());
+            let reference_committed = (
+                reference_tuple.request_serial(),
+                reference_tuple.view(),
+                reference_tuple.view_revision(),
+                reference_tuple.target_key(),
+            );
+            let reference_pixel = read_r027_fp16(reference.hdr_front_for_test(surface), &gpu);
+            assert_eq!(pixel.map(f32::to_bits), reference_pixel.map(f32::to_bits));
+            renderer.drain_pending_image_registrations();
+            let reference_image = renderer.render_registered_image_pixel_for_test(
+                reference.target_texture_id_for_test(surface).unwrap(),
+                [16.5 / 32.0; 2],
+                [1.0; 4],
+                wgpu::Color::WHITE,
+            );
+            assert_eq!(cached_image, reference_image);
+            // Source reuse must not admit a new camera that violates R025 near
+            // coverage, and refusal must retain the original complete front.
+            let invalid_view = ViewDescriptor3::new(
+                view.pose(),
+                crate::three_d::OrthographicProjection::try_new(2.0, 0.0, 10.0)
+                    .unwrap()
+                    .into(),
+            );
+            let expected_error = negative
+                .0
+                .direct
+                .as_ref()
+                .unwrap()
+                .prepare_frame(&negative.0, invalid_view, view.pose().translation(), 32, 32)
+                .err()
+                .expect("directional near-zero is a real coverage refusal");
+            enable_timing(&mut reference, true);
+            assert!(
+                reference
+                    .request_pbr_scene(
+                        negative.clone(),
+                        revision.checked_next().unwrap(),
+                        invalid_view,
+                    )
+                    .unwrap()
+            );
+            reference.prepare_custom_render(&metrics);
+            assert_eq!(
+                reference.material_failure_for_test(surface),
+                Some(&expected_error)
+            );
+            assert!(!timing_receipt(&reference).unwrap().complete);
+            let retained = reference
+                .status_for(surface)
+                .unwrap()
+                .pbr_committed()
+                .unwrap();
+            assert_eq!(retained.request_serial(), reference_committed.0);
+            assert_eq!(retained.view(), reference_committed.1);
+            assert_eq!(retained.view_revision(), reference_committed.2);
+            assert_eq!(retained.target_key(), reference_committed.3);
+            assert!(retained.source().same_identity(&negative));
+            assert_eq!(
+                read_r027_fp16(reference.hdr_front_for_test(surface), &gpu).map(f32::to_bits),
+                reference_pixel.map(f32::to_bits)
+            );
+            renderer.drain_pending_image_registrations();
+            assert_eq!(
+                renderer.render_registered_image_pixel_for_test(
+                    reference.target_texture_id_for_test(surface).unwrap(),
+                    [16.5 / 32.0; 2],
+                    [1.0; 4],
+                    wgpu::Color::WHITE,
+                ),
+                reference_image
+            );
+            drop(reference);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), charges_before_reference);
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "PBR RETAINED DIRECT SOURCE {adapter:?} N{n} view={revision:?}: source_basis_reused=true fresh_source_basis_reused=false FP16={pixel:?} fresh_FP16={reference_pixel:?} Image={cached_image:?} fresh_Image={reference_image:?}; exact outputs, current source/view/target/serial and reference retirement checked\n",
+            )).unwrap();
             let remainder = |parent: std::time::Duration, children: &[std::time::Duration]| {
                 parent
                     .checked_sub(children.iter().copied().sum())
@@ -1189,6 +1310,12 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         gpu.device.poll(wgpu::PollType::Wait).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
 
+        // After retirement, the entire existing CPU staging budget is available:
+        // no qualified source or old in-flight target charge leaked.
+        crate::three_d::direct_shadow::QualifiedDirectSource3D::check_retired_cpu_budget_for_test(
+            &context,
+        )
+        .unwrap();
         // HAL-R024-S2-PUBLIC-PRODUCTION-ABSENT-NORMAL-ROLE-DISCRIMINATOR-01:
         // fixed source and comparator selected before execution. The original
         // quad remains unchanged; absence uses an actual normal-only capture,
