@@ -997,6 +997,15 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert!(timing.raster.same_snapshot && timing.raster.view_changed);
             assert!(timing.raster.direct_present && !timing.raster.direct_reused);
             assert!(timing.raster.direct_source_qualification_reused);
+            assert_eq!(
+                timing.raster.shadow_triangles, 0,
+                "Opaque has no shadow UV samples"
+            );
+            assert_eq!(timing.raster.uv_shadow_domain, std::time::Duration::ZERO);
+            assert_eq!(
+                timing.raster.main_triangles, 2,
+                "color still qualifies the normal role"
+            );
             assert_eq!(timing.raster.branch, "New");
             assert!(timing.hdr_reused);
             let status = viewport.status_for(surface).unwrap();
@@ -7002,6 +7011,418 @@ fn r025_occluder_source(
             .into(),
     );
     (source, view)
+}
+
+#[test]
+fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
+    use super::three_d_context::r028_fixture as p;
+    use crate::three_d::direct_shadow::{DirectSource3D, Directional3D};
+    use crate::three_d::mip_sampling::{MipMin3D, MipRole3D, SamplingFamily3D};
+    use crate::three_d::{SamplerAddressMode::ClampToEdge, SamplerFilterMode::Linear};
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let adapter = renderer.headless_adapter_for_test().clone();
+    assert_eq!(adapter.backend, wgpu::Backend::Metal);
+    assert_eq!(adapter.name, "Apple M4 Max");
+    let gpu = renderer.gpu_resources();
+    for n in [1, 4] {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        {
+            let geometry = consumer_pbr_geometry(&context);
+            let role = |kind, size, pixel: [u8; 4], id| {
+                r028_role(
+                    &context,
+                    p::produce(
+                        kind,
+                        size,
+                        size,
+                        pixel.repeat((size * size) as usize),
+                        id,
+                        1,
+                        true,
+                    ),
+                    id + 1,
+                    MipMin3D::LinearMipLinear,
+                    Linear,
+                    ClampToEdge,
+                    ClampToEdge,
+                )
+            };
+            let normal = role(MipRole3D::Normal, 4, [128, 128, 255, 255], 98200);
+            let mr = role(MipRole3D::MetallicRoughness, 8, [255, 255, 0, 255], 98210);
+            let opaque_base = role(MipRole3D::OpaqueBase, 2, [255, 255, 255, 0], 98220);
+            let clear_mask = role(MipRole3D::MaskBase, 2, [255, 255, 255, 0], 98230);
+            let solid_mask = role(MipRole3D::MaskBase, 2, [255; 4], 98240);
+            // Keep the receiver independent of the caster's V2 alpha sources.
+            // Its original certified B geometry and constant normal are unchanged.
+            let receiver_normal = context
+                .register_texture(
+                    crate::three_d::Texture3D::try_new(
+                        1,
+                        1,
+                        crate::three_d::TextureFormat3D::Rgba8Unorm,
+                        vec![128, 128, 255, 255],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            let receiver_sampler = context
+                .register_sampler(crate::three_d::Sampler3D::default())
+                .unwrap();
+            let mut receiver = PbrMaterialSource3D::defaults(98102, 1);
+            receiver.metallic = 0.0;
+            receiver.roughness = 1.0;
+            receiver.roles[1] = Some(PbrRoleBinding3D::V1 {
+                texture: receiver_normal.handle().clone(),
+                sampler: receiver_sampler.handle().clone(),
+            });
+            let receiver = context.register_pbr_material(receiver, None).unwrap();
+            // Reuse the existing off-camera geometry/light arrangement: the
+            // caster at x=.5,z=1 lies outside this .4-wide view and shadows its
+            // center along L=normalize(1,0,2). No color-pass caster covers it.
+            let view = ViewDescriptor3::new(
+                r025_view().pose(),
+                crate::three_d::OrthographicProjection::try_new(0.4, 0.1, 10.0)
+                    .unwrap()
+                    .into(),
+            );
+            let scene_for = |revision, caster: Option<crate::three_d::pbr::PbrMaterialHandle3D>| {
+                let mut packets = vec![MaterialPacketSource3D::PbrMaterial {
+                    geometry: geometry.0.clone(),
+                    material: receiver.clone(),
+                    raster: RasterMode::SingleSided,
+                    stable_ordinal: 0,
+                }];
+                let mut placements = vec![r024_identity()];
+                if let Some(material) = caster {
+                    packets.push(MaterialPacketSource3D::PbrMaterial {
+                        geometry: geometry.0.clone(),
+                        material,
+                        raster: RasterMode::SingleSided,
+                        stable_ordinal: 1,
+                    });
+                    placements.push(
+                        ModelPlacement3::try_new(
+                            WorldPoint3::try_new(0.5, 0.0, 1.0).unwrap(),
+                            Orientation3::identity(),
+                            PositiveScale3::try_new(0.2, 0.2, 1.0).unwrap(),
+                        )
+                        .unwrap(),
+                    );
+                }
+                let snapshot = context
+                    .admit_material_snapshot(StructuralRevision::new(revision), packets)
+                    .unwrap();
+                let model = context
+                    .admit_material_model(
+                        snapshot.clone(),
+                        ModelRevision::new(revision),
+                        placements,
+                    )
+                    .unwrap();
+                Arc::new(MaterialSceneSource3D {
+                    direct: Some(Arc::new(DirectSource3D {
+                        identity: 98100,
+                        revision,
+                        meters_per_scene_unit: 1.0,
+                        directional: Some(Directional3D {
+                            surface_to_source: glam::DVec3::new(1.0, 0.0, 2.0)
+                                .normalize()
+                                .to_array(),
+                            irradiance: [1.0; 3],
+                            shadow_far_m: 8.0,
+                        }),
+                        points: Arc::from([]),
+                        spots: Arc::from([]),
+                        snapshot: snapshot.clone(),
+                        model: model.clone(),
+                    })),
+                    snapshot,
+                    model,
+                    hdr: crate::three_d::hdr::HdrSource3D {
+                        identity: 98101,
+                        revision,
+                        exposure_ev: 0.0,
+                        // Same conservative r=1 source envelope as the existing
+                        // off-camera fixture; no emission or indirect source.
+                        maximum_rgb: [64.0; 3],
+                    },
+                    samples: n,
+                    observe: false,
+                    indirect: None,
+                })
+            };
+            let control = scene_for(1, None);
+            control.validate(&context).unwrap();
+            let mut viewport = r024_viewport(context.clone(), control.clone(), view);
+            let metrics = active_metrics(98100 + u64::from(n), 32, 32, 1.0);
+            viewport.set_pbr_timing_for_test(true);
+            r024_prepare(&mut viewport, &metrics);
+            let lit = read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu);
+            assert!(lit.iter().all(|v| v.is_finite()));
+            assert!(lit[0] > 0.0);
+            assert_eq!(lit[3], 1.0);
+            renderer.drain_pending_image_registrations();
+            let lit_image = renderer.render_registered_image_pixel_for_test(
+                viewport
+                    .target_texture_id_for_test(metrics.surface_id)
+                    .unwrap(),
+                [16.5 / 32.0; 2],
+                [1.0; 4],
+                wgpu::Color::WHITE,
+            );
+            let cases = [
+                (
+                    "Opaque/base0/factor0",
+                    PbrAlphaMode3D::Opaque,
+                    Some(opaque_base.0.clone()),
+                    0.0,
+                    true,
+                ),
+                (
+                    "Mask/base0",
+                    PbrAlphaMode3D::Mask,
+                    Some(clear_mask.0.clone()),
+                    1.0,
+                    false,
+                ),
+                (
+                    "Mask/base1/factor=cutoff",
+                    PbrAlphaMode3D::Mask,
+                    Some(solid_mask.0.clone()),
+                    0.5,
+                    true,
+                ),
+                (
+                    "Mask/absent-base/factor.25",
+                    PbrAlphaMode3D::Mask,
+                    None,
+                    0.25,
+                    false,
+                ),
+                (
+                    "Mask/absent-base/factor=cutoff",
+                    PbrAlphaMode3D::Mask,
+                    None,
+                    0.5,
+                    true,
+                ),
+            ];
+            let mut view_revision = Viewport3DViewRevision::new(1);
+            for (step, (label, mode, base, alpha, blocked)) in cases.into_iter().enumerate() {
+                let revision = step as u64 + 2;
+                let base_present = base.is_some();
+                let mut material = PbrMaterialSource3D::defaults(98103, revision);
+                material.sampling = SamplingFamily3D::V2;
+                material.alpha_mode = mode;
+                material.base_rgba = [0.5, 0.5, 0.5, alpha];
+                material.metallic = 0.0;
+                material.roughness = 1.0;
+                material.roles[0] = base;
+                material.roles[1] = Some(normal.0.clone());
+                material.roles[2] = Some(mr.0.clone());
+                let admitted = context
+                    .register_pbr_material(material.clone(), None)
+                    .unwrap();
+                let source = scene_for(revision, Some(admitted));
+                source.validate(&context).unwrap();
+                viewport.set_pbr_timing_for_test(true);
+                assert!(
+                    viewport
+                        .set_material_source_for_test(source.clone(), view_revision, view)
+                        .unwrap()
+                );
+                r024_prepare(&mut viewport, &metrics);
+                let timing = viewport.pbr_timing_for_test().unwrap();
+                assert!(timing.complete && timing.hdr.complete);
+                assert_eq!(
+                    timing.raster.main_triangles, 2,
+                    "all V2 color roles remain checked"
+                );
+                let shadow_triangles = if mode == PbrAlphaMode3D::Mask && base_present {
+                    6
+                } else {
+                    0
+                };
+                assert_eq!(timing.raster.shadow_triangles, shadow_triangles, "{label}");
+                if shadow_triangles == 0 {
+                    assert_eq!(timing.raster.uv_shadow_domain, std::time::Duration::ZERO);
+                } else {
+                    assert!(timing.raster.uv_shadow_domain > std::time::Duration::ZERO);
+                }
+                let proof = viewport.direct_proof_for_test(metrics.surface_id).unwrap();
+                assert_eq!(proof.faces, [0, 1, 2]);
+                assert_eq!(proof.passes_encoded, 3);
+                assert_eq!(proof.depth_format, wgpu::TextureFormat::Depth32Float);
+                assert_eq!(proof.depth_samples, 1);
+                let committed = viewport
+                    .status_for(metrics.surface_id)
+                    .unwrap()
+                    .committed_material()
+                    .unwrap();
+                assert!(Arc::ptr_eq(committed.source(), &source));
+                assert_eq!(
+                    committed.structural_revision(),
+                    StructuralRevision::new(revision)
+                );
+                assert_eq!(committed.model_revision(), ModelRevision::new(revision));
+                assert_eq!(committed.view(), view);
+                assert_eq!(committed.view_revision(), view_revision);
+                assert_eq!(committed.target_key().sample_count().value(), n);
+                assert_eq!(
+                    committed.target_key().color_format(),
+                    wgpu::TextureFormat::Rgba16Float
+                );
+                let serial = committed.request_serial();
+                let key = committed.target_key();
+                let front = viewport
+                    .target_texture_id_for_test(metrics.surface_id)
+                    .unwrap();
+                assert!(
+                    viewport
+                        .material_observation_for_test(metrics.surface_id)
+                        .is_none()
+                );
+                let pixel = read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu);
+                renderer.drain_pending_image_registrations();
+                let image = renderer.render_registered_image_pixel_for_test(
+                    front,
+                    [16.5 / 32.0; 2],
+                    [1.0; 4],
+                    wgpu::Color::WHITE,
+                );
+                assert_eq!(pixel[3], 1.0);
+                if blocked {
+                    assert_eq!(&pixel[..3], &[0.0; 3], "off-camera {label} did not cast");
+                    assert_eq!(image, [0, 0, 0, 255]);
+                } else {
+                    assert_eq!(pixel.map(f32::to_bits), lit.map(f32::to_bits), "{label}");
+                    assert_eq!(image, lit_image, "{label}");
+                }
+                // Probe the actual UV preflight in isolation with a finite row
+                // whose packed clip sum genuinely overflows. This is NOT a
+                // projection admitted to the full DirectTarget/GPU pipeline.
+                // Color must retain max-role extent8; shadow Mask must use only
+                // base extent2 and preserve its exact typed face attribution.
+                let mut overflowing = glam::Mat4::IDENTITY.to_cols_array_2d();
+                overflowing[0][0] = f32::MAX * 0.75;
+                overflowing[3][0] = f32::MAX * 0.75;
+                let main_error = crate::three_d::direct_shadow::qualify_material_uvs_for_test(
+                    &context,
+                    &source,
+                    view,
+                    overflowing,
+                    None,
+                )
+                .unwrap_err();
+                let crate::three_d::pbr::PbrError3D::UvGradient(main) = main_error else {
+                    panic!("expected true host clip overflow")
+                };
+                assert_eq!(main.packet, 1);
+                assert_eq!(main.role_extent, [8, 8]);
+                assert_eq!(main.shadow_face, None);
+                assert_eq!(main.operation, "packed clip dot finite and within f32");
+                let shadow_probe = crate::three_d::direct_shadow::qualify_material_uvs_for_test(
+                    &context,
+                    &source,
+                    view,
+                    overflowing,
+                    Some(0),
+                );
+                if shadow_triangles != 0 {
+                    let crate::three_d::pbr::PbrError3D::UvGradient(shadow) =
+                        shadow_probe.unwrap_err()
+                    else {
+                        panic!("Mask base UV proof was skipped")
+                    };
+                    assert_eq!(shadow.packet, 1);
+                    assert_eq!(shadow.role_extent, [2, 2]);
+                    assert_eq!(shadow.shadow_face, Some(0));
+                    assert_eq!(shadow.operation, main.operation);
+                } else {
+                    shadow_probe.unwrap();
+                }
+                if mode == PbrAlphaMode3D::Opaque {
+                    // Opaque still validates every provided source role before
+                    // admission; an unused shadow normal cannot hide a bad role.
+                    material.roles[1] = Some(mr.0.clone());
+                    assert!(matches!(
+                        context.register_pbr_material(material, None),
+                        Err(crate::three_d::pbr::PbrError3D::Role { .. })
+                    ));
+                }
+                assert_eq!(
+                    viewport.target_texture_id_for_test(metrics.surface_id),
+                    Some(front)
+                );
+                assert_eq!(
+                    viewport
+                        .status_for(metrics.surface_id)
+                        .unwrap()
+                        .committed_material()
+                        .unwrap()
+                        .request_serial(),
+                    serial
+                );
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                    "R025 MASK-ONLY SHADOW {adapter:?} N{n} {label}: source rev{revision} request{serial:?} key={key:?} off-camera caster; depth faces={:?}/encoded{}; main_triangles={} shadow_uv_triangles={} uv_shadow_domain={:?}; FP16={pixel:?} Image={image:?} control_FP16={lit:?} control_Image={lit_image:?}; actual production observe=false\n",
+                    proof.faces, proof.passes_encoded, timing.raster.main_triangles, timing.raster.shadow_triangles, timing.raster.uv_shadow_domain,
+                )).unwrap();
+                if mode == PbrAlphaMode3D::Mask && base_present && blocked {
+                    let invalid_view = ViewDescriptor3::new(
+                        view.pose(),
+                        crate::three_d::OrthographicProjection::try_new(0.4, 0.0, 10.0)
+                            .unwrap()
+                            .into(),
+                    );
+                    let error = source
+                        .direct
+                        .as_ref()
+                        .unwrap()
+                        .prepare_frame(&source, invalid_view, view.pose().translation(), 32, 32)
+                        .err()
+                        .unwrap();
+                    view_revision = view_revision.checked_next().unwrap();
+                    viewport
+                        .set_material_source_for_test(source.clone(), view_revision, invalid_view)
+                        .unwrap();
+                    viewport.prepare_custom_render(&metrics);
+                    assert_eq!(
+                        viewport.material_failure_for_test(metrics.surface_id),
+                        Some(&error)
+                    );
+                    let old = viewport
+                        .status_for(metrics.surface_id)
+                        .unwrap()
+                        .committed_material()
+                        .unwrap();
+                    assert_eq!(old.request_serial(), serial);
+                    assert_eq!(old.target_key(), key);
+                    assert!(Arc::ptr_eq(old.source(), &source));
+                    assert_eq!(
+                        viewport.target_texture_id_for_test(metrics.surface_id),
+                        Some(front)
+                    );
+                    assert_eq!(
+                        read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu)
+                            .map(f32::to_bits),
+                        pixel.map(f32::to_bits)
+                    );
+                    view_revision = view_revision.checked_next().unwrap();
+                    viewport
+                        .set_material_source_for_test(source, view_revision, view)
+                        .unwrap();
+                    r024_prepare(&mut viewport, &metrics);
+                }
+            }
+            viewport.on_unmount();
+        }
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+        let usage = context.resource_usage().unwrap();
+        assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
+        assert_eq!(usage.resident_geometry_bytes, 0);
+    }
 }
 
 #[test]

@@ -1517,10 +1517,11 @@ fn geometric_normal(i:FragmentIn,front:bool)->vec3<f32>{
  var Ng=unit_nonzero(object.normal_to_world*i.face_normal);if !front{Ng=-Ng;}return Ng;
 }
 @fragment fn shadow_fragment(i:FragmentIn) {
+ if material.role_mode.y!=1u{return;}
  var base_alpha=1.0;
  if present(0u){base_alpha=textureSample(base_tex,base_sampler,i.uv0).a;}
  let alpha=base_alpha*material.base_rgba.a*i.color.a;
- if material.role_mode.y==1u&&alpha<material.mr_ao_cutoff.w{discard;}
+ if alpha<material.mr_ao_cutoff.w{discard;}
 }
 "#;
 
@@ -1534,7 +1535,7 @@ pub(crate) struct DirectProbeInput3D {
     pub(crate) mode: [u32; 4],
 }
 #[cfg(test)]
-pub(crate) use super::raster::direct_compare_probe_for_test;
+pub(crate) use super::raster::{direct_compare_probe_for_test, qualify_material_uvs_for_test};
 
 #[cfg(test)]
 pub(crate) const PROOF_WGSL: &str = r#"

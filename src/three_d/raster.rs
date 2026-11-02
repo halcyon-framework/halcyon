@@ -2215,8 +2215,21 @@ fn qualify_material_uvs(
         if material.data.source.sampling != SamplingFamily3D::V2 {
             continue;
         }
+        // R025 shadow alpha depends only on a present Mask base role. Opaque
+        // returns before sampling; absent-base Mask uses only factor/vertex
+        // alpha. Ordinary color shading retains the complete five-role proof.
+        let textures = if shadow_face.is_some() {
+            if material.data.source.alpha_mode != super::pbr::PbrAlphaMode3D::Mask
+                || material.data.source.roles[0].is_none()
+            {
+                continue;
+            }
+            &material.data.textures[..1]
+        } else {
+            &material.data.textures[..]
+        };
         let mut role_extent = [0; 2];
-        for texture in &material.data.textures {
+        for texture in textures {
             if let MaterialTextureLease3D::V2(t) = texture {
                 role_extent[0] = role_extent[0].max(t.source.levels[0].width);
                 role_extent[1] = role_extent[1].max(t.source.levels[0].height);
@@ -2263,6 +2276,37 @@ fn qualify_material_uvs(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn qualify_material_uvs_for_test(
+    context: &Context3D,
+    source: &super::pbr::MaterialSceneSource3D,
+    view: ViewDescriptor3,
+    projection: [[f32; 4]; 4],
+    shadow_face: Option<u32>,
+) -> Result<(), super::pbr::PbrError3D> {
+    let packed = material_frame_bytes(
+        context,
+        source,
+        view,
+        view.pose().translation(),
+        32,
+        32,
+        None,
+    )?;
+    qualify_material_uvs(
+        source,
+        &packed,
+        projection,
+        if shadow_face.is_some() {
+            (1024, 1024)
+        } else {
+            (32, 32)
+        },
+        shadow_face,
+        None,
+    )
 }
 
 pub(crate) fn prepare_material_scene(
