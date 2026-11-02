@@ -5524,6 +5524,300 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 );
             }
         }
+
+        // HAL-R024-S2-B-AUTHORED-SMOOTH-PRODUCTION-HANDEDNESS-01:
+        // retain the exact B packets and all preceding A/B/C production cases.
+        // This predeclared normal/light pair distinguishes B's original H sign
+        // through production FP16/Image, without an observation attachment.
+        let b_texture = context
+            .register_texture(
+                crate::three_d::Texture3D::try_new(
+                    1,
+                    1,
+                    crate::three_d::TextureFormat3D::Rgba8Unorm,
+                    vec![128, 191, 255, 255],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let mut b_material = PbrMaterialSource3D::defaults(94001, 1);
+        b_material.sampling = crate::three_d::mip_sampling::SamplingFamily3D::V1;
+        b_material.base_rgba = [0.5, 0.5, 0.5, 1.0];
+        b_material.metallic = 0.0;
+        b_material.roughness = 1.0;
+        b_material.normal_scale = 1.0;
+        b_material.emissive_rgb = [0.0; 3];
+        b_material.alpha_mode = PbrAlphaMode3D::Opaque;
+        b_material.double_sided = true;
+        b_material.roles[1] = Some(PbrRoleBinding3D::V1 {
+            texture: b_texture.handle().clone(),
+            sampler: sampler.handle().clone(),
+        });
+        let b_material = context.register_pbr_material(b_material, None).unwrap();
+        let mut b_images = [[0u8; 4]; 2];
+        for (index, negative_uv) in [false, true].into_iter().enumerate() {
+            let sign = if negative_uv { -1.0f32 } else { 1.0 };
+            let (render, input) = r024_abc_fixture::packet(1, negative_uv);
+            assert!(matches!(
+                &input.triangles[0].frame,
+                crate::three_d::pbr::PbrFrameCertificate3D::AuthoredSmooth { .. }
+            ));
+            assert!(
+                input
+                    .original
+                    .signed_tangents
+                    .iter()
+                    .all(|t| *t == [1.0, 0.0, 0.0, sign])
+            );
+            for (vertex, original) in render.iter().zip(input.original.vertices.iter()) {
+                assert_eq!(vertex.position, original.position);
+                assert_eq!(vertex.normal, r024_abc_fixture::unit(original.normal));
+                assert_eq!(vertex.tangent, [1.0, 0.0, 0.0, sign]);
+                assert_eq!(Some(vertex.uv0), original.uv0);
+                assert_eq!(vertex.color, [255; 4]);
+            }
+            let original = input.original.identity;
+            let qx = 1.0 / 255.0f64;
+            let qy = 127.0 / 255.0f64;
+            let q_length = (qx * qx + qy * qy + 1.0).sqrt();
+            let predicted_vertex_n_dot_l = input
+                .original
+                .vertices
+                .iter()
+                .map(|v| {
+                    let normal = v.normal.map(f64::from);
+                    let length = normal.iter().map(|x| x * x).sum::<f64>().sqrt();
+                    let ny = normal[1] / length;
+                    let nz = normal[2] / length;
+                    ((-0.8 - 0.6 * f64::from(sign) * qy) * ny
+                        + (0.6 - 0.8 * f64::from(sign) * qy) * nz)
+                        / q_length
+                })
+                .collect::<Vec<_>>();
+            if negative_uv {
+                assert!(predicted_vertex_n_dot_l.iter().all(|v| *v > 0.12));
+            } else {
+                assert!(predicted_vertex_n_dot_l.iter().all(|v| *v < 0.0));
+            }
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R024 B HANDEDNESS PREDECLARED N{n} H{sign}: unchanged certified AuthoredSmooth original={original:?}/positions/normals/T+X/signed UV/corners; normalRGBA[128,191,255,255] scale1, q[1/255,127/255,1]; identity model; L[0,-.8,.6] E1; ideal source vertex NdotL={predicted_vertex_n_dot_l:?} (source calculation, not GPU telemetry); H+ negative, H- positive>.12, same sign through positive convex interpolation; observe=false target32x32 pixel(16,16); H+ FP16/ImageRGB0, H- FP16red>=1/128/ImageRed>H+; opaque alpha1/255\n",
+            )).unwrap();
+            let geometry =
+                PbrGeometrySource3D::try_new_certified(render, GeometryIndices::Unindexed, input)
+                    .unwrap();
+            let geometry = context.register_pbr_geometry(geometry, None).unwrap();
+            let revision = 108 + index as u64;
+            let snapshot = context
+                .admit_material_snapshot(
+                    StructuralRevision::new(revision),
+                    vec![MaterialPacketSource3D::PbrMaterial {
+                        geometry,
+                        material: b_material.clone(),
+                        raster: RasterMode::DoubleSided,
+                        stable_ordinal: 0,
+                    }],
+                )
+                .unwrap();
+            let model = context
+                .admit_material_model(
+                    snapshot.clone(),
+                    ModelRevision::new(revision),
+                    vec![r024_identity()],
+                )
+                .unwrap();
+            let direct = Arc::new(DirectSource3D {
+                identity: 94002,
+                revision,
+                meters_per_scene_unit: 1.0,
+                directional: Some(Directional3D {
+                    surface_to_source: [0.0, -0.8, 0.6],
+                    irradiance: [1.0; 3],
+                    shadow_far_m: 8.0,
+                }),
+                points: Arc::from([]),
+                spots: Arc::from([]),
+                snapshot: snapshot.clone(),
+                model: model.clone(),
+            });
+            // r=1 response*cos<=2 and E1, with zero emission and no E/G,
+            // retain the existing full ideal covered-output envelope cap4.
+            let source = Arc::new(MaterialSceneSource3D {
+                snapshot,
+                model,
+                hdr: crate::three_d::hdr::HdrSource3D {
+                    identity: 94003,
+                    revision,
+                    exposure_ev: 0.0,
+                    maximum_rgb: [4.0; 3],
+                },
+                samples: n,
+                direct: Some(direct),
+                observe: false,
+                indirect: None,
+            });
+            let size = 32;
+            let window_size = size + 2;
+            let rect = RectF::new(0.0, 0.0, window_size as f32, window_size as f32);
+            let mut compositor = Compositor::new(rect);
+            let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+            renderer
+                .register_headless_render_target(surface, (window_size, window_size), 1.0)
+                .unwrap();
+            let metrics = active_metrics_for_surface(surface, size, size, 1.0);
+            let view = r025_view();
+            let mut viewport = r024_viewport(context.clone(), source.clone(), view);
+            r024_prepare(&mut viewport, &metrics);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
+                None,
+                0,
+            );
+            let child = tree.add_child(root, Box::new(viewport), None, 0);
+            tree.replace_widget_only(
+                root,
+                Box::new(
+                    Panel::new(child)
+                        .with_padding(0.0)
+                        .with_background(crate::core::paint::Color::WHITE),
+                ),
+            );
+            let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(window_size as f32, window_size as f32)),
+                &Theme::default(),
+                &mut FontManagerTextEngine::new(),
+                &IconRegistry::new(&[]),
+                CustomRenderTargetSnapshot::new(
+                    surface,
+                    PhysicalExtent::new(window_size, window_size),
+                    1.0,
+                )
+                .unwrap(),
+            );
+            let viewport = tree_viewport(&tree, child);
+            assert!(viewport.material_observation_for_test(surface).is_none());
+            let status = viewport.status_for(surface).unwrap();
+            assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+            let requested = status.requested_material().unwrap();
+            let committed = status.committed_material().unwrap();
+            assert!(Arc::ptr_eq(requested.source(), &source));
+            assert!(Arc::ptr_eq(committed.source(), &source));
+            assert_eq!(
+                committed.structural_revision(),
+                StructuralRevision::new(revision)
+            );
+            assert_eq!(committed.model_revision(), ModelRevision::new(revision));
+            assert_eq!(
+                committed.source().direct.as_ref().unwrap().revision,
+                revision
+            );
+            assert_eq!(committed.source().hdr.revision, revision);
+            assert_eq!(committed.view(), view);
+            assert_eq!(committed.view_revision(), Viewport3DViewRevision::new(1));
+            assert_eq!(requested.request_serial(), committed.request_serial());
+            let request = committed.request_serial().value();
+            assert!(request > 0);
+            let key = committed.target_key();
+            assert_eq!(requested.target_key(), key);
+            assert_eq!(key.surface_id(), surface);
+            assert_eq!(
+                key.physical_render_extent(),
+                PhysicalExtent::new(size, size)
+            );
+            assert_eq!(key.color_format(), wgpu::TextureFormat::Rgba16Float);
+            assert_eq!(key.sample_count().value(), n);
+            let front = viewport.target_texture_id_for_test(surface).unwrap();
+            let pixel = read_r027_fp16_at(viewport.hdr_front_for_test(surface), &gpu, 16, 16);
+            let admission = viewport.custom_render_admission().unwrap();
+            let mut bindings = CustomRenderPresentationBindings::default();
+            bindings
+                .publish_for_target(
+                    surface,
+                    admission.presentation_id(),
+                    admission.presentation_binding(front),
+                )
+                .unwrap();
+            let mut scene = SceneGraph::new();
+            scene.root = frame.scene_root;
+            let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+                &std::collections::HashMap::from([(surface, scene)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &bindings,
+                |_| 1.0,
+                0,
+            );
+            renderer.drain_pending_image_registrations();
+            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R024 B HANDEDNESS PRODUCTION device={} backend={:?} wgpu25.0.2/Naga25.0.1 N{n} H{sign}: observe=false original={original:?} certified B; material94001/1 structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; registered ordinary WHITE Image={image:?}\n",
+                adapter.name, adapter.backend,
+            )).unwrap();
+            assert!(pixel.iter().all(|v| v.is_finite()));
+            assert_eq!(pixel[3], 1.0, "opaque covered B production N{n} H{sign}");
+            assert_eq!(image[3], 255, "opaque ordinary B Image N{n} H{sign}");
+            if negative_uv {
+                assert!(
+                    pixel[0] >= 1.0 / 128.0,
+                    "preselected B H- lit N{n}: FP16={pixel:?} Image={image:?}"
+                );
+            } else {
+                assert_eq!(pixel[..3], [0.0; 3], "B H+ N.L branch N{n}");
+                assert_eq!(image, [0, 0, 0, 255], "B H+ ordinary Image N{n}");
+            }
+            let audit = custom_render_audit::snapshot();
+            let usage = context.resource_usage().unwrap();
+            let viewport = tree
+                .node_mut(child)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Viewport3D>()
+                .unwrap();
+            assert!(
+                !viewport
+                    .set_material_source_for_test(
+                        source.clone(),
+                        Viewport3DViewRevision::new(1),
+                        view
+                    )
+                    .unwrap()
+            );
+            assert!(
+                !viewport
+                    .prepare_custom_render(&metrics)
+                    .front_publication_changed
+            );
+            assert_eq!(custom_render_audit::snapshot(), audit);
+            assert_eq!(context.resource_usage().unwrap(), usage);
+            assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+            assert_eq!(
+                viewport
+                    .status_for(surface)
+                    .unwrap()
+                    .committed_material()
+                    .unwrap()
+                    .request_serial()
+                    .value(),
+                request
+            );
+            b_images[index] = image;
+            drop(compiled);
+            drop(tree);
+            drop(source);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), (0, 0));
+            let usage = context.resource_usage().unwrap();
+            assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
+        }
+        assert!(
+            b_images[1][0] > b_images[0][0],
+            "preselected B H-/H+ ordinary Image contrast N{n}: {b_images:?}"
+        );
     }
 }
 
