@@ -972,6 +972,14 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             .request_serial();
         assert!(!negative.0.observe);
         {
+            let control_view = viewport
+                .status_for(surface)
+                .unwrap()
+                .pbr_committed()
+                .unwrap()
+                .view();
+            let control_image = viewport.target_texture_id_for_test(surface);
+            let control_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
             use crate::three_d::mip_sampling::{
                 UvDomainContext3D, UvDomainTiming3D, qualify_uv_domain,
                 qualify_uv_domain_with_timing, uv_control_geometry_for_test,
@@ -1060,35 +1068,63 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 shadow_face: None,
             };
             let expected = qualify_uv_domain(geometry, identity, identity, (32, 32), [2, 2], at);
-            let mut control = [std::time::Duration::ZERO; 2];
+            let mut control = [[std::time::Duration::ZERO; 128]; 2];
             for enabled in [false, true] {
-                let mut last = UvDomainTiming3D::default();
-                let start = std::time::Instant::now();
-                for _ in 0..128 {
+                for sample in &mut control[usize::from(enabled)] {
                     let mut record = UvDomainTiming3D::default();
+                    let input = std::hint::black_box(geometry);
+                    let clock = if enabled { Some(&mut record) } else { None };
+                    let start = std::time::Instant::now();
                     let result = qualify_uv_domain_with_timing(
-                        std::hint::black_box(geometry),
+                        input,
                         identity,
                         identity,
                         (32, 32),
                         [2, 2],
                         at,
-                        if enabled { Some(&mut record) } else { None },
+                        clock,
                     );
+                    *sample = start.elapsed();
                     assert_eq!(result, expected);
-                    last = std::hint::black_box(record);
+                    assert_eq!(record.complete, enabled);
+                    if enabled {
+                        record.enclose(*sample);
+                        assert_eq!(record.body() + record.wrapper, *sample);
+                    }
+                    std::hint::black_box(record);
                 }
-                control[usize::from(enabled)] = start.elapsed();
-                assert_eq!(last.complete, enabled);
             }
-            let _ = std::io::Write::write_fmt(
-                &mut std::io::stderr(),
-                format_args!(
-                    "R028_UV_FIXTURE_BATCH_CONTROL N{n} repetitions=128 off_ns={} on_ns={} identical_results=true\n",
-                    control[0].as_nanos(),
-                    control[1].as_nanos(),
-                ),
+            let unchanged = viewport.status_for(surface).unwrap();
+            assert_eq!(unchanged.state(), Viewport3DLifecycleState::Committed);
+            let unchanged = unchanged.pbr_committed().unwrap();
+            assert!(unchanged.source().same_identity(&negative));
+            assert_eq!(unchanged.request_serial(), zoom_serial);
+            assert_eq!(unchanged.target_key(), zoom_key);
+            assert_eq!(unchanged.view_revision(), Viewport3DViewRevision::new(4));
+            assert_eq!(unchanged.view(), control_view);
+            assert_eq!(viewport.target_texture_id_for_test(surface), control_image);
+            assert_eq!(
+                read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu).map(f32::to_bits),
+                control_pixel.map(f32::to_bits)
             );
+            for (enabled, samples) in control.into_iter().enumerate() {
+                let mut ordered = samples;
+                ordered.sort_unstable();
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!(
+                        "R028_UV_FIXTURE_SAMPLES N{n} mode={} repetitions=128 min_ns={} median_low_ns={} median_high_ns={} p95_ns={} max_ns={} total_ns={} identical_results=true current_front_unchanged=true samples_ns={:?}\n",
+                        if enabled == 0 { "off" } else { "on" },
+                        ordered[0].as_nanos(),
+                        ordered[63].as_nanos(),
+                        ordered[64].as_nanos(),
+                        ordered[121].as_nanos(),
+                        ordered[127].as_nanos(),
+                        samples.into_iter().sum::<std::time::Duration>().as_nanos(),
+                        samples.map(|sample| sample.as_nanos()),
+                    ),
+                );
+            }
         }
         for (step, fov) in [52.0f32, 48.0, 44.0, 48.0].into_iter().enumerate() {
             let revision = Viewport3DViewRevision::new(5 + step as u64);
