@@ -1532,6 +1532,11 @@ pub struct PbrPreparationTiming3D {
     pub direct_source_qualification_reused: bool,
     pub vertices: usize,
     pub main_triangles: usize,
+    /// Successful main-color host summaries, not GPU fragment coverage.
+    pub main_uv_packets: usize,
+    pub main_uv_qualified: usize,
+    pub main_uv_excluded: usize,
+    pub main_uv_conditioned: usize,
     pub shadow_triangles: usize,
     pub shadow_faces: usize,
     pub uniform_buffers: usize,
@@ -2348,16 +2353,60 @@ fn qualify_material_uvs(
             },
         );
         #[cfg(any(test, feature = "test-harness"))]
-        if let (Some(t), Some(start)) = (timing.as_deref_mut(), domain_start) {
+        let domain_elapsed = domain_start.map(|start| start.elapsed());
+        #[cfg(any(test, feature = "test-harness"))]
+        if let (Some(t), Some(elapsed)) = (timing.as_deref_mut(), domain_elapsed) {
             if shadow_face.is_some() {
-                t.uv_shadow_domain += start.elapsed();
+                t.uv_shadow_domain += elapsed;
                 t.shadow_triangles += geometry.data.source.element_count() / 3;
             } else {
-                t.uv_main_domain += start.elapsed();
+                t.uv_main_domain += elapsed;
                 t.main_triangles += geometry.data.source.element_count() / 3;
             }
         }
-        proof?;
+        let _summary = proof?;
+        #[cfg(any(test, feature = "test-harness"))]
+        if shadow_face.is_none() {
+            if let (Some(t), Some(elapsed)) = (timing.as_deref_mut(), domain_elapsed) {
+                t.main_uv_packets += 1;
+                t.main_uv_qualified += _summary.qualified;
+                t.main_uv_excluded += _summary.excluded;
+                t.main_uv_conditioned += _summary.conditioned;
+                // The packet's existing domain timer has stopped. Formatting
+                // and output remain inside uv_main, outside uv_main_domain.
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!(
+                        "R028_MAIN_UV_PACKET hdr_identity={} hdr_revision={} structural={:?} model={:?} samples={} width={} height={} packet={} ordinal={} geometry={:?} original={:?} role_width={} role_height={} triangles={} qualified={} excluded={} conditioned={} determinant_margin_bits={:?} helper_q_lower_bits={:?} elapsed_ns={} projection_bits={:?}\n",
+                        source.hdr.identity,
+                        source.hdr.revision,
+                        source.snapshot.revision,
+                        source.model.revision,
+                        source.samples,
+                        extent.0,
+                        extent.1,
+                        i,
+                        ordinal,
+                        geometry.handle,
+                        geometry
+                            .data
+                            .source
+                            .certified_input()
+                            .map(|v| v.original.identity),
+                        role_extent[0],
+                        role_extent[1],
+                        geometry.data.source.element_count() / 3,
+                        _summary.qualified,
+                        _summary.excluded,
+                        _summary.conditioned,
+                        _summary.minimum_determinant_margin_bits,
+                        _summary.minimum_helper_q_lower_bits,
+                        elapsed.as_nanos(),
+                        projection.map(|column| column.map(f32::to_bits)),
+                    ),
+                );
+            }
+        }
     }
     #[cfg(any(test, feature = "test-harness"))]
     if let (Some(t), Some(start)) = (timing, uv_start) {

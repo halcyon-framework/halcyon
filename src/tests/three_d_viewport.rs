@@ -1039,6 +1039,12 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 timing.raster.main_triangles, 2,
                 "color still qualifies the normal role"
             );
+            assert_eq!(timing.raster.main_uv_packets, 1);
+            assert_eq!(
+                timing.raster.main_uv_qualified + timing.raster.main_uv_excluded,
+                timing.raster.main_triangles
+            );
+            assert!(timing.raster.main_uv_conditioned <= timing.raster.main_uv_qualified);
             assert_eq!(timing.raster.branch, "New");
             assert!(timing.hdr_reused);
             let status = viewport.status_for(surface).unwrap();
