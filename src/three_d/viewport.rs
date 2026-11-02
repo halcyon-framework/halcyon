@@ -984,6 +984,25 @@ impl Viewport3DTargetState {
     }
 }
 
+/// Opt-in, per-viewport CPU wall measurements for one test request only.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PbrViewTiming3D {
+    pub request_total: std::time::Duration,
+    pub request_validation: std::time::Duration,
+    pub prepare_validation: std::time::Duration,
+    pub render_total: std::time::Duration,
+    pub raster: super::raster::PbrPreparationTiming3D,
+    pub hdr_allocation: std::time::Duration,
+    pub hdr_reused: bool,
+    pub hdr_total: std::time::Duration,
+    pub hdr: super::hdr::HdrRenderTiming3D,
+    pub material_commit: std::time::Duration,
+    pub publication: std::time::Duration,
+    pub active_total: std::time::Duration,
+    pub complete: bool,
+}
+
 pub struct Viewport3D {
     id: WidgetInternalId,
     context: Arc<Context3D>,
@@ -996,6 +1015,8 @@ pub struct Viewport3D {
     flat_viewport3d_writer: Option<FlatViewport3DWriterAuthority>,
     #[cfg(test)]
     hdr_writer: Option<Arc<dyn super::hdr::HdrProofSceneWriter3D>>,
+    #[cfg(test)]
+    pbr_timing: Option<PbrViewTiming3D>,
 }
 
 impl Viewport3D {
@@ -1088,6 +1109,8 @@ impl Viewport3D {
             flat_viewport3d_writer: None,
             #[cfg(test)]
             hdr_writer: None,
+            #[cfg(test)]
+            pbr_timing: None,
         })
     }
 
@@ -1647,6 +1670,8 @@ impl Viewport3D {
         physical_render_extent: PhysicalExtent,
         physical_composition_coverage: PhysicalRect,
     ) -> CustomRenderPreparationOutcome {
+        #[cfg(test)]
+        let active_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
         let surface_id = metrics.surface_id;
         let key = self.key_for(surface_id, physical_render_extent);
         let initial_origin = self.requested.view.pose().translation();
@@ -1771,10 +1796,19 @@ impl Viewport3D {
             }
         };
         if let Some(source) = self.requested.source.hdr_source().cloned() {
+            #[cfg(test)]
+            let render_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
             let result =
                 self.render_private_hdr_target(surface_id, physical_render_extent, &source);
+            #[cfg(test)]
+            if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), render_start) {
+                t.render_total += start.elapsed();
+            }
             match result {
                 Ok(()) => {
+                    #[cfg(test)]
+                    let publication_start =
+                        self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
                     let target = self
                         .targets
                         .get_mut(&surface_id)
@@ -1793,7 +1827,16 @@ impl Viewport3D {
                     }
                     #[cfg(test)]
                     audit::record_publication();
-                    return self.preparation_outcome_for(surface_id, true);
+                    let outcome = self.preparation_outcome_for(surface_id, true);
+                    #[cfg(test)]
+                    if let (Some(t), Some(start), Some(active)) =
+                        (self.pbr_timing.as_mut(), publication_start, active_start)
+                    {
+                        t.publication += start.elapsed();
+                        t.active_total = active.elapsed();
+                        t.complete = true;
+                    }
+                    return outcome;
                 }
                 Err(error) => {
                     let target = self
@@ -2048,25 +2091,44 @@ impl Viewport3D {
         source: Arc<super::pbr::MaterialSceneSource3D>,
     ) -> Result<(), HdrError3D> {
         use super::pbr::PbrError3D;
+        #[cfg(test)]
+        let mut timing = self.pbr_timing.as_mut();
         let target = self
             .targets
             .get_mut(&surface)
             .expect("requested material target");
         let result = (|| -> Result<(), PbrError3D> {
-            source.validate(&self.context)?;
+            #[cfg(test)]
+            let validation_start = timing.as_ref().map(|_| std::time::Instant::now());
+            let validation = source.validate(&self.context);
+            #[cfg(test)]
+            if let (Some(t), Some(start)) = (timing.as_deref_mut(), validation_start) {
+                t.prepare_validation += start.elapsed();
+            }
+            validation?;
             if source.samples != self.requested.sample_count.value() {
                 return Err(PbrError3D::Association("source/target sample mismatch"));
             }
             let mut origin = target.render_origin;
-            let prepare = |origin| {
-                super::raster::prepare_material_scene(
+            #[cfg_attr(not(test), allow(unused_mut))]
+            let mut prepare = |origin| {
+                #[cfg(test)]
+                let raster_start = timing.as_ref().map(|_| std::time::Instant::now());
+                let result = super::raster::prepare_material_scene(
                     &self.context,
                     source.clone(),
                     self.requested.view,
                     origin,
                     (extent.width, extent.height),
                     target.material.as_ref(),
-                )
+                    #[cfg(test)]
+                    timing.as_deref_mut().map(|t| &mut t.raster),
+                );
+                #[cfg(test)]
+                if let (Some(t), Some(start)) = (timing.as_deref_mut(), raster_start) {
+                    t.raster.total += start.elapsed();
+                }
+                result
             };
             let mut prepared = match prepare(origin) {
                 Err(PbrError3D::Math(
@@ -2081,7 +2143,13 @@ impl Viewport3D {
             // Source/geometry/material validation and all of their reservations
             // precede writes. The existing HDR owner performs its own complete
             // attachment/tone reservation before invoking this scene writer.
+            #[cfg(test)]
+            if let Some(t) = timing.as_deref_mut() {
+                t.hdr_reused = target.hdr.is_some();
+            }
             if target.hdr.is_none() {
+                #[cfg(test)]
+                let allocation_start = timing.as_ref().map(|_| std::time::Instant::now());
                 target.hdr = Some(
                     HdrOutput3D::new(
                         &self.context,
@@ -2095,7 +2163,21 @@ impl Viewport3D {
                         e => PbrError3D::Shader(e.to_string()),
                     })?,
                 );
+                #[cfg(test)]
+                if let (Some(t), Some(start)) = (timing.as_deref_mut(), allocation_start) {
+                    t.hdr_allocation += start.elapsed();
+                }
             }
+            #[cfg(test)]
+            if timing.is_some() {
+                target
+                    .hdr
+                    .as_mut()
+                    .expect("qualified HDR owner")
+                    .time_next_render_for_test();
+            }
+            #[cfg(test)]
+            let hdr_start = timing.as_ref().map(|_| std::time::Instant::now());
             target
                 .hdr
                 .as_mut()
@@ -2107,8 +2189,24 @@ impl Viewport3D {
                     HdrError3D::Context(e) => PbrError3D::Context(e),
                     e => PbrError3D::Shader(e.to_string()),
                 })?;
+            #[cfg(test)]
+            if let (Some(t), Some(start)) = (timing.as_deref_mut(), hdr_start) {
+                t.hdr_total += start.elapsed();
+                t.hdr = target
+                    .hdr
+                    .as_mut()
+                    .expect("qualified HDR owner")
+                    .take_render_timing_for_test()
+                    .expect("enabled HDR timing");
+            }
+            #[cfg(test)]
+            let commit_start = timing.as_ref().map(|_| std::time::Instant::now());
             prepared.commit(&mut target.material);
             target.render_origin = origin;
+            #[cfg(test)]
+            if let (Some(t), Some(start)) = (timing.as_deref_mut(), commit_start) {
+                t.material_commit += start.elapsed();
+            }
             Ok(())
         })();
         match result {
@@ -2140,6 +2238,8 @@ impl Viewport3D {
         view: ViewDescriptor3,
     ) -> Result<bool, super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
+        #[cfg(test)]
+        let request_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
         if self.linked_writer_active()
             || !matches!(
                 &self.requested.source,
@@ -2153,7 +2253,14 @@ impl Viewport3D {
                 "private material source requires an unlinked ordinary flat viewport",
             ));
         }
-        source.validate(&self.context)?;
+        #[cfg(test)]
+        let validation_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
+        let validation = source.validate(&self.context);
+        #[cfg(test)]
+        if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), validation_start) {
+            t.request_validation += start.elapsed();
+        }
+        validation?;
         if view_revision < self.requested.view_revision {
             return Err(PbrError3D::Shader(
                 Viewport3DError::StaleViewRevision {
@@ -2196,7 +2303,21 @@ impl Viewport3D {
             sample_count: samples,
             source: RequestedSource3D::Material(source),
         };
+        #[cfg(test)]
+        if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), request_start) {
+            t.request_total = start.elapsed();
+        }
         Ok(true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_pbr_timing_for_test(&mut self, enabled: bool) {
+        self.pbr_timing = enabled.then(PbrViewTiming3D::default);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pbr_timing_for_test(&self) -> Option<PbrViewTiming3D> {
+        self.pbr_timing
     }
 
     #[cfg(test)]

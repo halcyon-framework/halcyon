@@ -913,6 +913,186 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             )
             .unwrap();
         r024_prepare(&mut viewport, &metrics);
+        // HAL-PBR-VIEW-ONLY-ZOOM-STAGE-ATTRIBUTION-01. The existing immutable
+        // six-vertex/two-triangle public B source is reused; this is not the
+        // original Vera furniture or its native 2840x1904 viewport workload.
+        let zoom_view = |degrees: f32| {
+            ViewDescriptor3::new(
+                r025_view().pose(),
+                crate::three_d::PerspectiveProjection::try_new(
+                    degrees.to_radians(),
+                    0.1,
+                    crate::three_d::PerspectiveFar::Finite(10.0),
+                )
+                .unwrap()
+                .into(),
+            )
+        };
+        viewport
+            .request_pbr_scene(
+                negative.clone(),
+                Viewport3DViewRevision::new(4),
+                zoom_view(56.0),
+            )
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
+        let zoom_key = viewport
+            .status_for(surface)
+            .unwrap()
+            .pbr_committed()
+            .unwrap()
+            .target_key();
+        let mut zoom_serial = viewport
+            .status_for(surface)
+            .unwrap()
+            .pbr_committed()
+            .unwrap()
+            .request_serial();
+        assert!(!negative.0.observe);
+        for (step, fov) in [52.0f32, 48.0, 44.0, 48.0].into_iter().enumerate() {
+            let revision = Viewport3DViewRevision::new(5 + step as u64);
+            let view = zoom_view(fov);
+            viewport.set_pbr_timing_for_test(true);
+            let start = std::time::Instant::now();
+            let request_start = std::time::Instant::now();
+            assert!(
+                viewport
+                    .request_pbr_scene(negative.clone(), revision, view)
+                    .unwrap()
+            );
+            let request_wall = request_start.elapsed();
+            let prepare_start = std::time::Instant::now();
+            let outcome = viewport.prepare_custom_render(&metrics);
+            let prepare_wall = prepare_start.elapsed();
+            let total = start.elapsed(); // Stops BEFORE any Device wait/readback.
+            assert!(outcome.front_publication_changed);
+            let timing = viewport.pbr_timing_for_test().unwrap();
+            assert!(timing.complete && timing.hdr.complete);
+            assert_eq!(timing.raster.attempts, 1);
+            assert!(timing.raster.same_snapshot && timing.raster.view_changed);
+            assert!(timing.raster.direct_present && !timing.raster.direct_reused);
+            assert_eq!(timing.raster.branch, "New");
+            assert!(timing.hdr_reused);
+            let status = viewport.status_for(surface).unwrap();
+            assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+            let tuple = status.pbr_committed().unwrap();
+            assert!(tuple.source().same_identity(&negative));
+            assert_eq!(tuple.structural_revision(), StructuralRevision::new(2));
+            assert_eq!(tuple.model_revision(), ModelRevision::new(2));
+            assert_eq!(tuple.view_revision(), revision);
+            assert_eq!(tuple.view(), view);
+            assert_eq!(tuple.target_key(), zoom_key);
+            assert_eq!(
+                tuple.target_key().color_format(),
+                wgpu::TextureFormat::Rgba16Float
+            );
+            let serial = tuple.request_serial();
+            assert_ne!(serial, zoom_serial);
+            zoom_serial = serial;
+            let image_id = viewport.target_texture_id_for_test(surface).unwrap();
+            let pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+            assert!(pixel.iter().all(|v| v.is_finite() && *v >= 0.0));
+            assert_eq!(pixel[3], 1.0);
+            let remainder = |parent: std::time::Duration, children: &[std::time::Duration]| {
+                parent
+                    .checked_sub(children.iter().copied().sum())
+                    .expect("nonoverlapping nested timing")
+            };
+            let r = timing.raster;
+            let exclusive = [
+                ("set_validation", timing.request_validation),
+                (
+                    "request_other",
+                    remainder(request_wall, &[timing.request_validation]),
+                ),
+                ("prepare_validation", timing.prepare_validation),
+                ("frame_validation", r.frame_validation),
+                ("vertex_projection", r.vertex_projection),
+                (
+                    "frame_other",
+                    remainder(r.frame_total, &[r.frame_validation, r.vertex_projection]),
+                ),
+                ("main_uv_domain", r.uv_main_domain),
+                ("main_uv_other", remainder(r.uv_main, &[r.uv_main_domain])),
+                ("direct_projection", r.direct_projection),
+                ("shadow_uv_domain", r.uv_shadow_domain),
+                (
+                    "shadow_uv_other",
+                    remainder(r.uv_shadow, &[r.uv_shadow_domain]),
+                ),
+                (
+                    "direct_other",
+                    remainder(r.direct_total, &[r.direct_projection, r.uv_shadow]),
+                ),
+                (
+                    "raster_other",
+                    remainder(r.total, &[r.frame_total, r.uv_main, r.direct_total]),
+                ),
+                ("hdr_allocation", timing.hdr_allocation),
+                ("hdr_encode", timing.hdr.encode_cpu),
+                ("hdr_submit_swap_registration", timing.hdr.submit_swap_cpu),
+                (
+                    "hdr_other",
+                    remainder(
+                        timing.hdr_total,
+                        &[timing.hdr.encode_cpu, timing.hdr.submit_swap_cpu],
+                    ),
+                ),
+                ("material_commit", timing.material_commit),
+                ("front_tuple_publication", timing.publication),
+                (
+                    "prepare_other",
+                    remainder(
+                        prepare_wall,
+                        &[
+                            timing.prepare_validation,
+                            r.total,
+                            timing.hdr_allocation,
+                            timing.hdr_total,
+                            timing.material_commit,
+                            timing.publication,
+                        ],
+                    ),
+                ),
+                (
+                    "request_prepare_handoff",
+                    remainder(total, &[request_wall, prepare_wall]),
+                ),
+            ];
+            assert_eq!(
+                exclusive
+                    .iter()
+                    .map(|(_, d)| *d)
+                    .sum::<std::time::Duration>(),
+                total
+            );
+            let audit = custom_render_audit::snapshot();
+            assert!(
+                !viewport
+                    .prepare_custom_render(&metrics)
+                    .front_publication_changed
+            );
+            assert_eq!(custom_render_audit::snapshot(), audit);
+            assert_eq!(viewport.pbr_timing_for_test(), Some(timing));
+            assert_eq!(viewport.target_texture_id_for_test(surface), Some(image_id));
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "PBR VIEW-ONLY STAGES {adapter:?} N{n} fixture=publicBquad6vertices2triangles/normal2x2 target32x32 view_revision={revision:?} FOVdeg={fov} serial={serial:?} source_structural=2/model=2 image_id={image_id} FP16={pixel:?} observe=false branch={} direct_present={} same_snapshot={} view_changed={} direct_reused={} hdr_reused={} vertices={} main_triangles={} shadow_triangles={} shadow_faces={} uniform_buffers={} geometry_plans={} texture_plans={} mip_plans={} request_ms={:.6} active_prepare_ms={:.6} frame_total_ms={:.6} raster_total_ms={:.6} direct_total_ms={:.6} total_request_to_committed_ms={:.6} exclusive_ms={:?}; CPU wall only; submit/swap/queued registration is not GPU completion or native display; FP16 readback excluded; unchanged prepare=0\n",
+                r.branch, r.direct_present, r.same_snapshot, r.view_changed, r.direct_reused, timing.hdr_reused,
+                r.vertices, r.main_triangles, r.shadow_triangles, r.shadow_faces, r.uniform_buffers, r.geometry_plans, r.texture_plans, r.mip_plans,
+                timing.request_total.as_secs_f64()*1000.0, timing.active_total.as_secs_f64()*1000.0,
+                r.frame_total.as_secs_f64()*1000.0, r.total.as_secs_f64()*1000.0, r.direct_total.as_secs_f64()*1000.0, total.as_secs_f64()*1000.0,
+                exclusive.map(|(name, d)| (name, d.as_secs_f64()*1000.0)),
+            )).unwrap();
+        }
+        viewport.set_pbr_timing_for_test(false);
+        viewport
+            .request_pbr_scene(
+                negative.clone(),
+                Viewport3DViewRevision::new(9),
+                r025_view(),
+            )
+            .unwrap();
+        r024_prepare(&mut viewport, &metrics);
         let mut tree = WidgetTree::new();
         let root = tree.create_root(
             Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),

@@ -991,6 +991,7 @@ impl DirectTarget3D {
         packed: &MaterialFrameBytes3D,
         upload: &mut super::context::PreparationUploadBudget3D,
         material_bytes: u64,
+        #[cfg(test)] mut timing: Option<&mut PbrPreparationTiming3D>,
     ) -> Result<Self, super::pbr::PbrError3D> {
         use super::direct_shadow::POOL_BYTES;
         use super::pbr::PbrError3D;
@@ -1084,7 +1085,14 @@ impl DirectTarget3D {
             1,
             host_bytes,
         )?;
+        #[cfg(test)]
+        let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
         let frame = source.prepare_frame(scene, view, origin, extent.0, extent.1)?;
+        #[cfg(test)]
+        if let (Some(t), Some(start)) = (timing.as_deref_mut(), projection_start) {
+            t.direct_projection += start.elapsed();
+            t.shadow_faces += frame.active_faces.len();
+        }
         for &face in &frame.active_faces {
             let size = if face < 7 { 1024 } else { 512 };
             qualify_material_uvs(
@@ -1093,6 +1101,8 @@ impl DirectTarget3D {
                 frame.transforms.matrices[face],
                 (size, size),
                 Some(face as u32),
+                #[cfg(test)]
+                timing.as_deref_mut(),
             )?;
         }
         let draws = (frame.active_faces.len() as u64)
@@ -1344,6 +1354,37 @@ struct MaterialFrameBytes3D {
     material_offsets: Vec<u32>,
 }
 
+/// One opt-in test request; durations named `total` enclose their named children.
+/// No clocks, records or extra fields exist in an ordinary build.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PbrPreparationTiming3D {
+    pub total: std::time::Duration,
+    pub frame_total: std::time::Duration,
+    pub frame_validation: std::time::Duration,
+    pub vertex_projection: std::time::Duration,
+    pub uv_main: std::time::Duration,
+    pub uv_main_domain: std::time::Duration,
+    pub uv_shadow: std::time::Duration,
+    pub uv_shadow_domain: std::time::Duration,
+    pub direct_total: std::time::Duration,
+    pub direct_projection: std::time::Duration,
+    pub branch: &'static str,
+    pub attempts: usize,
+    pub direct_present: bool,
+    pub same_snapshot: bool,
+    pub view_changed: bool,
+    pub direct_reused: bool,
+    pub vertices: usize,
+    pub main_triangles: usize,
+    pub shadow_triangles: usize,
+    pub shadow_faces: usize,
+    pub uniform_buffers: usize,
+    pub geometry_plans: usize,
+    pub texture_plans: usize,
+    pub mip_plans: usize,
+}
+
 fn material_frame_bytes(
     context: &Context3D,
     source: &super::pbr::MaterialSceneSource3D,
@@ -1351,10 +1392,18 @@ fn material_frame_bytes(
     origin: WorldPoint3,
     width: u32,
     height: u32,
+    #[cfg(test)] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<MaterialFrameBytes3D, super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
     use super::snapshot::CommittedMaterialPacket3D;
-    source.validate(context)?;
+    #[cfg(test)]
+    let validation_start = timing.as_ref().map(|_| std::time::Instant::now());
+    let validation = source.validate(context);
+    #[cfg(test)]
+    if let (Some(t), Some(start)) = (timing.as_deref_mut(), validation_start) {
+        t.frame_validation += start.elapsed();
+    }
+    validation?;
     if width == 0 || height == 0 {
         return Err(PbrError3D::Association("inactive material target"));
     }
@@ -1465,6 +1514,8 @@ fn material_frame_bytes(
                 arenas[2][mo as usize..mo as usize + 64]
                     .copy_from_slice(bytemuck::bytes_of(&block));
                 // Admission is geometric/source-side, never a sampled-pixel CPU authority.
+                #[cfg(test)]
+                let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
                 for vertex in geometry.data.source.vertices.iter() {
                     let p = [
                         vertex.position.x(),
@@ -1488,6 +1539,11 @@ fn material_frame_bytes(
                             "nonfinite checked vertex projection",
                         ));
                     }
+                }
+                #[cfg(test)]
+                if let (Some(t), Some(start)) = (timing.as_deref_mut(), projection_start) {
+                    t.vertex_projection += start.elapsed();
+                    t.vertices += geometry.data.source.vertices.len();
                 }
             }
             CommittedMaterialPacket3D::LegacyAppearance { .. } => {
@@ -2079,7 +2135,10 @@ fn qualify_material_uvs(
     projection: [[f32; 4]; 4],
     extent: (u32, u32),
     shadow_face: Option<u32>,
+    #[cfg(test)] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<(), super::pbr::PbrError3D> {
+    #[cfg(test)]
+    let uv_start = timing.as_ref().map(|_| std::time::Instant::now());
     for (i, packet) in source.snapshot.packets.iter().enumerate() {
         let super::snapshot::CommittedMaterialPacket3D::PbrMaterial {
             geometry,
@@ -2106,7 +2165,9 @@ fn qualify_material_uvs(
         }
         let at = packed.object_offsets[i] as usize;
         let object = bytemuck::pod_read_unaligned::<[[f32; 4]; 4]>(&packed.objects[at..at + 64]);
-        super::mip_sampling::qualify_uv_domain(
+        #[cfg(test)]
+        let domain_start = timing.as_ref().map(|_| std::time::Instant::now());
+        let proof = super::mip_sampling::qualify_uv_domain(
             &geometry.data.source,
             object,
             projection,
@@ -2117,7 +2178,26 @@ fn qualify_material_uvs(
                 ordinal: *ordinal,
                 shadow_face,
             },
-        )?;
+        );
+        #[cfg(test)]
+        if let (Some(t), Some(start)) = (timing.as_deref_mut(), domain_start) {
+            if shadow_face.is_some() {
+                t.uv_shadow_domain += start.elapsed();
+                t.shadow_triangles += geometry.data.source.element_count() / 3;
+            } else {
+                t.uv_main_domain += start.elapsed();
+                t.main_triangles += geometry.data.source.element_count() / 3;
+            }
+        }
+        proof?;
+    }
+    #[cfg(test)]
+    if let (Some(t), Some(start)) = (timing, uv_start) {
+        if shadow_face.is_some() {
+            t.uv_shadow += start.elapsed();
+        } else {
+            t.uv_main += start.elapsed();
+        }
     }
     Ok(())
 }
@@ -2129,19 +2209,56 @@ pub(crate) fn prepare_material_scene(
     origin: WorldPoint3,
     extent: (u32, u32),
     current: Option<&PreparedMaterialScene3D>,
+    #[cfg(test)] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
     use super::snapshot::CommittedMaterialPacket3D;
-    let packed = material_frame_bytes(context, &source, view, origin, extent.0, extent.1)?;
+    #[cfg(test)]
+    if let Some(t) = timing.as_deref_mut() {
+        t.attempts += 1;
+        t.direct_present = source.direct.is_some();
+        t.same_snapshot =
+            current.is_some_and(|old| Arc::ptr_eq(&old.source.snapshot, &source.snapshot));
+        t.view_changed = current.is_some_and(|old| old.view != view);
+    }
+    #[cfg(test)]
+    let frame_start = timing.as_ref().map(|_| std::time::Instant::now());
+    let packed = material_frame_bytes(
+        context,
+        &source,
+        view,
+        origin,
+        extent.0,
+        extent.1,
+        #[cfg(test)]
+        timing.as_deref_mut(),
+    );
+    #[cfg(test)]
+    if let (Some(t), Some(start)) = (timing.as_deref_mut(), frame_start) {
+        t.frame_total += start.elapsed();
+    }
+    let packed = packed?;
     if !packed.view.is_empty() {
         let projection = bytemuck::pod_read_unaligned::<[[f32; 4]; 4]>(&packed.view[..64]);
-        qualify_material_uvs(&source, &packed, projection, extent, None)?;
+        qualify_material_uvs(
+            &source,
+            &packed,
+            projection,
+            extent,
+            None,
+            #[cfg(test)]
+            timing.as_deref_mut(),
+        )?;
     }
     let gpu = context.gpu_resources()?;
     if !gpu.private_hdr_owner_live() {
         return Err(PbrError3D::Association("renderer retired"));
     }
     if source.snapshot.packets.is_empty() && source.direct.is_none() && source.indirect.is_none() {
+        #[cfg(test)]
+        if let Some(t) = timing.as_deref_mut() {
+            t.branch = "New(empty)";
+        }
         return Ok(MaterialScenePreparation3D::New(PreparedMaterialScene3D {
             source,
             view,
@@ -2195,6 +2312,10 @@ pub(crate) fn prepare_material_scene(
             p.max_dynamic_upload_bytes_per_frame,
         )?;
         let write_scene = view_changed || objects_changed;
+        #[cfg(test)]
+        if let Some(t) = timing.as_deref_mut() {
+            t.branch = "Dynamic";
+        }
         return Ok(MaterialScenePreparation3D::Dynamic {
             source,
             view,
@@ -2415,6 +2536,8 @@ pub(crate) fn prepare_material_scene(
         } else {
             None
         };
+        #[cfg(test)]
+        let direct_start = timing.as_ref().map(|_| std::time::Instant::now());
         let reusable_direct = current
             .filter(|old| {
                 old.extent == extent
@@ -2430,6 +2553,10 @@ pub(crate) fn prepare_material_scene(
             })
             .and_then(|old| old.retained.as_ref())
             .and_then(|s| s.direct.clone());
+        #[cfg(test)]
+        if let Some(t) = timing.as_deref_mut() {
+            t.direct_reused = reusable_direct.is_some();
+        }
         let direct = if reusable_direct.is_some() {
             reusable_direct
         } else if let Some(direct) = &source.direct {
@@ -2444,10 +2571,16 @@ pub(crate) fn prepare_material_scene(
                 &packed,
                 &mut upload,
                 storage_bytes,
+                #[cfg(test)]
+                timing.as_deref_mut(),
             )?))
         } else {
             None
         };
+        #[cfg(test)]
+        if let (Some(t), Some(start)) = (timing.as_deref_mut(), direct_start) {
+            t.direct_total += start.elapsed();
+        }
         let indirect = if let Some(indirect) = &source.indirect {
             let direct_bytes = direct
                 .as_ref()
@@ -2884,6 +3017,14 @@ pub(crate) fn prepare_material_scene(
         return Err(PbrError3D::Shader(error.to_string()));
     }
     let (retained, uploads) = built?;
+    #[cfg(test)]
+    if let Some(t) = timing {
+        t.branch = "New";
+        t.uniform_buffers += 3;
+        t.geometry_plans += uploads.geometry.len() + uploads.legacy_geometry.len();
+        t.texture_plans += uploads.textures.len();
+        t.mip_plans += uploads.mips.len();
+    }
     let write_shadows = retained.direct.as_ref().is_some_and(|d| {
         !current
             .and_then(|o| o.retained.as_ref())
@@ -3602,6 +3743,7 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
                 view,
                 WorldPoint3::origin(),
                 (1920, 1080),
+                None,
                 None,
             )
             .unwrap() else {

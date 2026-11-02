@@ -246,6 +246,15 @@ struct HdrWork3D {
     _uniform_charge: DynamicStorageLease3D,
 }
 
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct HdrRenderTiming3D {
+    pub encode_cpu: std::time::Duration,
+    /// Queue submission, swap and queued registration; not GPU completion.
+    pub submit_swap_cpu: std::time::Duration,
+    pub complete: bool,
+}
+
 pub(crate) struct HdrOutput3D {
     pass: Option<CustomRenderPass>,
     work: Option<HdrWork3D>,
@@ -253,6 +262,8 @@ pub(crate) struct HdrOutput3D {
     gpu: GpuResources,
     pub(crate) extent: (u32, u32),
     pub(crate) samples: u32,
+    #[cfg(test)]
+    timing: Option<HdrRenderTiming3D>,
 }
 
 impl HdrOutput3D {
@@ -409,6 +420,8 @@ impl HdrOutput3D {
             gpu,
             extent: (width, height),
             samples,
+            #[cfg(test)]
+            timing: None,
             work: Some(HdrWork3D {
                 _scene: scene,
                 scene_view,
@@ -442,6 +455,8 @@ impl HdrOutput3D {
         source: &HdrSource3D,
         write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
     ) -> Result<(), HdrError3D> {
+        #[cfg(test)]
+        let timing_start = self.timing.as_ref().map(|_| std::time::Instant::now());
         let e = source.exposure()?;
         let pass = self
             .pass
@@ -476,9 +491,29 @@ impl HdrOutput3D {
             tone.set_bind_group(0, &work.binding, &[]);
             tone.draw(0..3, 0..1);
         }
+        #[cfg(test)]
+        let before_submit = timing_start.map(|start| start.elapsed());
         pass.submit_and_swap(frame)
             .map_err(|_| HdrError3D::Target("renderer retired before output publication"))?;
+        #[cfg(test)]
+        if let (Some(t), Some(start), Some(before)) =
+            (self.timing.as_mut(), timing_start, before_submit)
+        {
+            t.encode_cpu = before;
+            t.submit_swap_cpu = start.elapsed() - before;
+            t.complete = true;
+        }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn time_next_render_for_test(&mut self) {
+        self.timing = Some(HdrRenderTiming3D::default());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_render_timing_for_test(&mut self) -> Option<HdrRenderTiming3D> {
+        self.timing.take()
     }
 
     #[cfg(test)]
