@@ -5236,6 +5236,294 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 "preselected N4 partial H Image separation: {partial_images:?}"
             );
         }
+
+        // HAL-R024-S2-C-NEAR-CLIP-PRODUCTION-SIGN-01: the original C packet
+        // is immutable across the selected control/near-clipped view successor.
+        // Both fixed pixels are captured before applying the predeclared oracle.
+        let near_pose = RigidPose3::new(
+            WorldPoint3::try_new(0.0, -2.0, 2.0).unwrap(),
+            Orientation3::try_from_xyzw(0.38268343, 0.0, 0.0, 0.9238795).unwrap(),
+        );
+        let near_views = [
+            ViewDescriptor3::new(
+                near_pose,
+                crate::three_d::OrthographicProjection::try_new(2.0, 0.1, 10.0)
+                    .unwrap()
+                    .into(),
+            ),
+            ViewDescriptor3::new(
+                near_pose,
+                crate::three_d::OrthographicProjection::try_new(2.0, 2.65, 10.0)
+                    .unwrap()
+                    .into(),
+            ),
+        ];
+        let mut near_images = [[[[0u8; 4]; 2]; 2]; 2];
+        for (sign_index, negative_uv) in [false, true].into_iter().enumerate() {
+            let sign = if negative_uv { -1.0f32 } else { 1.0 };
+            let (render, input) = r024_abc_fixture::packet(2, negative_uv);
+            assert!(
+                render
+                    .iter()
+                    .all(|v| { v.normal == [0.0, 0.0, 1.0] && v.tangent == [1.0, 0.0, 0.0, sign] })
+            );
+            assert!(input.original.signed_tangents.iter().all(|t| t[3] == sign));
+            let original = format!("{:?}", input.original.identity);
+            let geometry = context
+                .register_pbr_geometry(
+                    PbrGeometrySource3D::try_new_certified(
+                        render,
+                        GeometryIndices::Unindexed,
+                        input,
+                    )
+                    .unwrap(),
+                    None,
+                )
+                .unwrap();
+            let revision = 106 + sign_index as u64;
+            let snapshot = context
+                .admit_material_snapshot(
+                    StructuralRevision::new(revision),
+                    vec![MaterialPacketSource3D::PbrMaterial {
+                        geometry,
+                        material: handedness_material.clone(),
+                        raster: RasterMode::DoubleSided,
+                        stable_ordinal: 0,
+                    }],
+                )
+                .unwrap();
+            let model = context
+                .admit_material_model(
+                    snapshot.clone(),
+                    ModelRevision::new(revision),
+                    vec![r024_identity()],
+                )
+                .unwrap();
+            let direct = Arc::new(DirectSource3D {
+                identity: 93002,
+                revision,
+                meters_per_scene_unit: 1.0,
+                directional: Some(Directional3D {
+                    surface_to_source: [0.0, 0.8, 0.6],
+                    irradiance: [1.0; 3],
+                    shadow_far_m: 8.0,
+                }),
+                points: Arc::from([]),
+                spots: Arc::from([]),
+                snapshot: snapshot.clone(),
+                model: model.clone(),
+            });
+            let source = Arc::new(MaterialSceneSource3D {
+                snapshot,
+                model,
+                hdr: crate::three_d::hdr::HdrSource3D {
+                    identity: 93003,
+                    revision,
+                    exposure_ev: 0.0,
+                    maximum_rgb: [4.0; 3],
+                },
+                samples: n,
+                direct: Some(direct),
+                observe: false,
+                indirect: None,
+            });
+            let rect = RectF::new(0.0, 0.0, 34.0, 34.0);
+            let mut compositor = Compositor::new(rect);
+            let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+            renderer
+                .register_headless_render_target(surface, (34, 34), 1.0)
+                .unwrap();
+            let metrics = active_metrics_for_surface(surface, 32, 32, 1.0);
+            let mut viewport = r024_viewport(context.clone(), source.clone(), near_views[0]);
+            r024_prepare(&mut viewport, &metrics);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
+                None,
+                0,
+            );
+            let child = tree.add_child(root, Box::new(viewport), None, 0);
+            tree.replace_widget_only(
+                root,
+                Box::new(
+                    Panel::new(child)
+                        .with_padding(0.0)
+                        .with_background(crate::core::paint::Color::WHITE),
+                ),
+            );
+            let mut control_key = None;
+            for (view_index, view) in near_views.into_iter().enumerate() {
+                let label = if view_index == 0 {
+                    "CONTROL"
+                } else {
+                    "CLIPPED"
+                };
+                let view_revision = Viewport3DViewRevision::new(1 + view_index as u64);
+                let qx = 2.0 * 128.0 / 255.0 - 1.0f64;
+                let ideal_view_cosines = [17.5f64, 20.5].map(|y| {
+                    let world_x = 1.0 / 32.0;
+                    let world_y = (1.0 - 2.0 * y / 32.0) * 2.0f64.sqrt();
+                    (2.0 - f64::from(sign) * (world_y + 2.0) - qx * world_x)
+                        / ((qx * qx + 2.0).sqrt()
+                            * (world_x * world_x + (world_y + 2.0).powi(2) + 4.0).sqrt())
+                });
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                    "R024 C NEAR PREDECLARED N{n} H{sign} {label}: unchanged original={original}/C/normalRGBA[128,255,255,255]/material/L[0,.8,.6]/HDRcap4; view={view:?}; observe=false; ideal_source_NdotV(top,bottom)={ideal_view_cosines:?} (source calculation, not GPU telemetry); CONTROL both alpha1, CLIPPED top alpha1/bottom alpha0 WHITE; every interior H+red>=1/64 and H-RGB0, ImageH+red>H-red\n",
+                )).unwrap();
+                if view_index != 0 {
+                    let viewport = tree
+                        .node_mut(child)
+                        .unwrap()
+                        .widget
+                        .as_any_mut()
+                        .downcast_mut::<Viewport3D>()
+                        .unwrap();
+                    assert!(
+                        viewport
+                            .set_material_source_for_test(source.clone(), view_revision, view)
+                            .unwrap()
+                    );
+                    r024_prepare(viewport, &metrics);
+                }
+                let _frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(34.0, 34.0)),
+                    &Theme::default(),
+                    &mut FontManagerTextEngine::new(),
+                    &IconRegistry::new(&[]),
+                    CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(34, 34), 1.0)
+                        .unwrap(),
+                );
+                let viewport = tree_viewport(&tree, child);
+                assert!(viewport.material_observation_for_test(surface).is_none());
+                let status = viewport.status_for(surface).unwrap();
+                assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+                let requested = status.requested_material().unwrap();
+                let committed = status.committed_material().unwrap();
+                assert!(Arc::ptr_eq(requested.source(), &source));
+                assert!(Arc::ptr_eq(committed.source(), &source));
+                assert_eq!(
+                    committed.structural_revision(),
+                    StructuralRevision::new(revision)
+                );
+                assert_eq!(committed.model_revision(), ModelRevision::new(revision));
+                assert_eq!(committed.view(), view);
+                assert_eq!(committed.view_revision(), view_revision);
+                assert_eq!(committed.request_serial(), requested.request_serial());
+                let serial = committed.request_serial().value();
+                assert_eq!(serial, 1 + view_index as u64);
+                let key = committed.target_key();
+                assert_eq!(key, requested.target_key());
+                assert_eq!(key.surface_id(), surface);
+                assert_eq!(key.physical_render_extent(), PhysicalExtent::new(32, 32));
+                assert_eq!(key.color_format(), wgpu::TextureFormat::Rgba16Float);
+                assert_eq!(key.sample_count().value(), n);
+                if let Some(control) = control_key {
+                    assert_eq!(key, control);
+                } else {
+                    control_key = Some(key);
+                }
+                let front = viewport.target_texture_id_for_test(surface).unwrap();
+                let points = [[16u32, 17u32], [16, 20]];
+                let pixels = points.map(|[x, y]| {
+                    read_r027_fp16_at(viewport.hdr_front_for_test(surface), &gpu, x, y)
+                });
+                renderer.drain_pending_image_registrations();
+                let images = points.map(|[x, y]| {
+                    renderer.render_registered_image_pixel_for_test(
+                        front,
+                        [(x as f32 + 0.5) / 32.0, (y as f32 + 0.5) / 32.0],
+                        [1.0; 4],
+                        wgpu::Color::WHITE,
+                    )
+                });
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                    "R024 C NEAR PRODUCTION device={} backend={:?} N{n} H{sign} {label}: observe=false original={original} SAME material93001/1 structural/model/direct/HDRrev{revision} viewrev{} request{serial} key={key:?} front#{front}; (16,17) FP16={:?}/WHITE Image={:?}; (16,20) FP16={:?}/WHITE Image={:?}\n",
+                    adapter.name, adapter.backend, 1 + view_index, pixels[0], images[0], pixels[1], images[1],
+                )).unwrap();
+                for point in 0..2 {
+                    assert_eq!(images[point][3], 255);
+                    if view_index == 1 && point == 1 {
+                        assert_eq!(pixels[point], [0.0; 4], "near-rejected N{n} H{sign}");
+                        assert_eq!(images[point], [255; 4], "near-rejected WHITE N{n} H{sign}");
+                    } else {
+                        assert_eq!(
+                            pixels[point][3], 1.0,
+                            "covered {label} point{point} N{n} H{sign}"
+                        );
+                        if negative_uv {
+                            assert_eq!(
+                                pixels[point][..3],
+                                [0.0; 3],
+                                "interior H- {label} point{point} N{n}"
+                            );
+                            assert_eq!(
+                                images[point][..3],
+                                [0; 3],
+                                "interior H- Image {label} point{point} N{n}"
+                            );
+                        } else {
+                            assert!(
+                                pixels[point][0] >= 1.0 / 64.0,
+                                "preselected near H+ {label} point{point} N{n}: FP16={:?} Image={:?}",
+                                pixels[point],
+                                images[point]
+                            );
+                        }
+                    }
+                }
+                assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+                near_images[sign_index][view_index] = images;
+                let audit = custom_render_audit::snapshot();
+                let usage = context.resource_usage().unwrap();
+                let viewport = tree
+                    .node_mut(child)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<Viewport3D>()
+                    .unwrap();
+                assert!(
+                    !viewport
+                        .set_material_source_for_test(source.clone(), view_revision, view)
+                        .unwrap()
+                );
+                assert!(
+                    !viewport
+                        .prepare_custom_render(&metrics)
+                        .front_publication_changed
+                );
+                assert_eq!(custom_render_audit::snapshot(), audit);
+                assert_eq!(context.resource_usage().unwrap(), usage);
+                assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+                assert_eq!(
+                    viewport
+                        .status_for(surface)
+                        .unwrap()
+                        .committed_material()
+                        .unwrap()
+                        .request_serial()
+                        .value(),
+                    serial
+                );
+            }
+            drop(tree);
+            drop(source);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), (0, 0));
+            let usage = context.resource_usage().unwrap();
+            assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
+        }
+        for (view_index, point_count) in [(0, 2), (1, 1)] {
+            for point in 0..point_count {
+                assert!(
+                    near_images[0][view_index][point][0] > near_images[1][view_index][point][0],
+                    "preselected near Image sign contrast N{n} view{view_index} point{point}"
+                );
+            }
+        }
     }
 }
 
