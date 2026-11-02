@@ -203,6 +203,80 @@ fn triangle_depth_certificate(row: [f32; 4], triangle: &[[F32Interval; 3]]) -> (
     )
 }
 
+const DEPTH_GROUP_TRIANGLES: usize = 16;
+
+fn triangle_sequence_depth_certificate(
+    row: [f32; 4],
+    corners: &[[F32Interval; 3]],
+    #[cfg(any(test, feature = "test-harness"))] counts: &mut [u64; 7],
+) -> Result<(), usize> {
+    for (index, triangle) in corners.chunks(3).enumerate() {
+        let (accepted, _hull) = triangle_depth_certificate(row, triangle);
+        #[cfg(any(test, feature = "test-harness"))]
+        {
+            counts[if _hull { 1 } else { 2 }] += 1;
+        }
+        if !accepted {
+            return Err(index);
+        }
+    }
+    Ok(())
+}
+
+// The same componentwise inclusion proof applies to all corners of up to16
+// complete adjacent triangles. Failure of this larger enclosure is not a source
+// refusal: only the unchanged triangle sequence can reject, at its first member.
+fn triangle_group_depth_certificate(
+    row: [f32; 4],
+    corners: &[[F32Interval; 3]],
+    #[cfg(any(test, feature = "test-harness"))] counts: &mut [u64; 7],
+) -> Result<(), usize> {
+    if triangle_depth_hull(row, corners).is_ok_and(|z| z.lo > 0.0 && z.hi < 1.0) {
+        #[cfg(any(test, feature = "test-harness"))]
+        {
+            counts[4] += 1;
+            counts[6] += (corners.len() / 3) as u64;
+        }
+        return Ok(());
+    }
+    #[cfg(any(test, feature = "test-harness"))]
+    {
+        counts[5] += 1;
+    }
+    triangle_sequence_depth_certificate(
+        row,
+        corners,
+        #[cfg(any(test, feature = "test-harness"))]
+        counts,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn triangle_groups_depth_certificate_for_test(
+    row: [f32; 4],
+    endpoints: &[[[f64; 2]; 3]],
+) -> (
+    Result<(), usize>,
+    [u64; 7],
+    Vec<Result<[f64; 2], PbrError3D>>,
+) {
+    let corners = endpoints
+        .iter()
+        .map(|p| p.map(|[lo, hi]| F32Interval { lo, hi }))
+        .collect::<Vec<_>>();
+    let mut counts = [0; 7];
+    let mut hulls = Vec::new();
+    let mut result = Ok(());
+    for (group, corners) in corners.chunks(3 * DEPTH_GROUP_TRIANGLES).enumerate() {
+        hulls.push(triangle_depth_hull(row, corners).map(|z| [z.lo, z.hi]));
+        if let Err(index) = triangle_group_depth_certificate(row, corners, &mut counts) {
+            result = Err(group * DEPTH_GROUP_TRIANGLES + index);
+            break;
+        }
+    }
+    (result, counts, hulls)
+}
+
 #[cfg(test)]
 pub(crate) fn triangle_depth_certificate_for_test(
     row: [f32; 4],
@@ -951,6 +1025,43 @@ impl DirectSource3D {
             &mut super::raster::PbrPreparationTiming3D,
         >,
     ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
+        self.prepare_frame_source::<true>(
+            scene,
+            view,
+            origin,
+            width,
+            height,
+            qualified,
+            #[cfg(any(test, feature = "test-harness"))]
+            timing,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepare_frame_without_depth_groups_for_test(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        width: u32,
+        height: u32,
+    ) -> Result<DirectFrame3D, PbrError3D> {
+        self.prepare_frame_source::<false>(scene, view, origin, width, height, None, None)
+            .map(|(frame, _)| frame)
+    }
+
+    fn prepare_frame_source<const GROUPS: bool>(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        width: u32,
+        height: u32,
+        qualified: Option<&QualifiedDirectSource3D>,
+        #[cfg(any(test, feature = "test-harness"))] timing: Option<
+            &mut super::raster::PbrPreparationTiming3D,
+        >,
+    ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
         #[cfg(any(test, feature = "test-harness"))]
         let mut clock = timing.as_ref().map(|_| DirectProjectionClock3D::new());
         self.validate(scene)?;
@@ -981,7 +1092,9 @@ impl DirectSource3D {
         #[cfg(test)]
         let mut depth_proofs = Vec::new();
         #[cfg(any(test, feature = "test-harness"))]
-        let mut hull_counts = [0u64; 4]; // candidate attempts, fast/fallback triangles, frustum tests
+        // Candidate attempts, triangle fast/fallback calls, frustum tests,
+        // group successes/fallbacks, and triangles covered by group successes.
+        let mut hull_counts = [0u64; 7];
         #[cfg(any(test, feature = "test-harness"))]
         let (mut receiver_triangles, mut cascades) = (0, 0);
         let mut active_faces = Vec::new();
@@ -1164,30 +1277,45 @@ impl DirectSource3D {
                     #[cfg(test)]
                     let mut corners = [[0.0; 2]; 8];
                     let mut certified = true;
-                    for triangle in metric_intervals.chunks(3) {
-                        let (accepted, _grouped) = triangle_depth_certificate(row, triangle);
-                        #[cfg(any(test, feature = "test-harness"))]
-                        {
-                            hull_counts[if _grouped { 1 } else { 2 }] += 1;
-                        }
+                    for group in metric_intervals.chunks(3 * DEPTH_GROUP_TRIANGLES) {
+                        let result = if GROUPS {
+                            triangle_group_depth_certificate(
+                                row,
+                                group,
+                                #[cfg(any(test, feature = "test-harness"))]
+                                &mut hull_counts,
+                            )
+                        } else {
+                            triangle_sequence_depth_certificate(
+                                row,
+                                group,
+                                #[cfg(any(test, feature = "test-harness"))]
+                                &mut hull_counts,
+                            )
+                        };
                         #[cfg(test)]
                         {
                             // Keep the complete old witness, including its exact
                             // range bits. Unit tests never substitute a hull for
                             // the original per-corner observation.
-                            let mut original = true;
-                            for p in triangle {
-                                match interval_dot(row, [p[0], p[1], p[2], F32Interval::ONE]) {
-                                    Ok(z) if z.lo > 0.0 && z.hi < 1.0 => range = range.hull(z),
-                                    _ => {
-                                        original = false;
-                                        break;
+                            let mut original = Ok(());
+                            'triangles: for (index, triangle) in group.chunks(3).enumerate() {
+                                for p in triangle {
+                                    match interval_dot(row, [p[0], p[1], p[2], F32Interval::ONE]) {
+                                        Ok(z) if z.lo > 0.0 && z.hi < 1.0 => range = range.hull(z),
+                                        _ => {
+                                            original = Err(index);
+                                            break 'triangles;
+                                        }
                                     }
                                 }
                             }
-                            assert_eq!(accepted, original, "triangle hull changed depth truth");
+                            assert_eq!(
+                                result, original,
+                                "group hull changed depth truth or first rejected triangle"
+                            );
                         }
-                        if !accepted {
+                        if result.is_err() {
                             certified = false;
                             break;
                         }
@@ -1428,9 +1556,10 @@ impl DirectSource3D {
         #[cfg(feature = "test-harness")]
         if self.directional.is_some() {
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-                "R025_DEPTH_HULL source={} revision={} samples={} extent={}x{} view={view:?} candidate_attempts={} fast_triangles={} fallback_triangles={} full_original_witness={}\n",
+                "R025_DEPTH_HULL source={} revision={} samples={} extent={}x{} view={view:?} candidate_attempts={} fast_triangles={} fallback_triangles={} group_passes={} group_fallbacks={} group_fast_triangles={} full_original_witness={}\n",
                 self.identity, self.revision, scene.samples, width, height,
-                hull_counts[0], hull_counts[1], hull_counts[2], cfg!(test),
+                hull_counts[0], hull_counts[1], hull_counts[2],
+                hull_counts[4], hull_counts[5], hull_counts[6], cfg!(test),
             )).ok();
         }
         #[cfg(any(test, feature = "test-harness"))]
@@ -1440,7 +1569,12 @@ impl DirectSource3D {
                 triangles.len(),
                 receiver_triangles,
                 cascades,
-                hull_counts,
+                [
+                    hull_counts[0],
+                    hull_counts[1],
+                    hull_counts[2],
+                    hull_counts[3],
+                ],
             );
         }
         Ok((

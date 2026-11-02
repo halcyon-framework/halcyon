@@ -1026,7 +1026,9 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert!((3..=75).contains(&direct.direct_candidate_attempts));
             assert!((24..=600).contains(&direct.direct_frustum_corner_tests));
             assert!(
-                direct.direct_fast_triangle_visits + direct.direct_fallback_triangle_visits >= 6
+                direct.direct_fast_triangle_visits + direct.direct_fallback_triangle_visits
+                    <= direct.direct_candidate_attempts * direct.direct_source_triangles as u64,
+                "only inconclusive groups require individual triangle predicates"
             );
             assert_eq!(
                 timing.raster.shadow_triangles, 0,

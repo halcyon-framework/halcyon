@@ -1571,6 +1571,90 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             }
         }
     }
+    {
+        use crate::three_d::direct_shadow::{
+            triangle_depth_certificate_for_test, triangle_groups_depth_certificate_for_test,
+        };
+        let point = |p: [f32; 3]| p.map(|v| [f64::from(v); 2]);
+        let good = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]].map(point);
+        let check = |row, triangles: &[[[[f64; 2]; 3]; 3]], expected| {
+            let endpoints = triangles.iter().flatten().copied().collect::<Vec<_>>();
+            let (result, counts, hulls) =
+                triangle_groups_depth_certificate_for_test(row, &endpoints);
+            let old = triangles
+                .iter()
+                .map(|triangle| triangle_depth_certificate_for_test(row, *triangle))
+                .collect::<Vec<_>>();
+            let first = old.iter().position(|(_, _, result)| !result.0);
+            assert_eq!(result, first.map_or(Ok(()), Err));
+            assert_eq!(result, expected);
+            for (group, hull) in hulls.iter().enumerate() {
+                if let Ok(hull) = hull {
+                    for (_, original, _) in old.iter().skip(group * 16).take(16) {
+                        for corner in original {
+                            let z = corner
+                                .as_ref()
+                                .expect("finite group enclosure contains each original dot");
+                            assert!(hull[0] <= z[0] && hull[1] >= z[1]);
+                        }
+                    }
+                }
+            }
+            (counts, hulls)
+        };
+        let row = [0.125, 0.0625, 0.125, 0.5];
+        for count in [1usize, 15, 16, 17, 32] {
+            let (counts, _) = check(row, &vec![good; count], Ok(()));
+            assert_eq!(counts[4], count.div_ceil(16) as u64);
+            assert_eq!(counts[5], 0);
+            assert_eq!(counts[6], count as u64);
+            assert_eq!(counts[1] + counts[2], 0);
+        }
+        // Each triangle has a narrow exact response, but their joint X/Y hull
+        // loses cross-triangle correlation and cannot certify the group.
+        let correlated = (0..16)
+            .map(|i| [point([1.0 + (i % 3) as f32, 1.0 + (i % 3) as f32, 0.0]); 3])
+            .collect::<Vec<_>>();
+        let (counts, hulls) = check([0.25, -0.25, 0.0, 0.5], &correlated, Ok(()));
+        assert!(hulls[0].as_ref().is_ok_and(|z| z[0] <= 0.0 || z[1] >= 1.0));
+        assert_eq!((counts[4], counts[5], counts[1], counts[2]), (0, 1, 16, 0));
+        let mut invalid = vec![good; 32];
+        invalid[17] = [point([8.0, 0.0, 0.0]); 3];
+        invalid[31] = invalid[17];
+        let (counts, _) = check(row, &invalid, Err(17));
+        assert_eq!((counts[4], counts[5], counts[6]), (1, 1, 16));
+        assert_eq!((counts[1], counts[2]), (1, 1));
+        invalid[5] = invalid[17];
+        let (counts, _) = check(row, &invalid, Err(5));
+        assert_eq!((counts[4], counts[5], counts[6]), (0, 1, 0));
+        assert_eq!((counts[1], counts[2]), (5, 1));
+        for offset in [0.0, 1.0, f32::from_bits(1)] {
+            let (counts, _) = check([0.0, 0.0, 0.0, offset], &[good; 17], Err(0));
+            assert_eq!((counts[4], counts[5], counts[1], counts[2]), (0, 1, 0, 1));
+        }
+        let tiny = f32::from_bits(1);
+        let subnormal = [[-tiny, tiny, -0.0], [0.0, -tiny, tiny], [tiny, 0.0, tiny]].map(point);
+        let (counts, _) = check(
+            [f32::MIN_POSITIVE, -f32::MIN_POSITIVE, tiny, 0.5],
+            &[subnormal; 17],
+            Ok(()),
+        );
+        assert_eq!((counts[4], counts[5], counts[6]), (2, 0, 17));
+        for error_row in [
+            [f32::INFINITY, 0.0, 0.0, 0.5],
+            [f32::MAX, f32::MAX, 0.0, 0.5],
+        ] {
+            let overflow = [point([2.0, 2.0, 0.0]); 3];
+            let (counts, hulls) = check(error_row, &[overflow; 17], Err(0));
+            assert!(hulls[0].is_err());
+            assert_eq!((counts[4], counts[5], counts[1], counts[2]), (0, 1, 0, 1));
+            let (_, original, _) = triangle_depth_certificate_for_test(error_row, overflow);
+            assert_eq!(
+                hulls[0].as_ref().unwrap_err(),
+                original[0].as_ref().unwrap_err()
+            );
+        }
+    }
     for (near, far) in [(0.1, 8.0), (0.01, 50.0), (0.2, 16.0)] {
         let splits = crate::three_d::direct_shadow::cascade_splits(near, far).unwrap();
         for j in 1..=3 {
@@ -1734,6 +1818,12 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             &direct.prepare_frame(&scene, view, origin, 32, 32).unwrap(),
             &initial,
         );
+        assert_frame(
+            &direct
+                .prepare_frame_without_depth_groups_for_test(&scene, view, origin, 32, 32)
+                .unwrap(),
+            &initial,
+        );
         assert!(qualified.matches(&context, &scene, origin));
         for degrees in [52.0f32, 48.0, 44.0, 48.0] {
             let changed_view = ViewDescriptor3::new(
@@ -1749,6 +1839,18 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             let fresh = direct
                 .prepare_frame(&scene, changed_view, origin, 32, 32)
                 .unwrap();
+            assert_frame(
+                &direct
+                    .prepare_frame_without_depth_groups_for_test(
+                        &scene,
+                        changed_view,
+                        origin,
+                        32,
+                        32,
+                    )
+                    .unwrap(),
+                &fresh,
+            );
             let (retained, replacement) = direct
                 .prepare_frame_with_qualified_source(
                     &scene,
@@ -1846,6 +1948,17 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             let fresh = d
                 .prepare_frame(&changed, view, changed_origin, 32, 32)
                 .unwrap();
+            assert_frame(
+                &d.prepare_frame_without_depth_groups_for_test(
+                    &changed,
+                    view,
+                    changed_origin,
+                    32,
+                    32,
+                )
+                .unwrap(),
+                &fresh,
+            );
             let (retained, replacement) = d
                 .prepare_frame_with_qualified_source(
                     &changed,
