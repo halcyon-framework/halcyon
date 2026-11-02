@@ -637,6 +637,67 @@ pub(crate) struct DirectFrame3D {
     pub(crate) depth_proofs: Vec<CascadeDepthProof3D>,
 }
 
+// Consecutive clock boundaries partition one opt-in CPU call. The bookkeeping
+// after a boundary is included in the following segment; no timer runs per
+// source triangle. No clock or record exists in an ordinary production build.
+#[cfg(any(test, feature = "test-harness"))]
+struct DirectProjectionClock3D {
+    last: std::time::Instant,
+    phases: [std::time::Duration; 13],
+}
+
+#[cfg(any(test, feature = "test-harness"))]
+impl DirectProjectionClock3D {
+    const VALIDATION: usize = 0;
+    const BASIS: usize = 1;
+    const RECEIVERS: usize = 2;
+    const FIT: usize = 3;
+    const DEPTH: usize = 6;
+    const XY: usize = 9;
+    const OTHER: usize = 12;
+
+    fn new() -> Self {
+        Self {
+            last: std::time::Instant::now(),
+            phases: [std::time::Duration::ZERO; 13],
+        }
+    }
+
+    fn mark(&mut self, phase: usize) {
+        let now = std::time::Instant::now();
+        self.phases[phase] += now.duration_since(self.last);
+        self.last = now;
+    }
+
+    fn finish(
+        mut self,
+        timing: &mut super::raster::PbrPreparationTiming3D,
+        source_triangles: usize,
+        receiver_triangles: usize,
+        cascades: usize,
+        counts: [u64; 4],
+    ) {
+        self.mark(Self::OTHER);
+        timing.direct_source_validation += self.phases[Self::VALIDATION];
+        timing.direct_source_basis += self.phases[Self::BASIS];
+        timing.direct_receiver_clipping += self.phases[Self::RECEIVERS];
+        for i in 0..3 {
+            timing.direct_cascade_fit[i] += self.phases[Self::FIT + i];
+            timing.direct_depth_certification[i] += self.phases[Self::DEPTH + i];
+            timing.direct_xy_pcf[i] += self.phases[Self::XY + i];
+        }
+        timing.direct_light_other += self.phases[Self::OTHER];
+        timing.direct_projection_body += self.phases.iter().copied().sum::<std::time::Duration>();
+        timing.direct_source_triangles += source_triangles;
+        timing.direct_receiver_triangles += receiver_triangles;
+        timing.direct_cascades += cascades;
+        timing.direct_candidate_attempts += counts[0];
+        timing.direct_fast_triangle_visits += counts[1];
+        timing.direct_fallback_triangle_visits += counts[2];
+        timing.direct_frustum_corner_tests += counts[3];
+    }
+}
+
 /// Immutable results of the view-independent source/metric checks. The strong
 /// source capture pins its exact snapshot, placements, resource generations and
 /// context; this is neither a digest receipt nor a camera/cascade cache.
@@ -861,8 +922,17 @@ impl DirectSource3D {
         width: u32,
         height: u32,
     ) -> Result<DirectFrame3D, PbrError3D> {
-        self.prepare_frame_with_qualified_source(scene, view, origin, width, height, None)
-            .map(|(frame, _)| frame)
+        self.prepare_frame_with_qualified_source(
+            scene,
+            view,
+            origin,
+            width,
+            height,
+            None,
+            #[cfg(any(test, feature = "test-harness"))]
+            None,
+        )
+        .map(|(frame, _)| frame)
     }
 
     /// Only the complete immutable source geometry is reusable. Every call still
@@ -877,8 +947,17 @@ impl DirectSource3D {
         width: u32,
         height: u32,
         qualified: Option<&QualifiedDirectSource3D>,
+        #[cfg(any(test, feature = "test-harness"))] timing: Option<
+            &mut super::raster::PbrPreparationTiming3D,
+        >,
     ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
+        #[cfg(any(test, feature = "test-harness"))]
+        let mut clock = timing.as_ref().map(|_| DirectProjectionClock3D::new());
         self.validate(scene)?;
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(c) = clock.as_mut() {
+            c.mark(DirectProjectionClock3D::VALIDATION);
+        }
         let qualified = qualified.filter(|q| q.matches(&scene.snapshot.context, scene, origin));
         let new_qualified = if qualified.is_none() {
             Some(self.qualify_geometry(scene, origin)?)
@@ -893,12 +972,18 @@ impl DirectSource3D {
         let source_corners = geometry.source_corners;
         let triangles = &geometry.triangles;
         let metric_intervals = &geometry.metric_intervals;
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(c) = clock.as_mut() {
+            c.mark(DirectProjectionClock3D::BASIS);
+        }
         let mut light = LightBlock608::zeroed();
         let mut transforms = ShadowBlock1984::zeroed();
         #[cfg(test)]
         let mut depth_proofs = Vec::new();
-        #[cfg(feature = "test-harness")]
-        let mut hull_counts = [0u64; 3]; // candidate attempts, fast triangles, fallback triangles
+        #[cfg(any(test, feature = "test-harness"))]
+        let mut hull_counts = [0u64; 4]; // candidate attempts, fast/fallback triangles, frustum tests
+        #[cfg(any(test, feature = "test-harness"))]
+        let (mut receiver_triangles, mut cascades) = (0, 0);
         let mut active_faces = Vec::new();
         light.counts = [
             u32::from(self.directional.is_some()),
@@ -927,6 +1012,10 @@ impl DirectSource3D {
             light.directional.b[..3].copy_from_slice(&d.irradiance);
             // Clip actual source triangles to the actual camera volume. Only
             // potentially visible receivers impose the finite cascade-far cut.
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(c) = clock.as_mut() {
+                c.mark(DirectProjectionClock3D::OTHER);
+            }
             for triangle in triangles {
                 let mut poly = triangle.to_vec();
                 for plane in 0..6 {
@@ -952,9 +1041,26 @@ impl DirectSource3D {
                     ));
                 }
             }
+            #[cfg(any(test, feature = "test-harness"))]
+            {
+                receiver_triangles += triangles.len();
+                if let Some(c) = clock.as_mut() {
+                    c.mark(DirectProjectionClock3D::RECEIVERS);
+                }
+            }
             let (right, up) = basis(-l)?;
             let mut start = n;
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(c) = clock.as_mut() {
+                c.mark(DirectProjectionClock3D::OTHER);
+            }
             for cascade in 0..3 {
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(c) = clock.as_mut() {
+                    // Loop control and the previous slice's temporary drops
+                    // belong to other work, before this slice starts gathering.
+                    c.mark(DirectProjectionClock3D::OTHER);
+                }
                 let end = f64::from(light.splits[cascade]);
                 let mut points =
                     Vec::<DVec3>::with_capacity(source_corners.checked_add(8).ok_or(source(
@@ -1017,11 +1123,15 @@ impl DirectSource3D {
                         "nonfinite fitted depth envelope",
                     ));
                 }
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(c) = clock.as_mut() {
+                    c.mark(DirectProjectionClock3D::FIT + cascade);
+                }
                 let mut selected = None;
                 // Architect-selected finite sequence: exact fit, then24..1.
                 // The first certified candidate wins; no tolerance/heuristic loop.
                 for candidate in 0..25 {
-                    #[cfg(feature = "test-harness")]
+                    #[cfg(any(test, feature = "test-harness"))]
                     {
                         hull_counts[0] += 1;
                     }
@@ -1056,7 +1166,7 @@ impl DirectSource3D {
                     let mut certified = true;
                     for triangle in metric_intervals.chunks(3) {
                         let (accepted, _grouped) = triangle_depth_certificate(row, triangle);
-                        #[cfg(feature = "test-harness")]
+                        #[cfg(any(test, feature = "test-harness"))]
                         {
                             hull_counts[if _grouped { 1 } else { 2 }] += 1;
                         }
@@ -1086,6 +1196,10 @@ impl DirectSource3D {
                         // All eight view-frustum corners retain the original
                         // conversion, dot predicate and visitation order.
                         for (_i, point) in points[metric_intervals.len()..].iter().enumerate() {
+                            #[cfg(any(test, feature = "test-harness"))]
+                            {
+                                hull_counts[3] += 1;
+                            }
                             let z = (|| {
                                 Ok([
                                     F32Interval::scalar(point.x)?,
@@ -1125,6 +1239,10 @@ impl DirectSource3D {
                     "directional f32 coverage",
                     "no finite certified depth envelope among25 candidates",
                 ))?;
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(c) = clock.as_mut() {
+                    c.mark(DirectProjectionClock3D::DEPTH + cascade);
+                }
                 // Preserve the prior actual-f32 XY/PCF check exactly. Depth now
                 // has the stronger source-transform + shadow-dot certificate.
                 let mf = glam::Mat4::from_cols_array_2d(&packed);
@@ -1140,9 +1258,20 @@ impl DirectSource3D {
                         ));
                     }
                 }
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(c) = clock.as_mut() {
+                    c.mark(DirectProjectionClock3D::XY + cascade);
+                }
                 transforms.matrices[cascade] = packed;
                 active_faces.push(cascade);
                 start = end;
+                #[cfg(any(test, feature = "test-harness"))]
+                {
+                    cascades += 1;
+                    if let Some(c) = clock.as_mut() {
+                        c.mark(DirectProjectionClock3D::OTHER);
+                    }
+                }
             }
         }
         let pack_point = |p: &PointLight3D| -> Result<Light64, PbrError3D> {
@@ -1303,6 +1432,16 @@ impl DirectSource3D {
                 self.identity, self.revision, scene.samples, width, height,
                 hull_counts[0], hull_counts[1], hull_counts[2], cfg!(test),
             )).ok();
+        }
+        #[cfg(any(test, feature = "test-harness"))]
+        if let (Some(clock), Some(timing)) = (clock, timing) {
+            clock.finish(
+                timing,
+                triangles.len(),
+                receiver_triangles,
+                cascades,
+                hull_counts,
+            );
         }
         Ok((
             DirectFrame3D {

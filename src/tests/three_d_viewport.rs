@@ -997,6 +997,37 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert!(timing.raster.same_snapshot && timing.raster.view_changed);
             assert!(timing.raster.direct_present && !timing.raster.direct_reused);
             assert!(timing.raster.direct_source_qualification_reused);
+            let direct = timing.raster;
+            let internal = direct.direct_source_validation
+                + direct.direct_source_basis
+                + direct.direct_receiver_clipping
+                + direct
+                    .direct_cascade_fit
+                    .into_iter()
+                    .sum::<std::time::Duration>()
+                + direct
+                    .direct_depth_certification
+                    .into_iter()
+                    .sum::<std::time::Duration>()
+                + direct
+                    .direct_xy_pcf
+                    .into_iter()
+                    .sum::<std::time::Duration>()
+                + direct.direct_light_other;
+            assert!(direct.direct_projection_partition_complete);
+            assert_eq!(direct.direct_projection_body, internal);
+            assert_eq!(
+                direct.direct_projection,
+                internal + direct.direct_projection_wrapper
+            );
+            assert_eq!(direct.direct_source_triangles, 2);
+            assert_eq!(direct.direct_receiver_triangles, 2);
+            assert_eq!(direct.direct_cascades, 3);
+            assert!((3..=75).contains(&direct.direct_candidate_attempts));
+            assert!((24..=600).contains(&direct.direct_frustum_corner_tests));
+            assert!(
+                direct.direct_fast_triangle_visits + direct.direct_fallback_triangle_visits >= 6
+            );
             assert_eq!(
                 timing.raster.shadow_triangles, 0,
                 "Opaque has no shadow UV samples"

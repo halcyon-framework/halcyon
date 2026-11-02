@@ -1727,7 +1727,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         let direct = scene.direct.as_ref().unwrap();
         let origin = WorldPoint3::origin();
         let (initial, qualified) = direct
-            .prepare_frame_with_qualified_source(&scene, view, origin, 32, 32, None)
+            .prepare_frame_with_qualified_source(&scene, view, origin, 32, 32, None, None)
             .unwrap();
         let qualified = qualified.expect("cold source must be fully qualified");
         assert_frame(
@@ -1757,6 +1757,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     32,
                     32,
                     Some(&qualified),
+                    None,
                 )
                 .unwrap();
             assert!(
@@ -1778,7 +1779,8 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     origin,
                     32,
                     32,
-                    Some(&qualified)
+                    Some(&qualified),
+                    None,
                 )
                 .err()
                 .unwrap(),
@@ -1852,6 +1854,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     32,
                     32,
                     Some(&qualified),
+                    None,
                 )
                 .unwrap();
             assert!(
@@ -1874,7 +1877,8 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     invalid_origin,
                     32,
                     32,
-                    Some(&qualified)
+                    Some(&qualified),
+                    None,
                 )
                 .err()
                 .unwrap(),

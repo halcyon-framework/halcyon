@@ -1121,6 +1121,10 @@ impl DirectTarget3D {
             None
         };
         #[cfg(any(test, feature = "test-harness"))]
+        let projection_body_before = timing
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |t| t.direct_projection_body);
+        #[cfg(any(test, feature = "test-harness"))]
         let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
         let (frame, new_qualified) = source.prepare_frame_with_qualified_source(
             scene,
@@ -1129,12 +1133,78 @@ impl DirectTarget3D {
             extent.0,
             extent.1,
             qualified.map(|q| &q.source),
+            #[cfg(any(test, feature = "test-harness"))]
+            timing.as_deref_mut(),
         )?;
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (timing.as_deref_mut(), projection_start) {
-            t.direct_projection += start.elapsed();
+            let elapsed = start.elapsed();
+            let body = t.direct_projection_body - projection_body_before;
+            t.direct_projection += elapsed;
+            t.direct_projection_wrapper += elapsed
+                .checked_sub(body)
+                .expect("direct CPU body fits its enclosing clock");
+            t.direct_projection_partition_complete = true;
             t.shadow_faces += frame.active_faces.len();
             t.direct_source_qualification_reused = qualified.is_some();
+            let fit = t.direct_cascade_fit;
+            let depth = t.direct_depth_certification;
+            let xy = t.direct_xy_pcf;
+            let partition = t.direct_source_validation
+                + t.direct_source_basis
+                + t.direct_receiver_clipping
+                + fit.into_iter().sum::<std::time::Duration>()
+                + depth.into_iter().sum::<std::time::Duration>()
+                + xy.into_iter().sum::<std::time::Duration>()
+                + t.direct_light_other
+                + t.direct_projection_wrapper;
+            let fov_bits = match view.projection() {
+                super::Projection3::Perspective(p) => p.vertical_fov_radians().to_bits(),
+                super::Projection3::Orthographic(_) => 0,
+            };
+            // Emit after stopping the enclosing timer. Internal clock/record
+            // overhead remains in its observed segments and wrapper remainder;
+            // this diagnostic output is outside direct_projection.
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!(
+                    "R025_DIRECT_CPU source={} revision={} hdr_identity={} hdr_revision={} samples={} width={} height={} fov_bits={} source_basis_reused={} outer_ns={} validation_ns={} basis_ns={} clip_ns={} fit0_ns={} fit1_ns={} fit2_ns={} depth0_ns={} depth1_ns={} depth2_ns={} xy0_ns={} xy1_ns={} xy2_ns={} light_other_ns={} wrapper_ns={} body_ns={} partition_ns={} source_triangles={} receiver_triangles={} cascades={} candidate_attempts={} fast_triangle_visits={} fallback_triangle_visits={} frustum_corner_tests={} projection_complete={} view={view:?}\n",
+                    source.identity,
+                    source.revision,
+                    scene.hdr.identity,
+                    scene.hdr.revision,
+                    scene.samples,
+                    extent.0,
+                    extent.1,
+                    fov_bits,
+                    qualified.is_some(),
+                    t.direct_projection.as_nanos(),
+                    t.direct_source_validation.as_nanos(),
+                    t.direct_source_basis.as_nanos(),
+                    t.direct_receiver_clipping.as_nanos(),
+                    fit[0].as_nanos(),
+                    fit[1].as_nanos(),
+                    fit[2].as_nanos(),
+                    depth[0].as_nanos(),
+                    depth[1].as_nanos(),
+                    depth[2].as_nanos(),
+                    xy[0].as_nanos(),
+                    xy[1].as_nanos(),
+                    xy[2].as_nanos(),
+                    t.direct_light_other.as_nanos(),
+                    t.direct_projection_wrapper.as_nanos(),
+                    t.direct_projection_body.as_nanos(),
+                    partition.as_nanos(),
+                    t.direct_source_triangles,
+                    t.direct_receiver_triangles,
+                    t.direct_cascades,
+                    t.direct_candidate_attempts,
+                    t.direct_fast_triangle_visits,
+                    t.direct_fallback_triangle_visits,
+                    t.direct_frustum_corner_tests,
+                    t.direct_projection_partition_complete,
+                ),
+            );
         }
         let qualified_source = match new_qualified {
             Some(source) => Arc::new(RetainedQualifiedDirectSource3D {
@@ -1430,6 +1500,28 @@ pub struct PbrPreparationTiming3D {
     pub uv_shadow_domain: std::time::Duration,
     pub direct_total: std::time::Duration,
     pub direct_projection: std::time::Duration,
+    /// Exclusive internal source phases. Cascade arrays are indexed0..2.
+    pub direct_source_validation: std::time::Duration,
+    pub direct_source_basis: std::time::Duration,
+    pub direct_receiver_clipping: std::time::Duration,
+    pub direct_cascade_fit: [std::time::Duration; 3],
+    pub direct_depth_certification: [std::time::Duration; 3],
+    pub direct_xy_pcf: [std::time::Duration; 3],
+    /// Other light work and boundary bookkeeping inside the measured function.
+    pub direct_light_other: std::time::Duration,
+    /// Inclusive checksum of the internal phases; do not add it again.
+    pub direct_projection_body: std::time::Duration,
+    /// Enclosing call minus internal body, including clock/receipt setup/return.
+    /// Internal phases plus this remainder equal direct_projection exactly.
+    pub direct_projection_wrapper: std::time::Duration,
+    pub direct_projection_partition_complete: bool,
+    pub direct_source_triangles: usize,
+    pub direct_receiver_triangles: usize,
+    pub direct_cascades: usize,
+    pub direct_candidate_attempts: u64,
+    pub direct_fast_triangle_visits: u64,
+    pub direct_fallback_triangle_visits: u64,
+    pub direct_frustum_corner_tests: u64,
     pub branch: &'static str,
     pub attempts: usize,
     pub direct_present: bool,
