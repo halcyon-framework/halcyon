@@ -10639,16 +10639,115 @@ fn read_r027_fp16_at(
     result
 }
 
+fn r027_encoder_upload_fixture(
+    gpu: &crate::renderer::wgpu_renderer::GpuResources,
+) -> (wgpu::Buffer, wgpu::Buffer, [u8; 64]) {
+    let bytes = std::array::from_fn(|i| 0x80 | i as u8);
+    let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("R027 directly mapped encoder-local upload64"),
+        size: 64,
+        usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: true,
+    });
+    {
+        let mut mapped = staging.slice(..).get_mapped_range_mut();
+        mapped.copy_from_slice(&bytes);
+    }
+    staging.unmap();
+    // A fresh unmapped destination has wgpu's ordinary zero initialization.
+    let destination = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("R027 encoder-local destination64"),
+        size: 64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    (staging, destination, bytes)
+}
+
+fn read_r027_upload_bytes(
+    gpu: &crate::renderer::wgpu_renderer::GpuResources,
+    destination: &wgpu::Buffer,
+) -> [u8; 64] {
+    let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("R027 independent producer readback64"),
+        size: 64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("R027 independent producer after upload outcome"),
+        });
+    encoder.copy_buffer_to_buffer(destination, 0, &readback, 0, 64);
+    gpu.queue.submit([encoder.finish()]);
+    let (send, receive) = std::sync::mpsc::channel();
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            send.send(result).unwrap();
+        });
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    receive.recv().unwrap().unwrap();
+    let bytes = readback
+        .slice(..)
+        .get_mapped_range()
+        .as_ref()
+        .try_into()
+        .unwrap();
+    readback.unmap();
+    bytes
+}
+
+fn r027_encoder_local_upload_controls(gpu: &crate::renderer::wgpu_renderer::GpuResources, n: u32) {
+    for submit in [false, true] {
+        let (staging, destination, bytes) = r027_encoder_upload_fixture(gpu);
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("R027 frame-private mapped upload probe"),
+            });
+        encoder.copy_buffer_to_buffer(&staging, 0, &destination, 0, 64);
+        let completion = if submit {
+            gpu.queue.submit([encoder.finish()]);
+            let (send, receive) = std::sync::mpsc::channel();
+            gpu.queue.on_submitted_work_done(move || {
+                drop(staging);
+                send.send(()).unwrap();
+            });
+            Some(receive)
+        } else {
+            drop(encoder);
+            drop(staging);
+            None
+        };
+        let actual = read_r027_upload_bytes(gpu, &destination);
+        assert_eq!(actual, if submit { bytes } else { [0; 64] });
+        if let Some(completion) = completion {
+            completion.recv().unwrap();
+        }
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R027 ENCODER UPLOAD N{n}: submit={submit} staging_bytes=64 destination_bytes=64 readback_bytes=64 candidate_submits={} independent_readback_submits=1 readbacks=1 bytes={actual:?}; no candidate Queue write; submitted staging retained through covering completion\n",
+            u32::from(submit),
+        )).unwrap();
+    }
+}
+
 fn r027_submission_stage_controls(renderer: &mut WgpuRenderer, context: &Context3D, n: u32) {
     use crate::three_d::hdr::{HdrOutput3D, HdrProofSceneWriter3D, HdrSubmissionStage3D as Stage};
     let gpu = renderer.gpu_resources();
+    r027_encoder_local_upload_controls(&gpu, n);
     let fixture = R027SceneFixture::new(context, n, 1, [[4.0, 2.0, 1.0]; 4], 1, 0.0);
     let mut output = HdrOutput3D::new(context, 32, 32, n, &fixture.source).unwrap();
+    let (staging, destination, bytes) = r027_encoder_upload_fixture(&gpu);
     let id = output.texture_id();
     let before = custom_render_audit::snapshot();
     let event_start = custom_render_audit::events().len();
     assert_eq!(
-        output.render_with_submission_stage(&fixture.source, |e, s, d| fixture.encode(e, s, d)),
+        output.render_with_submission_stage(&fixture.source, |e, s, d| {
+            e.copy_buffer_to_buffer(&staging, 0, &destination, 0, 64);
+            fixture.encode(e, s, d);
+        }),
         Ok(Stage::Published)
     );
     let published = custom_render_audit::snapshot();
@@ -10669,6 +10768,8 @@ fn r027_submission_stage_controls(renderer: &mut WgpuRenderer, context: &Context
             CustomRenderAuditEvent::Registration
         ]
     );
+    assert_eq!(read_r027_upload_bytes(&gpu, &destination), bytes);
+    drop(staging);
     let staged_pixel = read_r027_fp16(output.front_for_test(), &gpu);
     renderer.drain_pending_image_registrations();
     let staged_image = renderer.render_registered_image_pixel_for_test(
@@ -10742,6 +10843,7 @@ fn r027_submission_stage_controls(renderer: &mut WgpuRenderer, context: &Context
         let context = Context3D::new(gpu.clone()).unwrap();
         let fixture = R027SceneFixture::new(&context, n, 1, [[4.0, 2.0, 1.0]; 4], 1, 0.0);
         let mut output = HdrOutput3D::new(&context, 32, 32, n, &fixture.source).unwrap();
+        let (staging, destination, bytes) = r027_encoder_upload_fixture(&gpu);
         let material = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("R027 stage-control material writes"),
             size: 64,
@@ -10758,6 +10860,7 @@ fn r027_submission_stage_controls(renderer: &mut WgpuRenderer, context: &Context
                 called.set(true);
                 gpu.queue
                     .write_buffer(&material, 0, bytemuck::bytes_of(&block));
+                e.copy_buffer_to_buffer(&staging, 0, &destination, 0, 64);
                 fixture.encode(e, s, d);
             },
             || {
@@ -10799,6 +10902,15 @@ fn r027_submission_stage_controls(renderer: &mut WgpuRenderer, context: &Context
         );
         assert_eq!(output.swaps_for_test(), submits);
         assert!(!output.is_live(), "closed owner has no sampleable output");
+        let staging = if close_after_submit {
+            Some(staging)
+        } else {
+            drop(staging);
+            None
+        };
+        let copied = read_r027_upload_bytes(&gpu, &destination);
+        assert_eq!(copied, if close_after_submit { bytes } else { [0; 64] });
+        drop(staging);
         let before = custom_render_audit::snapshot();
         let expected = crate::three_d::hdr::HdrError3D::Target("retired renderer/target");
         for _ in 0..2 {
@@ -10816,7 +10928,7 @@ fn r027_submission_stage_controls(renderer: &mut WgpuRenderer, context: &Context
         assert_eq!(custom_render_audit::snapshot(), before);
         assert_eq!(output.swaps_for_test(), submits);
         std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-            "R027 SUBMISSION STAGES N{n}: controlled renderer close stage={stage:?} writer_called=true Tone16+Material64 queued; actual frame submits={submits} swaps={submits} registrations=0; repeated closed-owner errors BEFORE_WRITES, no flush/recycle/completion assertion\n",
+            "R027 SUBMISSION STAGES N{n}: controlled renderer close stage={stage:?} writer_called=true original Tone16+Material64 queued; actual frame submits={submits} swaps={submits} registrations=0; additional encoder-local64={copied:?} after independent readback submit=1/readback=1; repeated closed-owner errors BEFORE_WRITES; no recycle or recovery claim\n",
         )).unwrap();
     }
 }
