@@ -10733,10 +10733,113 @@ fn r027_encoder_local_upload_controls(gpu: &crate::renderer::wgpu_renderer::GpuR
     }
 }
 
+fn r027_reusable_mapped_upload_controls(
+    gpu: &crate::renderer::wgpu_renderer::GpuResources,
+    n: u32,
+) {
+    let (staging, first_destination, first_bytes) = r027_encoder_upload_fixture(gpu);
+    let identity = staging.clone();
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("R027 retained staging first use"),
+        });
+    encoder.copy_buffer_to_buffer(&staging, 0, &first_destination, 0, 64);
+    gpu.queue.submit([encoder.finish()]);
+    let mut copy_submits = 1;
+    let (send, receive) = std::sync::mpsc::channel();
+    gpu.queue
+        .on_submitted_work_done(move || send.send(()).unwrap());
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    receive.recv().unwrap();
+    let mut completions = 1;
+    assert_eq!(read_r027_upload_bytes(gpu, &first_destination), first_bytes);
+    let mut readbacks = 1;
+    drop(first_destination);
+
+    let mut previous = first_bytes;
+    let mut remaps = 0;
+    let mut abandoned = 0;
+    for bytes in [std::array::from_fn(|i| 32 + i as u8), first_bytes] {
+        assert_eq!(
+            staging, identity,
+            "the actual wgpu Buffer remains identical"
+        );
+        let (send, receive) = std::sync::mpsc::channel();
+        staging
+            .slice(..)
+            .map_async(wgpu::MapMode::Write, move |result| {
+                send.send(result).unwrap();
+            });
+        // The previous writer's completion was observed separately above.
+        gpu.device.poll(wgpu::PollType::Poll).unwrap();
+        receive
+            .try_recv()
+            .expect("completed source remap must progress without another submit")
+            .unwrap();
+        remaps += 1;
+        {
+            let mut mapped = staging.slice(..).get_mapped_range_mut();
+            assert_eq!(&mapped[..], &previous);
+            mapped.copy_from_slice(&bytes);
+        }
+        staging.unmap();
+
+        let destination = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("R027 rearmed staging untouched destination64"),
+            size: 64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("R027 rearmed staging abandoned copy"),
+            });
+        encoder.copy_buffer_to_buffer(&staging, 0, &destination, 0, 64);
+        drop(encoder);
+        abandoned += 1;
+        assert_eq!(read_r027_upload_bytes(gpu, &destination), [0; 64]);
+        readbacks += 1;
+
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("R027 rearmed staging intended copy"),
+            });
+        encoder.copy_buffer_to_buffer(&staging, 0, &destination, 0, 64);
+        gpu.queue.submit([encoder.finish()]);
+        copy_submits += 1;
+        let (send, receive) = std::sync::mpsc::channel();
+        gpu.queue
+            .on_submitted_work_done(move || send.send(()).unwrap());
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        receive.recv().unwrap();
+        completions += 1;
+        let actual = read_r027_upload_bytes(gpu, &destination);
+        readbacks += 1;
+        assert_eq!(actual, bytes);
+        assert_eq!(staging, identity);
+        previous = bytes;
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R027 STAGING REARM N{n}: rearm={remaps} same_buffer=true completed_writer_before_map=true remap_polls=1/Poll remap_submits=0 abandoned_readback=[0;64] submitted_bytes={actual:?}\n",
+        )).unwrap();
+    }
+    assert_eq!(
+        (copy_submits, completions, remaps, abandoned, readbacks),
+        (3, 3, 2, 2, 5)
+    );
+    std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+        "R027 STAGING REARM N{n}: staging_buffers_created=1 staging_bytes=64 same_buffer_for_3_uses=true actual_copy_submits={copy_submits} completion_callbacks={completions} map_callbacks={remaps} abandoned_encoders={abandoned} independent_readback_submits={readbacks} total_submits={} no_staging_Queue_write no_sleep no_extra_remap_submit\n",
+        copy_submits + readbacks,
+    )).unwrap();
+}
+
 fn r027_submission_stage_controls(renderer: &mut WgpuRenderer, context: &Context3D, n: u32) {
     use crate::three_d::hdr::{HdrOutput3D, HdrProofSceneWriter3D, HdrSubmissionStage3D as Stage};
     let gpu = renderer.gpu_resources();
     r027_encoder_local_upload_controls(&gpu, n);
+    r027_reusable_mapped_upload_controls(&gpu, n);
     let fixture = R027SceneFixture::new(context, n, 1, [[4.0, 2.0, 1.0]; 4], 1, 0.0);
     let mut output = HdrOutput3D::new(context, 32, 32, n, &fixture.source).unwrap();
     let (staging, destination, bytes) = r027_encoder_upload_fixture(&gpu);
