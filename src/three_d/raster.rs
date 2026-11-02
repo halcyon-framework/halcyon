@@ -1537,6 +1537,10 @@ pub struct PbrPreparationTiming3D {
     pub main_uv_qualified: usize,
     pub main_uv_excluded: usize,
     pub main_uv_conditioned: usize,
+    pub main_uv_timed_packets: usize,
+    pub main_uv_substages: [std::time::Duration; 9],
+    pub main_uv_substage_wrapper: std::time::Duration,
+    pub main_uv_substage_counts: [usize; 14],
     pub shadow_triangles: usize,
     pub shadow_faces: usize,
     pub uniform_buffers: usize,
@@ -2339,8 +2343,17 @@ fn qualify_material_uvs(
         let at = packed.object_offsets[i] as usize;
         let object = bytemuck::pod_read_unaligned::<[[f32; 4]; 4]>(&packed.objects[at..at + 64]);
         #[cfg(any(test, feature = "test-harness"))]
+        let mut uv_internal = timing
+            .as_ref()
+            .filter(|_| shadow_face.is_none())
+            .map(|_| super::mip_sampling::UvDomainTiming3D::default());
+        #[cfg(not(any(test, feature = "test-harness")))]
+        use super::mip_sampling::qualify_uv_domain as qualify;
+        #[cfg(any(test, feature = "test-harness"))]
+        use super::mip_sampling::qualify_uv_domain_with_timing as qualify;
+        #[cfg(any(test, feature = "test-harness"))]
         let domain_start = timing.as_ref().map(|_| std::time::Instant::now());
-        let proof = super::mip_sampling::qualify_uv_domain(
+        let proof = qualify(
             &geometry.data.source,
             object,
             projection,
@@ -2351,6 +2364,8 @@ fn qualify_material_uvs(
                 ordinal: *ordinal,
                 shadow_face,
             },
+            #[cfg(any(test, feature = "test-harness"))]
+            uv_internal.as_mut(),
         );
         #[cfg(any(test, feature = "test-harness"))]
         let domain_elapsed = domain_start.map(|start| start.elapsed());
@@ -2372,6 +2387,17 @@ fn qualify_material_uvs(
                 t.main_uv_qualified += _summary.qualified;
                 t.main_uv_excluded += _summary.excluded;
                 t.main_uv_conditioned += _summary.conditioned;
+                if let Some(uv) = uv_internal.as_mut() {
+                    uv.enclose(elapsed);
+                    t.main_uv_timed_packets += 1;
+                    for (sum, value) in t.main_uv_substages.iter_mut().zip(uv.stages) {
+                        *sum += value;
+                    }
+                    t.main_uv_substage_wrapper += uv.wrapper;
+                    for (sum, value) in t.main_uv_substage_counts.iter_mut().zip(uv.counts) {
+                        *sum += value;
+                    }
+                }
                 // The packet's existing domain timer has stopped. Formatting
                 // and output remain inside uv_main, outside uv_main_domain.
                 let _ = std::io::Write::write_fmt(
@@ -2405,6 +2431,50 @@ fn qualify_material_uvs(
                         projection.map(|column| column.map(f32::to_bits)),
                     ),
                 );
+                if let Some(uv) = uv_internal {
+                    let s = uv.stages;
+                    let c = uv.counts;
+                    let _ = std::io::Write::write_fmt(
+                        &mut std::io::stderr(),
+                        format_args!(
+                            "R028_UV_INTERNAL hdr_identity={} hdr_revision={} samples={} width={} height={} packet={} ordinal={} setup_ns={} bookkeeping_ns={} object_ns={} projection_ns={} exclusion_ns={} determinant_ns={} helper_ns={} summary_ns={} overhead_ns={} wrapper_ns={} body_ns={} partition_ns={} complete={} triangles={} vertices={} centered={} uncentered={} helper_attempted={} q_planes={} positive_q_min={} u_attempted={} u_planes={} v_attempted={} v_planes={} helper_success={} helper_failure={} exclusion_tests={}\n",
+                            source.hdr.identity,
+                            source.hdr.revision,
+                            source.samples,
+                            extent.0,
+                            extent.1,
+                            i,
+                            ordinal,
+                            s[0].as_nanos(),
+                            s[1].as_nanos(),
+                            s[2].as_nanos(),
+                            s[3].as_nanos(),
+                            s[4].as_nanos(),
+                            s[5].as_nanos(),
+                            s[6].as_nanos(),
+                            s[7].as_nanos(),
+                            s[8].as_nanos(),
+                            uv.wrapper.as_nanos(),
+                            uv.body().as_nanos(),
+                            (uv.body() + uv.wrapper).as_nanos(),
+                            uv.complete,
+                            c[0],
+                            c[1],
+                            c[2],
+                            c[3],
+                            c[4],
+                            c[5],
+                            c[6],
+                            c[7],
+                            c[8],
+                            c[9],
+                            c[10],
+                            c[11],
+                            c[12],
+                            c[13],
+                        ),
+                    );
+                }
             }
         }
     }

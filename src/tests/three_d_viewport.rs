@@ -971,6 +971,125 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             .unwrap()
             .request_serial();
         assert!(!negative.0.observe);
+        {
+            use crate::three_d::mip_sampling::{
+                UvDomainContext3D, UvDomainTiming3D, qualify_uv_domain,
+                qualify_uv_domain_with_timing, uv_control_geometry_for_test,
+            };
+            let geometry = uv_control_geometry_for_test(&negative.0);
+            let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
+            for shadow_face in [None, Some(0)] {
+                for case in 0..3 {
+                    let mut object = identity;
+                    let mut projection = identity;
+                    if case == 1 {
+                        object[0][0] = f32::MAX;
+                    } else if case == 2 {
+                        projection[0][0] = f32::MAX;
+                    }
+                    let at = UvDomainContext3D {
+                        packet: 0,
+                        ordinal: 0,
+                        shadow_face,
+                    };
+                    let off_start = std::time::Instant::now();
+                    let off = qualify_uv_domain(geometry, object, projection, (32, 32), [2, 2], at);
+                    let off_elapsed = off_start.elapsed();
+                    let mut detail = UvDomainTiming3D::default();
+                    let on_start = std::time::Instant::now();
+                    let on = qualify_uv_domain_with_timing(
+                        geometry,
+                        object,
+                        projection,
+                        (32, 32),
+                        [2, 2],
+                        at,
+                        Some(&mut detail),
+                    );
+                    let on_elapsed = on_start.elapsed();
+                    assert_eq!(
+                        off, on,
+                        "timing changed summary bits or typed first refusal"
+                    );
+                    assert_eq!(on.is_ok(), case == 0, "packed-dot control case{case}");
+                    if let Ok(summary) = on {
+                        assert!(detail.complete);
+                        detail.enclose(on_elapsed);
+                        assert_eq!(detail.body() + detail.wrapper, on_elapsed);
+                        let c = detail.counts;
+                        assert_eq!(c[0], summary.qualified + summary.excluded);
+                        assert_eq!(c[1], 3 * c[0]);
+                        assert_eq!(c[2] + c[3], summary.qualified);
+                        assert_eq!(c[4], summary.qualified);
+                        assert!(c[5] <= c[4] && c[6] <= c[5]);
+                        assert!(c[8] <= c[7] && c[7] <= c[6]);
+                        assert!(c[10] <= c[9] && c[9] <= c[8]);
+                        assert_eq!(c[11] + c[12], c[4]);
+                        assert!(c[11] <= c[10]);
+                        assert_eq!(c[13], c[0]);
+                        let _ = std::io::Write::write_fmt(
+                            &mut std::io::stderr(),
+                            format_args!(
+                                "R028_UV_FIXTURE_CONTROL N{n} shadow_face={shadow_face:?} off_ns={} on_ns={} stages={:?} wrapper_ns={} counts={c:?}\n",
+                                off_elapsed.as_nanos(),
+                                on_elapsed.as_nanos(),
+                                detail.stages.map(|v| v.as_nanos()),
+                                detail.wrapper.as_nanos(),
+                            ),
+                        );
+                    } else {
+                        assert!(!detail.complete);
+                        let crate::three_d::pbr::PbrError3D::UvGradient(failure) = on.unwrap_err()
+                        else {
+                            panic!("expected attributed packed-dot refusal");
+                        };
+                        assert_eq!(
+                            failure.operation,
+                            if case == 1 {
+                                "packed object dot finite and within f32"
+                            } else {
+                                "packed clip dot finite and within f32"
+                            }
+                        );
+                    }
+                }
+            }
+            let at = UvDomainContext3D {
+                packet: 0,
+                ordinal: 0,
+                shadow_face: None,
+            };
+            let expected = qualify_uv_domain(geometry, identity, identity, (32, 32), [2, 2], at);
+            let mut control = [std::time::Duration::ZERO; 2];
+            for enabled in [false, true] {
+                let mut last = UvDomainTiming3D::default();
+                let start = std::time::Instant::now();
+                for _ in 0..128 {
+                    let mut record = UvDomainTiming3D::default();
+                    let result = qualify_uv_domain_with_timing(
+                        std::hint::black_box(geometry),
+                        identity,
+                        identity,
+                        (32, 32),
+                        [2, 2],
+                        at,
+                        if enabled { Some(&mut record) } else { None },
+                    );
+                    assert_eq!(result, expected);
+                    last = std::hint::black_box(record);
+                }
+                control[usize::from(enabled)] = start.elapsed();
+                assert_eq!(last.complete, enabled);
+            }
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!(
+                    "R028_UV_FIXTURE_BATCH_CONTROL N{n} repetitions=128 off_ns={} on_ns={} identical_results=true\n",
+                    control[0].as_nanos(),
+                    control[1].as_nanos(),
+                ),
+            );
+        }
         for (step, fov) in [52.0f32, 48.0, 44.0, 48.0].into_iter().enumerate() {
             let revision = Viewport3DViewRevision::new(5 + step as u64);
             let view = zoom_view(fov);
@@ -1045,6 +1164,25 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 timing.raster.main_triangles
             );
             assert!(timing.raster.main_uv_conditioned <= timing.raster.main_uv_qualified);
+            assert_eq!(
+                timing.raster.main_uv_timed_packets,
+                timing.raster.main_uv_packets
+            );
+            assert_eq!(
+                timing
+                    .raster
+                    .main_uv_substages
+                    .into_iter()
+                    .sum::<std::time::Duration>()
+                    + timing.raster.main_uv_substage_wrapper,
+                timing.raster.uv_main_domain
+            );
+            let uv = timing.raster.main_uv_substage_counts;
+            assert_eq!(uv[0], timing.raster.main_triangles);
+            assert_eq!(uv[1], 3 * uv[0]);
+            assert_eq!(uv[2] + uv[3], timing.raster.main_uv_qualified);
+            assert_eq!(uv[4], timing.raster.main_uv_qualified);
+            assert_eq!(uv[11] + uv[12], uv[4]);
             assert_eq!(timing.raster.branch, "New");
             assert!(timing.hdr_reused);
             let status = viewport.status_for(surface).unwrap();

@@ -2206,6 +2206,78 @@ pub(crate) struct UvDomainSummary3D {
     pub minimum_helper_q_lower_bits: Option<u64>,
 }
 
+#[cfg(any(test, feature = "test-harness"))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct UvDomainTiming3D {
+    /// Setup, bookkeeping, object, projection, exclusion, determinant, helper,
+    /// summary, and measured boundary bookkeeping. All are exclusive CPU wall.
+    pub stages: [std::time::Duration; 9],
+    /// Triangles, vertices, centered, uncentered, helper attempts, q planes,
+    /// positive q minima, U attempts/successes, V attempts/successes, final
+    /// helper successes/failures, and exclusion tests.
+    pub counts: [usize; 14],
+    pub wrapper: std::time::Duration,
+    pub complete: bool,
+}
+
+#[cfg(any(test, feature = "test-harness"))]
+impl UvDomainTiming3D {
+    pub fn body(&self) -> std::time::Duration {
+        self.stages.iter().copied().sum()
+    }
+
+    pub fn enclose(&mut self, elapsed: std::time::Duration) {
+        self.wrapper = elapsed
+            .checked_sub(self.body())
+            .expect("UV internal clock fits its enclosing packet timer");
+    }
+}
+
+#[cfg(any(test, feature = "test-harness"))]
+struct UvDomainClock3D {
+    last: std::time::Instant,
+    record: UvDomainTiming3D,
+}
+
+#[cfg(any(test, feature = "test-harness"))]
+impl UvDomainClock3D {
+    fn new() -> Self {
+        let record = UvDomainTiming3D::default();
+        Self {
+            record,
+            last: std::time::Instant::now(),
+        }
+    }
+
+    fn mark(&mut self, stage: usize) {
+        let end = std::time::Instant::now();
+        self.record.stages[stage] += end.duration_since(self.last);
+        let resume = std::time::Instant::now();
+        self.record.stages[8] += resume.duration_since(end);
+        // These final stores and counter updates are included in the following
+        // segment. Clock retrieval and scheduling remain CPU wall overhead.
+        self.last = resume;
+    }
+
+    fn finish(mut self, output: &mut UvDomainTiming3D) {
+        self.mark(8);
+        self.record.complete = true;
+        *output = self.record;
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn uv_control_geometry_for_test(
+    scene: &super::pbr::MaterialSceneSource3D,
+) -> &super::geometry::PbrGeometrySource3D {
+    let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, .. } =
+        &scene.snapshot.packets[0]
+    else {
+        panic!("expected original V2 geometry");
+    };
+    &geometry.data.source
+}
+
 /// Check source/host representability before the same packed bytes are submitted.
 /// Screen/helper enclosures are optional sufficient bounds in the modeled host
 /// arithmetic. Inconclusive fixed-function bounds do not invalidate a source or
@@ -2218,6 +2290,53 @@ pub(crate) fn qualify_uv_domain(
     role_extent: [u32; 2],
     context: UvDomainContext3D,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
+    qualify_uv_domain_impl(
+        geometry,
+        object,
+        projection,
+        extent,
+        role_extent,
+        context,
+        #[cfg(any(test, feature = "test-harness"))]
+        None,
+    )
+}
+
+#[cfg(any(test, feature = "test-harness"))]
+pub(crate) fn qualify_uv_domain_with_timing(
+    geometry: &super::geometry::PbrGeometrySource3D,
+    object: [[f32; 4]; 4],
+    projection: [[f32; 4]; 4],
+    extent: (u32, u32),
+    role_extent: [u32; 2],
+    context: UvDomainContext3D,
+    timing: Option<&mut UvDomainTiming3D>,
+) -> Result<UvDomainSummary3D, PbrError3D> {
+    if timing.is_none() {
+        return qualify_uv_domain(geometry, object, projection, extent, role_extent, context);
+    }
+    qualify_uv_domain_impl(
+        geometry,
+        object,
+        projection,
+        extent,
+        role_extent,
+        context,
+        timing,
+    )
+}
+
+fn qualify_uv_domain_impl(
+    geometry: &super::geometry::PbrGeometrySource3D,
+    object: [[f32; 4]; 4],
+    projection: [[f32; 4]; 4],
+    extent: (u32, u32),
+    role_extent: [u32; 2],
+    context: UvDomainContext3D,
+    #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut UvDomainTiming3D>,
+) -> Result<UvDomainSummary3D, PbrError3D> {
+    #[cfg(any(test, feature = "test-harness"))]
+    let mut clock = timing.as_ref().map(|_| UvDomainClock3D::new());
     let template = super::pbr::UvGradientFailure3D {
         packet: context.packet,
         ordinal: context.ordinal,
@@ -2277,7 +2396,15 @@ pub(crate) fn qualify_uv_domain(
         minimum_determinant_margin_bits: None,
         minimum_helper_q_lower_bits: None,
     };
+    #[cfg(any(test, feature = "test-harness"))]
+    if let Some(c) = clock.as_mut() {
+        c.mark(0);
+    }
     for triangle in 0..geometry.element_count() / 3 {
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(c) = clock.as_mut() {
+            c.record.counts[0] += 1;
+        }
         let mut evidence = template.clone();
         evidence.triangle = Some(triangle);
         evidence.render_triangle = Some(triangle);
@@ -2317,6 +2444,11 @@ pub(crate) fn qualify_uv_domain(
                 1.0,
             ];
             evidence.position_bits[i] = Some([p[0], p[1], p[2]].map(f32::to_bits));
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(c) = clock.as_mut() {
+                c.record.counts[1] += 1;
+                c.mark(1);
+            }
             let relative = dot(object, p.map(|v| Interval::point(f64::from(v)))).map_err(
                 |(axis, bounds)| {
                     evidence.axis = Some(axis as u8);
@@ -2327,6 +2459,10 @@ pub(crate) fn qualify_uv_domain(
                     )
                 },
             )?;
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(c) = clock.as_mut() {
+                c.mark(2);
+            }
             clip[i] = dot(projection, relative).map_err(|(axis, bounds)| {
                 evidence.axis = Some(axis as u8);
                 invalid(
@@ -2335,6 +2471,10 @@ pub(crate) fn qualify_uv_domain(
                     &evidence,
                 )
             })?;
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(c) = clock.as_mut() {
+                c.mark(3);
+            }
             evidence.clip_bits[i] = Some(clip[i].map(Interval::bits));
             let source_uv = vertex
                 .uv0
@@ -2347,6 +2487,10 @@ pub(crate) fn qualify_uv_domain(
         }
         evidence.corner = None;
         evidence.axis = None;
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(c) = clock.as_mut() {
+            c.mark(1);
+        }
         // Only a complete, certain homogeneous half-space exclusion can skip a
         // primitive. A clipped/partial primitive still receives the host checks.
         let outside = (0..7).any(|plane| {
@@ -2360,8 +2504,17 @@ pub(crate) fn qualify_uv_domain(
                 _ => p[3].hi <= 0.0,
             })
         });
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(c) = clock.as_mut() {
+            c.record.counts[13] += 1;
+            c.mark(4);
+        }
         if outside {
             summary.excluded += 1;
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(c) = clock.as_mut() {
+                c.mark(7);
+            }
             continue;
         }
         let max_w = clip.iter().map(|p| p[3].hi).fold(0.0, f64::max).next_up();
@@ -2391,8 +2544,21 @@ pub(crate) fn qualify_uv_domain(
         } else {
             None
         };
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(c) = clock.as_mut() {
+            c.record.counts[if centered { 2 } else { 3 }] += 1;
+            c.mark(5);
+        }
         let helper_q_lower = (|| -> Option<f64> {
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(c) = clock.as_mut() {
+                c.record.counts[4] += 1;
+            }
             let q = plane(m, [1.0; 3], d, centered).ok()?;
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(c) = clock.as_mut() {
+                c.record.counts[5] += 1;
+            }
             evidence.q_plane_bits = Some(q.map(Interval::bits));
             evidence.axis = None;
             // This is the existing sufficient two-pixel helper model, not a
@@ -2427,11 +2593,23 @@ pub(crate) fn qualify_uv_domain(
             if !q_min.is_finite() || q_min <= 0.0 {
                 return None;
             }
+            #[cfg(any(test, feature = "test-harness"))]
+            if let Some(c) = clock.as_mut() {
+                c.record.counts[6] += 1;
+            }
             let mut footprint = [0.0; 2];
             for axis in 0..2 {
                 evidence.axis = Some(axis as u8);
                 evidence.uv_plane_bits = None;
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(c) = clock.as_mut() {
+                    c.record.counts[7 + 2 * axis] += 1;
+                }
                 let p = plane(m, uv.map(|v| v[axis]), d, centered).ok()?;
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(c) = clock.as_mut() {
+                    c.record.counts[8 + 2 * axis] += 1;
+                }
                 evidence.uv_plane_bits = Some(p.map(Interval::bits));
                 let max_uv = uv
                     .iter()
@@ -2488,6 +2666,11 @@ pub(crate) fn qualify_uv_domain(
             }
             Some(q_min)
         })();
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(c) = clock.as_mut() {
+            c.record.counts[if helper_q_lower.is_some() { 11 } else { 12 }] += 1;
+            c.mark(6);
+        }
         summary.conditioned += usize::from(centered && determinant_margin.is_some());
         for (minimum, bound) in [
             (
@@ -2505,6 +2688,14 @@ pub(crate) fn qualify_uv_domain(
             };
         }
         summary.qualified += 1;
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(c) = clock.as_mut() {
+            c.mark(7);
+        }
+    }
+    #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(clock), Some(timing)) = (clock, timing) {
+        clock.finish(timing);
     }
     Ok(summary)
 }
