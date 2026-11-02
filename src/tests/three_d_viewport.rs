@@ -8406,6 +8406,261 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
             "preselected local-GS POS/NEG ordinary Image separation N{n}: {images:?}"
         );
     }
+
+    // HAL-R024-S2-MAX64-REAL-PRODUCTION-FRAME-RESPONSE-01:
+    // keep the scale4 production pair and ratio64 observer assertions above.
+    // This independently predeclared pair changes only the proper model scale
+    // and immutable source generations; FP16/Image remain the observations.
+    let maximum_placement = ModelPlacement3::try_new(
+        WorldPoint3::origin(),
+        Orientation3::identity(),
+        PositiveScale3::try_new(1.0, 1.0, 64.0).unwrap(),
+    )
+    .unwrap();
+    for (sample_index, n) in [1, 4].into_iter().enumerate() {
+        let mut images = [[0u8; 4]; 2];
+        for (case, normal_pixel) in [[128, 255, 255, 255], [128, 0, 255, 255]]
+            .into_iter()
+            .enumerate()
+        {
+            let label = if case == 0 { "POS" } else { "NEG" };
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R024 MAX64 PREDECLARED N{n} {label}: unchanged UNIT A/B/A source/H+/UV/white; ideal center weights[.25,.5,.25], localg[12/17,0,-3/17]; modelscale[1,1,64]; normalRGBA{normal_pixel:?} scale1; L[0,.8,.6] E1; observe=false; ideal source NdotV=.0413403825668, NdotL POS=.590487479625/NEG=-.540879020545, POS toned red~.0865573508 (source predictions, not GPU telemetry); target33x33 pixel(16,16); POS FP16red>=1/32/ImageRed>0, NEG FP16/ImageRGB0; opaque alpha1/255\n",
+            )).unwrap();
+            let texture = context
+                .register_texture(
+                    Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, normal_pixel.to_vec())
+                        .unwrap(),
+                )
+                .unwrap();
+            let sampler = context.register_sampler(Sampler3D::default()).unwrap();
+            let revision = 104 + sample_index as u64 * 2 + case as u64;
+            let mut material = PbrMaterialSource3D::defaults(99001, revision);
+            material.base_rgba = [0.5, 0.5, 0.5, 1.0];
+            material.metallic = 0.0;
+            material.roughness = 1.0;
+            material.normal_scale = 1.0;
+            material.emissive_rgb = [0.0; 3];
+            material.alpha_mode = PbrAlphaMode3D::Opaque;
+            material.double_sided = false;
+            material.roles[1] = Some(PbrRoleBinding3D::V1 {
+                texture: texture.handle().clone(),
+                sampler: sampler.handle().clone(),
+            });
+            let material = context.register_pbr_material(material, None).unwrap();
+            let snapshot = context
+                .admit_material_snapshot(
+                    StructuralRevision::new(revision),
+                    vec![MaterialPacketSource3D::PbrMaterial {
+                        geometry: geometry.clone(),
+                        material,
+                        raster: RasterMode::SingleSided,
+                        stable_ordinal: 0,
+                    }],
+                )
+                .unwrap();
+            let model = context
+                .admit_material_model(
+                    snapshot.clone(),
+                    ModelRevision::new(revision),
+                    vec![maximum_placement],
+                )
+                .unwrap();
+            let direct = Arc::new(DirectSource3D {
+                identity: 99002,
+                revision,
+                meters_per_scene_unit: 1.0,
+                directional: Some(Directional3D {
+                    surface_to_source: [0.0, 0.8, 0.6],
+                    irradiance: [1.0; 3],
+                    shadow_far_m: 8.0,
+                }),
+                points: Arc::from([]),
+                spots: Arc::from([]),
+                snapshot: snapshot.clone(),
+                model: model.clone(),
+            });
+            // The same r=1 full ideal response bound<=2, E=1 and no emission/E/G
+            // retain the predeclared conservative complete HDR cap4.
+            let source = Arc::new(MaterialSceneSource3D {
+                snapshot,
+                model,
+                hdr: crate::three_d::hdr::HdrSource3D {
+                    identity: 99003,
+                    revision,
+                    exposure_ev: 0.0,
+                    maximum_rgb: [4.0; 3],
+                },
+                samples: n,
+                direct: Some(direct),
+                observe: false,
+                indirect: None,
+            });
+            let size = 33;
+            let window_size = size + 2;
+            let rect = RectF::new(0.0, 0.0, window_size as f32, window_size as f32);
+            let mut compositor = Compositor::new(rect);
+            let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+            renderer
+                .register_headless_render_target(surface, (window_size, window_size), 1.0)
+                .unwrap();
+            let metrics = active_metrics_for_surface(surface, size, size, 1.0);
+            let view = r025_view();
+            let mut viewport = r024_viewport(context.clone(), source.clone(), view);
+            r024_prepare(&mut viewport, &metrics);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
+                None,
+                0,
+            );
+            let child = tree.add_child(root, Box::new(viewport), None, 0);
+            tree.replace_widget_only(
+                root,
+                Box::new(
+                    Panel::new(child)
+                        .with_padding(0.0)
+                        .with_background(crate::core::paint::Color::WHITE),
+                ),
+            );
+            let frame = RetainedSceneTestHarness::new().frame_with_custom_render_target(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(window_size as f32, window_size as f32)),
+                &Theme::default(),
+                &mut FontManagerTextEngine::new(),
+                &IconRegistry::new(&[]),
+                CustomRenderTargetSnapshot::new(
+                    surface,
+                    PhysicalExtent::new(window_size, window_size),
+                    1.0,
+                )
+                .unwrap(),
+            );
+            let viewport = tree_viewport(&tree, child);
+            assert!(viewport.material_observation_for_test(surface).is_none());
+            let status = viewport.status_for(surface).unwrap();
+            assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+            let requested = status.requested_material().unwrap();
+            let committed = status.committed_material().unwrap();
+            assert!(Arc::ptr_eq(requested.source(), &source));
+            assert!(Arc::ptr_eq(committed.source(), &source));
+            assert_eq!(
+                committed.structural_revision(),
+                StructuralRevision::new(revision)
+            );
+            assert_eq!(committed.model_revision(), ModelRevision::new(revision));
+            assert_eq!(
+                committed.source().direct.as_ref().unwrap().revision,
+                revision
+            );
+            assert_eq!(committed.source().hdr.revision, revision);
+            assert_eq!(committed.view(), view);
+            assert_eq!(committed.view_revision(), Viewport3DViewRevision::new(1));
+            assert_eq!(requested.request_serial(), committed.request_serial());
+            let request = committed.request_serial().value();
+            assert!(request > 0);
+            let key = committed.target_key();
+            assert_eq!(requested.target_key(), key);
+            assert_eq!(key.surface_id(), surface);
+            assert_eq!(
+                key.physical_render_extent(),
+                PhysicalExtent::new(size, size)
+            );
+            assert_eq!(key.color_format(), wgpu::TextureFormat::Rgba16Float);
+            assert_eq!(key.sample_count().value(), n);
+            let front = viewport.target_texture_id_for_test(surface).unwrap();
+            let pixel = read_r027_fp16_at(viewport.hdr_front_for_test(surface), &gpu, 16, 16);
+            let admission = viewport.custom_render_admission().unwrap();
+            let mut bindings = CustomRenderPresentationBindings::default();
+            bindings
+                .publish_for_target(
+                    surface,
+                    admission.presentation_id(),
+                    admission.presentation_binding(front),
+                )
+                .unwrap();
+            let mut scene = SceneGraph::new();
+            scene.root = frame.scene_root;
+            let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+                &std::collections::HashMap::from([(surface, scene)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &bindings,
+                |_| 1.0,
+                0,
+            );
+            renderer.drain_pending_image_registrations();
+            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R024 MAX64 PRODUCTION device={} backend={:?} wgpu25.0.2/Naga25.0.1 N{n} {label}: observe=false unchanged A/B/A geometry; model={maximum_placement:?}, material/structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; registered ordinary WHITE Image={image:?}\n",
+                adapter.name, adapter.backend,
+            )).unwrap();
+            assert_eq!(pixel[3], 1.0, "covered opaque MAX64 N{n} {label}");
+            assert!(pixel.iter().all(|v| v.is_finite()));
+            assert_eq!(image[3], 255, "opaque ordinary Image MAX64 N{n} {label}");
+            if case == 0 {
+                assert!(
+                    pixel[0] >= 1.0 / 32.0,
+                    "preselected MAX64 POS N{n}: FP16={pixel:?} Image={image:?}"
+                );
+                assert!(image[0] > 0, "MAX64 POS ordinary Image N{n}");
+            } else {
+                assert_eq!(pixel[..3], [0.0; 3], "MAX64 NEG N.L branch N{n}");
+                assert_eq!(image, [0, 0, 0, 255], "MAX64 NEG ordinary Image N{n}");
+            }
+            let audit = custom_render_audit::snapshot();
+            let usage = context.resource_usage().unwrap();
+            let viewport = tree
+                .node_mut(child)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Viewport3D>()
+                .unwrap();
+            assert!(
+                !viewport
+                    .set_material_source_for_test(
+                        source.clone(),
+                        Viewport3DViewRevision::new(1),
+                        view
+                    )
+                    .unwrap()
+            );
+            assert!(
+                !viewport
+                    .prepare_custom_render(&metrics)
+                    .front_publication_changed
+            );
+            assert_eq!(custom_render_audit::snapshot(), audit);
+            assert_eq!(context.resource_usage().unwrap(), usage);
+            assert_eq!(viewport.target_texture_id_for_test(surface), Some(front));
+            assert_eq!(
+                viewport
+                    .status_for(surface)
+                    .unwrap()
+                    .committed_material()
+                    .unwrap()
+                    .request_serial()
+                    .value(),
+                request
+            );
+            images[case] = image;
+            drop(compiled);
+            drop(tree);
+            drop(source);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), (0, 0));
+            let usage = context.resource_usage().unwrap();
+            assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
+        }
+        assert!(
+            images[0][0] > images[1][0],
+            "preselected MAX64 POS/NEG ordinary Image separation N{n}: {images:?}"
+        );
+    }
 }
 
 #[test]
