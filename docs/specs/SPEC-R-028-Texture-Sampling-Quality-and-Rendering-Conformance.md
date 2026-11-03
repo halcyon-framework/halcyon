@@ -1,5 +1,15 @@
 # SPEC-R-028: Texture Sampling Quality and Rendering Conformance
 
+## Technical amendment candidate — 2026-11-03, NOT ADOPTED
+
+Candidate: **HAL-R024-R028-HAL370-REALTIME-NUMERIC-PROOF-REFORM-01**, coordinated with R024 and HAL370. The dated blocks propose replacements/qualifications only for their named clauses; their normative language has no force until lawful independent adoption with JC's veto retained. The unamended binding text following each block controls until then. Existing 2026-11-01 adoptions and historical receipts remain intact.
+
+The proposed split is immutable source validation on dependency change, actual changed host/target/Device checks, and supported GPU numerical conformance through predeclared observable evidence. It removes mandatory per-FOV GPU-model sweeps without changing source/normal/mip/sampler/shader meaning or §12 thresholds. No S2 implementation or S3/S4 acceptance follows from this candidate.
+
+**S3/S4 remain CLOSED.**
+
+**Existing adopted status and dated records continue unchanged below.**
+
 **Author:** JC  
 **Supervising architect/verifier:** Daedalus, historical review  
 **Executor:** Halcyon Actual, Codex thread  
@@ -186,6 +196,12 @@ An exactly qualified packed numeric source/chain may share residency between MR 
 
 ## 6. Normal chain, correlated-domain certificate and quality limits
 
+**2026-11-03 candidate qualification of §6, including §§6.3/6.5 “per-candidate” verification.** All original stored bytes, first-moment generation, source scale, complete correlated common-UV/LOD/address coverage, witnesses, positive source bounds and old sufficient routes SHALL remain unchanged and fully checked when their actual immutable dependencies change. A valid still-live source certificate may be reused with exact source/Context/generation/lease association; FOV alone SHALL NOT rescan its texels, cells or triangles.
+
+This source-domain certificate covers its declared complete source/filter domain. It SHALL NOT acquire a new mandatory camera-specific clip, screen-determinant, helper-q or footprint certificate. Source derivation/certificate arithmetic remains rigorous; actual GPU filtering/derivative consequences use R024 §8.2.4's dated candidate and the unchanged observable quality gates.
+
+**Current binding text continues unchanged pending adoption:**
+
 ### 6.1 Unchanged original bytes, first moments and source scale
 
 Normal maps SHALL remain original numeric Rgba8Unorm RGB, signed OpenGL+Y. Alpha remains unused downstream. For stored bytes `(R,G,B)` and the original finite material normal scale `s in [−1024,1024]`, define the exact ideal scaled texel vector:
@@ -309,6 +325,16 @@ Anisotropy is fixed1. No anisotropic quality, hidden LOD bias, arbitrary sampler
 
 ## 8. Controlled derivatives and per-role explicit sampling
 
+**2026-11-03 candidate replacement of §8's production qualification obligation.** The controlled V2 program SHALL still compute center-UV dpdx/dpdy in derivative-valid fragment control flow before nonuniform role branches/Mask discard and use each present role's original explicit-gradient sampling, sampler and extent. Source UVs/roles/formats/extents/certificates remain valid immutable inputs. Check actual submitted host matrices/camera data, current target, Context/Device/capabilities and finite resources at their owning changed-input boundaries.
+
+GPU clipping, interpolation, reciprocal-w/helper behavior, derivatives, LOD and filtering SHALL be qualified for the declared versioned S3 source/backend envelope through controlled program/IR validation, actual Device support and representative predeclared observable N1/N4 conformance. Required near/helper-sensitive, partial/clipped, UV/LOD, Mask, A/B/C and shadow output cases use honest authorized comparisons. They are not per-frame readback or direct measurement of hidden GPU arithmetic.
+
+No production FOV candidate SHALL require walking every vertex/triangle solely for modeled packed object/projection dots, outward clip/half-space propagation, screen determinant/conditioning, a two-pixel helper reciprocal-w lower bound, UV-plane construction or footprint bounds. This applies to the main color pass and UV-only requalification for each active R025 shadow face. It also excludes a renamed/frame-local certificate that performs the same prediction. Current implementations such as `qualify_uv_domain`, repeated `qualify_material_uvs` and proof-only `qualify_packet_projection` describe the affected work, not a newly authorized source edit.
+
+Actual R025 source/caster/receiver geometry, cascade fitting, depth/XY/PCF coverage, Mask source semantics and current map rendering remain required under R025. Original source validity, truly invalid/nonfinite host data or arithmetic, stale ownership, exhausted limits, invalid controlled derivative flow, unsupported capabilities and actual observed failures retain their real refusal/acceptance consequences. A failed or inconclusive GPU model alone is not malformed-source proof or mandatory runtime work. No guessed gradient/epsilon, role loss, normal repair, sampler/shader change or unqualified backend success follows.
+
+**Current binding text continues unchanged pending adoption:**
+
 The DISTINCT controlled V2 fragment implementation SHALL compute dFdx(uv0),dFdy(uv0) in derivative-valid fragment control flow BEFORE nonuniform role-presence branches or Mask discard. Here dFdx/dFdy denote the corresponding WGSL dpdx/dpdy derivative operations. Those derivatives feed explicit textureSampleGrad-equivalent sampling for each present role with its own qualified sampler and actual role extent.
 
 Source UV0, derivatives, formats and capabilities must be qualified for the selected numerical/backend domain. Unknown/wrong/nonfinite/unsupported UV/derivative/sample behavior refuses profile admission; it cannot be repaired by a guessed derivative, default color, forced mip, dropped role or hidden shader fallback.
@@ -320,6 +346,12 @@ sRGB decode precedes spatial filtering for base/emissive RGB; numeric normal/MR/
 This section specifies required semantics and proof, not a current Naga module or API. No support is claimed from newer WGSL documentation or the existence of textureSampleGrad alone.
 
 ## 9. Complete-chain leases, ABI, finite cost and source-to-target transaction
+
+**2026-11-03 candidate qualification of §9's complete validation and cost.** Original complete source/chain/certificate checks SHALL run on real dependency changes and be reused only with exact still-live captured source/Context/generations/leases. Warm FOV does not repeat immutable scans. Each changed frame still checks actual submitted host data and required actual host work, target/sample/format/capabilities, budgets and complete requested/committed association.
+
+The existing source→Update→target preparation→necessary upload/render→same-Queue FP16/Image commit sequence, actual retained/old/in-flight charges and no-use rules remain. “Complete validation” SHALL NOT require the proof-only GPU-prediction sweeps retired by the §8 candidate, nor charge a mandatory replacement frame certificate. Source validity and actual R025 preparation remain necessary work; unchanged source uploads and unchanged complete frames remain zero-work as already required.
+
+**Current binding text continues unchanged pending adoption:**
 
 One typed Context3D identity/generation/lease binds one COMPLETE qualified level chain and its immutable source/format/content/generator provenance. It is not a collection of independently mutable mip fronts. Present role/sampler/chain changes create actual structural content successors; no partial replacement or relabel.
 
@@ -352,6 +384,12 @@ Unused V2/no-context/no-view/inactive targets add no specialized chain allocatio
 
 ## 10. Typed refusal and truthful supported scope
 
+**2026-11-03 candidate replacement of the derivative/host-numeric refusal interpretation in §10.** Invalid original UV/source/certificate/provenance, nonfinite or invalid actual submitted host values/operations, stale generations/leases, exhausted limits and unsupported actual capabilities remain attributable typed refusals before writes. Invalid controlled derivative flow and an observed failing supported backend retain their exact program/backend consequences; an affected envelope cannot silently remain accepted.
+
+A predicted clip, screen determinant, helper reciprocal-w or footprint interval that is inconclusive or negative solely in a hypothetical GPU precision model SHALL NOT itself classify the original source as invalid, require the model to run every frame, or invent a CPU fragment failure. This changes no original source-domain inequality or error for an actual host operation. Preserve the prior complete compatible last-good and withdraw incompatible/retired targets under the existing owners.
+
+**Current binding text continues unchanged pending adoption:**
+
 | Intended-path cause | Required outcome |
 |---|---|
 | Missing/partial/wrong-dimension/duplicate-terminal chain for a mip MIN | Incomplete/invalid chain refusal, not implicit generation or shorter success. |
@@ -367,6 +405,10 @@ Unused V2/no-context/no-view/inactive targets add no specialized chain allocatio
 These are required cause distinctions, not invented Rust enum/API signatures. Negative checks are bounded to reachable/conflatable intended V2 ingress and preservation of actual source/front truth; they do not create an unsupported-family test program.
 
 ## 11. Worked numeric and conformance cases
+
+**2026-11-03 candidate qualification of §11 case 8.** The derivative-before-discard and helper-sensitive output distinctions remain predeclared offline/backend conformance cases. Classify genuinely invalid source and actual host data at their own boundaries; do not require a per-frame vertex/triangle GPU-precision simulation for those cases. All source-byte/filter examples, the multiscale fixture and §12 quality thresholds remain unchanged. An offline host model may explain a case but is not observed GPU execution or production admission.
+
+**Current binding text continues unchanged pending adoption:**
 
 These are documentary ideal oracles, not tests executed by this documentary adoption. Source/generator/representation and actual GPU stages remain distinct.
 
@@ -474,6 +516,16 @@ Missing timer, actual backend, pinned comparable workload, native evidence or JC
 
 ## 13. Invariant/prohibition pairs
 
+**2026-11-03 candidate replacements/qualifications for the named §13 pairs.** All other source, normal, sampler, ABI, lease and absence pairs remain unchanged.
+
+- **INV-R028-GRADIENT / FORBID-R028-GRADIENT:** Preserve derivative-valid controlled WGSL, derivative-before-discard and original per-role explicit sampling. Source checks occur on dependency changes; actual changed host/target/capability checks remain. GPU helper/derivative/filter numerics use the declared domain/envelope and representative observable conformance. No mandatory production per-FOV vertex/triangle clip/determinant/helper/footprint proof, guessed gradient, altered sampler/shader or unsupported backend pass.
+- **INV-R028-TRANSACTION / FORBID-R028-TRANSACTION:** Before writes, require the exact live source proof, valid actual submitted host data, current target, finite reservations and actual Device eligibility. Required current R025 work and same-Queue complete FP16/Image publication remain. No proof-only sweep or replacement frame-local certificate, per-frame oracle/readback, partial commit or relabeled last-good.
+- **INV-R028-PROOF / FORBID-R028-PROOF:** Original source/host mathematics, actual controlled program/capability checks, predeclared observable GPU evidence and native/quality/performance/JC decisions remain distinct. An inconclusive GPU model is not source invalidity. No universal GPU precision theorem, hidden-intermediate telemetry, borrowed tolerance, per-frame S3 replay or known failing backend acceptance.
+- **INV-R028-BUDGET / FORBID-R028-BUDGET:** All actual source verification, retained metadata, required host work, GPU objects and old/in-flight generations remain finitely charged. Do not reinstate removed GPU-model work through a mandatory certificate/cache/service, unbounded storage or changed quality.
+- **INV-R028-BACKEND-BOUNDARY / FORBID-R028-BACKEND-BOUNDARY:** Apply R024 §8.2.4's dated candidate to the versioned supported source/backend class. Preserve original source constants and every §12 threshold, predeclared comparator authority and compatibility/exclusion rules. A candidate document, API, compile or plausible image grants no backend or S3/S4 acceptance.
+
+**Current binding text continues unchanged pending adoption:**
+
 **INV-R028-PROFILE.** V2 is explicit/versioned sampling paired with the exact V1 evaluator; V1 remains unchanged and selectable.  
 **FORBID-R028-PROFILE.** No automatic V1 migration, BRDF/roughness rewrite, implementation-selected deviation from the adopted source/frame/filter certificate policy, or activation from a Draft. The coordinated 2026-11-01 source qualification is adopted explicitly; shader/sampler math is not rewritten.
 
@@ -521,6 +573,10 @@ Missing timer, actual backend, pinned comparable workload, native evidence or JC
 
 ## 14. Exact parent/dependency and compatibility matrix
 
+**2026-11-03 candidate qualification of §14 cross-references.** The matrix's source/host/numerical requirements SHALL use the source-change, actual-host and GPU-conformance split proposed in §§6/8/9/13/15 and R024 §8.2.4. No matrix row reinstates unconditional proof-only vertex/triangle work on FOV. HAL355 retention, HAL002 phases, actual R025 work, R026, R027, ABI, same-Queue front and source semantics remain unchanged; this is no blanket profile or parent exception.
+
+**Current binding text continues unchanged pending adoption:**
+
 HAL-370 §8/HAL-355 §17.1 adopt only the exact opt-in V2 extensions below. HAL-354/357/266A/295A/263A/309 remain unchanged; the first extended source version is unlinked flat-only and refuses linked G1. S2 authorization and actual source/Device/native proof remain required.
 
 | Owner / affected clause | Preserved boundary | S1 contract and remaining engineering/proof |
@@ -544,6 +600,16 @@ HAL-370 §8/HAL-355 §17.1 adopt only the exact opt-in V2 extensions below. HAL-
 The coordinated S1 decision adopts the exact predecessor/parent exceptions, not source support. Separate S2 authorization must precede source work; real S3 capability proof and S4 native/performance/JC acceptance remain OPEN. No automatic producer implementation or source authority follows.
 
 ## 15. Future proof ownership and OPEN gates
+
+**2026-11-03 candidate replacement of BLOCK-R028-NUMERIC and qualification of §15.**
+
+**BLOCK-R028-NUMERIC:** Complete original source/frame/normal/radiance certificates and actual source derivation/packing arithmetic SHALL remain rigorous. Actual submitted camera/object/view data and necessary actual host calculations must be finite, valid and representable. No mandatory runtime per-FOV full-vertex/full-triangle simulator for GPU transform/clip/screen/helper/footprint numerics or equivalent frame certificate is required. GPU consequences require controlled derivative-valid programs, actual capabilities and independently accepted representative predeclared observable N1/N4 evidence for the versioned S3 domain/envelope. An inconclusive model alone is not source-invalid proof. Actual invalid source/host data, missing eligibility or observed failure still prevents the affected admission/acceptance; no new epsilon, fallback or shader change is selected.
+
+All intended-proof rows inherit that boundary. Source and immutable-admission rows validate genuine changes and exact still-live reuse; GPU rows use available observations, never hidden-intermediate claims or production readback. The original three-asset Vera N1/N4, R025/R027, lifecycle and unchanged §12 numeric/temporal/native/performance gates remain mandatory at their proper stages.
+
+After documentary adoption, only a separately authorized complete S2 unit may change runtime code/tests under HAL370 §9's dated future proof contract. Old tests pinning proof-only work/refusal require explicit contract review, not silent expectation changes. No implementation, source-profile widening or S3/S4 adoption is granted here.
+
+**Current binding text continues unchanged pending adoption:**
 
 These expanded-source obligations do not revoke independently accepted old-domain private S2 or its earlier numeric evidence. Every new claim must identify exact original/derived data, complete certificate, actual packed source, Device/backend and test scope; no old proof is broadened by this adoption.
 
