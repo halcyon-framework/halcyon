@@ -2348,39 +2348,6 @@ enum ObjectRelativeAccess3D<'a> {
     Capture(&'a mut [ObjectRelativeCorner3D]),
 }
 
-#[derive(Clone, Copy)]
-struct ProjectedVertexSuccess3D {
-    source_index: usize,
-    relative_bits: [[u64; 2]; 4],
-    clip: [Interval; 4],
-}
-
-impl ProjectedVertexSuccess3D {
-    fn matches(&self, source_index: usize, relative_bits: [[u64; 2]; 4]) -> bool {
-        self.source_index == source_index && self.relative_bits == relative_bits
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn projection_memo_table_bytes_for_test() -> usize {
-    std::mem::size_of::<[Option<ProjectedVertexSuccess3D>; 128]>()
-}
-
-#[cfg(test)]
-pub(crate) fn projection_memo_key_for_test(
-    stored_index: usize,
-    stored: [[u64; 2]; 4],
-    index: usize,
-    relative: [[u64; 2]; 4],
-) -> bool {
-    ProjectedVertexSuccess3D {
-        source_index: stored_index,
-        relative_bits: stored,
-        clip: [Interval::point(0.0); 4],
-    }
-    .matches(index, relative)
-}
-
 pub(crate) fn qualify_uv_domain_with_objects(
     geometry: &super::pbr::PbrGeometryLease3D,
     object: [[f32; 4]; 4],
@@ -2391,7 +2358,7 @@ pub(crate) fn qualify_uv_domain_with_objects(
     cached: Option<&ObjectRelativePacket3D>,
     #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut UvDomainTiming3D>,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
-    qualify_uv_domain_with_objects_impl::<true, true>(
+    qualify_uv_domain_with_objects_impl::<true>(
         geometry,
         object,
         projection,
@@ -2415,7 +2382,7 @@ pub(crate) fn qualify_uv_projection_control_for_test<const PREPARED_PROJECTION: 
     cached: Option<&ObjectRelativePacket3D>,
     timing: Option<&mut UvDomainTiming3D>,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
-    qualify_uv_domain_with_objects_impl::<PREPARED_PROJECTION, false>(
+    qualify_uv_domain_with_objects_impl::<PREPARED_PROJECTION>(
         geometry,
         object,
         projection,
@@ -2427,33 +2394,7 @@ pub(crate) fn qualify_uv_projection_control_for_test<const PREPARED_PROJECTION: 
     )
 }
 
-#[cfg(test)]
-pub(crate) fn qualify_uv_vertex_projection_control_for_test<const REUSE_INDEXED_VERTICES: bool>(
-    geometry: &super::pbr::PbrGeometryLease3D,
-    object: [[f32; 4]; 4],
-    projection: [[f32; 4]; 4],
-    extent: (u32, u32),
-    role_extent: [u32; 2],
-    context: UvDomainContext3D,
-    cached: Option<&ObjectRelativePacket3D>,
-    timing: Option<&mut UvDomainTiming3D>,
-) -> Result<UvDomainSummary3D, PbrError3D> {
-    qualify_uv_domain_with_objects_impl::<true, REUSE_INDEXED_VERTICES>(
-        geometry,
-        object,
-        projection,
-        extent,
-        role_extent,
-        context,
-        cached,
-        timing,
-    )
-}
-
-fn qualify_uv_domain_with_objects_impl<
-    const PREPARED_PROJECTION: bool,
-    const REUSE_INDEXED_VERTICES: bool,
->(
+fn qualify_uv_domain_with_objects_impl<const PREPARED_PROJECTION: bool>(
     geometry: &super::pbr::PbrGeometryLease3D,
     object: [[f32; 4]; 4],
     projection: [[f32; 4]; 4],
@@ -2468,7 +2409,7 @@ fn qualify_uv_domain_with_objects_impl<
         .map_or(ObjectRelativeAccess3D::None, |p| {
             ObjectRelativeAccess3D::Read(&p.corners)
         });
-    qualify_uv_domain_impl::<PREPARED_PROJECTION, REUSE_INDEXED_VERTICES>(
+    qualify_uv_domain_impl::<PREPARED_PROJECTION>(
         &geometry.data.source,
         object,
         projection,
@@ -2498,7 +2439,7 @@ pub(crate) fn capture_uv_object_intervals(
     } else {
         ObjectRelativeAccess3D::None
     };
-    let result = qualify_uv_domain_impl::<true, true>(
+    let result = qualify_uv_domain_impl::<true>(
         &geometry.data.source,
         object,
         projection,
@@ -2528,9 +2469,6 @@ pub(crate) struct UvDomainTiming3D {
     pub object_dot_calls: usize,
     pub projection_dot_calls: usize,
     pub projection_coefficient_preparations: usize,
-    pub projection_memo_hits: usize,
-    pub projection_memo_misses: usize,
-    pub projection_memo_collisions: usize,
     pub object_corner_reuses: usize,
 }
 
@@ -2613,7 +2551,7 @@ pub(crate) fn qualify_uv_domain(
     role_extent: [u32; 2],
     context: UvDomainContext3D,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
-    qualify_uv_domain_impl::<true, true>(
+    qualify_uv_domain_impl::<true>(
         geometry,
         object,
         projection,
@@ -2639,7 +2577,7 @@ pub(crate) fn qualify_uv_domain_with_timing(
     if timing.is_none() {
         return qualify_uv_domain(geometry, object, projection, extent, role_extent, context);
     }
-    qualify_uv_domain_impl::<true, true>(
+    qualify_uv_domain_impl::<true>(
         geometry,
         object,
         projection,
@@ -2651,7 +2589,7 @@ pub(crate) fn qualify_uv_domain_with_timing(
     )
 }
 
-fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool, const REUSE_INDEXED_VERTICES: bool>(
+fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool>(
     geometry: &super::geometry::PbrGeometrySource3D,
     object: [[f32; 4]; 4],
     projection: [[f32; 4]; 4],
@@ -2706,9 +2644,6 @@ fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool, const REUSE_INDEXED_V
             })
         })
     });
-    let mut projected_vertices = (REUSE_INDEXED_VERTICES
-        && !matches!(&geometry.indices, super::GeometryIndices::Unindexed))
-    .then(|| [None::<ProjectedVertexSuccess3D>; 128]);
     #[cfg(any(test, feature = "test-harness"))]
     if let Some(c) = clock.as_mut() {
         c.record.projection_coefficient_preparations = if PREPARED_PROJECTION { 16 } else { 0 };
@@ -2853,54 +2788,23 @@ fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool, const REUSE_INDEXED_V
             if let Some(c) = clock.as_mut() {
                 c.mark(2);
             }
-            let key = projected_vertices
-                .as_ref()
-                .map(|_| relative.map(Interval::bits));
-            let cached_clip = projected_vertices.as_ref().and_then(|entries| {
-                entries[index % 128]
-                    .as_ref()
-                    .filter(|entry| entry.matches(index, key.unwrap()))
-                    .map(|entry| entry.clip)
-            });
-            clip[i] = if let Some(clip) = cached_clip {
+            clip[i] = dot(
+                projection,
+                relative,
+                projection_coefficients.as_ref(),
                 #[cfg(any(test, feature = "test-harness"))]
-                if let Some(c) = clock.as_mut() {
-                    c.record.projection_memo_hits += 1;
-                }
-                clip
-            } else {
+                true,
                 #[cfg(any(test, feature = "test-harness"))]
-                if let (Some(c), Some(entries)) = (clock.as_mut(), projected_vertices.as_ref()) {
-                    c.record.projection_memo_misses += 1;
-                    c.record.projection_memo_collisions +=
-                        usize::from(entries[index % 128].is_some());
-                }
-                let projected = dot(
-                    projection,
-                    relative,
-                    projection_coefficients.as_ref(),
-                    #[cfg(any(test, feature = "test-harness"))]
-                    true,
-                    #[cfg(any(test, feature = "test-harness"))]
-                    clock.as_mut().map(|c| &mut c.record),
+                clock.as_mut().map(|c| &mut c.record),
+            )
+            .map_err(|(axis, bounds)| {
+                evidence.axis = Some(axis as u8);
+                invalid(
+                    "packed clip dot finite and within f32",
+                    Some(bounds),
+                    &evidence,
                 )
-                .map_err(|(axis, bounds)| {
-                    evidence.axis = Some(axis as u8);
-                    invalid(
-                        "packed clip dot finite and within f32",
-                        Some(bounds),
-                        &evidence,
-                    )
-                })?;
-                if let Some(entries) = projected_vertices.as_mut() {
-                    entries[index % 128] = Some(ProjectedVertexSuccess3D {
-                        source_index: index,
-                        relative_bits: key.unwrap(),
-                        clip: projected,
-                    });
-                }
-                projected
-            };
+            })?;
             #[cfg(any(test, feature = "test-harness"))]
             if let Some(c) = clock.as_mut() {
                 c.mark(3);
