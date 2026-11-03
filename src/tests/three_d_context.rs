@@ -1710,6 +1710,26 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
         );
     }
     let view = super::three_d_viewport::r025_view();
+    let assert_allocating_refusal = |scene: &crate::three_d::pbr::MaterialSceneSource3D, view| {
+        let direct = scene.direct.as_ref().unwrap();
+        let current = direct
+            .prepare_frame(scene, view, WorldPoint3::origin(), 32, 32)
+            .err()
+            .expect("the original coverage refusal must remain a refusal");
+        let original = direct
+            .prepare_frame_with_allocating_clip_for_test(
+                scene,
+                view,
+                WorldPoint3::origin(),
+                32,
+                32,
+                None,
+                None,
+            )
+            .err()
+            .expect("the allocating reference must refuse the same candidate");
+        assert_eq!(current, original);
+    };
     for (kind, cap) in [(1, "point"), (2, "spot")] {
         let mut scene = super::three_d_viewport::r025_source(&context, 1, kind, 1.0);
         let s = Arc::get_mut(&mut scene).unwrap();
@@ -1730,6 +1750,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                 .is_err(),
             "{cap} near-cap triangle interior was checked only at vertices"
         );
+        assert_allocating_refusal(&scene, view);
     }
     let scene = super::three_d_viewport::r025_source(&context, 1, 0, 1.0);
     let zero_near = ViewDescriptor3::new(
@@ -1749,6 +1770,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             .prepare_frame(&scene, zero_near, WorldPoint3::origin(), 32, 32)
             .is_err()
     );
+    assert_allocating_refusal(&scene, zero_near);
     let mut far = super::three_d_viewport::r025_source(&context, 1, 0, 1.0);
     Arc::get_mut(Arc::get_mut(&mut far).unwrap().direct.as_mut().unwrap())
         .unwrap()
@@ -1763,6 +1785,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             .prepare_frame(&far, view, WorldPoint3::origin(), 32, 32)
             .is_err()
     );
+    assert_allocating_refusal(&far, view);
     let mut spot = super::three_d_viewport::r025_source(&context, 1, 2, 1.0);
     {
         let s = &mut Arc::make_mut(
@@ -1781,6 +1804,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             .is_err(),
         "clamped sampler cannot certify missing spot PCF footprint"
     );
+    assert_allocating_refusal(&spot, view);
     // Retain only source-owned results. Compare a cached path against complete
     // source requalification, including every packed output and depth witness.
     {
@@ -1893,6 +1917,98 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     .unwrap(),
                 &retained,
             );
+        }
+        // Compare the same complete frame implementation with only the clipping
+        // allocator changed. The one-triangle source is a correctness fixture;
+        // these paired CPU samples are not the full-scene consumer benchmark.
+        for kind in 0..3 {
+            let source = super::three_d_viewport::r025_source(&context, 1, kind, 1.0);
+            let direct = source.direct.as_ref().unwrap();
+            let (initial, basis) = direct
+                .prepare_frame_with_qualified_source(
+                    &source, view, origin, 32, 32, None, None,
+                )
+                .unwrap();
+            let basis = basis.unwrap();
+            assert_frame(
+                &initial,
+                &direct
+                    .prepare_frame_with_allocating_clip_for_test(
+                        &source, view, origin, 32, 32, None, None,
+                    )
+                    .unwrap(),
+            );
+            let mut samples = [Vec::new(), Vec::new()];
+            for sample in 0..16 {
+                let degrees = [52.0f32, 48.0, 44.0, 48.0][sample % 4];
+                let changed_view = ViewDescriptor3::new(
+                    view.pose(),
+                    crate::three_d::PerspectiveProjection::try_new(
+                        degrees.to_radians(),
+                        0.1,
+                        crate::three_d::PerspectiveFar::Finite(10.0),
+                    )
+                    .unwrap()
+                    .into(),
+                );
+                let mut frames = [None, None];
+                for mode in if sample % 2 == 0 { [0, 1] } else { [1, 0] } {
+                    let mut timing = crate::three_d::PbrPreparationTiming3D::default();
+                    let started = std::time::Instant::now();
+                    let frame = if mode == 0 {
+                        direct
+                            .prepare_frame_with_allocating_clip_for_test(
+                                &source,
+                                changed_view,
+                                origin,
+                                32,
+                                32,
+                                Some(&basis),
+                                Some(&mut timing),
+                            )
+                            .unwrap()
+                    } else {
+                        direct
+                            .prepare_frame_with_qualified_source(
+                                &source,
+                                changed_view,
+                                origin,
+                                32,
+                                32,
+                                Some(&basis),
+                                Some(&mut timing),
+                            )
+                            .map(|(frame, _)| frame)
+                            .unwrap()
+                    };
+                    let elapsed = started.elapsed();
+                    assert!(timing.direct_source_validation_reused);
+                    samples[mode].push([
+                        elapsed.as_nanos(),
+                        timing.direct_receiver_clipping.as_nanos(),
+                        timing.direct_light_other.as_nanos(),
+                        timing.direct_projection_body.as_nanos(),
+                    ]);
+                    frames[mode] = Some(frame);
+                }
+                assert_frame(frames[0].as_ref().unwrap(), frames[1].as_ref().unwrap());
+            }
+            for (mode, rows) in samples.iter().enumerate() {
+                let summaries = std::array::from_fn::<_, 4, _>(|phase| {
+                    let mut values = rows.iter().map(|r| r[phase]).collect::<Vec<_>>();
+                    values.sort_unstable();
+                    // Sixteen observations: exact middle-pair median and the
+                    // nearest-rank p95 (the final sample for this small fixture).
+                    ((values[7] + values[8]) as f64 / 2.0, values[15])
+                });
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                    "R025_CLIP_CPU kind={kind} mode={mode} profile={} samples={} \
+                     columns=outer_ns,receivers_ns,other_ns,body_ns \
+                     rows={rows:?} median_p95={summaries:?}\n",
+                    if cfg!(debug_assertions) { "debug" } else { "release" },
+                    rows.len(),
+                )).unwrap();
+            }
         }
         let reheader = |hdr, samples| MaterialSceneSource3D {
             snapshot: scene.snapshot.clone(),

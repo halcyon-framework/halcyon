@@ -881,6 +881,61 @@ impl QualifiedDirectSource3D {
     }
 }
 
+fn clip_into(input: &[DVec3], output: &mut Vec<DVec3>, plane: impl Fn(DVec3) -> f64) {
+    output.clear();
+    let Some(&last) = input.last() else {
+        return;
+    };
+    let mut a = last;
+    let mut da = plane(a);
+    for &b in input {
+        let db = plane(b);
+        if (da >= 0.0) != (db >= 0.0) {
+            output.push(a + (b - a) * (da / (da - db)));
+        }
+        if db >= 0.0 {
+            output.push(b);
+        }
+        a = b;
+        da = db;
+    }
+}
+
+fn reset_clip<const REUSE: bool>(polygon: &mut Vec<DVec3>, triangle: &[DVec3; 3]) {
+    #[cfg(test)]
+    if !REUSE {
+        *polygon = Vec::new();
+        *polygon = triangle.to_vec();
+        return;
+    }
+    polygon.clear();
+    polygon.extend_from_slice(triangle);
+}
+
+fn clip_current<const REUSE: bool>(
+    polygon: &mut Vec<DVec3>,
+    scratch: &mut Vec<DVec3>,
+    plane: impl Fn(DVec3) -> f64,
+) {
+    #[cfg(test)]
+    if !REUSE {
+        *polygon = clip_polygon(std::mem::take(polygon), plane);
+        return;
+    }
+    clip_into(polygon, scratch, plane);
+    std::mem::swap(polygon, scratch);
+}
+
+// Only the allocating test control releases its final polygon per triangle.
+// The production buffers remain local to this one frame projection.
+fn finish_clip<const REUSE: bool>(_polygon: &mut Vec<DVec3>) {
+    #[cfg(test)]
+    if !REUSE {
+        *_polygon = Vec::new();
+    }
+}
+
+#[cfg(test)]
 fn clip_polygon(mut poly: Vec<DVec3>, plane: impl Fn(DVec3) -> f64) -> Vec<DVec3> {
     if poly.is_empty() {
         return poly;
@@ -901,6 +956,115 @@ fn clip_polygon(mut poly: Vec<DVec3>, plane: impl Fn(DVec3) -> f64) -> Vec<DVec3
     }
     out
 }
+
+#[test]
+fn r025_clip_scratch_exact_plane_sequences_and_bounded_storage() {
+    use super::{Orientation3, PerspectiveProjection, RigidPose3};
+
+    let bits = |polygon: &[DVec3]| {
+        polygon
+            .iter()
+            .map(|p| p.to_array().map(f64::to_bits))
+            .collect::<Vec<_>>()
+    };
+    let tiny = f64::from(f32::from_bits(1));
+    let triangles = [
+        [[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.0, 0.5, 0.0]],
+        [[-4.0, -4.0, 0.0], [4.0, -4.0, 0.0], [0.0, 4.0, 0.0]],
+        [[100.0, 0.0, 0.0], [101.0, 0.0, 0.0], [100.0, 1.0, 0.0]],
+        [[-1.0, 0.0, 3.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        [[-0.0, 0.0, 2.0], [0.0, -0.0, 2.0], [0.0, 0.0, 2.0]],
+        [[-tiny, tiny, 0.0], [tiny, -tiny, -0.0], [-0.0, 0.0, 0.0]],
+        [[-0.5, 0.0, -8.0], [0.5, 0.0, -8.0], [0.0, 0.5, -8.0]],
+        [[-0.5, -0.5, 1.99], [0.5, -0.5, 1.99], [0.0, 0.5, 1.99]],
+    ]
+    .map(|triangle| triangle.map(DVec3::from_array));
+    let mut polygon = Vec::with_capacity(12);
+    let mut scratch = Vec::with_capacity(12);
+    let allocations = [polygon.as_ptr(), scratch.as_ptr()];
+    let mut compared_cuts = 0;
+    let mut maximum_vertices = 0;
+    for degrees in [52.0f32, 48.0, 44.0, 48.0] {
+        let view = ViewDescriptor3::new(
+            RigidPose3::new(
+                WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(),
+                Orientation3::identity(),
+            ),
+            PerspectiveProjection::try_new(
+                degrees.to_radians(),
+                0.1,
+                PerspectiveFar::Finite(10.0),
+            )
+            .unwrap()
+            .into(),
+        );
+        let vb = metric_view(view, WorldPoint3::origin(), 1.0, 192, 128).unwrap();
+        let columns: [[f32; 4]; 4] =
+            bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&vb)[..64]);
+        let vp = DMat4::from_cols_array_2d(&columns.map(|c| c.map(f64::from)));
+        let pos = DVec3::new(0.0, 0.0, 2.0);
+        let axis = -DVec3::Z;
+        let (right, up) = basis(axis).unwrap();
+        let tan = 0.7f64.tan();
+        for (sequence, cuts) in [6, 5, 7].into_iter().enumerate() {
+            for (case, triangle) in triangles.iter().enumerate() {
+                reset_clip::<true>(&mut polygon, triangle);
+                let mut original = triangle.to_vec();
+                for cut in 0..cuts {
+                    let plane = |p: DVec3| {
+                        if sequence == 1 {
+                            let h = p - pos;
+                            let d = h.dot(axis);
+                            match cut {
+                                0 => d * tan + h.dot(right),
+                                1 => d * tan - h.dot(right),
+                                2 => d * tan + h.dot(up),
+                                3 => d * tan - h.dot(up),
+                                _ => 10.0 - d,
+                            }
+                        } else if cut == 6 {
+                            (p - pos).dot(axis)
+                        } else {
+                            let c = vp * p.extend(1.0);
+                            match cut {
+                                0 => c.w + c.x,
+                                1 => c.w - c.x,
+                                2 => c.w + c.y,
+                                3 => c.w - c.y,
+                                4 => c.z,
+                                _ => c.w - c.z,
+                            }
+                        }
+                    };
+                    original = clip_polygon(original, plane);
+                    clip_current::<true>(&mut polygon, &mut scratch, plane);
+                    assert_eq!(
+                        bits(&polygon),
+                        bits(&original),
+                        "FOV{degrees} sequence{sequence} case{case} cut{cut}"
+                    );
+                    assert_eq!((polygon.capacity(), scratch.capacity()), (12, 12));
+                    assert!(allocations.contains(&polygon.as_ptr()));
+                    assert!(allocations.contains(&scratch.as_ptr()));
+                    maximum_vertices = maximum_vertices.max(polygon.len());
+                    compared_cuts += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(compared_cuts, 576);
+    assert!(
+        maximum_vertices > 3,
+        "crossing triangles must grow during clipping"
+    );
+    assert!(maximum_vertices <= 10);
+    std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+        "R025_CLIP_EXACT cuts={compared_cuts} max_vertices={maximum_vertices} \
+         scratch_allocations=2 scratch_capacity=12 scratch_payload_bytes={}\n",
+        2 * 12 * std::mem::size_of::<DVec3>(),
+    )).unwrap();
+}
+
 fn basis(forward: DVec3) -> Result<(DVec3, DVec3), PbrError3D> {
     let a = forward.abs();
     let axis = if a.x <= a.y && a.x <= a.z {
@@ -1080,7 +1244,7 @@ impl DirectSource3D {
             &mut super::raster::PbrPreparationTiming3D,
         >,
     ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
-        self.prepare_frame_source::<true, true>(
+        self.prepare_frame_source::<true, true, true>(
             scene,
             view,
             origin,
@@ -1108,7 +1272,7 @@ impl DirectSource3D {
             &mut super::raster::PbrPreparationTiming3D,
         >,
     ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
-        self.prepare_frame_source::<true, true>(
+        self.prepare_frame_source::<true, true, true>(
             scene,
             view,
             origin,
@@ -1130,7 +1294,7 @@ impl DirectSource3D {
         width: u32,
         height: u32,
     ) -> Result<DirectFrame3D, PbrError3D> {
-        self.prepare_frame_source::<false, false>(
+        self.prepare_frame_source::<false, false, true>(
             scene, view, origin, width, height, None, None, None,
         )
         .map(|(frame, _)| frame)
@@ -1146,7 +1310,7 @@ impl DirectSource3D {
         height: u32,
         qualified: &QualifiedDirectSource3D,
     ) -> Result<DirectFrame3D, PbrError3D> {
-        self.prepare_frame_source::<true, false>(
+        self.prepare_frame_source::<true, false, true>(
             scene,
             view,
             origin,
@@ -1159,7 +1323,28 @@ impl DirectSource3D {
         .map(|(frame, _)| frame)
     }
 
-    fn prepare_frame_source<const GROUPS: bool, const REUSE_VALIDATION: bool>(
+    #[cfg(test)]
+    pub(crate) fn prepare_frame_with_allocating_clip_for_test(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        width: u32,
+        height: u32,
+        qualified: Option<&QualifiedDirectSource3D>,
+        timing: Option<&mut super::raster::PbrPreparationTiming3D>,
+    ) -> Result<DirectFrame3D, PbrError3D> {
+        self.prepare_frame_source::<true, true, false>(
+            scene, view, origin, width, height, qualified, None, timing,
+        )
+        .map(|(frame, _)| frame)
+    }
+
+    fn prepare_frame_source<
+        const GROUPS: bool,
+        const REUSE_VALIDATION: bool,
+        const REUSE_CLIP: bool,
+    >(
         &self,
         scene: &MaterialSceneSource3D,
         view: ViewDescriptor3,
@@ -1236,6 +1421,17 @@ impl DirectSource3D {
         let vb = metric_view(view, origin, k, width, height)?;
         let columns: [[f32; 4]; 4] = bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&vb)[..64]);
         let vp = DMat4::from_cols_array_2d(&columns.map(|c| c.map(f64::from)));
+        // A convex triangle gains at most one vertex per halfspace: the longest
+        // current sequence has seven cuts, hence at most ten vertices. Keep two
+        // frame-local buffers across all directional/spot triangles. Vec growth
+        // still preserves the complete exact polygon for exceptional inputs.
+        let capacity = if REUSE_CLIP && (self.directional.is_some() || !self.spots.is_empty()) {
+            12
+        } else {
+            0
+        };
+        let mut polygon = Vec::with_capacity(capacity);
+        let mut clip_scratch = Vec::with_capacity(capacity);
         if let Some(d) = &self.directional {
             let n = match view.projection() {
                 Projection3::Perspective(p) => f64::from(p.near()) * k,
@@ -1257,9 +1453,9 @@ impl DirectSource3D {
                 c.mark(DirectProjectionClock3D::OTHER);
             }
             for triangle in triangles {
-                let mut poly = triangle.to_vec();
+                reset_clip::<REUSE_CLIP>(&mut polygon, triangle);
                 for plane in 0..6 {
-                    poly = clip_polygon(poly, |p| {
+                    clip_current::<REUSE_CLIP>(&mut polygon, &mut clip_scratch, |p| {
                         let c = vp * p.extend(1.0);
                         match plane {
                             0 => c.w + c.x,
@@ -1271,7 +1467,7 @@ impl DirectSource3D {
                         }
                     });
                 }
-                if poly
+                if polygon
                     .iter()
                     .any(|p| -(camera_rotation.conjugate() * (*p - camera)).z > d.shadow_far_m)
                 {
@@ -1280,6 +1476,7 @@ impl DirectSource3D {
                         "potentially lit visible receiver beyond all cascades",
                     ));
                 }
+                finish_clip::<REUSE_CLIP>(&mut polygon);
             }
             #[cfg(any(test, feature = "test-harness"))]
             {
@@ -1596,9 +1793,9 @@ impl DirectSource3D {
             let (right, up) = basis(axis)?;
             let tan = spot.outer_radians.tan();
             for triangle in triangles {
-                let mut poly = triangle.to_vec();
+                reset_clip::<REUSE_CLIP>(&mut polygon, triangle);
                 for plane in 0..5 {
-                    poly = clip_polygon(poly, |p| {
+                    clip_current::<REUSE_CLIP>(&mut polygon, &mut clip_scratch, |p| {
                         let h = p - pos;
                         let d = h.dot(axis);
                         match plane {
@@ -1610,12 +1807,13 @@ impl DirectSource3D {
                         }
                     });
                 }
-                if poly.iter().any(|p| (*p - pos).dot(axis) <= NEAR) {
+                if polygon.iter().any(|p| (*p - pos).dot(axis) <= NEAR) {
                     return Err(source(
                         "spot near cap",
                         "relevant triangle intersects the light near cap",
                     ));
                 }
+                finish_clip::<REUSE_CLIP>(&mut polygon);
             }
             let index = 3 + s;
             let packed = matrix(perspective_from_axes(
@@ -1629,9 +1827,9 @@ impl DirectSource3D {
             ))?;
             let projector = glam::Mat4::from_cols_array_2d(&packed);
             for triangle in triangles {
-                let mut visible = triangle.to_vec();
+                reset_clip::<REUSE_CLIP>(&mut polygon, triangle);
                 for plane in 0..6 {
-                    visible = clip_polygon(visible, |p| {
+                    clip_current::<REUSE_CLIP>(&mut polygon, &mut clip_scratch, |p| {
                         let c = vp * p.extend(1.0);
                         match plane {
                             0 => c.w + c.x,
@@ -1643,7 +1841,10 @@ impl DirectSource3D {
                         }
                     });
                 }
-                visible = clip_polygon(visible, |p| (p - pos).dot(axis));
+                clip_current::<REUSE_CLIP>(&mut polygon, &mut clip_scratch, |p| {
+                    (p - pos).dot(axis)
+                });
+                let visible = &polygon;
                 let mut potentially_lit = false;
                 for j in 1..visible.len().saturating_sub(1) {
                     let t = [visible[0] - pos, visible[j] - pos, visible[j + 1] - pos];
@@ -1654,12 +1855,13 @@ impl DirectSource3D {
                     }
                 }
                 if !potentially_lit {
+                    finish_clip::<REUSE_CLIP>(&mut polygon);
                     continue;
                 }
                 // Convex projection bounds contain every source-bound covered
                 // receiver and all nine tap addresses. An unqualified footprint
                 // refuses before writes, even though the sampler clamps.
-                for p in &visible {
+                for p in visible {
                     let c = projector * p.as_vec3().extend(1.0);
                     let ndc = c.truncate() / c.w;
                     if !c.is_finite()
@@ -1676,6 +1878,7 @@ impl DirectSource3D {
                         ));
                     }
                 }
+                finish_clip::<REUSE_CLIP>(&mut polygon);
             }
             transforms.matrices[index] = packed;
             active_faces.push(index);
