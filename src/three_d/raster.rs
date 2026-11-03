@@ -1239,6 +1239,8 @@ impl DirectTarget3D {
                 None,
                 #[cfg(any(test, feature = "test-harness"))]
                 timing.as_deref_mut(),
+                #[cfg(any(test, feature = "test-harness"))]
+                None,
             )?;
         }
         let draws = (frame.active_faces.len() as u64)
@@ -3310,7 +3312,12 @@ fn qualify_material_uvs(
     shadow_face: Option<u32>,
     objects: Option<&ObjectRelativeSet3D>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
+    #[cfg(any(test, feature = "test-harness"))] mut coarse: Option<
+        &mut super::viewport::PbrCoarseTiming3D,
+    >,
 ) -> Result<(), super::pbr::PbrError3D> {
+    #[cfg(any(test, feature = "test-harness"))]
+    debug_assert!(timing.is_none() || coarse.is_none());
     #[cfg(any(test, feature = "test-harness"))]
     let uv_start = timing.as_ref().map(|_| std::time::Instant::now());
     for (i, packet) in source.snapshot.packets.iter().enumerate() {
@@ -3414,6 +3421,17 @@ fn qualify_material_uvs(
             }
         }
         let _summary = proof?;
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(t) = coarse.as_deref_mut() {
+            if shadow_face.is_some() {
+                t.shadow_uv_triangles += _summary.qualified + _summary.excluded;
+            } else {
+                t.main_uv_packets += 1;
+                t.main_uv_qualified += _summary.qualified;
+                t.main_uv_excluded += _summary.excluded;
+                t.main_uv_conditioned += _summary.conditioned;
+            }
+        }
         #[cfg(any(test, feature = "test-harness"))]
         if shadow_face.is_none() {
             if let (Some(t), Some(elapsed)) = (timing.as_deref_mut(), domain_elapsed) {
@@ -3543,7 +3561,16 @@ pub(crate) fn object_intervals_optional_budget_for_test(
     )
     .unwrap();
     let projection = bytemuck::pod_read_unaligned(&packed.view[..64]);
-    let full = qualify_material_uvs(source, &packed, projection, (32, 32), None, None, None);
+    let full = qualify_material_uvs(
+        source,
+        &packed,
+        projection,
+        (32, 32),
+        None,
+        None,
+        None,
+        None,
+    );
     assert!(full.is_ok());
     let before = context
         .dynamic_state_accounting_for_test()
@@ -3576,7 +3603,16 @@ pub(crate) fn object_intervals_optional_budget_for_test(
         .unwrap();
     assert!(ObjectRelativeSet3D::try_capture(context, source, &packed, (32, 32), false).is_none());
     assert_eq!(
-        qualify_material_uvs(source, &packed, projection, (32, 32), None, None, None),
+        qualify_material_uvs(
+            source,
+            &packed,
+            projection,
+            (32, 32),
+            None,
+            None,
+            None,
+            None
+        ),
         full
     );
     drop(hold);
@@ -3619,6 +3655,7 @@ pub(crate) fn qualify_material_uvs_for_test(
         shadow_face,
         None,
         None,
+        None,
     )
 }
 
@@ -3631,8 +3668,13 @@ fn refresh_capacity_frame(
     inner: &mut MaterialCapacityInner3D,
     objects: Option<&ObjectRelativeSet3D>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
+    #[cfg(any(test, feature = "test-harness"))] mut coarse: Option<
+        &mut super::viewport::PbrCoarseTiming3D,
+    >,
 ) -> Result<(), super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
+    #[cfg(any(test, feature = "test-harness"))]
+    debug_assert!(timing.is_none() || coarse.is_none());
     #[cfg(any(test, feature = "test-harness"))]
     let frame_start = timing.as_ref().map(|_| std::time::Instant::now());
     #[cfg(any(test, feature = "test-harness"))]
@@ -3653,6 +3695,8 @@ fn refresh_capacity_frame(
     )?;
     inner.packed.view.fill(0);
     inner.packed.view[..80].copy_from_slice(bytemuck::bytes_of(&vb));
+    #[cfg(any(test, feature = "test-harness"))]
+    let coarse_projection_start = coarse.as_ref().map(|_| std::time::Instant::now());
     for (i, packet) in source.snapshot.packets.iter().enumerate() {
         let super::snapshot::CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = packet
         else {
@@ -3670,10 +3714,16 @@ fn refresh_capacity_frame(
         )?;
     }
     #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_projection_start) {
+        t.packet_vertex_projection += start.elapsed();
+    }
+    #[cfg(any(test, feature = "test-harness"))]
     if let (Some(t), Some(start)) = (timing.as_deref_mut(), frame_start) {
         t.frame_total += start.elapsed();
     }
     let projection = bytemuck::pod_read_unaligned(&inner.packed.view[..64]);
+    #[cfg(any(test, feature = "test-harness"))]
+    let coarse_uv_start = coarse.as_ref().map(|_| std::time::Instant::now());
     qualify_material_uvs(
         source,
         &inner.packed,
@@ -3682,8 +3732,18 @@ fn refresh_capacity_frame(
         None,
         objects,
         #[cfg(any(test, feature = "test-harness"))]
-        timing.as_deref_mut(),
+        if coarse.is_some() {
+            None
+        } else {
+            timing.as_deref_mut()
+        },
+        #[cfg(any(test, feature = "test-harness"))]
+        coarse.as_deref_mut(),
     )?;
+    #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_uv_start) {
+        t.uv_main += start.elapsed();
+    }
     #[cfg(any(test, feature = "test-harness"))]
     let direct_start = timing.as_ref().map(|_| std::time::Instant::now());
     let gpu = context.gpu_resources()?;
@@ -3706,6 +3766,8 @@ fn refresh_capacity_frame(
         .map_or(std::time::Duration::ZERO, |t| t.direct_projection_body);
     #[cfg(any(test, feature = "test-harness"))]
     let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
+    #[cfg(any(test, feature = "test-harness"))]
+    let coarse_direct_start = coarse.as_ref().map(|_| std::time::Instant::now());
     let (frame, changed_basis) = direct_source.prepare_frame_with_qualified_source(
         source,
         view,
@@ -3714,8 +3776,16 @@ fn refresh_capacity_frame(
         extent.1,
         Some(&d.qualified_source.source),
         #[cfg(any(test, feature = "test-harness"))]
-        timing.as_deref_mut(),
+        if coarse.is_some() {
+            None
+        } else {
+            timing.as_deref_mut()
+        },
     )?;
+    #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_direct_start) {
+        t.direct_projection += start.elapsed();
+    }
     if changed_basis.is_some() {
         return Err(PbrError3D::Association(
             "retained source qualification changed",
@@ -3732,6 +3802,8 @@ fn refresh_capacity_frame(
         t.direct_source_qualification_reused = true;
         t.shadow_faces += frame.active_faces.len();
     }
+    #[cfg(any(test, feature = "test-harness"))]
+    let coarse_shadow_start = coarse.as_ref().map(|_| std::time::Instant::now());
     for &face in &frame.active_faces {
         let size = if face < 7 { 1024 } else { 512 };
         qualify_material_uvs(
@@ -3742,8 +3814,19 @@ fn refresh_capacity_frame(
             Some(face as u32),
             None,
             #[cfg(any(test, feature = "test-harness"))]
-            timing.as_deref_mut(),
+            if coarse.is_some() {
+                None
+            } else {
+                timing.as_deref_mut()
+            },
+            #[cfg(any(test, feature = "test-harness"))]
+            coarse.as_deref_mut(),
         )?;
+    }
+    #[cfg(any(test, feature = "test-harness"))]
+    if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_shadow_start) {
+        t.uv_shadow += start.elapsed();
+        t.shadow_faces += frame.active_faces.len();
     }
     let draws = (frame.active_faces.len() as u64)
         .checked_mul(source.snapshot.packets.len() as u64)
@@ -3786,7 +3869,12 @@ pub(crate) fn prepare_material_scene_with_capacity(
     capacity: &mut Option<MaterialCapacity3D>,
     capacity_budget: &mut Option<Arc<MaterialCapacityBudget3D>>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
+    #[cfg(any(test, feature = "test-harness"))] mut coarse: Option<
+        &mut super::viewport::PbrCoarseTiming3D,
+    >,
 ) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
+    #[cfg(any(test, feature = "test-harness"))]
+    debug_assert!(timing.is_none() || coarse.is_none());
     let eligible = current.as_ref().is_some_and(|old| {
         old.view != view && old.view.pose() == view.pose()
             && matches!((old.view.projection(), view.projection()),
@@ -3839,6 +3927,8 @@ pub(crate) fn prepare_material_scene_with_capacity(
                     pool.object_intervals.as_ref(),
                     #[cfg(any(test, feature = "test-harness"))]
                     timing.as_deref_mut(),
+                    #[cfg(any(test, feature = "test-harness"))]
+                    coarse.as_deref_mut(),
                 )?;
                 unique.available = false;
                 unique.completion.reset();
@@ -3852,6 +3942,10 @@ pub(crate) fn prepare_material_scene_with_capacity(
                     t.capacity_reused = true;
                     t.capacity_slots = slot_count;
                     t.capacity_ready_revision = pool.ready_revision;
+                }
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(t) = coarse.as_deref_mut() {
+                    t.capacity_reused = true;
                 }
                 return Ok(MaterialScenePreparation3D::New(PreparedMaterialScene3D {
                     source,
@@ -3990,6 +4084,8 @@ pub(crate) fn prepare_material_scene(
             None,
             #[cfg(any(test, feature = "test-harness"))]
             timing.as_deref_mut(),
+            #[cfg(any(test, feature = "test-harness"))]
+            None,
         )?;
     }
     let gpu = context.gpu_resources()?;

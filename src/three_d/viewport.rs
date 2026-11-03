@@ -1038,6 +1038,51 @@ pub struct PbrViewTiming3D {
     pub complete: bool,
 }
 
+/// Low-intrusion CPU phases for one genuinely reused D-only FOV candidate.
+///
+/// Available only with tests or `test-harness`, and disabled by default. The
+/// four raster phases are disjoint; `raster_total`, `render_total`,
+/// `active_total` and `preparation_total` are inclusive owners, not additional
+/// work to sum. `hdr_total` encloses the existing encode/submit/publication call,
+/// without enabling its detailed clocks. No duration measures GPU completion.
+/// A receipt is complete only after the associated current tuple commits.
+#[cfg(any(test, feature = "test-harness"))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PbrCoarseTiming3D {
+    pub request_total: std::time::Duration,
+    pub request_validation: std::time::Duration,
+    pub prepare_validation: std::time::Duration,
+    pub raster_total: std::time::Duration,
+    pub packet_vertex_projection: std::time::Duration,
+    pub uv_main: std::time::Duration,
+    pub direct_projection: std::time::Duration,
+    pub uv_shadow: std::time::Duration,
+    /// Enclosing raster call minus its four measured phases; no finer attribution.
+    pub raster_unattributed: Option<std::time::Duration>,
+    pub hdr_total: std::time::Duration,
+    pub material_commit: std::time::Duration,
+    pub render_total: std::time::Duration,
+    pub publication: std::time::Duration,
+    pub active_total: std::time::Duration,
+    /// Entire existing CustomRenderParticipant::prepare_custom_render call.
+    pub preparation_total: std::time::Duration,
+    pub main_uv_packets: usize,
+    pub main_uv_qualified: usize,
+    pub main_uv_excluded: usize,
+    pub main_uv_conditioned: usize,
+    pub shadow_uv_triangles: usize,
+    pub shadow_faces: usize,
+    pub capacity_reused: bool,
+    pub target_key: Option<Viewport3DTargetCompatibilityKey>,
+    pub view_revision: Option<Viewport3DViewRevision>,
+    pub request_serial: Option<Viewport3DRequestSerial>,
+    pub source_identity: Option<(u64, u64)>,
+    pub structural_revision: Option<StructuralRevision>,
+    pub model_revision: Option<ModelRevision>,
+    pub direct_identity: Option<(u64, u64)>,
+    pub complete: bool,
+}
+
 pub struct Viewport3D {
     id: WidgetInternalId,
     context: Arc<Context3D>,
@@ -1052,6 +1097,8 @@ pub struct Viewport3D {
     hdr_writer: Option<Arc<dyn super::hdr::HdrProofSceneWriter3D>>,
     #[cfg(any(test, feature = "test-harness"))]
     pbr_timing: Option<PbrViewTiming3D>,
+    #[cfg(any(test, feature = "test-harness"))]
+    pbr_coarse_timing: Option<PbrCoarseTiming3D>,
 }
 
 impl Viewport3D {
@@ -1146,6 +1193,8 @@ impl Viewport3D {
             hdr_writer: None,
             #[cfg(any(test, feature = "test-harness"))]
             pbr_timing: None,
+            #[cfg(any(test, feature = "test-harness"))]
+            pbr_coarse_timing: None,
         })
     }
 
@@ -1707,6 +1756,11 @@ impl Viewport3D {
     ) -> CustomRenderPreparationOutcome {
         #[cfg(any(test, feature = "test-harness"))]
         let active_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
+        #[cfg(any(test, feature = "test-harness"))]
+        let coarse_active_start = self
+            .pbr_coarse_timing
+            .as_ref()
+            .map(|_| std::time::Instant::now());
         let surface_id = metrics.surface_id;
         let key = self.key_for(surface_id, physical_render_extent);
         let initial_origin = self.requested.view.pose().translation();
@@ -1883,6 +1937,11 @@ impl Viewport3D {
         if let Some(source) = self.requested.source.hdr_source().cloned() {
             #[cfg(any(test, feature = "test-harness"))]
             let render_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
+            #[cfg(any(test, feature = "test-harness"))]
+            let coarse_render_start = self
+                .pbr_coarse_timing
+                .as_ref()
+                .map(|_| std::time::Instant::now());
             let result = if let Some(error) = capacity_progress_error {
                 self.targets
                     .get_mut(&surface_id)
@@ -1899,11 +1958,20 @@ impl Viewport3D {
             if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), render_start) {
                 t.render_total += start.elapsed();
             }
+            #[cfg(any(test, feature = "test-harness"))]
+            if let (Some(t), Some(start)) = (self.pbr_coarse_timing.as_mut(), coarse_render_start) {
+                t.render_total += start.elapsed();
+            }
             match result {
                 Ok(()) => {
                     #[cfg(any(test, feature = "test-harness"))]
                     let publication_start =
                         self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
+                    #[cfg(any(test, feature = "test-harness"))]
+                    let coarse_publication_start = self
+                        .pbr_coarse_timing
+                        .as_ref()
+                        .map(|_| std::time::Instant::now());
                     let target = self
                         .targets
                         .get_mut(&surface_id)
@@ -1923,6 +1991,35 @@ impl Viewport3D {
                     #[cfg(test)]
                     audit::record_publication();
                     let outcome = self.preparation_outcome_for(surface_id, true);
+                    #[cfg(any(test, feature = "test-harness"))]
+                    if let (Some(t), Some(start), Some(active)) = (
+                        self.pbr_coarse_timing.as_mut(),
+                        coarse_publication_start,
+                        coarse_active_start,
+                    ) {
+                        t.publication = start.elapsed();
+                        t.active_total = active.elapsed();
+                        if t.capacity_reused {
+                            let tuple = self
+                                .targets
+                                .get(&surface_id)
+                                .and_then(|target| target.status.committed_material())
+                                .expect("committed material receipt");
+                            t.target_key = Some(tuple.target_key());
+                            t.view_revision = Some(tuple.view_revision());
+                            t.request_serial = Some(tuple.request_serial());
+                            t.source_identity =
+                                Some((tuple.source.hdr.identity, tuple.source.hdr.revision));
+                            t.structural_revision = Some(tuple.structural_revision());
+                            t.model_revision = Some(tuple.model_revision());
+                            t.direct_identity = tuple
+                                .source
+                                .direct
+                                .as_ref()
+                                .map(|d| (d.identity, d.revision));
+                            t.complete = true;
+                        }
+                    }
                     #[cfg(any(test, feature = "test-harness"))]
                     if let (Some(t), Some(start), Some(active)) =
                         (self.pbr_timing.as_mut(), publication_start, active_start)
@@ -2233,6 +2330,10 @@ impl Viewport3D {
         use super::pbr::PbrError3D;
         #[cfg(any(test, feature = "test-harness"))]
         let mut timing = self.pbr_timing.as_mut();
+        #[cfg(any(test, feature = "test-harness"))]
+        let mut coarse = self.pbr_coarse_timing.as_mut();
+        #[cfg(any(test, feature = "test-harness"))]
+        debug_assert!(timing.is_none() || coarse.is_none());
         let target = self
             .targets
             .get_mut(&surface)
@@ -2240,9 +2341,15 @@ impl Viewport3D {
         let result = (|| -> Result<(), PbrError3D> {
             #[cfg(any(test, feature = "test-harness"))]
             let validation_start = timing.as_ref().map(|_| std::time::Instant::now());
+            #[cfg(any(test, feature = "test-harness"))]
+            let coarse_validation_start = coarse.as_ref().map(|_| std::time::Instant::now());
             let validation = source.validate(&self.context);
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), validation_start) {
+                t.prepare_validation += start.elapsed();
+            }
+            #[cfg(any(test, feature = "test-harness"))]
+            if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_validation_start) {
                 t.prepare_validation += start.elapsed();
             }
             validation?;
@@ -2254,6 +2361,8 @@ impl Viewport3D {
             let mut prepare = |origin| {
                 #[cfg(any(test, feature = "test-harness"))]
                 let raster_start = timing.as_ref().map(|_| std::time::Instant::now());
+                #[cfg(any(test, feature = "test-harness"))]
+                let coarse_raster_start = coarse.as_ref().map(|_| std::time::Instant::now());
                 let result = super::raster::prepare_material_scene_with_capacity(
                     &self.context,
                     source.clone(),
@@ -2265,10 +2374,22 @@ impl Viewport3D {
                     &mut target.material_capacity_budget,
                     #[cfg(any(test, feature = "test-harness"))]
                     timing.as_deref_mut().map(|t| &mut t.raster),
+                    #[cfg(any(test, feature = "test-harness"))]
+                    coarse.as_deref_mut(),
                 );
                 #[cfg(any(test, feature = "test-harness"))]
                 if let (Some(t), Some(start)) = (timing.as_deref_mut(), raster_start) {
                     t.raster.total += start.elapsed();
+                }
+                #[cfg(any(test, feature = "test-harness"))]
+                if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_raster_start) {
+                    t.raster_total += start.elapsed();
+                    t.raster_unattributed = t
+                        .packet_vertex_projection
+                        .checked_add(t.uv_main)
+                        .and_then(|v| v.checked_add(t.direct_projection))
+                        .and_then(|v| v.checked_add(t.uv_shadow))
+                        .and_then(|measured| t.raster_total.checked_sub(measured));
                 }
                 result
             };
@@ -2319,7 +2440,18 @@ impl Viewport3D {
                     .time_next_render_for_test();
             }
             #[cfg(any(test, feature = "test-harness"))]
+            if coarse.is_some() {
+                // An unsuccessful detailed render may leave its record armed.
+                target
+                    .hdr
+                    .as_mut()
+                    .expect("qualified HDR owner")
+                    .take_render_timing_for_test();
+            }
+            #[cfg(any(test, feature = "test-harness"))]
             let hdr_start = timing.as_ref().map(|_| std::time::Instant::now());
+            #[cfg(any(test, feature = "test-harness"))]
+            let coarse_hdr_start = coarse.as_ref().map(|_| std::time::Instant::now());
             let hdr = target.hdr.as_mut().expect("qualified HDR owner");
             let rendered = if let Some(completion) = prepared.encoder_completion() {
                 hdr.render_encoder_bound(
@@ -2351,11 +2483,21 @@ impl Viewport3D {
                     .expect("enabled HDR timing");
             }
             #[cfg(any(test, feature = "test-harness"))]
+            if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_hdr_start) {
+                t.hdr_total += start.elapsed();
+            }
+            #[cfg(any(test, feature = "test-harness"))]
             let commit_start = timing.as_ref().map(|_| std::time::Instant::now());
+            #[cfg(any(test, feature = "test-harness"))]
+            let coarse_commit_start = coarse.as_ref().map(|_| std::time::Instant::now());
             prepared.commit(&mut target.material);
             target.render_origin = origin;
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), commit_start) {
+                t.material_commit += start.elapsed();
+            }
+            #[cfg(any(test, feature = "test-harness"))]
+            if let (Some(t), Some(start)) = (coarse.as_deref_mut(), coarse_commit_start) {
                 t.material_commit += start.elapsed();
             }
             Ok(())
@@ -2393,7 +2535,16 @@ impl Viewport3D {
     ) -> Result<bool, super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
         #[cfg(any(test, feature = "test-harness"))]
+        if let Some(t) = self.pbr_coarse_timing.as_mut() {
+            *t = PbrCoarseTiming3D::default();
+        }
+        #[cfg(any(test, feature = "test-harness"))]
         let request_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
+        #[cfg(any(test, feature = "test-harness"))]
+        let coarse_request_start = self
+            .pbr_coarse_timing
+            .as_ref()
+            .map(|_| std::time::Instant::now());
         if self.linked_writer_active()
             || !matches!(
                 &self.requested.source,
@@ -2409,9 +2560,18 @@ impl Viewport3D {
         }
         #[cfg(any(test, feature = "test-harness"))]
         let validation_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
+        #[cfg(any(test, feature = "test-harness"))]
+        let coarse_validation_start = self
+            .pbr_coarse_timing
+            .as_ref()
+            .map(|_| std::time::Instant::now());
         let validation = source.validate(&self.context);
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), validation_start) {
+            t.request_validation += start.elapsed();
+        }
+        #[cfg(any(test, feature = "test-harness"))]
+        if let (Some(t), Some(start)) = (self.pbr_coarse_timing.as_mut(), coarse_validation_start) {
             t.request_validation += start.elapsed();
         }
         validation?;
@@ -2461,6 +2621,10 @@ impl Viewport3D {
         if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), request_start) {
             t.request_total = start.elapsed();
         }
+        #[cfg(any(test, feature = "test-harness"))]
+        if let (Some(t), Some(start)) = (self.pbr_coarse_timing.as_mut(), coarse_request_start) {
+            t.request_total = start.elapsed();
+        }
         Ok(true)
     }
 
@@ -2490,6 +2654,9 @@ impl Viewport3D {
     #[cfg(any(test, feature = "test-harness"))]
     pub fn set_pbr_timing_for_test(&mut self, enabled: bool) {
         self.pbr_timing = enabled.then(PbrViewTiming3D::default);
+        if enabled {
+            self.pbr_coarse_timing = None;
+        }
     }
 
     /// Copy the current opt-in CPU receipt without consuming or mutating it.
@@ -2499,6 +2666,25 @@ impl Viewport3D {
     #[cfg(any(test, feature = "test-harness"))]
     pub fn pbr_timing_for_test(&self) -> Option<PbrViewTiming3D> {
         self.pbr_timing
+    }
+
+    /// Arm/reset coarse timing without detailed UV clocks, replay or packet output.
+    /// Enabling clears detailed timing; disabling affects only coarse timing.
+    /// Requests and preparations reset the receipt, including unchanged/failing
+    /// attempts. This diagnostic never requests work or implies GPU completion.
+    #[cfg(any(test, feature = "test-harness"))]
+    pub fn set_pbr_coarse_timing_for_test(&mut self, enabled: bool) {
+        self.pbr_coarse_timing = enabled.then(PbrCoarseTiming3D::default);
+        if enabled {
+            self.pbr_timing = None;
+        }
+    }
+
+    /// Copy the coarse receipt; use it only when `complete` and its committed
+    /// target, source, view revision and request serial match current status.
+    #[cfg(any(test, feature = "test-harness"))]
+    pub fn pbr_coarse_timing_for_test(&self) -> Option<PbrCoarseTiming3D> {
+        self.pbr_coarse_timing
     }
 
     #[cfg(test)]
@@ -2711,52 +2897,85 @@ impl CustomRenderParticipant for Viewport3D {
         &mut self,
         metrics: &CustomRenderTargetMetrics,
     ) -> CustomRenderPreparationOutcome {
-        #[cfg(feature = "render-audit")]
-        cadence_audit::record_custom_preparation();
-        self.current_prepared_surface = Some(metrics.surface_id);
-        if let Some(failure) = self.context.device_failure() {
+        #[cfg(any(test, feature = "test-harness"))]
+        if let Some(t) = self.pbr_coarse_timing.as_mut() {
+            *t = PbrCoarseTiming3D {
+                request_total: t.request_total,
+                request_validation: t.request_validation,
+                ..PbrCoarseTiming3D::default()
+            };
+        }
+        #[cfg(any(test, feature = "test-harness"))]
+        let coarse_start = self
+            .pbr_coarse_timing
+            .as_ref()
+            .map(|_| std::time::Instant::now());
+        let result = (|| {
             #[cfg(feature = "render-audit")]
-            cadence_audit::record_failed_preparation();
-            return self.prepare_terminal_device(metrics, failure);
-        }
-        if self.requested.source.hdr_source().is_some()
-            && self
-                .context
-                .gpu_resources()
-                .is_ok_and(|gpu| !gpu.private_hdr_owner_live())
-        {
-            let mut withdrew = false;
-            for target in self.targets.values_mut() {
-                withdrew |= target.status.committed.is_some();
-                target.retire(Viewport3DLifecycleState::Retired);
-            }
-            return CustomRenderPreparationOutcome::new(withdrew);
-        }
-        let outcome = match metrics.activity {
-            CustomRenderActivity::Active {
-                physical_render_extent,
-                physical_composition_coverage,
-            } => self.prepare_active_target(
-                metrics,
-                physical_render_extent,
-                physical_composition_coverage,
-            ),
-            CustomRenderActivity::Inactive => self.prepare_inactive_target(metrics),
-        };
-        match self.context.device_failure() {
-            Some(failure) => {
+            cadence_audit::record_custom_preparation();
+            self.current_prepared_surface = Some(metrics.surface_id);
+            if let Some(failure) = self.context.device_failure() {
                 #[cfg(feature = "render-audit")]
-                if !self
-                    .targets
-                    .get(&metrics.surface_id)
-                    .is_some_and(|target| target.status.failure.is_some())
-                {
-                    cadence_audit::record_failed_preparation();
-                }
-                self.prepare_terminal_device(metrics, failure)
+                cadence_audit::record_failed_preparation();
+                return self.prepare_terminal_device(metrics, failure);
             }
-            None => outcome,
+            if self.requested.source.hdr_source().is_some()
+                && self
+                    .context
+                    .gpu_resources()
+                    .is_ok_and(|gpu| !gpu.private_hdr_owner_live())
+            {
+                let mut withdrew = false;
+                for target in self.targets.values_mut() {
+                    withdrew |= target.status.committed.is_some();
+                    target.retire(Viewport3DLifecycleState::Retired);
+                }
+                return CustomRenderPreparationOutcome::new(withdrew);
+            }
+            let outcome = match metrics.activity {
+                CustomRenderActivity::Active {
+                    physical_render_extent,
+                    physical_composition_coverage,
+                } => self.prepare_active_target(
+                    metrics,
+                    physical_render_extent,
+                    physical_composition_coverage,
+                ),
+                CustomRenderActivity::Inactive => self.prepare_inactive_target(metrics),
+            };
+            match self.context.device_failure() {
+                Some(failure) => {
+                    #[cfg(feature = "render-audit")]
+                    if !self
+                        .targets
+                        .get(&metrics.surface_id)
+                        .is_some_and(|target| target.status.failure.is_some())
+                    {
+                        cadence_audit::record_failed_preparation();
+                    }
+                    self.prepare_terminal_device(metrics, failure)
+                }
+                None => outcome,
+            }
+        })();
+        #[cfg(any(test, feature = "test-harness"))]
+        if let (Some(t), Some(start)) = (self.pbr_coarse_timing.as_mut(), coarse_start) {
+            t.preparation_total = start.elapsed();
+            t.complete &= self.targets.get(&metrics.surface_id).is_some_and(|target| {
+                target.status.state == Viewport3DLifecycleState::Committed
+                    && target.status.committed_material().is_some_and(|tuple| {
+                        Some(tuple.request_serial()) == t.request_serial
+                            && tuple.view_revision() == self.requested.view_revision
+                            && match &self.requested.source {
+                                RequestedSource3D::Material(source) => {
+                                    Arc::ptr_eq(&tuple.source, source)
+                                }
+                                _ => false,
+                            }
+                    })
+            });
         }
+        result
     }
 }
 

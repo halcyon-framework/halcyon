@@ -1636,6 +1636,19 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         viewport.set_pbr_timing_for_test(false);
         receipt
     };
+    let _external_coarse_api: fn(
+        &mut external_halcyon::three_d::Viewport3D,
+    ) -> Option<std::time::Duration> = |viewport| {
+        viewport.set_pbr_coarse_timing_for_test(true);
+        let receipt = viewport.pbr_coarse_timing_for_test();
+        viewport.set_pbr_coarse_timing_for_test(false);
+        receipt.map(|timing| {
+            let _: bool = timing.complete;
+            let _: Option<external_halcyon::three_d::Viewport3DRequestSerial> =
+                timing.request_serial;
+            timing.raster_total
+        })
+    };
     // Use the exported test-harness surface, including all copied nested types.
     let enable_timing: fn(&mut Viewport3D, bool) = Viewport3D::set_pbr_timing_for_test;
     let timing_receipt: fn(&Viewport3D) -> Option<crate::three_d::PbrViewTiming3D> =
@@ -7960,6 +7973,315 @@ pub(super) fn r025_view() -> ViewDescriptor3 {
 }
 
 #[test]
+fn pbr_direct_warm_fov_coarse_receipt_n1_n4() {
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    assert_eq!(
+        renderer.headless_adapter_for_test().backend,
+        wgpu::Backend::Metal
+    );
+    let gpu = renderer.gpu_resources();
+    let view = |degrees: f32| {
+        ViewDescriptor3::new(
+            r025_view().pose(),
+            PerspectiveProjection::try_finite(degrees.to_radians(), 0.1, 10.0)
+                .unwrap()
+                .into(),
+        )
+    };
+    for (n, mask) in [1, 4]
+        .into_iter()
+        .flat_map(|n| [false, true].map(move |mask| (n, mask)))
+    {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        let source = if mask {
+            use super::three_d_context::r028_fixture as producer;
+            use crate::three_d::mip_sampling::{MipMin3D, MipRole3D, SamplingFamily3D};
+            let base = r028_role(
+                &context,
+                producer::produce(MipRole3D::MaskBase, 2, 2, vec![255; 16], 28910, 1, true),
+                28920,
+                MipMin3D::LinearMipLinear,
+                crate::three_d::SamplerFilterMode::Linear,
+                crate::three_d::SamplerAddressMode::ClampToEdge,
+                crate::three_d::SamplerAddressMode::ClampToEdge,
+            );
+            let mut material = PbrMaterialSource3D::defaults(28900, 1);
+            material.sampling = SamplingFamily3D::V2;
+            material.alpha_mode = PbrAlphaMode3D::Mask;
+            material.roles[0] = Some(base.0);
+            material.metallic = 0.0;
+            material.roughness = 1.0;
+            let mut scene = r024_source(
+                &context,
+                r028_quad([1.0; 2], [0.0; 2]),
+                material,
+                n,
+                false,
+                r024_identity(),
+                1,
+            );
+            let s = Arc::get_mut(&mut scene).unwrap();
+            s.hdr.maximum_rgb = [64.0; 3];
+            s.direct = Some(Arc::new(crate::three_d::direct_shadow::DirectSource3D {
+                identity: 28930,
+                revision: 1,
+                meters_per_scene_unit: 1.0,
+                directional: Some(crate::three_d::direct_shadow::Directional3D {
+                    surface_to_source: [0.0, 0.0, 1.0],
+                    irradiance: [1.0; 3],
+                    shadow_far_m: 8.0,
+                }),
+                points: Arc::from([]),
+                spots: Arc::from([]),
+                snapshot: s.snapshot.clone(),
+                model: s.model.clone(),
+            }));
+            scene
+        } else {
+            r028_presence_scene(&context, n, 1)
+        };
+        let metrics = active_metrics(82400 + u64::from(n) * 2 + u64::from(mask), 32, 32, 1.0);
+        let surface = metrics.surface_id;
+        let mut viewport = r024_viewport(context.clone(), source.clone(), view(56.0));
+        assert!(viewport.pbr_timing_for_test().is_none());
+        assert!(viewport.pbr_coarse_timing_for_test().is_none());
+        viewport.set_pbr_coarse_timing_for_test(true);
+        viewport.set_pbr_timing_for_test(false);
+        assert!(viewport.pbr_coarse_timing_for_test().is_some());
+        r024_prepare(&mut viewport, &metrics);
+        assert!(!viewport.pbr_coarse_timing_for_test().unwrap().complete);
+        viewport.set_pbr_timing_for_test(true);
+        viewport.set_pbr_coarse_timing_for_test(false);
+        assert!(viewport.pbr_timing_for_test().is_some());
+        assert!(viewport.pbr_coarse_timing_for_test().is_none());
+        viewport.set_pbr_coarse_timing_for_test(true);
+        assert!(viewport.pbr_timing_for_test().is_none());
+        assert!(viewport.pbr_coarse_timing_for_test().is_some());
+        viewport.set_pbr_timing_for_test(false);
+        assert!(viewport.pbr_coarse_timing_for_test().is_some());
+        viewport.set_pbr_coarse_timing_for_test(false);
+
+        let mut revision = 1;
+        // Test-only completion observation warms two real retained slots. It is
+        // outside every measured preparation and is not runtime maintenance.
+        for fov in [52.0, 48.0, 44.0, 48.0] {
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            revision += 1;
+            viewport
+                .set_material_source(
+                    source.clone(),
+                    Viewport3DViewRevision::new(revision),
+                    view(fov),
+                )
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+        }
+        assert_eq!(viewport.capacity_counts_for_test(surface).0, 2);
+        let mut baseline = None;
+        let mut detailed = None;
+        for mode in ["OFF", "DETAILED", "COARSE"] {
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            match mode {
+                "DETAILED" => viewport.set_pbr_timing_for_test(true),
+                "COARSE" => viewport.set_pbr_coarse_timing_for_test(true),
+                _ => {}
+            }
+            revision += 1;
+            let requested = Viewport3DViewRevision::new(revision);
+            viewport
+                .set_material_source(source.clone(), requested, view(40.0))
+                .unwrap();
+            std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("PBR_COARSE_CONTROL N={n} mask={mask} mode={mode} BEGIN\n"),
+            )
+            .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("PBR_COARSE_CONTROL N={n} mask={mask} mode={mode} END\n"),
+            )
+            .unwrap();
+            let tuple = viewport
+                .status_for(surface)
+                .unwrap()
+                .committed_material()
+                .unwrap();
+            assert_eq!(tuple.view_revision(), requested);
+            assert!(Arc::ptr_eq(tuple.source(), &source));
+            match mode {
+                "OFF" => {
+                    assert!(viewport.pbr_timing_for_test().is_none());
+                    assert!(viewport.pbr_coarse_timing_for_test().is_none());
+                }
+                "DETAILED" => {
+                    let t = viewport.pbr_timing_for_test().unwrap();
+                    assert!(t.complete && t.raster.capacity_reused);
+                    assert_eq!(t.raster.main_uv_timed_packets, 1);
+                    assert_eq!(t.raster.main_uv_substage_counts[0], 2);
+                    assert_eq!(t.raster.main_object_corner_reuses, 6);
+                    assert!(t.raster.direct_projection_partition_complete);
+                    assert!(viewport.pbr_coarse_timing_for_test().is_none());
+                    detailed = Some(t.raster);
+                }
+                "COARSE" => {
+                    let t = viewport.pbr_coarse_timing_for_test().unwrap();
+                    assert!(viewport.pbr_timing_for_test().is_none());
+                    assert!(t.complete && t.capacity_reused);
+                    assert_eq!(t.target_key, Some(tuple.target_key()));
+                    assert_eq!(t.view_revision, Some(requested));
+                    assert_eq!(t.request_serial, Some(tuple.request_serial()));
+                    assert_eq!(
+                        t.source_identity,
+                        Some((source.hdr.identity, source.hdr.revision))
+                    );
+                    assert_eq!(t.structural_revision, Some(tuple.structural_revision()));
+                    assert_eq!(t.model_revision, Some(tuple.model_revision()));
+                    let d = source.direct.as_ref().unwrap();
+                    assert_eq!(t.direct_identity, Some((d.identity, d.revision)));
+                    let d = detailed.unwrap();
+                    assert_eq!(
+                        (
+                            t.main_uv_packets,
+                            t.main_uv_qualified,
+                            t.main_uv_excluded,
+                            t.main_uv_conditioned,
+                            t.shadow_uv_triangles,
+                            t.shadow_faces
+                        ),
+                        (
+                            d.main_uv_packets,
+                            d.main_uv_qualified,
+                            d.main_uv_excluded,
+                            d.main_uv_conditioned,
+                            d.shadow_triangles,
+                            d.shadow_faces
+                        )
+                    );
+                    assert_eq!(t.shadow_faces, 3);
+                    assert_eq!(t.shadow_uv_triangles, if mask { 6 } else { 0 });
+                    let raster_phases =
+                        t.packet_vertex_projection + t.uv_main + t.direct_projection + t.uv_shadow;
+                    assert_eq!(
+                        raster_phases + t.raster_unattributed.unwrap(),
+                        t.raster_total
+                    );
+                    assert!(
+                        t.render_total
+                            >= t.prepare_validation
+                                + t.raster_total
+                                + t.hdr_total
+                                + t.material_commit
+                    );
+                    assert!(t.active_total >= t.render_total + t.publication);
+                    assert!(t.preparation_total >= t.active_total);
+                    assert!(t.request_total >= t.request_validation);
+                    std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                        "PBR_COARSE_RECEIPT N={n} mask={mask} serial={} revision={} vertex_ns={} uv_main_ns={} direct_ns={} shadow_uv_ns={} raster_unattributed_ns={} raster_total_ns={} validation_ns={} hdr_ns={} commit_ns={} render_total_ns={} publication_ns={} active_total_ns={} preparation_total_ns={} request_ns={} request_validation_ns={} packets={} qualified={} excluded={} conditioned={} shadow_triangles={} faces={}\n",
+                        tuple.request_serial().value(), revision, t.packet_vertex_projection.as_nanos(), t.uv_main.as_nanos(), t.direct_projection.as_nanos(), t.uv_shadow.as_nanos(), t.raster_unattributed.unwrap().as_nanos(), t.raster_total.as_nanos(), t.prepare_validation.as_nanos(), t.hdr_total.as_nanos(), t.material_commit.as_nanos(), t.render_total.as_nanos(), t.publication.as_nanos(), t.active_total.as_nanos(), t.preparation_total.as_nanos(), t.request_total.as_nanos(), t.request_validation.as_nanos(), t.main_uv_packets, t.main_uv_qualified, t.main_uv_excluded, t.main_uv_conditioned, t.shadow_uv_triangles, t.shadow_faces)).unwrap();
+                }
+                _ => unreachable!(),
+            }
+            // Observation is after the receipt, outside its CPU intervals.
+            let proof = viewport.direct_proof_for_test(surface).unwrap();
+            let pixel =
+                read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu).map(f32::to_bits);
+            renderer.drain_pending_image_registrations();
+            let image = renderer.render_registered_image_pixel_for_test(
+                viewport.target_texture_id_for_test(surface).unwrap(),
+                [0.5; 2],
+                [1.0; 4],
+                wgpu::Color::WHITE,
+            );
+            if let Some((packed, witnesses, fp16, registered)) = &baseline {
+                assert_eq!(&proof.packed, packed);
+                assert_eq!(&proof.witnesses, witnesses);
+                assert_eq!(&pixel, fp16);
+                assert_eq!(&image, registered);
+            } else {
+                baseline = Some((proof.packed, proof.witnesses, pixel, image));
+            }
+            let audit = custom_render_audit::snapshot();
+            r024_prepare(&mut viewport, &metrics);
+            assert_eq!(audit, custom_render_audit::snapshot());
+            if mode == "COARSE" {
+                let t = viewport.pbr_coarse_timing_for_test().unwrap();
+                assert!(!t.complete && t.request_serial.is_none());
+                assert_eq!(
+                    (t.raster_total, t.uv_main, t.hdr_total),
+                    (
+                        std::time::Duration::ZERO,
+                        std::time::Duration::ZERO,
+                        std::time::Duration::ZERO
+                    )
+                );
+            }
+            viewport.set_pbr_timing_for_test(false);
+            viewport.set_pbr_coarse_timing_for_test(false);
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            revision += 1;
+            viewport
+                .set_material_source(
+                    source.clone(),
+                    Viewport3DViewRevision::new(revision),
+                    view(44.0),
+                )
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+        }
+        let invalid = Arc::new(MaterialSceneSource3D {
+            snapshot: source.snapshot.clone(),
+            model: source.model.clone(),
+            samples: n,
+            direct: source.direct.clone(),
+            indirect: None,
+            observe: false,
+            hdr: crate::three_d::hdr::HdrSource3D {
+                exposure_ev: f32::NAN,
+                ..source.hdr.clone()
+            },
+        });
+        let old = viewport
+            .status_for(surface)
+            .unwrap()
+            .committed_material()
+            .unwrap()
+            .request_serial();
+        let audit = custom_render_audit::snapshot();
+        let off_error = viewport
+            .set_material_source(
+                invalid.clone(),
+                Viewport3DViewRevision::new(revision + 1),
+                view(40.0),
+            )
+            .unwrap_err();
+        viewport.set_pbr_coarse_timing_for_test(true);
+        assert_eq!(
+            viewport
+                .set_material_source(
+                    invalid,
+                    Viewport3DViewRevision::new(revision + 1),
+                    view(40.0)
+                )
+                .unwrap_err(),
+            off_error
+        );
+        assert!(!viewport.pbr_coarse_timing_for_test().unwrap().complete);
+        assert!(viewport.pbr_timing_for_test().is_none());
+        assert_eq!(
+            old,
+            viewport
+                .status_for(surface)
+                .unwrap()
+                .committed_material()
+                .unwrap()
+                .request_serial()
+        );
+        assert_eq!(audit, custom_render_audit::snapshot());
+    }
+}
+
+#[test]
 fn pbr_direct_warm_fov_retained_capacity_encoder_bound_n1_n4() {
     fn depth_layers(
         gpu: &crate::renderer::wgpu_renderer::GpuResources,
@@ -8539,6 +8861,7 @@ fn pbr_direct_warm_fov_encoder_abort_submit_custody_n1_n4() {
                     &mut current,
                     &mut capacity,
                     &mut capacity_budget,
+                    None,
                     None,
                 )
                 .unwrap();
