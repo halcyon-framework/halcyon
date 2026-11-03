@@ -77,9 +77,7 @@ impl ValidatedMaterialSceneSource3D {
     }
 
     pub(crate) fn matches(&self, context: &Context3D, source: &MaterialSceneSource3D) -> bool {
-        source.direct.is_some()
-            && source.indirect.is_none()
-            && std::ptr::eq(self.0.as_ref(), source)
+        std::ptr::eq(self.0.as_ref(), source)
             && context.same_resource_family(&self.0.snapshot.context)
             && context.device_failure().is_none()
             && match context.gpu_resources() {
@@ -101,7 +99,8 @@ impl std::ops::Deref for ValidatedMaterialSceneSource3D {
 }
 
 /// The original checker remains the only miss path. A capture never qualifies
-/// another Arc, a foreign/retired Context or an unselected extension family.
+/// another Arc or a foreign/retired Context. The capture covers every admitted
+/// presence combination because its constructor validates the complete scene.
 pub(crate) fn validate_material_scene_source(
     context: &Context3D,
     source: &MaterialSceneSource3D,
@@ -117,6 +116,7 @@ pub(crate) fn validate_material_scene_source(
 #[cfg(test)]
 std::thread_local! {
     static FULL_SCENE_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FULL_INDIRECT_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl MaterialSceneSource3D {
@@ -140,6 +140,8 @@ impl MaterialSceneSource3D {
             direct.validate(self)?;
         }
         if let Some(indirect) = &self.indirect {
+            #[cfg(test)]
+            FULL_INDIRECT_VALIDATIONS.with(|count| count.set(count.get() + 1));
             indirect.validate(self, context)?;
         }
         let mut bound = [0.0f32; 3];
@@ -166,6 +168,11 @@ impl MaterialSceneSource3D {
     #[cfg(test)]
     pub(crate) fn full_validation_count_for_test() -> usize {
         FULL_SCENE_VALIDATIONS.with(std::cell::Cell::get)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn full_indirect_validation_count_for_test() -> usize {
+        FULL_INDIRECT_VALIDATIONS.with(std::cell::Cell::get)
     }
 
     pub(crate) fn validate_successor(current: &Self, next: &Self) -> Result<(), PbrError3D> {

@@ -5116,6 +5116,10 @@ fn r026_actual_eight_profiles_n1_n4_production_pbr_fp16_and_ordinary_image() {
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
         .expect("UNVERIFIED R026: real Device required");
     let gpu = renderer.gpu_resources();
+    let counts = || (
+        MaterialSceneSource3D::full_validation_count_for_test(),
+        MaterialSceneSource3D::full_indirect_validation_count_for_test(),
+    );
     let adapter = renderer.headless_adapter_for_test();
     #[cfg(target_os = "macos")]
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
@@ -5128,8 +5132,15 @@ fn r026_actual_eight_profiles_n1_n4_production_pbr_fp16_and_ordinary_image() {
         for bits in 0..8 {
             let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
             let source = r026_fixture::scene(&context, n, bits);
-            source.validate(&context).unwrap();
-            let viewport = r024_viewport(context.clone(), source, r025_view());
+            let before = counts();
+            let viewport = Viewport3D::new_pbr(
+                context.clone(),
+                crate::three_d::PbrScene3D(source.clone()),
+                Viewport3DViewRevision::new(1),
+                r025_view(),
+            ).unwrap();
+            let admitted = counts();
+            assert_eq!(admitted, (before.0 + 1, before.1 + usize::from(bits & 6 != 0)));
             let rect = RectF::new(0.0, 0.0, 32.0, 32.0);
             let mut compositor = Compositor::new(rect);
             let surface = compositor.create_surface(0, rect, SceneKey::BASE);
@@ -5167,6 +5178,7 @@ fn r026_actual_eight_profiles_n1_n4_production_pbr_fp16_and_ordinary_image() {
                 "profile{bits} N{n}: {:?}",
                 viewport.material_failure_for_test(surface)
             );
+            assert_eq!(counts(), admitted, "cold profile{bits} N{n} repeated source validation");
             assert!(viewport.material_observation_for_test(surface).is_none());
             let final_pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
             assert_eq!(final_pixel[3], 1.0);
@@ -5243,10 +5255,188 @@ fn r026_actual_eight_profiles_n1_n4_production_pbr_fp16_and_ordinary_image() {
             assert_eq!(composed[3], 255);
             std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R026 actual DEG bits={bits:03b} N{n} FP16={final_pixel:?} WHITE Image={composed:?}; textures={}B\n",usage.resident_texture_bytes)).unwrap();
             drop(compiled);
+            {
+                let viewport = tree.node_mut(child).unwrap().widget.as_any_mut()
+                    .downcast_mut::<Viewport3D>().unwrap();
+                let metrics = active_metrics_for_surface(surface, 32, 32, 1.0);
+                let view = |degrees: f32| ViewDescriptor3::new(
+                    r025_view().pose(),
+                    PerspectiveProjection::try_finite(degrees.to_radians(), 0.1, 10.0).unwrap().into(),
+                );
+                let observe = |viewport: &Viewport3D, renderer: &mut WgpuRenderer| {
+                    let pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+                    assert_eq!(pixel[3], 1.0);
+                    assert!(pixel.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+                    renderer.drain_pending_image_registrations();
+                    let image = renderer.render_registered_image_pixel_for_test(
+                        viewport.target_texture_id_for_test(surface).unwrap(),
+                        [16.5 / 32.0; 2], [1.0; 4], wgpu::Color::WHITE,
+                    );
+                    for c in 0..3 {
+                        let v = f32::from(image[c]) / 255.0;
+                        let linear = if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+                        assert!((linear - pixel[c]).abs() < 0.02);
+                    }
+                    assert_eq!(image[3], 255);
+                    (pixel.map(f32::to_bits), image)
+                };
+                let mut serial = viewport.status_for(surface).unwrap()
+                    .committed_material().unwrap().request_serial().value();
+                for (i, fov) in [52.0, 48.0, 44.0, 48.0].into_iter().enumerate() {
+                    let before = counts();
+                    let textures = crate::three_d::audit::snapshot().gpu_textures;
+                    viewport.set_pbr_timing_for_test(true);
+                    viewport.request_pbr_scene(
+                        crate::three_d::PbrScene3D(source.clone()),
+                        Viewport3DViewRevision::new(2 + i as u64), view(fov),
+                    ).unwrap();
+                    r024_prepare(viewport, &metrics);
+                    assert_eq!(counts(), before, "profile{bits} N{n} FOV{fov} repeated source/indirect validation");
+                    assert_eq!(crate::three_d::audit::snapshot().gpu_textures, textures,
+                        "unchanged source assets were rematerialized");
+                    let t = viewport.pbr_timing_for_test().unwrap();
+                    assert!(t.complete);
+                    assert_no_runtime_gpu_model(&t.raster);
+                    assert_eq!((t.raster.geometry_plans, t.raster.mip_plans), (0, 0));
+                    let current = viewport.status_for(surface).unwrap().committed_material().unwrap();
+                    assert!(Arc::ptr_eq(current.source(), &source));
+                    assert_eq!(current.view_revision(), Viewport3DViewRevision::new(2 + i as u64));
+                    assert_eq!(current.view(), view(fov));
+                    assert_eq!(current.request_serial().value(), serial + 1);
+                    serial += 1;
+                    assert_eq!(current.target_key().sample_count().value(), n);
+                    let shadow = viewport.direct_proof_for_test(surface);
+                    assert_eq!(shadow.is_some(), bits & 1 != 0);
+                    if let Some(shadow) = shadow {
+                        assert_eq!(shadow.faces, [0, 1, 2]);
+                        assert!(shadow.passes_encoded >= 3);
+                        assert_eq!(t.raster.shadow_faces, 3);
+                    }
+                    observe(viewport, &mut renderer);
+                }
+                let old_output = observe(viewport, &mut renderer);
+                let mut next = r026_fixture::successor(&source, 2);
+                if let Some(indirect) = &source.indirect {
+                    next.indirect = Some(Arc::new(crate::three_d::indirect::IndirectSource3D {
+                        identity: indirect.identity, revision: indirect.revision + 1,
+                        world_identity: indirect.world_identity,
+                        environment: indirect.environment.clone(), gi: indirect.gi.clone(),
+                        visibility_revision: indirect.visibility_revision,
+                    }));
+                }
+                let next = Arc::new(next);
+                assert!(!Arc::ptr_eq(&source, &next));
+                let before = counts();
+                viewport.request_pbr_scene(
+                    crate::three_d::PbrScene3D(next.clone()), Viewport3DViewRevision::new(5), view(48.0),
+                ).unwrap();
+                let successor_counts = counts();
+                assert_eq!(successor_counts, (before.0 + 1, before.1 + usize::from(bits & 6 != 0)));
+                r024_prepare(viewport, &metrics);
+                assert_eq!(counts(), successor_counts);
+                let current = viewport.status_for(surface).unwrap().committed_material().unwrap();
+                assert!(Arc::ptr_eq(current.source(), &next));
+                assert_eq!(current.source().hdr.revision, 2);
+                assert_eq!(current.view_revision(), Viewport3DViewRevision::new(5));
+                assert_eq!(current.request_serial().value(), serial + 1);
+                assert_eq!(observe(viewport, &mut renderer), old_output,
+                    "revision-only source successor changed exact FP16/Image");
+                viewport.request_pbr_scene(
+                    crate::three_d::PbrScene3D(next.clone()), Viewport3DViewRevision::new(6), view(40.0),
+                ).unwrap();
+                r024_prepare(viewport, &metrics);
+                assert_eq!(counts(), successor_counts, "successor FOV repeated source validation");
+                let current = viewport.status_for(surface).unwrap().committed_material().unwrap();
+                assert!(Arc::ptr_eq(current.source(), &next));
+                assert_eq!(current.view_revision(), Viewport3DViewRevision::new(6));
+                assert_eq!(current.view(), view(40.0));
+                assert_eq!(current.request_serial().value(), serial + 2);
+
+                if bits == 2 || bits == 7 {
+                    let old_output = observe(viewport, &mut renderer);
+                    let front = viewport.target_texture_id_for_test(surface);
+                    let serial = viewport.status_for(surface).unwrap()
+                        .committed_material().unwrap().request_serial();
+                    let mut invalid = r026_fixture::successor(&next, 3);
+                    let old = next.indirect.as_ref().unwrap();
+                    invalid.indirect = Some(Arc::new(crate::three_d::indirect::IndirectSource3D {
+                        identity: old.identity, revision: old.revision + 1, world_identity: 0,
+                        environment: old.environment.clone(), gi: old.gi.clone(),
+                        visibility_revision: old.visibility_revision,
+                    }));
+                    let invalid = Arc::new(invalid);
+                    let expected: crate::three_d::PbrSourceError3D =
+                        invalid.validate(&context).unwrap_err().into();
+                    let before = counts();
+                    let audit = custom_render_audit::snapshot();
+                    assert_eq!(viewport.request_pbr_scene(
+                        crate::three_d::PbrScene3D(invalid),
+                        Viewport3DViewRevision::new(7), view(40.0),
+                    ).unwrap_err(), expected);
+                    assert_eq!(counts(), (before.0 + 1, before.1 + 1));
+                    assert_eq!(custom_render_audit::snapshot(), audit);
+                    assert_eq!(viewport.target_texture_id_for_test(surface), front);
+                    let committed = viewport.status_for(surface).unwrap().committed_material().unwrap();
+                    assert_eq!(committed.request_serial(), serial);
+                    assert!(Arc::ptr_eq(committed.source(), &next));
+                    assert_eq!(observe(viewport, &mut renderer), old_output);
+                }
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                    "R026 SOURCE CAPTURE N{n} bits{bits:03b}: initial_scene=1 initial_indirect={} cold_repeats=0 FOV52/48/44/48_scene_indirect_repeats=0/0 successor_scene=1 successor_indirect={} successor_FOV_repeats=0; current_shadow_faces={} actual_FP16_Image=true\n",
+                    usize::from(bits & 6 != 0), usize::from(bits & 6 != 0), if bits & 1 != 0 { 3 } else { 0 },
+                )).unwrap();
+            }
             drop(tree);
             renderer.drain_pending_image_registrations();
             gpu.device.poll(wgpu::PollType::Wait).unwrap();
         }
+    }
+}
+
+#[test]
+fn r026_actual_source_capture_rejects_foreign_and_retired_context_n1_n4() {
+    use crate::three_d::pbr::{ValidatedMaterialSceneSource3D, validate_material_scene_source};
+    for n in [1, 4] {
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        let gpu = renderer.gpu_resources();
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        let source = r026_fixture::scene(&context, n, 7);
+        let proof = ValidatedMaterialSceneSource3D::new(&context, source.clone()).unwrap();
+        assert!(proof.matches(&context, &source));
+        let foreign = Context3D::new(gpu.clone()).unwrap();
+        let expected = source.validate(&foreign).unwrap_err();
+        assert!(!proof.matches(&foreign, &source));
+        let before = MaterialSceneSource3D::full_validation_count_for_test();
+        let indirect = MaterialSceneSource3D::full_indirect_validation_count_for_test();
+        assert_eq!(validate_material_scene_source(&foreign, &source, Some(&proof)), Err(expected));
+        assert_eq!(MaterialSceneSource3D::full_validation_count_for_test(), before + 1);
+        assert_eq!(MaterialSceneSource3D::full_indirect_validation_count_for_test(), indirect);
+
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(), crate::three_d::PbrScene3D(source.clone()),
+            Viewport3DViewRevision::new(1), r025_view(),
+        ).unwrap();
+        let metrics = active_metrics(26500 + u64::from(n), 32, 32, 1.0);
+        r024_prepare(&mut viewport, &metrics);
+        renderer.drain_pending_image_registrations();
+        assert!(viewport.target_texture_id_for_test(metrics.surface_id).is_some());
+        drop(renderer);
+        assert!(!proof.matches(&context, &source), "closed renderer owner authenticated source reuse");
+        assert!(viewport.target_texture_id_for_test(metrics.surface_id).is_none());
+        let audit = custom_render_audit::snapshot();
+        viewport.prepare_custom_render(&metrics);
+        assert_eq!(viewport.status_for(metrics.surface_id).unwrap().state(), Viewport3DLifecycleState::Retired);
+        let after = custom_render_audit::snapshot();
+        assert_eq!(after.custom_submissions, audit.custom_submissions);
+        assert_eq!(after.custom_command_encoders, audit.custom_command_encoders);
+        viewport.prepare_custom_render(&metrics);
+        assert_eq!(custom_render_audit::snapshot(), after);
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+        std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+            "R026 SOURCE CUSTODY N{n}: full actual D/E/G capture; foreign Context on same Device misses and preserves original first refusal; actual renderer shutdown invalidates capture and withdraws front; retired preparation submits/encodes=0\n",
+        )).unwrap();
     }
 }
 
