@@ -6,13 +6,16 @@
 **Proposed profile:** PbrMetallicRoughnessSheenF32V1
 **Architecture selection:** HAL-R029 factor-only sheen S0 draft for Vera,
 issued by Daedalus chat the historical review.
+**S0 reference correction:** HAL-R029-EXACT-PROJECTED-AREA-GRAZING-CORRECTION-S0-01,
+selected by Daedalus on 2026-11-03;
+documentary baseline c5c75b5c, no adoption or implementation grant.
 **Current supervising review/report destination:** Daedalus chat
 , supplied by JC during this unit.
 **Executor:** Halcyon Actual.
 **Implementation and conformance:** NOT AUTHORIZED / NOT RUN under this draft.
 **S1/S2/S3/S4 for this profile:** NOT GRANTED. JC retains final veto.
 
-## Pre-Flight
+## Pre-Flight — initial S0 authoring record
 
 - Objective: Specify the complete selected factor-only sheen material, its exact
   reference equations, source/lighting association, resource custody, proof gates
@@ -92,6 +95,12 @@ The governing parents are [HAL002](SPEC-HAL-002-Constitution-and-Architectural-I
 [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md) and
 [HAL370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md).
 Their current adopted scopes are unchanged.
+
+The 2026-11-03 S0 projected-area correction named above replaces only this
+inactive draft's former fitted visibility and dependent mathematical claims.
+It retains the Charlie distribution, source factors, layering, parent boundaries
+and original authoring evidence. The exact reference proofs below resolve
+R029-GRAZING-DOMAIN at S0 mathematics only; all later admission gates remain.
 
 SHALL/MUST in this draft describe proposed obligations, conditional on a later
 attributable coordinated S1 decision. They do not alter current production law.
@@ -196,8 +205,8 @@ A future admitted capture SHALL bind the exact profile/version, source
 identity/revision and extension presence; original C/s and their packed
 representations; all original base/normal/MR/AO/emissive factors and roles;
 sampling/encoding/frame/certificate dependencies; Opaque/Mask/cutoff/sidedness;
-geometry/model/structural association; the selected evaluator/coefficient and
-E-representation versions; Context family and every resource generation/lease.
+geometry/model/structural association; the selected evaluator/reference and
+P/E-representation versions; Context family and every resource generation/lease.
 
 A changed sheen factor, presence, profile, certificate or dependent resource
 creates a complete material and affected structural successor. Equal IDs,
@@ -222,7 +231,7 @@ surface-to-view/light unit directions V,L as R024. Source geometric face
 normals remain the separate R025 shadow/bias inputs.
 
 Set nv=N·V and nl=N·L. Reflection contributes zero if nv<=0 or nl<=0, before
-forming a reciprocal, half-vector, power or logarithmic-fit evaluation.
+forming a reciprocal, half-vector, power, projected-area or visibility evaluation.
 R025's no-light, out-of-range and coincident-point zero branches remain earlier
 noncontributing cases. Independent emission is not removed.
 
@@ -257,52 +266,66 @@ integral_hemisphere D_chi(N·M,s) * (N·M) dω_M
  = 1
 ~~~
 
-Here u=sin(theta_M). This is NDF normalization, not proof that the fitted
-visibility, the whole layered BRDF or actual GPU output is energy bounded.
+Here u=sin(theta_M). NDF normalization is the first identity used in §5.6's
+projected-area and ideal energy proofs. It is not by itself proof of the whole
+layer, a finite f32 implementation or actual GPU output.
 
-### 5.3 FULL Charlie lambda visibility
+### 5.3 Exact projected-area Charlie visibility
 
-Use the full fitted lambda-dependent visibility in Khronos's implementation
-notes [R1], with the coefficient fit of Conty Estevez/Kulla [R3]. The following
-table and equations specify the selected reference completely.
+The selected reference is the EXACT projected-area construction below.
+Khronos's fitted lambda is no longer the selected visibility; its former S0
+selection is retained only in the clearly superseded history at §16.1.
+No cutoff, epsilon, fitted substitute or positivity repair is introduced.
 
-Let t=(1-alpha_g)^2. Each coefficient p is
-p=(1-t)*p_at_alpha1 + t*p_at_alpha0:
-
-| p | p_at_alpha1 | p_at_alpha0 |
-|---|---:|---:|
-| a | 21.5473 | 25.3245 |
-| b | 3.82987 | 3.32435 |
-| c | 0.19823 | 0.16801 |
-| d | -1.97760 | -1.27393 |
-| e | -4.32054 | -4.85967 |
+Let N=(0,0,1), nu in [0,1], and
+V_nu=(sqrt(1-nu^2),0,nu). Azimuth symmetry makes this representative view
+sufficient. On the positive half sphere H_plus={H: ||H||=1, N·H>0}, define:
 
 ~~~text
-ell(x,alpha_g) = a/(1 + b*x^c) + d*x + e
+P(nu,s) = integral_H_plus D_chi(N·H,s) * max(V_nu·H,0) dω_H
 
-lambda_chi(x,alpha_g) =
-    exp(ell(x,alpha_g))                         for 0 <= x < 0.5
-    exp(2*ell(0.5,alpha_g) - ell(1-x,alpha_g))   for 0.5 <= x <= 1
+H(u,phi) = (sqrt(1-u^2)*cos(phi), sqrt(1-u^2)*sin(phi), u)
+dω_H = du dphi
 
-V_chi(nv,nl,s) =
-    1 / ((1 + lambda_chi(nv,alpha_g) + lambda_chi(nl,alpha_g))
-         * (4*nv*nl))
-
-f_chi(N,V,L,s) = D_chi(nh,s) * V_chi(nv,nl,s)
+P(nu,s) =
+    integral_u=0..1 integral_phi=0..2*pi
+        [(2+1/alpha_g)/(2*pi) * (1-u^2)^(1/(2*alpha_g))]
+        * max(sqrt(1-nu^2)*sqrt(1-u^2)*cos(phi) + nu*u, 0)
+        dphi du
 ~~~
 
-Only positive contributing nv/nl enter V_chi. The external absolute-value
-branch is equivalent to the stated branch on this nonnegative lambda domain.
-Both branches agree at x=0.5.
+The endpoints add only measure-zero hemisphere boundaries. There is no extra
+u weight in this area integral. The positive part max(V_nu·H,0) is the exact
+geometric projected area, not a later clamp on a failed BRDF, E or A.
 
-The ten endpoint constants are part of this proposed evaluator version. There is
-no additional Fresnel, metallic multiplier, terminator-softening modification
-or multiple-scattering term on f_chi. The source color multiplies it once.
+For positive contributing cosines, define the exact correlated masking term:
 
-The simplified Ashikhmin visibility, a view-only replacement, artistic grazing
-highlight, altered exponent/roughness mapping and unscaled additive sheen are
-not this profile. A paper's optional nonreciprocal terminator modification is
-also not selected by the Khronos-note equations above.
+~~~text
+lambda_exact(nu,s) = P(nu,s)/nu - 1                     for nu>0
+
+G2(nv,nl,s) =
+    1 / (1 + lambda_exact(nv,s) + lambda_exact(nl,s))
+
+Q(nv,nl,s) = nl*P(nv,s) + nv*P(nl,s) - nv*nl
+
+f_chi(N,V,L,s) = D_chi(nh,s) / [4*Q(nv,nl,s)]
+~~~
+
+The last line is the selected stable ALGEBRAIC REFERENCE for nv>0,nl>0.
+Multiplying the G2 denominator by nv*nl proves that it is exactly
+D_chi*G2/(4*nv*nl). It selects no f32 instruction order, approximation,
+quadrature, storage layout or GPU implementation.
+
+P is defined also at nu=0 for the area/limit proofs; lambda_exact is not
+evaluated there. The original noncontributing branches still return zero for
+nv<=0 or nl<=0. No infinite lambda value or extended boundary evaluation is
+required in a runtime calculation.
+
+The ideal proofs of P>=nu, positive Q, reciprocity, uniform weighted bounds and
+E<=1 are in §5.6. The source color multiplies the unit lobe exactly once.
+No additional Fresnel, metallic multiplier, artistic terminator softening or
+multiple-scattering term is selected. Simplified Ashikhmin visibility,
+the superseded fitted lambda and unscaled additive sheen are not this profile.
 
 ### 5.4 E is the reflectance of THIS exact unit-color lobe
 
@@ -318,13 +341,18 @@ E(nu,s) =
 
 The hemisphere boundary mu=0 uses the noncontributing rule. E includes no C,
 base response, extra pi normalization, light, AO or emission. The same s_eff,
-alpha_g, D and FULL lambda fit define both E and f_chi. It is not a GGX DFG,
+alpha_g, D, exact P and correlated visibility define both E and f_chi.
+Section 5.6 proves 0<=E<=1 in this ideal reference for every nu>0.
+It is not a GGX DFG,
 a Lambert constant or an albedo from a different cloth model.
 
-This integral is the mathematical reference. No runtime quadrature, LUT size,
-coordinates/filter, error bound, endpoint extrapolation, coefficient precision
-or interpolation scheme is selected. A finite table without a certified
-relationship to this integral is not a source certificate.
+This integral and §5.3's P integral are the mathematical references. No runtime
+quadrature, LUT size, coordinates/filter, error bound, endpoint extrapolation,
+coefficient precision or interpolation scheme is selected. P includes nu=0;
+E is used only after the positive-cosine branch. Any stored E endpoint and its
+relationship to the positive-cosine limit require a separate representation
+decision. A finite table without certified relation to these SAME integrals
+is not a source certificate.
 
 ### 5.5 Two-direction energy-aware base scaling
 
@@ -343,47 +371,173 @@ specular with the same scalar; it does not scale independent emission.
 Sheen roughness and color are not multiplied by base roughness, base RGB,
 metallic, AO or alpha. Mask still controls which samples survive.
 
-For a physically valid attenuating layer, E must be finite/nonnegative and
-q*E<=1 for both contributing directions. These conditions give 0<=A<=1;
-the nonnegative base and f_chi then give nonnegative f_layer. A unit-color
-case q=1 particularly requires E<=1 in the admitted domain. The conditions
-are proof obligations, not assumptions established by the words
-"energy-aware", by NDF normalization, or by a sampled image.
+Section 5.6 proves finite 0<=E<=1 for the EXACT reference at every positive
+cosine. For all admitted factors 0<=q<=1, both q*E values lie in [0,1], so
+0<=A<=1. The original nonnegative base and the nonnegative f_chi give a
+nonnegative f_layer. Section 5.6 also states the conditional integrated energy
+bound using the base's OWN bound; it does not strengthen R024's promises.
+These are symbolic ideal results, not an assertion that a chosen P/E table,
+f32 evaluator, source radiance certificate or GPU has been qualified.
 
 No max(A,0), E saturation, arbitrary cosine floor, replacement visibility or
 view-only albedo-scaling shortcut is selected. A failed obligation does not
 license changing these equations.
 
-### 5.6 Precise grazing-domain blocker
+### 5.6 Ideal projected-area, grazing and energy proofs
 
-**OPEN FOR DAEDALUS DECISION — R029-GRAZING-DOMAIN.**
+**R029-GRAZING-DOMAIN: RESOLVED at S0 reference-mathematics level ONLY**
+by HAL-R029-EXACT-PROJECTED-AREA-GRAZING-CORRECTION-S0-01.
+The former fit's failure is historical (§16.1), not a property of the newly
+selected reference. No source factor or actual input is modified by this proof.
 
-The literal selected fit does not by itself provide a uniformly bounded
-unit-lobe reflectance on the ENTIRE positive hemisphere:
+#### 5.6.1 Signed projected area and nonnegative lambda
 
-1. For each selected alpha_g, c>0 and ell(0)=a+e is finite. Consequently
-   lambda_chi(x) tends to the finite positive exp(a+e) as x approaches zero.
-2. At a fixed grazing V and a nonzero-area interior set of light directions,
-   H remains defined, D_chi has a positive lower bound on a suitably restricted
-   set, and all lambda terms remain bounded.
-3. For positive nu the integrand after cosine weighting is
-   D_chi/(4*nu*(1+lambda_chi(nu)+lambda_chi(mu))).
-   On that interior set it has a positive constant lower bound divided by nu.
-   Therefore E(nu,s) is unbounded as nu approaches zero, even though the
-   integral is finite at each fixed positive nu.
-4. For any nonzero q, q*E(nu,s)>1 eventually. The literal A can then become
-   negative. Defining the exactly zero-cosine branch as noncontributing does
-   not fix this positive-grazing limit.
+For each s, D_chi is nonnegative and azimuth-symmetric. The horizontal
+components of integral_H_plus D_chi(H_z,s)*H dω_H vanish by symmetry;
+the vertical component equals one by §5.2. Therefore:
 
-This is a mathematical consequence of the stated finite fitted lambda,
-not an observed failure of Bed, the existing renderer or any GPU.
-No numerical experiment, cutoff or runtime profile has been selected here.
+~~~text
+integral_H_plus D_chi(H_z,s) * (V_nu·H) dω_H = nu
 
-The admitted directional/numeric domain and its lawful treatment must be
-resolved by Daedalus before claiming nonnegative layered response and a
-complete finite radiance bound for this profile. The source roughness floor
-alone does not resolve it. Do not silently replace the fit with an exact
-masking function, add a cosine clamp, or weaken R027 to close this blocker.
+P(nu,s) >= integral_H_plus D_chi(H_z,s)*(V_nu·H) dω_H = nu
+
+lambda_exact(nu,s) = P(nu,s)/nu - 1 >= 0                for nu>0
+~~~
+
+The inequality follows pointwise from max(x,0)>=x and D_chi>=0.
+P(1,s)=1, so lambda_exact(1,s)=0. These are exact real identities.
+
+#### 5.6.2 Continuity and a uniform strictly positive area bound
+
+Write alpha_min=0.002025. D_chi(u,s) is jointly continuous for
+u in [0,1], alpha_g in [alpha_min,1], and is bounded above by
+D_max_all=(2+1/alpha_min)/(2*pi). The projected positive part is continuous
+and bounded by one. Integrating this bounded continuous integrand on the
+fixed finite hemisphere makes P continuous on the compact (nu,alpha_g)
+domain [0,1]×[alpha_min,1].
+
+For a constructive uniform lower bound, take the fixed patch
+
+~~~text
+1/2 <= u <= 3/4,    -pi/6 <= phi <= pi/6   (phi modulo 2*pi).
+~~~
+
+It contains H=(1,0,1)/sqrt(2). Throughout this patch:
+
+~~~text
+H_z >= 1/2
+H_x >= (sqrt(7)/4)*(sqrt(3)/2) = sqrt(21)/8 >= 1/2
+
+V_nu·H >= [sqrt(1-nu^2)+nu]/2 >= 1/2       for all nu in [0,1]
+
+1-u^2 >= 7/16
+D_chi(u,s) >= [3/(2*pi)]*(7/16)^(1/(2*alpha_min))
+solid_angle(patch) = (1/4)*(pi/3) = pi/12
+
+P(nu,s) >= P_min
+P_min := (1/16)*(7/16)^(1/(2*alpha_min)) > 0
+~~~
+
+The second dot inequality uses the nonnegative components of a unit
+two-vector: sqrt(1-nu^2)+nu>=1. The D inequality uses 2+1/alpha_g>=3 and,
+for a base in (0,1), 1/(2*alpha_g)<=1/(2*alpha_min).
+Thus P is strictly positive even at nu=0, uniformly across all selected
+roughnesses. Its actual compact-domain minimum is at least this P_min.
+
+This patch and symbolic bound are a proof construction, not a source cutoff,
+f32 stored constant, quadrature threshold, LUT choice or claimed tight
+radiance certificate. No numerical sampling is used or required here.
+In particular, no grazing eta is introduced.
+
+#### 5.6.3 Positive reciprocal visibility and weighted-lobe bound
+
+For nv>0,nl>0, P(nl,s)>=nl implies:
+
+~~~text
+Q = nl*P(nv,s) + nv*(P(nl,s)-nl) >= nl*P(nv,s) > 0
+
+0 <= f_chi*nl
+   <= D_max(s)/(4*P(nv,s))
+   <= D_max(s)/(4*P_min)
+   <= D_max_all/(4*P_min)
+~~~
+
+This uniform finite bound has no positive lower limit on nv or nl.
+It bounds the cosine-weighted response required by direct lighting, not an
+unweighted BRDF at the doubly grazing boundary.
+
+Q is symmetric under nv↔nl. H=unit(V+L), hence D_chi(nh,s), is unchanged
+under V↔L. The exact sheen response is reciprocal. A is also symmetric;
+no nonreciprocal artistic terminator term has been introduced.
+
+As nu approaches zero, P(nu,s) approaches the positive P(0,s).
+lambda_exact therefore diverges rather than retaining the historical fit's
+finite limit, while the selected weighted response remains bounded by the
+expression above. The zero-cosine branch remains unchanged; no infinite
+lambda evaluation is an implementation instruction.
+
+#### 5.6.4 Half-vector Jacobian and E<=1
+
+Fix V with nu=N·V>0. Positive incident L corresponds uniquely to the set
+
+~~~text
+S_V = {H in H_plus : V·H>0,
+       N·[2*(V·H)*H - V]>0}
+
+L = 2*(V·H)*H - V
+dω_L = 4*(V·H) dω_H.
+~~~
+
+To check the Jacobian, use spherical coordinates about V: if H has polar
+angle beta, then L has polar angle 2*beta, with the same azimuth.
+sin(2*beta)*2 dβ dphi = 4*cos(beta)*sin(beta) dβ dphi,
+and cos(beta)=V·H>0. This establishes the stated change of solid angle.
+
+Since lambda_exact(nl,s)>=0:
+
+~~~text
+G2 <= 1/(1+lambda_exact(nu,s)) = nu/P(nu,s)
+
+E(nu,s)
+ = (1/nu) * integral_S_V D_chi(H_z,s)*G2*(V·H) dω_H
+ <= (1/P(nu,s)) * integral_S_V D_chi(H_z,s)*(V·H) dω_H
+ <= (1/P(nu,s))
+       * integral_H_plus D_chi(H_z,s)*max(V·H,0) dω_H
+ = 1.
+~~~
+
+Every integrand is nonnegative, so 0<=E(nu,s)<=1 for EVERY nu>0.
+The preceding finite weighted bound also establishes integrability.
+The restriction to S_V and the positive half-vector dot are essential;
+no below-surface reflection is counted as a positive incident direction.
+
+#### 5.6.5 Nonnegative layering and the base's own energy bound
+
+For 0<=q<=1, the proven E bounds give 0<=A<=1 for all positive nv,nl.
+Consequently f_layer is nonnegative wherever the original f_base is.
+At fixed nu, A<=1-q*E(nu,s). If the original base has a valid
+per-channel directional reflectance bound B_base_energy,j, then:
+
+~~~text
+R_layer,j(nu)
+ := integral_L_plus f_layer,j(N,V,L)*nl dω_L
+
+R_layer,j(nu)
+ <= (1-q*E(nu,s))*B_base_energy,j + C_j*E(nu,s)
+ <= (1-q*E(nu,s))*B_base_energy,j + q*E(nu,s)
+ <= max(B_base_energy,j,1).
+~~~
+
+If the base is independently proved energy-bounded by one, this yields a
+bound of one for the layer. R024 declares an energy-aware real-time base,
+not an unconditional exact energy-conservation theorem; this correction
+does not strengthen that declaration or assume a missing base bound.
+Independent emission is outside this reflected-energy inequality.
+
+All results above concern the selected IDEAL reference only. Finite f32,
+P/E quadrature or LUT errors, endpoint handling, actual backend behavior and
+the complete R027 finite-scene bound remain OPEN under §14. No clamp,
+cosine cutoff or source restriction closes them implicitly.
 
 ## 6. Lighting, source bounds and HDR
 
@@ -415,11 +569,13 @@ conditions have independently established 0<=A<=1:
 f_layer,j * nl <= B_base,j + C_j * B_chi
 ~~~
 
-B_chi must be a proven bound on the exact f_chi*nl in that domain. For example,
-IF a certified positive lower bound eta on nv exists, the equations imply
-B_chi <= D_max/(4*eta), because lambda terms are positive. This conditional
-inequality chooses no eta, source restriction, runtime sweep or production
-algorithm. Without an actual valid bound, it supplies no admission.
+The EXACT reference now has the uniform cosine-weighted bound
+B_chi_ref=D_max(s)/(4*P_min) from §5.6, valid for all positive nv/nl without
+any grazing eta. This proves ideal finiteness, not a tight practical light
+certificate. A future implemented B_chi must rigorously include its P/E/f32
+representation and evaluation error over the actual declared source domain.
+The integrated E<=1 theorem does not bound a punctual-light peak by one and
+does not by itself establish the complete scene RGB<=60000 obligation.
 
 Apply the original directional incident bound and point/spot
 E_incident<=I/(radius_m^2), including their source support/spot factors and
@@ -482,7 +638,7 @@ The adopted 2026-11-03 R024/R028/HAL370 separation remains mandatory:
 | Immutable source | Full original factors/geometry/UV/role/mip/sampler/A-B-C or absence/normal-domain and complete radiance proof on actual changes; exact live capture reuse thereafter |
 | Actual host input | Finite supported camera/object/view/normal/metric data, actual normalization/packing/other performed host arithmetic, source association, current Context/Device/target and finite reservations |
 | Genuine R025 work | Current caster/receiver/cascade/depth/XY/PCF and Mask dependencies, all required faces/draws; no stale content |
-| New numerical implementation | Exact relation of the implemented D/lambda/E/scaling to the selected reference, representable guarded operations and complete bound in the chosen admitted domain |
+| New numerical implementation | Exact relation of implemented D/P/exact-visibility/E/scaling to the selected ideal reference, representable guarded operations and a complete bound in the declared source/backend domain |
 | Backend | Controlled derivative-valid shader, actual supported formats/features/sample/filter/limits and predeclared observable versioned N1/N4 conformance |
 | Native product | Separately observed canonical App::run output, quality/performance and JC visual acceptance |
 
@@ -507,10 +663,10 @@ identity are not spare storage granted to R029.
 Before future implementation, the material owner must supply the exact typed
 profile/descriptor/program/ABI design and checked limits. Account for every
 new material generation, factor/identity/certificate metadata, packed uniform,
-alignment, binding/pipeline/program variant, E representation and any
+alignment, binding/pipeline/program variant, P/E representation and any
 associated CPU/GPU storage/upload/staging. Account for all old/pending/
 committed/last-good/in-flight multiplicity through existing Context3D ledgers.
-An E table cannot become an uncharged global object.
+A P or E table cannot become an uncharged global object.
 
 Reuse the existing target-local finite capacity and same Device/Queue owner;
 no new renderer, source registry, scheduler, thread, recovery clock or extra
@@ -518,14 +674,14 @@ submit/poll is granted. Unchanged source/view/target causes no work.
 Warm view changes retain compatible immutable material resources and refresh
 the genuine current geometry/shadow dependencies.
 
-Old and new material/program/E-resource generations retain their exact leases.
+Old and new material/program/P/E-resource generations retain their exact leases.
 No source change overwrites a sampled, committed, compatible-last-good or
 incomplete in-flight generation. Covering submission, observed completion,
 registration/sampling ownership and legal retirement remain distinct.
 No callback may create an ownership cycle or manufacture successful currentness.
 
 An absent sheen extension retains the original V1 shader/layout/path and adds
-no sheen scan, E lookup, uniform, binding, allocation, branch, pass or cadence
+no sheen scan, P/E lookup, uniform, binding, allocation, branch, pass or cadence
 to old materials. Mixed-scene support must prove that separation rather than
 route all draws through a slower unselected material family.
 
@@ -582,11 +738,13 @@ None are executed by this S0 document.
 - Original factor/default/presence and packed-value provenance, including the
   supplied exact color and roughness; regularized s=0/0.045/0.5/1 references
   without changing stored source s or base roughness.
-- Complete D, both lambda branches and the x=0.5 join; positive-hemisphere
-  conditions, noncontributing branches and independent emission.
-- An independently reviewable E reference and finite/error/energy proof on the
-  exact admitted domain, including the §5.6 grazing witness. NDF normalization
-  alone is not that proof.
+- Complete D, exact projected-area P including nu=0/1, P>=nu, nonnegative
+  lambda_exact, reciprocal correlated visibility and stable algebraic identity;
+  positive-hemisphere branches and independent emission remain.
+- Preserve §5.6's symbolic normalization/positive-area/P_min/weighted-bound and
+  half-vector-Jacobian proof of E<=1. Future P/E numerical representations need
+  independent certified error treatment; the ideal theorem is not an executed
+  quadrature, table, f32 or backend test.
 - Literal two-direction A and complete material/direct/indirect radiance
   certificate. Test relevant correlated color/roughness/normal/light cases;
   never accept only a mean, a few samples or an old base-only bound.
@@ -603,9 +761,9 @@ None are executed by this S0 document.
 | NaN/infinite/out-of-range factor, wrong arity or invalid source packing | Attributable source/profile refusal before writes; no clamp/default |
 | Declared sheen color or roughness texture, even zero factor or absent bytes | Unsupported-role result, not genuine absence or artist-material success |
 | Required old role absent; invalid mip/sampler/UV/frame/normal certificate | Original typed source cause; unchanged A/B/C/absence and R028 semantics |
-| Unresolved domain, uncertified E or incomplete full radiance certificate | No production admission of this profile; explicit blocker/refusal |
+| Unqualified numerical representation/domain, uncertified P/E or incomplete full radiance certificate | No production admission of this profile; explicit blocker/refusal |
 | Unsupported R026/layer/profile combination | No silent omission of sheen or missing light |
-| Wrong/stale Context/resource/source/material/E generation or ended Device | Existing lifetime failure, no inherited receipt |
+| Wrong/stale Context/resource/source/material/P/E generation or ended Device | Existing lifetime failure, no inherited receipt |
 | Budget exhaustion, inactive/zero/incompatible target | Existing finite/no-use/withdrawal law |
 | Valid-to-invalid changed factor/source/view candidate | Requested differs from committed; compatible old front remains attributable |
 | Pre-submit abort or submitted/unpublished failure | No false commit, early lease release or unrelated-submit completion claim |
@@ -644,11 +802,13 @@ quality/performance and JC visual acceptance require separate S4 evidence.
   exact presence/revision and all old role/frame certificates.
   **FORBID-R029-SOURCE:** No gamma change, factor repair, missing-role default
   for invalid data or unqualified texture extension.
-- **INV-R029-LOBE:** Exact selected Charlie D and FULL fitted lambda visibility.
-  **FORBID-R029-LOBE:** No Ashikhmin, altered exponent, added Fresnel/terminator
-  trick, fake ambient/emission or unscaled additive sheen.
-- **INV-R029-ENERGY:** E belongs to that same lobe; literal two-direction A and
-  proven valid attenuating domain accompany the complete response.
+- **INV-R029-LOBE:** Exact selected Charlie D, projected area P and correlated
+  exact visibility, with the original noncontributing branches.
+  **FORBID-R029-LOBE:** No fitted-lambda substitute, Ashikhmin, altered exponent,
+  added Fresnel/terminator trick, fake ambient/emission or unscaled additive sheen.
+- **INV-R029-ENERGY:** E belongs to that SAME exact lobe; §5.6 proves ideal
+  0<=E<=1 and 0<=A<=1 with the literal two-direction scaling. Numerical and
+  complete-scene bounds remain separate proof obligations.
   **FORBID-R029-ENERGY:** No guessed LUT, E/A clamp, view-only shortcut or
   normalization-as-energy-proof claim.
 - **INV-R029-LIGHT:** Actual independently admitted incident sources, complete
@@ -660,7 +820,7 @@ quality/performance and JC visual acceptance require separate S4 evidence.
   **FORBID-R029-NUMERIC:** No unchecked overflow fallback, guessed GPU epsilon,
   CPU per-FOV simulator, per-frame readback or universal precision claim.
 - **INV-R029-RESOURCES:** Finite exact Context-bound metadata/uniform/program/
-  E-resource/staging/old-in-flight charges and original custody.
+  P/E-resource/staging/old-in-flight charges and original custody.
   **FORBID-R029-RESOURCES:** No hidden global, uncharged table, early free,
   extra Queue owner, scheduler or publisher.
 - **INV-R029-CURRENTNESS:** Full source/material/view/light/HDR/target/serial
@@ -669,7 +829,7 @@ quality/performance and JC visual acceptance require separate S4 evidence.
   relabel, partial commit or material-driven target authority.
 - **INV-R029-ABSENCE:** Unselected old profiles and genuine no-light/no-view
   cases retain their original output and zero additional sheen work.
-  **FORBID-R029-ABSENCE:** No dummy role/light/job, old-material E lookup or
+  **FORBID-R029-ABSENCE:** No dummy role/light/job, old-material P/E lookup or
   invalid-to-absent conversion.
 - **INV-R029-PROOF:** Draft, adoption, engineering, backend and native evidence
   are separate attributable stages.
@@ -682,7 +842,7 @@ quality/performance and JC visual acceptance require separate S4 evidence.
 |---|---|---|
 | S0 | Complete selected inactive documentary candidate and exact open issues | This artifact only |
 | S1 | Independent adoption of the exact profile, resolved semantic/evaluator domain and coordinated HAL370/interface/parent deltas under current authority and JC veto | NOT GRANTED |
-| S2 | Separate bounded implementation grant; resolved numeric E/f32/ABI/source-bound decisions; complete producer, finite resources, errors, old profiles and actual tests | NOT AUTHORIZED / NOT RUN |
+| S2 | Separate bounded implementation grant; resolved numeric P/E/f32/ABI/source-bound decisions; complete producer, finite resources, errors, old profiles and actual tests | NOT AUTHORIZED / NOT RUN |
 | S3 | Independent versioned supported source/backend-envelope acceptance with predeclared actual N1/N4 source-to-FP16/Image and lifecycle/quality evidence | CLOSED |
 | S4 | Actual canonical native quality/performance/source-to-display evidence and independent JC product/visual acceptance | CLOSED |
 
@@ -692,58 +852,103 @@ acceptance. Existing accepted old-profile S1/S2 receipts retain their scopes.
 
 ## 14. Open decisions and exact implementation blockers
 
-Every item below is **OPEN FOR DAEDALUS DECISION**. No numerical value, table,
-layout, guard or alternate lobe is selected to fill it.
+**R029-GRAZING-DOMAIN is RESOLVED at S0 reference-mathematics level only**
+by the exact projected-area correction and proofs in §5.6. It is not an S1
+adoption, a finite numerical representation, a scene certificate or backend
+conformance. No positive-grazing cutoff is required by the ideal reference.
+
+Every REMAINING item below is **OPEN FOR DAEDALUS DECISION**. No numerical
+representation, table, layout, guard or approximation is selected to fill it.
 
 | ID | Exact missing decision/evidence | Gate |
 |---|---|---|
-| R029-GRAZING-DOMAIN | Resolve §5.6's positive-grazing divergence and define the admitted mathematical/numeric domain in which the unchanged literal layer has finite bounded E, q*E<=1 and a valid complete source bound | Affected S1 semantic closure, then S2 |
-| R029-E-REPRESENTATION | Choose the E evaluation/representation, domain/endpoints, quadrature or LUT construction, finite dimensions, storage/filter/interpolation and certified approximation/error treatment consistent with the SAME lobe and scaling | Before S2 implementation |
-| R029-F32-EVALUATOR | Specify packed coefficients/constants, actual f32 operation order, dot-domain endpoints, positive tiny products, pow/exp/reciprocal/half-vector safety and actual backend comparison criteria; no arbitrary epsilon or source repair | Before S2 implementation/evidence |
+| R029-E-REPRESENTATION | Choose consistent P AND E numerical evaluation/representation, domain/endpoints, quadrature or LUT construction, finite dimensions, storage/filter/interpolation and certified approximation/error treatment preserving the exact-reference obligations | Before S2 implementation |
+| R029-F32-EVALUATOR | Specify packed constants, actual f32 operation order, dot-domain endpoints, positive tiny products, power/projected-area/reciprocal/half-vector safety and actual backend comparison criteria; no arbitrary epsilon or source repair | Before S2 implementation/evidence |
 | R029-FULL-RADIANCE | Supply a rigorous complete material/direct/emission and, if admitted, indirect source certificate with the new lobe/domain/error bounds; old R025 base-only certification is insufficient | Before candidate writes |
 | R029-TYPED-ABI | Select exact typed source/profile/descriptor and error precedence, material/program/binding ABI and mixed-packet routing/finite costs, preserving current MaterialBlock64 and V1 exactly | Coordinated S1/interface decision before S2 |
 | R029-INDIRECT-COMPOSITION | Select/qualify complete R026 E/G integration and data meaning, preintegration, scaling/AO placement, bounds, resources and N1/N4 evidence; current R029+E/G remains unsupported | Before that combination can be admitted |
 | R029-SOURCE-INTEGRATION | Separately authorize the producer/container path carrying original presence/factors/frame/certificates; no lost authored sheen or private-data transfer | External owner before source ingress work |
 | R029-OBSERVABLE-CRITERIA | Predeclare sufficient independently predicted numerical/quality observations and accepted criteria for new lobe/E/domain, preserving R028 §12 | Before S2 evidence, then independent S3/S4 |
 
-The selected D/lambda/layer equations are fully recorded; they are not
-represented as an already certified finite f32 implementation. In particular,
-the grazing issue is not merely a missing performance optimization.
+The selected D/projected-area/exact-visibility/E/layer equations and their
+ideal grazing/energy proofs are fully recorded. They are not represented as
+an already certified finite f32 implementation or a complete scene certificate.
 Until the required decisions and evidence exist, implementation/admission is
 BLOCKED and this document remains Draft / INACTIVE.
 
 ## 15. Non-goals and documentary completion
 
-This unit does not modify any current RFC, profile enum, public type, material
-block, texture role, shader, BRDF implementation, source validator, renderer,
+This correction modifies only this inactive R029 draft. It changes no adopted
+RFC, profile enum, public type, material block, texture role, shader,
+BRDF implementation, source validator, renderer,
 GPU resource, test, version, manifest, asset, application or UI. It does not
 pack/load a model, change the HAC wire, introduce sheen textures, choose another
 cloth model, adjust lights/exposure or open private source data.
 
 Documentary completion requires: one unique R029 filename; consistent inactive
-status and gates; exact full formula/coefficient/default/source/refusal
-readback; valid local links and balanced Markdown; an owned new-file diff and
+status and gates; exact distribution/projected-area/visibility/energy proof
+and default/source/refusal readback; valid local links and balanced Markdown;
+an owned document diff and
 whitespace check; preservation of all foreign bytes and staged state.
 No Cargo, Metal, timing or native test is run as part of this documentary unit.
 
 ## 16. Reference and source boundaries
 
 - [R1: Official Khronos KHR_materials_sheen][R1], ratified extension, specifically
-  factor semantics and the non-normative Charlie/visibility/albedo-scaling
-  implementation notes, read 2026-11-03. Those notes allow implementation choice;
-  THIS task selected their full lambda and two-direction scaling. The scalar
-  mathematics in §5 records that selection, not imported engine authority.
+  factor semantics and the non-normative Charlie/albedo-scaling implementation
+  notes, read 2026-11-03. Those notes allow implementation choice. The initial
+  fitted-lambda choice is superseded history (§16.1); the CURRENT exact
+  projected-area visibility is selected by the S0 correction task, not claimed
+  to be the note's fit or imported engine authority. Two-direction scaling stays.
 - [R2: Official factor/texture schema][R2], read 2026-11-03, for source arity,
   limits and defaults.
 - [R3: Conty Estevez and Kulla, Production Friendly Microfacet Sheen BRDF
-  (2017)][R3], distribution and fitted correlated shadowing reference.
-  Its separate artistic terminator modification is not adopted here.
+  (2017)][R3], Charlie distribution and projected-area masking background.
+  Its coefficient fit is retained only as superseded history; neither that fit
+  nor its separate artistic terminator modification is the current selection.
 - Local source inspected at e71b1791: material_api.rs:935–997 shows current alpha,
   five named roles and descriptor; pbr.rs:470–545 shows MaterialBlock64 and
   five-role resource custody. Neither inspection supplies a sheen implementation.
 - Only owner-supplied scalar/source facts in §2 enter this artifact. No private
   model evidence is reproduced. External references establish provenance,
   not Halcyon adoption, licensed asset redistribution, GPU or product support.
+
+### 16.1 Superseded initial S0 fitted-lambda selection — history ONLY
+
+The initial c5c75b5c draft selected the following fit from [R1]/[R3].
+HAL-R029-EXACT-PROJECTED-AREA-GRAZING-CORRECTION-S0-01 replaces it with §5.3's
+EXACT projected-area reference. These historical formulas/constants are
+NOT the current evaluator, numerical representation, approved approximation
+or fallback, and their S0 selection was never an S1 adoption.
+
+Historical t=(1-alpha_g)^2 and
+p=(1-t)*p_at_alpha1 + t*p_at_alpha0:
+
+| Historical coefficient | p_at_alpha1 | p_at_alpha0 |
+|---|---:|---:|
+| a | 21.5473 | 25.3245 |
+| b | 3.82987 | 3.32435 |
+| c | 0.19823 | 0.16801 |
+| d | -1.97760 | -1.27393 |
+| e | -4.32054 | -4.85967 |
+
+~~~text
+ell_fit(x,alpha_g) = a/(1+b*x^c) + d*x + e
+
+lambda_fit(x,alpha_g) =
+    exp(ell_fit(x,alpha_g))                           for 0<=x<0.5
+    exp(2*ell_fit(0.5,alpha_g)-ell_fit(1-x,alpha_g))   for 0.5<=x<=1
+
+f_fit = D_chi / [4*nv*nl*(1+lambda_fit(nv,alpha_g)+lambda_fit(nl,alpha_g))]
+~~~
+
+That FORMER fit has finite lambda_fit(0)=exp(a+e). Its cosine-weighted
+response has a positive constant/nu lower bound on an interior light patch
+as nu approaches zero, so its former E_fit is unbounded and its literal
+former base scaling can become negative for nonzero q. This records why it
+was superseded; it is NOT a continuing divergence claim for the corrected
+reference. The exact P(0)>0, visibility, E<=1 and scaling proofs are §5.6.
+No historical cutoff, coefficient table or fit is silently used for runtime.
 
 [R1]: https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_sheen/README.md
 [R2]: https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_sheen/schema/material.KHR_materials_sheen.schema.json
