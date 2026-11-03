@@ -15,6 +15,15 @@ signed interpolation and six-control sufficiency proof in section 6. Original
 R024 A/B/C and NormalOnly remain binding and unchanged; this correction is not
 an operative parent amendment, S1 adoption or permission to implement.
 
+**S0 source-margin correction — 2026-11-03:** Daedalus's
+`HAL-R030-SOURCE-DERIVED-POSITIVE-FRAME-MARGIN-S0-CORRECTION-01` supersedes the
+fixed universal 1/16 requirement previously placed on this inactive exact-zero
+route. Its source certificate now requires a rigorously positive source-derived
+norm bound and a separately certified finite-error condition in matching units.
+The six-control witness is optional sufficient evidence, not the only possible
+source proof. No old R024 A/B/C bound, signed-frame rule or NormalOnly contract
+is reduced, and no operative source class or implementation is activated.
+
 No public API, source admission, frame mode, policy limit, shader or backend
 capability changes through this document. S1 adoption, a separate S2 execution
 grant, S3 source/backend qualification and S4 native/JC acceptance are distinct.
@@ -24,7 +33,8 @@ The original Bed is **not claimed supported, packed or rendered** here.
 
 - Objective: specify lossless whole-original-parent packet-set admission and an
   explicit source-bound mapped zero-UV frame route for the complete original Bed;
-  correct that route to match the unchanged shader's centroid/sign semantics.
+  preserve centroid/sign semantics and replace its refuted universal frame margin
+  with source-derived positivity plus an independently certified finite-error gate.
 - Standing objective: native Vera PBR presentation of the unaltered artist scene;
   preserve original geometry, material association, normals, UVs and provenance.
 - Role and continuation: Daedalus selects the technical contract; Halcyon Actual
@@ -37,7 +47,7 @@ The original Bed is **not claimed supported, packed or rendered** here.
   attributable to the continuous session under the Efficiency Law.
 - Governing authority: HAL002/002A remain supreme. Accepted parent contracts
   retain their scopes; the proposed deltas in section 3 have no present effect.
-- Target state: Halcyon 0.230.1-beta, candidate correction baseline `baba7997`;
+- Target state: Halcyon 0.230.1-beta, candidate correction baseline `3ca53fdf`;
   implementation source remains unchanged from the inspected `3fea4fc8` baseline.
 - Owned file: this document only. Existing source, tests, specifications,
   historical proposal, consumer files and private source bytes are read-only.
@@ -93,11 +103,37 @@ are **not proved impossible or barycentrically degenerate**. Neither that search
 nor the original sign counts establishes the corrected six-control certificate,
 the complete normal/mip domain or actual Bed GPU acceptance.
 
-The source-owner task
-Vera’s original-source same-centroid six-coefficient feasibility study is the separately
-selected next evidence dependency. At this documentary cut, only transport
-acceptance was reported, not target observation or results. No six-control
-qualifying-face count is available or inferred. Halcyon opens no private assets.
+The subsequently supplied six-symmetric-control numerical search reports 25,007
+candidate witnesses and 2,441 not found among the 27,448 mapped singular faces.
+It does **not** establish outward-certified positive bounds for all 25,007.
+The supplied exact-dyadic follow-up over those 2,441 reports:
+
+| Supplied source result | Exact scope and evidentiary meaning |
+|---|---|
+| 1,686 faces have an exact barycentric witness with `|cross(n,t)|^2 < 1/256` | Refutes a source-universal norm lower bound 1/16 for complete Bed; these are not 1,686 proved zeros |
+| 2,235 faces have a strict positive cross-norm certificate over the entire simplex from exact rational Bernstein subdivision | Reported mathematical source positivity, not a GPU/f32 safety margin or an automatically adopted R030 verification method |
+| 206 faces remain unresolved under the explicit finite subdivision budget | A proof-budget result, not invalid authoring or proof of an exact zero; all these faces remain required for complete Bed |
+
+The 1,686 counterexample set and 2,235 positive-certificate set are overlapping
+types of evidence within the same 2,441, not disjoint counts to add. No exact
+zero was reported found; absence of a found zero does not prove the unresolved
+faces nonzero. A positive source norm smaller than 1/16 is entirely consistent
+with an exact witness below squared norm 1/256.
+
+The minimum supplied positive source-certificate value is reported as
+`L = 164619484011542148401456026519 / 6584959359641412873073654946758393856`,
+approximately `2.499931662759823e-8`. It is a reported certified lower-bound
+value, **not the true minimum**, not E_gpu and not proof of binary32 safety.
+The actual certificate must identify the bounded polynomial, norm versus
+squared-norm units, original/packed interpretation and covered domain before L
+can be used; section 6.4 forbids silently treating it as delta_source.
+
+These are supplied source-owner receipts, not a Halcyon replay or inspection of
+private execution bytes. Daedalus independently checked rational values of two
+exact witnesses and their comparison with 1/256, not the private execution
+dataset. The source results supersede the earlier queued/no-result checkpoint
+for Vera’s original-source same-centroid six-coefficient feasibility study; they do not
+establish full source or backend acceptance. Halcyon opens no private assets.
 
 The reported original size exceeds current admission limits in the existing
 whole-geometry route. The per-parent byte/vertex/index counts, packet sizing,
@@ -146,7 +182,7 @@ remains applicable; splitting packets cannot bake or duplicate a placement.
 ## 3. Live-source conflicts and required coordinated adoption
 
 The implementation baseline inspected at `3fea4fc8` was requalified unchanged
-at candidate revision `baba7997`. Source references identify the current
+at candidate revision `3ca53fdf`. Source references identify the current
 mechanism, not an implemented extension or a promise that line numbers persist.
 
 | Current owner | Verified behavior | Proposed R030 distinction |
@@ -157,7 +193,7 @@ mechanism, not an implemented extension or a promise that line numbers persist.
 | [geometry.rs](../../src/three_d/geometry.rs), 962–1037 | `certified_capture_bounds` requires original elements = render elements, whole triangle certificate count and complete signed corners; counts source/certificate bytes and verification items | The old equality stays for the old operation; the distinct set proves aggregate coverage and exact per-range mapping against one complete parent |
 | [geometry.rs](../../src/three_d/geometry.rs), 1580–1628 | Local loop triangle is currently the original absolute triangle; original signed corners use `3*triangle+k` | New packet checks must explicitly translate local triangle to absolute `start+local`, including every signed-corner lookup |
 | [geometry.rs](../../src/three_d/geometry.rs), 1313–1362, 1676, 1728, 1758–1759 | `derived_source_frame` requires an outward-certified nonzero UV determinant; mapped C/A/B call it | MikkUvSingular requires exact determinant zero, preserves original smooth/Mikk data, and never calls or fabricates that invertible-UV derivation |
-| [geometry.rs](../../src/three_d/geometry.rs), 1642–1647, 1699–1707, 1763–1805 | Current mapped input requires equal corner signs and exact source/render signs; NormalOnly refuses mapped input; mapped frames check all nine independent cross pairs against at least 1/16 | Keep the original guards for old A/B/C; only the proposed exact-zero route preserves individual original signs and uses the same-centroid six-control certificate, without relabeling mixed Mikk output invalid |
+| [geometry.rs](../../src/three_d/geometry.rs), 1642–1647, 1699–1707, 1763–1805 | Current mapped input requires equal corner signs and exact source/render signs; NormalOnly refuses mapped input; mapped frames check all nine independent cross pairs against at least 1/16 | Keep these original guards for old A/B/C; only the proposed exact-zero route uses individual original signs, a rigorously positive source-derived norm bound and the separate E_gpu condition; a six-control certificate is optional sufficient evidence, not a universal 1/16 floor |
 | [pbr.rs](../../src/three_d/pbr.rs), 899–931 | Normal vec3 and tangent vec4 both use perspective-centroid interpolation; local GS uses their XYZ and B is interpolated tangent.w times cross(N,T), with no sign(w) or division by w | Model the same ideal centroid weights, retain each source corner sign and certify the resulting frame/map domain; finite GPU arithmetic remains a separate evidence obligation |
 | [context.rs](../../src/three_d/context.rs), 29–110 | Finite policy includes per-mesh bytes/vertices/indices, resident geometry, CPU source/cache, uploads, packet counts and retained generations | Distinguish bounded whole-parent CPU capture from each bounded render mesh while charging aggregate and overlapping ownership |
 
@@ -170,8 +206,11 @@ section 7.2's existing source proof permits independent normal/tangent weights.
 The opt-in qualification must expressly select common ideal centroid weights and
 interpolated signed w for the new route, without altering old A/B/C obligations,
 their nine-independent-pair proof or NormalOnly. It must distinguish the unit
-N/T frame from the possibly non-unit B=w*cross(N,T). Recording these conflicts
-does not amend R024 or the current geometry guards now.
+N/T frame from the possibly non-unit B=w*cross(N,T). The new exact-zero source
+class also needs an explicit source-specific positive-margin qualification,
+not the old 1/16 condition reapplied to every new face. Original A/B/C retain
+their accepted independently weighted 1/16 obligations and signed-frame rules.
+Recording these conflicts does not amend R024 or current geometry guards now.
 
 HAL355 section 8.2 still requires each GPU packet to draw its entire own geometry
 once with zero base vertex/first index/first instance and one instance. R030
@@ -349,15 +388,18 @@ Required evidence for each eligible triangle is:
    within one original triangle. Preserve those individual signs bit-for-bit in
    their render corners, including necessary source-corner seam duplication.
    Neither vertex splitting nor packet construction may flip or homogenize them.
-4. The actual packed same-centroid six-control certificate in section 6.4,
-   independently established by the producer and checked by Halcyon. Source and
-   render normals keep the original smooth interpretation; they are not replaced
-   with geometric face normals or an arbitrary basis. Failure of this sufficient
-   test has the restricted evidentiary meaning in section 6.6.
+4. An independently established, Halcyon-checkable strictly positive source bound
+   on the actual packed same-centroid cross polynomial over the complete covered
+   simplex, with explicit source interpretation and error units. Section 6.4's
+   global or patchwise six-control witness is optional sufficient evidence, not
+   a fixed 1/16 requirement. Another complete finite certificate needs separate
+   Daedalus selection and qualification under section 6.6. Source/render normals
+   keep the original smooth interpretation, without a substituted geometric frame.
 5. The original normal-map role, normal scale, mapping, encoding, mip/sampler
    generations and normal-domain source certificates under R024/R028, without
    omissions or new default/fallback meaning, including the positive sampled-qz
-   obligation and finite numerical qualifications in section 6.5.
+   obligation in section 6.5. Section 6.7's separate finite-error inequality and
+   definedness certificate is mandatory before the new mapped frame is runnable.
 
 This route does not assert an invertible UV Jacobian, increasing-u/v basis,
 dPdu/dPdv or UV-derived orientation sign. It does not call `derived_source_frame`
@@ -374,7 +416,7 @@ mixed-sign source triangle is not such an error. The 27,448 Bed triangles remain
 an OPEN measured frame/normal-domain acceptance gate; unknown witnesses are not
 silently converted into success or a finding of actual source degeneracy.
 
-### 6.4 Exact same-centroid six-control sufficient certificate
+### 6.4 Source-derived positive bound and optional six-control certificate
 
 The unchanged shader's normal vec3 and tangent vec4 declarations both use
 `@interpolate(perspective,centroid)` and the vertex stage passes their original
@@ -398,30 +440,62 @@ sum_i a_i^2 + sum_{i<j} 2*a_i*a_j = (sum_i a_i)^2 = 1
 There are exactly six cross controls: C_00,C_11,C_22,C_01,C_02,C_12. The
 off-diagonal controls are symmetric **averages**, not independent cross pairs.
 The six polynomial weights above are nonnegative and sum to one. A mathematically
-UNIT witness b must outward-certify `b dot C >= 1/16` for **each of these six**
-actual packed-coefficient vectors. Therefore `b dot cross(n(a),t(a)) >= 1/16`
-throughout the exact barycentric simplex. In particular n,t and their cross are
-nonzero and the unchanged local GS operation has
-`|g|=|n cross t|/|n| >= 1/(16*M_N)` for a finite certified positive upper norm
-`M_N >= max_i |N_i|`; retain the corresponding positive finite M_T and all
-original-direction normalization/packing enclosures.
+UNIT witness b may outward-certify `b dot C_ij >= delta > 0` for each of these
+six actual packed-coefficient vectors. Delta is an independently checked finite
+positive source bound, not a universal constant, user tolerance or chosen
+epsilon. The convex identity then proves `b dot C(a) >= delta` and hence
+`|C(a)| >= delta` throughout the simplex, where `C(a)=cross(n(a),t(a))`.
 
-The producer supplies the source-bound witness, six actual coefficient vectors
-or their exact derivation, outward lower bounds, norm bounds and proof revisions.
-Halcyon independently checks original/corner/packed association, every coefficient
-and bound, and witness representation/normalization errors. Treating an
-uncertified rounded cross or average as exact, checking just the three diagonal
-controls, or trusting a Boolean, digest or a fragment grid is insufficient.
+Finite source-only barycentric patches are also permissible. Their certificate
+must prove exact complete coverage of the original simplex, disjoint interiors
+and explicit coverage/ownership of every shared boundary and vertex. On EVERY
+patch, independently certify a UNIT b_patch and positive delta_patch with
+`b_patch dot C(a) >= delta_patch` throughout that patch, using its actual exact
+restriction of the original polynomial and outward bounds. No uncovered region,
+sample grid or guessed equality of different source coefficients qualifies.
+The source-derived aggregate `delta_source = min_patch(delta_patch) > 0` then
+bounds `|C(a)|` everywhere in the covered source domain. A single global witness
+is the one-patch case. These are proof subdomains only: no physical triangle,
+render packet, Mikk neighborhood or original corner is split or changed by them.
 
-This is a sufficient source certificate for a common ideal centroid, not a claim
-that the GPU computes identical intermediate weights or exact real arithmetic.
+Every consumed delta_source must be a rigorous finite positive lower bound on
+the **norm** `|C(a)|` for its explicitly associated face/domain. A differently
+represented certificate must supply a checked conversion in matching units:
+for example, if it bounds `|C(a)|^2 >= L > 0`, a certified norm lower bound must
+satisfy `0 < delta_source <= sqrt(L)` with all representation errors included.
+A value bounding a squared norm cannot be directly compared with a norm error.
+The reported L in section 1 does not name its certificate polynomial/units by
+its numeric value alone; those source records must resolve that association.
+Neither that L nor any reported minimum is an automatically selected GPU margin.
+
+With the actual positive norm bound, n,t and their cross are nonzero and the
+unchanged ideal local GS operation has `|g| >= delta_source/M_N`, for a finite
+certified positive upper norm `M_N >= max_i |N_i|`. Retain a finite certified
+positive upper norm `M_T >= max_i |T_i|`, original-direction normalization/packing
+enclosures and the quantitative bounds needed for every actual division/
+normalization. Strict source positivity is not by itself proof that finite f32
+execution is safe.
+
+The producer supplies the source-bound witnesses, actual coefficient derivations,
+every patch and its exact coverage association when used, positive lower bounds,
+norm bounds and proof revisions. All proof metadata and finite verification work
+remain charged under section 7. Halcyon independently checks original/corner/packed
+association, every coefficient/bound, coverage and witness representation/
+normalization errors. On the optional six-control route, treating an uncertified
+rounded cross or average as exact, checking just the three diagonal controls,
+or trusting a Boolean, digest or a fragment grid is insufficient.
+
+This is an optional sufficient source certificate for a common ideal centroid,
+not a claim that the GPU computes identical intermediate weights or exact real arithmetic.
 Actual f32 interpolation, clipping, normalization, GS, transform and sampling
 behavior still needs its own source/host and supported-backend error evidence.
 No arbitrary numerical epsilon or blanket GPU guard is selected here. The
 certificate cannot be transferred to different interpolation qualifiers/points.
-The old nine-independent-pair obligations for adopted R024 A/B/C remain binding;
-the six-control route becomes lawful only through its coordinated opt-in S1
-qualification, not by treating the old independent weights as already equal.
+There is no universal 1/16 lower norm or projection requirement on this new
+exact-zero route. The old independently weighted nine-pair and 1/16 obligations
+for adopted R024 A/B/C remain binding. Only the coordinated opt-in S1 qualification
+could activate the new source-derived margin rule; it does not assert that the
+old independent-weight source proof already used equal weights.
 
 ### 6.5 Interpolated sign and mapped-normal legitimacy
 
@@ -454,22 +528,69 @@ normal-scale, mip/filter, shader or positive-Z threshold is changed.
 
 ### 6.6 A failed sufficient test is not degeneracy proof
 
-Failure to establish a six-control witness is not proof that
+Failure to establish a global or patchwise six-control witness is not proof that
 cross(n(a),t(a)) vanishes for any actual ideal centroid weights. The earlier
 nine-pair search and its 142 not-found cases establish no such impossibility
-either. Record the original triangle, the exact coefficients/bound evidence and
-the unproved certificate obligation, without falsely classifying genuine mixed
-signed Mikk output as invalid source.
+either. Nor are the 206 finite-budget-unresolved cases invalid authoring or proved
+zeros. The supplied 1,686 exact witnesses below squared norm 1/256 refute the
+former universal 1/16 margin, not positivity itself. Record original attribution,
+exact coefficients, certificate polynomial/units, domain/coverage and bound
+evidence, without falsely classifying genuine signed Mikk output invalid.
 
 For an unresolved face the remaining possible source-proof obligation is to
-independently certify the positive quadratic `b dot cross(n(a),t(a))` over the
-exact barycentric simplex with a complete finite owner-selected method and
-qualified quantitative bounds, or return an attributable refusal for lack of
-an established certificate. No such additional method, search budget, revised
-margin or runtime fallback is selected by this document. No unlimited search,
-tangent replacement, sign repair, mesh change or assumption that Bed qualifies
-is permitted. The selected six-control test is not silently expanded into an
-implementation of an unselected alternative proof method.
+independently certify `C(a)` nonzero over the exact simplex and derive an actual
+positive quantitative norm bound with a complete finite method separately
+selected and qualified by Daedalus, or return an attributable refusal for lack
+of an established certificate. The optional projection-witness route is not
+mandatory when such another certificate is lawfully selected and verified.
+The reported exact rational Bernstein source positives are evidence, not automatic
+adoption or implementation of that verifier in Halcyon. A nonzero claim without
+an independently certified usable delta_source does not satisfy section 6.7.
+
+No additional algorithm, expanded search/subdivision budget, new numerical floor
+or runtime fallback is selected here. Preserve and report the exact unresolved
+source domains; do not continue widening brute force by default. No tangent or
+sign repair, mesh change, omitted normal role or assumption that Bed qualifies
+can close a missing source certificate or backend margin.
+
+### 6.7 Separate finite-error and definedness gate
+
+An exact positive source certificate is NOT a runnable-profile or GPU safety
+certificate. The new mapped frame is not runnable unless a separate independently
+certified finite worst-case E_gpu establishes actual nonzero/defined execution
+on the declared source/currentness and supported-backend domain. Require
+`0 <= E_gpu < delta_source` with matching norm units and the same covered domain.
+
+The certificate must explicitly relate the bound to the actual unchanged f32
+centroid N/T interpolation, clipping, cross/separation, dot/projection/GS,
+normalization, host transforms and normal sampling. It must propagate the real
+source scales, upper/lower bounds and arithmetic errors into a comparison with
+the same `|C|` norm quantity. Do not directly sum unrelated errors in different
+units or compare E_gpu to a squared-norm L. In matching norm units the reverse
+triangle inequality gives residual separation at least `delta_source-E_gpu>0`;
+the full certificate must also establish every actual denominator, normalization
+and mapped-vector operation finite and defined, including the separate positive
+sampled-qz/filter premise and any overflow/underflow behavior.
+
+C is a source proof polynomial, not a new shader output or hidden GPU telemetry.
+Bounding only a hypothetical computed cross while ignoring the shader's actual
+GS arithmetic does not qualify. Bind all source/packed/proof revisions, individual
+signs, normal-scale/mip/filter domain, actual host/placement transforms, shader/
+compiler/capability/backend class and applicable target/view domain to the error
+certificate. Current input/lease/Device checks stay in their existing owners.
+No full per-FOV CPU GPU simulator, proof replay, readback admission or new runtime
+service is authorized by this documentary condition.
+
+E_gpu must come from an independently computed/observed certificate with declared
+coverage and rigorous finite-error interpretation, never a guessed tolerance,
+epsilon, clamp, observed sample maximum called worst-case, or sampling-only
+claim. Representative N1/N4 observations remain necessary under R028 but do not
+alone prove a bound over an unsampled continuous domain. This is not a universal
+precision theorem for arbitrary drivers. Missing domain coverage, a missing bound,
+incompatible units or failure of the strict inequality leaves **S3 BLOCKED** and
+the new mapped-frame run unqualified. The reported value near 2.5e-8 proves no
+binary32 safety. Preserve the real 13-level sampled-qz/filter gate and full R027
+radiance certificate; neither is discharged by cross-norm positivity.
 
 ## 7. Finite capacity and accounting before effects
 
@@ -599,8 +720,10 @@ Existing applicable source errors remain exact. The new ingress additionally
 distinguishes malformed/incomplete coverage, foreign/stale parent, global/local
 mapping mismatch, certificate identity/range mismatch, wrong role/frame route,
 unproved exact-zero predicate, incomplete canonical Mikk provenance/output and
-unestablished six-control or sampled-normal certificate. Record control identity
-(i,j) and exact bound evidence when available. Mixed valid original corner signs
+unestablished source-positive or sampled-normal certificate and missing/failed
+finite-error coverage or inequality. Record optional control/patch identity,
+actual delta_source, polynomial/units, E_gpu/domain and exact bound evidence when
+available. Mixed valid original corner signs
 and interior w=0 are not errors by themselves. Distinguish genuinely invalid
 data from a sufficient proof not established; neither a failed witness search
 nor a capacity/arithmetic/allocation refusal proves the original mesh invalid
@@ -611,13 +734,16 @@ or permits publishing a reduced source.
 | Illustrative parent T=8, ranges (0,3),(3,5), exact local/global maps and valid per-triangle certificates | One complete admitted set if all finite resources and later target checks pass; packet 1 local triangle 0 remains original triangle 3 |
 | Same exact parent/set and a changed FOV | Reuse checked immutable source; perform actual changed host/target and required current R025 work, with no source/Mikk/GPU-model proof replay |
 | Positive-area exact-zero-UV triangle, genuine no-normal-map material, valid NormalOnly certificate | Use the unchanged absent-normal semantics; retain every triangle and other role requirements |
-| Positive-area exact-zero-UV mapped triangle, real complete Mikk corners with uniform OR mixed signs, qualifying six-control and full sampled-normal certificates | Eligible only for the proposed MikkUvSingular ingress after adoption and actual source/backend checks; no face-constant-sign premise or claim that Bed already qualifies |
+| Positive-area exact-zero-UV mapped triangle, exact original Mikk signs, a certified source-specific norm lower bound and full sampled-normal/error certificates | Eligible only after coordinated adoption and validated E_gpu<delta_source plus all actual source/target checks; no fixed new-route 1/16 floor or claim that Bed already qualifies |
 | Ranges (0,3),(4,4) for T=8, overlapping ranges, omitted tail or swapped packet order | Refuse complete set; never return a valid-looking prefix or fabricated complete original |
 | Packet certificate uses local triangle 0 instead of absolute start, or sources signed corner 3*l+k from a nonzero-start packet | Exact original-association refusal before publication |
 | Normal texture present but NormalOnly submitted; nonzero/inconclusive UV determinant labeled MikkUvSingular | Refuse wrong route; preserve original role and existing A/B/C checks |
 | Mikk directions missing/zero/nonfinite, a corner w outside {-1,+1}, or render w differing from its actual original corner | Exact source-qualified refusal; a valid within-triangle sign mixture is not a sign mismatch and must not be homogenized |
 | Interpolated w(a)=0 with qualified qz>0 and an established frame certificate | The ideal mapped-vector norm remains positive by section 6.5; do not add sign(w), divide by w or invent a zero-sign refusal |
-| A six-control bound/witness is unestablished on an otherwise genuine source face | Attributed certificate-not-established evidence, not proof of barycentric degeneracy; section 6.6's separately owner-selected complete finite proof or refusal is required |
+| A global six-control witness is unestablished on an otherwise genuine source face | Not a mandatory projection-witness failure when a lawfully selected complete alternative or verified finite patch certificate proves source positivity; if no source certificate is established, retain exact unresolved attribution, not a degeneracy claim |
+| Reported exact witness has squared cross norm below 1/256 but a complete source certificate proves strict positivity | Reject the former universal 1/16 new-route requirement, not the authored triangle; the source-derived bound still needs the separate matching-unit E_gpu condition |
+| One of 206 source faces remains unresolved under its finite proof budget | Missing source evidence for complete Bed, not a proved zero, a reason to omit the face or permission for unlimited search |
+| Source norm positivity is certified but E_gpu is unavailable, in incompatible units or not strictly below delta_source | S3 blocked and new mapped-frame run unqualified; source positivity and a small reported L do not imply finite f32/Metal safety |
 | Different original bytes behind an unchanged identity/proof generation, or wrong/retired Context | Refuse changed/stale/foreign capture; no inherited proof; apply existing old-front versus terminal-withdrawal rules |
 | Parent/set/old-generation aggregate exceeds a finite limit though each packet fits | Typed full-candidate capacity refusal with compatible old front intact |
 
@@ -650,7 +776,8 @@ certificate, shrink a shadow budget or produce a new-light/old-map mixture.
 R028 source normal/mip/cell/sampler/UV requirements and controlled derivative-valid
 sampling remain unchanged except the expressly proposed singular-route source
 qualification in section 6. The full positive sampled-qz premise and its finite
-numerical/backend evidence must be established, not inferred from level 0.
+numerical/backend evidence, including section 6.7's strict source-margin/error
+condition, must be established, not inferred from level 0 or source positivity.
 R025's `shader_source_with_material(PBR_WGSL)` composition retains the actual
 same-centroid normal/tangent and interpolated-w evaluation. There is no shader
 substitution to make this proof pass. No arbitrary sampled-UV replacement, source
@@ -669,7 +796,7 @@ unchanged. R030 geometry success does not complete R029 material admission.
 | **INV-R030-MIKK:** canonical Mikk signed corners come from one full original primitive and retain inputs/configuration/revisions and each exact individual corner sign | **FORBID-R030-MIKK:** no per-packet generation, fabricated tangent, mixed-sign erasure/repair, unproved generator output or changed source normals |
 | **INV-R030-ROLE:** genuine absence uses NormalOnly; actual normal presence remains mapped with its true texture/certificate dependencies | **FORBID-R030-ROLE:** no invalid/present normal map relabeled absent, omitted or replaced by a dummy role |
 | **INV-R030-SINGULAR:** MikkUvSingular requires exact original UV determinant zero, positive face area and fully qualifying source/packed frames | **FORBID-R030-SINGULAR:** no epsilon, inconclusive-zero classification, invented derivative, nonzero-UV escape or implicit C fallback |
-| **INV-R030-FRAME:** the exact-zero route preserves original/render normalization and individual signs, independently checks the common-centroid six-control proof and full sampled-normal premise; old A/B/C obligations remain unchanged | **FORBID-R030-FRAME:** no invented uniform sign, independent-nine requirement on the new route, unqualified common-weight/GPU claim, diagonal-only check, rounded midpoint, copied validity flag or assumed Bed frame success |
+| **INV-R030-FRAME:** the exact-zero route preserves original/render normalization and individual signs, independently verifies a source-specific positive cross-norm bound, matching-unit E_gpu<delta_source and the full sampled-normal premise; old A/B/C 1/16 obligations remain unchanged | **FORBID-R030-FRAME:** no invented uniform sign, universal 1/16 or independent-nine requirement on the new route, guessed error/epsilon floor, unqualified common-weight/GPU claim, copied validity flag or assumed Bed frame success |
 | **INV-R030-FINITE:** parent, packets, transient conversion, aggregate GPU/CPU/uploads and all retained generations have checked finite bills | **FORBID-R030-FINITE:** no unlimited parent, per-packet-only aggregate claim, uncharged copy/staging, cap invention or hidden streaming work |
 | **INV-R030-ATOMIC:** complete set admission and complete truthful target publication are distinct atomic owner operations | **FORBID-R030-ATOMIC:** no exposed source prefix, partial Image, publication before all required packets or false GPU completion |
 | **INV-R030-CURRENTNESS:** exact Context/source/proof/target generations and leases govern reuse, successors and retirement | **FORBID-R030-CURRENTNESS:** no stale/foreign capture promotion, early free, in-place mutation, strong cycle or old front relabeled current |
@@ -685,7 +812,7 @@ must map these claims to exact filters in existing owner modules before executio
 |---|---|
 | [three_d_geometry.rs](../../src/tests/three_d_geometry.rs) | Whole original versus complete multi-packet corner enumeration for unindexed/U16/U32, nonzero starts, seam duplicates, absolute certificate/sign indexing, exact ordered reconstructed P/N/UV/material association, and deterministic hole/overlap/map/refusal evidence |
 | [three_d_context.rs](../../src/tests/three_d_context.rs) | One checked parent capture across packets/FOV, no full-copy/scan multiplication, per-packet plus aggregate/old-generation charges, failed final child rollback, live/wrong/retired Context, source/proof successors and release only after real leases close |
-| Geometry/context public ingress | Unchanged old whole-original admission/refusals; genuine absent NormalOnly with zero UV; mapped exact-zero MikkUvSingular with real uniform and mixed signed corners, six quadratic controls and full sampled-normal evidence; nonzero A/B/C unchanged; exact original triangle/corner/control attribution for failed or unestablished evidence |
+| Geometry/context public ingress | Unchanged old whole-original admission/refusals; genuine absent NormalOnly; exact-zero MikkUvSingular with original uniform/mixed signs and rigorously positive source norm bounds from optional global/patch witnesses or another separately selected finite certificate; matching-unit strict error condition and complete sampled-normal evidence; old A/B/C 1/16 unchanged |
 | [three_d_viewport.rs](../../src/tests/three_d_viewport.rs) | Real N1/N4 cold and warm complete sets, source/view/serial/material/parent/set association, multi-SurfaceId, failed successor old-front truth, no partial publication and actual current shadows/FP16/ordinary Image |
 | [three_d_raster.rs](../../src/tests/three_d_raster.rs) and [three_d_backend.rs](../../src/tests/three_d_backend.rs) | Existing unchanged centroid normal/tangent/sign layout and normal/mip/Mask paths, independently predicted mixed-sign/interior-w=0 and packet-boundary discriminators, actual main/shadow draw coverage and Device limits; no new shader or mandatory per-view GPU-model proof |
 | Original consumer, separately authorized | Complete original five-primitive Bed source/Mikk/certificate/range/resource receipt, then actual N1/N4 full source-to-shadow/scene/tone/FP16/Image and eventual native JC appearance; no asset substitution or private source transfer |
@@ -698,19 +825,25 @@ must use independently declared predictions and owner-authorized criteria;
 source equality alone is not an assertion of measured GPU bit equality.
 
 Future geometry/context proof must independently expand the six-control identity
-and show its nonnegative unit-sum weights on the exact simplex, actual packed
-coefficient/witness checks and preserved per-global-corner signs. Include the
-reachable distinction between a valid sign mixture and an invalid source sign,
-and a common-centroid frame whose six-control proof is not an independent-nine
-claim. A failed sufficient certificate is not silently relabeled exact degeneracy.
+and its nonnegative unit-sum weights, verify any consumed positive source delta
+and actual packed coefficients, and check exact complete coverage and all bounds
+of finite proof patches. Verify norm-versus-squared-norm conversion, certificate
+domain/currentness, the strict E_gpu<delta_source condition and actual definedness.
+Preserve per-global-corner signs and old A/B/C 1/16 tests. A failed optional
+projection witness, a below-1/16 source norm or a finite proof-budget exhaustion
+is not silently relabeled exact degeneracy or repaired source.
 
-The supplied canonical Bed corner output is not yet a complete accepted frame
-receipt. The zero-UV subset still needs measured six-control feasibility with
-exact original attribution, complete real 13-level/filtered/normal-scale qz
-source qualification and actual supported-backend observations. The named
-one-source feasibility task in section 1 has no observed result at this cut;
-do not infer counts from queued delivery or the old nine-pair search. Do not
-replace unresolved real triangles by a simpler synthetic success, invent thresholds or
+The supplied canonical output, numerical search and exact source follow-up in
+section 1 are not a complete accepted runnable frame receipt. All 25,007 numeric
+candidates still need their actual independent source-bound verification; the
+reported 2,235 positives need attributable complete certificate/coverage/units
+for lawful consumption; 206 source domains remain unresolved. The 1,686 strict
+sub-1/256 squared-norm witnesses are not zero proofs, and the reported L is not
+a GPU margin. Do not add overlapping evidence categories into a fabricated full
+qualified-face count. Complete real 13-level/filtered/normal-scale qz evidence,
+actual matching-unit finite-error coverage and independently qualified backend
+observations remain required. Do not widen brute force, replace unresolved real
+triangles by a simpler synthetic success, invent thresholds or
 silently update negative tests to weaken A/B/C. Genuine normal absence and true
 mapped zero-UV are separate positive claims. Preserve source/radiance, current
 R025 work and R027 lifetime tests; unchanged-input and FOV checks must show no
@@ -720,13 +853,14 @@ new source scans or obsolete per-view GPU-model sweeps.
 
 | Gate | Required owner decision/evidence | Present disposition |
 |---|---|---|
-| S1 coordinated scope | Adopt the typed parent/set and exact-zero MikkUvSingular common-centroid/signed-interpolation/six-control semantics, explicitly qualifying R024's nonzero UV, uniform signs and independent-weight scopes as in section 3, while preserving old operations | NOT ADOPTED; this document is the corrected S0 candidate |
+| S1 coordinated scope | Adopt the typed parent/set and exact-zero MikkUvSingular source-derived positive-bound/common-centroid/signed-interpolation and finite-error semantics, explicitly qualifying only that new source class while preserving old R024 A/B/C 1/16, signs and independent weights | NOT ADOPTED; this document is the corrected S0 candidate |
 | Finite effective profile | Select concrete parent/set/packet/certificate/work/CPU/transient/GPU/upload/retained-generation limits, ledger mapping and actual Device ceilings from the complete source/resource bill | OPEN FOR DAEDALUS DECISION before S2; no numeric caps selected here |
-| Source/frame acceptance | Independently attributed whole-original canonical Mikk data, exact-zero predicate, retained individual mixed/uniform signs and actual six-control witnesses for the intended Bed faces; no inference from the 142 old not-found nine-pair cases | OPEN measured source gate; source output reported, corrected witness feasibility unknown |
-| Residual source-proof obligation | For a face without an established six-control certificate, an independently certified positive quadratic on the exact barycentric simplex using a complete finite owner-selected method and qualified bounds, or attributed refusal | OPEN FOR DAEDALUS DECISION if required; no alternate algorithm, margin, unlimited search or runtime fallback selected |
+| Source/frame acceptance | Actual complete original Mikk/corner data and independent positive norm bounds, exact covered domains, bound polynomial/units, revisions and retained signs for every Bed face; 25,007 numeric candidates are not all outward certified, 2,235 subset positives are source receipts and 206 are unresolved | OPEN; no complete source-qualification count or Bed admission inferred |
+| Residual source-proof obligation | Optional finite projection patches with exact complete coverage and checked positive source bounds; any other complete finite nonzero certificate and quantitative norm bound requires separate Daedalus selection/qualification | OPEN where source coverage/bounds are unestablished; no default verifier, wider brute force, new minimum or runtime fallback |
+| Source-to-GPU margin | Independently certified finite E_gpu covering the actual supported source/host/shader/backend domain with matching-unit E_gpu<delta_source and all actual shader operations finite/defined | S3 BLOCKED while absent, unverified or failing; reported L near2.5e-8 is not a GPU/f32 safety certificate |
 | Full sampled-normal and numeric domain | Complete actual 13-level/filter/sampler/normal-scale positive-qz source bound and f32/Metal interpolation/GS/mapped-normal/derivative behavior under R028; level-0 blue203..255 alone is insufficient | OPEN; symbolic nonzero proof is not source-wide numeric/backend acceptance |
 | S2 engineering | Separately authorize the exact typed public ingress and internal owner changes, generation/error mapping, full reservations/rollback and nearest-owner tests | NOT AUTHORIZED by this artifact |
-| S3 backend domain | Independently accept the declared source input/backend capability envelope from predeclared real N1/N4 observations, including singular-frame and packet/source seams, under unchanged R028 criteria | CLOSED; no universal GPU arithmetic theorem or runtime readback admission |
+| S3 backend domain | Independently accept the versioned source/backend envelope only with the validated source-to-GPU margin and necessary predeclared real N1/N4 observations, including singular-frame and packet/source seams, under unchanged R028 criteria | CLOSED and blocked without the finite-error certificate; no sampling-only worst-case claim, universal GPU theorem or runtime readback admission |
 | S4 native/product | Actual complete untouched Bed in the one native Vera PBR canvas, faithful separately admitted material response, current shadows/front/lifetime, measured performance and JC physical appearance decision | CLOSED; R029 and source/container/UI owners remain independent |
 
 Semantic closure here does not claim a finite profile, source witness or runtime
@@ -743,8 +877,10 @@ invariant/prohibition identifiers and inactive status. Review section 3 against
 `pbr.rs` 899–934 centroid/GS/interpolated-sign code and `direct_shadow.rs`
 1999–2010 composition. Independently check the six quadratic controls' expansion,
 nonnegative unit-sum weights and mapped-vector norm identity. No selected
-exact-zero clause may retain the superseded uniform-sign/independent-nine rule;
-actual old source guards and adopted A/B/C remain accurately described. Check
+exact-zero clause may retain the superseded uniform-sign, independent-nine or
+universal 1/16 rule. Check source-bound positivity, optional patch coverage,
+norm/squared-norm units and strict finite-error gating; actual old source guards
+and adopted A/B/C 1/16 remain accurately described. Check
 changed lines for whitespace and verify that all other working bytes/staged
 entries remain unchanged. No external document or private asset is required to
 interpret this candidate; parent specifications supply reference boundaries.
