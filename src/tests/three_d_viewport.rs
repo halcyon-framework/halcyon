@@ -785,8 +785,9 @@ fn consumer_pbr_source(
 fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
     use crate::three_d::mip_sampling::{
         ObjectRelativePacket3D, UvDomainContext3D, UvDomainTiming3D, capture_uv_object_intervals,
-        projection_dot_bits_for_test, qualify_uv_domain, qualify_uv_domain_with_objects,
-        qualify_uv_projection_control_for_test,
+        projection_dot_bits_for_test, projection_memo_key_for_test, qualify_uv_domain,
+        qualify_uv_domain_with_objects, qualify_uv_projection_control_for_test,
+        qualify_uv_vertex_projection_control_for_test,
     };
     let coefficients = [
         0.0,
@@ -853,10 +854,58 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
         shadow_face: None,
     };
     let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
-    for indices in [
-        GeometryIndices::Unindexed,
-        GeometryIndices::U16(vec![0, 1, 2, 0, 1, 2].into()),
-        GeometryIndices::U32(vec![3, 4, 5, 0, 1, 2].into()),
+    let relative_bits = [[0.0_f64.to_bits(); 2]; 4];
+    assert!(projection_memo_key_for_test(
+        0,
+        relative_bits,
+        0,
+        relative_bits
+    ));
+    assert!(!projection_memo_key_for_test(
+        0,
+        relative_bits,
+        128,
+        relative_bits
+    ));
+    let mut signed_zero = relative_bits;
+    signed_zero[0][0] = (-0.0_f64).to_bits();
+    assert!(!projection_memo_key_for_test(
+        0,
+        relative_bits,
+        0,
+        signed_zero
+    ));
+    let mut changed_endpoint = relative_bits;
+    changed_endpoint[3][1] = f64::from_bits(1).to_bits();
+    assert!(!projection_memo_key_for_test(
+        0,
+        relative_bits,
+        0,
+        changed_endpoint
+    ));
+    for (kind, indices, hits, misses, rows) in [
+        ("unindexed", GeometryIndices::Unindexed, 0, 0, 24),
+        (
+            "u16_repeated",
+            GeometryIndices::U16(vec![0, 1, 2, 0, 1, 2].into()),
+            3,
+            3,
+            12,
+        ),
+        (
+            "u32_unique",
+            GeometryIndices::U32(vec![3, 4, 5, 0, 1, 2].into()),
+            0,
+            6,
+            24,
+        ),
+        (
+            "u32_repeated",
+            GeometryIndices::U32(vec![3, 4, 5, 3, 4, 5].into()),
+            3,
+            3,
+            12,
+        ),
     ] {
         let geometry = context
             .register_pbr_geometry(
@@ -905,6 +954,40 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             expected
         );
         assert!(memo.is_complete());
+        for coefficient in [
+            0.0,
+            -0.0,
+            f32::from_bits(1),
+            -f32::from_bits(1),
+            f32::from_bits(0x007f_ffff),
+            -f32::from_bits(0x007f_ffff),
+        ] {
+            let mut projection = identity;
+            projection[3][0] = coefficient;
+            let reference = qualify_uv_vertex_projection_control_for_test::<false>(
+                &geometry,
+                identity,
+                projection,
+                (192, 128),
+                [1024; 2],
+                at,
+                Some(&memo),
+                None,
+            );
+            assert_eq!(
+                qualify_uv_vertex_projection_control_for_test::<true>(
+                    &geometry,
+                    identity,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    at,
+                    Some(&memo),
+                    None
+                ),
+                reference
+            );
+        }
         for fov in [52.0_f32, 48.0, 44.0, 48.0] {
             let mut projection = identity;
             projection[0][0] = 1.0 / (0.5 * fov.to_radians()).tan();
@@ -946,6 +1029,74 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 full
             );
             assert!(full.is_ok());
+            let mut no_memo = UvDomainTiming3D::default();
+            assert_eq!(
+                qualify_uv_vertex_projection_control_for_test::<false>(
+                    &geometry,
+                    identity,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    at,
+                    Some(&memo),
+                    Some(&mut no_memo)
+                ),
+                full
+            );
+            assert_eq!(record.counts, no_memo.counts);
+            assert_eq!(
+                (
+                    record.projection_memo_hits,
+                    record.projection_memo_misses,
+                    record.projection_dot_calls
+                ),
+                (hits, misses, rows)
+            );
+            assert_eq!(no_memo.projection_dot_calls, 24);
+            assert_eq!(record.projection_memo_collisions, 0);
+            std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                "R028_INDEXED_PROJECTION_COUNTS kind={kind} fov={fov} corners=6 hits={hits} misses={misses} rows={rows} reference_rows=24 collisions=0 summary_equal=true\n")).unwrap();
+            let mut vertex_samples = [[std::time::Duration::ZERO; 128]; 2];
+            for iteration in 0..128 {
+                for mode in [iteration & 1, 1 - (iteration & 1)] {
+                    let geometry = std::hint::black_box(&geometry);
+                    let projection = std::hint::black_box(projection);
+                    let start = std::time::Instant::now();
+                    let result = if mode == 0 {
+                        qualify_uv_vertex_projection_control_for_test::<false>(
+                            geometry,
+                            identity,
+                            projection,
+                            (192, 128),
+                            [1024; 2],
+                            at,
+                            Some(&memo),
+                            None,
+                        )
+                    } else {
+                        qualify_uv_vertex_projection_control_for_test::<true>(
+                            geometry,
+                            identity,
+                            projection,
+                            (192, 128),
+                            [1024; 2],
+                            at,
+                            Some(&memo),
+                            None,
+                        )
+                    };
+                    vertex_samples[mode][iteration] = start.elapsed();
+                    assert_eq!(result, full);
+                }
+            }
+            for (mode, mut values) in vertex_samples.into_iter().enumerate() {
+                values.sort_unstable();
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                    "R028_INDEXED_PROJECTION_TIMING kind={kind} fov={fov} mode={} calls=128 triangles_per_call=2 corners_per_call=6 internal_clocks=false min_ns={} median_low_ns={} median_high_ns={} p95_ns={} max_ns={} sum_ns={}\n",
+                    if mode == 0 { "reference" } else { "memo" }, values[0].as_nanos(),
+                    values[63].as_nanos(), values[64].as_nanos(), values[121].as_nanos(),
+                    values[127].as_nanos(), values.iter().copied().sum::<std::time::Duration>().as_nanos())).unwrap();
+            }
             let mut scalar_timing = UvDomainTiming3D::default();
             let scalar = qualify_uv_projection_control_for_test::<false>(
                 &geometry,
@@ -1013,7 +1164,7 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                     record.object_corner_reuses,
                     record.projection_dot_calls
                 ),
-                (0, 6, 24)
+                (0, 6, rows)
             );
         }
         for case in 0..6 {
@@ -1037,6 +1188,19 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 key,
             );
             let mut record = UvDomainTiming3D::default();
+            assert_eq!(
+                qualify_uv_vertex_projection_control_for_test::<false>(
+                    &geometry,
+                    object,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    key,
+                    Some(&memo),
+                    None
+                ),
+                full
+            );
             assert_eq!(
                 qualify_uv_projection_control_for_test::<false>(
                     &geometry,
@@ -1146,6 +1310,117 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             .is_err()
         );
         assert!(!memo.is_complete());
+    }
+    let table_bytes = crate::three_d::mip_sampling::projection_memo_table_bytes_for_test();
+    let collision_geometry = context
+        .register_pbr_geometry(
+            PbrGeometrySource3D::try_new(
+                (0..22)
+                    .flat_map(|_| r028_quad([1.0; 2], [0.0; 2]))
+                    .collect(),
+                GeometryIndices::U32(vec![0, 1, 2, 129, 128, 131, 0, 1, 2, 129, 128, 131].into()),
+            )
+            .unwrap(),
+            None,
+        )
+        .unwrap();
+    let collision_geometry = context.lease_pbr_geometry(&collision_geometry).unwrap();
+    let mut collision_count = UvDomainTiming3D::default();
+    let reference = qualify_uv_vertex_projection_control_for_test::<false>(
+        &collision_geometry,
+        identity,
+        identity,
+        (192, 128),
+        [1024; 2],
+        at,
+        None,
+        None,
+    );
+    assert_eq!(
+        qualify_uv_vertex_projection_control_for_test::<true>(
+            &collision_geometry,
+            identity,
+            identity,
+            (192, 128),
+            [1024; 2],
+            at,
+            None,
+            Some(&mut collision_count)
+        ),
+        reference
+    );
+    assert!(reference.is_ok());
+    assert_eq!(
+        (
+            collision_count.projection_memo_hits,
+            collision_count.projection_memo_misses,
+            collision_count.projection_memo_collisions,
+            collision_count.projection_dot_calls
+        ),
+        (2, 10, 6, 40)
+    );
+    std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+        "R028_INDEXED_PROJECTION_COLLISIONS entries=128 table_bytes={table_bytes} corners=12 hits=2 misses=10 collisions=6 rows=40 reference_rows=48 summary_equal=true\n")).unwrap();
+    for index_kind in [16, 32] {
+        for missing_uv in [true, false] {
+            let mut vertices = r028_quad([1.0; 2], [0.0; 2]);
+            let mut projection = identity;
+            if missing_uv {
+                vertices[5].uv0 = None;
+            } else {
+                for v in &mut vertices {
+                    v.position = point(v.position.x() * 0.25, v.position.y() * 0.25, 0.0);
+                }
+                vertices[5].position = point(-2.0, 0.25, 0.0);
+                projection[0][0] = f32::MAX;
+            }
+            let indices = if index_kind == 16 {
+                GeometryIndices::U16(vec![0, 1, 2, 0, 2, 5].into())
+            } else {
+                GeometryIndices::U32(vec![0, 1, 2, 0, 2, 5].into())
+            };
+            let geometry = context
+                .register_pbr_geometry(
+                    PbrGeometrySource3D::try_new(vertices, indices).unwrap(),
+                    None,
+                )
+                .unwrap();
+            let geometry = context.lease_pbr_geometry(&geometry).unwrap();
+            let reference = qualify_uv_vertex_projection_control_for_test::<false>(
+                &geometry,
+                identity,
+                projection,
+                (192, 128),
+                [1024; 2],
+                at,
+                None,
+                None,
+            );
+            let actual = qualify_uv_vertex_projection_control_for_test::<true>(
+                &geometry,
+                identity,
+                projection,
+                (192, 128),
+                [1024; 2],
+                at,
+                None,
+                None,
+            );
+            assert_eq!(actual, reference);
+            let Err(crate::three_d::pbr::PbrError3D::UvGradient(failure)) = actual else {
+                panic!("expected indexed late typed refusal");
+            };
+            assert_eq!((failure.triangle, failure.corner), (Some(1), Some(2)));
+            assert_eq!(
+                failure.operation,
+                if missing_uv {
+                    "original UV0 available"
+                } else {
+                    "packed clip dot finite and within f32"
+                }
+            );
+            assert_eq!(failure.axis, if missing_uv { None } else { Some(0) });
+        }
     }
 }
 
