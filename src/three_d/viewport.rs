@@ -642,7 +642,7 @@ enum RequestedSource3D {
         model: ModelState,
         kind: Viewport3DRequestKind,
     },
-    Material(Arc<super::pbr::MaterialSceneSource3D>),
+    Material(super::pbr::ValidatedMaterialSceneSource3D),
 }
 
 impl RequestedSource3D {
@@ -1041,7 +1041,8 @@ pub struct PbrViewTiming3D {
 /// Low-intrusion CPU phases for one genuinely reused D-only FOV candidate.
 ///
 /// Available only with tests or `test-harness`, and disabled by default. The
-/// four raster phases are disjoint; `raster_total`, `render_total`,
+/// removed vertex/UV model phases stay zero; `direct_projection` is real R025
+/// work. `raster_total`, `render_total`,
 /// `active_total` and `preparation_total` are inclusive owners, not additional
 /// work to sum. `hdr_total` encloses the existing encode/submit/publication call,
 /// without enabling its detailed clocks. No duration measures GPU completion.
@@ -1053,11 +1054,12 @@ pub struct PbrCoarseTiming3D {
     pub request_validation: std::time::Duration,
     pub prepare_validation: std::time::Duration,
     pub raster_total: std::time::Duration,
+    /// Removed proof-only GPU model; always zero in production preparation.
     pub packet_vertex_projection: std::time::Duration,
     pub uv_main: std::time::Duration,
     pub direct_projection: std::time::Duration,
     pub uv_shadow: std::time::Duration,
-    /// Enclosing raster call minus its four measured phases; no finer attribution.
+    /// Enclosing raster call minus actual measured phases; no finer attribution.
     pub raster_unattributed: Option<std::time::Duration>,
     pub hdr_total: std::time::Duration,
     pub material_commit: std::time::Duration,
@@ -1206,15 +1208,15 @@ impl Viewport3D {
         view_revision: Viewport3DViewRevision,
         view: ViewDescriptor3,
     ) -> Result<Self, super::material_api::PbrSourceError3D> {
-        source.0.validate(&context)?;
-        let sample_count = SampleCount3D::try_new(source.0.samples)?;
+        let source = super::pbr::ValidatedMaterialSceneSource3D::new(&context, source.0)?;
+        let sample_count = SampleCount3D::try_new(source.samples)?;
         Ok(Self::new_with_semantic_source(
             context,
             RequestedSemanticState {
                 view_revision,
                 view,
                 sample_count,
-                source: RequestedSource3D::Material(source.0),
+                source: RequestedSource3D::Material(source),
             },
         )?)
     }
@@ -1653,7 +1655,7 @@ impl Viewport3D {
                     target_key,
                     view_revision: self.requested.view_revision,
                     view: self.requested.view,
-                    source: source.clone(),
+                    source: source.source().clone(),
                 })
             }
         }
@@ -2325,7 +2327,7 @@ impl Viewport3D {
         &mut self,
         surface: SurfaceId,
         extent: PhysicalExtent,
-        source: Arc<super::pbr::MaterialSceneSource3D>,
+        source: super::pbr::ValidatedMaterialSceneSource3D,
     ) -> Result<(), HdrError3D> {
         use super::pbr::PbrError3D;
         #[cfg(any(test, feature = "test-harness"))]
@@ -2343,7 +2345,11 @@ impl Viewport3D {
             let validation_start = timing.as_ref().map(|_| std::time::Instant::now());
             #[cfg(any(test, feature = "test-harness"))]
             let coarse_validation_start = coarse.as_ref().map(|_| std::time::Instant::now());
-            let validation = source.validate(&self.context);
+            let validation = super::pbr::validate_material_scene_source(
+                &self.context,
+                source.source(),
+                Some(&source),
+            );
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), validation_start) {
                 t.prepare_validation += start.elapsed();
@@ -2365,13 +2371,14 @@ impl Viewport3D {
                 let coarse_raster_start = coarse.as_ref().map(|_| std::time::Instant::now());
                 let result = super::raster::prepare_material_scene_with_capacity(
                     &self.context,
-                    source.clone(),
+                    source.source().clone(),
                     self.requested.view,
                     origin,
                     (extent.width, extent.height),
                     &mut target.material,
                     &mut target.material_capacity,
                     &mut target.material_capacity_budget,
+                    Some(&source),
                     #[cfg(any(test, feature = "test-harness"))]
                     timing.as_deref_mut().map(|t| &mut t.raster),
                     #[cfg(any(test, feature = "test-harness"))]
@@ -2565,7 +2572,13 @@ impl Viewport3D {
             .pbr_coarse_timing
             .as_ref()
             .map(|_| std::time::Instant::now());
-        let validation = source.validate(&self.context);
+        let validation = match &self.requested.source {
+            RequestedSource3D::Material(current) if Arc::ptr_eq(current.source(), &source) => {
+                super::pbr::validate_material_scene_source(&self.context, &source, Some(current))
+                    .map(|()| current.clone())
+            }
+            _ => super::pbr::ValidatedMaterialSceneSource3D::new(&self.context, source.clone()),
+        };
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), validation_start) {
             t.request_validation += start.elapsed();
@@ -2574,7 +2587,7 @@ impl Viewport3D {
         if let (Some(t), Some(start)) = (self.pbr_coarse_timing.as_mut(), coarse_validation_start) {
             t.request_validation += start.elapsed();
         }
-        validation?;
+        let captured = validation?;
         if view_revision < self.requested.view_revision {
             return Err(PbrError3D::Shader(
                 Viewport3DError::StaleViewRevision {
@@ -2615,7 +2628,7 @@ impl Viewport3D {
             view_revision,
             view,
             sample_count: samples,
-            source: RequestedSource3D::Material(source),
+            source: RequestedSource3D::Material(captured),
         };
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), request_start) {

@@ -364,8 +364,25 @@ impl std::fmt::Debug for DirectSource3D {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static FULL_DIRECT_VALIDATIONS: std::cell::Cell<(usize, usize)> = const {
+        std::cell::Cell::new((0, 0))
+    };
+}
+
 impl DirectSource3D {
+    #[cfg(test)]
+    pub(crate) fn full_validation_counts_for_test() -> (usize, usize) {
+        FULL_DIRECT_VALIDATIONS.with(std::cell::Cell::get)
+    }
+
     pub(crate) fn validate(&self, scene: &MaterialSceneSource3D) -> Result<(), PbrError3D> {
+        #[cfg(test)]
+        FULL_DIRECT_VALIDATIONS.with(|count| {
+            let (validations, scans) = count.get();
+            count.set((validations + 1, scans));
+        });
         if self.identity == 0
             || self.revision == 0
             || !self.meters_per_scene_unit.is_finite()
@@ -507,6 +524,11 @@ impl DirectSource3D {
             };
             let m = &material.data.source;
             let min_g = if m.roles[2].is_some() {
+                #[cfg(test)]
+                FULL_DIRECT_VALIDATIONS.with(|count| {
+                    let (validations, scans) = count.get();
+                    count.set((validations, scans + 1));
+                });
                 material.data.textures[2]
                     .descriptor()
                     .texels()
@@ -1065,6 +1087,35 @@ impl DirectSource3D {
             width,
             height,
             qualified,
+            None,
+            #[cfg(any(test, feature = "test-harness"))]
+            timing,
+        )
+    }
+
+    /// A complete scene admission proves its exact current radiance independently
+    /// of an older geometry basis. Neither that basis nor its HDR witness changes.
+    pub(crate) fn prepare_frame_with_source_proof(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        width: u32,
+        height: u32,
+        qualified: Option<&QualifiedDirectSource3D>,
+        proof: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
+        #[cfg(any(test, feature = "test-harness"))] timing: Option<
+            &mut super::raster::PbrPreparationTiming3D,
+        >,
+    ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
+        self.prepare_frame_source::<true, true>(
+            scene,
+            view,
+            origin,
+            width,
+            height,
+            qualified,
+            proof,
             #[cfg(any(test, feature = "test-harness"))]
             timing,
         )
@@ -1079,8 +1130,10 @@ impl DirectSource3D {
         width: u32,
         height: u32,
     ) -> Result<DirectFrame3D, PbrError3D> {
-        self.prepare_frame_source::<false, false>(scene, view, origin, width, height, None, None)
-            .map(|(frame, _)| frame)
+        self.prepare_frame_source::<false, false>(
+            scene, view, origin, width, height, None, None, None,
+        )
+        .map(|(frame, _)| frame)
     }
 
     #[cfg(test)]
@@ -1101,6 +1154,7 @@ impl DirectSource3D {
             height,
             Some(qualified),
             None,
+            None,
         )
         .map(|(frame, _)| frame)
     }
@@ -1113,6 +1167,7 @@ impl DirectSource3D {
         width: u32,
         height: u32,
         qualified: Option<&QualifiedDirectSource3D>,
+        proof: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
         #[cfg(any(test, feature = "test-harness"))] mut timing: Option<
             &mut super::raster::PbrPreparationTiming3D,
         >,
@@ -1120,9 +1175,16 @@ impl DirectSource3D {
         #[cfg(any(test, feature = "test-harness"))]
         let mut clock = timing.as_ref().map(|_| DirectProjectionClock3D::new());
         let validation_reused = REUSE_VALIDATION
-            && qualified.is_some_and(|q| {
+            && (qualified.is_some_and(|q| {
                 q.matches_validated_radiance(self, &scene.snapshot.context, scene, origin)
-            });
+            }) || proof.is_some_and(|proof| {
+                proof.matches(&scene.snapshot.context, scene)
+                    && scene
+                        .direct
+                        .as_ref()
+                        .is_some_and(|direct| std::ptr::eq(self, direct.as_ref()))
+                    && qualified.is_none_or(|q| q.matches(&scene.snapshot.context, scene, origin))
+            }));
         if !validation_reused {
             self.validate(scene)?;
         }

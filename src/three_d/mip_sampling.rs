@@ -2038,8 +2038,8 @@ pub(crate) fn shader_source() -> String {
     format!("{}{}{}", &source[..begin], SURFACE_V2, &source[end..])
 }
 
-// Outward intervals are used only for admission, never to supply UVs or
-// derivatives to a shader. There is no numerical repair on the rendering path.
+// Shared outward arithmetic for immutable source normal certificates and the
+// explicitly selected offline GPU model. No modeled GPU admission runs per view.
 #[derive(Clone, Copy)]
 struct Interval {
     lo: f64,
@@ -2101,6 +2101,7 @@ impl Interval {
         [self.lo.to_bits(), self.hi.to_bits()]
     }
 }
+#[cfg(test)]
 fn determinant(m: [[Interval; 3]; 3]) -> Interval {
     m[0][0]
         .mul(m[1][1].mul(m[2][2]).sub(m[1][2].mul(m[2][1])))
@@ -2108,6 +2109,7 @@ fn determinant(m: [[Interval; 3]; 3]) -> Interval {
         .add(m[0][2].mul(m[1][0].mul(m[2][1]).sub(m[1][1].mul(m[2][0]))))
 }
 
+#[cfg(test)]
 fn screen_determinant(m: [[Interval; 3]; 3], centered: bool) -> Interval {
     if !centered {
         return determinant(m);
@@ -2124,6 +2126,7 @@ fn screen_determinant(m: [[Interval; 3]; 3], centered: bool) -> Interval {
     ])
 }
 
+#[cfg(test)]
 fn plane(
     m: [[Interval; 3]; 3],
     v: [f32; 3],
@@ -2148,6 +2151,7 @@ fn plane(
     }
     Ok(p)
 }
+#[cfg(test)]
 fn packed_possible_flush(a: Interval) -> Interval {
     let normal = f64::from(f32::MIN_POSITIVE);
     if a.lo < normal && a.hi > -normal {
@@ -2160,6 +2164,7 @@ fn packed_possible_flush(a: Interval) -> Interval {
     }
 }
 
+#[cfg(test)]
 fn packed_dot(row: [f32; 4], x: [Interval; 4]) -> Result<Interval, Interval> {
     packed_dot_coefficients(
         |j| packed_possible_flush(Interval::point(f64::from(row[j]))),
@@ -2167,6 +2172,7 @@ fn packed_dot(row: [f32; 4], x: [Interval; 4]) -> Result<Interval, Interval> {
     )
 }
 
+#[cfg(test)]
 fn packed_dot_coefficients(
     coefficient: impl Fn(usize) -> Interval,
     x: [Interval; 4],
@@ -2243,16 +2249,18 @@ pub(crate) fn projection_dot_bits_for_test(
 }
 
 #[derive(Debug, Clone, Copy)]
+#[cfg(test)]
 pub(crate) struct UvDomainContext3D {
     pub packet: usize,
     pub ordinal: u64,
-    /// None is the main scene; Some is the actual active R025 shadow face.
+    /// None labels the main model; Some labels a shadow-face model diagnostic.
     pub shadow_face: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(test)]
 pub(crate) struct UvDomainSummary3D {
-    /// Source/host-admitted triangles; not certified GPU fragments.
+    /// Model-qualified triangles; not runtime admission or certified GPU fragments.
     pub qualified: usize,
     /// Only complete proven homogeneous exclusions.
     pub excluded: usize,
@@ -2266,11 +2274,14 @@ pub(crate) struct UvDomainSummary3D {
 }
 
 #[derive(Clone, Copy)]
+#[cfg(test)]
 struct ObjectRelativeCorner3D {
     source_index: usize,
     relative: [Interval; 4],
 }
 
+/// Offline diagnostic capture; production retains no object-interval sidecar.
+#[cfg(test)]
 pub(crate) struct ObjectRelativePacket3D {
     geometry: super::pbr::PbrGeometryLease3D,
     object_bits: [[u32; 4]; 4],
@@ -2280,6 +2291,7 @@ pub(crate) struct ObjectRelativePacket3D {
     complete: bool,
 }
 
+#[cfg(test)]
 impl ObjectRelativePacket3D {
     #[cfg(test)]
     pub(crate) fn same_corner_bits_for_test(&self, other: &Self) -> bool {
@@ -2342,12 +2354,14 @@ impl ObjectRelativePacket3D {
     }
 }
 
+#[cfg(test)]
 enum ObjectRelativeAccess3D<'a> {
     None,
     Read(&'a [ObjectRelativeCorner3D]),
     Capture(&'a mut [ObjectRelativeCorner3D]),
 }
 
+#[cfg(test)]
 pub(crate) fn qualify_uv_domain_with_objects(
     geometry: &super::pbr::PbrGeometryLease3D,
     object: [[f32; 4]; 4],
@@ -2433,6 +2447,7 @@ pub(crate) fn original_helper_constant_bits_for_test(extent: (u32, u32)) -> [u64
     ]
 }
 
+#[cfg(test)]
 fn qualify_uv_domain_with_objects_impl<
     const PREPARED_PROJECTION: bool,
     const HOIST_HELPER_CONSTANTS: bool,
@@ -2464,6 +2479,7 @@ fn qualify_uv_domain_with_objects_impl<
     )
 }
 
+#[cfg(test)]
 pub(crate) fn capture_uv_object_intervals(
     geometry: &super::pbr::PbrGeometryLease3D,
     object: [[f32; 4]; 4],
@@ -2498,6 +2514,7 @@ pub(crate) fn capture_uv_object_intervals(
 
 #[cfg(any(test, feature = "test-harness"))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg(test)]
 pub(crate) struct UvDomainTiming3D {
     /// Setup, bookkeeping, object, projection, exclusion, determinant, helper,
     /// summary, and measured boundary bookkeeping. All are exclusive CPU wall.
@@ -2518,6 +2535,7 @@ pub(crate) struct UvDomainTiming3D {
 }
 
 #[cfg(any(test, feature = "test-harness"))]
+#[cfg(test)]
 impl UvDomainTiming3D {
     pub fn body(&self) -> std::time::Duration {
         self.stages.iter().copied().sum()
@@ -2531,12 +2549,14 @@ impl UvDomainTiming3D {
 }
 
 #[cfg(any(test, feature = "test-harness"))]
+#[cfg(test)]
 struct UvDomainClock3D {
     last: std::time::Instant,
     record: UvDomainTiming3D,
 }
 
 #[cfg(any(test, feature = "test-harness"))]
+#[cfg(test)]
 impl UvDomainClock3D {
     fn new() -> Self {
         let record = UvDomainTiming3D::default();
@@ -2564,15 +2584,6 @@ impl UvDomainClock3D {
 }
 
 #[cfg(test)]
-pub(crate) fn object_intervals_optional_budget_for_test(
-    context: &super::Context3D,
-    source: &super::pbr::MaterialSceneSource3D,
-    view: super::ViewDescriptor3,
-) -> u64 {
-    super::raster::object_intervals_optional_budget_for_test(context, source, view)
-}
-
-#[cfg(test)]
 pub(crate) fn uv_control_geometry_for_test(
     scene: &super::pbr::MaterialSceneSource3D,
 ) -> &super::geometry::PbrGeometrySource3D {
@@ -2584,10 +2595,9 @@ pub(crate) fn uv_control_geometry_for_test(
     &geometry.data.source
 }
 
-/// Check source/host representability before the same packed bytes are submitted.
-/// Screen/helper enclosures are optional sufficient bounds in the modeled host
-/// arithmetic. Inconclusive fixed-function bounds do not invalidate a source or
-/// certify GPU execution; backend conformance remains a separate evidence gate.
+/// Explicit offline packed-arithmetic model diagnostic, never runtime admission.
+/// Its clip/helper bounds neither observe nor certify actual GPU execution.
+#[cfg(test)]
 pub(crate) fn qualify_uv_domain(
     geometry: &super::geometry::PbrGeometrySource3D,
     object: [[f32; 4]; 4],
@@ -2610,6 +2620,7 @@ pub(crate) fn qualify_uv_domain(
 }
 
 #[cfg(any(test, feature = "test-harness"))]
+#[cfg(test)]
 pub(crate) fn qualify_uv_domain_with_timing(
     geometry: &super::geometry::PbrGeometrySource3D,
     object: [[f32; 4]; 4],
@@ -2634,6 +2645,17 @@ pub(crate) fn qualify_uv_domain_with_timing(
     )
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static UV_MODEL_INVOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn uv_model_invocations_for_test() -> usize {
+    UV_MODEL_INVOCATIONS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
 fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool, const HOIST_HELPER_CONSTANTS: bool>(
     geometry: &super::geometry::PbrGeometrySource3D,
     object: [[f32; 4]; 4],
@@ -2644,6 +2666,8 @@ fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool, const HOIST_HELPER_CO
     mut objects: ObjectRelativeAccess3D<'_>,
     #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut UvDomainTiming3D>,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
+    #[cfg(test)]
+    UV_MODEL_INVOCATIONS.with(|count| count.set(count.get() + 1));
     #[cfg(any(test, feature = "test-harness"))]
     let mut clock = timing.as_ref().map(|_| UvDomainClock3D::new());
     let template = super::pbr::UvGradientFailure3D {

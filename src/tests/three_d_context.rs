@@ -1950,6 +1950,56 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                 "HDR change retains compatible geometry"
             );
             assert_frame(&expected, &actual);
+            let captured = Arc::new(reheader(changed.hdr.clone(), changed.samples));
+            let proof = crate::three_d::pbr::ValidatedMaterialSceneSource3D::new(
+                &context,
+                captured.clone(),
+            )
+            .unwrap();
+            assert!(proof.matches(&context, &captured));
+            assert!(
+                !proof.matches(&context, changed),
+                "equal headers are not the same scene Arc"
+            );
+            let counts = DirectSource3D::full_validation_counts_for_test();
+            let mut proven_timing = crate::three_d::PbrPreparationTiming3D::default();
+            let (proven, replacement) = direct
+                .prepare_frame_with_source_proof(
+                    &captured,
+                    view,
+                    origin,
+                    32,
+                    32,
+                    Some(&qualified),
+                    Some(&proof),
+                    Some(&mut proven_timing),
+                )
+                .unwrap();
+            assert_eq!(DirectSource3D::full_validation_counts_for_test(), counts);
+            assert!(proven_timing.direct_source_validation_reused);
+            assert!(replacement.is_none());
+            assert!(
+                !qualified.matches_validated_radiance(direct, &context, &captured, origin),
+                "new proof must not relabel the old HDR witness"
+            );
+            assert_frame(&expected, &proven);
+            let (unproven, _) = direct
+                .prepare_frame_with_source_proof(
+                    changed,
+                    view,
+                    origin,
+                    32,
+                    32,
+                    Some(&qualified),
+                    Some(&proof),
+                    None,
+                )
+                .unwrap();
+            assert_eq!(
+                DirectSource3D::full_validation_counts_for_test().0,
+                counts.0 + 1
+            );
+            assert_frame(&expected, &unproven);
         }
         let mut invalid_hdr = scene.hdr.clone();
         invalid_hdr.maximum_rgb[1] = 0.0;

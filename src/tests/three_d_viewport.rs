@@ -1466,8 +1466,45 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
     }
 }
 
+fn assert_no_runtime_gpu_model(t: &crate::three_d::PbrPreparationTiming3D) {
+    assert_eq!((t.vertices, t.main_triangles, t.shadow_triangles), (0, 0, 0));
+    assert_eq!(
+        (
+            t.main_uv_packets,
+            t.main_uv_qualified,
+            t.main_uv_excluded,
+            t.main_uv_conditioned
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(t.main_uv_timed_packets, 0);
+    assert_eq!(t.main_uv_substage_counts, [0; 14]);
+    assert_eq!(t.main_uv_substages, [std::time::Duration::ZERO; 9]);
+    assert_eq!(
+        (
+            t.main_object_dot_calls,
+            t.main_projection_dot_calls,
+            t.main_object_corner_reuses
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(t.object_interval_bytes, 0);
+    for duration in [
+        t.vertex_projection,
+        t.uv_main,
+        t.uv_main_domain,
+        t.uv_shadow,
+        t.uv_shadow_domain,
+        t.main_uv_substage_wrapper,
+        t.main_object_control,
+        t.object_population,
+    ] {
+        assert_eq!(duration, std::time::Duration::ZERO);
+    }
+}
+
 #[test]
-fn pbr_warm_v2_object_intervals_retained_source_cpu_budget_n1_n4() {
+fn pbr_direct_warm_fov_no_gpu_model_or_retained_intervals_n1_n4() {
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
     assert_eq!(
         renderer.headless_adapter_for_test().backend,
@@ -1485,11 +1522,6 @@ fn pbr_warm_v2_object_intervals_retained_source_cpu_budget_n1_n4() {
     for n in [1, 4] {
         let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
         let source = r028_presence_scene(&context, n, 1);
-        let bill = crate::three_d::mip_sampling::object_intervals_optional_budget_for_test(
-            &context,
-            &source,
-            view(56.0),
-        );
         let mut viewport = r024_viewport(context.clone(), source.clone(), view(56.0));
         let metrics = active_metrics(82000 + u64::from(n), 32, 32, 1.0);
         r024_prepare(&mut viewport, &metrics);
@@ -1506,13 +1538,9 @@ fn pbr_warm_v2_object_intervals_retained_source_cpu_budget_n1_n4() {
             r024_prepare(&mut viewport, &metrics);
             let t = viewport.pbr_timing_for_test().unwrap();
             assert!(t.complete);
-            assert_eq!(t.raster.object_interval_bytes, bill);
-            assert_eq!(t.raster.main_uv_qualified + t.raster.main_uv_excluded, 2);
+            assert_no_runtime_gpu_model(&t.raster);
             assert_eq!(t.raster.shadow_faces, 3);
             if t.raster.capacity_reused {
-                assert_eq!(t.raster.main_object_dot_calls, 0);
-                assert_eq!(t.raster.main_object_corner_reuses, 6);
-                assert_eq!(t.raster.main_projection_dot_calls, 24);
                 assert_eq!(t.raster.gpu_creations, [0; 5]);
             }
         }
@@ -1524,13 +1552,7 @@ fn pbr_warm_v2_object_intervals_retained_source_cpu_budget_n1_n4() {
         r024_prepare(&mut viewport, &metrics);
         let t = viewport.pbr_timing_for_test().unwrap();
         assert!(t.raster.capacity_reused);
-        assert_eq!(
-            (
-                t.raster.main_object_dot_calls,
-                t.raster.main_object_corner_reuses
-            ),
-            (0, 6)
-        );
+        assert_no_runtime_gpu_model(&t.raster);
         let bits =
             read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu).map(f32::to_bits);
         let proof = viewport.direct_proof_for_test(metrics.surface_id).unwrap();
@@ -1557,7 +1579,7 @@ fn pbr_warm_v2_object_intervals_retained_source_cpu_budget_n1_n4() {
             image(&viewport, metrics.surface_id),
             image(&fresh, other.surface_id)
         );
-        // A new placement must not consult the previous target/source sidecar.
+        // A genuine placement/source change still needs fresh admission and shadows.
         let model = context
             .admit_material_model(
                 source.snapshot.clone(),
@@ -1600,9 +1622,7 @@ fn pbr_warm_v2_object_intervals_retained_source_cpu_budget_n1_n4() {
             .unwrap();
         r024_prepare(&mut viewport, &metrics);
         let changed = viewport.pbr_timing_for_test().unwrap();
-        assert_eq!(changed.raster.main_object_corner_reuses, 0);
-        assert_eq!(changed.raster.main_object_dot_calls, 24);
-        assert_eq!(changed.raster.object_interval_bytes, 0);
+        assert_no_runtime_gpu_model(&changed.raster);
         viewport.on_unmount();
         fresh.on_unmount();
         renderer.drain_pending_image_registrations();
@@ -2035,40 +2055,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                     <= direct.direct_candidate_attempts * direct.direct_source_triangles as u64,
                 "only inconclusive groups require individual triangle predicates"
             );
-            assert_eq!(
-                timing.raster.shadow_triangles, 0,
-                "Opaque has no shadow UV samples"
-            );
-            assert_eq!(timing.raster.uv_shadow_domain, std::time::Duration::ZERO);
-            assert_eq!(
-                timing.raster.main_triangles, 2,
-                "color still qualifies the normal role"
-            );
-            assert_eq!(timing.raster.main_uv_packets, 1);
-            assert_eq!(
-                timing.raster.main_uv_qualified + timing.raster.main_uv_excluded,
-                timing.raster.main_triangles
-            );
-            assert!(timing.raster.main_uv_conditioned <= timing.raster.main_uv_qualified);
-            assert_eq!(
-                timing.raster.main_uv_timed_packets,
-                timing.raster.main_uv_packets
-            );
-            assert_eq!(
-                timing
-                    .raster
-                    .main_uv_substages
-                    .into_iter()
-                    .sum::<std::time::Duration>()
-                    + timing.raster.main_uv_substage_wrapper,
-                timing.raster.uv_main_domain
-            );
-            let uv = timing.raster.main_uv_substage_counts;
-            assert_eq!(uv[0], timing.raster.main_triangles);
-            assert_eq!(uv[1], 3 * uv[0]);
-            assert_eq!(uv[2] + uv[3], timing.raster.main_uv_qualified);
-            assert_eq!(uv[4], timing.raster.main_uv_qualified);
-            assert_eq!(uv[11] + uv[12], uv[4]);
+            assert_no_runtime_gpu_model(&timing.raster);
             assert_eq!(timing.raster.branch, "New");
             assert!(timing.hdr_reused);
             let status = viewport.status_for(surface).unwrap();
@@ -2091,8 +2078,8 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             let pixel = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
             assert!(pixel.iter().all(|v| v.is_finite() && *v >= 0.0));
             assert_eq!(pixel[3], 1.0);
-            // Same exact source/view/target on a fresh participant has no basis
-            // to reuse. Its production FP16 and ordinary Image must be identical.
+            // A fresh participant has no geometry basis to reuse. Its own source
+            // admission still precedes identical production FP16 and Image output.
             renderer.drain_pending_image_registrations();
             let cached_image = renderer.render_registered_image_pixel_for_test(
                 image_id,
@@ -2105,14 +2092,32 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             renderer.drain_pending_image_registrations();
             gpu.device.poll(wgpu::PollType::Wait).unwrap();
             let charges_before_reference = context.target_charges_for_test();
+            let source_checks = MaterialSceneSource3D::full_validation_count_for_test();
+            let direct_checks =
+                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
             let mut reference =
                 Viewport3D::new_pbr(context.clone(), negative.clone(), revision, view).unwrap();
+            assert_eq!(
+                MaterialSceneSource3D::full_validation_count_for_test(),
+                source_checks + 1
+            );
+            let admitted_checks =
+                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
+            assert_eq!(admitted_checks.0, direct_checks.0 + 1);
             enable_timing(&mut reference, true);
             r024_prepare(&mut reference, &metrics);
+            assert_eq!(
+                MaterialSceneSource3D::full_validation_count_for_test(),
+                source_checks + 1
+            );
+            assert_eq!(
+                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test(),
+                admitted_checks
+            );
             let reference_timing = timing_receipt(&reference).unwrap();
             assert!(reference_timing.complete && reference_timing.hdr.complete);
             assert!(!reference_timing.raster.direct_source_qualification_reused);
-            assert!(!reference_timing.raster.direct_source_validation_reused);
+            assert!(reference_timing.raster.direct_source_validation_reused);
             let reference_tuple = reference
                 .status_for(surface)
                 .unwrap()
@@ -2308,6 +2313,9 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             renderer.drain_pending_image_registrations();
             gpu.device.poll(wgpu::PollType::Wait).unwrap();
             let charges_before = context.target_charges_for_test();
+            let source_checks = MaterialSceneSource3D::full_validation_count_for_test();
+            let direct_checks =
+                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
             let mut control = Viewport3D::new_pbr(
                 context.clone(),
                 negative.clone(),
@@ -2317,12 +2325,18 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             .unwrap();
             enable_timing(&mut control, true);
             r024_prepare(&mut control, &metrics);
-            assert!(
-                !timing_receipt(&control)
-                    .unwrap()
-                    .raster
-                    .direct_source_validation_reused
+            assert_eq!(
+                MaterialSceneSource3D::full_validation_count_for_test(),
+                source_checks + 1
             );
+            let admitted_checks =
+                crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
+            assert_eq!(admitted_checks.0, direct_checks.0 + 1);
+            let cold = timing_receipt(&control).unwrap();
+            assert!(cold.complete && cold.hdr.complete);
+            assert!(cold.raster.direct_source_validation_reused);
+            assert!(!cold.raster.direct_source_qualification_reused);
+            assert_no_runtime_gpu_model(&cold.raster);
             let control_image = control.target_texture_id_for_test(surface).unwrap();
             let control_serial = control
                 .status_for(surface)
@@ -2409,6 +2423,9 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             {
                 let changed_view = zoom_view(52.0);
                 enable_timing(&mut control, true);
+                let source_checks = MaterialSceneSource3D::full_validation_count_for_test();
+                let direct_checks =
+                    crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test();
                 control
                     .request_pbr_scene(
                         source.clone(),
@@ -2423,7 +2440,16 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                     timing.raster.direct_source_qualification_reused,
                     geometry_reused
                 );
-                assert!(!timing.raster.direct_source_validation_reused);
+                assert!(timing.raster.direct_source_validation_reused);
+                assert_eq!(
+                    MaterialSceneSource3D::full_validation_count_for_test(),
+                    source_checks + 1
+                );
+                assert_eq!(
+                    crate::three_d::direct_shadow::DirectSource3D::full_validation_counts_for_test().0,
+                    direct_checks.0 + 1
+                );
+                assert_no_runtime_gpu_model(&timing.raster);
                 let tuple = control
                     .status_for(surface)
                     .unwrap()
@@ -4462,31 +4488,18 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
         r024_prepare(&mut viewport, &resized);
         assert_eq!(crate::three_d::audit::snapshot(), before);
         assert_eq!(context.resource_usage().unwrap(), usage);
-        // A whole-triangle UV span is not a source-invalid GPU derivative.
-        // Keep the same finite4096 UVs, but submit a genuinely host-invalid
-        // vertex transform: finite local x=-f32::MAX times proper uniform2.
-        // material_frame_bytes rejects the actual f32 product BEFORE the UV
-        // qualifier, so the truthful error is its existing Association cause.
-        let mut invalid_vertices = r028_quad([4096.0; 2], [0.0; 2]);
-        for vertex in &mut invalid_vertices {
-            vertex.position = point(
-                vertex.position.x() * f32::MAX,
-                vertex.position.y(),
-                vertex.position.z(),
-            );
-        }
-        let invalid_placement = ModelPlacement3::try_new(
-            WorldPoint3::origin(),
-            Orientation3::identity(),
-            PositiveScale3::try_new(2.0, 2.0, 2.0).unwrap(),
-        )
-        .unwrap();
-        let original_x = invalid_vertices[0].position.x();
-        assert_eq!(original_x, -f32::MAX);
-        let ideal_world_x = f64::from(original_x) * 2.0;
-        assert!(ideal_world_x < -f64::from(f32::MAX));
-        assert!(!(original_x * 2.0).is_finite());
-        let invalid = successor(&context, &next, invalid_vertices, invalid_placement, 4);
+        // The former vertex*model overflow control predicted GPU arithmetic.
+        // Current admission instead checks actual submitted host data. Rebase to
+        // this finite camera: the required object translation cannot fit f32.
+        let invalid_origin = WorldPoint3::try_new(f64::MAX / 4.0, 0.0, 2.0).unwrap();
+        let expected: crate::three_d::pbr::PbrError3D = r024_identity()
+            .checked_transform(invalid_origin)
+            .unwrap_err()
+            .into();
+        let invalid_view = ViewDescriptor3::new(
+            RigidPose3::new(invalid_origin, Orientation3::identity()),
+            r024_view(2.0).projection(),
+        );
         let last_good_id = viewport
             .target_texture_id_for_test(metrics.surface_id)
             .unwrap();
@@ -4498,21 +4511,15 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
             wgpu::Color::TRANSPARENT,
         );
         viewport
-            .set_material_source_for_test(invalid, Viewport3DViewRevision::new(1), r024_view(2.0))
+            .set_material_source_for_test(next.clone(), Viewport3DViewRevision::new(2), invalid_view)
             .unwrap();
         let before = crate::three_d::audit::snapshot();
         let swaps = viewport.hdr_swaps_for_test(metrics.surface_id);
         viewport.prepare_custom_render(&resized);
         let failure = viewport
             .material_failure_for_test(metrics.surface_id)
-            .expect("actual host vertex-transform failure");
-        assert!(
-            matches!(
-                failure,
-                crate::three_d::pbr::PbrError3D::Association("nonfinite checked vertex transform")
-            ),
-            "unexpected host failure: {failure:?}"
-        );
+            .expect("actual host object-translation packing failure");
+        assert_eq!(failure, &expected);
         assert_eq!(
             viewport.pbr_failure(metrics.surface_id),
             Some(crate::three_d::PbrSourceError3D::from(failure.clone()))
@@ -4556,7 +4563,7 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
         gpu.device.poll(wgpu::PollType::Wait).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
         std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-            "R028 viewport host prewrite/last-good: {adapter:?}; initialN{n} failedTargetN{} at16x16; finite local_x={original_x} scale2 ideal_world_x={ideal_world_x} exceeds binary32; exact Association(nonfinite checked vertex transform); no new encode/HDR swap; retained exact prior source Image#{last_good_id} RGBA8={last_good_image:?} FP16={initial:?}; zero/4096 UV, sample/resize/inactive/retirement checks passed; no original Vera GPU claim\n",
+            "R028 viewport host prewrite/last-good: {adapter:?}; initialN{n} failedTargetN{} at16x16; finite camera requires unrepresentable actual packed object translation; exact {expected:?}; no new encode/HDR swap; retained exact prior source Image#{last_good_id} RGBA8={last_good_image:?} FP16={initial:?}; zero/4096 UV, sample/resize/inactive/retirement checks passed; no original Vera GPU claim\n",
             next.samples,
         )).unwrap();
     }
@@ -8042,13 +8049,47 @@ fn pbr_direct_warm_fov_coarse_receipt_n1_n4() {
         };
         let metrics = active_metrics(82400 + u64::from(n) * 2 + u64::from(mask), 32, 32, 1.0);
         let surface = metrics.surface_id;
-        let mut viewport = r024_viewport(context.clone(), source.clone(), view(56.0));
+        use crate::three_d::direct_shadow::DirectSource3D;
+        let validations = || {
+            let (direct, mr_scans) = DirectSource3D::full_validation_counts_for_test();
+            (
+                MaterialSceneSource3D::full_validation_count_for_test(),
+                direct,
+                mr_scans,
+            )
+        };
+        let initial_counts = validations();
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            crate::three_d::PbrScene3D(source.clone()),
+            Viewport3DViewRevision::new(1),
+            view(56.0),
+        )
+        .unwrap();
+        let admitted = validations();
+        assert_eq!(
+            admitted,
+            (
+                initial_counts.0 + 1,
+                initial_counts.1 + 1,
+                initial_counts.2 + usize::from(!mask)
+            )
+        );
+        assert_eq!(
+            std::mem::size_of::<crate::three_d::pbr::ValidatedMaterialSceneSource3D>(),
+            std::mem::size_of::<Arc<MaterialSceneSource3D>>()
+        );
         assert!(viewport.pbr_timing_for_test().is_none());
         assert!(viewport.pbr_coarse_timing_for_test().is_none());
         viewport.set_pbr_coarse_timing_for_test(true);
         viewport.set_pbr_timing_for_test(false);
         assert!(viewport.pbr_coarse_timing_for_test().is_some());
         r024_prepare(&mut viewport, &metrics);
+        assert_eq!(
+            validations(),
+            admitted,
+            "cold producer repeated source admission"
+        );
         assert!(!viewport.pbr_coarse_timing_for_test().unwrap().complete);
         viewport.set_pbr_timing_for_test(true);
         viewport.set_pbr_coarse_timing_for_test(false);
@@ -8117,9 +8158,7 @@ fn pbr_direct_warm_fov_coarse_receipt_n1_n4() {
                 "DETAILED" => {
                     let t = viewport.pbr_timing_for_test().unwrap();
                     assert!(t.complete && t.raster.capacity_reused);
-                    assert_eq!(t.raster.main_uv_timed_packets, 1);
-                    assert_eq!(t.raster.main_uv_substage_counts[0], 2);
-                    assert_eq!(t.raster.main_object_corner_reuses, 6);
+                    assert_no_runtime_gpu_model(&t.raster);
                     assert!(t.raster.direct_projection_partition_complete);
                     assert!(viewport.pbr_coarse_timing_for_test().is_none());
                     detailed = Some(t.raster);
@@ -8159,7 +8198,15 @@ fn pbr_direct_warm_fov_coarse_receipt_n1_n4() {
                         )
                     );
                     assert_eq!(t.shadow_faces, 3);
-                    assert_eq!(t.shadow_uv_triangles, if mask { 6 } else { 0 });
+                    assert_eq!(t.shadow_uv_triangles, 0);
+                    assert_eq!(
+                        (t.packet_vertex_projection, t.uv_main, t.uv_shadow),
+                        (
+                            std::time::Duration::ZERO,
+                            std::time::Duration::ZERO,
+                            std::time::Duration::ZERO
+                        )
+                    );
                     let raster_phases =
                         t.packet_vertex_projection + t.uv_main + t.direct_projection + t.uv_shadow;
                     assert_eq!(
@@ -8229,6 +8276,165 @@ fn pbr_direct_warm_fov_coarse_receipt_n1_n4() {
                 .unwrap();
             r024_prepare(&mut viewport, &metrics);
         }
+        assert_eq!(
+            validations(),
+            admitted,
+            "same-source FOV repeated source admission"
+        );
+        let original_basis = viewport.direct_proof_for_test(surface).unwrap();
+        let successor = |hdr| {
+            Arc::new(MaterialSceneSource3D {
+                snapshot: source.snapshot.clone(),
+                model: source.model.clone(),
+                samples: n,
+                direct: source.direct.clone(),
+                indirect: None,
+                observe: false,
+                hdr,
+            })
+        };
+        let mut hdr = source.hdr.clone();
+        hdr.revision += 1;
+        let mut invalid_hdr = hdr.clone();
+        invalid_hdr.maximum_rgb[1] = 0.0;
+        let invalid_source = successor(invalid_hdr);
+        let expected = invalid_source.validate(&context).unwrap_err();
+        let before = validations();
+        let old_tuple = viewport
+            .status_for(surface)
+            .unwrap()
+            .committed_material()
+            .unwrap()
+            .clone();
+        let old_front = viewport.target_texture_id_for_test(surface);
+        assert_eq!(
+            viewport
+                .set_material_source(
+                    invalid_source,
+                    Viewport3DViewRevision::new(revision + 1),
+                    view(56.0)
+                )
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            validations(),
+            (before.0 + 1, before.1 + 1, before.2 + usize::from(!mask))
+        );
+        assert_eq!(viewport.target_texture_id_for_test(surface), old_front);
+        let audit = custom_render_audit::snapshot();
+        r024_prepare(&mut viewport, &metrics);
+        assert_eq!(audit, custom_render_audit::snapshot());
+        assert_eq!(
+            viewport
+                .status_for(surface)
+                .unwrap()
+                .committed_material()
+                .unwrap()
+                .request_serial(),
+            old_tuple.request_serial()
+        );
+        let next = successor(hdr);
+        assert!(!Arc::ptr_eq(&source, &next));
+        assert!(Arc::ptr_eq(&source.snapshot, &next.snapshot));
+        assert!(Arc::ptr_eq(&source.model, &next.model));
+        assert!(Arc::ptr_eq(
+            source.direct.as_ref().unwrap(),
+            next.direct.as_ref().unwrap()
+        ));
+        let before = validations();
+        revision += 1;
+        viewport
+            .set_material_source(
+                next.clone(),
+                Viewport3DViewRevision::new(revision),
+                view(56.0),
+            )
+            .unwrap();
+        let next_admitted = validations();
+        assert_eq!(
+            next_admitted,
+            (before.0 + 1, before.1 + 1, before.2 + usize::from(!mask))
+        );
+        viewport.set_pbr_timing_for_test(true);
+        r024_prepare(&mut viewport, &metrics);
+        assert_eq!(validations(), next_admitted);
+        assert!(
+            original_basis.same_source_basis(&viewport.direct_proof_for_test(surface).unwrap())
+        );
+        let mut counts = next_admitted;
+        for fov in [52.0, 48.0, 44.0, 48.0] {
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            revision += 1;
+            viewport.set_pbr_timing_for_test(true);
+            viewport
+                .set_material_source(
+                    next.clone(),
+                    Viewport3DViewRevision::new(revision),
+                    view(fov),
+                )
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            assert_eq!(
+                validations(),
+                counts,
+                "HDR successor repeated a full source/MR scan"
+            );
+            let tuple = viewport
+                .status_for(surface)
+                .unwrap()
+                .committed_material()
+                .unwrap();
+            assert!(Arc::ptr_eq(tuple.source(), &next));
+            assert_eq!(tuple.source().hdr.revision, 2);
+            assert_eq!(tuple.view_revision(), Viewport3DViewRevision::new(revision));
+            let receipt = viewport.pbr_timing_for_test().unwrap();
+            assert!(receipt.complete && receipt.raster.direct_source_validation_reused);
+            assert_eq!(receipt.raster.shadow_faces, 3);
+            assert_no_runtime_gpu_model(&receipt.raster);
+            if receipt.raster.capacity_reused {
+                assert_eq!(receipt.raster.gpu_creations, [0; 5]);
+            }
+            let current = viewport.direct_proof_for_test(surface).unwrap();
+            assert!(original_basis.same_source_basis(&current));
+            assert_eq!(current.faces, [0, 1, 2]);
+            let actual =
+                read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu).map(f32::to_bits);
+            renderer.drain_pending_image_registrations();
+            let actual_image = renderer.render_registered_image_pixel_for_test(
+                viewport.target_texture_id_for_test(surface).unwrap(),
+                [0.5; 2],
+                [1.0; 4],
+                wgpu::Color::WHITE,
+            );
+            let mut reference = r024_viewport(context.clone(), next.clone(), view(fov));
+            r024_prepare(&mut reference, &metrics);
+            let expected = reference.direct_proof_for_test(surface).unwrap();
+            assert_eq!(current.packed, expected.packed);
+            assert_eq!(current.witnesses, expected.witnesses);
+            assert_eq!(
+                actual,
+                read_r027_fp16(reference.hdr_front_for_test(surface), &gpu).map(f32::to_bits)
+            );
+            renderer.drain_pending_image_registrations();
+            assert_eq!(
+                actual_image,
+                renderer.render_registered_image_pixel_for_test(
+                    reference.target_texture_id_for_test(surface).unwrap(),
+                    [0.5; 2],
+                    [1.0; 4],
+                    wgpu::Color::WHITE
+                )
+            );
+            // A separate owner has a separate first source admission; it is
+            // outside the source-generation count for this viewport.
+            assert_eq!(
+                validations(),
+                (counts.0 + 1, counts.1 + 1, counts.2 + usize::from(!mask))
+            );
+            counts = validations();
+        }
+        let source = next;
         let invalid = Arc::new(MaterialSceneSource3D {
             snapshot: source.snapshot.clone(),
             model: source.model.clone(),
@@ -8840,6 +9046,7 @@ fn pbr_direct_warm_fov_encoder_abort_submit_custody_n1_n4() {
                     (32, 32),
                     None,
                     None,
+                    None,
                 )
                 .unwrap();
                 output
@@ -8861,6 +9068,7 @@ fn pbr_direct_warm_fov_encoder_abort_submit_custody_n1_n4() {
                     &mut current,
                     &mut capacity,
                     &mut capacity_budget,
+                    None,
                     None,
                     None,
                 )
@@ -9509,21 +9717,9 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                 r024_prepare(&mut viewport, &metrics);
                 let timing = viewport.pbr_timing_for_test().unwrap();
                 assert!(timing.complete && timing.hdr.complete);
-                assert_eq!(
-                    timing.raster.main_triangles, 2,
-                    "all V2 color roles remain checked"
-                );
-                let shadow_triangles = if mode == PbrAlphaMode3D::Mask && base_present {
-                    6
-                } else {
-                    0
-                };
-                assert_eq!(timing.raster.shadow_triangles, shadow_triangles, "{label}");
-                if shadow_triangles == 0 {
-                    assert_eq!(timing.raster.uv_shadow_domain, std::time::Duration::ZERO);
-                } else {
-                    assert!(timing.raster.uv_shadow_domain > std::time::Duration::ZERO);
-                }
+                assert_no_runtime_gpu_model(&timing.raster);
+                // Only the explicitly invoked offline model below visits UV triangles.
+                let offline_shadow_uv = mode == PbrAlphaMode3D::Mask && base_present;
                 let proof = viewport.direct_proof_for_test(metrics.surface_id).unwrap();
                 assert_eq!(proof.faces, [0, 1, 2]);
                 assert_eq!(proof.passes_encoded, 3);
@@ -9573,11 +9769,9 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                     assert_eq!(pixel.map(f32::to_bits), lit.map(f32::to_bits), "{label}");
                     assert_eq!(image, lit_image, "{label}");
                 }
-                // Probe the actual UV preflight in isolation with a finite row
-                // whose packed clip sum genuinely overflows. This is NOT a
-                // projection admitted to the full DirectTarget/GPU pipeline.
-                // Color must retain max-role extent8; shadow Mask must use only
-                // base extent2 and preserve its exact typed face attribution.
+                // Explicit offline model only: this finite row's modeled packed
+                // clip sum overflows. Production admission never calls this model.
+                // Keep its role/face attribution as diagnostic evidence.
                 let mut overflowing = glam::Mat4::IDENTITY.to_cols_array_2d();
                 overflowing[0][0] = f32::MAX * 0.75;
                 overflowing[3][0] = f32::MAX * 0.75;
@@ -9590,7 +9784,7 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                 )
                 .unwrap_err();
                 let crate::three_d::pbr::PbrError3D::UvGradient(main) = main_error else {
-                    panic!("expected true host clip overflow")
+                    panic!("expected offline modeled clip overflow")
                 };
                 assert_eq!(main.packet, 1);
                 assert_eq!(main.role_extent, [8, 8]);
@@ -9603,11 +9797,11 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                     overflowing,
                     Some(0),
                 );
-                if shadow_triangles != 0 {
+                if offline_shadow_uv {
                     let crate::three_d::pbr::PbrError3D::UvGradient(shadow) =
                         shadow_probe.unwrap_err()
                     else {
-                        panic!("Mask base UV proof was skipped")
+                        panic!("offline Mask base model was skipped")
                     };
                     assert_eq!(shadow.packet, 1);
                     assert_eq!(shadow.role_extent, [2, 2]);
@@ -10835,7 +11029,13 @@ fn r025_explicit_d_on_empty_geometry_still_owns_full_pool_and_zero_d_withdraws_i
 }
 
 fn r024_prepare(viewport: &mut Viewport3D, metrics: &CustomRenderTargetMetrics) {
+    let model_calls = crate::three_d::mip_sampling::uv_model_invocations_for_test();
     viewport.prepare_custom_render(metrics);
+    assert_eq!(
+        crate::three_d::mip_sampling::uv_model_invocations_for_test(),
+        model_calls,
+        "production preparation invoked the offline GPU model"
+    );
     assert_eq!(
         viewport.status_for(metrics.surface_id).unwrap().state(),
         Viewport3DLifecycleState::Committed,

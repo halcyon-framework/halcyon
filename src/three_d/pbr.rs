@@ -56,8 +56,73 @@ impl std::fmt::Debug for MaterialSceneSource3D {
     }
 }
 
+/// Successful original source validation, retained by the requested-source owner.
+/// The strong Arc replaces that owner's existing Arc; no proof allocation or
+/// additional retained payload is introduced. It proves no view or GPU result.
+#[derive(Debug, Clone)]
+#[repr(transparent)]
+pub(crate) struct ValidatedMaterialSceneSource3D(Arc<MaterialSceneSource3D>);
+
+impl ValidatedMaterialSceneSource3D {
+    pub(crate) fn new(
+        context: &Context3D,
+        source: Arc<MaterialSceneSource3D>,
+    ) -> Result<Self, PbrError3D> {
+        source.validate(context)?;
+        Ok(Self(source))
+    }
+
+    pub(crate) fn source(&self) -> &Arc<MaterialSceneSource3D> {
+        &self.0
+    }
+
+    pub(crate) fn matches(&self, context: &Context3D, source: &MaterialSceneSource3D) -> bool {
+        source.direct.is_some()
+            && source.indirect.is_none()
+            && std::ptr::eq(self.0.as_ref(), source)
+            && context.same_resource_family(&self.0.snapshot.context)
+            && context.device_failure().is_none()
+            && match context.gpu_resources() {
+                Ok(gpu) => gpu.private_hdr_owner_live(),
+                // CPU-only source qualification has no renderer custody. It
+                // remains distinct from all subsequent GPU/target admission.
+                Err(Context3DError::GpuMaterializationUnavailable) => true,
+                Err(_) => false,
+            }
+    }
+}
+
+impl std::ops::Deref for ValidatedMaterialSceneSource3D {
+    type Target = Arc<MaterialSceneSource3D>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+/// The original checker remains the only miss path. A capture never qualifies
+/// another Arc, a foreign/retired Context or an unselected extension family.
+pub(crate) fn validate_material_scene_source(
+    context: &Context3D,
+    source: &MaterialSceneSource3D,
+    captured: Option<&ValidatedMaterialSceneSource3D>,
+) -> Result<(), PbrError3D> {
+    if captured.is_some_and(|proof| proof.matches(context, source)) {
+        Ok(())
+    } else {
+        source.validate(context)
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static FULL_SCENE_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl MaterialSceneSource3D {
     pub(crate) fn validate(&self, context: &Context3D) -> Result<(), PbrError3D> {
+        #[cfg(test)]
+        FULL_SCENE_VALIDATIONS.with(|count| count.set(count.get() + 1));
         if !context.same_resource_family(&self.snapshot.context)
             || !Arc::ptr_eq(&self.model.snapshot, &self.snapshot)
         {
@@ -96,6 +161,11 @@ impl MaterialSceneSource3D {
             ));
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn full_validation_count_for_test() -> usize {
+        FULL_SCENE_VALIDATIONS.with(std::cell::Cell::get)
     }
 
     pub(crate) fn validate_successor(current: &Self, next: &Self) -> Result<(), PbrError3D> {
