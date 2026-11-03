@@ -1,16 +1,16 @@
 # SPEC-R-024: Typed PBR Metallic-Roughness Materials and Textures
 
-## Technical amendment candidate — 2026-11-03, NOT ADOPTED
+## Adopted real-time numeric proof-boundary reform — 2026-11-03 [S1]
 
-Candidate: **HAL-R024-R028-HAL370-REALTIME-NUMERIC-PROOF-REFORM-01**, one coordinated three-document candidate with R028 and HAL370.
+**Adopted / Binding [S1].** The coordinated adoption record below activates the complete 2026-11-03 reform reviewed at source revision `8d449eeb` across R024/R028/HAL370.
 
-Only the dated candidate blocks below propose replacements or scope qualifications for the clauses they name. Their SHALL/SHALL NOT language is conditional on lawful independent adoption under HAL002/002A and the existing delegated authority, with JC's veto retained. The unamended binding text following each block remains controlling until that decision. The 2026-11-01 source-domain and backend-trust-boundary adoptions and all historical receipts retain their original status and scope.
+The dated reform clauses below are effective binding replacements or scope qualifications for their named clauses. Retained original text remains binding except to the exact extent superseded/qualified by this adopted boundary. The 2026-11-01 source-domain/backend-trust adoptions and all older unrelated S1 text and historical receipts retain their original scopes; JC's reserved constitutional/product veto remains.
 
-The proposed contract removes mandatory production GPU-numeric prediction sweeps; it preserves source semantics, actual host checks, R025/R027 and the existing quality gates. This candidate grants no engineering work, runtime activation or S3/S4 acceptance. An accepted documentary contract still requires a separately authorized S2 implementation.
+The adopted contract removes mandatory production proof-only per-FOV GPU-numeric prediction sweeps while preserving original source validity, actual host checks, Context/Device/custody, actual R025 work, R027 and the existing quality gates. This documentary S1 adoption grants no implementation or S2 engineering; a separately authorized complete S2 unit remains required.
 
 **S3/S4 remain CLOSED.**
 
-**Existing adopted status and dated records continue unchanged below.**
+**Earlier adopted status and dated records continue below, subject only to the exact 2026-11-03 qualification.**
 
 ## Pre-Flight
 
@@ -61,6 +61,8 @@ This pre-flight and the following Halcyon Pre-Flight preserve the historical ori
 **Binding interpolation amendment — 2026-10-31:** Daedalus, under JC's express technical-decision delegation and continuing veto, selects HAL-R024-MSAA-CENTROID-CONVEXITY-CONTRACT-CORRECTION-01 / SUPERVISOR RESOLUTION 02: PBR position, LOCAL normal, linear vertex RGBA and LOCAL tangent/sign use perspective-centroid; UV0 retains perspective-center. This corrects the covered-domain premises in §§5/7/8/11/13 without changing source constraints, byte layouts or the legacy shader. R-027's independently accepted private S2 output owner is protected; this documentary amendment executes no PBR compiler/GPU/native proof and does not resume R-024 S2 or admit S3/S4.
 
 **Binding source-domain Revision02 adoption — 2026-11-01:** Daedalus, under JC's express technical-acceptance delegation and continuing constitutional/product veto, affirmatively adopts `HAL-R024-R028-HAL370-S1-REAL-SOURCE-COORDINATED-ADOPTION-01`. The exact reviewed Revision02 proposal is `docs/proposals/halcyon-r024-r028-certified-real-source-admission-2026-11-01.md`, SHA-256 `81b768ded17fc89bded86bf653dca51c5a6546a82e679edcf856fb69374e67f5` (75,195 bytes/493 lines). That proposal stays unchanged as a historical nonbinding artifact; the coordinated operative clauses in R-024/R-028/HAL-370 are now S1 binding. Old private R-024–R-028 S2 and the internal unlinked Material writer are accepted ONLY for previously tested old inputs. Expanded source/packed-f32/Naga/Device/Metal proof, public S3 and Vera native S4 are NOT ACCEPTED; this documentary adoption grants no new engineering work.
+
+**Binding real-time numeric proof-boundary reform adoption — 2026-11-03:** Independent architectural review under HAL370 §§1/7 and JC's express reform mandate with continuing reserved constitutional/product veto affirmatively adopts `HAL-R024-R028-HAL370-REALTIME-PROOF-S1-COORDINATED-ADOPTION-01`. The accepted source is the complete `HAL-R024-R028-HAL370-REALTIME-NUMERIC-PROOF-REFORM-01` at revision `8d449eeb` (60 R024, 66 R028 and 74 HAL370 added lines). Its coordinated 2026-11-03 clauses are now **Adopted / Binding [S1]**, effective 2026-11-03. They remove mandatory production per-FOV proof-only O(triangle/vertex) CPU simulation of GPU transform/clip/determinant/reciprocal-w/helper/UV/LOD/footprint numerics and equivalent renamed frame certificates. Original source certificates and exact still-live source/Context/generation/lease reuse, actual submitted host calculations, current target/Device/capabilities/finite custody, actual R025 shadows/cascades/depth/XY/PCF, R027 FP16/Image, R028 §12 and the 2026-11-01 source/backend split remain binding. Only the expressly inconsistent proof-only per-FOV obligation is superseded; older unrelated S1 text and receipts are unchanged. This is no constitutional amendment, S2 engineering grant, implementation/GPU/native result or S3/S4 activation; **S3/S4 remain CLOSED**.
 
 ## 1. Purpose and authority gate
 
@@ -310,9 +312,9 @@ Then `d·n=sum_i a_i(d·N_i)>=1/16`, so `|n|>=1/16` and proper `L^-T` preserves 
 
 #### 7.1.5 Immutable mode, source and certificate association
 
-**2026-11-03 candidate qualification of §7.1.5 and §§7.1–8.2.3 source proofs.** Complete original geometry, UV, role, sampler, mip, A/B/C or genuine-absence, normal-domain, packing and source-radiance certificates SHALL remain required. Validate them when their actual immutable source/model/placement dependencies change; reuse independently checked still-live captures only with exact source, Context, generations and leases. A camera/FOV change alone SHALL NOT require rechecking unchanged certificate cells, texels or original corners. Source derivation and packing error enclosures remain source facts, not a new per-view GPU-interpolation certificate. Nothing here changes a source constant, mode, normal, tangent, sampler, evaluator or shader.
+**Adopted / Binding [S1] — 2026-11-03: qualification of §7.1.5 and §§7.1–8.2.3 source proofs.** Complete original geometry, UV, role, sampler, mip, A/B/C or genuine-absence, normal-domain, packing and source-radiance certificates SHALL remain required. Validate them when their actual immutable source/model/placement dependencies change; reuse independently checked still-live captures only with exact source, Context, generations and leases. A camera/FOV change alone SHALL NOT require rechecking unchanged certificate cells, texels or original corners. Source derivation and packing error enclosures remain source facts, not a new per-view GPU-interpolation certificate. Nothing here changes a source constant, mode, normal, tangent, sampler, evaluator or shader.
 
-**Current binding text continues unchanged pending adoption:**
+**Existing operative source text below remains binding except to the exact extent superseded/qualified by the adopted 2026-11-03 boundary above:**
 
 A certificate SHALL bind exact original source/content revision; accessor/node/primitive/triangle and corner/index correspondence; original NORMAL and ALL original signed Mikk outputs; declared per-triangle mode and source shading interpretation/revision; render-corner expansion/packed bytes; generator/certificate algorithm and revisions; material/profile, normal-scale, sampler and relevant role generations. Original semantic mesh identity and derived render-frame identity SHALL remain distinct even if some output bytes coincide. Original/packed enclosures, mode-specific witnesses, checked bounds, complete cell coverage, verification work/storage counts and deterministic digest SHALL be immutable producer facts, mechanically checked by the existing owner.
 
@@ -501,24 +503,24 @@ For the explicitly certified A/B/C packed source frame (or genuine absence), qua
 
 #### 8.2.4 Exact-math source solution versus remaining f32 proof
 
-**2026-11-03 candidate replacement of the deterministic boundary and qualification frequency in §8.2.4.** The renderer SHALL preserve exact accepted source meaning, valid host-submitted data, controlled shaders, supported backend conformance and finite owner-correct resources. It SHALL NOT require a universal pointwise CPU proof of GPU arithmetic as production admission.
+**Adopted / Binding [S1] — 2026-11-03: replacement of the deterministic boundary and qualification frequency in §8.2.4.** The renderer SHALL preserve exact accepted source meaning, valid host-submitted data, controlled shaders, supported backend conformance and finite owner-correct resources. It SHALL NOT require a universal pointwise CPU proof of GPU arithmetic as production admission.
 
-| Boundary | Proposed mandatory work | Reuse and limit |
+| Boundary | Mandatory work | Reuse and limit |
 |---|---|---|
 | Immutable source | Complete original geometry/material/UV/role/format/mip/sampler provenance and generations; A/B/C or genuine absence; full normal-domain and ideal radiance certificates; actual source/model validity and source packing/derivation arithmetic. | Independently validate on a genuine dependency change. Exact still-live captures, Context and leases authorize reuse; an ID, digest or unproved Boolean does not. FOV alone performs no full source/texel/certificate rescan. |
 | Actual changed host input | Check the supported camera pose/projection/near/far, source/model association, actual submitted object/view/normal matrices and their finite representable storage; all arithmetic actually performed by the host, including required inversion, calibration/origin and packing. Check current physical target, format/samples, Context/Device/capabilities, reservations and serials. | The owning changed-input boundary validates the actual data and affected dependencies. This does not require propagating every source vertex through a hypothetical GPU transform, clip or raster calculation. |
 | Actual R025 work | Preserve current source/caster geometry, camera receivers, directional cascades, depth candidates, XY/PCF coverage, Mask dependencies, map content and required draws under R025. | These are required host preparation/rendering dependencies. The reform neither deletes their predicates nor reuses stale shadow content. |
 | GPU execution | Controlled derivative-valid WGSL, the selected sampling/evaluator semantics and actual supported Device/compiler/backend class; independently accepted representative observable conformance under the versioned S3 domain/envelope. | GPU clipping, interpolation, helper/derivative/filter behavior and fragment numerical consequences use predeclared observable N1/N4 evidence. Finite tests supply no universal precision theorem, and no per-frame oracle/readback/S3 replay is required. |
 
-The first paragraph currently called **Deterministic source/host boundary**, every “per-candidate” use in this section and the source/host column of its stage table SHALL be read with these four boundaries after adoption. Actual source normalization, derivation, certificate, witness and packing arithmetic still includes its real error bounds. Ideal source-frame/normal-domain theorems and their constants remain unchanged. “Projection/clip representability” SHALL mean validation of actual submitted host data and necessary actual host calculations, not an obligation to simulate GPU results for each source corner.
+The first paragraph currently called **Deterministic source/host boundary**, every “per-candidate” use in this section and the source/host column of its stage table SHALL be read with these four boundaries under this adopted reform. Actual source normalization, derivation, certificate, witness and packing arithmetic still includes its real error bounds. Ideal source-frame/normal-domain theorems and their constants remain unchanged. “Projection/clip representability” SHALL mean validation of actual submitted host data and necessary actual host calculations, not an obligation to simulate GPU results for each source corner.
 
 Production admission SHALL NOT unconditionally perform an O(vertex count) or O(triangle count) view-dependent sweep solely to predict GPU packed transforms, clip intervals, screen determinants, reciprocal-w/helper bounds, UV planes or texture footprints. It SHALL NOT relocate the same work into a mandatory frame-local certificate, a differently named verifier or a required source-replay step. Separately useful offline diagnostics may retain a model with its scope labeled; that model is neither actual GPU telemetry nor mandatory runtime admission.
 
 The existing GPU execution, versioned-envelope, provenance and observable-comparison paragraphs and table retain their intended source/program/conformance claims under this boundary. An inconclusive modeled GPU interval alone SHALL NOT be a malformed-source or mandatory per-frame refusal. An actual invalid source certificate, nonfinite/invalid submitted host value, failed actual host operation, stale lease, unsupported capability, exhausted limit or observed supported-backend failure retains its true cause. No guessed epsilon, silent fallback, normal repair, changed shader or blanket backend pass follows.
 
-All existing §8.2.4 constants, R028 §12 criteria, predeclared-comparator authority and residual GPU-variance limits remain. S3/S4 are not adopted or reopened by this candidate.
+All existing §8.2.4 constants, R028 §12 criteria, predeclared-comparator authority and residual GPU-variance limits remain. S3/S4 are not adopted or reopened by this S1 adoption.
 
-**Current binding text continues unchanged pending adoption:**
+**Existing operative source text below remains binding except to the exact extent superseded/qualified by the adopted 2026-11-03 boundary above:**
 
 **BLOCK-R024-FINITE-EVALUATOR — S1 source law ADOPTED; expanded-source actual arithmetic/Device proof OPEN.** The old private R-024–R-028 S2 records and non-test unlinked writer remain accepted only for their previously qualified domain. The source/packed distinction, A/B/C mode and complete common-UV certificate are binding inputs; no new source/Metal acceptance or S2 engineering grant is conferred here.
 
@@ -620,13 +622,13 @@ For §13 D0/D3, the preceding five-attribute/16-component checks describe D=0. D
 
 ## 9. Admission, refusal and front truth
 
-**2026-11-03 candidate replacement of proof-only admission requirements in §9.** The complete request SHALL retain exact source/model/view/target/Context association, current capabilities, finite reservations and original typed failures before writes. A genuine source dependency change requires the original full source checks; a warm FOV-only successor reuses the independently validated unchanged source and performs §8.2.4's actual changed-host checks plus required R025 work.
+**Adopted / Binding [S1] — 2026-11-03: replacement of proof-only admission requirements in §9.** The complete request SHALL retain exact source/model/view/target/Context association, current capabilities, finite reservations and original typed failures before writes. A genuine source dependency change requires the original full source checks; a warm FOV-only successor reuses the independently validated unchanged source and performs §8.2.4's actual changed-host checks plus required R025 work.
 
 The refusal table's “invalid UV/basis/certificate” categories SHALL continue to mean invalid original source or actual required host data, not an inconclusive prediction of GPU clip/helper/footprint arithmetic. A known invalid program, unsupported backend class or observed failure still prevents the affected admission/acceptance under its actual owner. Runtime conformance readback, an assumed precision bound or source repair is not a replacement.
 
 Keep the existing ordered prewrite transaction, requested-versus-committed distinction, exact compatible last-good, incompatible withdrawal and independent target ownership. Removing proof-only sweeps grants no partial front or source-admission bypass.
 
-**Current binding text continues unchanged pending adoption:**
+**Existing operative source text below remains binding except to the exact extent superseded/qualified by the adopted 2026-11-03 boundary above:**
 
 The specialized owner SHALL validate the complete material/profile and all dependent geometry/resource leases before corresponding wgpu operations. GPU materialization remains demand-driven at the existing active HAL-266A boundary; CPU content registration alone grants no GPU work. Every fallible reservation, validation and candidate-state construction completes before exposing a changed request/front. No preparation semantic callback or live material lookup outside captured immutable generations is admitted.
 
@@ -659,14 +661,14 @@ An active material view uses the exact HAL-266A SurfaceId/metrics and full physi
 
 ## 11. Invariant/prohibition pairs
 
-**2026-11-03 candidate qualifications/replacements for the named §11 pairs.** Unlisted pairs and all ABI, source interpretation, evaluator and lifetime rules are unchanged.
+**Adopted / Binding [S1] — 2026-11-03: qualifications/replacements for the named §11 pairs.** Unlisted pairs and all ABI, source interpretation, evaluator and lifetime rules are unchanged.
 
 - **INV-R-024-BASIS / FORBID-R-024-BASIS:** Preserve all original mode-specific source certificates, local-first program order and dual-transform requirements. Validate affected source dependencies once and reuse exact still-live captures. GPU interpolation/frame consequences belong to §8.2.4's supported domain/envelope; they SHALL NOT require a production per-FOV vertex/triangle precision simulator.
 - **INV-R-024-BOUNDS / FORBID-R-024-BOUNDS:** Charge all actual source validation, required host preparation, retained metadata, GPU capacity and old/in-flight generations. No mandatory frame-local certificate or relocated proof-only sweep may reinstate the removed GPU-model work. Actual R025 preparation and finite source-certificate verification are preserved.
 - **INV-R-024-PROOF / FORBID-R-024-PROOF:** Distinguish rigorous original source/actual-host checks from representative predeclared observable GPU conformance and separate native/JC acceptance. An inconclusive modeled interval is not source-invalid evidence; actual source/host/capability failures remain typed. No universal GPU precision, hidden-intermediate measurement, guessed tolerance, per-frame S3 replay or unsupported backend acceptance is asserted.
 - **INV-R-024-COMPLETE / FRONT / FRAME:** The foregoing changes only proof ownership/frequency. Exact immutable source meaning, current submitted matrices and target, same-Queue complete publication, original last-good, phases and owners remain mandatory.
 
-**Current binding text continues unchanged pending adoption:**
+**Existing operative source text below remains binding except to the exact extent superseded/qualified by the adopted 2026-11-03 boundary above:**
 
 **INV-R-024-AUTHORITY.** Feature adoption, affected-parent admission, concrete engineering authorization, implementation and executed/native conformance are separate gates.  
 **FORBID-R-024-AUTHORITY.** No self-adoption, draft inheritance, implicit HAL-355 override, R-025–028 activation or runtime permission from this document.
@@ -747,13 +749,13 @@ The architecture in §§7/8.2/8.4 is S1 adopted, including the 2026-11-01 source
 
 ## 13. Future proof oracles — none executed by this documentary adoption
 
-**2026-11-03 candidate qualification of §§12–13 and the D3/D4/backend oracles.** The source/frame/normal/radiance laws and independently predeclared observable N1/N4 comparisons remain required. The proposed current-host boundary is §8.2.4's candidate; no oracle wording requires a production full-vertex/full-triangle prediction sweep or per-frame conformance replay.
+**Adopted / Binding [S1] — 2026-11-03: qualification of §§12–13 and the D3/D4/backend oracles.** The source/frame/normal/radiance laws and independently predeclared observable N1/N4 comparisons remain required. The adopted current-host boundary is the 2026-11-03 reform in §8.2.4; no oracle wording requires a production full-vertex/full-triangle prediction sweep or per-frame conformance replay.
 
-After lawful documentary acceptance, a separately granted complete S2 unit SHALL satisfy the coordinated future engineering/proof contract in HAL370 §9's dated candidate: original source and actual-host typed refusals, zero redundant warm source scans and proof-only sweeps, unchanged controlled shader/quality, actual R025/R027 and ownership/lifetime outputs, and the unchanged original three-asset Vera N1/N4 oracle. Review old tests that assert proof-only refusal/work against the accepted contract before changing them; no silent expectation repair or resumption of a held unit follows from drafting.
+A separately granted complete S2 unit SHALL satisfy the coordinated future engineering/proof contract in HAL370 §9's adopted 2026-11-03 reform: original source and actual-host typed refusals, zero redundant warm source scans and proof-only sweeps, unchanged controlled shader/quality, actual R025/R027 and ownership/lifetime outputs, and the unchanged original three-asset Vera N1/N4 oracle. Review old tests that assert proof-only refusal/work against the accepted contract before changing them; no silent expectation repair or resumption of a held unit follows from S1 adoption alone.
 
-Dated records in §§14–17 retain their exact scopes; the current adoption/engineering gates remain controlling. No historical receipt adds a per-FOV GPU-model obligation after the proposed reform is lawfully adopted. No tests, benchmark, implementation or measured improvement are supplied by this candidate.
+Dated records in §§14–17 retain their exact scopes; the current adoption/engineering gates remain controlling. No historical receipt reinstates the per-FOV GPU-model obligation removed by this adopted reform. No tests, benchmark, implementation or measured improvement are supplied by this documentary S1 adoption.
 
-**Current binding text continues unchanged pending adoption:**
+**Existing operative source text below remains binding except to the exact extent superseded/qualified by the adopted 2026-11-03 boundary above:**
 
 | Gate / intended supported path | Falsifiable oracle | Nearest existing proof owner and limit |
 |---|---|---|
