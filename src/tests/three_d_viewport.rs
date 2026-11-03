@@ -785,7 +785,8 @@ fn consumer_pbr_source(
 fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
     use crate::three_d::mip_sampling::{
         ObjectRelativePacket3D, UvDomainContext3D, UvDomainTiming3D, capture_uv_object_intervals,
-        projection_dot_bits_for_test, qualify_uv_domain, qualify_uv_domain_with_objects,
+        original_helper_constant_bits_for_test, projection_dot_bits_for_test, qualify_uv_domain,
+        qualify_uv_domain_with_objects, qualify_uv_helper_constants_control_for_test,
         qualify_uv_projection_control_for_test,
     };
     let coefficients = [
@@ -906,6 +907,81 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             expected
         );
         assert!(memo.is_complete());
+        for extent in [(1, 1), (3, 7), (192, 128), (1024, 1024), (8192, 4096)] {
+            let mut old = UvDomainTiming3D::default();
+            let mut hoisted = UvDomainTiming3D::default();
+            let reference = qualify_uv_helper_constants_control_for_test::<false>(
+                &geometry,
+                identity,
+                identity,
+                extent,
+                [1024; 2],
+                at,
+                Some(&memo),
+                Some(&mut old),
+            );
+            assert_eq!(
+                qualify_uv_helper_constants_control_for_test::<true>(
+                    &geometry,
+                    identity,
+                    identity,
+                    extent,
+                    [1024; 2],
+                    at,
+                    Some(&memo),
+                    Some(&mut hoisted)
+                ),
+                reference
+            );
+            assert!(reference.is_ok());
+            assert_eq!(old.counts, hoisted.counts);
+            let bits = original_helper_constant_bits_for_test(extent);
+            assert_eq!(hoisted.helper_constant_bits, Some(bits));
+            if let Some(old_bits) = old.helper_constant_bits {
+                assert_eq!(old_bits, bits);
+            }
+        }
+        let mut outside = identity;
+        outside[3][0] = 8.0;
+        let mut old = UvDomainTiming3D::default();
+        let mut hoisted = UvDomainTiming3D::default();
+        let excluded = qualify_uv_helper_constants_control_for_test::<false>(
+            &geometry,
+            identity,
+            outside,
+            (192, 128),
+            [1024; 2],
+            at,
+            Some(&memo),
+            Some(&mut old),
+        );
+        assert_eq!(
+            qualify_uv_helper_constants_control_for_test::<true>(
+                &geometry,
+                identity,
+                outside,
+                (192, 128),
+                [1024; 2],
+                at,
+                Some(&memo),
+                Some(&mut hoisted)
+            ),
+            excluded
+        );
+        assert_eq!(excluded.unwrap().excluded, 2);
+        assert_eq!(old.counts, hoisted.counts);
+        assert_eq!(old.counts[4], 0);
+        assert_eq!(
+            (old.helper_delta_divisions, old.helper_gamma7_evaluations),
+            (0, 0)
+        );
+        assert_eq!(
+            (
+                hoisted.helper_delta_divisions,
+                hoisted.helper_gamma7_evaluations
+            ),
+            (2, 1)
+        );
         for coefficient in [
             0.0,
             -0.0,
@@ -928,6 +1004,19 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             );
             assert_eq!(
                 qualify_uv_projection_control_for_test::<true>(
+                    &geometry,
+                    identity,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    at,
+                    Some(&memo),
+                    None
+                ),
+                reference
+            );
+            assert_eq!(
+                qualify_uv_helper_constants_control_for_test::<false>(
                     &geometry,
                     identity,
                     projection,
@@ -981,6 +1070,84 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 full
             );
             assert!(full.is_ok());
+            let mut old_helper = UvDomainTiming3D::default();
+            assert_eq!(
+                qualify_uv_helper_constants_control_for_test::<false>(
+                    &geometry,
+                    identity,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    at,
+                    Some(&memo),
+                    Some(&mut old_helper)
+                ),
+                full
+            );
+            assert_eq!(record.counts, old_helper.counts);
+            assert_eq!(old_helper.helper_constant_bits, record.helper_constant_bits);
+            assert_eq!(
+                record.helper_constant_bits,
+                Some(original_helper_constant_bits_for_test((192, 128)))
+            );
+            assert_eq!(old_helper.counts[5], 2);
+            assert_eq!(
+                (
+                    old_helper.helper_delta_divisions,
+                    old_helper.helper_gamma7_evaluations
+                ),
+                (4, 2)
+            );
+            assert_eq!(
+                (
+                    record.helper_delta_divisions,
+                    record.helper_gamma7_evaluations
+                ),
+                (2, 1)
+            );
+            let mut helper_samples = [[std::time::Duration::ZERO; 128]; 2];
+            for iteration in 0..128 {
+                for mode in [iteration & 1, 1 - (iteration & 1)] {
+                    let input = std::hint::black_box(&geometry);
+                    let projection = std::hint::black_box(projection);
+                    let start = std::time::Instant::now();
+                    let result = if mode == 0 {
+                        qualify_uv_helper_constants_control_for_test::<false>(
+                            input,
+                            identity,
+                            projection,
+                            (192, 128),
+                            [1024; 2],
+                            at,
+                            Some(&memo),
+                            None,
+                        )
+                    } else {
+                        qualify_uv_helper_constants_control_for_test::<true>(
+                            input,
+                            identity,
+                            projection,
+                            (192, 128),
+                            [1024; 2],
+                            at,
+                            Some(&memo),
+                            None,
+                        )
+                    };
+                    helper_samples[mode][iteration] = start.elapsed();
+                    assert_eq!(result, full);
+                }
+            }
+            for (mode, mut values) in helper_samples.into_iter().enumerate() {
+                values.sort_unstable();
+                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
+                    "R028_HELPER_CONSTANT_CONTROL geometry={:?} fov={fov} mode={} calls=128 triangles_per_call=2 internal_clocks=false min_ns={} median_low_ns={} median_high_ns={} p95_ns={} max_ns={} sum_ns={} helper_delta_divisions={} helper_gamma7_evaluations={} summary_equal=true\n",
+                    geometry.handle, if mode == 0 { "per_triangle" } else { "hoisted" },
+                    values[0].as_nanos(), values[63].as_nanos(), values[64].as_nanos(),
+                    values[121].as_nanos(), values[127].as_nanos(),
+                    values.iter().copied().sum::<std::time::Duration>().as_nanos(),
+                    if mode == 0 { 4 } else { 2 }, if mode == 0 { 2 } else { 1 })).unwrap();
+            }
             let mut scalar_timing = UvDomainTiming3D::default();
             let scalar = qualify_uv_projection_control_for_test::<false>(
                 &geometry,
@@ -1073,6 +1240,19 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             );
             let mut record = UvDomainTiming3D::default();
             assert_eq!(
+                qualify_uv_helper_constants_control_for_test::<false>(
+                    &geometry,
+                    object,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    key,
+                    Some(&memo),
+                    None
+                ),
+                full
+            );
+            assert_eq!(
                 qualify_uv_projection_control_for_test::<false>(
                     &geometry,
                     object,
@@ -1163,6 +1343,34 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
             );
             assert_eq!(scalar, prepared);
             assert!(prepared.is_err());
+            let mut before = UvDomainTiming3D::default();
+            let mut after = UvDomainTiming3D::default();
+            let reference = qualify_uv_helper_constants_control_for_test::<false>(
+                &geometry,
+                identity,
+                identity,
+                extent,
+                role_extent,
+                at,
+                Some(&memo),
+                Some(&mut before),
+            );
+            assert_eq!(
+                qualify_uv_helper_constants_control_for_test::<true>(
+                    &geometry,
+                    identity,
+                    identity,
+                    extent,
+                    role_extent,
+                    at,
+                    Some(&memo),
+                    Some(&mut after)
+                ),
+                reference
+            );
+            assert!(reference.is_err());
+            assert_eq!(before.helper_delta_divisions, 0);
+            assert_eq!(after.helper_delta_divisions, 0);
         }
         // A failed capture never turns its partially computed corners into proof.
         let mut invalid = identity;
@@ -1207,7 +1415,7 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 )
                 .unwrap();
             let geometry = context.lease_pbr_geometry(&geometry).unwrap();
-            let reference = qualify_uv_projection_control_for_test::<false>(
+            let reference = qualify_uv_helper_constants_control_for_test::<false>(
                 &geometry,
                 identity,
                 projection,
@@ -1217,7 +1425,7 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 None,
                 None,
             );
-            let actual = qualify_uv_projection_control_for_test::<true>(
+            let actual = qualify_uv_helper_constants_control_for_test::<true>(
                 &geometry,
                 identity,
                 projection,
@@ -1228,6 +1436,19 @@ fn pbr_warm_v2_object_intervals_exact_indexed_and_refusal() {
                 None,
             );
             assert_eq!(actual, reference);
+            assert_eq!(
+                qualify_uv_projection_control_for_test::<false>(
+                    &geometry,
+                    identity,
+                    projection,
+                    (192, 128),
+                    [1024; 2],
+                    at,
+                    None,
+                    None
+                ),
+                actual
+            );
             let Err(crate::three_d::pbr::PbrError3D::UvGradient(failure)) = actual else {
                 panic!("expected indexed late typed refusal");
             };

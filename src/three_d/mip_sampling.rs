@@ -2358,7 +2358,7 @@ pub(crate) fn qualify_uv_domain_with_objects(
     cached: Option<&ObjectRelativePacket3D>,
     #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut UvDomainTiming3D>,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
-    qualify_uv_domain_with_objects_impl::<true>(
+    qualify_uv_domain_with_objects_impl::<true, true>(
         geometry,
         object,
         projection,
@@ -2382,7 +2382,7 @@ pub(crate) fn qualify_uv_projection_control_for_test<const PREPARED_PROJECTION: 
     cached: Option<&ObjectRelativePacket3D>,
     timing: Option<&mut UvDomainTiming3D>,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
-    qualify_uv_domain_with_objects_impl::<PREPARED_PROJECTION>(
+    qualify_uv_domain_with_objects_impl::<PREPARED_PROJECTION, true>(
         geometry,
         object,
         projection,
@@ -2394,7 +2394,49 @@ pub(crate) fn qualify_uv_projection_control_for_test<const PREPARED_PROJECTION: 
     )
 }
 
-fn qualify_uv_domain_with_objects_impl<const PREPARED_PROJECTION: bool>(
+#[cfg(test)]
+pub(crate) fn qualify_uv_helper_constants_control_for_test<const HOIST_HELPER_CONSTANTS: bool>(
+    geometry: &super::pbr::PbrGeometryLease3D,
+    object: [[f32; 4]; 4],
+    projection: [[f32; 4]; 4],
+    extent: (u32, u32),
+    role_extent: [u32; 2],
+    context: UvDomainContext3D,
+    cached: Option<&ObjectRelativePacket3D>,
+    timing: Option<&mut UvDomainTiming3D>,
+) -> Result<UvDomainSummary3D, PbrError3D> {
+    qualify_uv_domain_with_objects_impl::<true, HOIST_HELPER_CONSTANTS>(
+        geometry,
+        object,
+        projection,
+        extent,
+        role_extent,
+        context,
+        cached,
+        timing,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn original_helper_constant_bits_for_test(extent: (u32, u32)) -> [u64; 3] {
+    let delta = [extent.0, extent.1].map(|n| {
+        Interval::point(4.0)
+            .div(Interval::point(f64::from(n)))
+            .expect("positive extent")
+            .hi
+    });
+    let u = 2.0_f64.powi(-24);
+    [
+        delta[0].to_bits(),
+        delta[1].to_bits(),
+        ((7.0 * u) / (1.0 - 7.0 * u)).next_up().to_bits(),
+    ]
+}
+
+fn qualify_uv_domain_with_objects_impl<
+    const PREPARED_PROJECTION: bool,
+    const HOIST_HELPER_CONSTANTS: bool,
+>(
     geometry: &super::pbr::PbrGeometryLease3D,
     object: [[f32; 4]; 4],
     projection: [[f32; 4]; 4],
@@ -2409,7 +2451,7 @@ fn qualify_uv_domain_with_objects_impl<const PREPARED_PROJECTION: bool>(
         .map_or(ObjectRelativeAccess3D::None, |p| {
             ObjectRelativeAccess3D::Read(&p.corners)
         });
-    qualify_uv_domain_impl::<PREPARED_PROJECTION>(
+    qualify_uv_domain_impl::<PREPARED_PROJECTION, HOIST_HELPER_CONSTANTS>(
         &geometry.data.source,
         object,
         projection,
@@ -2439,7 +2481,7 @@ pub(crate) fn capture_uv_object_intervals(
     } else {
         ObjectRelativeAccess3D::None
     };
-    let result = qualify_uv_domain_impl::<true>(
+    let result = qualify_uv_domain_impl::<true, true>(
         &geometry.data.source,
         object,
         projection,
@@ -2469,6 +2511,9 @@ pub(crate) struct UvDomainTiming3D {
     pub object_dot_calls: usize,
     pub projection_dot_calls: usize,
     pub projection_coefficient_preparations: usize,
+    pub helper_delta_divisions: usize,
+    pub helper_gamma7_evaluations: usize,
+    pub helper_constant_bits: Option<[u64; 3]>,
     pub object_corner_reuses: usize,
 }
 
@@ -2551,7 +2596,7 @@ pub(crate) fn qualify_uv_domain(
     role_extent: [u32; 2],
     context: UvDomainContext3D,
 ) -> Result<UvDomainSummary3D, PbrError3D> {
-    qualify_uv_domain_impl::<true>(
+    qualify_uv_domain_impl::<true, true>(
         geometry,
         object,
         projection,
@@ -2577,7 +2622,7 @@ pub(crate) fn qualify_uv_domain_with_timing(
     if timing.is_none() {
         return qualify_uv_domain(geometry, object, projection, extent, role_extent, context);
     }
-    qualify_uv_domain_impl::<true>(
+    qualify_uv_domain_impl::<true, true>(
         geometry,
         object,
         projection,
@@ -2589,7 +2634,7 @@ pub(crate) fn qualify_uv_domain_with_timing(
     )
 }
 
-fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool>(
+fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool, const HOIST_HELPER_CONSTANTS: bool>(
     geometry: &super::geometry::PbrGeometrySource3D,
     object: [[f32; 4]; 4],
     projection: [[f32; 4]; 4],
@@ -2678,6 +2723,29 @@ fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool>(
             Ok(out)
         };
     let u = 2.0_f64.powi(-24);
+    let compute_helper_delta = || {
+        [extent.0, extent.1].map(|n| {
+            Interval::point(4.0)
+                .div(Interval::point(f64::from(n)))
+                .expect("positive extent")
+                .hi
+        })
+    };
+    let compute_helper_gamma7 = || ((7.0 * u) / (1.0 - 7.0 * u)).next_up();
+    let helper_delta = HOIST_HELPER_CONSTANTS.then(compute_helper_delta);
+    let helper_gamma7 = HOIST_HELPER_CONSTANTS.then(compute_helper_gamma7);
+    #[cfg(any(test, feature = "test-harness"))]
+    if HOIST_HELPER_CONSTANTS {
+        if let Some(c) = clock.as_mut() {
+            c.record.helper_delta_divisions = 2;
+            c.record.helper_gamma7_evaluations = 1;
+            c.record.helper_constant_bits = Some([
+                helper_delta.unwrap()[0].to_bits(),
+                helper_delta.unwrap()[1].to_bits(),
+                helper_gamma7.unwrap().to_bits(),
+            ]);
+        }
+    }
     let rounding_factor = Interval::point(1.0)
         .div(Interval::point(1.0 - u))
         .expect("positive unit-roundoff complement");
@@ -2898,12 +2966,13 @@ fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool>(
             // This is the existing sufficient two-pixel helper model, not a
             // vendor coverage/interpolation precision contract. UV stays center
             // interpolated; an inconclusive enclosure is not a source refusal.
-            let delta = [extent.0, extent.1].map(|n| {
-                Interval::point(4.0)
-                    .div(Interval::point(f64::from(n)))
-                    .expect("positive extent")
-                    .hi
-            });
+            let delta = helper_delta.unwrap_or_else(compute_helper_delta);
+            #[cfg(any(test, feature = "test-harness"))]
+            if !HOIST_HELPER_CONSTANTS {
+                if let Some(c) = clock.as_mut() {
+                    c.record.helper_delta_divisions += 2;
+                }
+            }
             let q_step = Interval::point(q[0].abs())
                 .mul(Interval::point(delta[0]))
                 .add(Interval::point(q[1].abs()).mul(Interval::point(delta[1])))
@@ -2916,7 +2985,15 @@ fn qualify_uv_domain_impl<const PREPARED_PROJECTION: bool>(
                 )
                 .add(Interval::point(q[2].abs()))
                 .hi;
-            let gamma7 = ((7.0 * u) / (1.0 - 7.0 * u)).next_up();
+            let gamma7 = helper_gamma7.unwrap_or_else(compute_helper_gamma7);
+            #[cfg(any(test, feature = "test-harness"))]
+            if !HOIST_HELPER_CONSTANTS {
+                if let Some(c) = clock.as_mut() {
+                    c.record.helper_gamma7_evaluations += 1;
+                    c.record.helper_constant_bits =
+                        Some([delta[0].to_bits(), delta[1].to_bits(), gamma7.to_bits()]);
+                }
+            }
             let q_min_bound = Interval::point(1.0)
                 .div(Interval::point(max_w))?
                 .sub(Interval::point(q_step))
