@@ -719,6 +719,102 @@ a separate declared conformance obligation. No late 60000 clamp, exposure
 reduction, per-pixel CPU rendering, GPU readback or favorable average repairs
 a missing bound.
 
+#### 6.1.1 Exact ideal direct-response bound for source sheen roughness 0.5
+
+Recorded on 2026-11-04 under
+HAL-R029-BED-ROUGHNESS05-DIRECT-RADIANCE-IDEAL-BOUND-S0-01, selected by PRIMARY
+Daedalus. This is an INACTIVE S0
+source-specific corollary, not a new-profile executable source certificate.
+It uses only the exact s=0.5 case in
+[§5.6.6](#566-exact-ideal-corollary-for-source-sheen-roughness-05) and the
+original linear Bed factors supplied in
+[§2](#2-intended-subset-and-current-source-evidence); no private source is
+remeasured or admitted here.
+
+**Uniform cosine-weighted sheen bound.** For positive nv,nl, the qualified ideal
+half-vector has 0<=nh<=1. Thus D_chi(nh,0.5)=(3/pi)*(1-nh^2)^2 is nonnegative
+and at most 3/pi. The exact inequalities Q>=nl*P_Bed(nv)>0 from
+[§5.6.3](#563-positive-reciprocal-visibility-and-weighted-lobe-bound) and
+P_Bed(nv)>=15/16 from §5.6.6 give the complete chain:
+
+~~~text
+0 <= f_chi(nv,nl,0.5)*nl
+   = D_chi(nh,0.5)*nl / (4*Q(nv,nl,0.5))
+   <= D_chi(nh,0.5) / (4*P_Bed(nv))
+   <= (3/pi) / (4*15/16)
+   = 4/(5*pi)
+~~~
+
+The original §5.1 noncontributing branches give zero reflected response and
+satisfy the same bound. It is finite, nonnegative and uniform in ideal view/light
+angles, with no positive minimum cosine cutoff. It bounds a cosine-weighted
+direct response, not an unweighted BRDF or a claim that the complete layered
+BRDF integrates to one.
+
+**Conditional combined base-plus-sheen bound.** For each actual material, let
+re=max(original_base_roughness*min_actual_MR_green,0.045) be the effective base
+roughness lower bound from its complete original R025 source validation.
+The original MR role, factor and minimum must actually be qualified; min=1 is
+the original genuine-absence default, not permission to omit present MR data.
+This re is independent of the source sheen roughness s=0.5. Current
+[R025 source validation](../../src/three_d/direct_shadow.rs), lines498–552,
+bounds the qualified old base's per-channel f_base,j*nl by 1+re^-6. That envelope
+remains conditional on its original source/evaluator assumptions; it cannot
+automatically be relabeled an executable certificate for the new profile.
+
+Under those assumptions, 0<=C_j<=1 and §5.5's independently established 0<=A<=1,
+nonnegativity of both base and sheen gives:
+
+~~~text
+0 <= f_layer,j*nl
+   = A*(f_base,j*nl) + C_j*(f_chi*nl)
+   <= (1 + re^-6) + C_j*4/(5*pi)
+~~~
+
+For the supplied original Bed materials, C_j is the unchanged linear source
+factor 0.19999998807907104 in each channel. No factor repair or new storage,
+rounding, evaluation or shader instruction order is selected by this identity.
+
+**Conditional complete direct-only scene bound.** For each channel j, let the
+ACTUAL admitted R025 source inputs define:
+
+~~~text
+Incident_j = directional_irradiance_j
+             + sum_point intensity_j/(radius_m^2)
+             + sum_spot intensity_j/(radius_m^2)
+
+SceneIdealUpper_j = ((1 + re^-6) + C_j*4/(5*pi))*Incident_j
+                   + Emissive_j
+~~~
+
+An absent source contributes zero. Each positive radius and all source units
+remain the qualified R025 inputs. Source-support/spot multipliers and every
+shadow visibility stay in [0,1], so they cannot increase each source's incident
+upper bound. The actual nonnegative incident magnitudes need not be <=1 and
+remain fully multiplied and summed.
+Summing EVERY actual direct source and adding the unchanged independent emission
+therefore bounds direct-only scene RGB for that material/packet. Every material/
+packet and channel must satisfy SceneIdealUpper_j<=scene.hdr.maximum_rgb[j]
+with the actual declared maximum itself <=60000 before candidate writes. No
+average over materials, light omission, exposure change, clamp or shadow change
+can establish that predicate.
+
+Actual Bed Incident_j, validated MR minima/re, Emissive_j and scene certificate
+values have not been supplied to this corollary. Consequently it establishes
+neither SceneIdealUpper_j<=60000 nor actual Bed source admission. This is ideal
+reference arithmetic only: no finite f32 error, tiny-dot safety, P/E approximation,
+source-byte proof or N1/N4 Device/backend result is included.
+
+The special case does not narrow the general R029 roughness domain or replace
+§5.6's general bound. R029+E/G stays UNSUPPORTED; this direct-only expression
+does not qualify indirect transport. The
+[§14 FULL-RADIANCE gate](#14-open-decisions-and-exact-implementation-blockers)
+still requires the actual implemented P/E/D/Q/A and base error margins, complete
+direct-light/coverage/shadow association and, only if separately enabled, a
+qualified indirect bound. All seven §14 decisions remain OPEN. R027's original
+FP16/Image, <=60000 cap and source/currentness rules are unchanged; S1/S2/S3/S4
+are not granted.
+
 ### 6.2 R026 composition is not silently inherited
 
 The ideal angular reference for reflected indirect light uses the SAME
