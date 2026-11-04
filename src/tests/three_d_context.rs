@@ -1490,6 +1490,144 @@ fn r026_original_to_world_90_degree_producer_reintegration_requires_different_cu
 }
 
 #[test]
+fn r025_radiance_certificate_tighter_brdf_bound() {
+    use crate::three_d::direct_shadow::{DirectSource3D, Directional3D, PointLight3D, SpotLight3D};
+    use crate::three_d::hdr::HdrSource3D;
+    use crate::three_d::pbr::{
+        MaterialPacketSource3D, MaterialSceneSource3D, PbrError3D, PbrGeometrySource3D,
+        PbrMaterialSource3D,
+    };
+    use crate::three_d::{
+        ModelPlacement3, ModelRevision, Orientation3, PositiveScale3, RasterMode,
+        StructuralRevision, WorldPoint3,
+    };
+    use std::sync::Arc;
+
+    for samples in [1, 4] {
+        let context =
+            Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+        let geometry = context
+            .register_pbr_geometry(
+                PbrGeometrySource3D::try_new(
+                    super::three_d_geometry::r024_vertices(),
+                    GeometryIndices::Unindexed,
+                )
+                .unwrap(),
+                None,
+            )
+            .unwrap();
+        let mut material = PbrMaterialSource3D::defaults(97500, 1);
+        material.roughness = 0.25;
+        material.emissive_rgb = [0.5; 3];
+        let material = context.register_pbr_material(material, None).unwrap();
+        let snapshot = context
+            .admit_material_snapshot(
+                StructuralRevision::new(1),
+                vec![MaterialPacketSource3D::PbrMaterial {
+                    geometry,
+                    material,
+                    raster: RasterMode::SingleSided,
+                    stable_ordinal: 0,
+                }],
+            )
+            .unwrap();
+        let model = context
+            .admit_material_model(
+                snapshot.clone(),
+                ModelRevision::new(1),
+                vec![
+                    ModelPlacement3::try_new(
+                        WorldPoint3::origin(),
+                        Orientation3::identity(),
+                        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
+                    )
+                    .unwrap(),
+                ],
+            )
+            .unwrap();
+        let point = PointLight3D {
+            position: WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(),
+            intensity: [0.75; 3],
+            radius_m: 0.5,
+            range_m: 10.0,
+        };
+        let spot = SpotLight3D {
+            point: PointLight3D {
+                intensity: [2.625; 3],
+                ..point.clone()
+            },
+            emitter_to_scene: [0.0, 0.0, -1.0],
+            inner_radians: 0.2,
+            outer_radians: 0.7,
+        };
+        let mut scene = MaterialSceneSource3D {
+            direct: Some(Arc::new(DirectSource3D {
+                identity: 97501,
+                revision: 1,
+                meters_per_scene_unit: 1.0,
+                directional: Some(Directional3D {
+                    surface_to_source: [0.0, 0.0, 1.0],
+                    irradiance: [3.0; 3],
+                    shadow_far_m: 8.0,
+                }),
+                points: Arc::from([point]),
+                spots: vec![spot; 4].into(),
+                snapshot: snapshot.clone(),
+                model: model.clone(),
+            })),
+            snapshot,
+            model,
+            hdr: HdrSource3D {
+                identity: 97502,
+                revision: 1,
+                exposure_ev: 16.0,
+                maximum_rgb: [32816.5; 3],
+            },
+            samples,
+            indirect: None,
+            observe: false,
+        };
+        // Exact source arithmetic: incident=3+.75/.5^2+4*2.625/.5^2=48.
+        // r_eff=1/4, so the new direct+emission envelope is
+        // (1+4096/6)*48+.5=32816.5, exactly the declared channel ceiling.
+        // The former envelope was (1+4096)*48+.5=196656.5: a false refusal.
+        assert!(196656.5 > f64::from(scene.hdr.maximum_rgb[0]));
+        assert_eq!(scene.validate(&context), Ok(()), "N{samples} exact ceiling");
+
+        let radiance_refusal = |candidate: &MaterialSceneSource3D| {
+            let result = candidate.validate(&context);
+            assert!(
+                matches!(
+                    result,
+                    Err(PbrError3D::Direct {
+                        field: "radiance certificate",
+                        ..
+                    })
+                ),
+                "N{samples} expected the original typed radiance refusal: {result:?}"
+            );
+        };
+        scene.hdr.maximum_rgb[1] = 32816.5f32.next_down();
+        radiance_refusal(&scene);
+        scene.hdr.maximum_rgb[1] = 32816.5;
+        let direct = Arc::get_mut(scene.direct.as_mut().unwrap()).unwrap();
+        Arc::make_mut(&mut direct.spots)[3].point.intensity[2] = 2.625f32.next_up();
+        radiance_refusal(&scene);
+        let direct = Arc::get_mut(scene.direct.as_mut().unwrap()).unwrap();
+        Arc::make_mut(&mut direct.spots)[3].point.intensity[2] = 2.625;
+        scene.hdr.maximum_rgb = [60000.0; 3];
+        assert_eq!(scene.validate(&context), Ok(()));
+        scene.hdr.maximum_rgb[0] = 60000.0f32.next_up();
+        assert_eq!(
+            scene.validate(&context),
+            Err(PbrError3D::Association(
+                "missing/invalid producer radiance certificate or exposure"
+            ))
+        );
+    }
+}
+
+#[test]
 fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refusals_are_pre_gpu() {
     use crate::three_d::{
         Orientation3, OrthographicProjection, RigidPose3, ViewDescriptor3, WorldPoint3,

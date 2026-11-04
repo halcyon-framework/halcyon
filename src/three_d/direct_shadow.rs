@@ -496,10 +496,14 @@ impl DirectSource3D {
             }
         }
         // A complete conservative envelope, not a per-pixel estimate. For each
-        // material, c,F<=1, diffuse*cos<=1 and D<=1/r_eff^4. The cancelled
-        // Smith expression gives spec*cos<=D/r_eff^2. Summing EACH source's
-        // irradiance bound and independent emission therefore bounds all
-        // covered samples, including zero/grazing guarded branches and V<=1.
+        // material, c,F<=1 and diffuse*cos<=1. With a2=r_eff^4 and nh in[0,1],
+        // d=(1-nh^2)+a2*nh^2>=a2, hence D<=1/(pi*r_eff^4). Cancelled Smith
+        // gives vl>=2*nl and vv>=r_eff^2, so spec*cos<=1/(2*pi*r_eff^6)
+        // <1/(6*r_eff^6). The latter leaves pi/3-1 (>4.7%) coefficient
+        // headroom; it does not replace the existing source/normal, actual-host
+        // and supported-backend numeric qualifications with an ideal-math claim.
+        // Sum EACH source's irradiance bound and independent emission, retaining
+        // the guarded zero/noncontributing branches and visibility<=1.
         let mut incident = [0.0f64; 3];
         if let Some(d) = &self.directional {
             for c in 0..3 {
@@ -539,7 +543,7 @@ impl DirectSource3D {
                 1.0
             };
             let re = (f64::from(m.roughness) * min_g).max(0.045);
-            let response = 1.0 + 1.0 / re.powi(6);
+            let response = 1.0 + 1.0 / (6.0 * re.powi(6));
             for c in 0..3 {
                 let bound = response * incident[c] + f64::from(m.emissive_rgb[c]);
                 if !bound.is_finite() || bound > f64::from(scene.hdr.maximum_rgb[c]) {
