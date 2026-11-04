@@ -539,6 +539,135 @@ P/E quadrature or LUT errors, endpoint handling, actual backend behavior and
 the complete R027 finite-scene bound remain OPEN under §14. No clamp,
 cosine cutoff or source restriction closes them implicitly.
 
+#### 5.6.6 Exact ideal corollary for source sheen roughness 0.5
+
+Recorded on 2026-11-04 under
+HAL-R029-BED-ROUGHNESS05-EXACT-P-DELTA-Q-COROLLARY-S0-01, with these exact
+identities selected by PRIMARY Daedalus.
+This is an S0 corollary inside the INACTIVE draft, not adoption or executable
+material behavior. It applies when the original source sheen roughness is
+**exactly s=0.5** in the ideal model, as supplied in
+[§2's Bed source facts](#2-intended-subset-and-current-source-evidence).
+Then s_eff=0.5, alpha_g=1/4, p=1/(2*alpha_g)=2 and:
+
+~~~text
+D_chi(u,0.5) = (3/pi)*(1-u^2)^2
+~~~
+
+**Derivation of P from the original hemisphere integral.** For this proof only,
+extend the even polynomial D to the full unit sphere as
+D_even(H)=(3/pi)*(1-H_z^2)^2. This extension is an integration device, not a
+below-surface BRDF or a change to the contributing domain. Put w=V_nu·H and
+z=N·H. The identity max(w,0)=(w+|w|)/2, §5.6.1's signed projected integral,
+and evenness under H→-H give:
+
+~~~text
+P_Bed(nu) = nu/2 + (1/4)*integral_sphere D_even(H)*|w| dω_H
+
+z = nu*w + sqrt(1-nu^2)*sqrt(1-w^2)*cos(psi)
+dω_H = dw dpsi,    -1<=w<=1,    0<=psi<2*pi
+~~~
+
+The azimuth averages of cos(psi)^2 and cos(psi)^4 are 1/2 and 3/8; odd
+powers integrate to zero. With integral_0^1 w dw=1/2,
+integral_0^1 w^3 dw=1/4 and integral_0^1 w^5 dw=1/6, the required moments are:
+
+~~~text
+J0 := integral_sphere |w| dω_H       = 2*pi
+J2 := integral_sphere |w|*z^2 dω_H   = (pi/2)*(1+nu^2)
+J4 := integral_sphere |w|*z^4 dω_H   = pi/4 + (pi/2)*nu^2 - (pi/12)*nu^4
+
+integral_sphere D_even(H)*|w| dω_H
+ = (3/pi)*(J0 - 2*J2 + J4)
+ = 15/4 - (3/2)*nu^2 - nu^4/4
+
+P_Bed(nu) := P(nu,0.5)
+ = 15/16 + nu/2 - 3*nu^2/8 - nu^4/16,    0<=nu<=1
+~~~
+
+This is a polynomial identity obtained by integration, not a fit to sampled
+P values. Separate endpoint substitution gives P_Bed(0)=15/16 and
+P_Bed(1)=(15+8-6-1)/16=1. At nu=1/2 it gives 279/256 exactly; at
+nu=1/1024 it gives 15/16+2^-11-3*2^-23-2^-44 exactly.
+
+Retained numerical observations from
+HAL-R029-PROJECTED-AREA-PE-NUMERIC-DOMAIN-EVIDENCE-01 are compatible with these
+identities: reduced GL values at nu=0,1/1024,1/2 were respectively
+0.9374999999999997, 0.9379879236220742 and 1.0898437499999745; the independent
+original two-dimensional integral at nu=1 gave 0.9999999999999998.
+Those are historical binary64 observations with the previously reported
+refinement limits, not the derivation, certified enclosures or backend proof.
+No numerical calculation was rerun for this documentary corollary.
+
+**Exact Delta and positive Q decompositions.** Factoring the polynomial yields:
+
+~~~text
+Delta_Bed(nu) := P_Bed(nu) - nu
+ = (1-nu)*(nu^3+nu^2+7*nu+15)/16 >= 0,    0<=nu<=1
+
+P_Bed(nu) = 15/16 + nu*(8-6*nu-nu^3)/16 >= 15/16
+~~~
+
+For the first inequality, both factors are nonnegative on the closed interval.
+For the second, 8-6*nu-nu^3>=1 and nu>=0. These are exact real bounds, not
+bounds on any chosen floating evaluation. For strictly positive nv,nl, the
+ORIGINAL correlated-visibility denominator therefore has both exact forms:
+
+~~~text
+Q(nv,nl,0.5)
+ = nl*P_Bed(nv) + nv*P_Bed(nl) - nv*nl
+ = nl*Delta_Bed(nv) + nv*P_Bed(nl)
+ = nv*Delta_Bed(nl) + nl*P_Bed(nv)
+
+Q >= (15/16)*nv
+Q >= (15/16)*nl
+Q >= (15/16)*max(nv,nl) > 0
+~~~
+
+Each decomposed expression sums nonnegative ideal terms without the explicit
+subtraction in the original Q formula. This establishes a non-cancelling
+**ideal algebraic** decomposition only. It selects no polynomial instruction
+order or finite evaluation, and proves neither f32 underflow avoidance nor
+positivity of computed tiny dots, products, Delta or Q on a backend. The
+original noncontributing branches still precede positive-cosine evaluation.
+
+**Exact normal-incidence E reference.** Set nv=1 and mu=nl. Then P_Bed(1)=1
+gives Q(1,mu,0.5)=P_Bed(mu). The original half-vector has
+nh=sqrt((1+mu)/2), so D_chi(nh,0.5)=(3/pi)*((1-mu)/2)^2. The azimuth is
+absent from this integrand; integrating its original measure over 2*pi gives:
+
+~~~text
+E(1,0.5)
+ = 2*pi * integral_0^1 [D_chi(nh,0.5)*mu/(4*P_Bed(mu))] dmu
+ = (3/8) * integral_0^1 [mu*(1-mu)^2/P_Bed(mu)] dmu
+~~~
+
+The denominator is at least 15/16 throughout [0,1]. At mu=0 the original
+noncontributing rule gives zero, and at mu=1 the Charlie numerator is zero.
+There is no division by sqrt(1-nv^2) or an artificial partial-azimuth band.
+This is exactly §5.4's unit-color E at normal incidence, not a different
+reflectance, an E(0) assignment or a runtime integration prescription.
+
+The previously completed
+HAL-R029-NORMAL-INCIDENCE-E-REMAINING-NUMERIC-CLOSURE-02 reported
+Gauss-Legendre order256 as 0.029571954662974364 and composite Simpson8192 as
+0.029571954662974378, hence the numerical observation
+E(1,0.5) approximately 0.0295719546629744. Agreement and refinement of these
+binary64 computations are **not a certified error bound**, selected storage
+precision, finite f32 evaluator, complete scene bound or GPU/native result.
+
+**Scope and unresolved decisions.** This corollary leaves the full general
+selected s domain and s_eff=max(s,0.045) unchanged. It neither absorbs the
+original linear sheen color C into P/E nor changes §5.5's two-direction
+layering. It selects no shader branch, source-domain restriction, table,
+polynomial f32 order, new ABI, cutoff or guard. The original absence rules,
+unsupported R026 combination and accepted old material profiles remain intact.
+The [§7 proof boundaries](#7-source-actual-host-and-backend-proof-boundaries)
+and every [§14 open decision](#14-open-decisions-and-exact-implementation-blockers)
+remain in force: R029-E-REPRESENTATION, F32-EVALUATOR, FULL-RADIANCE, TYPED-ABI,
+INDIRECT-COMPOSITION, SOURCE-INTEGRATION and OBSERVABLE-CRITERIA are all OPEN.
+S1/S2/S3/S4 are not granted by this exact-ideal corollary.
+
 ## 6. Lighting, source bounds and HDR
 
 ### 6.1 Actual R025 direct lighting
