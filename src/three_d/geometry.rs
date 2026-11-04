@@ -1362,6 +1362,80 @@ fn derived_source_frame(
     Ok((face, tangent, h))
 }
 
+fn mode_c_dyadic_difference(p: [f32; 3], v: [f32; 3]) -> CertificateResult<FrameInterval> {
+    let p = p.map(f64::from);
+    let v = v.map(f64::from);
+    // Exact expansion of (p1-p0)*(v2-v0)-(p2-p0)*(v1-v0).
+    // Each original binary32 product is exact in binary64 (<=48 bits),
+    // between exponents -298 and +256. Six such terms cannot overflow;
+    // their error-free sum/residuals cannot underflow binary64 either.
+    let products = [
+        p[1] * v[2],
+        -(p[1] * v[0]),
+        -(p[0] * v[2]),
+        -(p[2] * v[1]),
+        p[2] * v[0],
+        p[0] * v[1],
+    ];
+    if products.iter().any(|x| !x.is_finite()) {
+        return Err(certificate_error(0, "nonfinite mode-C dyadic product"));
+    }
+    let mut expansion = [0.0f64; 6];
+    let mut length = 0;
+    for product in products {
+        let mut carry = product;
+        let mut next = [0.0f64; 6];
+        let mut count = 0;
+        for &component in &expansion[..length] {
+            // General two_sum: sum+error is the EXACT carry+component.
+            // Retain every nonzero residual; no rounded cancellation is lost.
+            let sum = carry + component;
+            let virtual_component = sum - carry;
+            let error = (carry - (sum - virtual_component)) + (component - virtual_component);
+            if error != 0.0 {
+                next[count] = error;
+                count += 1;
+            }
+            carry = sum;
+        }
+        next[count] = carry;
+        expansion = next;
+        length = count + 1;
+    }
+    // Enclose the completed expansion, not the cancelling original products.
+    // Existing directed operators include any final binary64 rounding.
+    let mut bound = FrameInterval::point(0.0);
+    for component in &expansion[..length] {
+        bound = bound.add(FrameInterval::point(*component))?;
+    }
+    Ok(bound)
+}
+
+fn derived_source_frame_c(
+    p: [[f32; 3]; 3],
+    uv: [[f32; 2]; 3],
+) -> CertificateResult<(FrameVector, FrameVector, f32)> {
+    // Keep the existing explicit area, determinant, nonzero projection and
+    // bitangent-orientation qualifications. A/B retain their original path.
+    let (face, _, h) = derived_source_frame(p, uv)?;
+    let v = uv.map(|uv| uv[1]);
+    let a = [
+        mode_c_dyadic_difference(p.map(|p| p[0]), v)?,
+        mode_c_dyadic_difference(p.map(|p| p[1]), v)?,
+        mode_c_dyadic_difference(p.map(|p| p[2]), v)?,
+    ];
+    // For these SAME exact source values, C=e1×e2 is orthogonal to both
+    // edges, hence C·A=0 for A=e1*dv2-e2*dv1. The explicitly qualified
+    // projection G is therefore exactly A/det, and U=sign(det)*A/|A|.
+    // This removes interval dependency inflation, not a source projection.
+    let oriented = if h < 0.0 {
+        a.map(FrameInterval::neg)
+    } else {
+        a
+    };
+    Ok((face, frame_unit(oriented)?, h))
+}
+
 impl PbrGeometrySource3D {
     /// The supplied render buffer is already producer-authored. This operation
     /// verifies its meaning; it never selects C or repairs an old constructor.
@@ -1673,7 +1747,7 @@ impl PbrGeometrySource3D {
                         // and its actual normalized binary32 candidate.
                         verify_singularity(*singularity, original_n, original_t)?;
                         verify_singularity(*singularity, smooth_n, smooth_t)?;
-                        let (f, u, h) = derived_source_frame(p, uv)?;
+                        let (f, u, h) = derived_source_frame_c(p, uv)?;
                         for k in 0..3 {
                             maximum_pack_error = maximum_pack_error
                                 .max(packed_direction(f, actual_n[k])?)

@@ -143,6 +143,141 @@ pub(super) mod r024_abc_fixture {
 }
 
 #[test]
+fn r024_mode_c_exact_dyadic_tangent_rounding() {
+    use crate::three_d::pbr::*;
+    use std::sync::Arc;
+
+    // One complete test-owned original triangle, using the exact LOCAL
+    // P/N/UV/Mikk bits reported for desk geometry2/triangle3499. This is not
+    // admission of the complete external HAC or a replay of its Mikk producer.
+    let positions = [
+        [0x3f795570, 0x3f494cf6, 0x3ee2e39d],
+        [0xb501295b, 0x3f494cf4, 0x3ee3585e],
+        [0xb5012bbd, 0x3f49572c, 0x3ee34a6c],
+    ]
+    .map(|p| p.map(f32::from_bits));
+    let normals = [
+        [0xba831331, 0x3e49a152, 0xbf7afcf3],
+        [0x00000000, 0x3e45887f, 0xbf7b3116],
+        [0x00000000, 0x3f6d2efb, 0xbec0aa4b],
+    ]
+    .map(|n| n.map(f32::from_bits));
+    let uv = [
+        [0x3ef8835d, 0x3f0ded6a],
+        [0x3ef87c44, 0x3f4613cc],
+        [0x3ef89903, 0x3f4613cc],
+    ]
+    .map(|v| v.map(f32::from_bits));
+    let mikk = [
+        [0xbda3be39, 0x3f7a2e40, 0x3e4910a0, 0xbf800000],
+        [0xb40c863b, 0x3f7b3116, 0x3e458882, 0xbf800000],
+        [0xb49c3220, 0xbec0aa31, 0xbf6d2f01, 0xbf800000],
+    ]
+    .map(|t| t.map(f32::from_bits));
+    let f = [0xba4605c2, 0xbf104a18, 0xbf53767b].map(f32::from_bits);
+    // Exact Ux=-561175905/sqrt(9333086867122065629660356845249).
+    // Its unique binary32 round cell is b4453c6c, not the former b4453c64.
+    let u = [0xb4453c6c, 0x3f53767f, 0xbf104a1a].map(f32::from_bits);
+    let separator =
+        [0x3fefffff66d3163c, 0xbf3be49813758b64, 0xbf44732b5035f283].map(f64::from_bits);
+    let (mut render, mut input) = r024_abc_fixture::packet(2, true);
+    for i in 0..3 {
+        let original = &mut Arc::make_mut(&mut input.original.vertices)[i];
+        original.position = positions[i];
+        original.normal = normals[i];
+        original.uv0 = Some(uv[i]);
+        Arc::make_mut(&mut input.original.signed_tangents)[i] = mikk[i];
+        render[i].position = positions[i];
+        render[i].uv0 = uv[i];
+        render[i].normal = f;
+        render[i].tangent = [u[0], u[1], u[2], -1.0];
+    }
+    input.original.tangent_origin = PbrTangentOrigin3D::DefaultMikk {
+        producer: 902,
+        revision: 1,
+        version: [0, 3, 0],
+    };
+    let certificate = &mut Arc::make_mut(&mut input.triangles)[0];
+    certificate.certificate_revision = 2;
+    certificate.frame = PbrFrameCertificate3D::SourceGeometric {
+        singularity: PbrSmoothSingularity3D::MixedCone {
+            generators: [0, 1, 4, 5],
+            reverse_coefficients: true,
+            antiparallel: false,
+        },
+        separator,
+        lower: [1.0 / 16.0; 9],
+    };
+
+    let source = PbrGeometrySource3D::try_new_certified(
+        render.clone(),
+        GeometryIndices::Unindexed,
+        input.clone(),
+    )
+    .expect("the exact C tangent's correct round cell must qualify");
+    assert_eq!(source.certified_input(), Some(&input));
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&source.pack().unwrap()),
+        bytemuck::cast_slice::<_, u8>(&render)
+    );
+    let proof = source.certified_frames().unwrap()[0];
+    assert!(proof.cross_lower >= 1.0 / 16.0 && proof.local_g_lower > 0.0);
+    assert!(proof.maximum_direction_pack_error.is_finite());
+
+    for wrong in [0xb4453c64, 0xb4453c6b, 0xb4453c6d] {
+        let mut bad = render.clone();
+        for corner in &mut bad {
+            corner.tangent[0] = f32::from_bits(wrong);
+        }
+        assert!(matches!(
+            PbrGeometrySource3D::try_new_certified(bad, GeometryIndices::Unindexed, input.clone()),
+            Err(PbrError3D::FrameCertificate {
+                cause: "original/derived-to-packed direction not certified",
+                ..
+            })
+        ));
+    }
+    let refused = |r, i| {
+        assert!(PbrGeometrySource3D::try_new_certified(r, GeometryIndices::Unindexed, i).is_err());
+    };
+    let mut bad = render.clone();
+    for corner in &mut bad {
+        corner.normal[0] = f[0].next_up();
+    }
+    refused(bad, input.clone());
+    let mut bad = render.clone();
+    for corner in &mut bad {
+        corner.tangent[3] = 1.0;
+    }
+    refused(bad, input.clone());
+    for mode in [
+        PbrFrameCertificate3D::OldCone,
+        PbrFrameCertificate3D::AuthoredSmooth {
+            separator,
+            lower: [1.0 / 16.0; 9],
+        },
+        PbrFrameCertificate3D::NormalOnly {
+            separator,
+            lower: [1.0 / 16.0; 3],
+        },
+    ] {
+        let mut bad = input.clone();
+        Arc::make_mut(&mut bad.triangles)[0].frame = mode;
+        refused(render.clone(), bad);
+    }
+    let mut bad_input = input.clone();
+    let mut bad_render = render.clone();
+    Arc::make_mut(&mut bad_input.original.vertices)[2].uv0 = Some(uv[1]);
+    bad_render[2].uv0 = uv[1];
+    refused(bad_render, bad_input); // exact zero UV determinant
+    let mut bad_input = input.clone();
+    let mut bad_render = render;
+    Arc::make_mut(&mut bad_input.original.vertices)[2].position = positions[1];
+    bad_render[2].position = positions[1];
+    refused(bad_render, bad_input); // exact zero original face area
+}
+
+#[test]
 fn r024_abc_source_provenance_packing_and_independent_frame_certificates() {
     use crate::three_d::pbr::*;
     use r024_abc_fixture::*;
