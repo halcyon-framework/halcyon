@@ -166,16 +166,48 @@ impl RectF {
 
     /// Compute intersection of two rectangles
     pub fn intersection(&self, other: &RectF) -> Option<RectF> {
-        let left = self.left().max(other.left());
-        let top = self.top().max(other.top());
-        let right = self.right().min(other.right());
-        let bottom = self.bottom().min(other.bottom());
-
-        if left < right && top < bottom {
-            Some(RectF::new(left, top, right - left, bottom - top))
-        } else {
-            None
+        if [
+            self.x,
+            self.y,
+            self.width,
+            self.height,
+            other.x,
+            other.y,
+            other.width,
+            other.height,
+        ]
+        .iter()
+        .any(|value| !value.is_finite())
+        {
+            return None;
         }
+        // Form logical far edges before binary32 rounding. Reconstructing
+        // dimensions from rounded f32 edges can enlarge even an identical clip.
+        let left = f64::from(self.x).max(f64::from(other.x));
+        let top = f64::from(self.y).max(f64::from(other.y));
+        let right = (f64::from(self.x) + f64::from(self.width))
+            .min(f64::from(other.x) + f64::from(other.width));
+        let bottom = (f64::from(self.y) + f64::from(self.height))
+            .min(f64::from(other.y) + f64::from(other.height));
+        if !(left < right && top < bottom) {
+            return None;
+        }
+        // Greatest binary32 extent inside the logical intersection, with no
+        // epsilon, outward edge rounding or change to either original rectangle.
+        let inward = |extent: f64| {
+            let packed = extent as f32;
+            if f64::from(packed) > extent {
+                packed.next_down()
+            } else {
+                packed
+            }
+        };
+        Some(RectF::new(
+            left as f32,
+            top as f32,
+            inward(right - left),
+            inward(bottom - top),
+        ))
     }
 
     /// Expand rectangle by padding on all sides
@@ -224,5 +256,100 @@ mod tests {
         let r2 = RectF::new(50.0, 50.0, 100.0, 100.0);
         let intersection = r1.intersection(&r2).unwrap();
         assert_eq!(intersection, RectF::new(50.0, 50.0, 50.0, 50.0));
+    }
+
+    #[test]
+    fn test_rect_intersection_exact_f32_nested_shrink() {
+        // Independent arithmetic witness, not the unavailable original native
+        // parent/child rectangles from JC's SIGABRT log.
+        let rect = RectF::new(
+            f32::from_bits(0x4515f513),
+            f32::from_bits(0x4532533c),
+            f32::from_bits(0x42893387),
+            f32::from_bits(0x42d6f831),
+        );
+        let bits = |r: RectF| [r.x, r.y, r.width, r.height].map(f32::to_bits);
+        let same = rect.intersection(&rect).unwrap();
+        assert_eq!(bits(same), bits(rect));
+        assert_eq!(same.width * same.height, rect.width * rect.height);
+
+        let contained = |inside: RectF, outside: RectF| {
+            assert!(inside.width >= 0.0 && inside.height >= 0.0);
+            assert!(inside.width <= outside.width && inside.height <= outside.height);
+            assert!(f64::from(inside.x) >= f64::from(outside.x));
+            assert!(f64::from(inside.y) >= f64::from(outside.y));
+            assert!(
+                f64::from(inside.x) + f64::from(inside.width)
+                    <= f64::from(outside.x) + f64::from(outside.width)
+            );
+            assert!(
+                f64::from(inside.y) + f64::from(inside.height)
+                    <= f64::from(outside.y) + f64::from(outside.height)
+            );
+            assert!(inside.width * inside.height <= outside.width * outside.height);
+        };
+        for (a, b) in [
+            (rect, rect),
+            (
+                rect,
+                RectF::new(rect.x + 24.0, rect.y + 32.0, rect.width, rect.height),
+            ),
+            (
+                RectF::new(-10.25, -20.5, 80.75, 100.125),
+                RectF::new(0.125, 0.25, 100.0, 100.0),
+            ),
+            (RectF::new(-100.0, -100.0, 200.0, 200.0), rect),
+            (
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                RectF::new(50.0, 50.0, 100.0, 100.0),
+            ),
+        ] {
+            let Some(intersection) = a.intersection(&b) else {
+                assert!(
+                    a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y
+                );
+                continue;
+            };
+            assert_eq!(bits(intersection), bits(b.intersection(&a).unwrap()));
+            contained(intersection, a);
+            contained(intersection, b);
+            let width = (f64::from(a.x) + f64::from(a.width))
+                .min(f64::from(b.x) + f64::from(b.width))
+                - f64::from(intersection.x);
+            let height = (f64::from(a.y) + f64::from(a.height))
+                .min(f64::from(b.y) + f64::from(b.height))
+                - f64::from(intersection.y);
+            assert!(
+                f64::from(intersection.width) <= width
+                    && f64::from(intersection.width.next_up()) > width
+            );
+            assert!(
+                f64::from(intersection.height) <= height
+                    && f64::from(intersection.height.next_up()) > height
+            );
+            let mut nested = intersection;
+            for _ in 0..64 {
+                nested = nested.intersection(&intersection).unwrap();
+                assert_eq!(bits(nested), bits(intersection));
+                contained(nested, a);
+                contained(nested, b);
+            }
+        }
+        assert_eq!(
+            RectF::new(0.0, 0.0, 10.0, 10.0).intersection(&RectF::new(5.0, 5.0, 10.0, 10.0)),
+            Some(RectF::new(5.0, 5.0, 5.0, 5.0))
+        );
+        for empty in [
+            RectF::new(10.0, 0.0, 1.0, 1.0), // touching, not overlapping
+            RectF::new(20.0, 20.0, 1.0, 1.0),
+            RectF::zero(),
+            RectF::new(0.0, 0.0, -1.0, 1.0),
+            RectF::new(f32::NAN, 0.0, 1.0, 1.0),
+            RectF::new(0.0, 0.0, f32::INFINITY, 1.0),
+        ] {
+            let positive = RectF::new(0.0, 0.0, 10.0, 10.0);
+            assert!(positive.intersection(&empty).is_none());
+            assert!(empty.intersection(&positive).is_none());
+        }
     }
 }

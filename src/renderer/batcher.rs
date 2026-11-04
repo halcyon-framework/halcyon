@@ -2737,6 +2737,98 @@ mod tests {
     }
 
     #[test]
+    fn test_r001_native_nested_clip_same_rect() {
+        use crate::core::scene::RoundedCorners;
+
+        let rect = RectF::new(
+            f32::from_bits(0x4515f513),
+            f32::from_bits(0x4532533c),
+            f32::from_bits(0x42893387),
+            f32::from_bits(0x42d6f831),
+        );
+        let rounded = RoundedCorners {
+            tl: 4.0,
+            tr: 8.0,
+            bl: 2.0,
+            br: 0.0,
+        };
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+        batcher.push_clip(rect, Some(rounded));
+        let parent = batcher.clip_state();
+        assert_eq!(parent.rect, rect);
+        assert_eq!(parent.rounded, Some(rounded));
+        assert_ne!(parent.hash, 0);
+        // This actual second push used to hit the unchanged area assertion.
+        batcher.push_clip(rect, None);
+        let repeated = batcher.clip_state();
+        assert_eq!(repeated.rect.width.to_bits(), rect.width.to_bits());
+        assert_eq!(repeated.rect.height.to_bits(), rect.height.to_bits());
+        assert_eq!(repeated.rect, rect);
+        assert_eq!(repeated.rounded, None);
+        assert_ne!(repeated.hash, parent.hash); // actual stack depth participates
+        assert_eq!(batcher.clip_hash(), repeated.hash);
+        batcher.add_rect(rect, Color::WHITE, 0);
+
+        batcher.push_scroll((8.0, 12.0));
+        let content = RectF::new(rect.x + 32.0, rect.y + 44.0, rect.width, rect.height);
+        batcher.push_clip(content, Some(rounded));
+        let child = batcher.clip_state();
+        let expected = RectF::new(
+            rect.x + 24.0,
+            rect.y + 32.0,
+            rect.width - 24.0,
+            rect.height - 32.0,
+        );
+        assert_eq!(child.rect, expected);
+        assert_eq!(child.rounded, Some(rounded));
+        assert!(child.rect.width <= rect.width && child.rect.height <= rect.height);
+        assert!(child.rect.width * child.rect.height <= rect.width * rect.height);
+        assert!(
+            f64::from(child.rect.x) + f64::from(child.rect.width)
+                <= f64::from(rect.x) + f64::from(rect.width)
+        );
+        assert!(
+            f64::from(child.rect.y) + f64::from(child.rect.height)
+                <= f64::from(rect.y) + f64::from(rect.height)
+        );
+        assert!(f64::from(child.rect.x) >= f64::from(content.x) - 8.0);
+        assert!(f64::from(child.rect.y) >= f64::from(content.y) - 12.0);
+        batcher.add_rect(content, Color::WHITE, 1);
+        batcher.pop_clip();
+        assert_eq!(batcher.clip_state(), repeated);
+        batcher.pop_scroll();
+        assert_eq!(batcher.current_scroll(), (0.0, 0.0));
+        batcher.pop_clip();
+        assert_eq!(batcher.clip_state(), parent);
+
+        batcher.push_clip(RectF::new(0.0, 0.0, 1.0, 1.0), None);
+        assert_eq!(batcher.current_clip(), Some(RectF::zero()));
+        assert!(batcher.clip_state().is_empty());
+        assert_ne!(batcher.clip_hash(), 0);
+        batcher.pop_clip();
+        assert_eq!(batcher.clip_state(), parent);
+        batcher.pop_clip();
+        assert_eq!(batcher.clip_state(), ClipState::none());
+
+        batcher.push_clip(RectF::new(0.0, 0.0, 100.0, 100.0), None);
+        batcher.push_clip(RectF::new(50.0, 50.0, 100.0, 100.0), None);
+        assert_eq!(
+            batcher.current_clip(),
+            Some(RectF::new(50.0, 50.0, 50.0, 50.0))
+        );
+        batcher.add_rect(RectF::new(50.0, 50.0, 1.0, 1.0), Color::WHITE, 2);
+        batcher.pop_clip();
+        batcher.pop_clip();
+        assert_eq!(batcher.clip_state(), ClipState::none());
+        assert!(batcher.clip_stack.is_empty());
+        let frame = batcher.build_batches();
+        for batch in &frame.batches {
+            assert_eq!(batch.clip_state.hash, batch.key.clip_hash);
+        }
+    }
+
+    #[test]
     fn test_batcher_clip_stack() {
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
