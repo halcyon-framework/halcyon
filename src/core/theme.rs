@@ -50,12 +50,12 @@ pub enum DensityMode {
     Compact,
     /// Balanced desktop: 28px controls, 13px text, 2px radius.
     /// General-purpose desktop use.
+    #[default]
     Regular,
     /// Relaxed spacing: 32px controls.
     /// Accessibility-friendly, touch-compatible.
     Comfortable,
     /// JC-authorized 30px trial (SPEC-HAL-091A).
-    #[default]
     Intermediate30,
 }
 
@@ -2573,7 +2573,7 @@ impl Theme {
 
     /// Create a dark theme with the given density
     pub fn dark() -> Self {
-        Self::dark_with_density(DensityMode::Intermediate30)
+        Self::dark_with_density(DensityMode::Regular)
     }
 
     /// Create a dark theme with specific density
@@ -2601,7 +2601,7 @@ impl Theme {
 
     /// Create a light theme with the given density
     pub fn light() -> Self {
-        Self::light_with_density(DensityMode::Intermediate30)
+        Self::light_with_density(DensityMode::Regular)
     }
 
     /// Create a light theme with specific density

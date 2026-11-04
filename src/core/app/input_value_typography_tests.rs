@@ -28,7 +28,7 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         assert_eq!(theme.typography.font_size, 13.0);
         assert_eq!(theme.typography.input_font_size, 14.0);
         assert_eq!(theme.typography.line_height, 20.0);
-        assert_eq!(theme.geometry.text_field.height, 30.0);
+        assert_eq!(theme.geometry.text_field.height, 28.0);
         let mut renderer =
             pollster::block_on(WgpuRenderer::new_headless()).expect("real text engine");
         let bounds = RectF::new(0.0, 0.0, 640.0, 720.0);
@@ -136,21 +136,57 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         for node in [host, placeholder, password, spin, slider, combo, selection] {
             assert_eq!(
                 tree.get_rect(node).unwrap().height,
-                30.0,
+                28.0,
                 "same logical field height at {scale}x"
             );
         }
         assert_eq!(tree.get_rect(area).unwrap().height, 100.0);
         assert_eq!(tree.get_rect(edit).unwrap().height, 60.0);
+        // HAL-101 §2.4: the editable value belongs to the registered tree child,
+        // while the ComboBox's local fragment contains only its shell.
+        let combo_owner = tree.node(combo).unwrap().id;
+        let combo_id = tree.composite_editor_id(combo_owner).unwrap();
+        let combo_editor = tree.composite_child(&combo_id).unwrap();
+        assert_eq!(combo_id.host(), combo_owner);
+        assert_eq!(tree.node(combo_editor).unwrap().id, combo_id.child());
+        assert_eq!(tree.parent(combo_editor), Some(combo));
+        assert_eq!(tree.children(combo), vec![combo_editor]);
+        assert!(
+            tree.node(combo_editor)
+                .unwrap()
+                .widget
+                .as_any()
+                .is::<TextField>()
+        );
+        assert!(tree.composite_child_presentation_visible(combo_id.child()));
+        let combo_source = tree.composite_editor_snapshot(&combo_id).unwrap();
+        assert_eq!(combo_source.text, "Choice");
+        assert!(local(&harness, &tree, combo).is_empty());
+        let combo_rect = tree.get_absolute_paint_rect(combo_editor).unwrap();
+        let combo_shell = tree.get_absolute_paint_rect(combo).unwrap();
+        let combo_viewport = tree.get_viewport(combo_editor).unwrap();
+        assert_eq!(combo_rect.x, combo_shell.x);
+        assert_eq!(combo_rect.y, combo_shell.y);
+        assert_eq!(combo_rect.height, combo_shell.height);
+        assert!(combo_rect.width > 0.0 && combo_rect.width < combo_shell.width);
+        assert!(
+            combo_rect.x.max(combo_viewport.x) < combo_rect.right().min(combo_viewport.right())
+        );
+        assert!(
+            combo_rect.y.max(combo_viewport.y) < combo_rect.bottom().min(combo_viewport.bottom())
+        );
         for (node, value) in [
             (host, "edge-router-07.ops.local"),
             (placeholder, "Target node"),
             (spin, "9443"),
             (slider, "42.0"),
-            (combo, "Choice"),
+            (combo_editor, "Choice"),
         ] {
             let output = local(&harness, &tree, node);
-            let value = output.iter().find(|text| text.text == value).unwrap();
+            let value = output
+                .iter()
+                .find(|text| text.text == value)
+                .unwrap_or_else(|| panic!("missing value {value:?} in {output:?}"));
             assert_eq!(value.font_size, 14.0);
             let rect = tree.get_absolute_paint_rect(node).unwrap();
             let metrics = renderer.text_engine_mut().font_metrics(14.0);
@@ -165,6 +201,14 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             assert!((value.position.y - expected).abs() < 0.001);
             assert!(value.position.y >= rect.y);
             assert!(value.position.y + metrics.ascent + metrics.descent <= rect.bottom());
+            if node == combo_editor {
+                assert!(value.position.x >= combo_rect.x.max(combo_viewport.x));
+                assert!(value.position.x < combo_rect.right().min(combo_viewport.right()));
+                assert!(value.position.y >= combo_viewport.y);
+                assert!(
+                    value.position.y + metrics.ascent + metrics.descent <= combo_viewport.bottom()
+                );
+            }
         }
         for (node, caption) in [
             (spin, "Control port"),
@@ -266,8 +310,51 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
                 .local_fragment(tree.node(label).unwrap().id)
                 .unwrap()
         ));
+        router.request_focus_for_widget(&mut tree, combo_owner, domains.primary_state_mut());
+        assert_eq!(
+            domains.primary_state().focus_manager.focused(),
+            Some(combo_owner)
+        );
+        harness.frame_with_scene_inputs(
+            &mut tree,
+            root,
+            constraints,
+            &theme,
+            renderer.text_engine_mut(),
+            &icons,
+            Some(target),
+            Some((&domains, WindowId::PRIMARY)),
+            TooltipSceneInput::Explicit(None),
+        );
+        assert_eq!(tree.composite_editor_id(combo_owner).unwrap(), combo_id);
+        assert_eq!(tree.composite_child(&combo_id), Some(combo_editor));
+        let focused_source = tree.composite_editor_snapshot(&combo_id).unwrap();
+        assert_eq!(focused_source.text, combo_source.text);
+        assert_eq!(focused_source.revision, combo_source.revision);
+        assert_eq!(tree.get_absolute_paint_rect(combo_editor), Some(combo_rect));
+        let focused_output = local(&harness, &tree, combo_editor);
+        let focused_value = focused_output
+            .iter()
+            .find(|text| text.text == "Choice")
+            .unwrap();
+        assert_eq!(focused_value.font_size, 14.0);
+        let metrics = renderer.text_engine_mut().font_metrics(14.0);
+        let expected = combo_rect.y
+            + compute_control_text_baseline_y(
+                combo_rect.height,
+                metrics.ascent,
+                metrics.descent,
+                theme.typography.baseline_offset,
+            )
+            - metrics.ascent;
+        assert!((focused_value.position.y - expected).abs() < 0.001);
+        assert!(focused_value.position.y >= combo_rect.y.max(combo_viewport.y));
+        assert!(
+            focused_value.position.y + metrics.ascent + metrics.descent
+                <= combo_rect.bottom().min(combo_viewport.bottom())
+        );
         println!(
-            "INPUT TYPOGRAPHY {} {scale}x: value14, captions13; field30, baseline/placeholder/password/caret/selection and retained peer PASS",
+            "INPUT TYPOGRAPHY {} {scale}x: value14, captions13; field28, baseline/placeholder/password/caret/selection, retained peer and registered ComboBox child Choice before/after Focus PASS",
             if dark { "dark" } else { "light" }
         );
     }

@@ -7,10 +7,24 @@
 
 ## 1. Decision and boundaries
 
-`DensityMode::Intermediate30` is an independently selectable fourth mode. It is
+### 2026-11-04 JC OWNER-SELECTED DEFAULT-TRIAL SUPERSESSION
+
+JC selects the existing Regular28 preset (`DensityMode::Regular`) as the current
+framework default. `DensityMode::default()`, `Theme::light()` and `Theme::dark()`
+select Regular28; `Theme::default()` still delegates to `Theme::light()`. This
+supersedes **only the 2026-10-25 Intermediate30 default-selection clause in §1**,
+retained as the historical trial record below. All four geometry, spacing and
+list recipes, typography, UI scale, phase/invalidation ownership and invariants
+remain unchanged. Intermediate30 remains independently selectable at nominal
+30 logical pixels; explicit product density selections retain precedence. This
+supersession does not adopt Proposed SPEC-HAL-090/091/092/093/094 en bloc.
+
+### 2026-10-25 trial selection (default selection superseded above)
+
+`DensityMode::Intermediate30` is an independently selectable fourth mode. It was
 the default returned by `DensityMode::default()`, `Theme::light()` and
 `Theme::dark()`. `Theme::default()` continues to delegate to `Theme::light()`.
-This selection supersedes the previous Comfortable32 default trial, not the
+This selection superseded the previous Comfortable32 default trial, not the
 existence or recipes of Compact24, Regular28 or Comfortable32.
 
 **INV-091A-PRESET-PRESERVATION:** The existing three explicit preset branches

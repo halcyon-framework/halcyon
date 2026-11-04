@@ -65,13 +65,20 @@ fn spacing_spec_resolves_density_tokens() {
 
 #[test]
 fn theme_constructors_apply_density_spacing() {
-    assert_eq!(Theme::default().geometry.button.height, 30.0);
-    assert_eq!(Theme::default().density, DensityMode::Intermediate30);
-    assert_eq!(DensityMode::default(), DensityMode::Intermediate30);
+    assert_eq!(Theme::default().geometry.button.height, 28.0);
+    assert_eq!(Theme::default().density, DensityMode::Regular);
+    assert_eq!(DensityMode::default(), DensityMode::Regular);
     for theme in [Theme::default(), Theme::light(), Theme::dark()] {
-        assert_eq!(theme.density, DensityMode::Intermediate30);
-        assert_eq!(theme.geometry.button.height, 30.0);
-        assert_eq!(theme.geometry.text_field.height, 30.0);
+        assert_eq!(theme.density, DensityMode::Regular);
+        assert_eq!(theme.geometry.button.height, 28.0);
+        assert_eq!(theme.geometry.text_field.height, 28.0);
+        assert_eq!(theme.geometry.spin_box.height, 28.0);
+        let regular = if theme.is_dark() {
+            Theme::dark_with_density(DensityMode::Regular)
+        } else {
+            Theme::light_with_density(DensityMode::Regular)
+        };
+        assert_eq!(format!("{theme:?}"), format!("{regular:?}"));
     }
     assert!(!Theme::default().is_dark());
     assert!(!Theme::light().is_dark());
@@ -130,6 +137,7 @@ fn theme_constructors_apply_density_spacing() {
                 };
                 assert_eq!(format!("{theme:?}"), format!("{recipe:?}"));
                 assert_eq!(theme.typography.font_size, 13.0);
+                assert_eq!(theme.typography.input_font_size, 14.0);
                 assert_eq!(theme.typography.line_height, 20.0);
                 assert_eq!(theme.typography.baseline_offset, -1.0);
                 let expected_list = match density {
@@ -214,7 +222,7 @@ fn theme_constructors_apply_density_spacing() {
         (20.0, 24.0, 6.0)
     );
 
-    let geometry = Theme::default().geometry;
+    let geometry = Theme::light_with_density(DensityMode::Intermediate30).geometry;
     let regular = Theme::light_with_density(DensityMode::Regular).geometry;
     let comfortable = Theme::light_with_density(DensityMode::Comfortable).geometry;
     macro_rules! assert_midpoints {
@@ -337,8 +345,14 @@ fn theme_constructors_apply_density_spacing() {
 fn set_density_recomputes_spacing() {
     let mut theme = Theme::dark_with_density(DensityMode::Regular);
 
-    theme.set_density(DensityMode::Comfortable);
-
-    assert_eq!(theme.density, DensityMode::Comfortable);
-    assert_spacing(theme.spacing, 2.0, 5.0, 8.0, 10.0, 13.0, 16.0, 16.0);
+    for density in [
+        DensityMode::Comfortable,
+        DensityMode::Intermediate30,
+        DensityMode::Compact,
+        DensityMode::Regular,
+    ] {
+        theme.set_density(density);
+        let recipe = Theme::dark_with_density(density);
+        assert_eq!(format!("{theme:?}"), format!("{recipe:?}"));
+    }
 }
