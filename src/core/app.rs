@@ -13,8 +13,6 @@ use crate::core::frame_projection_binding_registry::{
 use crate::core::frame_realization::{
     AppFrameAttempts, AppFrameCompileOutcome, AppFrameObserver, AppFrameRecorder,
 };
-pub(crate) mod native_resize_trace;
-use native_resize_trace::NativeResizeTrace;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
 use crate::core::layout_transition::{
@@ -16701,11 +16699,6 @@ impl App {
         // Resize event coalescing: store pending resize, process once per frame
         // This eliminates the 100-200+ resize events/second on Linux during resize
         let mut pending_resize: Option<winit::dpi::PhysicalSize<u32>> = None;
-        let mut native_resize_trace = NativeResizeTrace::from_env(
-            window.id(),
-            base_surface_id,
-            (physical_size.width, physical_size.height),
-        );
         let mut pending_platform_density: Option<f32> = None;
         let mut last_physical_cursor_pos: Option<(f64, f64)> = None;
         let mut scale_geometry_pending = false;
@@ -16928,12 +16921,9 @@ impl App {
 
                             // SPEC-HAL-081B: Resize via render target registry
                             let resize_target_start = Instant::now();
-                            let resize_result = renderer.resize_render_target_traced(
-                                base_surface_id,
-                                (size.width, size.height),
-                                native_resize_trace.as_ref(),
-                            );
-                            if let Err(error) = &resize_result {
+                            if let Err(error) = renderer
+                                .resize_render_target(base_surface_id, (size.width, size.height))
+                            {
                                 tracing::error!(%error, "primary target resize failed");
                                 app_root.context.ui_scale.set_output(base_surface_id,
                                     UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
@@ -16953,11 +16943,6 @@ impl App {
                             // INV-RSZ-002: Update compositor surface bounds so compile_multi()
                             // derives correct per-target dimensions from snapshot.
                             compositor.set_surface_bounds(base_surface_id, new_bounds);
-                            if let Some(trace) = native_resize_trace.as_mut() {
-                                trace.applied(
-                                    (size.width, size.height), sf, new_bounds, resize_result.is_ok(),
-                                );
-                            }
                             let compositor_us = compositor_start.elapsed().as_micros();
 
                             let resize_total_us = resize_frame_start.elapsed().as_micros();
@@ -18620,16 +18605,6 @@ impl App {
                         };
                         let mut startup_primary_output = None;
                         let attempt_id = frame_attempts.next();
-                        let native_resize_attempt = native_resize_trace.as_mut().and_then(|trace| {
-                            trace.begin_attempt(
-                                attempt_id,
-                                (physical_size.width, physical_size.height),
-                                renderer.scale_factor(base_surface_id),
-                                constraints,
-                                renderer.target_has_active_extent(base_surface_id),
-                                active_root,
-                            )
-                        });
                         let mut frame_recorder = app_root.context.frame_realization_observer()
                             .map(|_| AppFrameRecorder::new(
                                 attempt_id,
@@ -18690,17 +18665,6 @@ impl App {
                                 .map(|owner| (owner, Some(attempt_id))),
                         );
                         resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
-                        if let Some(trace) = native_resize_attempt.as_ref() {
-                            if scene_outcome.needs_next_frame {
-                                trace.layout(None, None, None);
-                            } else {
-                                trace.layout(
-                                    widget_tree.get_rect(active_root),
-                                    widget_tree.get_absolute_paint_rect(active_root),
-                                    widget_tree.get_viewport(active_root),
-                                );
-                            }
-                        }
                         let primary_geometry_ready = !scene_outcome.needs_next_frame;
                         let primary_output_ready = primary_geometry_ready && !scene_outcome.material_pending;
                         if !primary_geometry_ready {
@@ -18717,19 +18681,10 @@ impl App {
                             }
                             if runtime_child_windows.is_empty() {
                                 drop(_frame_critical_section);
-                                if let Some(trace) = native_resize_attempt.as_ref() {
-                                    trace.unavailable(&AppFrameCompileOutcome::LayoutDeferred);
-                                }
                                 if let Some(mut recorder) = frame_recorder {
                                     recorder.unavailable(AppFrameCompileOutcome::LayoutDeferred);
-                                    let receipt = recorder.finish();
-                                    if let Some(trace) = native_resize_attempt.as_ref() {
-                                        trace.finish(Some(&receipt));
-                                    }
                                     app_root.context.frame_realization_observer().unwrap()
-                                        .publish(receipt);
-                                } else if let Some(trace) = native_resize_attempt.as_ref() {
-                                    trace.finish(None);
+                                        .publish(recorder.finish());
                                 }
                                 return;
                             }
@@ -18805,9 +18760,6 @@ impl App {
                             || !runtime_child_windows.is_empty();
                         let should_compile = should_present || scene_outcome.material_pending;
                         if !should_compile {
-                            if let Some(trace) = native_resize_attempt.as_ref() {
-                                trace.unavailable(&AppFrameCompileOutcome::SceneUnchanged);
-                            }
                             drain_requested_images_for_reused_scene(&mut renderer);
                         }
                         if should_compile {
@@ -19013,9 +18965,6 @@ impl App {
                         };
                         match compiled {
                             Ok(Some(compiled)) => {
-                                if let Some(trace) = native_resize_attempt.as_ref() {
-                                    trace.compiled(compiled.plan());
-                                }
                                 if let Some(recorder) = &mut frame_recorder {
                                     recorder.compiled(compiled.plan());
                                 }
@@ -19024,10 +18973,7 @@ impl App {
 
                                 // SPEC-HAL-081B: Execute phase — command encoding per target
                                 let render_start = Instant::now();
-                                let outputs = renderer.render_sdf_frame_traced(compiled, native_resize_attempt.as_ref()).unwrap_or_else(|error| {
-                                    if let Some(trace) = native_resize_attempt.as_ref() {
-                                        trace.stage(None, "render_custody_rejected");
-                                    }
+                                let outputs = renderer.render_sdf_frame(compiled).unwrap_or_else(|error| {
                                     tracing::error!(?error, "SDF output custody failed; frame cancelled before submission");
                                     Vec::new()
                                 });
@@ -19038,9 +18984,6 @@ impl App {
                                 let submit_start = Instant::now();
                                 for output in outputs {
                                     let surface_id = output.surface_id();
-                                    if let Some(trace) = native_resize_attempt.as_ref() {
-                                        trace.produced(surface_id);
-                                    }
                                     if let Some(recorder) = &mut frame_recorder {
                                         recorder.output_produced(surface_id);
                                     }
@@ -19052,9 +18995,6 @@ impl App {
                                         continue;
                                     }
                                     if let Err(error) = renderer.submit_sdf_output(output) {
-                                        if let Some(trace) = native_resize_attempt.as_ref() {
-                                            trace.stage(Some(surface_id), "submission_rejected");
-                                        }
                                         tracing::error!(?error, ?surface_id, "SDF submission rejected; target not presented");
                                         continue;
                                     }
@@ -19065,9 +19005,6 @@ impl App {
                                     }
                                     if let Some(recorder) = &mut frame_recorder {
                                         recorder.submitted_and_presented(surface_id);
-                                    }
-                                    if let Some(trace) = native_resize_attempt.as_ref() {
-                                        trace.submitted(surface_id);
                                     }
                                 }
                                 let submit_us = submit_start.elapsed().as_micros();
@@ -19090,18 +19027,12 @@ impl App {
                             }
                             Ok(None) => {
                                 // Frame skipped (no registered targets)
-                                if let Some(trace) = native_resize_attempt.as_ref() {
-                                    trace.unavailable(&AppFrameCompileOutcome::NoTargets);
-                                }
                                 if let Some(recorder) = &mut frame_recorder {
                                     recorder.unavailable(AppFrameCompileOutcome::NoTargets);
                                 }
                             }
                             Err(e) => {
                                 tracing::error!("Multi-surface compile error: {:?}", e);
-                                if let Some(trace) = native_resize_attempt.as_ref() {
-                                    trace.unavailable(&AppFrameCompileOutcome::Failed(e.clone()));
-                                }
                                 if let Some(recorder) = &mut frame_recorder {
                                     recorder.unavailable(AppFrameCompileOutcome::Failed(e));
                                 }
@@ -19129,9 +19060,6 @@ impl App {
                             if let Some(recorder) = &mut frame_recorder {
                                 recorder.submitted_and_presented(base_surface_id);
                             }
-                            if let Some(trace) = native_resize_attempt.as_ref() {
-                                trace.submitted(base_surface_id);
-                            }
                             renderer.advance_frame();
                         }
                         if should_present {
@@ -19155,15 +19083,10 @@ impl App {
                         }
                         if let Some(recorder) = frame_recorder {
                             let receipt = recorder.finish();
-                            if let Some(trace) = native_resize_attempt.as_ref() {
-                                trace.finish(Some(&receipt));
-                            }
                             #[cfg(target_os = "ios")]
                             tracing::debug!(?receipt, "iOS canonical frame realization");
                             app_root.context.frame_realization_observer().unwrap()
                                 .publish(receipt);
-                        } else if let Some(trace) = native_resize_attempt.as_ref() {
-                            trace.finish(None);
                         }
 
                         // Adaptive pacing: update EMA of frame cost
@@ -19480,11 +19403,7 @@ impl App {
                         } = &win_event
                         {
                             pending_platform_density = Some(*new_scale_factor as f32);
-                            let size = window.inner_size();
-                            pending_resize = Some(size);
-                            if let Some(trace) = native_resize_trace.as_mut() {
-                                trace.observed((size.width, size.height), "winit_scale_factor_changed_inner_size");
-                            }
+                            pending_resize = Some(window.inner_size());
                             ticker.notify_reason(FrameReason::Forced);
                             window.request_redraw();
                         }
@@ -19643,9 +19562,6 @@ impl App {
                             }
                             WinitWindowEvent::Resized(size) => {
                                 // Resize event coalescing: store pending size, process once per frame
-                                if let Some(trace) = native_resize_trace.as_mut() {
-                                    trace.observed((size.width, size.height), "winit_resized");
-                                }
                                 resize_profiler::inc_resize_event();
                                 pending_resize = Some(size);
                                 ticker.notify_reason(FrameReason::Forced);

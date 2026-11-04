@@ -6529,30 +6529,10 @@ impl WgpuRenderer {
         surface_id: crate::compositor::SurfaceId,
         physical_size: (u32, u32),
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
-        self.resize_render_target_traced(surface_id, physical_size, None)
-    }
-
-    pub(crate) fn resize_render_target_traced(
-        &mut self,
-        surface_id: crate::compositor::SurfaceId,
-        physical_size: (u32, u32),
-        native_trace: Option<&crate::core::app::native_resize_trace::NativeResizeTrace>,
-    ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
-        if let Err(error) = self.multi_targets.observe_size_px(surface_id, physical_size) {
-            if let Some(trace) = native_trace {
-                trace.configured(
-                    surface_id, physical_size, "observe_size_failed", Some(&error), None,
-                );
-            }
-            return Err(error);
-        }
+        self.multi_targets
+            .observe_size_px(surface_id, physical_size)?;
         self.current_preparation = None;
         if physical_size.0 == 0 || physical_size.1 == 0 {
-            if let Some(trace) = native_trace {
-                trace.configured(
-                    surface_id, physical_size, "zero_extent_not_configured", None, None,
-                );
-            }
             return Ok(());
         }
 
@@ -6568,23 +6548,8 @@ impl WgpuRenderer {
 
         // Registry applies config verbatim
         let configure_start = std::time::Instant::now();
-        let result = self
-            .multi_targets
-            .configure(surface_id, &self.device, &config);
-        if let Some(trace) = native_trace {
-            trace.configured(
-                surface_id,
-                physical_size,
-                if result.is_ok() {
-                    "configured"
-                } else {
-                    "configure_failed"
-                },
-                result.as_ref().err(),
-                Some(&config),
-            );
-        }
-        result?;
+        self.multi_targets
+            .configure(surface_id, &self.device, &config)?;
         let configure_us = configure_start.elapsed().as_micros();
 
         // INV-RESIZE-EFFICIENT: Do NOT increment pipeline_generation on resize.
@@ -7893,14 +7858,6 @@ impl WgpuRenderer {
         &mut self,
         compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
     ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
-        self.render_multi_traced(compiled, None)
-    }
-
-    fn render_multi_traced(
-        &mut self,
-        compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
-        native_trace: Option<&crate::core::app::native_resize_trace::NativeResizeAttempt<'_>>,
-    ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
         use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
 
         if !self.is_current_preparation(&compiled) {
@@ -7961,11 +7918,7 @@ impl WgpuRenderer {
             );
 
             // Acquire the surface texture just-in-time via the guard
-            let acquisition = guard.get_current_texture();
-            if let Some(trace) = native_trace {
-                trace.acquire(surface_id, acquisition.as_ref().map(|_| ()));
-            }
-            let surface_output = match acquisition {
+            let surface_output = match guard.get_current_texture() {
                 Ok(output) => output,
                 Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                     // Surface needs reconfiguration - skip this target
@@ -8020,18 +7973,10 @@ impl WgpuRenderer {
         &mut self,
         frame: SdfCompiledFrame,
     ) -> Result<Vec<SdfRenderOutput>, SdfFrameCustodyError> {
-        self.render_sdf_frame_traced(frame, None)
-    }
-
-    pub(crate) fn render_sdf_frame_traced(
-        &mut self,
-        frame: SdfCompiledFrame,
-        native_trace: Option<&crate::core::app::native_resize_trace::NativeResizeAttempt<'_>>,
-    ) -> Result<Vec<SdfRenderOutput>, SdfFrameCustodyError> {
         let SdfCompiledFrame { plan, custody } = frame;
         // Retained CPU references stay alive through all command encoding. A
         // failed/skipped target has no output; its queued use cancels normally.
-        let outputs = self.render_multi_traced(plan, native_trace);
+        let outputs = self.render_multi(plan);
         outputs
             .into_iter()
             .map(|output| {

@@ -4,7 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
-- **Opt-in native resize diagnostics (0.230.3-beta)** — `HAL_TRACE_NATIVE_RESIZE=1` writes bounded macOS App/renderer NDJSON to stderr, correlating native size observations, applied geometry, canonical attempt/surface identity, Compile/text evidence, acquisition outcomes and submit/present calls. Preserve ordinary rendering and the optional latest-only HAL361 observer. This supplies diagnostic evidence for manual reproduction, not a resize fix or proof of GPU/display completion.
+- **Canonical native resize/render path** — Remove the retired gated resize diagnostic subsystem and its specialized renderer entrypoints under JC's 2026-11-04 owner order. Keep one ordinary resize/render path, existing surface custody and error handling, and the canonical HAL361 frame observer unchanged. No replacement diagnostic mode is introduced.
 
 - **Regular28 framework default (0.230.2-beta)** — Select the existing Regular density in `DensityMode::default()`, `Theme::light()` and `Theme::dark()` under JC's 2026-11-04 scoped supersession of the Intermediate30 default trial. Preserve all four explicit preset recipes, typography, UI scale, colors, interaction and density-preserving theme changes; Intermediate30 remains independently selectable at 30 logical pixels. Native visual acceptance is separate.
 
