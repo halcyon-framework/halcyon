@@ -1,9 +1,50 @@
 # SPEC-HAL-332 — Professional Visual Charter
 
+**Status:** REJECTED / RETIRED / INACTIVE / NOT BINDING
+**Owner disposition:** JC, 2026-11-04 — HAL-REJECT-FRAMEWORK-WIDE-AESTHETIC-MOTION-BANS-01
+
+## JC owner disposition — 2026-11-04
+
+JC rejects this proposal as a compulsory framework-wide visual charter. Its claim
+to govern every visual decision in Halcyon and all software built on Halcyon was
+never adopted as universal law. The forced dense/austere professional genre,
+consumer-style exclusions, categorical decoration and motion bans, genre-review
+protocol, mandatory recalibration agenda and automatic visual Test of Adoption
+are retired, not pending approval.
+
+Fabiana Spaces and other consumers own their artistic expression. Halcyon supplies
+high-performance implementation mechanisms, not a compulsory design genre. Spring,
+bounce, overshoot, rotation, scale and long transitions are not categorically
+prohibited by Halcyon. This disposition creates no replacement aesthetic charter,
+permission gate, approval system, curve/duration restriction, mode exception or
+Showcase-only exemption. Products use the framework's actual capabilities; this
+documentary disposition does not implement an unavailable capability, change
+current defaults or authorize runtime work.
+
+[HAL-002](SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-002A](SPEC-HAL-002A-Constitution-Amendment-Guidelines.md), binding
+[HAL-021](SPEC-HAL-021-Animations.md), and separately adopted component/domain
+contracts retain their exact scopes. A scoped rule in another binding SPEC remains
+that owner's rule; its citation of this charter does not adopt the charter's
+universal genre or prohibitions. HAL-021A's existing status and pressed-local scope
+are unchanged; HAL-363/364 remain Proposed. Historical dependencies, cross-references,
+proposed amendments (including HAL-332A), adoption tests and implementation resemblance
+cannot adopt or revive this rejected charter. The rejected
+[HAL-097](SPEC-HAL-097-Motion-and-Micro-Animation-Rules.md) and
+[HAL-097A](SPEC-HAL-097A-Motion-Authorization-and-Layout-Transition-Law.md)
+supply no universal aesthetic or motion-approval authority either.
+
+## Historical proposal — provenance only
+
+The entire original proposal below, including its former Governs statement,
+principles, anti-principles, decision protocol, recalibration items and Test of
+Adoption, is historical nonbinding provenance. None is a current requirement,
+pending implementation instruction or route to automatic adoption.
+
 **SPEC-HAL-332**
 **Professional Visual Charter — Genre Definition and Visual Authority**
 **Author:** JC
-**Status:** PROPOSED
+**Historical proposal status:** PROPOSED; never adopted as universal framework law.
 **Version:** 1.0
 
 **Depends On:**
@@ -383,4 +424,10 @@ Adoption is binary. Partial adoption — flipping the default theme without reca
 ---
 
 **End of SPEC-HAL-332.**
+
+## Disposition confirmation
+
+The historical proposal remains REJECTED / RETIRED / INACTIVE / NOT BINDING.
+Its former adoption tests and recalibration agenda cannot activate it, override
+another owner, or impose a visual genre on Halcyon consumers.
 

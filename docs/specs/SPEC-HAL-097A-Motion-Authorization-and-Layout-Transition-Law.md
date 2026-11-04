@@ -1,6 +1,40 @@
 **SPEC-HAL-097A — Motion Authorization & Layout Transition Law**
 
-**Status:** PROPOSED
+**Status:** REJECTED / RETIRED / INACTIVE / NOT BINDING
+**Owner disposition:** JC, 2026-11-04 — HAL-REJECT-FRAMEWORK-WIDE-AESTHETIC-MOTION-BANS-01
+
+## JC owner disposition — 2026-11-04
+
+JC rejects this proposal's generic all-spatial-motion authorization requirement.
+The claims that motion is a privilege requiring an additional permit, that every
+spatial effect must enter the proposed HAL-078/078A/078B pipeline, and that motion
+otherwise must not exist are retired, not pending approval. The blanket denials
+and imported aesthetic restrictions from
+[HAL-097](SPEC-HAL-097-Motion-and-Micro-Animation-Rules.md) are not universal law.
+
+Fabiana Spaces and other consumers own their artistic expression. Spring, bounce,
+overshoot, rotation, scale and long transitions are not categorically prohibited
+by Halcyon. There is no replacement authorization pipeline, per-animation permit,
+genre test, curve/duration restriction, mode exception or Showcase-only exemption.
+Products use the framework's actual capabilities; this documentary disposition
+does not implement an unavailable capability or authorize runtime work.
+
+[HAL-002](SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-002A](SPEC-HAL-002A-Constitution-Amendment-Guidelines.md), binding
+[HAL-021](SPEC-HAL-021-Animations.md), and separately adopted widget, geometry,
+input, rendering and lifetime contracts retain their exact scopes. HAL-021A's
+existing status and pressed-local scope are unchanged; HAL-363/364 remain Proposed.
+A dependency, cross-reference, proposed amendment or historical final-law claim
+cannot adopt or revive this rejected proposal or the rejected
+[HAL-332](SPEC-HAL-332-Professional-Visual-Charter.md).
+
+## Historical proposal — provenance only
+
+The entire original proposal below, including its former Engine Law/Scope labels,
+authorization pipeline, prohibitions and Final Law, is historical nonbinding
+provenance. It supplies no current motion-approval system or implementation task.
+
+**Historical proposal status:** PROPOSED; never adopted as universal framework law.
 **Layer:** Engine Law / Motion Authorization
 **Scope:** All motion that affects spatial position, size, or layout continuity
 **Depends On:**
@@ -219,3 +253,11 @@ This SPEC does **not**:
 > If it is not authorized, it must not happen.**
 
 No exceptions.
+
+---
+
+## Disposition confirmation
+
+The historical proposal remains REJECTED / RETIRED / INACTIVE / NOT BINDING.
+Its Mandatory Authorization Path and Final Law are rejected historical text,
+not a current condition for motion to exist.

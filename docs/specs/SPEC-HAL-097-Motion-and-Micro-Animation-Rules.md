@@ -1,9 +1,45 @@
 # **SPEC-HAL-097 — Motion & Micro-Animation Rules**
 
+**Status:** REJECTED / RETIRED / INACTIVE / NOT BINDING
+**Owner disposition:** JC, 2026-11-04 — HAL-REJECT-FRAMEWORK-WIDE-AESTHETIC-MOTION-BANS-01
+
+## JC owner disposition — 2026-11-04
+
+JC rejects this proposal's categorical framework-wide aesthetic-motion restrictions.
+They were never adopted as universal Halcyon law. In particular, the bans on spring,
+bounce, elastic motion, overshoot, scale, rotation, zoom and wobble; the exclusive
+duration bands and easing list; the universal displacement limits, fade-only rules
+and motion-property/frame-percentage quotas are retired, not pending approval.
+Spring, bounce, overshoot, rotation, scale and long transitions are not categorically
+prohibited by Halcyon.
+
+Fabiana Spaces and other consumers own their artistic expression. Halcyon supplies
+high-performance implementation mechanisms, not a compulsory austere visual genre.
+This disposition creates no replacement restriction, curve whitelist, duration cap,
+per-animation permit, motion-approval system, mode exception or Showcase-only exemption.
+Products use the framework's actual capabilities; this documentary disposition does
+not implement an unavailable capability or authorize runtime work.
+
+[HAL-002](SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-002A](SPEC-HAL-002A-Constitution-Amendment-Guidelines.md), binding
+[HAL-021](SPEC-HAL-021-Animations.md), and separately adopted widget-specific
+contracts retain their exact scopes. HAL-021A's existing status and pressed-local
+scope are unchanged; HAL-363/364 remain Proposed. No aesthetic restriction is
+reinstated through a historical dependency, cross-reference, proposed amendment,
+implementation resemblance, or the rejected
+[HAL-097A](SPEC-HAL-097A-Motion-Authorization-and-Layout-Transition-Law.md) or
+[HAL-332](SPEC-HAL-332-Professional-Visual-Charter.md).
+
+## Historical proposal — provenance only
+
+The entire original proposal below, including its imperative wording, examples,
+budgets and implementation plan, is historical nonbinding provenance. It supplies
+no current requirement, permission gate, adoption condition or implementation task.
+
 **SPEC-HAL-097**
 **Motion & Micro-Animation Rules**
 **Author:** Halcyon Architect
-**Status:** PROPOSED
+**Historical proposal status:** PROPOSED; never adopted as universal framework law.
 **Version:** 1.0
 
 **Depends On:**
@@ -366,3 +402,11 @@ Buttons, lists, trees, dropdowns, text fields, menus, toolbars, popovers.
 * light/dark themes
 * dense vs comfortable density modes
 * A/B visual QA for jitter, drift, flicker
+
+---
+
+## Disposition confirmation
+
+The historical proposal remains REJECTED / RETIRED / INACTIVE / NOT BINDING.
+Its retained rules and implementation plan cannot reinstate the rejected bans or
+authorize runtime changes.
