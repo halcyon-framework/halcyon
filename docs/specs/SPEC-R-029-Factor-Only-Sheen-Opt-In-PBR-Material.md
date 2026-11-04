@@ -978,6 +978,67 @@ remained. That finite simulation is neither actual Metal evidence nor a
 certified all-domain error bound. All seven §14 decisions remain OPEN,
 R029+E/G remains UNSUPPORTED, and S1/S2/S3/S4 are not granted.
 
+### 7.2 Proposed source, host and ideal-reference semantics (S0 only)
+
+Recorded on 2026-11-04 under HAL-R029-SOURCE-HOST-IDEAL-REFERENCE-SEMANTICS-S0-01,
+selected by PRIMARY Daedalus. This inactive
+logical boundary follows [R024 §8.2.4](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md),
+[R028 §15](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md) and
+[HAL370 §§7/9](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md); it modifies none
+of those parents and grants no executable work.
+
+1. **Original source.** Original glTF geometry/material/factors, normals, mip,
+   sampler and frame meaning remain immutable at their existing owners, with
+   complete original ideal source-domain certificates and exact provenance.
+   No source repair, whitelist or positive-cosine cutoff follows from §7.1.
+
+2. **Actual host input.** The changed-input owner validates actual camera/object/
+   view/normal data, source and revision association, source derivation,
+   normalization, packing, finite submitted bytes and finite capacities, with
+   the real error bounds for arithmetic it actually performs. Exact still-live
+   qualified source/Context/generation/lease captures remain reusable. Invalid
+   or unrepresentable actual host data retains its true refusal; no universal
+   per-frame GPU prediction sweep is introduced.
+
+3. **Ideal R029 reference.** D/P/Q/E and the layer functions retain their exact
+   real meanings in §5. For separately predeclared numerical comparisons, the
+   reference interprets source-qualified HOST-SUBMITTED finite values under
+   their specified ideal geometry, transform and raster semantics. Qualified
+   directions are mathematically normalized where that ideal reference requires
+   it; raw packed N/V/L are not presumed exactly unit. The reference is not
+   determined by arbitrarily unknown pre-host continuous directions and is not
+   redefined by whichever erroneous intermediates a GPU happens to compute.
+   Source-to-host derivation and packing errors remain separately attributable
+   and rigorously checked at their owning boundary. A comparison to an ideal
+   reference based on submitted values does not erase or certify away that
+   source-to-host obligation. Hidden fragment inputs are not thereby observable.
+
+4. **Backend conformance.** Controlled WGSL/Naga/wgpu/Device execution in the
+   actually supported Metal N1/N4 envelope requires independent observable
+   output conformance to predeclared source-grounded predictions under authorized
+   comparison criteria. A finite set establishes no universal pointwise GPU
+   precision theorem. Output pixels do not directly reveal hidden normal, dot,
+   Q or other arithmetic values. A known supported-backend failure remains a
+   failure; the reference cannot be fitted to its erroneous intermediates.
+
+5. **Scope of the prepacking impossibility.** Section 7.1 proves only that
+   identical finite packed data cannot reconstruct every differing ideal
+   prepacking direction. It neither accepts changed source factors or
+   unrepresentable host data, nor proves its theoretical witness reachable from
+   admitted Vera sources. It authorizes no guessed epsilon, correction shader,
+   per-frame readback or new source-invalid predicate.
+
+6. **Remaining numerical S1 decisions.** This selects the logical reference
+   boundary only. Exact f32 WGSL operations, rounding/underflow/normalization,
+   finite supported input domain, attributable error treatment and authorized
+   observable criteria remain unselected for PRIMARY. Every
+   [§14 decision](#14-open-decisions-and-exact-implementation-blockers) stays OPEN:
+   R029-F32-EVALUATOR, E-REPRESENTATION, FULL-RADIANCE, TYPED-ABI,
+   INDIRECT-COMPOSITION, SOURCE-INTEGRATION and OBSERVABLE-CRITERIA. The split is
+   not a certified shader/backend profile, source/host waiver, parent amendment
+   or S1/S2/S3/S4 adoption. R029 remains Draft / INACTIVE / NOT BINDING;
+   R029+E/G remains UNSUPPORTED.
+
 ## 8. Finite resources and lifetime
 
 No block offset, size, padding use, enum representation, binding, WGSL or
