@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Opt-in native resize diagnostics (0.230.3-beta)** — `HAL_TRACE_NATIVE_RESIZE=1` writes bounded macOS App/renderer NDJSON to stderr, correlating native size observations, applied geometry, canonical attempt/surface identity, Compile/text evidence, acquisition outcomes and submit/present calls. Preserve ordinary rendering and the optional latest-only HAL361 observer. This supplies diagnostic evidence for manual reproduction, not a resize fix or proof of GPU/display completion.
+
 - **Regular28 framework default (0.230.2-beta)** — Select the existing Regular density in `DensityMode::default()`, `Theme::light()` and `Theme::dark()` under JC's 2026-11-04 scoped supersession of the Intermediate30 default trial. Preserve all four explicit preset recipes, typography, UI scale, colors, interaction and density-preserving theme changes; Intermediate30 remains independently selectable at 30 logical pixels. Native visual acceptance is separate.
 
 - **Source guards and backend UV/gradient uncertainty (0.230.1-beta)** — Separate deterministic source/host representability checks from optional modeled screen-determinant, reciprocal-w and helper/footprint enclosures. Admit source-valid triangles when only those backend-dependent sufficient bounds are indeterminate, while preserving typed source overflow refusals, complete homogeneous exclusions and exact original attribution. Report positive modeled summary bounds only when established for every admitted triangle; preserve original geometry, sampler, shader and publication behavior. Original Vera Metal N1/N4 observation and S3/S4 acceptance remain separate.
