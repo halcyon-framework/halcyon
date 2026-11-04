@@ -668,6 +668,117 @@ remain in force: R029-E-REPRESENTATION, F32-EVALUATOR, FULL-RADIANCE, TYPED-ABI,
 INDIRECT-COMPOSITION, SOURCE-INTEGRATION and OBSERVABLE-CRITERIA are all OPEN.
 S1/S2/S3/S4 are not granted by this exact-ideal corollary.
 
+#### 5.6.7 Exact one-dimensional E for source sheen roughness 0.5
+
+Recorded on 2026-11-04 under HAL-R029-BED05-EXACT-ONE-DIMENSIONAL-E-REDUCTION-S0-01,
+selected by PRIMARY Daedalus. This is an
+exact-ideal S0 identity inside the INACTIVE draft, only for s=0.5. It reduces
+the SAME [§5.4 hemisphere reference](#54-e-is-the-reflectance-of-this-exact-unit-color-lobe),
+not the material model or its general roughness domain.
+
+**Angular reduction and its domain.** Use §5.4's exact unit V_nu and L_mu_phi,
+with 0<nu<=1, 0<mu<=1 and 0<=phi<2*pi. The following A is local to this proof,
+not §5.5's base attenuation. Define:
+
+~~~text
+A = 1 + nu*mu
+B = sqrt((1-nu^2)*(1-mu^2))
+d = nu+mu > 0,       c = d^2/2
+||V+L||^2 = 2*(A+B*cos(phi))
+H_z^2 = c/(A+B*cos(phi))
+A^2-B^2 = (nu+mu)^2 = d^2,       A>|B|>=0
+~~~
+
+All denominators are strictly positive on this domain. For arbitrary A>|B|,
+the substitution z=tan(phi/2), with the angular interval split at the coordinate
+pole phi=pi,
+gives the first angular integral below. Differentiating it with respect to A
+at FIXED B gives the second: locally the denominator stays uniformly positive,
+so differentiating under the finite angular integral is valid. Substitute d
+only after differentiating sqrt(A^2-B^2):
+
+~~~text
+I1 = integral_0^(2*pi) dphi/(A+B*cos(phi))
+   = 2*integral_(-infinity)^infinity dz/[(A+B)+(A-B)*z^2]
+   = 2*pi/sqrt(A^2-B^2) = 2*pi/d
+
+I2 = integral_0^(2*pi) dphi/(A+B*cos(phi))^2
+   = -partial_A I1 = 2*pi*A/(A^2-B^2)^(3/2) = 2*pi*A/d^3
+~~~
+
+At B=0 (nu=1 or mu=1), A=d>0 and these are directly the constant-denominator
+integrals 2*pi/A and 2*pi/A^2. There is no division by B or endpoint partition.
+Using D_chi=(3/pi)*(1-c/(A+B*cos(phi)))^2 yields:
+
+~~~text
+integral_0^(2*pi) D_chi dphi
+ = (3/pi)*(2*pi - 2*c*I1 + c^2*I2)
+ = 6*(1 - 2*c/d + c^2*A/d^3)
+ = (3/2)*[4 - 3*(nu+mu) + nu*mu*(nu+mu)]
+~~~
+
+The original Q is phi-independent and positive for nu,mu>0. Nonnegativity and
+the existing uniform bound justify exchanging integral order. Integrating only
+this original Charlie factor, with §5.4's original measure, therefore gives:
+
+~~~text
+E(nu,0.5) = (3/8)*integral_0^1
+  mu*[4-3*(nu+mu)+nu*mu*(nu+mu)] / Q(nu,mu) dmu,    0<nu<=1
+
+Q(nu,mu) = mu*Delta_Bed(nu) + nu*P_Bed(mu) > 0
+~~~
+
+Here P_Bed and nonnegative Delta_Bed are EXACTLY
+[§5.6.6's polynomials](#566-exact-ideal-corollary-for-source-sheen-roughness-05).
+The nonnegative-factor Q identity is algebraic, not a chosen finite evaluation.
+At mu=0 use the original noncontributing value zero. At nu=1 the bracket is
+(1-mu)^2 and Q=P_Bed(mu), reproducing §5.6.6's normal-incidence formula exactly.
+
+**Exact continuous grazing limit.** On the ORIGINAL L hemisphere, the
+cosine-weighted integrand is uniformly bounded by
+[§6.1.1's 4/(5*pi)](#611-exact-ideal-direct-response-bound-for-source-sheen-roughness-05).
+That constant is integrable on the finite hemisphere. For each fixed mu>0,
+the half-vector and Q have continuous limits as nu approaches zero from above;
+the mu=0 boundary has measure zero. Dominated convergence consequently applies
+to the original two-dimensional reference. In the reduced expression,
+Q(0,mu)=mu*P_Bed(0)=mu*15/16 for mu>0, so cancelling that mu gives:
+
+~~~text
+lim_(nu->0+) E(nu,0.5)
+ = (3/8)*(16/15)*integral_0^1 (4-3*mu) dmu
+ = (3/8)*(16/15)*(5/2) = 1
+~~~
+
+Continuity at positive nu follows by the same bound and pointwise continuity.
+Thus the positive-domain E has a mathematical continuous extension with limit1
+at grazing. The corner nu=mu=0 is not evaluated; its value is immaterial to the
+integral. This selects no stored E(0), endpoint interpolation, runtime quadrature
+or zero-cosine fragment behavior. All nv<=0/nl<=0 rules remain unchanged.
+
+**Retained numerical concordance, not error certification.** PRIMARY supplied
+the following 65-digit-quadrature observations (digits shown below). Retained
+original L-hemisphere and H-reflection observations from
+HAL-R029-PROJECTED-AREA-PE-NUMERIC-DOMAIN-EVIDENCE-01, and the independent
+normal-incidence control already recorded in §5.6.6, are compatible with them:
+
+| nu | PRIMARY one-dimensional observation | Retained original L hemisphere | Retained independent control |
+|---|---|---|---|
+| 1/1024 | 0.9894643546304061908538896138108347 | 0.9894643548934227 | H reflection: 0.9894643546304059 |
+| 1/2 | 0.2096228803467250989500477195679275 | 0.20962288034673043 | H reflection: 0.209622880346725 |
+| 1 | 0.0295719546629743795789209943639056 | 0.029571954662974843 | Normal-incidence GL256: 0.029571954662974364; Simpson8192: 0.029571954662974378 |
+
+These are historical/supplied numerical observations with their prior finite
+refinement limits, not rigorous enclosures. No numerical process or prior 2D
+experiment was rerun for this documentary proof.
+
+The exact reduction leaves the selected general s domain, correlation, layer,
+source factors and [§7.2 reference boundary](#72-proposed-source-host-and-ideal-reference-semantics-s0-only)
+unchanged. Every [§14 decision](#14-open-decisions-and-exact-implementation-blockers)
+remains OPEN, particularly R029-E-REPRESENTATION: no finite P/E representation,
+LUT, error tolerance, storage precision, f32 operation order, ABI, supported
+source/backend domain or radiance certificate is selected. R029+E/G remains
+UNSUPPORTED; R029 remains Draft / INACTIVE, with no S1/S2/S3/S4 grant.
+
 ## 6. Lighting, source bounds and HDR
 
 ### 6.1 Actual R025 direct lighting
