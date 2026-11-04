@@ -312,6 +312,80 @@ fn metric_position_intervals(
     ])
 }
 
+fn receiver_box(geometry: &super::geometry::PbrGeometrySource3D) -> Option<[F32Interval; 3]> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    // Include unused vertices too. This immutable-source scan runs once per
+    // packet needing the tighter certificate, never once per light or view.
+    for vertex in geometry.vertices.iter() {
+        let p = [
+            vertex.position.x(),
+            vertex.position.y(),
+            vertex.position.z(),
+        ];
+        for i in 0..3 {
+            let value = f64::from(p[i]);
+            if !value.is_finite() {
+                return None;
+            }
+            lo[i] = lo[i].min(value);
+            hi[i] = hi[i].max(value);
+        }
+    }
+    Some([
+        F32Interval::rounded(lo[0], hi[0]).ok()?,
+        F32Interval::rounded(lo[1], hi[1]).ok()?,
+        F32Interval::rounded(lo[2], hi[2]).ok()?,
+    ])
+}
+
+fn receiver_distance_lower(
+    bounds: [F32Interval; 3],
+    placement: ModelPlacement3,
+    emitter: WorldPoint3,
+    meters_per_scene_unit: f64,
+) -> Option<f64> {
+    let object = metric_object(placement, emitter, meters_per_scene_unit).ok()?;
+    // Object112's existing first 64 bytes are the packed model columns.
+    let columns: [[f32; 4]; 4] = bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&object)[..64]);
+    let input = [bounds[0], bounds[1], bounds[2], F32Interval::ONE];
+    let mut squared = 0.0f64;
+    for axis in 0..3 {
+        let interval = interval_dot(columns.map(|col| col[axis]), input).ok()?;
+        let gap = if interval.lo > 0.0 {
+            interval.lo
+        } else if interval.hi < 0.0 {
+            -interval.hi
+        } else {
+            0.0
+        };
+        // Gaps are promoted binary32 endpoints: their squares are exact in
+        // binary64. Direct every subsequent sum and the correctly rounded
+        // binary64 sqrt downward; zero remains an exact lower bound.
+        let sum = squared + gap * gap;
+        if !sum.is_finite() || sum < 0.0 {
+            return None;
+        }
+        squared = if sum == 0.0 { 0.0 } else { sum.next_down() };
+    }
+    let distance = squared.sqrt();
+    distance.is_finite().then(|| {
+        if distance == 0.0 {
+            0.0
+        } else {
+            distance.next_down()
+        }
+    })
+}
+
+fn nonnegative_upper(value: f64) -> Option<f64> {
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    let upper = if value == 0.0 { 0.0 } else { value.next_up() };
+    upper.is_finite().then_some(upper)
+}
+
 #[cfg(test)]
 pub(crate) struct CascadeDepthProof3D {
     pub(crate) t: f64,
@@ -519,8 +593,11 @@ impl DirectSource3D {
                 incident[c] += f64::from(p.intensity[c]) / (p.radius_m * p.radius_m);
             }
         }
-        for packet in scene.snapshot.packets.iter() {
-            let CommittedMaterialPacket3D::PbrMaterial { material, .. } = packet else {
+        for (packet_index, packet) in scene.snapshot.packets.iter().enumerate() {
+            let CommittedMaterialPacket3D::PbrMaterial {
+                geometry, material, ..
+            } = packet
+            else {
                 return Err(source(
                     "D material family",
                     "mixed legacy positional shading is unsupported",
@@ -544,17 +621,73 @@ impl DirectSource3D {
             };
             let re = (f64::from(m.roughness) * min_g).max(0.045);
             let response = 1.0 + 1.0 / (6.0 * re.powi(6));
-            for c in 0..3 {
+            if (0..3).all(|c| {
                 let bound = response * incident[c] + f64::from(m.emissive_rgb[c]);
-                if !bound.is_finite() || bound > f64::from(scene.hdr.maximum_rgb[c]) {
-                    return Err(source(
-                        "radiance certificate",
-                        "complete BRDF*cos*all-source+emission envelope exceeds producer certificate",
-                    ));
-                }
+                bound.is_finite() && bound <= f64::from(scene.hdr.maximum_rgb[c])
+            }) {
+                // Preserve every old positive, with no receiver geometry work.
+                continue;
+            }
+            let refined = self
+                .model
+                .placements
+                .get(packet_index)
+                .and_then(|placement| {
+                    let bounds = receiver_box(&geometry.data.source)?;
+                    self.receiver_incident_upper(bounds, *placement)
+                });
+            if !refined.is_some_and(|incident| {
+                (0..3).all(|c| {
+                    nonnegative_upper(response * incident[c])
+                        .and_then(|value| nonnegative_upper(value + f64::from(m.emissive_rgb[c])))
+                        .is_some_and(|bound| bound <= f64::from(scene.hdr.maximum_rgb[c]))
+                })
+            }) {
+                return Err(source(
+                    "radiance certificate",
+                    "complete BRDF*cos*all-source+emission envelope exceeds producer certificate",
+                ));
             }
         }
         Ok(())
+    }
+
+    fn receiver_incident_upper(
+        &self,
+        bounds: [F32Interval; 3],
+        placement: ModelPlacement3,
+    ) -> Option<[f64; 3]> {
+        let mut incident = self
+            .directional
+            .as_ref()
+            .map_or([0.0; 3], |d| d.irradiance.map(f64::from));
+        for light in self
+            .points
+            .iter()
+            .chain(self.spots.iter().map(|spot| &spot.point))
+        {
+            let radius_squared = (light.radius_m * light.radius_m).next_down();
+            let distance_squared = receiver_distance_lower(
+                bounds,
+                placement,
+                light.position,
+                self.meters_per_scene_unit,
+            )
+            .filter(|distance| *distance > 0.0)
+            .map(|distance| (distance * distance).next_down().max(0.0))
+            .unwrap_or(0.0);
+            // Missing/zero separation retains I/radius². Do not use cone,
+            // support cutoff or shadow visibility to reduce this certificate.
+            let denominator = radius_squared.max(distance_squared);
+            if !denominator.is_finite() || denominator <= 0.0 {
+                return None;
+            }
+            for c in 0..3 {
+                let contribution = nonnegative_upper(f64::from(light.intensity[c]) / denominator)?;
+                incident[c] = nonnegative_upper(incident[c] + contribution)?;
+            }
+        }
+        Some(incident)
     }
 }
 
