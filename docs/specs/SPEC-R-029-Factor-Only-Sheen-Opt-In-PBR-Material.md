@@ -814,6 +814,122 @@ no sheen scan, P/E lookup, uniform, binding, allocation, branch, pass or cadence
 to old materials. Mixed-scene support must prove that separation rather than
 route all draws through a slower unselected material family.
 
+### 8.1 Proposed typed material-kernel ownership and routing (S0 only)
+
+Recorded on 2026-11-04 under HAL-R029-MATERIAL-KERNEL-TYPED-ROUTING-S0-CONTRACT-01,
+selected by PRIMARY Daedalus. These are
+proposed logical obligations under §1, not an adopted interface or implementation.
+The labels below name logical alternatives, not Rust type/function spellings,
+enum representation, discriminant values or packed storage.
+
+1. **Material-source ownership.** The future material kernel is an explicit
+   immutable typed discriminator owned by each material source. Its closed logical
+   alternatives here are **BaseR024** and **FactorOnlySheenR029**, the latter
+   identifying the already proposed PbrMetallicRoughnessSheenF32V1 profile.
+   Kernel identity is independent of material source identity/revision, V1/V2
+   sampling family, scene-wide D/E/G presence, alpha/sidedness and native
+   target/sample selection. Texture presence, product name, geometry, an enum
+   zero value or scene light cannot automatically select the kernel.
+
+2. **Distinct explicit input.** Existing PbrMaterialDescriptor3D and
+   admit_pbr_material remain exactly the current BaseR024-only entry. R029 needs
+   a distinct typed input contract retaining ALL unchanged base role, factor,
+   presence, sampling and source-identity/revision meanings, plus separately
+   present linear sheenColorFactor[3] and independent sheenRoughnessFactor.
+   Actual extension presence survives C=0. Genuine extension absence remains
+   BaseR024; there is no implicit conversion or default-to-sheen. Exact new Rust
+   input/function/handle spellings and their representation remain S1 decisions.
+
+3. **Admission and generations.** Each admitted material retains its own immutable
+   typed kernel, validated factors, original five-role leases and actual source
+   revisions. R029 adds its factor/domain and complete scene/capability proof
+   gates; C=0 never skips invalid present-role, frame, normal or source-certificate
+   checks. Existing material/source identity, strict revision/previous and Context
+   rules stay with their current owner. A profile change must be a truthful
+   distinct generation, never an alias or reinterpretation of an older handle.
+   A failed successor cannot mutate an old complete lease or old front.
+
+4. **Per-packet routing in one scene.** One ordered snapshot may contain both
+   qualified logical kernels through their own material handles. Each packet's
+   fixed kernel and sampling family, together with the scene's exact D/E/G
+   presence, determine its controlled program variant. There is no hidden
+   scene-wide material mode. Draw order, geometry/source leases, packet/snapshot
+   identity and the existing encoder, Queue, target and HDR publisher are retained.
+   Any R029 packet with E or G remains UNSUPPORTED until separately accepted R026
+   composition, including C=0. Do not drop or reinterpret such a packet to publish
+   a successful prefix. Existing D-enabled legacy restrictions remain unchanged.
+
+5. **Explicit shared-layout compatibility.** Selected programs must have COMMON
+   compatible group0 View80, group1 Object112 and applicable group3 D/E/G
+   contracts. Before sharing a bind group, source/program admission must prove
+   exact structural layout identity, including its binding types, visibility,
+   dynamic-offset and minimum-size contract. Group3 absence remains absence when
+   the selected lighting layout has none. Group2 may vary by typed kernel only
+   after a complete explicit ABI and actual Device checks are selected. Current
+   first-program View/Object/group3 creation is NOT such a mixed-kernel proof.
+   No fifth group, old Material64 reserved-word use or R025/R026/R027 shader or
+   lighting reinterpretation is granted.
+
+6. **BaseR024 keeps its exact old path and cost.** Its old shader source,
+   MaterialBlock64, five texture and five sampler bindings, code path, program
+   family/cache, absence behavior, uploads, full source admission and per-draw costs remain
+   IDENTICAL. A base-only scene adds no sheen evaluation, lookup, uniform,
+   texture, bind group, program creation, cache lookup or cadence. Kernel
+   discrimination is source typed routing, not a new branch in the old fragment
+   shader. Future exact evidence must compare old-only behavior and charges and
+   preserve each base packet's old path in mixed scenes; new-profile costs cannot
+   be silently imposed on every old material.
+
+7. **Existing resource and lifetime owners.** New R029 materials/programs and any
+   eventual P/E resources use existing Context3D material, program, pipeline,
+   texture and uniform owners, with unique actual charges, source revisions,
+   in-flight and last-good generations. No hidden global, uncharged default P/E
+   data, extra Queue, source registry or material-driven target authority is
+   admitted. The source-proof/actual-host/backend boundary remains unchanged.
+   Exact new uniforms, P/E representation, shader arithmetic, Device/capacity
+   costs and error precedence are not selected by these logical obligations.
+
+8. **Inactive gates remain explicit.** R029 stays Draft / INACTIVE / NOT BINDING;
+   S1/S2/S3/S4 remain NOT GRANTED. Every
+   [§14 decision](#14-open-decisions-and-exact-implementation-blockers) is OPEN.
+   In particular, R029-TYPED-ABI is not resolved until exact descriptors/handles,
+   all material-bind layouts, source error precedence, GPU bytes, program-key/cache
+   identity and mixed-packet resource bounds are formally selected and independently
+   reviewed. The [exact s=0.5 corollary](#566-exact-ideal-corollary-for-source-sheen-roughness-05)
+   is ideal mathematics, not runtime code or a new restriction of the general
+   selected source domain. No native Bed support is inferred.
+
+The following matrix is logical and conditional for every R029-containing row;
+it grants no current source/backend admission or completed ABI proof. V1/V2 below
+means the per-material sampling family, not the logical material kernel. Every
+present role must still match its material's sampling family.
+
+| Packet kernels | Per-packet sampling | Scene presence | Proposed disposition |
+|---|---|---|---|
+| BaseR024 only | V1, V2 or their currently qualified mixture | Any currently qualified old D/E/G layout | Exact old source, program, layout, output and cost path; no R029 work |
+| FactorOnlySheenR029 only | V1 or V2; may differ between packets | D=E=G=0 | Candidate only after full profile admission; valid independent emission, no reflected light or dummy D |
+| FactorOnlySheenR029 only | V1 or V2; may differ between packets | D=1, E=G=0 | Candidate after all R029 gates; original R025 light kinds and genuine current shadows retained |
+| BaseR024 and FactorOnlySheenR029 | V1/V2 may differ between packets | D=0 or1, E=G=0 | Candidate only with the explicit common-layout proof, per-packet program/group2 routing and complete resource bounds; original order and one publisher |
+| Explicit FactorOnlySheenR029 with C=0 | V1 or V2 | D=0 or1, E=G=0 | Retain new kernel/source identity and all validation; ideal sheen=0 and A=1 do not convert it to BaseR024 |
+| Any FactorOnlySheenR029 packet, including C=0 | V1 or V2 | E=1 and/or G=1, D arbitrary | UNSUPPORTED until separate R026 composition acceptance; no omitted packet, sheen-as-base fallback or partial publication |
+
+**Concordance with current owners, not an implemented R029 route.** The completed
+HAL-R029-ACTUAL-MATERIAL-ABI-PROGRAM-ROUTING-SEAM-CENSUS-01 at source eed6b735
+established the following exact seams; the code remains unchanged by this draft.
+
+| Existing source seam | Current fact and still-unselected future contract |
+|---|---|
+| [material_api.rs](../../src/three_d/material_api.rs), lines935–1068; [pbr.rs](../../src/three_d/pbr.rs), lines366–518 and599–725 | Base descriptor/admission, fixed source, Material64 and controlled material leases exist; distinct R029 input/kernel/handle storage and error precedence need exact S1 selection |
+| [raster.rs](../../src/three_d/raster.rs), lines3049–3072,3604–3616 and4108–4165; [context.rs](../../src/three_d/context.rs), lines1878–1938 | Current program routing/cache uses sampling and D/E/G, then per-draw material bindings; exact new kernel program-key/cache identity is OPEN |
+| [raster.rs](../../src/three_d/raster.rs), lines3727–3732,3846–3863 and4541–4624 | View/Object and lighting bindings currently come from the first compatible old program; new common structural identity and kernel-specific group2 bytes/bindings are not yet selected |
+| [snapshot.rs](../../src/three_d/snapshot.rs), lines89–141 and153–230; [viewport.rs](../../src/three_d/viewport.rs), lines1205–1233 and2575–2632 | Immutable packets/material leases, whole source capture, revisions and front ownership already exist; the new typed kernel association must remain source-bound through them without a new scene/target owner |
+
+This logical selection does not close R029-E-REPRESENTATION, F32-EVALUATOR,
+FULL-RADIANCE, TYPED-ABI, INDIRECT-COMPOSITION, SOURCE-INTEGRATION or
+OBSERVABLE-CRITERIA. Existing mathematical, source, normal/frame, shadow, HDR,
+finite-resource and native/backend obligations elsewhere in this draft are not
+relaxed, and current accepted parent contracts are unchanged.
+
 ## 9. Admission, transaction and front truth
 
 All original source/actual-host/capability/target/resource checks and the new
