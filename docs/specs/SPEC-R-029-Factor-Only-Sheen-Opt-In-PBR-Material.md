@@ -779,6 +779,101 @@ LUT, error tolerance, storage precision, f32 operation order, ABI, supported
 source/backend domain or radiance certificate is selected. R029+E/G remains
 UNSUPPORTED; R029 remains Draft / INACTIVE, with no S1/S2/S3/S4 grant.
 
+#### 5.6.8 Exact logarithmic grazing asymptotic for source sheen roughness 0.5
+
+Recorded on 2026-11-04 under HAL-R029-BED05-E-GRAZING-LOGARITHMIC-ASYMPTOTIC-S0-01,
+selected by PRIMARY Daedalus. This is an
+INACTIVE exact-reference proof for s=0.5 only. Use
+[§5.6.7's original one-dimensional E](#567-exact-one-dimensional-e-for-source-sheen-roughness-05),
+write t=nu in (0,1], mu in [0,1] and c0=15/16; log below is the natural logarithm.
+
+**Exact polynomial identities.** With the unchanged P_Bed and Delta_Bed, let:
+
+~~~text
+N(t,mu) = 4-3*(t+mu)+t*mu*(t+mu)
+F(t,mu) = mu*N(t,mu)/Q(t,mu)
+E(t,0.5) = (3/8)*integral_0^1 F(t,mu) dmu
+
+H(t,mu) = 15-t*mu*(6+mu^2-mu*t+t^2)
+Q(t,mu) = (mu+t)*H(t,mu)/16
+~~~
+
+To check the factorization directly from [§5.6.6](#566-exact-ideal-corollary-for-source-sheen-roughness-05),
+expand 16*Q=15*(mu+t)-6*t*mu*(mu+t)-t*mu*(mu^3+t^3) and use
+mu^3+t^3=(mu+t)*(mu^2-mu*t+t^2). On the closed unit square,
+0<=mu^2-mu*t+t^2<=2, hence 7<=H<=15 and |H-15|<=8*t*mu.
+This identity also holds at t=mu=0; positivity of Q is asserted only when
+t+mu>0. It bounds the ideal bracket, not finite f32 evaluation or underflow.
+
+Let F0(mu)=(4-3*mu)/c0, including its continuous-in-mu value at mu=0.
+This auxiliary limiting expression is not a new reflected-boundary evaluation.
+For t>0, including mu=0, expansion of (4-3*mu)*Q-c0*mu*N gives EXACTLY t*K:
+
+~~~text
+F0(mu)-F(t,mu) = t*K(t,mu)/(c0*Q(t,mu))
+
+K(t,mu) = [60-24*mu^2+3*mu^3-4*mu^4+3*mu^5
+           -24*mu*t+3*mu^2*t-4*mu*t^3+3*mu^2*t^3]/16
+K(0,0) = 15/4
+~~~
+
+For example, after cancelling the t-independent terms, sixteen times that
+numerator is t*[60-24*mu^2+3*mu^3-4*mu^4+3*mu^5
+-24*mu*t+3*mu^2*t-4*mu*t^3+3*mu^2*t^3], verifying every coefficient.
+
+**Uniform bounded remainder.** The coefficient sums in K, together with
+mu,t<=1, give |K-15/4|<=(17/8)*(mu^2+t*mu). Consequently:
+
+~~~text
+|K-H/4| <= (17/8)*mu^2+(33/8)*t*mu
+          <= (33/8)*mu*(mu+t)
+
+F0-F = (64/15)*t/(mu+t) + R(t,mu)
+R(t,mu) = t/(mu+t) * [256*K/(15*H)-64/15]
+|R(t,mu)| <= t/(mu+t) * 256/(15*7) * |K-H/4|
+           <= (352/35)*t*mu <= (352/35)*t
+~~~
+
+These are uniform real inequalities for 0<t<=1 and 0<=mu<=1, not a numerical
+fit or an interchange of a singular derivative with the integral. Since
+(3/8)*integral_0^1 F0(mu) dmu=1, integration now gives:
+
+~~~text
+1-E(t,0.5) = (8/5)*t*log((1+t)/t) + r(t)
+|r(t)| <= (3/8)*(352/35)*t*integral_0^1 mu dmu = (66/35)*t
+
+E(t,0.5) = 1-(8/5)*t*log(1/t)+O(t),    t->0+
+~~~
+
+The last step uses 0<=t*log(1+t)<=t^2. For the mathematical continuous
+extension E_cont(0)=1 established in §5.6.7, the endpoint difference quotient
+(E(t,0.5)-1)/t=-(8/5)*log(1/t)+O(1) tends to -infinity. Thus E is continuous
+at grazing but has no finite right endpoint slope. This statement concerns
+that difference quotient, with no derivative/integral exchange. It selects no
+stored E(0) and changes no nv<=0/nl<=0 fragment branch.
+
+**Retained observation and scope.** At t=1/1024 the leading term
+(8/5)*t*log(1/t) is exactly log(2)/64. The retained observation
+E=0.9894643546304061908538896138 gives a deficit approximately0.0105356453695938.
+For an independent consistency check, log(2)=2*integral_0^(1/3) dz/(1-z^2)
+implies 2/3<log(2)<3/4. Together with 0<log(1+t)<t, the full logarithmic term
+at this t lies in (1/96,3/256+1/655360). The observed deficit lies in that
+interval, whose width 1/768+1/655360 is less than 66/(35*1024). It is therefore
+compatible with the proved remainder bound. This single uncertified finite
+observation does not prove the coefficient; the exact identities and inequalities
+above do. No prior numerical integration or other experiment was rerun.
+
+Continuity on the extended compact domain permits finite uniform-in-nu linear
+approximation in principle. Its grazing error must nevertheless account for
+this logarithmic boundary layer; a finite endpoint-slope assumption is invalid.
+No grid, transform, table, polynomial, size, accuracy threshold or runtime method
+is selected. The rational constants bounding the EXACT reference remainder are
+not f32, storage or backend acceptance tolerances. The general s domain,
+source factors, correlation/layer and [§7.2 boundary](#72-proposed-source-host-and-ideal-reference-semantics-s0-only)
+remain unchanged. All seven [§14 decisions](#14-open-decisions-and-exact-implementation-blockers)
+stay OPEN, including E-REPRESENTATION and F32-EVALUATOR; R029+E/G remains
+UNSUPPORTED, and R029 remains Draft / INACTIVE with no S1/S2/S3/S4 grant.
+
 ## 6. Lighting, source bounds and HDR
 
 ### 6.1 Actual R025 direct lighting
