@@ -7714,6 +7714,42 @@ pub struct ChildWindowPaintContext<'a> {
     pub action_regions: &'a mut Vec<ChildWindowActionRegion>,
 }
 
+/// HAL373: a send-only notification for the canonical native App event loop.
+///
+/// Publish producer-owned completion state before calling [`Self::wake`]. The
+/// notification carries no payload and grants no UI, source or resource access.
+/// Clones share one native proxy; they do not create additional platform senders.
+///
+/// Only native `App::run` issues this capability:
+/// ```compile_fail
+/// use halcyon::core::app::UiWakeHandle;
+/// let forged = UiWakeHandle {};
+/// ```
+#[derive(Clone, Debug)]
+pub struct UiWakeHandle {
+    proxy: Arc<winit::event_loop::EventLoopProxy<()>>,
+}
+
+/// The native loop no longer accepts wake notifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum UiWakeError {
+    #[error("the native UI event loop is closed")]
+    EventLoopClosed,
+}
+
+impl UiWakeHandle {
+    /// Queue the existing unit `UserEvent(())` on this App's native event loop.
+    ///
+    /// `Ok(())` reports enqueueing only, not a frame, result installation or
+    /// presentation. Hidden-window retention and redraw stay with `App::run`;
+    /// consumers retain responsibility for mount/source eligibility on UI.
+    pub fn wake(&self) -> Result<(), UiWakeError> {
+        self.proxy
+            .send_event(())
+            .map_err(|_| UiWakeError::EventLoopClosed)
+    }
+}
+
 /// SPEC-HAL-018: Global application context.
 ///
 /// In the full SPEC this also holds settings, workspace state, data bus,
@@ -7724,6 +7760,7 @@ pub struct ChildWindowPaintContext<'a> {
 /// SPEC-HAL-020 Stage 1: Added registry for action system (placeholder, unused yet).
 pub struct AppContext {
     pub theme: Theme,
+    ui_waker: Option<UiWakeHandle>,
     ui_scale: UiScaleState,
     ui_scale_runtime: bool,
     /// SPEC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
@@ -7773,6 +7810,7 @@ impl AppContext {
     pub fn new(theme: Theme) -> Self {
         Self {
             theme,
+            ui_waker: None,
             ui_scale: UiScaleState::initial(UiScale::ONE),
             ui_scale_runtime: false,
             nav_queue: Vec::new(),
@@ -7793,6 +7831,12 @@ impl AppContext {
             flat_viewport3d_transfers: None,
             flat_viewport3d_transfer_admission_error: None,
         }
+    }
+
+    /// The canonical native App's wake-only capability, when one is attached.
+    /// Manually constructed contexts and AppRoots have no native sender.
+    pub fn ui_waker(&self) -> Option<UiWakeHandle> {
+        self.ui_waker.clone()
     }
 
     /// Explicit finite G1 admission for a manually constructed AppRoot.
@@ -8018,6 +8062,33 @@ impl AppContext {
     /// each frame by AppRoot.
     pub fn menu_model_mut(&mut self) -> Option<&mut crate::model::menu_model::MenuModel> {
         self.menu_model.as_mut()
+    }
+}
+
+#[cfg(test)]
+mod ui_wake_tests {
+    use super::*;
+
+    #[test]
+    fn hal373_ui_waker_manual_contexts_have_no_native_sender() {
+        assert!(AppContext::new(Theme::default()).ui_waker().is_none());
+        let context = AppContext::new_with_flat_viewport3d_transfer_capacity(
+            Theme::default(),
+            std::num::NonZeroUsize::new(1).unwrap(),
+        )
+        .unwrap();
+        assert!(context.ui_waker().is_none());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let app = AppRoot::new(context, root);
+        assert!(app.context.ui_waker().is_none());
+    }
+
+    #[test]
+    fn hal373_ui_waker_is_send_sync_clone_without_ui_context() {
+        fn send_sync_clone<T: Send + Sync + Clone>() {}
+        send_sync_clone::<UiWakeHandle>();
+        send_sync_clone::<UiWakeError>();
     }
 }
 
@@ -16418,6 +16489,9 @@ impl App {
             DrawPlanBuilder::new();
         let mut recycled_primary_scene: Option<RecycledSceneStorage> = None;
         let image_wake = event_loop.create_proxy();
+        let ui_waker = UiWakeHandle {
+            proxy: Arc::new(image_wake.clone()),
+        };
         let admission_wake = image_wake.clone();
         renderer.set_image_admission_wake(Box::new(move || {
             let _ = admission_wake.send_event(());
@@ -16442,6 +16516,7 @@ impl App {
         let mut gpu = renderer.gpu_resources();
         gpu.scale_factor = scale_factor;
         let mut app_context = AppContext::new(theme.clone());
+        app_context.ui_waker = Some(ui_waker);
         app_context.ui_scale = UiScaleState::initial(self.config.ui_scale);
         app_context.ui_scale_runtime = true;
         app_context.set_gpu_resources(gpu);

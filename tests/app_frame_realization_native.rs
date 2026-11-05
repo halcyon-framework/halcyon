@@ -3,7 +3,9 @@
 //! The normal test suite builds it without opening OS windows.
 
 use halcyon::compositor::SurfaceId;
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::app::{
+    App, AppConfig, Screen, ScreenContext, ScreenFrameContext, UiWakeError, UiWakeHandle,
+};
 use halcyon::core::frame_realization::{
     AppFrameAttemptId, AppFrameCompileOutcome, AppFrameObserver, AppFrameRealization,
 };
@@ -31,6 +33,8 @@ struct ProbeState {
     requested: u8,
     prepared: Option<(AppFrameAttemptId, SurfaceId, u8)>,
     done: bool,
+    ui_waker: Option<UiWakeHandle>,
+    wake_worker: Option<std::thread::JoinHandle<Result<(), UiWakeError>>>,
 }
 
 struct ProbeWidget {
@@ -206,6 +210,20 @@ struct ProbeScreen {
 
 impl Screen for ProbeScreen {
     fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+        let waker = cx.app.ui_waker().expect("native Screen sees its App proxy");
+        let worker_waker = waker.clone();
+        let worker = std::thread::spawn(move || {
+            // Only the public send-only handle crosses the CPU boundary.
+            for _ in 0..4 {
+                worker_waker.wake()?;
+            }
+            Ok(())
+        });
+        {
+            let mut state = self.state.lock().unwrap();
+            state.ui_waker = Some(waker);
+            state.wake_worker = Some(worker);
+        }
         assert!(
             cx.app
                 .frame_realization_observer()
@@ -234,6 +252,17 @@ impl Screen for ProbeScreen {
             self.started.elapsed() < Duration::from_secs(20),
             "native frame receipt proof timed out"
         );
+        if !self
+            .state
+            .lock()
+            .unwrap()
+            .wake_worker
+            .as_ref()
+            .expect("one native send worker")
+            .is_finished()
+        {
+            return;
+        }
         let Some(receipt) = cx.app.frame_realization_observer().unwrap().latest() else {
             return;
         };
@@ -1301,6 +1330,19 @@ fn main() {
         inactive: None,
     };
     App::new(config).run(screen);
+    let (worker, waker) = {
+        let mut state = state.lock().unwrap();
+        (
+            state.wake_worker.take().unwrap(),
+            state.ui_waker.take().unwrap(),
+        )
+    };
+    // Joining is after the UI loop returns, never on its running callback path.
+    assert_eq!(worker.join().expect("CPU wake sender"), Ok(()));
+    assert_eq!(waker.wake(), Err(UiWakeError::EventLoopClosed));
+    println!(
+        "hal373_ui_waker_native: Screen Some, CPU enqueue x4, post-loop Closed; idle/hidden wake not established by this continuously updating receipt fixture"
+    );
     assert!(
         state.lock().unwrap().done,
         "native proof exited before all cases"
