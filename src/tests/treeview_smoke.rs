@@ -27,6 +27,602 @@ use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{Column, ColumnModel};
 use crate::widgets::tree_view::TreeView;
 
+/// The same mounted native composite is used by pointer and App-policy proof.
+pub(super) struct TreeActivationFixture {
+    pub(super) tree: WidgetTree,
+    pub(super) root: NodeId,
+    pub(super) tree_node: NodeId,
+    pub(super) body: NodeId,
+    pub(super) neighbor: NodeId,
+    pub(super) domains: crate::core::event::InteractionDomains,
+    pub(super) router: crate::core::event_router::EventRouter,
+    pub(super) pending: std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
+    app: crate::core::app::AppRoot,
+    fusion: crate::core::input_fusion::InputFusion,
+    text: FontManagerTextEngine,
+    retained: crate::core::app::RetainedSceneTestHarness,
+}
+
+impl TreeActivationFixture {
+    pub(super) fn new(policy: crate::core::event::UiInteractionPolicy, callback: bool) -> Self {
+        use crate::core::app::app_root_overlay_input_tests::RecordingInputScreen;
+        use crate::core::app::{AppConfig, AppContext, AppRoot, RetainedSceneTestHarness};
+        use crate::widgets::{screen_host::ScreenHost, text_field::TextField};
+        use std::{cell::RefCell, rc::Rc};
+        let pending = Rc::new(RefCell::new(Vec::new()));
+        let mut view = make_tree_view(build_simple_tree());
+        view.set_header_visible(false);
+        if callback {
+            let output = Rc::clone(&pending);
+            let topology = view.hts_handle();
+            view.set_activation_callback(move |id| {
+                // Public source reads must be lawful inside callback delivery.
+                let _ = topology.borrow().revision();
+                output.borrow_mut().push(id);
+            });
+        }
+        let body = view.create_body_widget();
+        let footer = view.create_footer_widget();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let tree_node = tree.add_child(root, Box::new(view), None, 0);
+        tree.set_flex(tree_node, FlexParams::fixed(120.0));
+        let scroll = tree.add_child(tree_node, Box::new(ScrollArea::new_unwired()), None, 0);
+        let body = tree.add_child(scroll, Box::new(body), None, 0);
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body);
+        tree.add_child(tree_node, Box::new(footer), None, 0);
+        let neighbor = tree.add_child(
+            root,
+            Box::new(TextField::new().with_text("neighbor")),
+            None,
+            0,
+        );
+        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app.push_screen(Box::new(RecordingInputScreen {
+            host: ScreenHost::new(),
+            events: Rc::new(RefCell::new(Vec::new())),
+        }));
+        let mut fixture = Self {
+            tree,
+            root,
+            tree_node,
+            body,
+            neighbor,
+            domains: AppConfig::default()
+                .with_ui_interaction_policy(policy)
+                .interaction_domains(),
+            router: crate::core::event_router::EventRouter::new(),
+            pending,
+            app,
+            fusion: crate::core::input_fusion::InputFusion::new(),
+            text: FontManagerTextEngine::new(),
+            retained: RetainedSceneTestHarness::new(),
+        };
+        fixture.frame();
+        fixture
+    }
+
+    pub(super) fn frame(&mut self) {
+        self.retained.frame_with_appearance(
+            &mut self.tree,
+            self.root,
+            Constraints::tight(Size::new(320.0, 200.0)),
+            &Theme::dark(),
+            &mut self.text,
+            &crate::core::icon::IconRegistry::new(&[]),
+            &self.domains,
+            crate::core::event::WindowId::PRIMARY,
+        );
+    }
+
+    pub(super) fn owner(&self, node: NodeId) -> TreeWidgetId {
+        self.tree.widget_id_for_node(node).unwrap()
+    }
+
+    pub(super) fn view(&self) -> &TreeView {
+        self.tree
+            .node(self.tree_node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref()
+            .unwrap()
+    }
+
+    fn view_mut(&mut self) -> &mut TreeView {
+        self.tree
+            .node_mut(self.tree_node)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut()
+            .unwrap()
+    }
+
+    pub(super) fn row_point(&self, id: u64) -> crate::core::math::Point {
+        let body = self
+            .tree
+            .node(self.body)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::tree_view::TreeViewBody>()
+            .unwrap();
+        let row = body
+            .test_realized_row_probe_entries()
+            .into_iter()
+            .find(|row| row.row_id == id)
+            .unwrap();
+        let rect = self.tree.get_absolute_paint_rect(self.body).unwrap();
+        crate::core::math::Point::new(rect.x + 80.0, rect.y + row.rect.y + row.rect.height * 0.5)
+    }
+
+    pub(super) fn raw(&mut self, raw: crate::core::event::RawInputEvent) {
+        crate::core::app::app_root_overlay_input_tests::dispatch_physical_raw(
+            &mut self.app,
+            &mut self.tree,
+            &mut self.router,
+            self.domains.primary_state_mut(),
+            &mut self.fusion,
+            &mut self.text,
+            raw,
+        );
+    }
+
+    pub(super) fn button(&mut self, point: crate::core::math::Point, down: bool) {
+        self.raw(crate::core::event::RawInputEvent::PointerButton {
+            window_id: crate::core::event::WindowId::PRIMARY,
+            time: std::time::Instant::now(),
+            device: crate::core::event::PointerDevice::Mouse,
+            button: crate::core::event::PointerButton::Primary,
+            state: if down {
+                crate::core::event::RawButtonState::Pressed
+            } else {
+                crate::core::event::RawButtonState::Released
+            },
+            position: point,
+        });
+    }
+
+    pub(super) fn click(&mut self, id: u64) {
+        let p = self.row_point(id);
+        self.button(p, true);
+        self.button(p, false);
+    }
+
+    fn move_to(&mut self, point: crate::core::math::Point) {
+        self.raw(crate::core::event::RawInputEvent::PointerMoved {
+            window_id: crate::core::event::WindowId::PRIMARY,
+            time: std::time::Instant::now(),
+            device: crate::core::event::PointerDevice::Mouse,
+            position: point,
+            delta: (40.0, 40.0),
+        });
+    }
+
+    pub(super) fn key(
+        &mut self,
+        key: crate::core::event::KeyCode,
+        down: bool,
+        repeat: bool,
+        modifiers: crate::core::event::Modifiers,
+    ) {
+        self.raw(crate::core::event::RawInputEvent::Key {
+            window_id: crate::core::event::WindowId::PRIMARY,
+            time: std::time::Instant::now(),
+            key_code: key,
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+            reservation: None,
+            state: if down {
+                crate::core::event::KeyState::Down
+            } else {
+                crate::core::event::KeyState::Up
+            },
+            repeat,
+            modifiers,
+        });
+    }
+}
+
+#[test]
+fn hal371_treeview_focus_owned_node_activation() {
+    use crate::core::event::{KeyCode, Modifiers, PointerId, UiInteractionPolicy};
+    let mut f = TreeActivationFixture::new(UiInteractionPolicy::NavigationAndCapture, true);
+    let p = f.row_point(1);
+    f.button(p, true);
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(f.owner(f.tree_node))
+    );
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(f.owner(f.body))
+    );
+    assert!(f.view().selection_state().selected_keys.contains(&1));
+    assert!(f.pending.borrow().is_empty());
+    f.frame(); // A normal retained frame between press and release must not cancel the click.
+    f.button(p, false);
+    assert_eq!(&*f.pending.borrow(), &[1]);
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    f.button(p, false);
+    assert_eq!(&*f.pending.borrow(), &[1]);
+    f.click(1); // The router replaces this physical Down with DoubleClick.
+    f.click(1); // The third physical Down is TripleClick.
+    assert_eq!(&*f.pending.borrow(), &[1, 1, 1]);
+    f.pending.borrow_mut().clear();
+    f.click(2);
+    assert_eq!(&*f.pending.borrow(), &[2]);
+    f.key(KeyCode::Enter, true, false, Modifiers::default());
+    f.key(KeyCode::Enter, true, true, Modifiers::default());
+    f.key(KeyCode::Enter, false, false, Modifiers::default());
+    f.key(KeyCode::F2, true, false, Modifiers::default());
+    assert_eq!(&*f.pending.borrow(), &[2, 2]);
+    f.click(0);
+    f.key(KeyCode::Enter, true, false, Modifiers::default());
+    assert_eq!(&*f.pending.borrow(), &[2, 2]);
+    assert!(!f.view().header_visible());
+    f.click(1);
+    f.pending.borrow_mut().clear();
+    f.view_mut().collapse(0);
+    f.frame();
+    // The old row-axis identity must not authorize a now-hidden leaf.
+    f.key(KeyCode::Enter, true, false, Modifiers::default());
+    assert!(f.pending.borrow().is_empty());
+}
+
+#[test]
+fn hal371_treeview_focus_owned_node_activation_cancellation() {
+    use crate::core::event::{CancellationReason, PointerId, UiInteractionPolicy};
+    for case in 0..8 {
+        let mut f = TreeActivationFixture::new(UiInteractionPolicy::NavigationAndCapture, true);
+        let p = f.row_point(1);
+        f.button(p, true);
+        match case {
+            0 => {
+                let other = f.row_point(2);
+                f.button(other, false);
+            }
+            1 => {
+                f.move_to(crate::core::math::Point::new(-10.0, -10.0));
+                f.move_to(p);
+            }
+            2 => {
+                f.move_to(crate::core::math::Point::new(p.x + 40.0, p.y));
+                assert_eq!(
+                    f.domains
+                        .primary_state()
+                        .pointer_capture_manager
+                        .current_capture(PointerId::MOUSE),
+                    None,
+                    "DragStart must terminate the press"
+                );
+            }
+            3 => {
+                f.view_mut().set_tree_data(build_simple_tree());
+                f.frame();
+            }
+            4 => {
+                f.view_mut().collapse(0);
+                f.frame();
+            }
+            5 => {
+                f.tree.remove_node(f.tree_node);
+                f.frame();
+            }
+            6 => {
+                f.router.cancel_pointer_session_with_tree(
+                    &mut f.tree,
+                    PointerId::MOUSE,
+                    CancellationReason::SystemCancel,
+                    f.domains.primary_state_mut(),
+                );
+            }
+            7 => f.button(p, true), // A second physical Down cannot restart the held press.
+            _ => unreachable!(),
+        }
+        f.button(p, false);
+        assert!(f.pending.borrow().is_empty(), "canceled case {case}");
+        assert_eq!(
+            f.domains
+                .primary_state()
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            None
+        );
+    }
+}
+
+#[test]
+fn hal371_treeview_focus_owned_node_activation_excluded_routes() {
+    use crate::core::event::{
+        KeyCode, Modifiers, PointerButton, PointerDevice, PointerId, RawButtonState, RawInputEvent,
+        UiInteractionPolicy, WindowId,
+    };
+    let mut f = TreeActivationFixture::new(UiInteractionPolicy::NavigationAndCapture, true);
+    f.click(1);
+    f.pending.borrow_mut().clear();
+    let mut modifiers = Modifiers::default();
+    modifiers.ctrl = true;
+    f.key(KeyCode::Control, true, false, modifiers);
+    // A different row makes this a real single Down, not native DoubleClick.
+    let p = f.row_point(2);
+    f.button(p, true);
+    assert!(f.view().selection_state().selected_keys.contains(&1));
+    assert!(f.view().selection_state().selected_keys.contains(&2));
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    f.button(p, false);
+    f.key(KeyCode::Control, false, false, Modifiers::default());
+    assert!(f.pending.borrow().is_empty());
+
+    let p = f.row_point(1);
+    f.button(p, true);
+    f.raw(RawInputEvent::PointerButton {
+        window_id: WindowId::PRIMARY,
+        time: std::time::Instant::now(),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Secondary,
+        state: RawButtonState::Pressed,
+        position: p,
+    });
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    f.raw(RawInputEvent::PointerButton {
+        window_id: WindowId::PRIMARY,
+        time: std::time::Instant::now(),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Secondary,
+        state: RawButtonState::Released,
+        position: p,
+    });
+    f.button(p, false);
+    assert!(f.pending.borrow().is_empty());
+
+    let body = f
+        .tree
+        .node(f.body)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<crate::widgets::tree_view::TreeViewBody>()
+        .unwrap();
+    let zone = body
+        .test_disclosure_hit_zone_probe_entries()
+        .into_iter()
+        .find(|zone| zone.node_id == 0)
+        .unwrap()
+        .rect;
+    let rect = f.tree.get_absolute_paint_rect(f.body).unwrap();
+    let p = crate::core::math::Point::new(
+        rect.x + zone.x + zone.width * 0.5,
+        rect.y + zone.y + zone.height * 0.5,
+    );
+    f.button(p, true);
+    f.button(p, false);
+    assert!(f.pending.borrow().is_empty());
+}
+
+#[test]
+fn hal371_treeview_descendant_capture_blur_retirement() {
+    use crate::core::event::{KeyCode, Modifiers, PointerId, UiInteractionPolicy};
+    let mut f = TreeActivationFixture::new(UiInteractionPolicy::NavigationAndCapture, true);
+    let p = f.row_point(1);
+    f.button(p, true);
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(f.owner(f.body))
+    );
+    f.key(KeyCode::Tab, true, false, Modifiers::default());
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(f.owner(f.neighbor))
+    );
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    f.move_to(p);
+    f.button(p, false);
+    f.key(KeyCode::Enter, true, false, Modifiers::default());
+    assert!(f.pending.borrow().is_empty());
+    f.click(1);
+    assert_eq!(&*f.pending.borrow(), &[1]);
+}
+
+#[test]
+fn hal371_treeview_descendant_capture_blur_retirement_authentication() {
+    use crate::core::event::{CaptureMode, InteractionDomains, PointerId};
+    use std::{
+        any::Any,
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+    struct Probe {
+        id: crate::utils::id::WidgetInternalId,
+        request: Rc<Cell<Option<(PointerId, TreeWidgetId)>>>,
+        events: Rc<RefCell<Vec<&'static str>>>,
+    }
+    impl crate::core::widget::WidgetDowncast for Probe {
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+    impl Widget for Probe {
+        fn id(&self) -> crate::utils::id::WidgetInternalId {
+            self.id
+        }
+        fn layout(
+            &mut self,
+            _cx: &mut crate::core::widget::LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> crate::core::layout::LayoutResult {
+            crate::core::layout::LayoutResult::new(Size::new(100.0, 30.0), Size::new(100.0, 30.0))
+        }
+        fn paint(
+            &self,
+            _cx: &mut crate::core::widget::PaintContext,
+            _rect: crate::core::math::RectF,
+            _children: &[NodeId],
+        ) {
+        }
+        fn focusable(&self) -> bool {
+            true
+        }
+        fn on_focus(&mut self, _cx: &mut EventContext) {
+            self.events.borrow_mut().push("focus");
+        }
+        fn on_blur(&mut self, cx: &mut EventContext) {
+            if let Some((pointer, body)) = self.request.get() {
+                cx.retire_descendant_pointer_capture(pointer, body);
+            }
+        }
+        fn on_pointer_capture_cancel(
+            &mut self,
+            _cx: &mut EventContext,
+            _pointer: PointerId,
+            _reason: crate::core::event::CancellationReason,
+        ) {
+            self.events.borrow_mut().push("cancel");
+        }
+    }
+    for case in 0..4 {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let request = Rc::new(Cell::new(None));
+        let make = |request| Probe {
+            id: crate::utils::id::WidgetInternalId::new(),
+            request,
+            events: Rc::clone(&events),
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let parent = tree.add_child(root, Box::new(make(Rc::clone(&request))), None, 0);
+        let body = tree.add_child(parent, Box::new(make(Rc::new(Cell::new(None)))), None, 0);
+        let sibling = tree.add_child(root, Box::new(make(Rc::new(Cell::new(None)))), None, 0);
+        let parent = tree.widget_id_for_node(parent).unwrap();
+        let body = tree.widget_id_for_node(body).unwrap();
+        let sibling = tree.widget_id_for_node(sibling).unwrap();
+        let mut domains = InteractionDomains::new();
+        let state = domains.primary_state_mut();
+        let mut router = crate::core::event_router::EventRouter::new();
+        router.request_focus_for_widget(&mut tree, parent, state);
+        let (holder, requested) = match case {
+            0 => (body, body),
+            1 => (sibling, body), // ancestry alone cannot retire a different holder
+            2 => (sibling, sibling), // holder match alone cannot retire a sibling
+            3 => (parent, parent), // strict descendant, not self
+            _ => unreachable!(),
+        };
+        state
+            .pointer_capture_manager
+            .request_capture_with_mode(PointerId::MOUSE, holder, CaptureMode::Hard)
+            .unwrap();
+        state
+            .pointer_capture
+            .capture(holder, crate::core::event::PointerButton::Primary);
+        request.set(Some((PointerId::MOUSE, requested)));
+        events.borrow_mut().clear();
+        router.request_focus_for_widget(&mut tree, sibling, state);
+        assert_eq!(
+            state
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            if case == 0 { None } else { Some(holder) }
+        );
+        assert_eq!(
+            &*events.borrow(),
+            if case == 0 {
+                &["cancel", "focus"][..]
+            } else {
+                &["focus"][..]
+            }
+        );
+    }
+}
+
+#[test]
+fn hal371_treeview_focus_owned_node_activation_no_callback_and_shift() {
+    use crate::core::event::{KeyCode, Modifiers, PointerId, UiInteractionPolicy};
+    let mut f = TreeActivationFixture::new(UiInteractionPolicy::NavigationAndCapture, false);
+    let p = f.row_point(1);
+    f.button(p, true);
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    f.button(p, false);
+    f.key(KeyCode::Enter, true, false, Modifiers::default());
+    assert!(f.pending.borrow().is_empty());
+    assert!(f.view().selection_state().selected_keys.contains(&1));
+
+    let mut f = TreeActivationFixture::new(UiInteractionPolicy::NavigationAndCapture, true);
+    f.click(1);
+    f.pending.borrow_mut().clear();
+    let mut modifiers = Modifiers::default();
+    modifiers.shift = true;
+    f.key(KeyCode::Shift, true, false, modifiers);
+    let p = f.row_point(2);
+    f.button(p, true);
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(f.owner(f.body))
+    );
+    assert!(f.view().selection_state().selected_keys.contains(&1));
+    assert!(f.view().selection_state().selected_keys.contains(&2));
+    f.key(KeyCode::Shift, false, false, Modifiers::default());
+    f.key(KeyCode::Tab, true, false, Modifiers::default());
+    // No HAL371 arm: parent Blur must not become blanket capture cancellation.
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(f.owner(f.body))
+    );
+    f.button(p, false);
+    assert!(f.pending.borrow().is_empty());
+}
+
 /// Build a simple 3-node tree: root(0) → child(1), child(2).
 fn build_simple_tree() -> Vec<NodeMeta> {
     vec![

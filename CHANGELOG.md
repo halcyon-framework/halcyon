@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TreeView leaf activation (HAL371)** — Add `set_activation_callback(FnMut(u64))` for qualified same-leaf pointer release and framework-focused routed Enter. Keep stable node identity, headerless composition and existing selection/disclosure behavior; retire an armed body's pointer capture on parent Blur through an engine-checked descendant effect. Preserve PointerDriven keyboard restrictions and no-callback behavior. Consumer integration and native visual acceptance remain separate.
+
 - **Canonical native resize/render path** — Remove the retired gated resize diagnostic subsystem and its specialized renderer entrypoints under JC's 2026-11-04 owner order. Keep one ordinary resize/render path, existing surface custody and error handling, and the canonical HAL361 frame observer unchanged. No replacement diagnostic mode is introduced.
 
 - **Regular28 framework default (0.230.2-beta)** — Select the existing Regular density in `DensityMode::default()`, `Theme::light()` and `Theme::dark()` under JC's 2026-11-04 scoped supersession of the Intermediate30 default trial. Preserve all four explicit preset recipes, typography, UI scale, colors, interaction and density-preserving theme changes; Intermediate30 remains independently selectable at 30 logical pixels. Native visual acceptance is separate.

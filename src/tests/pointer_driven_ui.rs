@@ -26,6 +26,46 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
+#[test]
+fn pointer_driven_treeview_activation() {
+    use crate::tests::treeview_smoke::TreeActivationFixture;
+    for policy in [
+        UiInteractionPolicy::NavigationAndCapture,
+        UiInteractionPolicy::PointerDriven,
+    ] {
+        let mut fixture = TreeActivationFixture::new(policy, true);
+        fixture.click(1);
+        assert_eq!(&*fixture.pending.borrow(), &[1]);
+        assert_eq!(
+            fixture.domains.primary_state().focus_manager.focused(),
+            Some(fixture.owner(fixture.tree_node))
+        );
+        fixture.key(KeyCode::Enter, true, false, Modifiers::default());
+        let expected = if policy == UiInteractionPolicy::NavigationAndCapture {
+            2
+        } else {
+            1
+        };
+        assert_eq!(fixture.pending.borrow().len(), expected);
+        let neighbor = fixture
+            .tree
+            .get_absolute_paint_rect(fixture.neighbor)
+            .unwrap();
+        let p = Point::new(
+            neighbor.x + neighbor.width * 0.5,
+            neighbor.y + neighbor.height * 0.5,
+        );
+        fixture.button(p, true);
+        fixture.button(p, false);
+        assert_eq!(
+            fixture.domains.primary_state().focus_manager.focused(),
+            Some(fixture.owner(fixture.neighbor))
+        );
+        fixture.key(KeyCode::Enter, true, false, Modifiers::default());
+        assert_eq!(fixture.pending.borrow().len(), expected);
+    }
+}
+
 struct Fixture {
     tree: WidgetTree,
     root: NodeId,

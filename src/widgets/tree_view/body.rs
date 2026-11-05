@@ -25,7 +25,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
+use crate::core::event::{
+    Event, EventPhase, PointerButton, PointerEvent, PointerEventKind, PointerId,
+};
 use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
@@ -38,6 +40,7 @@ use crate::core::widget_tree::WidgetKey;
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::{CellSource, EditExitReason};
 use crate::engines::hierarchical::VisibleRow;
+use crate::engines::row_topology::TopologyEngine;
 
 use super::tree_view::SEPARATOR_HIT_HALF_WIDTH;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -122,7 +125,18 @@ pub(crate) enum TreeTopologyIntent {
     CollapseSubtree { node_id: u64 },
 }
 
+/// HAL371: one original native press, never a second selection/focus owner.
+#[derive(Clone, Copy)]
+pub(super) struct ActivationPress {
+    pub(super) pointer: PointerId,
+    pub(super) node_id: u64,
+    pub(super) topology_revision: u64,
+    pub(super) body: TreeWidgetId,
+}
+
 pub(crate) struct TreeViewCore {
+    pub(super) activation_callback: Option<Box<dyn FnMut(u64)>>,
+    pub(super) activation_press: Option<ActivationPress>,
     pub(crate) cms: CellMechanicsSubstrate,
     pub(crate) tree_column_id: Option<ColumnId>,
     pub(crate) column_titles: HashMap<ColumnId, String>,
@@ -179,6 +193,19 @@ pub(crate) struct TreeViewCore {
     pub(crate) topology_intents: Vec<TreeTopologyIntent>,
 }
 
+/// All qualification borrows must end before consumer code can read the core.
+pub(super) fn emit_activation(core: &Rc<RefCell<TreeViewCore>>, node_id: u64) -> bool {
+    let callback = core.borrow_mut().activation_callback.take();
+    let Some(mut callback) = callback else {
+        return false;
+    };
+    callback(node_id);
+    core.borrow_mut()
+        .activation_callback
+        .get_or_insert(callback);
+    true
+}
+
 // =============================================================================
 // INV-TV-3 / INV-TV-6: O(1) TreeRenderData impl for Vec<VisibleRow>.
 // Index parameter is the visible index (position in the Vec), NOT physical row index.
@@ -216,6 +243,9 @@ pub struct TreeViewBody {
     core: Rc<RefCell<TreeViewCore>>,
     /// Cached visible rows from last layout.
     visible_rows: Vec<VisibleRow>,
+    /// Topology version of the body-owned hit geometry; viewport refresh is not
+    /// source replacement (the broader HTS revision also counts every layout).
+    visible_topology_revision: u64,
     /// Sorted index of the first visible row, computed during layout.
     /// Paint and hit-test read this — never recompute from scroll offset.
     first_sorted: usize,
@@ -240,6 +270,7 @@ impl TreeViewBody {
             id: WidgetInternalId::new(),
             core,
             visible_rows: Vec::new(),
+            visible_topology_revision: 0,
             first_sorted: 0,
             viewport_height: 0.0,
             content_height: 0.0,
@@ -307,6 +338,103 @@ impl TreeViewBody {
         slots[..slots.len() - 1].iter().any(|slot| {
             (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH
         })
+    }
+
+    fn activation_leaf_at(&self, cx: &EventContext, event: &PointerEvent) -> Option<u64> {
+        let rect = cx.widget_global_rect()?;
+        let x = event.global_pos.0 - rect.x;
+        let y = event.global_pos.1 - rect.y;
+        if !(x >= 0.0 && x < rect.width && y >= 0.0 && y < self.viewport_height)
+            || self.is_on_separator(x)
+        {
+            return None;
+        }
+        let row = &self.visible_rows[self.hit_test_row(y)?];
+        let core = self.core.borrow();
+        let hts = core.cms.hts();
+        let topology = hts.topology();
+        if row.has_children
+            || topology.is_topology_dirty()
+            || topology.topology_version() != self.visible_topology_revision
+            || topology.index_for_id(row.node_id) != Some(row.row_index)
+        {
+            return None;
+        }
+        Some(row.node_id)
+    }
+
+    fn handle_activation_press(&mut self, cx: &mut EventContext, event: &PointerEvent) -> bool {
+        let Some(press) = self.core.borrow().activation_press else {
+            return false;
+        };
+        let plain = !event.modifiers.shift
+            && !event.modifiers.ctrl
+            && !event.modifiers.alt
+            && !event.modifiers.meta;
+        let same_row = press.pointer == event.id
+            && press.body == cx.widget_id
+            && self.activation_leaf_at(cx, event) == Some(press.node_id)
+            && self.core.borrow().cms.hts().topology().topology_version()
+                == press.topology_revision;
+        let up = event.kind == PointerEventKind::Up;
+        let invalid = !cx.has_pointer_capture()
+            || !plain
+            || !same_row
+            || matches!(
+                event.kind,
+                PointerEventKind::Down
+                    | PointerEventKind::DoubleClick
+                    | PointerEventKind::TripleClick
+                    | PointerEventKind::DragStart
+                    | PointerEventKind::Scroll { .. }
+            );
+        if up || invalid {
+            self.core.borrow_mut().activation_press = None;
+            if cx.has_pointer_capture() && press.body == cx.widget_id {
+                cx.release_pointer();
+            }
+            if up && !invalid && event.button == Some(PointerButton::Primary) {
+                emit_activation(&self.core, press.node_id);
+            }
+            return matches!(
+                event.kind,
+                PointerEventKind::Up
+                    | PointerEventKind::Down
+                    | PointerEventKind::DoubleClick
+                    | PointerEventKind::TripleClick
+                    | PointerEventKind::DragStart
+            );
+        }
+        // Multi-click metadata is not another activation; matching release owns it.
+        // Keep native hover and editable-cell DoubleClick processing intact.
+        false
+    }
+
+    fn arm_activation_press(&self, cx: &mut EventContext, event: &PointerEvent) -> bool {
+        if event.button != Some(PointerButton::Primary)
+            || event.modifiers.shift
+            || event.modifiers.ctrl
+            || event.modifiers.alt
+            || event.modifiers.meta
+        {
+            return false;
+        }
+        let Some(node_id) = self.activation_leaf_at(cx, event) else {
+            return false;
+        };
+        let mut core = self.core.borrow_mut();
+        if core.activation_callback.is_none() || core.activation_press.is_some() {
+            return false;
+        }
+        let topology_revision = core.cms.hts().topology().topology_version();
+        core.activation_press = Some(ActivationPress {
+            pointer: event.id,
+            node_id,
+            topology_revision,
+            body: cx.widget_id,
+        });
+        cx.capture_pointer(PointerButton::Primary);
+        true
     }
 
     #[cfg(test)]
@@ -481,9 +609,11 @@ impl Widget for TreeViewBody {
         let content_width = core.cms.hts().column_layout().total_width();
         // SPEC-PM-017 R1b: f64 scroll for viewport-relative child geometry.
         let scroll_y = core.cms.hts().scroll_offset();
+        let topology_revision = core.cms.hts().topology().topology_version();
         drop(core);
 
         self.visible_rows = visible;
+        self.visible_topology_revision = topology_revision;
         self.first_sorted = engine_first;
         self.viewport_height = available_height;
         // SPEC-PM-017 R1b: single f64 product, narrowed once for the
@@ -1029,9 +1159,33 @@ impl Widget for TreeViewBody {
         // Exception: during an active drag-select, Capture-phase Move/Up events must
         // pass through (pointer is captured by this widget).
         let drag_active = self.core.borrow().selection_drag_active;
-        if phase != EventPhase::Target && !(drag_active && phase == EventPhase::Capture) {
+        let activation_active = self.core.borrow().activation_press.is_some();
+        let activation_capture_event = activation_active
+            && matches!(event, Event::Pointer(pe) if matches!(pe.kind,
+                PointerEventKind::Move | PointerEventKind::DragStart | PointerEventKind::Up));
+        if phase != EventPhase::Target
+            && !((drag_active || activation_capture_event) && phase == EventPhase::Capture)
+        {
             return false;
         }
+
+        if let Event::Pointer(pe) = event {
+            if activation_active && self.handle_activation_press(cx, pe) {
+                return true;
+            }
+        }
+
+        // The canonical router represents a second/third physical Down by
+        // DoubleClick/TripleClick instead of also emitting an ordinary Down.
+        // Arm that original cycle once; only its matching Up can activate.
+        let multiclick_armed = if let Event::Pointer(pe) = event {
+            matches!(
+                pe.kind,
+                PointerEventKind::DoubleClick | PointerEventKind::TripleClick
+            ) && self.arm_activation_press(cx, pe)
+        } else {
+            false
+        };
 
         match event {
             Event::Pointer(pe) => match pe.kind {
@@ -1091,6 +1245,7 @@ impl Widget for TreeViewBody {
                                 &*core_ref.cms.hts(),
                             );
                             drop(core);
+                            self.arm_activation_press(cx, pe);
                             cx.invalidate_layout();
                         }
                         return true;
@@ -1237,8 +1392,9 @@ impl Widget for TreeViewBody {
                             }
                         }
                     }
-                    false
+                    multiclick_armed
                 }
+                PointerEventKind::TripleClick => multiclick_armed,
                 _ => false,
             },
             _ => false,
@@ -1280,6 +1436,25 @@ impl Widget for TreeViewBody {
             drop(core);
             cx.invalidate_layout();
         }
+    }
+
+    fn on_pointer_capture_cancel(
+        &mut self,
+        _cx: &mut EventContext,
+        pointer: PointerId,
+        _reason: crate::core::event::CancellationReason,
+    ) {
+        let mut core = self.core.borrow_mut();
+        if core
+            .activation_press
+            .is_some_and(|press| press.pointer == pointer)
+        {
+            core.activation_press = None;
+        }
+    }
+
+    fn on_unmount(&mut self) {
+        self.core.borrow_mut().activation_press = None;
     }
 
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {

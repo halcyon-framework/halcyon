@@ -41,7 +41,9 @@ use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 use crate::widgets::tabular_view::row::RowId;
 
-use super::body::{TREE_INDENT_STEP, TreeTopologyIntent, TreeViewBody, TreeViewCore};
+use super::body::{
+    TREE_INDENT_STEP, TreeTopologyIntent, TreeViewBody, TreeViewCore, emit_activation,
+};
 use super::footer::TreeViewFooter;
 
 const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
@@ -261,6 +263,8 @@ impl TreeView {
         Self {
             id: WidgetInternalId::new(),
             core: Rc::new(RefCell::new(TreeViewCore {
+                activation_callback: None,
+                activation_press: None,
                 cms,
                 tree_column_id: None,
                 column_titles: HashMap::new(),
@@ -323,6 +327,21 @@ impl TreeView {
     /// Read whether the owner-rendered header band is present.
     pub fn header_visible(&self) -> bool {
         self.header_height > 0.0
+    }
+
+    /// Activate a live leaf after a qualified click or focused routed Enter.
+    /// The callback receives a stable node ID after core borrows end. Enqueue
+    /// that ID for the consumer's deferred action; do not mutate the tree here.
+    pub fn set_activation_callback<F>(&mut self, callback: F)
+    where
+        F: FnMut(u64) + 'static,
+    {
+        let previous = self
+            .core
+            .borrow_mut()
+            .activation_callback
+            .replace(Box::new(callback));
+        drop(previous);
     }
 
     /// Create the footer widget (TreeViewFooter).
@@ -809,6 +828,25 @@ impl TreeView {
             return false;
         }
 
+        if event.key_code == KeyCode::Enter {
+            if event.is_repeat {
+                return false;
+            }
+            let node_id = {
+                let core = self.core.borrow();
+                if !core.focused || core.activation_callback.is_none() {
+                    return false;
+                }
+                let focus = core.selection.focus_key;
+                let visible = core.cms.hts_mut().visible_rows();
+                visible
+                    .iter()
+                    .find(|row| Some(row.node_id) == focus && !row.has_children)
+                    .map(|row| row.node_id)
+            };
+            return node_id.is_some_and(|id| emit_activation(&self.core, id));
+        }
+
         // Escape: cancel resize if active (rollback), otherwise clear selection.
         if event.key_code == KeyCode::Escape {
             if !matches!(self.resize_state, ResizeState::Idle) {
@@ -1049,6 +1087,26 @@ impl TreeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hal371_treeview_focus_owned_node_activation_callback_borrows() {
+        let mut view = TreeView::new();
+        let weak = Rc::downgrade(&view.core);
+        let output = Rc::new(Cell::new(None));
+        let seen = Rc::clone(&output);
+        view.set_activation_callback(move |id| {
+            let core = weak.upgrade().unwrap();
+            let core = core.borrow();
+            let _ = core.selection.focus_key;
+            let _ = core.cms.hts().revision();
+            seen.set(Some(id));
+        });
+        // This is the borrow-release proof only. Public delivery is exercised by
+        // the mounted, qualified raw-input tests in treeview_smoke.
+        assert!(emit_activation(&view.core, 42));
+        assert_eq!(output.get(), Some(42));
+        assert!(view.core.borrow().activation_callback.is_some());
+    }
 
     #[test]
     fn tree_view_horizontal_scroll_freeze_uses_shared_core_flag() {
@@ -1549,7 +1607,14 @@ impl Widget for TreeView {
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
-        self.core.borrow_mut().focused = false;
+        let press = {
+            let mut core = self.core.borrow_mut();
+            core.focused = false;
+            core.activation_press.take()
+        };
+        if let Some(press) = press {
+            cx.retire_descendant_pointer_capture(press.pointer, press.body);
+        }
 
         // INV-RESIZE-CLEAN-EXIT: Focus loss cancels resize (rollback, not commit).
         if !matches!(self.resize_state, ResizeState::Idle) {
@@ -1560,6 +1625,10 @@ impl Widget for TreeView {
         }
 
         cx.invalidate_layout();
+    }
+
+    fn on_unmount(&mut self) {
+        self.core.borrow_mut().activation_press = None;
     }
 }
 

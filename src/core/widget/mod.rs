@@ -1636,6 +1636,8 @@ pub(crate) struct EventContextEffects {
     pub(crate) keyboard_capture_requested: bool,
     pub(crate) keyboard_capture_release_requested: bool,
     pub(crate) release_capture: bool,
+    pub(crate) retire_descendant_pointer_capture:
+        Option<(crate::core::event::PointerId, TreeWidgetId)>,
     pub(crate) gesture_commit: bool,
     pub(crate) continuous_frames: bool,
     pub(crate) cursor: Option<crate::core::event::CursorIcon>,
@@ -1651,6 +1653,7 @@ impl EventContextEffects {
             keyboard_capture_requested: false,
             keyboard_capture_release_requested: false,
             release_capture: false,
+            retire_descendant_pointer_capture: None,
             gesture_commit: false,
             continuous_frames: false,
             cursor: None,
@@ -1669,6 +1672,9 @@ impl EventContextEffects {
         self.keyboard_capture_requested |= other.keyboard_capture_requested;
         self.keyboard_capture_release_requested |= other.keyboard_capture_release_requested;
         self.release_capture |= other.release_capture;
+        if other.retire_descendant_pointer_capture.is_some() {
+            self.retire_descendant_pointer_capture = other.retire_descendant_pointer_capture;
+        }
         self.gesture_commit |= other.gesture_commit;
         self.continuous_frames |= other.continuous_frames;
         if other.cursor.is_some() {
@@ -1698,6 +1704,7 @@ pub struct EventContext<'a> {
     keyboard_capture_requested: bool,
     keyboard_capture_release_requested: bool,
     release_capture: bool,
+    retire_descendant_pointer_capture: Option<(crate::core::event::PointerId, TreeWidgetId)>,
     /// SPEC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
     tree: *mut WidgetTree,
     _phantom: std::marker::PhantomData<&'a ()>,
@@ -1804,6 +1811,7 @@ impl<'a> EventContext<'a> {
             keyboard_capture_requested: false,
             keyboard_capture_release_requested: false,
             release_capture: false,
+            retire_descendant_pointer_capture: None,
             tree,
             _phantom: std::marker::PhantomData,
             frame_time_ms,
@@ -1867,6 +1875,7 @@ impl<'a> EventContext<'a> {
             keyboard_capture_requested: false,
             keyboard_capture_release_requested: false,
             release_capture: false,
+            retire_descendant_pointer_capture: None,
             tree,
             _phantom: std::marker::PhantomData,
             frame_time_ms,
@@ -1932,6 +1941,7 @@ impl<'a> EventContext<'a> {
             keyboard_capture_requested: self.keyboard_capture_requested,
             keyboard_capture_release_requested: self.keyboard_capture_release_requested,
             release_capture: self.release_capture,
+            retire_descendant_pointer_capture: self.retire_descendant_pointer_capture.take(),
             gesture_commit: self.take_pending_gesture_commit(),
             continuous_frames: self.request_continuous_frames,
             cursor: self.cursor_requested,
@@ -2007,6 +2017,16 @@ impl<'a> EventContext<'a> {
     /// Release pointer capture
     pub fn release_pointer(&mut self) {
         self.release_capture = true;
+    }
+
+    /// HAL371: request engine-authenticated retirement of a captured descendant.
+    /// The lifecycle owner cannot release or impersonate that widget itself.
+    pub(crate) fn retire_descendant_pointer_capture(
+        &mut self,
+        pointer: crate::core::event::PointerId,
+        capture_owner: TreeWidgetId,
+    ) {
+        self.retire_descendant_pointer_capture = Some((pointer, capture_owner));
     }
 
     /// Request keyboard focus

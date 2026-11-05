@@ -2298,6 +2298,22 @@ impl EventRouter {
         state: &mut InteractionDomainState,
         text_engine: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
     ) {
+        if let Some((pointer, capture_owner)) = effects.retire_descendant_pointer_capture {
+            let authenticated = owner != capture_owner
+                && tree
+                    .find_node_by_widget_id(owner)
+                    .zip(tree.find_node_by_widget_id(capture_owner))
+                    .is_some_and(|(parent, child)| tree.is_ancestor_of(parent, child))
+                && state.pointer_capture_manager.current_capture(pointer) == Some(capture_owner);
+            if authenticated {
+                self.cancel_pointer_session_with_tree(
+                    tree,
+                    pointer,
+                    CancellationReason::SystemCancel,
+                    state,
+                );
+            }
+        }
         if effects.release_capture {
             state
                 .pointer_capture_manager
