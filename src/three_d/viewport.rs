@@ -5,10 +5,11 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::compositor::SurfaceId;
+use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::renderer::wgpu_renderer::GpuDeviceFailure;
 use crate::renderer::{
@@ -24,6 +25,7 @@ use super::audit;
 use super::cadence_audit;
 use super::context::{TargetBudgetLease3D, ViewLease3D};
 use super::hdr::{HdrError3D, HdrOutput3D, HdrSource3D};
+use super::object_reveal::{ObjectRevealFrame3D, PbrObjectRevealRequest3D};
 use super::raster::{
     DEPTH_FORMAT, HeadlessRaster3DError, PreparedRaster3D, Viewport3DRasterTarget,
     prepare_viewport_snapshot_raster, validate_viewport_raster_target,
@@ -798,6 +800,7 @@ impl Drop for Viewport3DTargetResources {
 }
 
 struct Viewport3DTargetState {
+    last_reveal_attempt_revision: u64,
     key: Option<Viewport3DTargetCompatibilityKey>,
     resources: Option<Viewport3DTargetResources>,
     hdr: Option<HdrOutput3D>,
@@ -820,6 +823,7 @@ struct Viewport3DTargetState {
 impl Viewport3DTargetState {
     fn new(render_origin: WorldPoint3) -> Self {
         Self {
+            last_reveal_attempt_revision: 0,
             key: None,
             resources: None,
             hdr: None,
@@ -1085,6 +1089,16 @@ pub struct PbrCoarseTiming3D {
     pub complete: bool,
 }
 
+struct RevealOccurrence3D {
+    request: PbrObjectRevealRequest3D,
+    progress: f32,
+    handle: Option<TransitionHandle>,
+    pending: bool,
+    queued: bool,
+    target_ready: bool,
+    failure: Option<super::pbr::PbrError3D>,
+}
+
 pub struct Viewport3D {
     id: WidgetInternalId,
     context: Arc<Context3D>,
@@ -1095,6 +1109,10 @@ pub struct Viewport3D {
     targets: HashMap<SurfaceId, Viewport3DTargetState>,
     current_prepared_surface: Option<SurfaceId>,
     flat_viewport3d_writer: Option<FlatViewport3DWriterAuthority>,
+    object_reveal: Option<RevealOccurrence3D>,
+    reveal_request_revision: u64,
+    reveal_frame_revision: u64,
+    retired_reveal_handle: Option<TransitionHandle>,
     #[cfg(test)]
     hdr_writer: Option<Arc<dyn super::hdr::HdrProofSceneWriter3D>>,
     #[cfg(any(test, feature = "test-harness"))]
@@ -1191,6 +1209,10 @@ impl Viewport3D {
             targets: HashMap::new(),
             current_prepared_surface: None,
             flat_viewport3d_writer: None,
+            object_reveal: None,
+            reveal_request_revision: 0,
+            reveal_frame_revision: 0,
+            retired_reveal_handle: None,
             #[cfg(test)]
             hdr_writer: None,
             #[cfg(any(test, feature = "test-harness"))]
@@ -1230,6 +1252,105 @@ impl Viewport3D {
         view: ViewDescriptor3,
     ) -> Result<bool, super::material_api::PbrSourceError3D> {
         Ok(self.set_material_source(source.0, view_revision, view)?)
+    }
+
+    /// Queue an optional whole-current-source appearance. Timeline mutation is
+    /// performed only by this mounted widget's ordinary Update capability.
+    pub fn request_pbr_object_reveal(
+        &mut self,
+        mut request: PbrObjectRevealRequest3D,
+    ) -> Result<bool, super::material_api::PbrSourceError3D> {
+        use super::material_api::PbrSourceError3D;
+        if self.linked_writer_active() {
+            return Err(PbrSourceError3D::Association(
+                "linked viewport has no reveal writer grant",
+            ));
+        }
+        let RequestedSource3D::Material(current) = &self.requested.source else {
+            return Err(PbrSourceError3D::Association(
+                "object reveal requires the current PBR source",
+            ));
+        };
+        if !Arc::ptr_eq(current.source(), &request.source.0)
+            || !current.matches(&self.context, &request.source.0)
+        {
+            return Err(PbrSourceError3D::Association(
+                "object reveal source/context is not current",
+            ));
+        }
+        if request.request_revision == 0 || request.request_revision < self.reveal_request_revision
+        {
+            return Err(PbrSourceError3D::Association(
+                "stale/nonpositive object reveal request revision",
+            ));
+        }
+        if self.reveal_frame_revision == u64::MAX {
+            return Err(PbrSourceError3D::Association(
+                "object reveal presentation generation exhausted",
+            ));
+        }
+        if request.enabled
+            && (request.duration.is_zero()
+                || !request
+                    .extent
+                    .as_ref()
+                    .is_some_and(|e| e.matches(current.source())))
+        {
+            return Err(PbrSourceError3D::Association(
+                "enabled object reveal requires its source extent and positive duration",
+            ));
+        }
+        if !request.enabled {
+            request.extent = None;
+        }
+        if let Some(old) = &mut self.object_reveal {
+            if old.request.source.same_identity(&request.source)
+                && old.request.enabled == request.enabled
+                && old.request.duration == request.duration
+            {
+                self.reveal_request_revision = request.request_revision;
+                old.request.request_revision = request.request_revision;
+                return Ok(false);
+            }
+        }
+        if request.request_revision == self.reveal_request_revision {
+            return Err(PbrSourceError3D::Association(
+                "reused object reveal request revision",
+            ));
+        }
+        self.reveal_request_revision = request.request_revision;
+        let old = self.object_reveal.take();
+        let progress = old
+            .as_ref()
+            .map_or(if request.enabled { 0.0 } else { 1.0 }, |o| o.progress);
+        let target_ready = old.as_ref().is_some_and(|o| o.target_ready);
+        let handle = old.and_then(|o| o.handle);
+        self.object_reveal = Some(RevealOccurrence3D {
+            request,
+            progress,
+            handle,
+            pending: true,
+            queued: true,
+            target_ready,
+            failure: None,
+        });
+        Ok(true)
+    }
+
+    fn retire_object_reveal(&mut self) {
+        if let Some(old) = self.object_reveal.take() {
+            if old.handle.is_some() {
+                self.retired_reveal_handle = old.handle;
+            }
+            if let Some(next) = self.reveal_frame_revision.checked_add(1) {
+                self.reveal_frame_revision = next;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reveal_progress_for_test(&self) -> Option<f32> {
+        self.object_reveal.as_ref().map(|r| r.progress)
     }
 
     pub fn pbr_failure(
@@ -1564,6 +1685,7 @@ impl Viewport3D {
             return Ok(false);
         }
 
+        self.retire_object_reveal();
         self.requested = RequestedSemanticState {
             view_revision,
             view,
@@ -1834,6 +1956,7 @@ impl Viewport3D {
             .get(&surface_id)
             .map(|target| {
                 !target.requested_matches(key, &self.requested)
+                    || target.last_reveal_attempt_revision != self.reveal_frame_revision
                     || capacity_progress_error.is_some()
                     || (target
                         .material_capacity
@@ -1888,6 +2011,7 @@ impl Viewport3D {
             return self.preparation_outcome_for(surface_id, publication_changed);
         }
         if let Some(target) = self.targets.get_mut(&surface_id) {
+            target.last_reveal_attempt_revision = self.reveal_frame_revision;
             target.last_dynamic_budget_attempt_revision = dynamic_release_revision;
             target.last_hdr_budget_attempt = hdr_budget;
             target.last_capacity_ready_attempt = target
@@ -1982,6 +2106,9 @@ impl Viewport3D {
                     target.status.failure = None;
                     target.hdr_failure = None;
                     target.status.state = Viewport3DLifecycleState::Committed;
+                    if let Some(reveal) = self.object_reveal.as_mut() {
+                        reveal.target_ready = true;
+                    }
                     if matches!(
                         target.status.committed,
                         Some(RetainedSourceTuple3D::Material(_))
@@ -2359,6 +2486,19 @@ impl Viewport3D {
                 t.prepare_validation += start.elapsed();
             }
             validation?;
+            if let Some(error) = self.object_reveal.as_ref().and_then(|r| r.failure.as_ref()) {
+                return Err(error.clone());
+            }
+            let reveal_frame = self
+                .object_reveal
+                .as_ref()
+                .filter(|r| r.request.enabled)
+                .and_then(|r| {
+                    r.request.extent.as_ref().map(|extent| ObjectRevealFrame3D {
+                        extent: extent.clone(),
+                        progress: r.progress,
+                    })
+                });
             if source.samples != self.requested.sample_count.value() {
                 return Err(PbrError3D::Association("source/target sample mismatch"));
             }
@@ -2379,6 +2519,7 @@ impl Viewport3D {
                     &mut target.material_capacity,
                     &mut target.material_capacity_budget,
                     Some(&source),
+                    reveal_frame.as_ref(),
                     #[cfg(any(test, feature = "test-harness"))]
                     timing.as_deref_mut().map(|t| &mut t.raster),
                     #[cfg(any(test, feature = "test-harness"))]
@@ -2623,6 +2764,10 @@ impl Viewport3D {
             && matches!(&self.requested.source, RequestedSource3D::Material(current) if Arc::ptr_eq(current, &source))
         {
             return Ok(false);
+        }
+        if !matches!(&self.requested.source, RequestedSource3D::Material(old) if Arc::ptr_eq(old.source(), &source))
+        {
+            self.retire_object_reveal();
         }
         self.requested = RequestedSemanticState {
             view_revision,
@@ -2993,6 +3138,88 @@ impl CustomRenderParticipant for Viewport3D {
 }
 
 impl Widget for Viewport3D {
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if let Some(handle) = self.retired_reveal_handle.take() {
+            cx.cancel_animation(handle);
+        }
+        if self.context.device_failure().is_some() {
+            if let Some(reveal) = self.object_reveal.take() {
+                if let Some(handle) = reveal.handle {
+                    cx.cancel_animation(handle);
+                }
+            }
+            return;
+        }
+        let Some(reveal) = self.object_reveal.as_mut() else {
+            return;
+        };
+        let previous = reveal.progress;
+        let mut changed = std::mem::take(&mut reveal.queued);
+        if let Some(handle) = reveal.handle {
+            match cx.sample_animation::<f32>(handle) {
+                Some(AnimationSample::Active(p)) | Some(AnimationSample::Completed(p))
+                    if p.is_finite() && (0.0..=1.0).contains(&p) =>
+                {
+                    reveal.progress = p;
+                    if p == 1.0 {
+                        reveal.handle = None;
+                    }
+                }
+                _ => {
+                    reveal.failure = Some(super::pbr::PbrError3D::Association(
+                        "object reveal Timeline sample unavailable",
+                    ));
+                    reveal.handle = None;
+                    reveal.pending = false;
+                    changed = true;
+                }
+            }
+        }
+        if reveal.pending && (!reveal.request.enabled || reveal.target_ready) {
+            if let Some(handle) = reveal.handle.take() {
+                cx.cancel_animation(handle);
+            }
+            reveal.pending = false;
+            if !reveal.request.enabled {
+                reveal.progress = 1.0;
+            } else if reveal.progress < 1.0 {
+                match cx.try_start_animation(Animation::new(
+                    reveal.progress,
+                    1.0,
+                    reveal.request.duration.as_secs_f32(),
+                    Easing::Linear,
+                )) {
+                    Ok(Some(handle)) => {
+                        reveal.handle = Some(handle);
+                    }
+                    _ => {
+                        reveal.failure = Some(super::pbr::PbrError3D::Association(
+                            "object reveal Timeline admission failed",
+                        ));
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if reveal.progress != previous || changed {
+            if let Some(next) = self.reveal_frame_revision.checked_add(1) {
+                self.reveal_frame_revision = next;
+            } else {
+                reveal.failure = Some(super::pbr::PbrError3D::Association(
+                    "object reveal presentation generation exhausted",
+                ));
+            }
+            cx.invalidate_paint();
+        }
+    }
+
+    fn needs_update(&self) -> bool {
+        self.retired_reveal_handle.is_some()
+            || self
+                .object_reveal
+                .as_ref()
+                .is_some_and(|r| r.queued || (r.pending && r.target_ready) || r.handle.is_some())
+    }
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
@@ -3032,6 +3259,8 @@ impl Widget for Viewport3D {
     }
 
     fn on_unmount(&mut self) {
+        self.object_reveal = None;
+        self.retired_reveal_handle = None;
         if let Some(authority) = self.flat_viewport3d_writer.take() {
             authority.retire();
         }

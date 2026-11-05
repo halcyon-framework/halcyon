@@ -826,6 +826,7 @@ pub(super) struct PbrProgram3D {
     color_layout: Option<wgpu::BindGroupLayout>,
     profile: super::indirect::Presence3D,
     sampling: SamplingFamily3D,
+    pub(super) object_binding_bytes: u64,
     shadow_layout: Option<wgpu::PipelineLayout>,
     shadow_pipelines: Mutex<HashMap<(bool, bool), Arc<PbrPipeline3D>>>,
     _module_charge: super::context::ShaderModuleResidency,
@@ -1494,6 +1495,7 @@ fn encode_direct_shadows(
 }
 
 struct MaterialFrameBytes3D {
+    object_binding_bytes: u64,
     view: Vec<u8>,
     objects: Vec<u8>,
     materials: Vec<u8>,
@@ -1504,6 +1506,7 @@ struct MaterialFrameBytes3D {
 impl MaterialFrameBytes3D {
     fn empty() -> Self {
         Self {
+            object_binding_bytes: 112,
             view: Vec::new(),
             objects: Vec::new(),
             materials: Vec::new(),
@@ -1630,6 +1633,7 @@ fn material_frame_bytes(
     origin: WorldPoint3,
     width: u32,
     height: u32,
+    reveal: Option<&super::object_reveal::ObjectRevealFrame3D>,
     captured: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<MaterialFrameBytes3D, super::pbr::PbrError3D> {
@@ -1643,11 +1647,17 @@ fn material_frame_bytes(
         t.frame_validation += start.elapsed();
     }
     validation?;
+    if reveal.is_some_and(|r| !r.extent.matches_source(source)) {
+        return Err(PbrError3D::Association(
+            "reveal frame belongs to another immutable source",
+        ));
+    }
     if width == 0 || height == 0 {
         return Err(PbrError3D::Association("inactive material target"));
     }
     if source.snapshot.packets.is_empty() && source.direct.is_none() && source.indirect.is_none() {
         return Ok(MaterialFrameBytes3D {
+            object_binding_bytes: 112,
             view: Vec::new(),
             objects: Vec::new(),
             materials: Vec::new(),
@@ -1663,7 +1673,11 @@ fn material_frame_bytes(
                 operation: "aligning PBR uniform storage",
             })
     };
-    let object_stride = round(112)?;
+    let object_binding_bytes = if reveal.is_some() { 128 } else { 112 };
+    let reveal_tail = reveal
+        .map(|r| r.extent.parameters(r.progress, origin))
+        .transpose()?;
+    let object_stride = round(object_binding_bytes)?;
     let material_stride = round(64)?;
     let count = source.snapshot.packets.len() as u64;
     let [view_size, object_size, material_size] = [
@@ -1745,6 +1759,10 @@ fn material_frame_bytes(
                 "material dynamic offset exceeds actual u32 domain",
             ))?;
         arenas[1][oo as usize..oo as usize + 112].copy_from_slice(bytemuck::bytes_of(&ob));
+        if let Some(tail) = &reveal_tail {
+            arenas[1][oo as usize + 112..oo as usize + 128]
+                .copy_from_slice(bytemuck::bytes_of(tail));
+        }
         match packet {
             CommittedMaterialPacket3D::PbrMaterial { material, .. } => {
                 let block = material.data.source.block();
@@ -1762,6 +1780,7 @@ fn material_frame_bytes(
     }
     let mut it = arenas.into_iter();
     Ok(MaterialFrameBytes3D {
+        object_binding_bytes,
         view: it.next().expect("view arena"),
         objects: it.next().expect("object arena"),
         materials: it.next().expect("material arena"),
@@ -3050,7 +3069,11 @@ fn material_program(
     context: &Context3D,
     profile: super::indirect::Presence3D,
     sampling: SamplingFamily3D,
+    reveal: bool,
 ) -> Result<Arc<PbrProgram3D>, super::pbr::PbrError3D> {
+    if reveal {
+        return context.reveal_program(profile, sampling);
+    }
     if sampling == SamplingFamily3D::V2 {
         return context.mip_program(profile);
     }
@@ -3152,6 +3175,7 @@ pub(crate) fn qualify_material_uvs_for_test(
         view.pose().translation(),
         32,
         32,
+        None,
         None,
         None,
     )?;
@@ -3312,6 +3336,7 @@ pub(crate) fn prepare_material_scene_with_capacity(
     capacity: &mut Option<MaterialCapacity3D>,
     capacity_budget: &mut Option<Arc<MaterialCapacityBudget3D>>,
     captured: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
+    reveal: Option<&super::object_reveal::ObjectRevealFrame3D>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
     #[cfg(any(test, feature = "test-harness"))] mut coarse: Option<
         &mut super::viewport::PbrCoarseTiming3D,
@@ -3319,7 +3344,17 @@ pub(crate) fn prepare_material_scene_with_capacity(
 ) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
     #[cfg(any(test, feature = "test-harness"))]
     debug_assert!(timing.is_none() || coarse.is_none());
-    let eligible = current.as_ref().is_some_and(|old| {
+    // Object112 capacity slots cannot be rebound as Object128. Existing current
+    // and in-flight slot Arcs keep their own queue-safe leases after pool release.
+    if reveal.is_some()
+        || current
+            .as_ref()
+            .is_some_and(|old| old.packed().object_binding_bytes == 128)
+    {
+        *capacity = None;
+    }
+    let eligible = reveal.is_none() && current.as_ref().is_some_and(|old| {
+        old.packed().object_binding_bytes == 112 &&
         old.view != view && old.view.pose() == view.pose()
             && matches!((old.view.projection(), view.projection()),
                 (super::Projection3::Perspective(a), super::Projection3::Perspective(b)) if a.near().to_bits() == b.near().to_bits() && a.far() == b.far())
@@ -3407,7 +3442,7 @@ pub(crate) fn prepare_material_scene_with_capacity(
             }
         }
     }
-    let mut prepared = prepare_material_scene(
+    let mut prepared = prepare_material_scene_with_reveal(
         context,
         source.clone(),
         view,
@@ -3415,6 +3450,7 @@ pub(crate) fn prepare_material_scene_with_capacity(
         extent,
         current.as_ref(),
         captured,
+        reveal,
         #[cfg(any(test, feature = "test-harness"))]
         timing.as_deref_mut(),
     )?;
@@ -3470,6 +3506,31 @@ pub(crate) fn prepare_material_scene(
     extent: (u32, u32),
     current: Option<&PreparedMaterialScene3D>,
     captured: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
+    #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut PbrPreparationTiming3D>,
+) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
+    prepare_material_scene_with_reveal(
+        context,
+        source,
+        view,
+        origin,
+        extent,
+        current,
+        captured,
+        None,
+        #[cfg(any(test, feature = "test-harness"))]
+        timing,
+    )
+}
+
+pub(crate) fn prepare_material_scene_with_reveal(
+    context: &Context3D,
+    source: Arc<super::pbr::MaterialSceneSource3D>,
+    view: ViewDescriptor3,
+    origin: WorldPoint3,
+    extent: (u32, u32),
+    current: Option<&PreparedMaterialScene3D>,
+    captured: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
+    reveal: Option<&super::object_reveal::ObjectRevealFrame3D>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
@@ -3491,6 +3552,7 @@ pub(crate) fn prepare_material_scene(
         origin,
         extent.0,
         extent.1,
+        reveal,
         captured,
         #[cfg(any(test, feature = "test-harness"))]
         timing.as_deref_mut(),
@@ -3528,8 +3590,11 @@ pub(crate) fn prepare_material_scene(
     let p = context.limits().policy;
     if let Some(old) = current.filter(|old| {
         Arc::ptr_eq(&old.source.snapshot, &source.snapshot)
-            && old.source.direct.is_none()
-            && source.direct.is_none()
+            && old.packed().object_binding_bytes == packed.object_binding_bytes
+            && ((old.source.direct.is_none() && source.direct.is_none())
+                || (packed.object_binding_bytes == 128 && old.view == view && old.origin == origin
+                    && Arc::ptr_eq(&old.source.model, &source.model)
+                    && matches!((&old.source.direct, &source.direct), (Some(a), Some(b)) if Arc::ptr_eq(a,b))))
             && match (&old.source.indirect, &source.indirect) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -3608,10 +3673,20 @@ pub(crate) fn prepare_material_scene(
     let mut programs = Vec::with_capacity(2);
     if has_pbr {
         if source.snapshot.sampling_families[0] || !source.snapshot.sampling_families[1] {
-            programs.push(material_program(context, profile, SamplingFamily3D::V1)?);
+            programs.push(material_program(
+                context,
+                profile,
+                SamplingFamily3D::V1,
+                packed.object_binding_bytes == 128,
+            )?);
         }
         if source.snapshot.sampling_families[1] {
-            programs.push(material_program(context, profile, SamplingFamily3D::V2)?);
+            programs.push(material_program(
+                context,
+                profile,
+                SamplingFamily3D::V2,
+                packed.object_binding_bytes == 128,
+            )?);
         }
     }
     let program = programs.first().cloned();
@@ -3704,7 +3779,14 @@ pub(crate) fn prepare_material_scene(
             )
         };
         let view_buffer = make_uniform("PBR target View80 arena", &packed.view);
-        let objects = make_uniform("PBR target Object112 arena", &packed.objects);
+        let objects = make_uniform(
+            if packed.object_binding_bytes == 128 {
+                "PBR target Object128Reveal arena"
+            } else {
+                "PBR target Object112 arena"
+            },
+            &packed.objects,
+        );
         let materials = make_uniform("PBR target Material64/legacy16 arena", &packed.materials);
         let bind_uniform = |layout: &wgpu::BindGroupLayout, buffer: &wgpu::Buffer, size: u64| {
             #[cfg(any(test, feature = "test-harness"))]
@@ -3729,7 +3811,7 @@ pub(crate) fn prepare_material_scene(
             .map(|p| bind_uniform(&p.layouts[0], &view_buffer, 80));
         let pbr_objects = program
             .as_ref()
-            .map(|p| bind_uniform(&p.layouts[1], &objects, 112));
+            .map(|p| bind_uniform(&p.layouts[1], &objects, packed.object_binding_bytes));
         #[cfg(test)]
         let observation = if observer_bytes > 0 {
             let values = create_buffer(
@@ -4315,7 +4397,7 @@ pub(crate) fn prepare_material_scene(
 }
 
 impl PbrProgram3D {
-    fn shadow_pipeline(
+    pub(super) fn shadow_pipeline(
         &self,
         context: &Context3D,
         cull: bool,
@@ -4425,7 +4507,24 @@ impl PbrProgram3D {
         profile: super::indirect::Presence3D,
         sampling: SamplingFamily3D,
     ) -> Result<Self, super::pbr::PbrError3D> {
-        use super::pbr::{PBR_WGSL, PbrError3D};
+        Self::new_object_profile(context, profile, sampling, 112)
+    }
+
+    pub(super) fn new_reveal_sampling_profile(
+        context: &Context3D,
+        profile: super::indirect::Presence3D,
+        sampling: SamplingFamily3D,
+    ) -> Result<Self, super::pbr::PbrError3D> {
+        Self::new_object_profile(context, profile, sampling, 128)
+    }
+
+    fn new_object_profile(
+        context: &Context3D,
+        profile: super::indirect::Presence3D,
+        sampling: SamplingFamily3D,
+        object_binding_bytes: u64,
+    ) -> Result<Self, super::pbr::PbrError3D> {
+        use super::pbr::PbrError3D;
         if profile.0 >= 8 {
             return Err(PbrError3D::Association("unknown controlled D/E/G profile"));
         }
@@ -4437,7 +4536,7 @@ impl PbrProgram3D {
             || limits.max_sampled_textures_per_shader_stage < 5
             || limits.max_samplers_per_shader_stage < 5
             || limits.max_uniform_buffers_per_shader_stage < 3
-            || limits.max_uniform_buffer_binding_size < 112
+            || u64::from(limits.max_uniform_buffer_binding_size) < object_binding_bytes
             || limits.max_vertex_attributes < 5
             || limits.max_vertex_buffer_array_stride < 52
             || limits.max_inter_stage_shader_components < 16
@@ -4480,18 +4579,11 @@ impl PbrProgram3D {
             });
         }
         let reservation = context.reserve_controlled_shader_module()?;
-        let material = if sampling == SamplingFamily3D::V2 {
-            super::mip_sampling::shader_source()
-        } else {
-            String::from(PBR_WGSL)
-        };
-        let mut source = if profile.indirect() {
-            super::indirect::shader_source_with_material(profile, &material)
-        } else if direct_enabled {
-            super::direct_shadow::shader_source_with_material(&material)
-        } else {
-            material
-        };
+        let mut source = super::object_reveal::controlled_material_source(
+            profile,
+            sampling,
+            object_binding_bytes == 128,
+        )?;
         #[cfg(test)]
         if !direct_enabled && !profile.indirect() {
             if sampling == SamplingFamily3D::V2 {
@@ -4557,8 +4649,16 @@ impl PbrProgram3D {
         let object = gpu
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("R024 Object112 VERTEX FRAGMENT"),
-                entries: &[uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT, 112)],
+                label: Some(if object_binding_bytes == 128 {
+                    "HAL372 Object128Reveal VERTEX FRAGMENT"
+                } else {
+                    "R024 Object112 VERTEX FRAGMENT"
+                }),
+                entries: &[uniform(
+                    0,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    object_binding_bytes,
+                )],
             });
         let mut entries = vec![uniform(0, wgpu::ShaderStages::FRAGMENT, 64)];
         for binding in 1..=5 {
@@ -4688,6 +4788,7 @@ impl PbrProgram3D {
             color_layout,
             profile,
             sampling,
+            object_binding_bytes,
             shadow_layout,
             shadow_pipelines: Mutex::new(HashMap::new()),
             _module_charge: reservation.commit_one(),
@@ -5049,6 +5150,7 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
                 + prepared.packed.objects.len()
                 + prepared.packed.materials.len()) as u64;
             packed.push(MaterialFrameBytes3D {
+                object_binding_bytes: prepared.packed.object_binding_bytes,
                 view: prepared.packed.view.clone(),
                 objects: prepared.packed.objects.clone(),
                 materials: prepared.packed.materials.clone(),

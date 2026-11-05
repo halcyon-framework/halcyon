@@ -42,6 +42,855 @@ use crate::three_d::{
 };
 use crate::widgets::panel::Panel;
 
+fn hal372_quad_source(
+    context: &Context3D,
+    samples: u32,
+    occlusion: bool,
+) -> crate::three_d::PbrScene3D {
+    use crate::three_d::hdr::HdrSource3D;
+    let vertices = [
+        [-1.0, -1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+    ]
+    .into_iter()
+    .map(|p| PbrVertexSource3D {
+        position: LocalPoint3::try_new(p[0], p[1], p[2]).unwrap(),
+        normal: PbrUnitDirection3D::try_new([0.0, 0.0, 1.0]).unwrap(),
+        uv0: None,
+        color: None,
+        tangent: None,
+    })
+    .collect();
+    let geometry = context
+        .register_pbr_geometry(
+            PbrGeometrySource3D::try_new(
+                vertices,
+                GeometryIndices::from_u16(vec![0, 1, 2, 0, 2, 3]),
+            )
+            .unwrap(),
+            None,
+        )
+        .unwrap();
+    let mut packets = Vec::new();
+    let mut placements = Vec::new();
+    for i in 0..if occlusion { 2 } else { 1 } {
+        let mut material = PbrMaterialSource3D::defaults(372100 + i, 1);
+        material.emissive_rgb = if i == 0 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let material = context.register_pbr_material(material, None).unwrap();
+        packets.push(MaterialPacketSource3D::PbrMaterial {
+            geometry: geometry.clone(),
+            material,
+            raster: RasterMode::SingleSided,
+            stable_ordinal: i,
+        });
+        placements.push(
+            ModelPlacement3::try_new(
+                WorldPoint3::try_new(0.0, 0.0, if occlusion && i == 0 { 1.0 } else { 0.0 })
+                    .unwrap(),
+                Orientation3::identity(),
+                PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
+            )
+            .unwrap(),
+        );
+    }
+    let snapshot = context
+        .admit_material_snapshot(StructuralRevision::new(1), packets)
+        .unwrap();
+    let model = context
+        .admit_material_model(snapshot.clone(), ModelRevision::new(1), placements)
+        .unwrap();
+    let source = MaterialSceneSource3D {
+        snapshot,
+        model,
+        hdr: HdrSource3D {
+            identity: 372200,
+            revision: 1,
+            exposure_ev: 0.0,
+            maximum_rgb: [1.0; 3],
+        },
+        samples,
+        direct: None,
+        indirect: None,
+        observe: false,
+    };
+    source.validate(context).unwrap();
+    crate::three_d::PbrScene3D(Arc::new(source))
+}
+
+fn hal372_extent(
+    context: &Context3D,
+    source: &crate::three_d::PbrScene3D,
+) -> crate::three_d::PbrObjectRevealExtent3D {
+    let (job, pending) = context
+        .begin_pbr_object_reveal_extent(source, 1 << 20)
+        .unwrap();
+    let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))))
+        .join()
+        .unwrap()
+        .unwrap();
+    context
+        .finish_pbr_object_reveal_extent(pending, result, source)
+        .unwrap()
+}
+
+fn hal372_update(viewport: &mut Viewport3D, timeline: &mut Timeline, seconds: f64) {
+    timeline.update(seconds).unwrap();
+    let mut cx = crate::core::widget::UpdateContext::new(Some(
+        crate::core::animation::AnimationContext::new(timeline),
+    ));
+    viewport.update(0.0, &mut cx);
+}
+
+#[test]
+fn hal372_actual_pbr_planar_coverage_and_terminal_n1_n4() {
+    use crate::three_d::{OrthographicProjection, PbrObjectRevealRequest3D};
+    use std::time::Duration;
+    for samples in [1, 4] {
+        let (renderer, context, _) =
+            setup(PolicyLimits3D::conservative()).expect("HAL372 requires actual backend output");
+        let gpu = renderer.gpu_resources();
+        let source = hal372_quad_source(&context, samples, false);
+        let view = ViewDescriptor3::new(
+            RigidPose3::new(
+                WorldPoint3::try_new(0.0, 0.0, 3.0).unwrap(),
+                Orientation3::identity(),
+            ),
+            OrthographicProjection::try_new(2.0, 0.1, 10.0)
+                .unwrap()
+                .into(),
+        );
+        let metrics = active_metrics(3721, 32, 32, 1.0);
+        let mut baseline = Viewport3D::new_pbr(
+            context.clone(),
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            view,
+        )
+        .unwrap();
+        baseline.prepare_custom_render(&metrics);
+        assert!(baseline.pbr_failure(metrics.surface_id).is_none());
+        let original =
+            read_r027_fp16_at(baseline.hdr_front_for_test(metrics.surface_id), &gpu, 4, 24);
+        assert!(original[0] > 0.0 && original[3] == 1.0);
+        let extent = hal372_extent(&context, &source);
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            view,
+        )
+        .unwrap();
+        let request = PbrObjectRevealRequest3D {
+            source: source.clone(),
+            request_revision: 1,
+            duration: Duration::from_millis(160),
+            enabled: true,
+            extent: Some(extent),
+        };
+        assert!(viewport.request_pbr_object_reveal(request.clone()).unwrap());
+        let mut timeline = Timeline::new();
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        viewport.prepare_custom_render(&metrics);
+        assert!(
+            viewport.pbr_failure(metrics.surface_id).is_none(),
+            "{:?}",
+            viewport.pbr_failure(metrics.surface_id)
+        );
+        assert_eq!(
+            read_r027_fp16_at(viewport.hdr_front_for_test(metrics.surface_id), &gpu, 4, 24),
+            [0.0; 4]
+        );
+        hal372_update(&mut viewport, &mut timeline, 0.0); // first admitted p0 front starts the sole Timeline
+        for (time, p, hidden, kept) in [(0.04, 0.25, 23, 24), (0.08, 0.5, 15, 16)] {
+            hal372_update(&mut viewport, &mut timeline, time);
+            assert_eq!(viewport.reveal_progress_for_test(), Some(p));
+            viewport.prepare_custom_render(&metrics);
+            assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+            assert_eq!(
+                read_r027_fp16_at(
+                    viewport.hdr_front_for_test(metrics.surface_id),
+                    &gpu,
+                    4,
+                    hidden
+                ),
+                [0.0; 4]
+            );
+            assert_eq!(
+                read_r027_fp16_at(
+                    viewport.hdr_front_for_test(metrics.surface_id),
+                    &gpu,
+                    4,
+                    kept
+                )
+                .map(f32::to_bits),
+                original.map(f32::to_bits)
+            );
+        }
+        assert!(!viewport.request_pbr_object_reveal(request).unwrap());
+        hal372_update(&mut viewport, &mut timeline, 0.16);
+        viewport.prepare_custom_render(&metrics);
+        assert_eq!(viewport.reveal_progress_for_test(), Some(1.0));
+        assert!(!viewport.needs_update());
+        for y in [1, 15, 16, 23, 24, 30] {
+            assert_eq!(
+                read_r027_fp16_at(viewport.hdr_front_for_test(metrics.surface_id), &gpu, 4, y)
+                    .map(f32::to_bits),
+                read_r027_fp16_at(baseline.hdr_front_for_test(metrics.surface_id), &gpu, 4, y)
+                    .map(f32::to_bits)
+            );
+        }
+        viewport
+            .request_pbr_object_reveal(PbrObjectRevealRequest3D {
+                source,
+                request_revision: 2,
+                duration: Duration::ZERO,
+                enabled: false,
+                extent: None,
+            })
+            .unwrap();
+        hal372_update(&mut viewport, &mut timeline, 0.17);
+        viewport.prepare_custom_render(&metrics);
+        assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+        assert!(!viewport.needs_update());
+        assert_eq!(
+            read_r027_fp16_at(viewport.hdr_front_for_test(metrics.surface_id), &gpu, 4, 1)
+                .map(f32::to_bits),
+            original.map(f32::to_bits)
+        );
+    }
+}
+
+#[test]
+fn hal372_actual_hidden_front_does_not_occlude_background_n1_n4() {
+    use crate::three_d::{OrthographicProjection, PbrObjectRevealRequest3D};
+    for samples in [1, 4] {
+        let (renderer, context, _) =
+            setup(PolicyLimits3D::conservative()).expect("HAL372 depth proof requires a Device");
+        let gpu = renderer.gpu_resources();
+        let source = hal372_quad_source(&context, samples, true);
+        let q = glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_4);
+        let view = ViewDescriptor3::new(
+            RigidPose3::new(
+                WorldPoint3::try_new(0.0, 3.0, 3.0).unwrap(),
+                Orientation3::try_from_xyzw(q.x, q.y, q.z, q.w).unwrap(),
+            ),
+            OrthographicProjection::try_new(4.0, 0.1, 10.0)
+                .unwrap()
+                .into(),
+        );
+        let metrics = active_metrics(3722, 32, 32, 1.0);
+        let extent = hal372_extent(&context, &source);
+        let mut viewport = Viewport3D::new_pbr(
+            context,
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            view,
+        )
+        .unwrap();
+        viewport.prepare_custom_render(&metrics);
+        let front = read_r027_fp16_at(
+            viewport.hdr_front_for_test(metrics.surface_id),
+            &gpu,
+            16,
+            18,
+        );
+        assert!(front[0] > 0.0 && front[1] == 0.0 && front[3] == 1.0);
+        viewport
+            .request_pbr_object_reveal(PbrObjectRevealRequest3D {
+                source,
+                request_revision: 1,
+                duration: std::time::Duration::from_millis(160),
+                enabled: true,
+                extent: Some(extent),
+            })
+            .unwrap();
+        let mut timeline = Timeline::new();
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        viewport.prepare_custom_render(&metrics);
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        hal372_update(&mut viewport, &mut timeline, 0.08);
+        viewport.prepare_custom_render(&metrics);
+        assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+        let background = read_r027_fp16_at(
+            viewport.hdr_front_for_test(metrics.surface_id),
+            &gpu,
+            16,
+            18,
+        );
+        assert!(
+            background[0] == 0.0 && background[1] > 0.0 && background[3] == 1.0,
+            "hidden front wrote false depth: {background:?}"
+        );
+    }
+}
+#[test]
+fn hal372_timeline_cadence_retarget_resize_and_source_retirement() {
+    use crate::three_d::PbrObjectRevealRequest3D;
+    use std::time::Duration;
+    let (_renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
+    let source = hal372_quad_source(&context, 4, false);
+    let extent = hal372_extent(&context, &source);
+    let view = r025_view();
+    let metrics = active_metrics(3723, 32, 32, 1.0);
+    for hz in [60, 120] {
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            view,
+        )
+        .unwrap();
+        let request = crate::three_d::PbrObjectRevealRequest3D {
+            source: source.clone(),
+            request_revision: 1,
+            duration: Duration::from_millis(160),
+            enabled: true,
+            extent: Some(extent.clone()),
+        };
+        viewport.request_pbr_object_reveal(request.clone()).unwrap();
+        let mut timeline = Timeline::new();
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        viewport.prepare_custom_render(&metrics);
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        let mut previous = 0.0;
+        for frame in 1..=((hz as f64 * 0.16).ceil() as u32) {
+            let time = (f64::from(frame) / f64::from(hz)).min(0.16);
+            hal372_update(&mut viewport, &mut timeline, time);
+            let p = viewport.reveal_progress_for_test().unwrap();
+            assert!(p >= previous && p <= 1.0);
+            viewport.prepare_custom_render(&metrics);
+            assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+            assert!(Arc::ptr_eq(
+                viewport
+                    .status_for(metrics.surface_id)
+                    .unwrap()
+                    .committed_material()
+                    .unwrap()
+                    .source(),
+                &source.0
+            ));
+            assert!(!viewport.request_pbr_object_reveal(request.clone()).unwrap());
+            previous = p;
+        }
+        assert_eq!(previous, 1.0);
+        assert!(
+            !viewport.needs_update(),
+            "terminal N4 occurrence must stop engine demand at {hz}Hz"
+        );
+        let swaps = viewport.hdr_swaps_for_test(metrics.surface_id);
+        viewport.prepare_custom_render(&metrics);
+        assert_eq!(swaps, viewport.hdr_swaps_for_test(metrics.surface_id));
+    }
+    let mut viewport = Viewport3D::new_pbr(
+        context.clone(),
+        source.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+    )
+    .unwrap();
+    let request = PbrObjectRevealRequest3D {
+        source: source.clone(),
+        request_revision: 1,
+        duration: Duration::from_millis(160),
+        enabled: true,
+        extent: Some(extent.clone()),
+    };
+    viewport.request_pbr_object_reveal(request.clone()).unwrap();
+    let mut timeline = Timeline::new();
+    hal372_update(&mut viewport, &mut timeline, 0.0);
+    viewport.prepare_custom_render(&metrics);
+    hal372_update(&mut viewport, &mut timeline, 0.0);
+    hal372_update(&mut viewport, &mut timeline, 0.06);
+    viewport.prepare_custom_render(&metrics);
+    assert_eq!(viewport.reveal_progress_for_test(), Some(0.375));
+    let mut retarget = request.clone();
+    retarget.request_revision = 2;
+    retarget.duration = Duration::from_millis(80);
+    viewport.request_pbr_object_reveal(retarget).unwrap();
+    hal372_update(&mut viewport, &mut timeline, 0.06);
+    assert_eq!(viewport.reveal_progress_for_test(), Some(0.375));
+    hal372_update(&mut viewport, &mut timeline, 0.10);
+    assert_eq!(viewport.reveal_progress_for_test(), Some(0.6875));
+    viewport
+        .request_pbr_scene(source.clone(), Viewport3DViewRevision::new(2), view)
+        .unwrap();
+    let resized = active_metrics(3723, 48, 24, 1.0);
+    viewport.prepare_custom_render(&resized);
+    assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+    assert_eq!(viewport.reveal_progress_for_test(), Some(0.6875));
+    let mut inactive = resized;
+    inactive.activity = CustomRenderActivity::Inactive;
+    viewport.prepare_custom_render(&inactive);
+    hal372_update(&mut viewport, &mut timeline, 0.14);
+    assert_eq!(viewport.reveal_progress_for_test(), Some(1.0));
+    viewport.prepare_custom_render(&resized);
+    assert!(!viewport.needs_update());
+    // A new immutable source is a new occurrence, regardless of equal geometry.
+    let old = &source.0;
+    let successor = crate::three_d::PbrScene3D(Arc::new(MaterialSceneSource3D {
+        snapshot: old.snapshot.clone(),
+        model: old.model.clone(),
+        hdr: crate::three_d::hdr::HdrSource3D {
+            identity: old.hdr.identity,
+            revision: old.hdr.revision + 1,
+            exposure_ev: 0.0,
+            maximum_rgb: old.hdr.maximum_rgb,
+        },
+        samples: old.samples,
+        direct: None,
+        indirect: None,
+        observe: false,
+    }));
+    viewport
+        .request_pbr_scene(successor.clone(), Viewport3DViewRevision::new(3), view)
+        .unwrap();
+    assert_eq!(viewport.reveal_progress_for_test(), None);
+    let mut stale = request;
+    stale.request_revision = 3;
+    assert!(viewport.request_pbr_object_reveal(stale).is_err());
+    viewport
+        .request_pbr_object_reveal(PbrObjectRevealRequest3D {
+            source: successor.clone(),
+            request_revision: 3,
+            duration: Duration::from_millis(160),
+            enabled: true,
+            extent: Some(hal372_extent(&context, &successor)),
+        })
+        .unwrap();
+    assert_eq!(viewport.reveal_progress_for_test(), Some(0.0));
+    viewport.on_unmount();
+    assert!(!viewport.needs_update());
+}
+
+#[test]
+fn hal372_original_complete_caster_shadow_survives_visual_discard_n1_n4() {
+    use crate::three_d::PbrObjectRevealRequest3D;
+    let renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    for samples in [1, 4] {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        let q = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let rotation = Orientation3::try_from_xyzw(q.x, q.y, q.z, q.w).unwrap();
+        let (source, view) = r025_occluder_source(&context, samples, 0, 1, rotation, 1);
+        let source = crate::three_d::PbrScene3D(source);
+        let metrics = active_metrics(3724, 32, 32, 1.0);
+        let mut baseline = Viewport3D::new_pbr(
+            context.clone(),
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            view,
+        )
+        .unwrap();
+        baseline.prepare_custom_render(&metrics);
+        let shadowed =
+            read_r027_fp16_at(baseline.hdr_front_for_test(metrics.surface_id), &gpu, 8, 16);
+        let (uncast, _) = r025_occluder_source(&context, samples, 0, 0, rotation, 1);
+        let mut uncast = r024_viewport(context.clone(), uncast, view);
+        uncast.prepare_custom_render(&metrics);
+        let lit = read_r027_fp16_at(uncast.hdr_front_for_test(metrics.surface_id), &gpu, 8, 16);
+        assert!(
+            lit[0] > shadowed[0],
+            "fixture must have a real complete-source shadow: {lit:?}/{shadowed:?}"
+        );
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            view,
+        )
+        .unwrap();
+        viewport
+            .request_pbr_object_reveal(PbrObjectRevealRequest3D {
+                source: source.clone(),
+                request_revision: 1,
+                duration: std::time::Duration::from_millis(160),
+                enabled: true,
+                extent: Some(hal372_extent(&context, &source)),
+            })
+            .unwrap();
+        let mut timeline = Timeline::new();
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        viewport.prepare_custom_render(&metrics);
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        let before = context.resource_usage().unwrap();
+        viewport.set_pbr_timing_for_test(true);
+        hal372_update(&mut viewport, &mut timeline, 0.08);
+        viewport.prepare_custom_render(&metrics);
+        assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+        let timing = viewport.pbr_timing_for_test().unwrap().raster;
+        assert_eq!(timing.branch, "Dynamic");
+        assert_eq!(timing.vertices, 0, "progress cannot rescan source vertices");
+        assert_eq!(
+            timing.shadow_faces, 0,
+            "original complete shadow maps remain reusable"
+        );
+        let after = context.resource_usage().unwrap();
+        assert_eq!(
+            after.resident_geometry_bytes,
+            before.resident_geometry_bytes
+        );
+        assert_eq!(after.resident_texture_bytes, before.resident_texture_bytes);
+        assert_eq!(
+            after.admitted_shader_modules,
+            before.admitted_shader_modules
+        );
+        assert_eq!(
+            read_r027_fp16_at(viewport.hdr_front_for_test(metrics.surface_id), &gpu, 8, 16)
+                .map(f32::to_bits),
+            shadowed.map(f32::to_bits)
+        );
+        // Rotation makes source-world Y equal local X: the WHOLE off-camera
+        // caster at local X=.3..7 is hidden, but its shadow on X<0 survives.
+        assert_eq!(
+            read_r027_fp16_at(
+                viewport.hdr_front_for_test(metrics.surface_id),
+                &gpu,
+                24,
+                16
+            ),
+            [0.0; 4]
+        );
+    }
+}
+
+#[test]
+fn hal372_r028_mask_normal_derivatives_and_coverage_n1_n4() {
+    use super::three_d_context::r028_fixture as producer;
+    use crate::three_d::mip_sampling::*;
+    use crate::three_d::{
+        PbrObjectRevealRequest3D, SamplerAddressMode::ClampToEdge, SamplerFilterMode::Linear,
+    };
+    let renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+    let raw = (0..64 * 64)
+        .flat_map(|i| {
+            if i % 64 < 31 {
+                [0, 255, 0, 0]
+            } else {
+                [255, 0, 0, 255]
+            }
+        })
+        .collect();
+    let chain = producer::produce(MipRole3D::MaskBase, 64, 64, raw, 372300, 1, true);
+    let base = r028_role(
+        &context,
+        chain,
+        372301,
+        MipMin3D::LinearMipLinear,
+        Linear,
+        ClampToEdge,
+        ClampToEdge,
+    );
+    let normal = r028_role(
+        &context,
+        producer::produce(
+            MipRole3D::Normal,
+            4,
+            4,
+            [128, 128, 255, 255].repeat(16),
+            372302,
+            1,
+            true,
+        ),
+        372303,
+        MipMin3D::LinearMipLinear,
+        Linear,
+        ClampToEdge,
+        ClampToEdge,
+    );
+    for samples in [1, 4] {
+        let mut material = PbrMaterialSource3D::defaults(372304, 1);
+        material.sampling = SamplingFamily3D::V2;
+        material.alpha_mode = PbrAlphaMode3D::Mask;
+        material.roles[0] = Some(base.0.clone());
+        material.roles[1] = Some(normal.0.clone());
+        material.emissive_rgb = [0.25, 0.5, 0.75];
+        let mut vertices = r028_quad([1.0; 2], [0.0; 2]);
+        for vertex in &mut vertices {
+            vertex.tangent = Some((PbrUnitDirection3D::try_new([1.0, 0.0, 0.0]).unwrap(), -1.0));
+        }
+        let source = crate::three_d::PbrScene3D(r024_source(
+            &context,
+            vertices,
+            material,
+            samples,
+            false,
+            r024_identity(),
+            1,
+        ));
+        let metrics = active_metrics(3725, 32, 32, 1.0);
+        let mut baseline = Viewport3D::new_pbr(
+            context.clone(),
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            r024_view(2.0),
+        )
+        .unwrap();
+        baseline.prepare_custom_render(&metrics);
+        assert!(baseline.pbr_failure(metrics.surface_id).is_none());
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            r024_view(2.0),
+        )
+        .unwrap();
+        viewport
+            .request_pbr_object_reveal(PbrObjectRevealRequest3D {
+                source: source.clone(),
+                request_revision: 1,
+                duration: std::time::Duration::from_millis(160),
+                enabled: true,
+                extent: Some(hal372_extent(&context, &source)),
+            })
+            .unwrap();
+        let mut timeline = Timeline::new();
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        viewport.prepare_custom_render(&metrics);
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        hal372_update(&mut viewport, &mut timeline, 0.08);
+        viewport.prepare_custom_render(&metrics);
+        assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+        // Actual production pbr_fragment, not the independent test observer.
+        // The V2 implicit-derivative Mask edge crosses invocation/helper quads.
+        for y in [8, 15, 16, 24] {
+            for x in [4, 14, 15, 24] {
+                let partial =
+                    read_r027_fp16_at(viewport.hdr_front_for_test(metrics.surface_id), &gpu, x, y);
+                if y < 16 {
+                    assert_eq!(partial, [0.0; 4]);
+                } else {
+                    assert_eq!(
+                        partial.map(f32::to_bits),
+                        read_r027_fp16_at(
+                            baseline.hdr_front_for_test(metrics.surface_id),
+                            &gpu,
+                            x,
+                            y
+                        )
+                        .map(f32::to_bits),
+                        "V2 source sampling/normal/derivatives changed at ({x},{y})"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            read_r027_fp16_at(viewport.hdr_front_for_test(metrics.surface_id), &gpu, 4, 24),
+            [0.0; 4]
+        );
+        assert_eq!(
+            read_r027_fp16_at(viewport.hdr_front_for_test(metrics.surface_id), &gpu, 24, 8),
+            [0.0; 4]
+        );
+        assert_eq!(
+            read_r027_fp16_at(
+                viewport.hdr_front_for_test(metrics.surface_id),
+                &gpu,
+                24,
+                24
+            )
+            .map(f32::to_bits),
+            read_r027_fp16_at(
+                baseline.hdr_front_for_test(metrics.surface_id),
+                &gpu,
+                24,
+                24
+            )
+            .map(f32::to_bits)
+        );
+    }
+}
+
+#[test]
+fn hal372_capacity_last_good_disable_and_terminal_device() {
+    use crate::three_d::PbrObjectRevealRequest3D;
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_shader_modules = 2; // Existing Tone + Object112 fill the real module quota.
+    let (renderer, context, _) = setup(policy).unwrap();
+    let gpu = renderer.gpu_resources();
+    let source = hal372_quad_source(&context, 4, false);
+    let extent = hal372_extent(&context, &source);
+    let metrics = active_metrics(3726, 32, 32, 1.0);
+    let mut viewport = Viewport3D::new_pbr(
+        context.clone(),
+        source.clone(),
+        Viewport3DViewRevision::new(1),
+        r025_view(),
+    )
+    .unwrap();
+    viewport.prepare_custom_render(&metrics);
+    let texture = viewport.target_texture_id_for_test(metrics.surface_id);
+    let usage = context.resource_usage().unwrap();
+    viewport
+        .request_pbr_object_reveal(PbrObjectRevealRequest3D {
+            source: source.clone(),
+            request_revision: 1,
+            duration: std::time::Duration::from_millis(160),
+            enabled: true,
+            extent: Some(extent),
+        })
+        .unwrap();
+    let mut timeline = Timeline::new();
+    hal372_update(&mut viewport, &mut timeline, 0.0);
+    viewport.prepare_custom_render(&metrics);
+    assert!(matches!(
+        viewport.pbr_failure(metrics.surface_id),
+        Some(crate::three_d::PbrSourceError3D::Context(
+            Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::ShaderModules,
+                ..
+            }
+        ))
+    ));
+    assert_eq!(
+        viewport.status_for(metrics.surface_id).unwrap().state(),
+        Viewport3DLifecycleState::FailedWithLastGood
+    );
+    assert_eq!(
+        viewport.target_texture_id_for_test(metrics.surface_id),
+        texture
+    );
+    assert_eq!(
+        context.resource_usage().unwrap().admitted_shader_modules,
+        usage.admitted_shader_modules
+    );
+    assert!(
+        !viewport.needs_update(),
+        "refused cold occurrence must not poll for capacity"
+    );
+    viewport
+        .request_pbr_object_reveal(PbrObjectRevealRequest3D {
+            source: source.clone(),
+            request_revision: 2,
+            duration: std::time::Duration::ZERO,
+            enabled: false,
+            extent: None,
+        })
+        .unwrap();
+    hal372_update(&mut viewport, &mut timeline, 0.01);
+    viewport.prepare_custom_render(&metrics);
+    assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+    assert_eq!(
+        viewport.status_for(metrics.surface_id).unwrap().state(),
+        Viewport3DLifecycleState::Committed
+    );
+    assert_eq!(
+        viewport.target_texture_id_for_test(metrics.surface_id),
+        texture
+    );
+    let (job, pending) = context
+        .begin_pbr_object_reveal_extent(&source, 1 << 20)
+        .unwrap();
+    let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
+    gpu.device.destroy();
+    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    assert!(
+        context
+            .finish_pbr_object_reveal_extent(pending, result, &source)
+            .is_err()
+    );
+    hal372_update(&mut viewport, &mut timeline, 0.02);
+    viewport.prepare_custom_render(&metrics);
+    assert_eq!(
+        viewport.status_for(metrics.surface_id).unwrap().state(),
+        Viewport3DLifecycleState::TerminalDeviceFailure
+    );
+    assert!(
+        viewport
+            .target_texture_id_for_test(metrics.surface_id)
+            .is_none()
+    );
+    assert!(!viewport.needs_update());
+}
+
+#[test]
+fn hal372_actual_all_eight_profiles_survivor_and_p1_parity_n1_n4() {
+    use crate::three_d::PbrObjectRevealRequest3D;
+    let renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    for samples in [1, 4] {
+        for bits in 0..8 {
+            let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+            let source = crate::three_d::PbrScene3D(r026_fixture::scene(&context, samples, bits));
+            let metrics = active_metrics(3727, 32, 32, 1.0);
+            let mut baseline = Viewport3D::new_pbr(
+                context.clone(),
+                source.clone(),
+                Viewport3DViewRevision::new(1),
+                r025_view(),
+            )
+            .unwrap();
+            baseline.prepare_custom_render(&metrics);
+            assert!(baseline.pbr_failure(metrics.surface_id).is_none());
+            let original = read_r027_fp16_at(
+                baseline.hdr_front_for_test(metrics.surface_id),
+                &gpu,
+                16,
+                16,
+            );
+            assert_eq!(original[3], 1.0);
+            let mut viewport = Viewport3D::new_pbr(
+                context.clone(),
+                source.clone(),
+                Viewport3DViewRevision::new(1),
+                r025_view(),
+            )
+            .unwrap();
+            viewport
+                .request_pbr_object_reveal(PbrObjectRevealRequest3D {
+                    source: source.clone(),
+                    request_revision: 1,
+                    duration: std::time::Duration::from_millis(160),
+                    enabled: true,
+                    extent: Some(hal372_extent(&context, &source)),
+                })
+                .unwrap();
+            let mut timeline = Timeline::new();
+            hal372_update(&mut viewport, &mut timeline, 0.0);
+            viewport.prepare_custom_render(&metrics);
+            assert!(
+                viewport.pbr_failure(metrics.surface_id).is_none(),
+                "profile{bits} N{samples}: {:?}",
+                viewport.pbr_failure(metrics.surface_id)
+            );
+            assert_eq!(
+                read_r027_fp16_at(
+                    viewport.hdr_front_for_test(metrics.surface_id),
+                    &gpu,
+                    16,
+                    16
+                ),
+                [0.0; 4]
+            );
+            hal372_update(&mut viewport, &mut timeline, 0.0);
+            for time in [0.08, 0.16] {
+                hal372_update(&mut viewport, &mut timeline, time);
+                viewport.prepare_custom_render(&metrics);
+                assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+                assert_eq!(
+                    read_r027_fp16_at(
+                        viewport.hdr_front_for_test(metrics.surface_id),
+                        &gpu,
+                        16,
+                        16
+                    )
+                    .map(f32::to_bits),
+                    original.map(f32::to_bits),
+                    "original R024/D/E/G radiance changed: profile{bits} N{samples}, time{time}"
+                );
+            }
+            assert!(!viewport.needs_update());
+        }
+    }
+}
+
 fn r028_quad(uv_extent: [f32; 2], offset: [f32; 2]) -> Vec<PbrVertexSource3D> {
     [
         [-1.0, -1.0],
@@ -9258,6 +10107,7 @@ fn pbr_direct_warm_fov_encoder_abort_submit_custody_n1_n4() {
                     &mut current,
                     &mut capacity,
                     &mut capacity_budget,
+                    None,
                     None,
                     None,
                     None,

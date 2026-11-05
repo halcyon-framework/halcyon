@@ -15,7 +15,7 @@ pub(crate) const NEAR: f64 = 0.01;
 fn point64(p: WorldPoint3) -> DVec3 {
     DVec3::new(p.x(), p.y(), p.z())
 }
-fn orientation64(q: super::Orientation3) -> glam::DQuat {
+pub(super) fn orientation64(q: super::Orientation3) -> glam::DQuat {
     glam::DQuat::from_xyzw(
         f64::from(q.x()),
         f64::from(q.y()),

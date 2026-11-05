@@ -861,8 +861,11 @@ pub(super) struct DynamicStorageLease3D {
 // and allocated at begin; retirement itself performs no allocation.
 pub(super) struct NormalCpuPendingCharge3D {
     ticket: Weak<()>,
-    _charge: DynamicStorageLease3D,
+    // UI-only escrow preserves the original generation/CPU charge while a
+    // worker's plain Arc capture still references the registered source arrays.
+    geometry: Vec<ControlledResourceLease3D>,
     next: Option<Box<NormalCpuPendingCharge3D>>,
+    _charge: DynamicStorageLease3D,
 }
 
 #[derive(Default)]
@@ -1657,6 +1660,7 @@ struct Context3DCore {
     direct_program: Mutex<Weak<super::raster::PbrProgram3D>>,
     indirect_programs: Mutex<[Weak<super::raster::PbrProgram3D>; 8]>,
     mip_programs: Mutex<[Weak<super::raster::PbrProgram3D>; 8]>,
+    reveal_programs: Mutex<[[Weak<super::raster::PbrProgram3D>; 8]; 2]>,
     viewport_accounting: Arc<ViewportAccounting>,
     dynamic_state_accounting: Arc<DynamicStateAccounting>,
     normal_cpu_retirements: Mutex<NormalCpuRetirements3D>,
@@ -1771,6 +1775,9 @@ impl Context3D {
                 direct_program: Mutex::new(Weak::new()),
                 indirect_programs: Mutex::new(std::array::from_fn(|_| Weak::new())),
                 mip_programs: Mutex::new(std::array::from_fn(|_| Weak::new())),
+                reveal_programs: Mutex::new(std::array::from_fn(|_| {
+                    std::array::from_fn(|_| Weak::new())
+                })),
                 viewport_accounting: Arc::new(ViewportAccounting::default()),
                 dynamic_state_accounting: Arc::new(DynamicStateAccounting::default()),
                 normal_cpu_retirements: Mutex::new(NormalCpuRetirements3D::default()),
@@ -1907,8 +1914,17 @@ impl Context3D {
         Ok(Box::new(NormalCpuPendingCharge3D {
             ticket,
             _charge: charge,
+            geometry: Vec::new(),
             next: None,
         }))
+    }
+
+    pub(super) fn escrow_reveal_geometry(
+        &self,
+        charge: &mut NormalCpuPendingCharge3D,
+        geometry: Vec<ControlledResourceLease3D>,
+    ) {
+        charge.geometry = geometry;
     }
 
     pub(super) fn retire_normal_cpu_charge(&self, mut node: Box<NormalCpuPendingCharge3D>) {
@@ -2007,6 +2023,32 @@ impl Context3D {
         )?);
         cache[profile.0 as usize] = Arc::downgrade(&p);
         Ok(p)
+    }
+
+    pub(super) fn reveal_program(
+        &self,
+        profile: super::indirect::Presence3D,
+        sampling: super::mip_sampling::SamplingFamily3D,
+    ) -> Result<Arc<super::raster::PbrProgram3D>, super::pbr::PbrError3D> {
+        if profile.0 >= 8 {
+            return Err(super::pbr::PbrError3D::Association(
+                "invalid reveal D/E/G profile",
+            ));
+        }
+        let family = usize::from(sampling == super::mip_sampling::SamplingFamily3D::V2);
+        let mut cache = self
+            .core
+            .reveal_programs
+            .lock()
+            .map_err(|_| super::pbr::PbrError3D::Lock("context reveal program cache"))?;
+        if let Some(program) = cache[family][profile.0 as usize].upgrade() {
+            return Ok(program);
+        }
+        let program = Arc::new(super::raster::PbrProgram3D::new_reveal_sampling_profile(
+            self, profile, sampling,
+        )?);
+        cache[family][profile.0 as usize] = Arc::downgrade(&program);
+        Ok(program)
     }
 
     #[cfg(test)]

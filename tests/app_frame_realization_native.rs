@@ -1,5 +1,6 @@
 //! Native public-API proofs: --run-native, --run-ui-scale-native, --run-startup-native,
-//! or --run-flat-viewport3d-transfer-native. Each mode uses canonical App::run.
+//! --run-flat-viewport3d-transfer-native, or --run-pbr-object-reveal-native
+//! (the last requires test-harness). Each mode uses canonical App::run.
 //! The normal test suite builds it without opening OS windows.
 
 use halcyon::compositor::SurfaceId;
@@ -1280,18 +1281,397 @@ fn halcyon_appearance(
     }
 }
 
+#[cfg(feature = "test-harness")]
+mod pbr_object_reveal_native {
+    use super::*;
+    use halcyon::three_d::*;
+    use halcyon::utils::id::TreeWidgetId;
+    use halcyon::widgets::screen_host::ScreenHost;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    type Completion = Result<PbrObjectRevealExtentCpuResult3D, PbrObjectRevealExtentCpuError3D>;
+
+    fn source(context: &Context3D) -> PbrScene3D {
+        let identity = PbrOriginalIdentity3D {
+            source: 372,
+            revision: 1,
+            node: 0,
+            mesh: 0,
+            primitive: 0,
+        };
+        let positions = [
+            [-1.0, -1.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [-1.0, 1.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0],
+        ];
+        let uv = [
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [1.0, 0.0],
+            [1.0, 1.0],
+            [0.0, 1.0],
+        ];
+        let geometry = context
+            .admit_pbr_geometry(
+                PbrGeometryDescriptor3D {
+                    original: PbrOriginalGeometry3D {
+                        identity,
+                        vertices: (0..6)
+                            .map(|i| PbrOriginalVertex3D {
+                                position: positions[i],
+                                normal: [0.0, 0.0, 1.0],
+                                uv0: Some(uv[i]),
+                                color: Some([255; 4]),
+                            })
+                            .collect(),
+                        indices: GeometryIndices::Unindexed,
+                        signed_tangents: Arc::from([[1.0, 0.0, 0.0, 1.0]; 6]),
+                        tangent_provenance: PbrTangentProvenance3D::Authored,
+                    },
+                    render: (0..6)
+                        .map(|i| PbrVertex3D {
+                            position: positions[i],
+                            normal: [0.0, 0.0, 1.0],
+                            uv0: uv[i],
+                            color: [255; 4],
+                            tangent: [1.0, 0.0, 0.0, 1.0],
+                        })
+                        .collect(),
+                    render_indices: GeometryIndices::Unindexed,
+                    render_vertex_sources: Arc::from([0, 1, 2, 3, 4, 5]),
+                    triangles: (0..2)
+                        .map(|triangle| PbrTriangleCertificate3D {
+                            original: identity,
+                            triangle,
+                            certificate_identity: 37200 + triangle as u64,
+                            certificate_revision: 1,
+                            frame: PbrFrameCertificate3D::NormalOnly {
+                                separator: [0.0, 0.0, 1.0],
+                                lower: [0.5; 3],
+                            },
+                        })
+                        .collect(),
+                    mapped: false,
+                    maximum_certificate_bytes: 65536,
+                    maximum_verification_items: 1000,
+                },
+                None,
+            )
+            .unwrap();
+        let mut material = PbrMaterialDescriptor3D::new(372, 1, PbrSamplingFamily3D::V1);
+        material.emissive_rgb = [1.0, 0.25, 0.05];
+        let material = context.admit_pbr_material(material, None).unwrap();
+        let snapshot = context
+            .admit_pbr_snapshot(
+                StructuralRevision::new(1),
+                vec![PbrDrawPacket3D {
+                    geometry,
+                    material,
+                    raster: RasterMode::SingleSided,
+                    stable_ordinal: 0,
+                }],
+            )
+            .unwrap();
+        let model = context
+            .admit_pbr_model(
+                &snapshot,
+                ModelRevision::new(1),
+                vec![
+                    ModelPlacement3::try_new(
+                        WorldPoint3::origin(),
+                        Orientation3::identity(),
+                        PositiveScale3::one(),
+                    )
+                    .unwrap(),
+                ],
+            )
+            .unwrap();
+        context
+            .admit_pbr_scene(PbrSceneDescriptor3D {
+                snapshot,
+                model,
+                hdr: PbrHdrSource3D {
+                    identity: 372,
+                    revision: 1,
+                    exposure_ev: 0.0,
+                    maximum_rgb: [1.0; 3],
+                },
+                samples: SampleCount3D::FOUR,
+                direct: None,
+                indirect: None,
+            })
+            .unwrap()
+    }
+
+    struct RevealScreen {
+        stub: ScreenHost,
+        context: Option<Arc<Context3D>>,
+        source: Option<PbrScene3D>,
+        target: Option<TreeWidgetId>,
+        pending: Option<PbrObjectRevealExtentPending3D>,
+        completion: Arc<Mutex<Option<Completion>>>,
+        cancel: Arc<AtomicBool>,
+        worker: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
+        waker: Option<UiWakeHandle>,
+        observer: AppFrameObserver,
+        stage: u8,
+        hidden: bool,
+        partial: bool,
+        started: Instant,
+        done: Arc<AtomicBool>,
+    }
+
+    impl Screen for RevealScreen {
+        fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+            self.waker = cx.app.ui_waker();
+        }
+        fn on_leave(&mut self, _: &mut ScreenContext<'_>) {
+            self.cancel.store(true, Ordering::Release);
+        }
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            let context =
+                Arc::new(Context3D::new(cx.app.gpu_resources().unwrap().clone()).unwrap());
+            let source = source(&context);
+            let view = ViewDescriptor3::new(
+                RigidPose3::new(
+                    WorldPoint3::try_new(0.0, 0.0, 3.0).unwrap(),
+                    Orientation3::identity(),
+                ),
+                OrthographicProjection::try_new(2.0, 0.1, 10.0)
+                    .unwrap()
+                    .into(),
+            );
+            let node = cx.mount_child(Box::new(
+                Viewport3D::new_pbr(
+                    context.clone(),
+                    source.clone(),
+                    Viewport3DViewRevision::new(1),
+                    view,
+                )
+                .unwrap(),
+            ));
+            self.target = Some(cx.tree.node(node).unwrap().id());
+            self.context = Some(context);
+            self.source = Some(source);
+            &mut self.stub
+        }
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            assert!(
+                self.started.elapsed() < Duration::from_secs(20),
+                "native Object Reveal deadline"
+            );
+            let Some(id) = self.target else {
+                return;
+            };
+            let context = self.context.as_ref().unwrap();
+            let source = self.source.as_ref().unwrap();
+            if self.stage == 1 {
+                let result = self.completion.lock().unwrap().take();
+                if let Some(result) = result {
+                    let extent = context
+                        .finish_pbr_object_reveal_extent(
+                            self.pending.take().unwrap(),
+                            result.unwrap(),
+                            source,
+                        )
+                        .unwrap();
+                    let tree = cx.tree.as_deref_mut().unwrap();
+                    tree.node_mut(tree.find_by_id(id).unwrap())
+                        .unwrap()
+                        .widget_mut()
+                        .as_any_mut()
+                        .downcast_mut::<Viewport3D>()
+                        .unwrap()
+                        .request_pbr_object_reveal(PbrObjectRevealRequest3D {
+                            source: source.clone(),
+                            request_revision: 1,
+                            duration: Duration::from_millis(160),
+                            enabled: true,
+                            extent: Some(extent),
+                        })
+                        .unwrap();
+                    self.stage = 2;
+                    return;
+                }
+            }
+            let tree = cx.tree.as_deref().unwrap();
+            let viewport = tree
+                .node(tree.find_by_id(id).unwrap())
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<Viewport3D>()
+                .unwrap();
+            let Some(target) = viewport.current_prepared_target() else {
+                return;
+            };
+            let Some(metrics) = target.metrics() else {
+                return;
+            };
+            let Some(tuple) = target.status().pbr_committed() else {
+                return;
+            };
+            let Some(receipt) = self.observer.latest() else {
+                return;
+            };
+            if Some(receipt.attempt_id()) != metrics.app_frame_attempt {
+                return;
+            }
+            let output = receipt.surface(target.surface_id()).unwrap();
+            assert!(output.output_produced() && output.submitted() && output.presented_called());
+            assert!(tuple.source().same_identity(source));
+            assert_eq!(tuple.target_key().sample_count(), SampleCount3D::FOUR);
+            if self.stage == 0 {
+                assert!(
+                    !viewport.needs_update(),
+                    "ordinary baseline has no effect demand"
+                );
+                let (job, pending) = context
+                    .begin_pbr_object_reveal_extent(source, 1 << 20)
+                    .unwrap();
+                self.pending = Some(pending);
+                let completion = self.completion.clone();
+                let cancel = self.cancel.clone();
+                let waker = self.waker.clone().expect("canonical native wake");
+                *self.worker.lock().unwrap() = Some(std::thread::spawn(move || {
+                    let result = job.verify(cancel);
+                    *completion.lock().unwrap() = Some(result);
+                    waker
+                        .wake()
+                        .expect("publish-before-wake while native owner is live");
+                }));
+                self.stage = 1;
+                return;
+            }
+            if self.stage != 2 {
+                return;
+            }
+            let extent = tuple.target_key().physical_render_extent();
+            let bottom = viewport
+                .pbr_front_pixel_for_test_harness(
+                    target.surface_id(),
+                    [extent.width / 2, extent.height * 3 / 4],
+                )
+                .unwrap();
+            let top = viewport
+                .pbr_front_pixel_for_test_harness(
+                    target.surface_id(),
+                    [extent.width / 2, extent.height / 4],
+                )
+                .unwrap();
+            assert!(bottom.source.same_identity(source) && top.source.same_identity(source));
+            if bottom.rgba[3] == 0.0 && top.rgba[3] == 0.0 {
+                if !self.hidden {
+                    println!(
+                        "hal372_native N4 p0: attempt={} image={} hidden={:?}/{:?}",
+                        receipt.attempt_id().sequence(),
+                        bottom.image_id,
+                        bottom.rgba,
+                        top.rgba
+                    );
+                }
+                self.hidden = true;
+            } else if self.hidden && bottom.rgba[3] == 1.0 && top.rgba[3] == 0.0 {
+                if !self.partial {
+                    println!(
+                        "hal372_native N4 partial: attempt={} image={} retained={:?} hidden={:?}",
+                        receipt.attempt_id().sequence(),
+                        bottom.image_id,
+                        bottom.rgba,
+                        top.rgba
+                    );
+                }
+                self.partial = true;
+            } else if self.hidden
+                && !viewport.needs_update()
+                && bottom.rgba[3] == 1.0
+                && top.rgba[3] == 1.0
+            {
+                assert!(
+                    self.partial,
+                    "actual native progression must include a partial front"
+                );
+                println!(
+                    "hal372_native N4 terminal: attempt={} image={} complete={:?}/{:?} effect_needs_update=false; same source, target and ordinary submit/present calls",
+                    receipt.attempt_id().sequence(),
+                    bottom.image_id,
+                    bottom.rgba,
+                    top.rgba
+                );
+                self.done.store(true, Ordering::Release);
+                self.stage = 3;
+                cx.request_exit();
+            }
+        }
+    }
+
+    pub(super) fn run() {
+        let (config, observer) = AppConfig::new("Halcyon source-qualified PBR Object Reveal")
+            .with_size(384.0, 384.0)
+            .with_frame_realization_observer();
+        let done = Arc::new(AtomicBool::new(false));
+        let worker = Arc::new(Mutex::new(None));
+        let screen = RevealScreen {
+            stub: ScreenHost::new(),
+            context: None,
+            source: None,
+            target: None,
+            pending: None,
+            completion: Arc::new(Mutex::new(None)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            worker: worker.clone(),
+            waker: None,
+            observer,
+            stage: 0,
+            hidden: false,
+            partial: false,
+            started: Instant::now(),
+            done: done.clone(),
+        };
+        App::new(config).run(screen);
+        if let Some(worker) = worker.lock().unwrap().take() {
+            worker.join().unwrap();
+        }
+        assert!(done.load(Ordering::Acquire));
+        println!(
+            "hal372_native: PASS canonical App::run + caller CPU extent/wake + actual N4 FP16 fronts + submit/present; physical display/input/JC acceptance not observed"
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let startup = args.iter().any(|arg| arg == "--run-startup-native");
     let flat_transfer = args
         .iter()
         .any(|arg| arg == "--run-flat-viewport3d-transfer-native");
+    let reveal = args
+        .iter()
+        .any(|arg| arg == "--run-pbr-object-reveal-native");
     let scale_proof = args.iter().any(|arg| arg == "--run-ui-scale-native");
     let native = scale_proof || args.iter().any(|arg| arg == "--run-native");
     assert!(
-        !((startup && native) || (flat_transfer && (startup || native))),
+        [startup, native, flat_transfer, reveal]
+            .into_iter()
+            .filter(|v| *v)
+            .count()
+            <= 1,
         "choose one native proof mode per process"
     );
+    if reveal {
+        #[cfg(feature = "test-harness")]
+        pbr_object_reveal_native::run();
+        #[cfg(not(feature = "test-harness"))]
+        panic!("--run-pbr-object-reveal-native requires the existing test-harness feature");
+        return;
+    }
     if flat_transfer {
         flat_viewport3d_transfer_native::run();
         return;

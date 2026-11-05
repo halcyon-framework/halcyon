@@ -18,6 +18,11 @@ mod material_api;
 pub(crate) mod math;
 mod navigation;
 mod normal_cpu;
+pub(crate) mod object_reveal;
+pub use object_reveal::{
+    PbrObjectRevealExtent3D, PbrObjectRevealExtentCpuError3D, PbrObjectRevealExtentCpuJob3D,
+    PbrObjectRevealExtentCpuResult3D, PbrObjectRevealExtentPending3D, PbrObjectRevealRequest3D,
+};
 #[allow(dead_code)]
 pub(crate) mod pbr;
 mod raster;

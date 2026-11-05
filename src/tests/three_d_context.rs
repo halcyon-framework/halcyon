@@ -7,6 +7,7 @@ use crate::three_d::{
     ResourceKind3D, Sampler3D, SamplerAddressMode, SamplerFilterMode, Texture3D, Texture3DError,
     TextureCoordinate2, TextureFormat3D,
 };
+use std::sync::Arc;
 
 fn local_point(x: f32, y: f32, z: f32) -> LocalPoint3 {
     LocalPoint3::try_new(x, y, z).unwrap()
@@ -1908,6 +1909,471 @@ fn r025_geometry_aware_incident_certificate() {
         emission.hdr.maximum_rgb = [56.5; 3];
         radiance_refusal(emission.validate(&context));
     }
+}
+
+fn hal372_extent_scene(
+    context: &Context3D,
+    identity: u64,
+    indices: GeometryIndices,
+    unused: bool,
+    placements: Vec<crate::three_d::ModelPlacement3>,
+) -> (
+    crate::three_d::PbrScene3D,
+    crate::three_d::pbr::PbrGeometryHandle3D,
+) {
+    use crate::three_d::{hdr::HdrSource3D, pbr::*, *};
+    let mut vertices = super::three_d_geometry::r024_vertices();
+    if unused {
+        let mut v = vertices[0].clone();
+        v.position = LocalPoint3::try_new(1000.0, 1000.0, 1000.0).unwrap();
+        vertices.push(v);
+    }
+    let geometry = context
+        .register_pbr_geometry(
+            PbrGeometrySource3D::try_new(vertices, indices).unwrap(),
+            None,
+        )
+        .unwrap();
+    let mut material = PbrMaterialSource3D::defaults(identity + 1, 1);
+    material.emissive_rgb = [1.0; 3];
+    let material = context.register_pbr_material(material, None).unwrap();
+    let snapshot = context
+        .admit_material_snapshot(
+            StructuralRevision::new(1),
+            (0..placements.len())
+                .map(|i| MaterialPacketSource3D::PbrMaterial {
+                    geometry: geometry.clone(),
+                    material: material.clone(),
+                    raster: RasterMode::SingleSided,
+                    stable_ordinal: i as u64,
+                })
+                .collect(),
+        )
+        .unwrap();
+    let model = context
+        .admit_material_model(snapshot.clone(), ModelRevision::new(1), placements)
+        .unwrap();
+    let source = MaterialSceneSource3D {
+        snapshot,
+        model,
+        hdr: HdrSource3D {
+            identity,
+            revision: 1,
+            exposure_ev: 0.0,
+            maximum_rgb: [1.0; 3],
+        },
+        samples: 1,
+        direct: None,
+        indirect: None,
+        observe: false,
+    };
+    source.validate(context).unwrap();
+    (PbrScene3D(Arc::new(source)), geometry)
+}
+
+#[test]
+fn hal372_cpu_extent_indexed_source_world_and_ticket() {
+    use crate::three_d::*;
+    use std::sync::atomic::AtomicBool;
+    fn cpu<T: Send + Sync>() {}
+    cpu::<PbrObjectRevealExtentCpuJob3D>();
+    cpu::<PbrObjectRevealExtentCpuResult3D>();
+    let placements = vec![
+        ModelPlacement3::try_new(
+            WorldPoint3::origin(),
+            Orientation3::identity(),
+            PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
+        )
+        .unwrap(),
+        ModelPlacement3::try_new(
+            WorldPoint3::try_new(10.0, 20.0, 5.0).unwrap(),
+            Orientation3::try_from_xyzw(0.0, 0.0, 1.0, 0.0).unwrap(),
+            PositiveScale3::try_new(2.0, 3.0, 1.0).unwrap(),
+        )
+        .unwrap(),
+    ];
+    for indices in [
+        GeometryIndices::Unindexed,
+        GeometryIndices::from_u16(vec![0, 1, 2]),
+        GeometryIndices::from_u32(vec![0, 1, 2]),
+    ] {
+        let context =
+            Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+        let indexed = indices.is_indexed();
+        let (source, _) =
+            hal372_extent_scene(&context, 372001, indices, indexed, placements.clone());
+        assert!(context.begin_pbr_object_reveal_extent(&source, 1).is_err());
+        let (job, pending) = context
+            .begin_pbr_object_reveal_extent(&source, 1 << 20)
+            .unwrap();
+        let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))))
+            .join()
+            .unwrap()
+            .unwrap();
+        let extent = context
+            .finish_pbr_object_reveal_extent(pending, result, &source)
+            .unwrap();
+        assert_eq!(
+            extent.reference_for_test(),
+            ([-1.0, -1.0, 0.0], [12.0, 23.0, 5.0], 1)
+        );
+        drop(extent);
+        assert_eq!(hal373_fixture::settled(&context), 0);
+    }
+}
+
+#[test]
+fn hal372_cpu_extent_cancel_escrows_original_retired_capacity() {
+    use crate::three_d::*;
+    use std::sync::atomic::AtomicBool;
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let placement = ModelPlacement3::try_new(
+        WorldPoint3::origin(),
+        Orientation3::identity(),
+        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
+    )
+    .unwrap();
+    let (source, geometry) = hal372_extent_scene(
+        &context,
+        372101,
+        GeometryIndices::Unindexed,
+        false,
+        vec![placement],
+    );
+    let (job, pending) = context
+        .begin_pbr_object_reveal_extent(&source, 1 << 20)
+        .unwrap();
+    drop(pending);
+    context.retire_pbr_geometry(&geometry).unwrap();
+    drop(source);
+    let held = context
+        .resource_usage()
+        .unwrap()
+        .retained_cpu_descriptor_bytes;
+    assert!(
+        hal373_fixture::settled(&context) > 0,
+        "UI cancellation must not free a live worker's capacity"
+    );
+    let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(true))))
+        .join()
+        .unwrap();
+    assert!(matches!(
+        result,
+        Err(PbrObjectRevealExtentCpuError3D::Cancelled)
+    ));
+    assert_eq!(hal373_fixture::settled(&context), 0);
+    assert!(
+        context
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes
+            < held
+    );
+}
+
+#[test]
+fn hal372_cpu_extent_source_context_and_result_mismatch() {
+    use crate::three_d::*;
+    use std::sync::atomic::AtomicBool;
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let foreign =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let placement = ModelPlacement3::try_new(
+        WorldPoint3::origin(),
+        Orientation3::identity(),
+        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
+    )
+    .unwrap();
+    let (source, _) = hal372_extent_scene(
+        &context,
+        372201,
+        GeometryIndices::Unindexed,
+        false,
+        vec![placement],
+    );
+    let (replacement, _) = hal372_extent_scene(
+        &context,
+        372203,
+        GeometryIndices::Unindexed,
+        false,
+        vec![placement],
+    );
+    assert!(
+        foreign
+            .begin_pbr_object_reveal_extent(&source, 1 << 20)
+            .is_err()
+    );
+    let (job, pending) = context
+        .begin_pbr_object_reveal_extent(&source, 1 << 20)
+        .unwrap();
+    let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
+    assert!(
+        context
+            .finish_pbr_object_reveal_extent(pending, result, &replacement)
+            .is_err()
+    );
+    let (a, pending_a) = context
+        .begin_pbr_object_reveal_extent(&source, 1 << 20)
+        .unwrap();
+    let (b, pending_b) = context
+        .begin_pbr_object_reveal_extent(&source, 1 << 20)
+        .unwrap();
+    let result = a.verify(Arc::new(AtomicBool::new(false))).unwrap();
+    assert!(
+        context
+            .finish_pbr_object_reveal_extent(pending_b, result, &source)
+            .is_err()
+    );
+    drop(b);
+    drop(pending_a);
+    assert_eq!(hal373_fixture::settled(&context), 0);
+}
+
+#[test]
+fn hal372_cpu_extent_capacity_deduplicates_allocations_not_values() {
+    use crate::three_d::{hdr::HdrSource3D, pbr::*, *};
+    let context =
+        Context3D::new_cpu_only_for_test(PolicyLimits3D::conservative(), u64::MAX).unwrap();
+    let placement = ModelPlacement3::try_new(
+        WorldPoint3::origin(),
+        Orientation3::identity(),
+        PositiveScale3::try_new(1.0, 1.0, 1.0).unwrap(),
+    )
+    .unwrap();
+    let (shared, _) = hal372_extent_scene(
+        &context,
+        372401,
+        GeometryIndices::Unindexed,
+        false,
+        vec![placement; 2],
+    );
+    let mut packets = shared.0.snapshot.source_packets().to_vec();
+    let geometry = context
+        .register_pbr_geometry(
+            PbrGeometrySource3D::try_new(
+                super::three_d_geometry::r024_vertices(),
+                GeometryIndices::Unindexed,
+            )
+            .unwrap(),
+            None,
+        )
+        .unwrap();
+    let MaterialPacketSource3D::PbrMaterial {
+        geometry: second, ..
+    } = &mut packets[1]
+    else {
+        unreachable!()
+    };
+    *second = geometry;
+    let snapshot = context
+        .admit_material_snapshot(StructuralRevision::new(2), packets)
+        .unwrap();
+    let model = context
+        .admit_material_model(snapshot.clone(), ModelRevision::new(2), vec![placement; 2])
+        .unwrap();
+    let distinct = MaterialSceneSource3D {
+        snapshot,
+        model,
+        hdr: HdrSource3D {
+            identity: 372403,
+            revision: 1,
+            exposure_ev: 0.0,
+            maximum_rgb: [1.0; 3],
+        },
+        samples: 1,
+        direct: None,
+        indirect: None,
+        observe: false,
+    };
+    distinct.validate(&context).unwrap();
+    let distinct = PbrScene3D(Arc::new(distinct));
+    let minimum = |source: &PbrScene3D| {
+        let (mut lo, mut hi) = (0usize, 1usize << 20);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match context.begin_pbr_object_reveal_extent(source, mid) {
+                Ok((job, pending)) => {
+                    drop(job);
+                    drop(pending);
+                    hi = mid;
+                }
+                Err(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded { .. })) => {
+                    lo = mid + 1
+                }
+                Err(error) => panic!("unexpected admission error: {error:?}"),
+            }
+        }
+        lo
+    };
+    let one = minimum(&shared);
+    let two = minimum(&distinct);
+    assert_eq!(
+        two - one,
+        3 * std::mem::size_of::<PbrVertexSource3D>() + 2 * std::mem::size_of::<usize>()
+    );
+    assert_eq!(hal373_fixture::settled(&context), 0);
+}
+
+#[test]
+fn hal372_cpu_extent_axis_fallback_and_render_frame_refusal() {
+    use crate::three_d::*;
+    use std::sync::atomic::AtomicBool;
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let huge = 2.0f64.powi(60);
+    let q = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+    for (expected, translation, orientation) in [
+        (1, WorldPoint3::origin(), Orientation3::identity()),
+        (
+            0,
+            WorldPoint3::try_new(0.0, huge, 0.0).unwrap(),
+            Orientation3::identity(),
+        ),
+        (
+            2,
+            WorldPoint3::try_new(huge, huge, 0.0).unwrap(),
+            Orientation3::try_from_xyzw(q.x, q.y, q.z, q.w).unwrap(),
+        ),
+    ] {
+        // Exact f64 source-world additions collapse translated axes at this
+        // supported large world coordinate; there is no epsilon axis policy.
+        let (source, _) = hal372_extent_scene(
+            &context,
+            372400 + expected as u64,
+            GeometryIndices::Unindexed,
+            false,
+            vec![
+                ModelPlacement3::try_new(translation, orientation, PositiveScale3::one()).unwrap(),
+            ],
+        );
+        let (job, pending) = context
+            .begin_pbr_object_reveal_extent(&source, 1 << 20)
+            .unwrap();
+        let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
+        let extent = context
+            .finish_pbr_object_reveal_extent(pending, result, &source)
+            .unwrap();
+        assert_eq!(extent.reference_for_test().2, expected);
+        assert!(extent.parameters(0.5, translation).is_ok());
+        assert!(
+            extent
+                .parameters(
+                    0.5,
+                    WorldPoint3::try_new(f64::MAX, f64::MAX, f64::MAX).unwrap()
+                )
+                .is_err()
+        );
+    }
+    let direct = crate::tests::three_d_viewport::r025_source(&context, 1, 0, 2.0);
+    direct.validate(&context).unwrap();
+    let direct = PbrScene3D(direct);
+    let (job, pending) = context
+        .begin_pbr_object_reveal_extent(&direct, 1 << 20)
+        .unwrap();
+    let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
+    let extent = context
+        .finish_pbr_object_reveal_extent(pending, result, &direct)
+        .unwrap();
+    let tail: [u32; 4] = bytemuck::cast(
+        extent
+            .parameters(0.25, WorldPoint3::try_new(0.0, 4.0, 0.0).unwrap())
+            .unwrap(),
+    );
+    assert_eq!(
+        tail,
+        [0.25f32.to_bits(), (-10.0f32).to_bits(), 4.0f32.to_bits(), 1],
+        "same source-world Y interval in the actual R025 metric/origin frame"
+    );
+    drop(extent);
+    assert_eq!(hal373_fixture::settled(&context), 0);
+}
+
+#[test]
+fn hal372_cpu_extent_context_quota_before_capture_and_mixed_source_refusal() {
+    use crate::three_d::{pbr::*, *};
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_retained_dynamic_cpu_bytes = 1;
+    let context = cpu_context(policy, u64::MAX);
+    let identity = ModelPlacement3::try_new(
+        WorldPoint3::origin(),
+        Orientation3::identity(),
+        PositiveScale3::one(),
+    )
+    .unwrap();
+    let (source, _) = hal372_extent_scene(
+        &context,
+        372500,
+        GeometryIndices::Unindexed,
+        false,
+        vec![identity],
+    );
+    let before = Arc::strong_count(&source.0);
+    assert!(matches!(
+        context.begin_pbr_object_reveal_extent(&source, 1 << 20),
+        Err(PbrSourceError3D::Context(
+            Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::RetainedDynamicCpuBytes,
+                maximum: 1,
+                ..
+            }
+        ))
+    ));
+    assert_eq!(Arc::strong_count(&source.0), before);
+    assert_eq!(hal373_fixture::settled(&context), 0);
+
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let (source, pbr_geometry) = hal372_extent_scene(
+        &context,
+        372501,
+        GeometryIndices::Unindexed,
+        false,
+        vec![identity],
+    );
+    let geometry = context.register_geometry(triangle(0.0)).unwrap();
+    let appearance = context.register_appearance(appearance(r#"
+fn halcyon_appearance(position_render_relative:vec3<f32>, normal_world_interpolated:vec3<f32>, view_direction_world:vec3<f32>, uv:vec2<f32>, vertex_color_linear:vec4<f32>, front_facing:bool, color_factor_linear:vec4<f32>, appearance_texture:texture_2d<f32>, appearance_sampler:sampler)->vec3<f32>{return vec3<f32>(1.0);}
+"#)).unwrap();
+    let pbr_material = context
+        .register_pbr_material(PbrMaterialSource3D::defaults(372502, 1), None)
+        .unwrap();
+    let mut packets = vec![MaterialPacketSource3D::PbrMaterial {
+        geometry: pbr_geometry,
+        material: pbr_material,
+        raster: RasterMode::SingleSided,
+        stable_ordinal: 0,
+    }];
+    packets.push(MaterialPacketSource3D::LegacyAppearance(
+        DrawPacketDescriptor::new(
+            geometry.handle().clone(),
+            appearance.handle().clone(),
+            RasterMode::SingleSided,
+            1,
+        ),
+    ));
+    let snapshot = context
+        .admit_material_snapshot(StructuralRevision::new(2), packets)
+        .unwrap();
+    let model = context
+        .admit_material_model(snapshot.clone(), ModelRevision::new(2), vec![identity; 2])
+        .unwrap();
+    let mixed = MaterialSceneSource3D {
+        snapshot,
+        model,
+        hdr: source.0.hdr.clone(),
+        samples: 1,
+        direct: None,
+        indirect: None,
+        observe: false,
+    };
+    mixed.validate(&context).unwrap(); // Ordinary mixed source remains eligible.
+    assert!(matches!(
+        context.begin_pbr_object_reveal_extent(&PbrScene3D(Arc::new(mixed)), 1 << 20),
+        Err(PbrSourceError3D::Association(
+            "reveal requires a complete PBR-only source"
+        ))
+    ));
+    assert_eq!(hal373_fixture::settled(&context), 0);
 }
 
 #[test]

@@ -14,6 +14,106 @@ use crate::three_d::{
 const EXTENT: [u32; 2] = [64, 64];
 
 #[test]
+fn hal372_object128_prefix_and_checked_tail() {
+    use crate::three_d::object_reveal::Object128Reveal;
+    let mut original = bytemuck::Zeroable::zeroed();
+    bytemuck::bytes_of_mut(&mut original).fill(0x5a);
+    let object = Object128Reveal::checked(original, 0.25, -2.0, 8.0, 1).unwrap();
+    let bytes = bytemuck::bytes_of(&object);
+    assert_eq!(bytes.len(), 128);
+    assert_eq!(&bytes[..112], bytemuck::bytes_of(&original));
+    assert_eq!(&bytes[112..116], &0.25f32.to_ne_bytes());
+    assert_eq!(&bytes[116..120], &(-2.0f32).to_ne_bytes());
+    assert_eq!(&bytes[120..124], &8.0f32.to_ne_bytes());
+    assert_eq!(&bytes[124..128], &1u32.to_ne_bytes());
+    for (p, lower, span, axis) in [
+        (f32::NAN, 0.0, 1.0, 0),
+        (-0.01, 0.0, 1.0, 0),
+        (1.01, 0.0, 1.0, 0),
+        (0.5, f32::INFINITY, 1.0, 0),
+        (0.5, 0.0, 0.0, 0),
+        (0.5, 0.0, -1.0, 0),
+        (0.5, f32::MAX, f32::MAX, 0),
+        (0.5, 0.0, 1.0, 3),
+    ] {
+        assert!(Object128Reveal::checked(original, p, lower, span, axis).is_err());
+    }
+}
+
+#[test]
+fn hal372_shader_object128_all_source_families() {
+    use crate::three_d::indirect::Presence3D;
+    use crate::three_d::mip_sampling::SamplingFamily3D;
+    use crate::three_d::object_reveal::{controlled_material_source, shader_source};
+    let mut families = 0;
+    for bits in 0..8 {
+        let profile = Presence3D(bits);
+        for sampling in [SamplingFamily3D::V1, SamplingFamily3D::V2] {
+            let original = controlled_material_source(profile, sampling, false).unwrap();
+            let source = controlled_material_source(profile, sampling, true).unwrap();
+            assert!(original.contains("var<uniform> object:Object112;"));
+            assert!(!original.contains("object_reveal_visible"));
+            assert!(!source.contains("var<uniform> object:Object112;"));
+            let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| {
+                panic!("profile{bits}/{sampling:?}: {}", e.emit_to_string(&source))
+            });
+            let caps = if profile.direct() || profile.environment() {
+                naga::valid::Capabilities::CUBE_ARRAY_TEXTURES
+            } else {
+                naga::valid::Capabilities::empty()
+            };
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps)
+                .validate(&module)
+                .unwrap_or_else(|e| {
+                    panic!("profile{bits}/{sampling:?}: {}", e.emit_to_string(&source))
+                });
+            let (_, ty) = module
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some("Object128Reveal"))
+                .unwrap();
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("object must be a struct")
+            };
+            assert_eq!(*span, 128);
+            assert_eq!(
+                members.iter().map(|m| m.offset).collect::<Vec<_>>(),
+                [0, 64, 112, 116, 120, 124]
+            );
+            if profile.direct() {
+                let marker = "@fragment fn shadow_fragment";
+                let old = original
+                    .split_once(marker)
+                    .unwrap()
+                    .1
+                    .split_once("\n}")
+                    .unwrap()
+                    .0;
+                let new = source
+                    .split_once(marker)
+                    .unwrap()
+                    .1
+                    .split_once("\n}")
+                    .unwrap()
+                    .0;
+                assert_eq!(old, new, "source-complete caster body changed");
+            }
+            assert!(
+                shader_source(source).is_err(),
+                "double transformation must refuse"
+            );
+            let drifted = original.replace("let s=surface(i);", "let s = surface(i);");
+            assert!(
+                shader_source(drifted).is_err(),
+                "changed controlled entry must refuse"
+            );
+            families += 1;
+        }
+    }
+    assert_eq!(families, 16);
+}
+
+#[test]
 fn r028_uv_gradient_original_attribution() {
     use crate::three_d::mip_sampling::{UvDomainContext3D, UvDomainSummary3D, qualify_uv_domain};
     use crate::three_d::pbr::*;
