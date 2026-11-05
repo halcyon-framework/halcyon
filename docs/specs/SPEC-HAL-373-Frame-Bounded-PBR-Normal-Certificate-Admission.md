@@ -1,10 +1,10 @@
 # SPEC-HAL-373: Frame-Bounded PBR Normal Certificate Admission
 
-**Status:** DRAFT / INACTIVE / NOT BINDING\
-**Authority classification:** S1 TECHNICAL CANDIDATE; architect-selected contract, not adopted\
+**Status:** Adopted / Active / Binding [S1 technical contract only]\
+**Authority classification:** independently adopted S1 technical contract under JC's architectural delegation and retained constitutional/product veto\
 **Implementation classification:** selected CPU-proof and wake APIs absent; original synchronous verifier implemented\
-**Date / S1 candidate decisions:** 2026-11-05\
-**Current decision source:** PRIMARY Daedalus's `HAL-373-S1-PREDECESSOR-CAPTURE-COHERENCE-CORRECTION-01`, refining the selected `HAL-373-S1-TECHNICAL-CONTRACT-CLOSURE-01` contract\
+**Date / S1 adoption:** 2026-11-05\
+**Current decision source:** PRIMARY Daedalus's `HAL-373-S1-INDEPENDENT-ARCHITECTURAL-ADOPTION-01`, adopting the reviewed S1 contract including `HAL-373-S1-PREDECESSOR-CAPTURE-COHERENCE-CORRECTION-01`\
 **Supervising technical owner:** Daedalus, \
 **Executor:** Halcyon Actual, \
 **Selected owner contract:** one FAB CPU worker; one HAL mathematical proof; opaque CPU job/result; UI Context finish; App-owned send-only native wake\
@@ -12,18 +12,18 @@
 
 The historical title/path/ID remain unchanged. **UI-frame execution of the whole normal proof and the first draft's OS-worker prohibition are HISTORICAL / SUPERSEDED, not selected architecture.** The long CPU work belongs to the specialized FAB worker; UI Update/flush consumes only a ready candidate and performs short live finalization.
 
-The selections below are exact requirements of this **S1 technical candidate**, not implementation permission. They are no longer undecided mechanism choices. The distinct implementation/source and empirical evidence in [section 10](#10-selected-decisions-and-remaining-proof) remains PENDING. PRIMARY must independently review and perform an attributable adoption before engineering. This document changes no accepted HAL002/002A/HAL355/R024/R028/source/phase law.
+The selections below are exact requirements of this **adopted S1 technical contract**, not implementation permission. They are no longer undecided mechanism choices. The distinct implementation/source and empirical evidence in [section 10](#10-selected-decisions-and-remaining-proof) remains PENDING. PRIMARY's independent adoption is recorded in section 10.3; S2 engineering still requires a separate explicit dispatch. This document changes no superior HAL002/002A/HAL355/R024/R028/source/phase law.
 
 ## Pre-Flight
 
 - **Objective:** eliminate the genuine model-selection UI freeze by separating CPU HAC preparation/full normal proof from short UI Context admission, preserving the original mathematical and source law.
 - **Standing objective:** usable native Fabiana Inspector, responsive ordinary input and truthful old compatible complete PBR until a fully admitted selected successor is ready.
-- **Role/continuation:** PRIMARY selected the exact API family and owner contracts here. Actual materializes and verifies this one document; JC retains product/constitutional control. Report for independent review, with no autonomous implementation, adoption, consumer dispatch or successor.
+- **Role/continuation:** PRIMARY independently reviewed and adopted the exact API family and owner contracts as S1 only. Actual materializes and verifies that attributable decision in this one document; JC retains product/constitutional control and veto. Report the adoption record, with no autonomous S2 implementation, consumer dispatch or successor.
 - **Authority:** current materialized Work Doctrine/PROJECT-ENTRY; supreme HAL002/002A, adopted HAL309, binding HAL355/HAL042/HAL354/R024/R027/R028/HAL370 and HAL021 time ownership. Unchanged complete reads are reused; newly affected AppContext/native wake and current source constraints are checked.
 - **Owned artifact:** only this existing HAL373 file. No other SPEC/index/guide, code, tests, manifest, scripts, assets, Fabiana, Eidos, HAL372 or task-graph edits. Preserve all foreign R024/R028/HAL370/proposal bytes.
 - **Reuse and exclusions:** existing ordered normal verifier and current Context registry/leases, canonical App event loop, legal UI phase and target/front owners. No second validator, Context3D, renderer, event loop, orchestrator/async runtime, new scheduler/clock, ENV/cfg/feature gate or UI-frame proof slicing.
 - **Verification:** source concordance, complete changed-file readback, exact references/headings/status, contradiction/decision-provenance check, owned diff and identified protected beforeimages. Future implementation proofs in section 9 are not executed. No expensive admission, tests/build, timing, GPU/native/GUI or asset workload.
-- **Release/history:** inactive documentary S1 candidate only, SemVer/changelog N/A. One scoped local documentation commit, preserving prior history; no push or publication.
+- **Release/history:** documentary S1 technical adoption only, SemVer/changelog N/A. One scoped local documentation commit, preserving prior draft history; no push or publication.
 
 ### Halcyon Pre-Flight
 
@@ -39,7 +39,7 @@ The originating task supplies **3498.579 ms** in `register_prepared_asset_total`
 
 The initial 205-line draft at `2f3cf00a69e8800e78917679ebb5d872c11ccdba`, SHA-256 `92415ed67f377b68631fe355c92a624789c6533e096cc88d763626a7b5a5ebff`, proposed UI-frame proof cursors and prohibited an OS worker. PRIMARY's `HAL-373-SAME-UNIT-ARCHITECTURAL-CORRECTION-AFTER-EIDOS-CPU-OWNER-AUDIT-01` superseded that design. The corrected 230-line draft at `5978e455a1e774c9679bfd0f78ef463568e93b76`, SHA-256 `f2a3f421e95e7cf9dd45ef279d5af2021a3323b544c78800ac4f45db8a52a20a`, recorded the worker split with eight open technical selections.
 
-After read-only `HAL-373-CPU-PROOF-TRUST-HANDOFF-SOURCE-QUALIFICATION-01`, PRIMARY's current S1 task selects the concrete API, identity capability, scalar digest, cancellation, wake and resource contracts. Section 10 replaces the former open-mechanism register with **SELECTED decisions** and separate **PENDING proof**. Neither supersession nor selection is adoption. This same file is the sole candidate; no competing RFC or old worker ban remains operative.
+After read-only `HAL-373-CPU-PROOF-TRUST-HANDOFF-SOURCE-QUALIFICATION-01`, PRIMARY's S1 selection task chose the concrete API, identity capability, scalar digest, cancellation, wake and resource contracts. Section 10 replaced the former open-mechanism register with **SELECTED decisions** and separate **PENDING proof**. Neither that supersession nor that selection was adoption. The reviewed 271-line candidate is independently adopted only by the later record in section 10.3. This same file is the sole contract; no competing RFC or old worker ban remains operative.
 
 CPU preparation includes HAC open/read/validation/bounds. HAL still independently checks the full supplied normal proof; a stored HAC or checksum is not authority to skip it. Resource registration, material/geometry admission, upload and target publication remain separately attributed. If any remaining UI stage is long, a worker alone does not close native responsiveness.
 
@@ -186,7 +186,7 @@ Cancellation/retirement releases only the owned request/result/provisional custo
 
 ## 8. Invariant and prohibition pairs
 
-| Selected candidate invariant | Matching prohibition |
+| Binding S1 invariant | Matching prohibition |
 | --- | --- |
 | **INV-373-OWNER:** one FAB CPU worker, one HAL mathematical kernel and current Context/renderer/App owners. | **FORBID-373-DUPLICATE:** second validator/Context/renderer/event loop, orchestrator/async engine, extra clock or UI-frame proof implementation. |
 | **INV-373-API:** selected opaque job/result and begin/verify/finish family; result non-Clone and consumed once. | **FORBID-373-FORGE:** caller constructor, custom summary/SHA/Boolean success or repeat full proof at UI finish. |
@@ -216,7 +216,7 @@ Nearest existing HAL owners are [three_d_context.rs](../../src/tests/three_d_con
 
 ## 10. Selected decisions and remaining proof
 
-The former eight OPEN mechanism blocks are **reconciled into the architect's SELECTED S1 candidate contract**, not left for Actual to choose. SELECTED means recorded design, **not adopted/implemented/proven**.
+The former eight OPEN mechanism blocks are **reconciled into the architect's SELECTED and independently adopted S1 technical contract**, not left for Actual to choose. These design decisions are binding at S1 only; **implementation and proof are not admitted** by their adoption.
 
 | Former technical issue | Current PRIMARY-selected decision | Remaining evidence class |
 | --- | --- | --- |
@@ -245,9 +245,17 @@ Exact Rust lifetimes, internal field layout and typed error-enum syntax implemen
 
 On 2026-11-05 PRIMARY Daedalus issued `HAL-373-S1-TECHNICAL-CONTRACT-CLOSURE-01`, following source qualification of the corrected worker draft. It selects the exact APIs, result consumption, inert private ContextId, scalar canonical digest/original accounting, finish checks, AtomicBool/epoch cancellation, READY1, named native wake and existing finite quota owners now recorded here.
 
-The initial UI-frame/no-worker design remains superseded. Earlier claims that all API/issuer/wake mechanisms are still unselected are replaced by this decision record and selected table. Existing source facts and correctness obligations are retained. This records an **S1 technical candidate only**; no constitutional/SPEC amendment, adoption, source change or implementation grant occurs. HAL372 and unrelated consumer/UI/source drafts remain unchanged.
+The initial UI-frame/no-worker design remains superseded. Earlier claims that all API/issuer/wake mechanisms were still unselected were replaced by this decision record and selected table. Existing source facts and correctness obligations were retained. That selection recorded an **S1 technical candidate only**; it made no constitutional/SPEC amendment, adoption, source change or implementation grant. HAL372 and unrelated consumer/UI/source drafts remained unchanged.
 
-Same review, 2026-11-05: PRIMARY's `HAL-373-S1-PREDECESSOR-CAPTURE-COHERENCE-CORRECTION-01` adds `previous: Option<&PbrMipChain3D>` to begin while retaining same-predecessor validation at finish. This supersedes the earlier predecessor absence at begin: exact old private referents may be needed BEFORE worker verification. The selected remedy is short UI key/CPU-reference capture, worker-side exact private_reusing and fresh final live validation; every other selected S1 contract and the Draft/Inactive status remain unchanged.
+Same review, 2026-11-05: PRIMARY's `HAL-373-S1-PREDECESSOR-CAPTURE-COHERENCE-CORRECTION-01` added `previous: Option<&PbrMipChain3D>` to begin while retaining same-predecessor validation at finish. This superseded the earlier predecessor absence at begin: exact old private referents may be needed BEFORE worker verification. The selected remedy was short UI key/CPU-reference capture, worker-side exact private_reusing and fresh final live validation; every other selected S1 contract and the then Draft/Inactive status remained unchanged at that review stage.
+
+### 10.3 PRIMARY Daedalus 2026-11-05 — independent S1 adoption
+
+The delegated architectural reviewer issued `HAL-373-S1-INDEPENDENT-ARCHITECTURAL-ADOPTION-01` after independently reviewing the complete 271-line candidate at `de229072966dce92dbe026b52c9f358e9038fe10`, SHA-256 **`f75dedf03062df48e53375522d49507354afc74c740b9fd90ef5f9d33fc13787`**, its exact implementation-source boundaries and superior accepted authority. Under JC's existing architectural delegation, the independent architectural review qualifies the technical design and adopts it as **Adopted / Active / Binding [S1 technical contract only]**. JC retains constitutional supremacy, product control and final veto; this does not claim JC personally reviewed the technical text.
+
+The adopted scope is exactly the selected API, owner, cancellation, wake, resource and proof-obligation contract above: one FAB CPU worker with active1/latest-pending1/READY1; one unchanged HAL mathematical verifier; short begin with optional predecessor CPU-Arc/key capture and no retained controlled lease; worker-side exact reuse/conversion/proof; opaque HAL-only non-Clone result consumed once by short live Context finish with the same predecessor/source/sampler/generation/Device guards; unchanged synchronous source law, original digest/work/metadata footprint and exact private Arc associations; App-owned send-only native notification; and truthfully finite CPU/GPU/old-source overlap. No new algorithm, alternate ingress, resource transfer to the worker or semantic authority is selected by this adoption.
+
+This is **S1 normative technical adoption only, NOT code, behavior or proof admission**. It is no constitutional amendment, HAL355 baseline/renderer/profile exception or weakening of HAL355/R024/R028/HAL370 and other superior source/target/Device rules. S2 source engineering still requires PRIMARY's separate explicit dispatch; compiler/type/source/differential tests remain unperformed. S3 producer/backend qualification and S4 native/performance/JC acceptance remain OPEN. All seven PROOF-373 categories in section 10.1 remain PENDING. HAL372, Fabiana and foreign active documents are unchanged; no runtime capability, resolved UI freeze or observed display is claimed.
 
 ## 11. Authority and compatibility matrix
 
@@ -260,12 +268,12 @@ Same review, 2026-11-05: PRIMARY's `HAL-373-S1-PREDECESSOR-CAPTURE-COHERENCE-COR
 | [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md) / [HAL370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md), binding | Full radiance/profile/actual role/capability and target rules remain after CPU proof; no shader/alpha/N/ceiling modification. |
 | [HAL042](SPEC-HAL-042-Frame-Loop-and-Engine-Ticker.md) / [HAL354](SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md), binding affected clauses | Existing App event/frame authority and bounded synchronized state intake. New named send-only notification uses canonical ingress, no extra phase or worker UI mutation. |
 | [HAL021](SPEC-HAL-021-Animations.md), binding | One engine time/Timeline owner; no CPU proof timer, new clock or extra advance. |
-| [HAL309](SPEC-HAL-309-Documentation-System.md), adopted | Selected technical candidate, independent adoption, code implementation, proof/test and native observation remain distinct. |
+| [HAL309](SPEC-HAL-309-Documentation-System.md), adopted | This independent S1 technical adoption, later S2 code implementation, proof/test, S3 qualification and S4 native observation remain distinct. |
 | [PM000](SPEC-PM-000-Pathology-and-Mistake-Prevention-Series.md), pathology framework; [PM021](SPEC-PM-021-Telemetry-Polling-Is-Not-Animation.md), Proposed record | Symptom/owner discipline and factual update-versus-paint warning; no proposed PM measurement/polling example is wake/adoption authority. |
 | [HAL372](SPEC-HAL-372-Source-Qualified-3D-Object-Reveal.md), Draft/Inactive | Every source-group and reveal coverage/depth/shadow technique decision stays open. No VFX/hover/outline or semantic capability is adopted here. |
 
-## 12. Truthful candidate status
+## 12. Truthful adoption and readiness status
 
-This documentary unit records the PRIMARY-selected API/ownership contract and source-resolved implementation/empirical obligations. The design is **one FAB CPU worker, one exact HAL proof, opaque one-use result, short live Context finish and App send-only native wake**. Those selections are no longer an open mechanism menu.
+This documentary unit records the independently adopted S1 API/ownership contract and still-pending source-resolved implementation/empirical obligations. The binding design is **one FAB CPU worker, one exact HAL proof, opaque one-use result, short live Context finish and App send-only native wake**. Those selections are no longer an open mechanism menu.
 
-HAL373 remains **DRAFT / INACTIVE / NOT BINDING; S1 TECHNICAL CANDIDATE ONLY**. Independent PRIMARY review and attributable adoption remain required. Implementation permission, public executable APIs, compile/test/build/type/differential results, worker/consumer/wake integration, UI timing, backend and JC native acceptance are **NOT GRANTED / NOT EXECUTED** by this document. No claim that the native freeze is fixed; no autonomous follow-up before PRIMARY accepts.
+HAL373 is **Adopted / Active / Binding [S1 technical contract only]**, by section 10.3's independent PRIMARY decision under JC's retained veto. S2 implementation permission, public executable APIs, compile/test/build/type/differential results, worker/consumer/wake integration, UI timing, S3 producer/backend qualification and S4 native/JC acceptance are **NOT GRANTED / NOT EXECUTED** by this documentary adoption. The seven PENDING proof categories remain explicit. No claim that the native freeze is fixed; no S2 execution or autonomous follow-up before PRIMARY's separate engineering dispatch.
