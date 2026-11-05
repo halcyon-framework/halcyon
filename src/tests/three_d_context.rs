@@ -3778,6 +3778,234 @@ fn hal380_actual_context_n1_n4_source_admission_and_device_failure() {
     assert_eq!(hal373_fixture::settled(&context), 0);
 }
 
+#[test]
+fn hal380_public_cpu_cost_preflight_matches_receipt_and_excludes_input() {
+    use crate::three_d::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    fn scalar<T: Copy + Eq + Send + Sync>() {}
+    scalar::<PbrGeometryCpuCost3D>();
+    let mut input = hal380_descriptor(0);
+    let shared: Arc<[u32]> = Arc::from([0, 1, 2]);
+    input.original.indices = GeometryIndices::U32(shared.clone());
+    input.render_indices = GeometryIndices::U32(shared.clone());
+    input.render_vertex_sources = shared;
+    let mut distinct = input.clone();
+    distinct.original.indices = GeometryIndices::from_u32(vec![0, 1, 2]);
+    distinct.render_indices = GeometryIndices::from_u32(vec![0, 1, 2]);
+    distinct.render_vertex_sources = Arc::from([0, 1, 2]);
+    let visits = crate::three_d::cpu_geometry_visits_for_test();
+    let cost = PbrGeometryCpuPrepared3D::cost_for_input(&input).unwrap();
+    let other = PbrGeometryCpuPrepared3D::cost_for_input(&distinct).unwrap();
+    assert_eq!(
+        crate::three_d::cpu_geometry_visits_for_test(),
+        visits,
+        "accounting is not source verification"
+    );
+    assert_eq!(
+        other.input_cpu_bytes() - cost.input_cpu_bytes(),
+        2 * (3 * 4 + 2 * std::mem::size_of::<usize>())
+    );
+    assert_eq!(
+        other.additional_peak_cpu_bytes(),
+        cost.additional_peak_cpu_bytes()
+    );
+    assert_eq!(
+        other.additional_retained_cpu_bytes(),
+        cost.additional_retained_cpu_bytes()
+    );
+    assert!(cost.additional_retained_cpu_bytes() <= cost.additional_peak_cpu_bytes());
+    let total = cost
+        .input_cpu_bytes()
+        .checked_add(cost.additional_peak_cpu_bytes())
+        .unwrap();
+    assert!(
+        matches!(PbrGeometryCpuPrepared3D::prepare(input.clone(), total - 1, Arc::new(AtomicBool::new(false))), Err(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded { requested, maximum, .. })) if requested == total as u64 && maximum == total as u64 - 1)
+    );
+    assert_eq!(
+        crate::three_d::cpu_geometry_visits_for_test(),
+        visits,
+        "total refusal precedes conversion/checking"
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let prepared = PbrGeometryCpuPrepared3D::prepare(input, total, cancel.clone()).unwrap();
+    assert_eq!(prepared.cpu_cost(), cost);
+    assert_eq!(prepared.peak_for_test(), total);
+    cancel.store(true, Ordering::Release);
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    assert!(matches!(
+        context.begin_pbr_geometry_cpu_admission(prepared, None),
+        Err(PbrSourceError3D::Association(
+            "geometry CPU operation cancelled"
+        ))
+    ));
+    assert_eq!(hal373_fixture::settled(&context), 0);
+    let mut invalid = distinct;
+    Arc::make_mut(&mut invalid.triangles)[0].original.source += 1;
+    assert!(PbrGeometryCpuPrepared3D::cost_for_input(&invalid).is_ok());
+    assert!(matches!(
+        PbrGeometryCpuPrepared3D::prepare(invalid, 1 << 20, Arc::new(AtomicBool::new(false))),
+        Err(PbrSourceError3D::Frame { .. })
+    ));
+}
+
+#[test]
+fn hal380_one_request_budget_multiple_geometry_then_original_normal_proof() {
+    use crate::three_d::*;
+    use std::sync::atomic::AtomicBool;
+    for count in [2usize, 4] {
+        let (prepared, normal, remaining, retained) = std::thread::spawn(move || {
+            let a = hal380_descriptor(0);
+            let b = hal380_descriptor(3);
+            assert!(!Arc::ptr_eq(&a.original.vertices, &b.original.vertices));
+            let ca = PbrGeometryCpuPrepared3D::cost_for_input(&a).unwrap();
+            let cb = PbrGeometryCpuPrepared3D::cost_for_input(&b).unwrap();
+            let inputs: Vec<_> = (0..count)
+                .map(|i| if i % 2 == 0 { a.clone() } else { b.clone() })
+                .collect();
+            if count == 4 {
+                assert!(Arc::ptr_eq(&inputs[0].render, &inputs[2].render));
+            }
+            let raw_normal = hal373_fixture::input(380_900 + count as u64);
+            // This is the caller's public input ledger, not private HAL geometry
+            // sizes. A/B allocate disjoint input buffers; repeated descriptors
+            // share those same Arcs and therefore do not duplicate the baseline.
+            let p = &raw_normal.source.provenance;
+            let header = 2 * std::mem::size_of::<usize>();
+            let mut normal_input = std::mem::size_of_val(&raw_normal)
+                + std::mem::size_of_val(raw_normal.source.as_ref())
+                + header
+                + std::mem::size_of_val(raw_normal.source.levels.as_ref())
+                + header
+                + std::mem::size_of_val(raw_normal.exceptions.as_ref())
+                + header
+                + raw_normal.source.texels.len()
+                + header;
+            if !Arc::ptr_eq(&p.original, &raw_normal.source.texels) {
+                normal_input += p.original.len() + header;
+            }
+            let baseline = ca
+                .input_cpu_bytes()
+                .checked_add(cb.input_cpu_bytes())
+                .unwrap()
+                .checked_add(inputs.capacity() * std::mem::size_of::<PbrGeometryDescriptor3D>())
+                .unwrap()
+                .checked_add(normal_input)
+                .unwrap();
+            let maximum = 1usize << 20;
+            let charged_peak = |retained: usize, additional: usize| {
+                baseline
+                    .checked_add(retained)
+                    .and_then(|n| n.checked_add(additional))
+            };
+            // Test consumer of the selected aggregate rule, using only public
+            // receipts. It must refuse before entering HAL preparation.
+            let prepare_next = |input: PbrGeometryDescriptor3D, retained: &mut usize, maximum: usize, cancel: Arc<AtomicBool>| -> PbrSourceResult3D<PbrGeometryCpuPrepared3D> {
+                let cost = PbrGeometryCpuPrepared3D::cost_for_input(&input)?;
+                let peak = charged_peak(*retained, cost.additional_peak_cpu_bytes())
+                    .ok_or(PbrSourceError3D::Association("request CPU size overflow"))?;
+                if peak > maximum {
+                    return Err(Context3DError::PolicyBudgetExceeded { budget: PolicyBudget3D::RetainedDynamicCpuBytes, requested: peak as u64, maximum: maximum as u64 }.into());
+                }
+                let output = PbrGeometryCpuPrepared3D::prepare(input, maximum, cancel)?;
+                assert_eq!(output.cpu_cost(), cost);
+                *retained = retained.checked_add(output.cpu_cost().additional_retained_cpu_bytes()).unwrap();
+                Ok(output)
+            };
+            let mut retained = 0usize;
+            let mut outputs = Vec::with_capacity(count);
+            for (ordinal, input) in inputs.into_iter().enumerate() {
+                let cost = PbrGeometryCpuPrepared3D::cost_for_input(&input).unwrap();
+                let next_peak = charged_peak(retained, cost.additional_peak_cpu_bytes()).unwrap();
+                assert!(next_peak <= maximum);
+                if ordinal != 0 {
+                    let insufficient = next_peak - 1;
+                    assert!(cost.input_cpu_bytes().checked_add(cost.additional_peak_cpu_bytes()).unwrap() <= insufficient,
+                        "the primitive alone would pass HAL's total guard; aggregate admission must still refuse");
+                    let visits = crate::three_d::cpu_geometry_visits_for_test();
+                    let before = retained;
+                    assert!(matches!(prepare_next(input.clone(), &mut retained, insufficient, Arc::new(AtomicBool::new(false))),
+                        Err(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded { requested, maximum, .. })) if requested == next_peak as u64 && maximum == insufficient as u64));
+                    assert!(matches!(prepare_next(input.clone(), &mut retained, maximum, Arc::new(AtomicBool::new(true))),
+                        Err(PbrSourceError3D::Association("geometry CPU operation cancelled"))));
+                    assert_eq!(retained, before, "refusal/cancellation never produces a retained debit");
+                    assert_eq!(crate::three_d::cpu_geometry_visits_for_test(), visits);
+                }
+                // HAL independently checks its total, while this request ledger
+                // reserves the additional peak over all earlier retained output.
+                let output = prepare_next(input, &mut retained, maximum, Arc::new(AtomicBool::new(false))).unwrap();
+                outputs.push(output);
+            }
+            let mut overflow = usize::MAX;
+            assert!(matches!(prepare_next(a.clone(), &mut overflow, maximum, Arc::new(AtomicBool::new(false))),
+                Err(PbrSourceError3D::Association("request CPU size overflow"))));
+            assert_eq!(overflow, usize::MAX);
+            let remaining = maximum
+                .checked_sub(baseline)
+                .unwrap()
+                .checked_sub(retained)
+                .unwrap();
+            // No second quota: the existing normal preparation receives exactly
+            // the same request's remainder after ALL geometry preparation.
+            let normal = PbrNormalCpuProofPrepared3D::prepare(
+                raw_normal,
+                remaining as u64,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert!(normal.storage_for_test().1 <= remaining as u64);
+            (outputs, normal, remaining, retained)
+        })
+        .join()
+        .unwrap();
+        assert_eq!(prepared.len(), count);
+        assert_eq!(
+            prepared
+                .iter()
+                .map(|p| p.cpu_cost().additional_retained_cpu_bytes())
+                .sum::<usize>(),
+            retained
+        );
+        assert!(remaining > 0);
+        let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+        let policy = PbrMipSamplerDescriptor3D {
+            identity: 380_901 + count as u64,
+            revision: 1,
+            image_identity: 380_900 + count as u64,
+            image_revision: 1,
+            u: SamplerAddressMode::ClampToEdge,
+            v: SamplerAddressMode::ClampToEdge,
+            mag: SamplerFilterMode::Linear,
+            min: PbrMipMin3D::LinearMipLinear,
+            extent: [2, 2],
+        };
+        let sampler = context.admit_pbr_mip_sampler(policy, None).unwrap();
+        let (job, pending) = context
+            .begin_pbr_normal_cpu_proof(&normal, &sampler, 1.0, None)
+            .unwrap();
+        let result = hal373_fixture::verify(job);
+        let _normal = context
+            .finish_pbr_normal_cpu_proof(pending, result, &sampler, None)
+            .unwrap();
+        let mut geometry = Vec::new();
+        for prepared in prepared {
+            let (job, pending) = context
+                .begin_pbr_geometry_cpu_admission(prepared, None)
+                .unwrap();
+            let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))))
+                .join()
+                .unwrap()
+                .unwrap();
+            geometry.push(
+                context
+                    .finish_pbr_geometry_cpu_admission(pending, result, None)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(geometry.len(), count);
+        assert_eq!(hal373_fixture::settled(&context), 0);
+    }
+}
+
 fn local_vector(x: f32, y: f32, z: f32) -> LocalVector3 {
     LocalVector3::try_new(x, y, z).unwrap()
 }

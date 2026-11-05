@@ -19,8 +19,8 @@ mod geometry_cpu;
 #[cfg(test)]
 pub(crate) use geometry::cpu_geometry_visits_for_test;
 pub use geometry_cpu::{
-    PbrGeometryCpuPrepared3D, PbrGeometryCpuSuccessorJob3D, PbrGeometryCpuPending3D,
-    PbrGeometryCpuResult3D,
+    PbrGeometryCpuCost3D, PbrGeometryCpuPrepared3D, PbrGeometryCpuSuccessorJob3D,
+    PbrGeometryCpuPending3D, PbrGeometryCpuResult3D,
 };
 pub(crate) mod math;
 mod navigation;

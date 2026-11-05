@@ -86,9 +86,44 @@ fn overhead() -> usize {
         + std::mem::size_of::<NormalCpuPendingCharge3D>()
         + std::mem::size_of::<super::context::ControlledResourceLease3D>()
 }
+/// HAL-calculated CPU storage bounds, not a geometry certificate or reservation.
+/// Input allocations are already owned by the caller; additional bounds exclude
+/// them, including input Arcs moved into the completed private source.
+/// ```compile_fail
+/// use halcyon::three_d::PbrGeometryCpuCost3D;
+/// let forged = PbrGeometryCpuCost3D {};
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub struct PbrGeometryCpuCost3D {
+    input: usize,
+    additional_peak: usize,
+    additional_retained: usize,
+}
+
+impl PbrGeometryCpuCost3D {
+    /// Unique input Arc payloads and headers, deduplicated within this input.
+    pub fn input_cpu_bytes(self) -> usize {
+        self.input
+    }
+    /// Maximum additional conversion/checker storage and fixed lifecycle cost.
+    pub fn additional_peak_cpu_bytes(self) -> usize {
+        self.additional_peak
+    }
+    /// Additional private source storage and fixed lifecycle cost after success.
+    pub fn additional_retained_cpu_bytes(self) -> usize {
+        self.additional_retained
+    }
+
+    fn total_peak(self) -> PbrSourceResult3D<usize> {
+        add(self.input, self.additional_peak)
+    }
+}
+
 // Exact allocation identities for moved input Arcs; fresh conversion buffers are
 // distinct. The maxima cover Vec->Arc copies and the checker's frame scratch.
-fn preparation_peak(input: &PbrGeometryDescriptor3D) -> PbrSourceResult3D<usize> {
+// Both preflight and successful preparation use this one checked formula.
+fn preparation_cost(input: &PbrGeometryDescriptor3D) -> PbrSourceResult3D<PbrGeometryCpuCost3D> {
     let raw = unique(
         &[
             arc(&input.original.vertices),
@@ -148,7 +183,32 @@ fn preparation_peak(input: &PbrGeometryDescriptor3D) -> PbrSourceResult3D<usize>
             )?,
         )?,
     )?;
-    add(add(raw, a.max(b).max(c).max(d).max(e))?, overhead())
+    let additional_peak = add(a.max(b).max(c).max(d).max(e), overhead())?;
+    let additional_retained = add(
+        add(
+            add(oa, ta)?,
+            add(
+                ra,
+                add(
+                    fa,
+                    add(std::mem::size_of::<g::PbrCertifiedGeometry3D>(), HEADER)?,
+                )?,
+            )?,
+        )?,
+        overhead(),
+    )?;
+    additional_peak
+        .checked_sub(additional_retained)
+        .ok_or(PbrSourceError3D::Association(
+            "geometry CPU retained storage exceeds peak",
+        ))?;
+    let cost = PbrGeometryCpuCost3D {
+        input: raw,
+        additional_peak,
+        additional_retained,
+    };
+    cost.total_peak()?;
+    Ok(cost)
 }
 
 /// HAL-sealed complete original geometry proof. No Context/GPU is reachable.
@@ -159,23 +219,38 @@ fn preparation_peak(input: &PbrGeometryDescriptor3D) -> PbrSourceResult3D<usize>
 pub struct PbrGeometryCpuPrepared3D {
     verified: g::VerifiedCpuGeometry3D,
     cancel: Arc<AtomicBool>,
-    peak: usize,
+    cost: PbrGeometryCpuCost3D,
 }
 impl fmt::Debug for PbrGeometryCpuPrepared3D {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PbrGeometryCpuPrepared3D")
-            .field("peak_cpu_bytes", &self.peak)
+            .field("cpu_cost", &self.cost)
             .finish_non_exhaustive()
     }
 }
 impl PbrGeometryCpuPrepared3D {
+    /// Pure bounded accounting before conversion or verification. This inspects
+    /// only the fixed set of input Arc identities/lengths; it proves no source.
+    pub fn cost_for_input(
+        input: &PbrGeometryDescriptor3D,
+    ) -> PbrSourceResult3D<PbrGeometryCpuCost3D> {
+        preparation_cost(input)
+    }
+
+    /// The matching HAL-owned receipt, available only after full source proof.
+    /// Account only its additional fields beyond an already charged input.
+    pub fn cpu_cost(&self) -> PbrGeometryCpuCost3D {
+        self.cost
+    }
+
     pub fn prepare(
         input: PbrGeometryDescriptor3D,
         maximum_cpu_bytes: usize,
         cancel: Arc<AtomicBool>,
     ) -> PbrSourceResult3D<Self> {
         check(&cancel)?;
-        let peak = preparation_peak(&input)?;
+        let cost = Self::cost_for_input(&input)?;
+        let peak = cost.total_peak()?;
         if peak > maximum_cpu_bytes {
             return Err(capacity(peak, maximum_cpu_bytes));
         }
@@ -191,12 +266,12 @@ impl PbrGeometryCpuPrepared3D {
         Ok(Self {
             verified,
             cancel,
-            peak,
+            cost,
         })
     }
     #[cfg(test)]
     pub(crate) fn peak_for_test(&self) -> usize {
-        self.peak
+        self.cost.total_peak().expect("sealed checked CPU cost")
     }
 }
 
@@ -371,6 +446,21 @@ impl Context3D {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hal380_cpu_cost_checked_size_arithmetic() {
+        for result in [
+            add(usize::MAX, 1),
+            mul(usize::MAX, 2),
+            allocation(usize::MAX, 1),
+        ] {
+            assert!(matches!(
+                result,
+                Err(PbrSourceError3D::Association("geometry CPU size overflow"))
+            ));
+        }
+    }
+
     #[test]
     fn hal380_cancellation_inside_conversion_frame_and_successor_work() {
         let identity = api::PbrOriginalIdentity3D {
@@ -419,6 +509,45 @@ mod tests {
             maximum_certificate_bytes: 4096,
             maximum_verification_items: 16,
         };
+        let input_allocations = [
+            arc(&input.original.vertices),
+            indices(&input.original.indices),
+            arc(&input.original.signed_tangents),
+            arc(&input.render),
+            indices(&input.render_indices),
+            arc(&input.render_vertex_sources),
+            arc(&input.triangles),
+        ];
+        // Keep the original input allocation referents alive: a later allocator
+        // address reuse is not a physically shared allocation.
+        let prepared = PbrGeometryCpuPrepared3D::prepare(
+            input.clone(),
+            1 << 20,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        let receipt = prepared.cpu_cost();
+        assert_eq!(
+            receipt,
+            PbrGeometryCpuPrepared3D::cost_for_input(&input).unwrap()
+        );
+        assert_eq!(
+            receipt.input_cpu_bytes(),
+            unique(&input_allocations, &[]).unwrap()
+        );
+        assert_eq!(
+            receipt.additional_retained_cpu_bytes(),
+            add(
+                unique(
+                    &prepared.verified.source().cpu_allocations(),
+                    &input_allocations
+                )
+                .unwrap(),
+                overhead()
+            )
+            .unwrap()
+        );
+        drop(prepared);
         let mut calls = 0;
         let mut stop = || {
             calls += 1;

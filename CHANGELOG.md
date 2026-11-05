@@ -4,7 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
-- **CPU PBR geometry admission (HAL380)** — Add CPU-only geometry preparation and successor certification with short Context begin/finish registration. Reuse the original source converter and R024 certificate/successor kernels, preserve synchronous admission, and retain real CPU charges and predecessor custody through cancellation and stale results. Consumer integration and native selection latency remain separately qualified.
+- **CPU PBR geometry admission (HAL380)** — Add CPU-only geometry preparation and successor certification with short Context begin/finish registration. Expose HAL-calculated input, additional-peak and additional-retained CPU cost preflight/receipts for one request-wide producer budget. Reuse the original source converter and R024 certificate/successor kernels, preserve synchronous admission, and retain real CPU charges and predecessor custody through cancellation and stale results. Consumer integration and native selection latency remain separately qualified.
 
 - **Explicit focus-request lifecycle** — Route ordinary widget `request_focus()` through the existing focus transition owner so old keyboard Capture is released before Blur and the new owner receives Focus. Restore native SplitPane divider keyboard resizing after pointer focus without changing panel-content focus, keyboard policy or widget APIs.
 
