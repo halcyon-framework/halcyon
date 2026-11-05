@@ -208,6 +208,11 @@ placement for every packet slot in one structural snapshot, in packet order. It
 has its own monotonic non-wrapping model revision and is valid only for the exact
 structural identity and packet count against which it was admitted.
 
+Structural and model revision monotonicity applies within their source lineage.
+The explicit independent whole-PBR-source replacement in §11.2 selects another
+already admitted immutable source domain; it does not rewrite these revisions or
+turn an old value into a successor in its original domain.
+
 `ModelPlacement3` is the reusable checked TRS render mechanism. It is not a
 semantic transform target: packet order does not name a figure, a root, a group,
 selection, or a scene. An application that supports transform interaction must
@@ -721,6 +726,12 @@ reusing a structural revision for changed packet count/order, resource
 generation, raster class, or ordinal is invalid. A lower structural revision is
 stale and cannot move requested or committed structural state backward.
 
+These comparisons remain mandatory for ordinary within-source publication.
+`Viewport3D::replace_pbr_scene` (§11.2) may explicitly select a different admitted
+complete-source HDR identity with its own snapshot and numerical revision. A
+still-live original snapshot may be selected again as part of that independent
+source; no artificial structural generation or historical chain is created.
+
 Resource and appearance leases are captured once by the structural snapshot and
 remain stable across model/view-only revisions. A topology, geometry,
 appearance, raster, or ordering change publishes a new structural snapshot or a
@@ -739,6 +750,12 @@ Reusing a model revision for changed placement content is invalid; a lower model
 revision cannot move requested or committed model state backward. Model-state
 publication is atomic and complete—there is no incremental placement patch,
 dirty-object command stream, hierarchy mutation, or in-place semantic update.
+
+Explicit independent source replacement selects the complete model belonging to
+that source's exact snapshot. Its numerical revision is not compared to the
+previous independent source's model revision. All model/snapshot association,
+packet-count, Context and source checks remain mandatory, and ordinary successor
+admission retains its original model-revision checks.
 
 The producer may compute the flat array from a retained hierarchy, skeletal
 system, physics result, or procedural model, but those owners remain outside the
@@ -1198,6 +1215,7 @@ A view renders only when at least one of the following changes:
 - requested view revision;
 - requested model revision;
 - requested structural revision/identity;
+- explicitly selected independent complete-PBR-source identity (§11.2);
 - referenced resource or appearance generation;
 - target compatibility key;
 - view activity; or
@@ -1253,6 +1271,35 @@ and content. Equal model revision requires the same complete model-state identit
 and content for that structure. Equal view revision requires the same immutable
 view descriptor. A lower semantic revision cannot replace a higher requested or
 committed value in its domain.
+
+**Binding narrow source-domain selection — the supervising technical reviewer, 2026-11-05.** Under JC's standing technical
+delegation, add exactly
+`Viewport3D::replace_pbr_scene(&mut self, scene:PbrScene3D, view_revision:Viewport3DViewRevision, view:ViewDescriptor3) -> PbrSourceResult3D<bool>`.
+This is explicit independent whole-source selection, alongside the unchanged
+within-source `request_pbr_scene`; it is not an automatic successor exception.
+The replacement must be a different strongly owned source Arc with a different
+producer-authored complete-scene HDR identity from the currently requested PBR
+source. Same-Arc or same-HDR-domain replacement refuses. A separately admitted,
+still-live immutable A may be explicitly selected after B, even when its own
+structural/model/HDR revisions are numerically equal to or lower than B's.
+
+Before requested state changes, the replacement must pass the original complete
+Context/Device/source and lease validation, snapshot/model packet closure,
+supported sample count and existing view-revision checks. Retired source or
+Context, foreign Context, invalid association or unsupported target/source must
+refuse truthfully. Equal view revision still requires identical view content;
+independent source selection is not a camera change. The original successor
+validators and their structural/model/HDR and independent direct/indirect
+generation checks remain unchanged on `request_pbr_scene`.
+
+The new ingress uses the existing complete requested-state, request-serial,
+target preparation and commit path. It retains the same viewport and compatible
+target, retires the old HAL372 occurrence without transferring progress, and
+requires the new source's matching extent for a subsequent reveal. An optional
+effect refusal preserves ordinary source eligibility. It adds no source registry,
+history map, renderer, clock, implicit revision synthesis, semantic source owner,
+or linked/domain writer grant. This selection is technical S1 authority, not
+source-test, backend, native or physical-visual acceptance.
 
 Request admission validates the complete atomic tuple. A model-state structural
 identity/count mismatch fails before requested target state or GPU state changes.
@@ -1338,6 +1385,16 @@ committed front remains compatible with the current target and lifecycle:
 
 The old image is truthful as the last committed revision. It must not be
 reported as the failed requested revision.
+
+For explicit independent PBR source replacement, the old compatible committed
+front remains attributed to its original complete source only as last-good until
+a real complete replacement front commits. Admission refusal changes neither
+requested nor committed state. A later preparation failure retains the failed
+replacement request and the truthful old committed source; it never relabels
+the old image as the newly selected source. Incompatible target/lifecycle or
+terminal Device withdrawal still follows §11.5, with queue-safe ownership and
+retirement under §11.6. No discarded reveal occurrence may be revived by an old
+source's late completion.
 
 Last-good state is target-local. Each `SurfaceId` independently owns its
 requested/committed tuple, dynamic storage, front, status, and failure. One

@@ -120,6 +120,33 @@ pub(crate) struct MaterialSnapshot3D {
 }
 
 impl MaterialSnapshot3D {
+    /// New independent-source admission must not reattach retired writable
+    /// resource generations. Existing captured readers keep their original
+    /// leases and last-good behavior; no successor rule is changed here.
+    pub(crate) fn validate_live_resources(
+        &self,
+        context: &Context3D,
+    ) -> Result<(), super::pbr::PbrError3D> {
+        if !context.same_resource_family(&self.context) {
+            return Err(Context3DError::ContextMismatch.into());
+        }
+        for packet in self.source.iter() {
+            match packet {
+                MaterialPacketSource3D::LegacyAppearance(packet) => {
+                    context.lease_geometry(packet.geometry())?;
+                    context.lease_appearance(packet.appearance())?;
+                }
+                MaterialPacketSource3D::PbrMaterial {
+                    geometry, material, ..
+                } => {
+                    context.lease_pbr_geometry(geometry)?;
+                    context.lease_pbr_material(material)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn source_packets(&self) -> &[MaterialPacketSource3D] {
         &self.source

@@ -637,6 +637,12 @@ impl Viewport3DRequestKind {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PbrSceneRequestIntent3D {
+    Successor,
+    IndependentReplacement,
+}
+
 #[derive(Clone)]
 enum RequestedSource3D {
     Legacy {
@@ -1252,6 +1258,23 @@ impl Viewport3D {
         view: ViewDescriptor3,
     ) -> Result<bool, super::material_api::PbrSourceError3D> {
         Ok(self.set_material_source(source.0, view_revision, view)?)
+    }
+
+    /// Explicitly select an independently admitted whole source with a different
+    /// producer HDR identity. Revisions remain scoped to their original lineage;
+    /// this does not relax the successor contract of `request_pbr_scene`.
+    pub fn replace_pbr_scene(
+        &mut self,
+        scene: super::material_api::PbrScene3D,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+    ) -> super::material_api::PbrSourceResult3D<bool> {
+        Ok(self.set_material_source_with_intent(
+            scene.0,
+            view_revision,
+            view,
+            PbrSceneRequestIntent3D::IndependentReplacement,
+        )?)
     }
 
     /// Queue an optional whole-current-source appearance. Timeline mutation is
@@ -2681,6 +2704,21 @@ impl Viewport3D {
         view_revision: Viewport3DViewRevision,
         view: ViewDescriptor3,
     ) -> Result<bool, super::pbr::PbrError3D> {
+        self.set_material_source_with_intent(
+            source,
+            view_revision,
+            view,
+            PbrSceneRequestIntent3D::Successor,
+        )
+    }
+
+    fn set_material_source_with_intent(
+        &mut self,
+        source: Arc<super::pbr::MaterialSceneSource3D>,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+        intent: PbrSceneRequestIntent3D,
+    ) -> Result<bool, super::pbr::PbrError3D> {
         use super::pbr::PbrError3D;
         #[cfg(any(test, feature = "test-harness"))]
         if let Some(t) = self.pbr_coarse_timing.as_mut() {
@@ -2706,6 +2744,19 @@ impl Viewport3D {
                 "private material source requires an unlinked ordinary flat viewport",
             ));
         }
+        if matches!(intent, PbrSceneRequestIntent3D::IndependentReplacement) {
+            let RequestedSource3D::Material(current) = &self.requested.source else {
+                return Err(PbrError3D::Association(
+                    "independent PBR replacement requires a current PBR source",
+                ));
+            };
+            if Arc::ptr_eq(current.source(), &source) || current.hdr.identity == source.hdr.identity
+            {
+                return Err(PbrError3D::Association(
+                    "independent PBR replacement requires a different source Arc and HDR identity",
+                ));
+            }
+        }
         #[cfg(any(test, feature = "test-harness"))]
         let validation_start = self.pbr_timing.as_ref().map(|_| std::time::Instant::now());
         #[cfg(any(test, feature = "test-harness"))]
@@ -2729,6 +2780,19 @@ impl Viewport3D {
             t.request_validation += start.elapsed();
         }
         let captured = validation?;
+        if matches!(intent, PbrSceneRequestIntent3D::IndependentReplacement) {
+            if !captured.matches(&self.context, &source) {
+                return Err(PbrError3D::Association(
+                    "independent PBR replacement Context/Device is not live",
+                ));
+            }
+            if source.model.placements.len() != source.snapshot.packets.len() {
+                return Err(PbrError3D::Association(
+                    "independent PBR replacement model/packet count mismatch",
+                ));
+            }
+            source.snapshot.validate_live_resources(&self.context)?;
+        }
         if view_revision < self.requested.view_revision {
             return Err(PbrError3D::Shader(
                 Viewport3DError::StaleViewRevision {
@@ -2746,7 +2810,9 @@ impl Viewport3D {
                 .to_string(),
             ));
         }
-        if let RequestedSource3D::Material(current) = &self.requested.source {
+        if let (PbrSceneRequestIntent3D::Successor, RequestedSource3D::Material(current)) =
+            (intent, &self.requested.source)
+        {
             super::pbr::MaterialSceneSource3D::validate_successor(current, &source)?;
             if source.hdr.identity != current.hdr.identity
                 || source.hdr.revision < current.hdr.revision
