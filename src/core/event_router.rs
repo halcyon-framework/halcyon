@@ -1840,7 +1840,12 @@ impl EventRouter {
                 }
             }
         } else if effects.focus_requested {
-            domain_state.focus_manager.set_focus(Some(widget_id));
+            self.request_focus_with_text_engine(
+                tree,
+                widget_id,
+                domain_state,
+                text_engine_ptr.map(|p| unsafe { &mut *p }),
+            );
         }
         if effects.keyboard_capture_requested {
             // SPEC-HAL-176 INV-176-MODE-2: A request_keyboard_capture

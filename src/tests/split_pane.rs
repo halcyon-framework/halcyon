@@ -510,3 +510,439 @@ fn split_pane_idle_separator_is_hidden_until_hover_or_active_state() {
         other => panic!("expected hovered SplitPane handle to be a rounded rect, got {other:?}"),
     }
 }
+
+mod explicit_focus {
+    use super::*;
+    use crate::core::app::app_root_overlay_input_tests::{
+        RecordingInputScreen, dispatch_physical_raw,
+    };
+    use crate::core::app::{AppContext, AppRoot, RetainedSceneTestHarness};
+    use crate::core::event::{
+        InteractionDomains, KeyCode, KeyState, PhysicalKeyCode, RawButtonState, RawInputEvent,
+    };
+    use crate::core::icon::IconRegistry;
+    use crate::core::input_fusion::InputFusion;
+    use crate::core::layout::FlexParams;
+    use crate::utils::id::TreeWidgetId;
+    use crate::widgets::{flex::Flex, screen_host::ScreenHost, text_field::TextField};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    struct Fixture {
+        tree: WidgetTree,
+        root: NodeId,
+        split: NodeId,
+        leading: NodeId,
+        field: NodeId,
+        domains: InteractionDomains,
+        app: AppRoot,
+        router: EventRouter,
+        fusion: InputFusion,
+        text: FontManagerTextEngine,
+        retained: RetainedSceneTestHarness,
+        time: Instant,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let split = tree.add_child(
+                root,
+                Box::new(SplitPane::horizontal(NodeId(0), NodeId(0))),
+                None,
+                0,
+            );
+            tree.set_flex(split, FlexParams::fixed(200.0));
+            let leading = tree.add_child(split, Box::new(HitTargetPane::new()), None, 0);
+            let trailing = tree.add_child(split, Box::new(HitTargetPane::new()), None, 1);
+            let pane = tree
+                .node_mut(split)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<SplitPane>()
+                .unwrap();
+            pane.leading = leading;
+            pane.trailing = trailing;
+            let field = tree.add_child(root, Box::new(TextField::new().with_text("kept")), None, 1);
+            let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+            app.push_screen(Box::new(RecordingInputScreen {
+                host: ScreenHost::new(),
+                events: Rc::new(RefCell::new(Vec::new())),
+            }));
+            let mut f = Self {
+                tree,
+                root,
+                split,
+                leading,
+                field,
+                domains: InteractionDomains::new(),
+                app,
+                router: EventRouter::new(),
+                fusion: InputFusion::new(),
+                text: FontManagerTextEngine::new(),
+                retained: RetainedSceneTestHarness::new(),
+                time: Instant::now(),
+            };
+            f.frame();
+            f
+        }
+
+        fn frame(&mut self) {
+            self.retained.frame_with_appearance(
+                &mut self.tree,
+                self.root,
+                Constraints::tight(Size::new(627.0, 280.0)),
+                &Theme::dark(),
+                &mut self.text,
+                &IconRegistry::new(&[]),
+                &self.domains,
+                WindowId::PRIMARY,
+            );
+        }
+
+        fn owner(&self, node: NodeId) -> TreeWidgetId {
+            self.tree.widget_id_for_node(node).unwrap()
+        }
+
+        fn width(&self) -> f32 {
+            self.tree.get_rect(self.leading).unwrap().width
+        }
+
+        fn center(&self, node: NodeId) -> Point {
+            let r = self.tree.get_absolute_paint_rect(node).unwrap();
+            Point::new(r.x + r.width * 0.5, r.y + r.height * 0.5)
+        }
+
+        fn divider(&self) -> Point {
+            let r = self.tree.get_absolute_paint_rect(self.leading).unwrap();
+            Point::new(r.x + r.width + HANDLE_THICKNESS * 0.5, r.y + 50.0)
+        }
+
+        fn next_time(&mut self) -> Instant {
+            // Distinct fresh clicks, without sleeping or exercising multi-click policy.
+            self.time += Duration::from_secs(1);
+            self.time
+        }
+
+        fn raw(&mut self, event: RawInputEvent) {
+            dispatch_physical_raw(
+                &mut self.app,
+                &mut self.tree,
+                &mut self.router,
+                self.domains.primary_state_mut(),
+                &mut self.fusion,
+                &mut self.text,
+                event,
+            );
+        }
+
+        fn button(&mut self, p: Point, down: bool) {
+            let time = self.next_time();
+            self.raw(RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: if down {
+                    RawButtonState::Pressed
+                } else {
+                    RawButtonState::Released
+                },
+                position: p,
+            });
+        }
+
+        fn click(&mut self, p: Point) {
+            self.button(p, true);
+            self.button(p, false);
+        }
+
+        fn key(&mut self, key: KeyCode) {
+            for state in [KeyState::Down, KeyState::Up] {
+                let time = self.next_time();
+                self.raw(RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    key_code: key.clone(),
+                    physical_key: PhysicalKeyCode::Unknown,
+                    reservation: None,
+                    state,
+                    repeat: false,
+                    modifiers: Modifiers::default(),
+                });
+            }
+        }
+
+        fn field_text(&self) -> &str {
+            self.tree
+                .node(self.field)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<TextField>()
+                .unwrap()
+                .text()
+        }
+
+        fn drag_divider(&mut self) {
+            let p = self.divider();
+            self.button(p, true);
+            assert_eq!(
+                self.domains.primary_state().focus_manager.focused(),
+                Some(self.owner(self.split))
+            );
+            assert_eq!(
+                self.domains
+                    .primary_state()
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE),
+                Some(self.owner(self.split))
+            );
+            assert_eq!(
+                self.domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Navigation
+            );
+            let moved = Point::new(p.x + 32.0, p.y);
+            let time = self.next_time();
+            self.raw(RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
+                time,
+                device: PointerDevice::Mouse,
+                position: moved,
+                delta: (32.0, 0.0),
+            });
+            self.button(moved, false);
+            assert_eq!(
+                self.domains
+                    .primary_state()
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE),
+                None
+            );
+            self.frame();
+        }
+    }
+
+    #[test]
+    fn hal_explicit_focus_request_splitpane_keyboard_lifecycle() {
+        let mut f = Fixture::new();
+        assert_eq!(f.width(), 312.0);
+        f.click(f.center(f.leading));
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), None);
+        f.key(KeyCode::Right);
+        f.frame();
+        assert_eq!(
+            f.width(),
+            312.0,
+            "panel content must not focus its SplitPane"
+        );
+
+        f.drag_divider();
+        assert_eq!(f.width(), 344.0);
+        f.key(KeyCode::Right);
+        f.frame();
+        assert_eq!(f.width(), 352.0, "routed Right requires real on_focus");
+
+        // The same-owner request is a lifecycle no-op and does not reset the ratio.
+        f.click(f.divider());
+        f.frame();
+        assert_eq!(f.width(), 352.0);
+        f.key(KeyCode::Right);
+        f.frame();
+        assert_eq!(f.width(), 360.0);
+    }
+
+    #[test]
+    fn hal_explicit_focus_request_capture_release() {
+        let mut f = Fixture::new();
+        f.click(f.center(f.field));
+        assert_eq!(
+            f.domains.primary_state().focus_manager.focused(),
+            Some(f.owner(f.field))
+        );
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        f.key(KeyCode::End);
+        f.key(KeyCode::Backspace);
+        assert_eq!(f.field_text(), "kep");
+
+        f.drag_divider();
+        assert_eq!(f.width(), 344.0);
+        f.key(KeyCode::Right);
+        f.frame();
+        assert_eq!(f.width(), 352.0);
+        assert_eq!(f.field_text(), "kep", "old editor must no longer own keys");
+
+        f.click(f.center(f.field));
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        f.key(KeyCode::End);
+        f.key(KeyCode::Backspace);
+        assert_eq!(
+            f.field_text(),
+            "ke",
+            "ordinary TextField Capture still edits"
+        );
+        let width = f.width();
+        f.key(KeyCode::Right);
+        f.frame();
+        assert_eq!(
+            f.width(),
+            width,
+            "blurred SplitPane must not receive editor keys"
+        );
+    }
+
+    #[test]
+    fn hal_explicit_focus_request_capture_release_lifecycle_order() {
+        type Lifecycle = (&'static str, &'static str, KeyboardAuthorityMode);
+        struct Probe {
+            id: WidgetInternalId,
+            name: &'static str,
+            capturable: bool,
+            events: Rc<RefCell<Vec<Lifecycle>>>,
+        }
+        impl WidgetDowncast for Probe {
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+        }
+        impl Widget for Probe {
+            fn id(&self) -> WidgetInternalId {
+                self.id
+            }
+            fn layout(
+                &mut self,
+                _cx: &mut LayoutContext,
+                _constraints: Constraints,
+                _children: &[NodeId],
+            ) -> LayoutResult {
+                LayoutResult::fit(Size::new(100.0, 50.0))
+            }
+            fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+            fn handle_event(
+                &mut self,
+                cx: &mut EventContext,
+                event: &Event,
+                phase: EventPhase,
+            ) -> bool {
+                if phase == EventPhase::Target
+                    && matches!(event, Event::Pointer(p) if p.kind == PointerEventKind::Down)
+                {
+                    cx.request_focus();
+                    if self.capturable {
+                        cx.request_keyboard_capture();
+                    }
+                    return true;
+                }
+                false
+            }
+            fn capture_eligible(&self) -> bool {
+                self.capturable
+            }
+            fn on_focus(&mut self, cx: &mut EventContext) {
+                self.events
+                    .borrow_mut()
+                    .push((self.name, "focus", cx.keyboard_mode));
+            }
+            fn on_blur(&mut self, cx: &mut EventContext) {
+                self.events
+                    .borrow_mut()
+                    .push((self.name, "blur", cx.keyboard_mode));
+            }
+            fn on_capture_enter(&mut self, cx: &mut EventContext) {
+                self.events
+                    .borrow_mut()
+                    .push((self.name, "enter", cx.keyboard_mode));
+            }
+            fn on_capture_leave(&mut self, cx: &mut EventContext) {
+                self.events
+                    .borrow_mut()
+                    .push((self.name, "leave", cx.keyboard_mode));
+            }
+        }
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::row()), None, 0);
+        let mut nodes = Vec::new();
+        for (name, capturable) in [("old", true), ("new", false)] {
+            nodes.push(tree.add_child(
+                root,
+                Box::new(Probe {
+                    id: WidgetInternalId::new(),
+                    name,
+                    capturable,
+                    events: Rc::clone(&events),
+                }),
+                None,
+                0,
+            ));
+        }
+        let mut domains = InteractionDomains::new();
+        let mut text = FontManagerTextEngine::new();
+        RetainedSceneTestHarness::new().frame_with_appearance(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(200.0, 50.0)),
+            &Theme::dark(),
+            &mut text,
+            &IconRegistry::new(&[]),
+            &domains,
+            WindowId::PRIMARY,
+        );
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let time = Instant::now();
+        for (step, node) in [nodes[0], nodes[1], nodes[1]].into_iter().enumerate() {
+            let r = tree.get_absolute_paint_rect(node).unwrap();
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time: time + Duration::from_secs(step as u64),
+                    pos: Point::new(r.x + r.width * 0.5, r.y + r.height * 0.5),
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: 1,
+                },
+                Some(root),
+                &mut text,
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+            let state = domains.primary_state();
+            assert_eq!(state.focus_manager.focused(), tree.widget_id_for_node(node));
+            if step == 0 {
+                assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Capture);
+                assert_eq!(
+                    &*events.borrow(),
+                    &[
+                        ("old", "focus", KeyboardAuthorityMode::Navigation),
+                        ("old", "enter", KeyboardAuthorityMode::Capture),
+                    ]
+                );
+                events.borrow_mut().clear();
+            } else {
+                assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+                assert_eq!(
+                    &*events.borrow(),
+                    &[
+                        ("old", "leave", KeyboardAuthorityMode::Navigation),
+                        ("old", "blur", KeyboardAuthorityMode::Navigation),
+                        ("new", "focus", KeyboardAuthorityMode::Navigation),
+                    ],
+                    "the repeated explicit request must not deliver another lifecycle"
+                );
+            }
+        }
+    }
+}

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Explicit focus-request lifecycle** — Route ordinary widget `request_focus()` through the existing focus transition owner so old keyboard Capture is released before Blur and the new owner receives Focus. Restore native SplitPane divider keyboard resizing after pointer focus without changing panel-content focus, keyboard policy or widget APIs.
+
 - **TreeView leaf activation (HAL371)** — Add `set_activation_callback(FnMut(u64))` for qualified same-leaf pointer release and framework-focused routed Enter. Keep stable node identity, headerless composition and existing selection/disclosure behavior; retire an armed body's pointer capture on parent Blur through an engine-checked descendant effect. Preserve PointerDriven keyboard restrictions and no-callback behavior. Consumer integration and native visual acceptance remain separate.
 
 - **Canonical native resize/render path** — Remove the retired gated resize diagnostic subsystem and its specialized renderer entrypoints under JC's 2026-11-04 owner order. Keep one ordinary resize/render path, existing surface custody and error handling, and the canonical HAL361 frame observer unchanged. No replacement diagnostic mode is introduced.
