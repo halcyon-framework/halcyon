@@ -838,6 +838,193 @@ fn treeview_body_hover_leave_clears_identity_hover_projection() {
 }
 
 #[test]
+fn tree_view_hover_invalidates_paint_without_layout() {
+    use crate::core::event::{
+        PointerDevice, RawInputEvent, UiInteractionPolicy, WheelDelta, WindowId,
+    };
+    use crate::core::math::{Point, RectF};
+    use crate::core::scene::SceneNode;
+    use crate::widgets::{disclosure_toggle::DisclosureToggle, tree_view::TreeViewBody};
+    use std::sync::Arc;
+
+    fn body(f: &TreeActivationFixture) -> &TreeViewBody {
+        f.tree
+            .node(f.body)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref()
+            .unwrap()
+    }
+    #[track_caller]
+    fn projection(f: &TreeActivationFixture, hovered: Option<u64>, dirty: bool) {
+        assert_eq!(body(f).test_hovered_node(), hovered);
+        assert_eq!(f.tree.node(f.body).unwrap().dirty_paint, dirty);
+        let scroll = f.tree.node(f.body).unwrap().parent.unwrap();
+        for id in [f.body, scroll, f.tree_node, f.root] {
+            assert!(
+                !f.tree.node(id).unwrap().dirty_layout,
+                "hover dirtied layout: {id:?}"
+            );
+        }
+    }
+    #[track_caller]
+    fn paint(f: &mut TreeActivationFixture, hovered: Option<u64>) -> Arc<[SceneNode]> {
+        f.frame();
+        projection(f, hovered, false);
+        let fragment = f.retained.local_fragment(f.owner(f.body)).unwrap();
+        let hover_color: crate::core::scene::Color = Theme::dark().colors.list.row_hover.into();
+        let bands: Vec<_> = fragment
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::Rect(rect) if rect.color == hover_color => Some(rect.rect),
+                _ => None,
+            })
+            .collect();
+        if let Some(id) = hovered {
+            let row = body(f)
+                .test_realized_row_probe_entries()
+                .into_iter()
+                .find(|row| row.row_id == id)
+                .unwrap();
+            let origin = f.tree.get_absolute_paint_rect(f.body).unwrap();
+            assert_eq!(
+                bands,
+                vec![RectF::new(
+                    origin.x,
+                    origin.y + row.rect.y,
+                    row.rect.width.max(origin.width),
+                    row.rect.height,
+                )],
+                "only the current row has a retained hover band"
+            );
+        } else {
+            assert!(
+                bands.is_empty(),
+                "old row hover survived the retained refresh"
+            );
+        }
+        fragment
+    }
+
+    let mut f = TreeActivationFixture::new(UiInteractionPolicy::NavigationAndCapture, false);
+    projection(&f, None, false);
+    let a = f.row_point(1);
+    let b = f.row_point(2);
+    f.move_to(a);
+    projection(&f, Some(1), true);
+    let old = paint(&mut f, Some(1));
+    f.move_to(b);
+    projection(&f, Some(2), true);
+    let new = paint(&mut f, Some(2));
+    assert!(!Arc::ptr_eq(&old, &new));
+
+    f.move_to(Point::new(b.x + 1.0, b.y + 1.0));
+    projection(&f, Some(2), false);
+    assert!(Arc::ptr_eq(&new, &paint(&mut f, Some(2))));
+    let rect = f.tree.get_absolute_paint_rect(f.body).unwrap();
+    let empty = Point::new(b.x, rect.y + rect.height - 2.0);
+    assert!(empty.y > b.y);
+    f.move_to(empty);
+    projection(&f, None, true);
+    let clean = paint(&mut f, None);
+    f.move_to(Point::new(empty.x + 1.0, empty.y));
+    projection(&f, None, false);
+    assert!(Arc::ptr_eq(&clean, &paint(&mut f, None)));
+
+    f.move_to(a);
+    projection(&f, Some(1), true);
+    paint(&mut f, Some(1));
+    // A real disclosure remains the target and owns its hover/click. Entering
+    // that child leaves the body, clearing the prior row without layout.
+    let disclosure = f
+        .tree
+        .children(f.body)
+        .into_iter()
+        .find(|id| {
+            f.tree
+                .node(*id)
+                .unwrap()
+                .widget
+                .as_any()
+                .is::<DisclosureToggle>()
+        })
+        .expect("mounted root disclosure");
+    let rect = f.tree.get_absolute_paint_rect(disclosure).unwrap();
+    f.move_to(Point::new(
+        rect.x + rect.width * 0.5,
+        rect.y + rect.height * 0.5,
+    ));
+    assert_eq!(
+        f.domains.primary_state().hovered_widget,
+        Some(f.owner(disclosure))
+    );
+    projection(&f, None, true);
+    paint(&mut f, None);
+    assert!(f.view().selection_state().selected_keys.is_empty());
+    assert!(f.pending.borrow().is_empty());
+
+    f.move_to(a);
+    projection(&f, Some(1), true);
+    paint(&mut f, Some(1));
+    let neighbor = f.tree.get_absolute_paint_rect(f.neighbor).unwrap();
+    let outside = Point::new(neighbor.x + 80.0, neighbor.y + neighbor.height * 0.5);
+    f.move_to(outside); // The router invokes the actual body's hover-leave lifecycle.
+    projection(&f, None, true);
+    let clean = paint(&mut f, None);
+    f.move_to(outside);
+    projection(&f, None, false);
+    assert!(Arc::ptr_eq(&clean, &paint(&mut f, None)));
+
+    // Reuse the same composite with enough real rows to scroll, settle that
+    // geometry, then require the next hover to use the newly realized identity.
+    f.view_mut().set_tree_data(
+        (0..30)
+            .map(|id| NodeMeta {
+                node_id: id,
+                parent_index: None,
+                depth: 0,
+                has_children: false,
+                label: format!("Row {id}"),
+            })
+            .collect(),
+    );
+    let owner = f.owner(f.tree_node);
+    f.tree.mark_layout_dirty_by_widget_id(owner);
+    f.frame();
+    let position = f.row_point(1);
+    f.move_to(position);
+    f.frame();
+    f.raw(RawInputEvent::PointerWheel {
+        window_id: WindowId::PRIMARY,
+        time: std::time::Instant::now(),
+        device: PointerDevice::Mouse,
+        delta: WheelDelta::Pixels(0.0, -84.0),
+        position,
+    });
+    {
+        let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
+        f.tree.update_scroll_animations(1.0 / 60.0);
+    }
+    pre_layout_sync_scroll_to_lists(&mut f.tree);
+    f.frame();
+    let offset = f.view().hts_handle().borrow().scroll_offset();
+    assert!(offset > 0.0);
+    let row = body(&f)
+        .test_realized_row_probe_entries()
+        .into_iter()
+        .find(|row| row.rect.y > 0.0 && row.row_id != 1)
+        .unwrap();
+    let origin = f.tree.get_absolute_paint_rect(f.body).unwrap();
+    f.move_to(Point::new(
+        origin.x + 80.0,
+        origin.y + row.rect.y + (offset as f32 * 0.5).min(row.rect.height * 0.25),
+    ));
+    projection(&f, Some(row.row_id), true);
+    paint(&mut f, Some(row.row_id));
+}
+
+#[test]
 fn hidden_treeview_header_moves_owned_body_to_top_edge() {
     let _guard = LayoutAuthorityGuard::enter();
     let mut tree_view = make_tree_view(build_simple_tree());

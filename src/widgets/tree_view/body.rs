@@ -1261,13 +1261,14 @@ impl Widget for TreeViewBody {
                     let hit_vi = self.hit_test_row(local_y);
                     let hit_node = hit_vi.map(|vi| self.visible_rows[vi].node_id);
 
-                    // Hover tracking (mirrors List::handle_event Move arm). Rendering is
-                    // input-driven (FrameReason::Input), so updating the field is enough —
-                    // the input frame repaints and paint reads core.hovered_node.
+                    // PM-018: an input frame does not invalidate retained paint.
+                    // Only a changed row identity dirties this body's fragment.
                     {
                         let mut core = self.core.borrow_mut();
                         if core.hovered_node != hit_node {
                             core.hovered_node = hit_node;
+                            drop(core);
+                            cx.invalidate_paint();
                         }
                     }
 
@@ -1434,7 +1435,7 @@ impl Widget for TreeViewBody {
         if core.hovered_node.is_some() {
             core.hovered_node = None;
             drop(core);
-            cx.invalidate_layout();
+            cx.invalidate_paint();
         }
     }
 
