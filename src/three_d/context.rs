@@ -436,7 +436,7 @@ pub enum Context3DError {
 }
 
 #[derive(Clone)]
-struct ContextId(Arc<ContextIdentity>);
+pub(super) struct ContextId(Arc<ContextIdentity>);
 
 #[derive(Debug)]
 struct ContextIdentity;
@@ -446,7 +446,7 @@ impl ContextId {
         Self(Arc::new(ContextIdentity))
     }
 
-    fn same_as(&self, other: &Self) -> bool {
+    pub(super) fn same_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
@@ -854,6 +854,40 @@ pub(super) struct DynamicStorageLease3D {
     dynamic_object_capacity: u64,
     dynamic_storage_slots: u32,
     retained_cpu_bytes: u64,
+}
+
+// UI-owned retirement of a CPU proof charge. The worker carries only the inert
+// ticket, never this node, lease, Context or accounting owner. One node is charged
+// and allocated at begin; retirement itself performs no allocation.
+pub(super) struct NormalCpuPendingCharge3D {
+    ticket: Weak<()>,
+    _charge: DynamicStorageLease3D,
+    next: Option<Box<NormalCpuPendingCharge3D>>,
+}
+
+#[derive(Default)]
+struct NormalCpuRetirements3D {
+    head: Option<Box<NormalCpuPendingCharge3D>>,
+}
+
+impl NormalCpuRetirements3D {
+    fn collect(&mut self) {
+        let mut at = self.head.take();
+        while let Some(mut node) = at {
+            at = node.next.take();
+            if node.ticket.strong_count() != 0 {
+                node.next = self.head.take();
+                self.head = Some(node);
+            }
+        }
+    }
+}
+impl Drop for NormalCpuRetirements3D {
+    fn drop(&mut self) {
+        while let Some(mut node) = self.head.take() {
+            self.head = node.next.take();
+        }
+    }
 }
 
 impl Drop for DynamicStorageLease3D {
@@ -1625,6 +1659,7 @@ struct Context3DCore {
     mip_programs: Mutex<[Weak<super::raster::PbrProgram3D>; 8]>,
     viewport_accounting: Arc<ViewportAccounting>,
     dynamic_state_accounting: Arc<DynamicStateAccounting>,
+    normal_cpu_retirements: Mutex<NormalCpuRetirements3D>,
     pending_work_accounting: Arc<PendingWorkAccounting>,
     domain_metadata_accounting: Arc<DomainMetadataAccounting>,
     #[cfg(test)]
@@ -1738,6 +1773,7 @@ impl Context3D {
                 mip_programs: Mutex::new(std::array::from_fn(|_| Weak::new())),
                 viewport_accounting: Arc::new(ViewportAccounting::default()),
                 dynamic_state_accounting: Arc::new(DynamicStateAccounting::default()),
+                normal_cpu_retirements: Mutex::new(NormalCpuRetirements3D::default()),
                 pending_work_accounting: Arc::new(PendingWorkAccounting::default()),
                 domain_metadata_accounting: Arc::new(DomainMetadataAccounting::default()),
                 #[cfg(test)]
@@ -1848,6 +1884,41 @@ impl Context3D {
 
     pub fn same_resource_family(&self, other: &Self) -> bool {
         self.core.id.same_as(&other.core.id)
+    }
+
+    pub(super) fn normal_cpu_issuer(&self) -> ContextId {
+        self.core.id.clone()
+    }
+
+    pub(super) fn collect_normal_cpu_charges(&self) {
+        let mut retired = match self.core.normal_cpu_retirements.lock() {
+            Ok(held) => held,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        retired.collect();
+    }
+
+    pub(super) fn reserve_normal_cpu_charge(
+        &self,
+        bytes: u64,
+        ticket: Weak<()>,
+    ) -> Result<Box<NormalCpuPendingCharge3D>, Context3DError> {
+        let charge = self.reserve_dynamic_storage(0, 0, 1, bytes)?;
+        Ok(Box::new(NormalCpuPendingCharge3D {
+            ticket,
+            _charge: charge,
+            next: None,
+        }))
+    }
+
+    pub(super) fn retire_normal_cpu_charge(&self, mut node: Box<NormalCpuPendingCharge3D>) {
+        let mut retired = match self.core.normal_cpu_retirements.lock() {
+            Ok(held) => held,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        node.next = retired.head.take();
+        retired.head = Some(node);
+        retired.collect();
     }
 
     pub fn matches_gpu_resources(&self, gpu: &GpuResources) -> bool {
@@ -2060,6 +2131,7 @@ impl Context3D {
         dynamic_storage_slots: u32,
         retained_cpu_bytes: u64,
     ) -> Result<DynamicStorageLease3D, Context3DError> {
+        self.collect_normal_cpu_charges();
         let mut state = self
             .core
             .dynamic_state_accounting
@@ -2420,6 +2492,7 @@ impl Context3D {
     }
 
     pub fn resource_usage(&self) -> Result<ResourceUsage3D, Context3DError> {
+        self.collect_normal_cpu_charges();
         let mut usage = self.registry()?.usage()?;
         usage.resident_geometry_bytes = self.core.geometry_gpu_accounting.resident_bytes();
         usage.admitted_shader_modules = self.core.appearance_module_accounting.resident_modules();
@@ -4908,7 +4981,7 @@ fn add_record_usage(
     Ok(())
 }
 
-fn validate_policy_budget(
+pub(super) fn validate_policy_budget(
     budget: PolicyBudget3D,
     requested: u64,
     maximum: u64,

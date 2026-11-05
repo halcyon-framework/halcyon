@@ -17,6 +17,7 @@ pub(crate) mod mip_sampling;
 mod material_api;
 pub(crate) mod math;
 mod navigation;
+mod normal_cpu;
 #[allow(dead_code)]
 pub(crate) mod pbr;
 mod raster;
@@ -304,19 +305,20 @@ pub(crate) use geometry::{CanonicalGeometryBytes, CanonicalIndexFormat};
 #[cfg(any(test, feature = "test-harness"))]
 pub use hdr::HdrRenderTiming3D;
 pub use material_api::{
-    PbrAlphaMode3D, PbrDirectDescriptor3D, PbrDirectSource3D, PbrDirectionalLight3D, PbrDrawPacket3D,
-    PbrEnvironment3D, PbrEnvironmentAsset3D, PbrEnvironmentInput3D, PbrEnvironmentRole3D,
-    PbrFrameCertificate3D, PbrGeometry3D, PbrGeometryDescriptor3D, PbrGi3D, PbrGiDependencies3D,
-    PbrGiDescriptor3D, PbrHdrSource3D, PbrImageOrigin3D, PbrIndirectDescriptor3D, PbrIndirectSource3D,
-    PbrMaterial3D, PbrMaterialDescriptor3D, PbrMaterialRoles3D, PbrMipChain3D, PbrMipChainDescriptor3D,
-    PbrMipGenerator3D, PbrMipLevel3D, PbrMipMin3D, PbrMipProvenance3D, PbrMipRole3D, PbrMipSampler3D,
-    PbrMipSamplerDescriptor3D, PbrModelState3D, PbrNormalBox3D, PbrNormalCell3D, PbrNormalCertificate3D,
-    PbrNormalException3D, PbrNormalWitness3D, PbrOriginalGeometry3D, PbrOriginalHandedness3D,
-    PbrOriginalIdentity3D, PbrOriginalVertex3D, PbrPointLight3D, PbrProducerEvidence3D, PbrRequiredRoles3D,
-    PbrRoleBinding3D, PbrSamplingFamily3D, PbrScene3D, PbrSceneDescriptor3D, PbrSmoothSingularity3D,
-    PbrSnapshot3D, PbrSourceError3D, PbrSourceReflectionAxis3D, PbrSourceResult3D, PbrSpotLight3D,
-    PbrTangentProvenance3D, PbrTextureRole3D, PbrTransportInput3D, PbrTriangleCertificate3D, PbrVertex3D,
-    PbrViewportTuple3D,
+    PbrAlphaMode3D, PbrDirectDescriptor3D, PbrDirectSource3D, PbrDirectionalLight3D,
+    PbrDrawPacket3D, PbrEnvironment3D, PbrEnvironmentAsset3D, PbrEnvironmentInput3D,
+    PbrEnvironmentRole3D, PbrFrameCertificate3D, PbrGeometry3D, PbrGeometryDescriptor3D, PbrGi3D,
+    PbrGiDependencies3D, PbrGiDescriptor3D, PbrHdrSource3D, PbrImageOrigin3D,
+    PbrIndirectDescriptor3D, PbrIndirectSource3D, PbrMaterial3D, PbrMaterialDescriptor3D,
+    PbrMaterialRoles3D, PbrMipChain3D, PbrMipChainDescriptor3D, PbrMipGenerator3D, PbrMipLevel3D,
+    PbrMipMin3D, PbrMipProvenance3D, PbrMipRole3D, PbrMipSampler3D, PbrMipSamplerDescriptor3D,
+    PbrModelState3D, PbrNormalBox3D, PbrNormalCell3D, PbrNormalCertificate3D, PbrNormalException3D,
+    PbrNormalWitness3D, PbrOriginalGeometry3D, PbrOriginalHandedness3D, PbrOriginalIdentity3D,
+    PbrOriginalVertex3D, PbrPointLight3D, PbrProducerEvidence3D, PbrRequiredRoles3D,
+    PbrRoleBinding3D, PbrSamplingFamily3D, PbrScene3D, PbrSceneDescriptor3D,
+    PbrSmoothSingularity3D, PbrSnapshot3D, PbrSourceError3D, PbrSourceReflectionAxis3D,
+    PbrSourceResult3D, PbrSpotLight3D, PbrTangentProvenance3D, PbrTextureRole3D,
+    PbrTransportInput3D, PbrTriangleCertificate3D, PbrVertex3D, PbrViewportTuple3D,
 };
 pub use math::{
     LocalPoint3, LocalRay3, LocalVector3, Math3DError, ModelPlacement3, Orientation3,
@@ -329,6 +331,11 @@ pub use navigation::{
     CameraNavigationPolicy3, CameraNavigationPolicyDescriptor3, CameraPointerBindings3,
     CameraPointerOperation3, CameraState3, CameraWheelOperation3, FlyKeyBindings3,
     FlyMotionOperation3,
+};
+pub use normal_cpu::{
+    PbrNormalCpuProofError3D, PbrNormalCpuProofErrorKind3D, PbrNormalCpuProofJob3D,
+    PbrNormalCpuProofPending3D, PbrNormalCpuProofPrepared3D, PbrNormalCpuProofResult3D,
+    PbrNormalCpuProofSource3D,
 };
 #[cfg(any(test, feature = "test-harness"))]
 pub use raster::PbrPreparationTiming3D;

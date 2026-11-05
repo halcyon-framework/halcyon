@@ -613,18 +613,36 @@ impl PbrMipChainDescriptor3D {
         &self,
         prior: Option<&m::MipChainSource3D>,
     ) -> PbrSourceResult3D<m::MipChainSource3D> {
+        self.private_reusing_cpu(prior, &m::NormalCpuControl3D::synchronous())
+            .map_err(|e| e.synchronous().into())
+    }
+    pub(super) fn private_reusing_cpu(
+        &self,
+        prior: Option<&m::MipChainSource3D>,
+        control: &m::NormalCpuControl3D<'_>,
+    ) -> Result<m::MipChainSource3D, m::NormalCpuFailure3D> {
+        control.checkpoint()?;
         if let Some(old) = prior {
             let a = &self.provenance;
             let b = &old.provenance;
-            if old.role == self.role.into()
+            let mut same_levels = old.role == self.role.into()
                 && old.format == self.format
                 && Arc::ptr_eq(&old.texels, &self.texels)
                 && Arc::ptr_eq(&b.original, &a.original)
                 && std::sync::Weak::ptr_eq(&b.derived, &a.derived)
-                && old.levels.len() == self.levels.len()
-                && old.levels.iter().zip(self.levels.iter()).all(|(x, y)| {
-                    (x.width, x.height, x.offset, x.bytes) == (y.width, y.height, y.offset, y.bytes)
-                })
+                && old.levels.len() == self.levels.len();
+            if same_levels {
+                for (x, y) in old.levels.iter().zip(self.levels.iter()) {
+                    control.checkpoint()?;
+                    if (x.width, x.height, x.offset, x.bytes)
+                        != (y.width, y.height, y.offset, y.bytes)
+                    {
+                        same_levels = false;
+                        break;
+                    }
+                }
+            }
+            if same_levels
                 && (
                     a.image_identity,
                     a.content_revision,
@@ -655,21 +673,35 @@ impl PbrMipChainDescriptor3D {
                 return Ok(old.clone());
             }
         }
-        self.private()
+        self.private_cpu(control)
     }
     fn private(&self) -> PbrSourceResult3D<m::MipChainSource3D> {
+        self.private_cpu(&m::NormalCpuControl3D::synchronous())
+            .map_err(|e| e.synchronous().into())
+    }
+    fn private_cpu(
+        &self,
+        control: &m::NormalCpuControl3D<'_>,
+    ) -> Result<m::MipChainSource3D, m::NormalCpuFailure3D> {
+        let mut levels = Vec::new();
+        levels.try_reserve_exact(self.levels.len()).map_err(|_| {
+            p::PbrError3D::Association("bounded source adapter storage unavailable")
+        })?;
+        for l in self.levels.iter() {
+            control.checkpoint()?;
+            levels.push(m::MipLevel3D {
+                width: l.width,
+                height: l.height,
+                offset: l.offset,
+                bytes: l.bytes,
+            });
+        }
         let p = &self.provenance;
         Ok(m::MipChainSource3D {
             role: self.role.into(),
             format: self.format,
             texels: self.texels.clone(),
-            levels: convert_slice(&self.levels, |l| m::MipLevel3D {
-                width: l.width,
-                height: l.height,
-                offset: l.offset,
-                bytes: l.bytes,
-            })?
-            .into(),
+            levels: levels.into(),
             provenance: Arc::new(m::ChainProvenance3D {
                 image_identity: p.image_identity,
                 content_revision: p.content_revision,
@@ -722,9 +754,9 @@ impl From<PbrMipSamplerDescriptor3D> for m::MipSamplerSource3D {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PbrMipChain3D(m::MipChainHandle3D);
+pub struct PbrMipChain3D(pub(super) m::MipChainHandle3D);
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PbrMipSampler3D(m::MipSamplerHandle3D);
+pub struct PbrMipSampler3D(pub(super) m::MipSamplerHandle3D);
 impl PbrMipChain3D {
     pub fn resource_generation(&self) -> (u32, u64) {
         self.0.0.slot_generation()

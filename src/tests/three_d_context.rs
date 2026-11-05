@@ -2346,9 +2346,7 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
             let source = super::three_d_viewport::r025_source(&context, 1, kind, 1.0);
             let direct = source.direct.as_ref().unwrap();
             let (initial, basis) = direct
-                .prepare_frame_with_qualified_source(
-                    &source, view, origin, 32, 32, None, None,
-                )
+                .prepare_frame_with_qualified_source(&source, view, origin, 32, 32, None, None)
                 .unwrap();
             let basis = basis.unwrap();
             assert_frame(
@@ -2422,13 +2420,21 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
                     // nearest-rank p95 (the final sample for this small fixture).
                     ((values[7] + values[8]) as f64 / 2.0, values[15])
                 });
-                std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-                    "R025_CLIP_CPU kind={kind} mode={mode} profile={} samples={} \
+                std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!(
+                        "R025_CLIP_CPU kind={kind} mode={mode} profile={} samples={} \
                      columns=outer_ns,receivers_ns,other_ns,body_ns \
                      rows={rows:?} median_p95={summaries:?}\n",
-                    if cfg!(debug_assertions) { "debug" } else { "release" },
-                    rows.len(),
-                )).unwrap();
+                        if cfg!(debug_assertions) {
+                            "debug"
+                        } else {
+                            "release"
+                        },
+                        rows.len(),
+                    ),
+                )
+                .unwrap();
             }
         }
         let reheader = |hdr, samples| MaterialSceneSource3D {
@@ -2779,6 +2785,784 @@ fn appearance(source: &str) -> AppearanceSourceDescriptor {
 
 fn cpu_context(policy: PolicyLimits3D, generation_ceiling: u64) -> Context3D {
     Context3D::new_cpu_only_for_test(policy, generation_ceiling).unwrap()
+}
+
+mod hal373_fixture {
+    use super::*;
+    use crate::three_d::*;
+    use std::sync::Arc;
+
+    pub fn input(image: u64) -> PbrNormalCpuProofSource3D {
+        let source = super::r028_normal_fixture::constant(image, 2, 2);
+        let policy = PbrMipSamplerDescriptor3D {
+            identity: image + 1,
+            revision: 1,
+            image_identity: image,
+            image_revision: 1,
+            u: SamplerAddressMode::ClampToEdge,
+            v: SamplerAddressMode::ClampToEdge,
+            mag: SamplerFilterMode::Linear,
+            min: PbrMipMin3D::LinearMipLinear,
+            extent: [2, 2],
+        };
+        let cells = super::r028_normal_fixture::cells(&source, policy.into());
+        let provenance = &source.provenance;
+        PbrNormalCpuProofSource3D {
+            identity: image + 2,
+            revision: 1,
+            source: Arc::new(PbrMipChainDescriptor3D {
+                role: PbrMipRole3D::Normal,
+                format: source.format,
+                levels: source
+                    .levels
+                    .iter()
+                    .map(|l| PbrMipLevel3D {
+                        width: l.width,
+                        height: l.height,
+                        offset: l.offset,
+                        bytes: l.bytes,
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+                texels: source.texels.clone(),
+                provenance: PbrMipProvenance3D {
+                    image_identity: provenance.image_identity,
+                    content_revision: provenance.content_revision,
+                    producer_identity: provenance.producer_identity,
+                    producer_revision: provenance.producer_revision,
+                    generator_identity: provenance.generator_identity,
+                    generator_revision: provenance.generator_revision,
+                    generator: PbrMipGenerator3D::RecursiveStoredAreaR028V1,
+                    origin: PbrImageOrigin3D::TopLeft,
+                    uv_set: provenance.uv_set,
+                    work: provenance.work,
+                    error_bound: provenance.error_bound,
+                    original: provenance.original.clone(),
+                    derived: provenance.derived.clone(),
+                },
+            }),
+            policy,
+            normal_scale_bits: 1.0f32.to_bits(),
+            cells,
+            maximum_work: 1_000_000,
+            maximum_metadata_bytes: 65_536,
+            default: PbrNormalWitness3D {
+                direction: [1.0, 0.0, 0.0],
+                lower: 0.003,
+            },
+            exceptions: Arc::from([]),
+        }
+    }
+    pub fn legacy(
+        raw: &PbrNormalCpuProofSource3D,
+        sampler: &PbrMipSampler3D,
+    ) -> PbrNormalCertificate3D {
+        PbrNormalCertificate3D {
+            identity: raw.identity,
+            revision: raw.revision,
+            source: raw.source.clone(),
+            sampler: sampler.clone(),
+            policy: raw.policy,
+            normal_scale_bits: raw.normal_scale_bits,
+            cells: raw.cells,
+            maximum_work: raw.maximum_work,
+            maximum_metadata_bytes: raw.maximum_metadata_bytes,
+            default: raw.default,
+            exceptions: raw.exceptions.clone(),
+        }
+    }
+    // Independent copy of the pre-refactor canonical byte ordering. This is an
+    // oracle in tests, never a producer credential or a production checker.
+    pub fn original_digest(raw: &PbrNormalCpuProofSource3D, sampler: &PbrMipSampler3D) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"R028 common-UV domain corners v1");
+        let p = &raw.source.provenance;
+        let (slot, generation) = sampler.resource_generation();
+        for n in [
+            raw.identity,
+            raw.revision,
+            p.image_identity,
+            p.content_revision,
+            p.producer_identity,
+            p.producer_revision,
+            p.generator_identity,
+            p.generator_revision,
+            p.work,
+            p.error_bound.to_bits(),
+            u64::from(p.uv_set),
+            u64::from(slot),
+            generation,
+            raw.policy.identity,
+            raw.policy.revision,
+            raw.policy.image_identity,
+            raw.policy.image_revision,
+            u64::from(raw.policy.extent[0]),
+            u64::from(raw.policy.extent[1]),
+            raw.policy.u as u64,
+            raw.policy.v as u64,
+            raw.policy.mag as u64,
+            raw.policy.min as u64,
+            u64::from(raw.normal_scale_bits),
+            raw.cells,
+            raw.maximum_work,
+            raw.maximum_metadata_bytes,
+        ] {
+            h.update(n.to_le_bytes());
+        }
+        for level in raw.source.levels.iter() {
+            for n in [
+                u64::from(level.width),
+                u64::from(level.height),
+                level.offset,
+                level.bytes,
+            ] {
+                h.update(n.to_le_bytes());
+            }
+        }
+        h.update(&p.original);
+        h.update(&raw.source.texels);
+        let witness = |h: &mut Sha256, w: PbrNormalWitness3D| {
+            for x in w.direction.into_iter().chain([w.lower]) {
+                h.update(x.to_bits().to_le_bytes());
+            }
+        };
+        witness(&mut h, raw.default);
+        h.update((raw.exceptions.len() as u64).to_le_bytes());
+        for e in raw.exceptions.iter() {
+            let c = e.cell;
+            for x in [
+                c.mag as u64,
+                c.linear as u64,
+                u64::from(c.lower),
+                u64::from(c.upper),
+                u64::from(c.u),
+                u64::from(c.v),
+                u64::from(c.u_choice),
+                u64::from(c.v_choice),
+                e.leaves.len() as u64,
+            ] {
+                h.update(x.to_le_bytes());
+            }
+            for leaf in e.leaves.iter() {
+                h.update(leaf.path.to_le_bytes());
+                h.update([leaf.depth]);
+                witness(&mut h, leaf.witness);
+            }
+        }
+        h.finalize().into()
+    }
+    pub fn prepared(raw: PbrNormalCpuProofSource3D) -> PbrNormalCpuProofPrepared3D {
+        PbrNormalCpuProofPrepared3D::prepare(
+            raw,
+            8 * 1024 * 1024,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap()
+    }
+    pub fn verify(job: PbrNormalCpuProofJob3D) -> PbrNormalCpuProofResult3D {
+        std::thread::spawn(move || job.verify(Arc::new(std::sync::atomic::AtomicBool::new(false))))
+            .join()
+            .unwrap()
+            .unwrap()
+    }
+    pub fn settled(context: &Context3D) -> u64 {
+        context.resource_usage().unwrap(); // Existing owner collects settled retirements.
+        context
+            .dynamic_state_accounting_for_test()
+            .unwrap()
+            .retained_cpu_bytes
+    }
+}
+
+#[test]
+fn hal373_cpu_normal_source_full_handoff_matches_original() {
+    use crate::three_d::*;
+    use hal373_fixture as f;
+    fn cpu_only<T: Send + Sync>() {}
+    cpu_only::<PbrNormalCpuProofSource3D>();
+    cpu_only::<PbrNormalCpuProofPrepared3D>();
+    cpu_only::<PbrNormalCpuProofJob3D>();
+    cpu_only::<PbrNormalCpuProofResult3D>();
+    cpu_only::<PbrNormalCpuProofError3D>();
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let raw = f::input(373001);
+    let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
+    let original = context
+        .admit_pbr_certified_normal_chain(
+            raw.source.clone(),
+            &sampler,
+            1.0,
+            f::legacy(&raw, &sampler),
+            None,
+        )
+        .unwrap();
+    let expected = context.normal_cpu_chain_for_test(&original);
+    let golden = f::original_digest(&raw, &sampler);
+    assert_eq!(expected.1, golden);
+    assert!(expected.3, "the fixture really contains negative blue");
+    let prepared = f::prepared(raw);
+    let before = context.resource_usage().unwrap();
+    let started = std::time::Instant::now();
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
+        .unwrap();
+    let begin_time = started.elapsed();
+    assert_eq!(
+        before,
+        context.resource_usage().unwrap(),
+        "pending is not a registered source"
+    );
+    assert!(f::settled(&context) >= prepared.storage_for_test().1);
+    let result = f::verify(job);
+    let observed = result.observation_for_test();
+    assert_eq!(
+        observed.0, expected.0,
+        "all integer/f64 summary bits and work"
+    );
+    assert_eq!(observed.1, golden, "original canonical byte stream");
+    let started = std::time::Instant::now();
+    let chain = context
+        .finish_pbr_normal_cpu_proof(pending, result, &sampler, None)
+        .unwrap();
+    let finish_time = started.elapsed();
+    let admitted = context.normal_cpu_chain_for_test(&chain);
+    assert_eq!(
+        (admitted.0, admitted.1, admitted.3),
+        (expected.0, expected.1, expected.3)
+    );
+    assert_eq!(
+        admitted.2, observed.2,
+        "the actual private captures survived finish"
+    );
+    assert_eq!(f::settled(&context), 0);
+    eprintln!(
+        "HAL373 CPU fixture UI begin={begin_time:?} finish={finish_time:?}; no native responsiveness inference"
+    );
+}
+
+#[test]
+fn hal373_cpu_normal_source_nested_size_seal_and_quota() {
+    use crate::three_d::*;
+    use hal373_fixture as f;
+    use std::sync::Arc;
+    let mut raw = f::input(373010);
+    raw.maximum_metadata_bytes = 0; // Untrusted claim is NOT the size seal.
+    let leaf = PbrNormalBox3D {
+        path: 0,
+        depth: 0,
+        witness: raw.default,
+    };
+    let cell = PbrNormalCell3D {
+        mag: true,
+        linear: true,
+        lower: 0,
+        upper: 0,
+        u: 0,
+        v: 0,
+        u_choice: 0,
+        v_choice: 0,
+    };
+    let shared: Arc<[PbrNormalBox3D]> = vec![leaf; 8].into();
+    raw.exceptions = vec![
+        PbrNormalException3D {
+            cell,
+            leaves: shared.clone(),
+        },
+        PbrNormalException3D {
+            cell,
+            leaves: shared.clone(),
+        },
+    ]
+    .into();
+    let same = f::prepared(raw.clone());
+    let mut distinct = raw.clone();
+    distinct.exceptions = vec![
+        PbrNormalException3D {
+            cell,
+            leaves: shared.clone(),
+        },
+        PbrNormalException3D {
+            cell,
+            leaves: vec![leaf; 8].into(),
+        },
+    ]
+    .into();
+    let different = f::prepared(distinct);
+    let allocation = 8 * std::mem::size_of::<PbrNormalBox3D>() + 2 * std::mem::size_of::<usize>();
+    assert_eq!(
+        different.storage_for_test().0 - same.storage_for_test().0,
+        allocation as u64
+    );
+    assert_eq!(
+        different.storage_for_test().1 - same.storage_for_test().1,
+        allocation as u64
+    );
+    let limit = different.storage_for_test().1 * 2;
+    let mut expanded = raw;
+    let huge = vec![leaf; limit as usize / std::mem::size_of::<PbrNormalBox3D>() + 1];
+    expanded.exceptions = vec![
+        PbrNormalException3D {
+            cell,
+            leaves: shared,
+        },
+        PbrNormalException3D {
+            cell,
+            leaves: huge.into(),
+        },
+    ]
+    .into();
+    let error = PbrNormalCpuProofPrepared3D::prepare(
+        expanded,
+        limit,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Capacity);
+    assert_eq!(error.work(), 0);
+    // A malformed producer Weak still holds its allocation after the last
+    // strong reference dies. Size qualification precedes mathematical refusal.
+    let mut weak_raw = f::input(373012);
+    let ordinary = f::prepared(weak_raw.clone());
+    let foreign: Arc<[u8]> = vec![0; 4096].into();
+    let mut source = (*weak_raw.source).clone();
+    source.provenance.derived = Arc::downgrade(&foreign);
+    weak_raw.source = Arc::new(source);
+    drop(foreign);
+    let foreign_weak = f::prepared(weak_raw.clone());
+    assert_eq!(
+        foreign_weak.storage_for_test().0 - ordinary.storage_for_test().0,
+        4096 + (2 * std::mem::size_of::<usize>()) as u64
+    );
+    let error = PbrNormalCpuProofPrepared3D::prepare(
+        weak_raw,
+        ordinary.storage_for_test().1,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Capacity);
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_retained_dynamic_cpu_bytes = 1;
+    let context = cpu_context(policy, u64::MAX);
+    let raw = f::input(373011);
+    let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
+    let prepared = f::prepared(raw);
+    let captures = prepared.storage_for_test().2;
+    let error = match context.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None) {
+        Err(e) => e,
+        Ok(_) => panic!("unqualified source custody"),
+    };
+    assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Capacity);
+    assert_eq!(
+        prepared.storage_for_test().2,
+        captures,
+        "refusal did not capture/destruct input"
+    );
+    assert_eq!(f::settled(&context), 0);
+}
+
+#[test]
+fn hal373_cpu_normal_source_first_refusals_and_work() {
+    use crate::three_d::*;
+    use hal373_fixture as f;
+    use std::sync::{Arc, atomic::AtomicBool};
+    for case in 0..15 {
+        let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+        let mut raw = f::input(373020 + case);
+        match case {
+            0 => raw.maximum_work = 0,
+            1 => raw.maximum_metadata_bytes = 0,
+            2 => raw.default.lower = 2.0,
+            3 => raw.cells = 0,
+            4 => raw.default.direction = [0.0; 3],
+            5 => {
+                let mut source = raw.source.as_ref().clone();
+                source.provenance.producer_revision = 0;
+                raw.source = Arc::new(source);
+            }
+            6 => raw.normal_scale_bits = 0.5f32.to_bits(),
+            7 => {
+                raw.default.direction = [0.0; 3];
+                raw.maximum_work = 0;
+            }
+            8 => {
+                let mut source = raw.source.as_ref().clone();
+                source.provenance.original = vec![0; 16].into();
+                raw.source = Arc::new(source);
+            }
+            9 => {
+                let mut source = raw.source.as_ref().clone();
+                let mut bytes = source.texels.to_vec();
+                bytes[16] ^= 1; // Corrupt only the stored child first moment.
+                source.texels = bytes.into();
+                source.provenance.derived = Arc::downgrade(&source.texels);
+                raw.source = Arc::new(source);
+            }
+            10 | 11 => {
+                let cell = PbrNormalCell3D {
+                    mag: false,
+                    linear: true,
+                    lower: 0,
+                    upper: 1,
+                    u: 0,
+                    v: 0,
+                    u_choice: 0,
+                    v_choice: 0,
+                };
+                let leaf = PbrNormalBox3D {
+                    path: 0,
+                    depth: if case == 11 { 1 } else { 0 },
+                    witness: raw.default,
+                };
+                let exception = PbrNormalException3D {
+                    cell,
+                    leaves: vec![leaf].into(),
+                };
+                raw.exceptions = if case == 10 {
+                    vec![exception.clone(), exception].into()
+                } else {
+                    vec![exception].into()
+                };
+            }
+            12 => {
+                let mut source = raw.source.as_ref().clone();
+                let mut levels = source.levels.to_vec();
+                levels[0].width = 0;
+                source.levels = levels.into();
+                raw.source = Arc::new(source);
+            }
+            13 => {
+                raw.maximum_metadata_bytes = 0;
+                raw.default.direction = [f64::NAN; 3];
+            }
+            14 => raw.policy.mag = SamplerFilterMode::Nearest,
+            _ => unreachable!(),
+        }
+        let mut actual_policy = raw.policy;
+        if case == 14 {
+            actual_policy.mag = SamplerFilterMode::Linear;
+        }
+        let sampler = context.admit_pbr_mip_sampler(actual_policy, None).unwrap();
+        let expected = context
+            .admit_pbr_certified_normal_chain(
+                raw.source.clone(),
+                &sampler,
+                1.0,
+                f::legacy(&raw, &sampler),
+                None,
+            )
+            .unwrap_err();
+        let prepared = f::prepared(raw);
+        let (job, pending) = context
+            .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
+            .unwrap();
+        let error = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))))
+            .join()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            error.source_error(),
+            Some(&expected),
+            "first refusal case{case}"
+        );
+        if case == 0 || case == 7 {
+            assert_eq!(error.work(), 20, "original failing first debit");
+        }
+        drop(pending);
+        assert_eq!(f::settled(&context), 0);
+    }
+}
+
+#[test]
+fn hal373_cpu_normal_source_predecessor_and_stale_binding() {
+    use crate::three_d::*;
+    use hal373_fixture as f;
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let raw = f::input(373040);
+    let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
+    let prepared = f::prepared(raw.clone());
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
+        .unwrap();
+    let first = context
+        .finish_pbr_normal_cpu_proof(pending, f::verify(job), &sampler, None)
+        .unwrap();
+    let old = context.normal_cpu_chain_for_test(&first);
+    let mut next_raw = raw;
+    next_raw.revision += 1;
+    let next = f::prepared(next_raw.clone());
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&next, &sampler, 1.0, Some(&first))
+        .unwrap();
+    let result = f::verify(job);
+    assert_eq!(
+        result.observation_for_test().2,
+        old.2,
+        "unchanged source reuses exact private levels/provenance"
+    );
+    let second = context
+        .finish_pbr_normal_cpu_proof(pending, result, &sampler, Some(&first))
+        .unwrap();
+    assert_eq!(
+        second.resource_generation(),
+        (
+            first.resource_generation().0,
+            first.resource_generation().1 + 1
+        )
+    );
+    next_raw.revision += 1;
+    let next = f::prepared(next_raw);
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&next, &sampler, 1.0, Some(&second))
+        .unwrap();
+    let result = f::verify(job);
+    context.retire_pbr_mip_chain(&second).unwrap();
+    let error = context
+        .finish_pbr_normal_cpu_proof(pending, result, &sampler, Some(&second))
+        .unwrap_err();
+    assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Binding);
+    assert!(matches!(
+        error.source_error(),
+        Some(PbrSourceError3D::Stale { .. })
+    ));
+    assert!(
+        f::settled(&context) > 0,
+        "failed ready payload remains charged until CPU cleanup"
+    );
+    std::thread::spawn(move || drop(error)).join().unwrap();
+    assert_eq!(f::settled(&context), 0);
+}
+
+#[test]
+fn hal373_cpu_normal_source_cancellation_and_pending_lifetime() {
+    use crate::three_d::*;
+    use hal373_fixture as f;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let raw = f::input(373050);
+    let cancelled = AtomicBool::new(true);
+    assert_eq!(
+        PbrNormalCpuProofPrepared3D::prepare(raw.clone(), 8 * 1024 * 1024, &cancelled)
+            .unwrap_err()
+            .kind(),
+        PbrNormalCpuProofErrorKind3D::Cancelled
+    );
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
+    let prepared = f::prepared(raw);
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
+        .unwrap();
+    let charged = f::settled(&context);
+    drop(pending); // Actual unmount/cancel custodian drop while CPU job is live.
+    assert_eq!(f::settled(&context), charged, "no early charge release");
+    let error = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(true))))
+        .join()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Cancelled);
+    assert_eq!(f::settled(&context), 0);
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
+        .unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    let result = job.verify(flag.clone()).unwrap();
+    flag.store(true, Ordering::Release); // New selection after READY, before finish.
+    let before = context.resource_usage().unwrap();
+    let error = context
+        .finish_pbr_normal_cpu_proof(pending, result, &sampler, None)
+        .unwrap_err();
+    assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Cancelled);
+    assert_eq!(context.resource_usage().unwrap(), before);
+    assert!(f::settled(&context) > 0);
+    std::thread::spawn(move || drop(error)).join().unwrap();
+    assert_eq!(f::settled(&context), 0);
+}
+
+#[test]
+fn hal373_cpu_normal_source_foreign_and_mismatched_pair() {
+    use crate::three_d::*;
+    use hal373_fixture as f;
+    let a = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let b = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let raw = f::input(373060);
+    let sampler = a.admit_pbr_mip_sampler(raw.policy, None).unwrap();
+    let foreign = b.admit_pbr_mip_sampler(raw.policy, None).unwrap();
+    assert_eq!(
+        sampler.resource_generation(),
+        foreign.resource_generation(),
+        "same scalar key is insufficient"
+    );
+    let prepared = f::prepared(raw);
+    let error = match a.begin_pbr_normal_cpu_proof(&prepared, &foreign, 1.0, None) {
+        Err(e) => e,
+        Ok(_) => panic!("foreign Context accepted"),
+    };
+    assert!(matches!(
+        error.source_error(),
+        Some(PbrSourceError3D::Context(Context3DError::ContextMismatch))
+    ));
+    let (job_a, pending_a) = a
+        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
+        .unwrap();
+    let (job_b, pending_b) = a
+        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
+        .unwrap();
+    let result_a = f::verify(job_a);
+    let result_b = f::verify(job_b);
+    let before = a.resource_usage().unwrap();
+    let error = a
+        .finish_pbr_normal_cpu_proof(pending_a, result_b, &sampler, None)
+        .unwrap_err();
+    assert_eq!(error.kind(), PbrNormalCpuProofErrorKind3D::Binding);
+    assert_eq!(a.resource_usage().unwrap(), before);
+    drop(pending_b);
+    std::thread::spawn(move || {
+        drop(error);
+        drop(result_a);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(f::settled(&a), 0);
+}
+
+#[test]
+fn hal373_cpu_normal_source_changed_capture_and_retired_sampler() {
+    use crate::three_d::*;
+    use hal373_fixture as f;
+    use std::sync::Arc;
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let raw = f::input(373070);
+    let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
+    let prepared = f::prepared(raw.clone());
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
+        .unwrap();
+    let first = context
+        .finish_pbr_normal_cpu_proof(pending, f::verify(job), &sampler, None)
+        .unwrap();
+    let old = context.normal_cpu_chain_for_test(&first);
+
+    let mut changed = raw.clone();
+    changed.revision = 2;
+    let mut source = raw.source.as_ref().clone();
+    source.texels = source.texels.to_vec().into(); // Equal bytes, different producer allocation.
+    source.provenance.derived = Arc::downgrade(&source.texels);
+    changed.source = Arc::new(source);
+    let expected = context
+        .admit_pbr_certified_normal_chain(
+            changed.source.clone(),
+            &sampler,
+            1.0,
+            f::legacy(&changed, &sampler),
+            Some(&first),
+        )
+        .unwrap_err();
+    let prepared_changed = f::prepared(changed.clone());
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&prepared_changed, &sampler, 1.0, Some(&first))
+        .unwrap();
+    let result = f::verify(job);
+    assert_ne!(result.observation_for_test().2[0], old.2[0]);
+    assert_ne!(result.observation_for_test().2[2], old.2[2]);
+    let before = context.resource_usage().unwrap();
+    let error = context
+        .finish_pbr_normal_cpu_proof(pending, result, &sampler, Some(&first))
+        .unwrap_err();
+    assert_eq!(error.source_error(), Some(&expected));
+    assert_eq!(
+        context.resource_usage().unwrap(),
+        before,
+        "refusal leaves current generation intact"
+    );
+    std::thread::spawn(move || drop(error)).join().unwrap();
+    assert_eq!(f::settled(&context), 0);
+
+    let mut source = changed.source.as_ref().clone();
+    source.provenance.content_revision = 2;
+    source.provenance.producer_revision = 2;
+    changed.source = Arc::new(source);
+    changed.policy.revision = 2;
+    changed.policy.image_revision = 2;
+    let next_sampler = context.admit_pbr_mip_sampler(changed.policy, None).unwrap();
+    let next = f::prepared(changed);
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&next, &next_sampler, 1.0, Some(&first))
+        .unwrap();
+    let result = f::verify(job);
+    let next_chain = context
+        .finish_pbr_normal_cpu_proof(pending, result, &next_sampler, Some(&first))
+        .unwrap();
+    assert_eq!(
+        next_chain.resource_generation(),
+        (
+            first.resource_generation().0,
+            first.resource_generation().1 + 1
+        )
+    );
+
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&next, &next_sampler, 1.0, None)
+        .unwrap();
+    let result = f::verify(job);
+    context.retire_pbr_mip_sampler(&next_sampler).unwrap();
+    let error = context
+        .finish_pbr_normal_cpu_proof(pending, result, &next_sampler, None)
+        .unwrap_err();
+    assert!(matches!(
+        error.source_error(),
+        Some(PbrSourceError3D::Stale { .. })
+    ));
+    std::thread::spawn(move || drop(error)).join().unwrap();
+    assert_eq!(f::settled(&context), 0);
+}
+
+#[test]
+fn hal373_cpu_normal_source_device_failure_is_live_at_finish() {
+    use crate::three_d::*;
+    use hal373_fixture as f;
+    // A dedicated real Device, never a shared test Device or simulated loss.
+    // This is a headless owner test, not App::run/native presentation evidence.
+    let renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("HAL373 Device qualification requires an actual supported Device");
+    let gpu = renderer.gpu_resources();
+    let context = Context3D::new(gpu.clone()).unwrap();
+    let raw = f::input(373080);
+    let sampler = context.admit_pbr_mip_sampler(raw.policy, None).unwrap();
+    let prepared = f::prepared(raw);
+    let (job, pending) = context
+        .begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None)
+        .unwrap();
+    let result = f::verify(job);
+    gpu.device.destroy();
+    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    assert!(
+        context.device_failure().is_some(),
+        "actual renderer-owned callback observed loss"
+    );
+    let before = context.resource_usage().unwrap();
+    let error = context
+        .finish_pbr_normal_cpu_proof(pending, result, &sampler, None)
+        .unwrap_err();
+    assert!(matches!(
+        error.source_error(),
+        Some(PbrSourceError3D::Gpu(_))
+    ));
+    assert_eq!(context.resource_usage().unwrap(), before);
+    std::thread::spawn(move || drop(error)).join().unwrap();
+    assert_eq!(f::settled(&context), 0);
+    let captures = prepared.storage_for_test().2;
+    let error = match context.begin_pbr_normal_cpu_proof(&prepared, &sampler, 1.0, None) {
+        Err(e) => e,
+        Ok(_) => panic!("failed Device accepted a new source job"),
+    };
+    assert!(matches!(
+        error.source_error(),
+        Some(PbrSourceError3D::Gpu(_))
+    ));
+    assert_eq!(prepared.storage_for_test().2, captures);
 }
 
 #[test]
