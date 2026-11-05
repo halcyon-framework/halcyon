@@ -264,6 +264,8 @@ impl std::fmt::Display for UvGradientFailure3D {
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub(crate) enum PbrError3D {
+    #[error("geometry CPU operation cancelled")]
+    GeometryCpuCancelled,
     #[error("{0}")]
     UvGradient(Box<UvGradientFailure3D>),
     #[error("R028 {field}: {cause}")]
@@ -776,6 +778,21 @@ impl Context3D {
                 source.validate_certified_successor(&prior.data.source)?;
             }
         }
+        self.insert_pbr_geometry_source(source, previous)
+    }
+
+    pub(super) fn register_cpu_geometry(
+        &self,
+        source: super::geometry::AdmissibleCpuGeometry3D,
+        previous: Option<&PbrGeometryHandle3D>,
+    ) -> Result<PbrGeometryHandle3D, PbrError3D> {
+        self.insert_pbr_geometry_source(source.into_source(), previous)
+    }
+
+    pub(super) fn check_pbr_geometry_limits(
+        &self,
+        source: &super::geometry::PbrGeometrySource3D,
+    ) -> Result<u64, PbrError3D> {
         let vertices = u64::try_from(source.vertices.len())
             .map_err(|_| PbrError3D::Association("vertex count"))?;
         let elements = u64::try_from(source.element_count())
@@ -837,6 +854,15 @@ impl Context3D {
             .ok_or(Context3DError::ArithmeticOverflow {
                 operation: "sizing PBR source metadata",
             })?;
+        Ok(metadata)
+    }
+
+    fn insert_pbr_geometry_source(
+        &self,
+        source: super::geometry::PbrGeometrySource3D,
+        previous: Option<&PbrGeometryHandle3D>,
+    ) -> Result<PbrGeometryHandle3D, PbrError3D> {
+        let metadata = self.check_pbr_geometry_limits(&source)?;
         let data = Arc::new(PbrGeometryData3D {
             source,
             gpu: Mutex::new(None),

@@ -15,6 +15,13 @@ pub(crate) mod indirect;
 pub(crate) mod mip_sampling;
 // Source math is not a public programmable-shader surface.
 mod material_api;
+mod geometry_cpu;
+#[cfg(test)]
+pub(crate) use geometry::cpu_geometry_visits_for_test;
+pub use geometry_cpu::{
+    PbrGeometryCpuPrepared3D, PbrGeometryCpuSuccessorJob3D, PbrGeometryCpuPending3D,
+    PbrGeometryCpuResult3D,
+};
 pub(crate) mod math;
 mod navigation;
 mod normal_cpu;

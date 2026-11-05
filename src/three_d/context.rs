@@ -1924,6 +1924,14 @@ impl Context3D {
         charge: &mut NormalCpuPendingCharge3D,
         geometry: Vec<ControlledResourceLease3D>,
     ) {
+        self.escrow_cpu_geometry(charge, geometry);
+    }
+
+    pub(super) fn escrow_cpu_geometry(
+        &self,
+        charge: &mut NormalCpuPendingCharge3D,
+        geometry: Vec<ControlledResourceLease3D>,
+    ) {
         charge.geometry = geometry;
     }
 

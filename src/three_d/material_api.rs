@@ -148,6 +148,9 @@ pub enum PbrSourceError3D {
 impl From<p::PbrError3D> for PbrSourceError3D {
     fn from(v: p::PbrError3D) -> Self {
         match v {
+            p::PbrError3D::GeometryCpuCancelled => {
+                Self::Association("geometry CPU operation cancelled")
+            }
             p::PbrError3D::UvGradient(e) => Self::UvGradient {
                 packet: e.packet,
                 ordinal: e.ordinal,
@@ -439,34 +442,73 @@ impl Context3D {
             ),
         ])?;
         let _conversion = self.reserve_dynamic_storage(0, 0, 0, temporary)?;
-        let original = input.original;
-        let source = g::PbrCertifiedInput3D {
-            original: g::PbrOriginalGeometry3D {
-                identity: original.identity.into(),
-                vertices: convert_slice(&original.vertices, |v| g::PbrOriginalVertex3D {
+        let (render, indices, source) = convert_geometry_input(input, &mut || Ok(()))?;
+        let source = g::PbrGeometrySource3D::try_new_certified(render, indices, source)?;
+        Ok(PbrGeometry3D(
+            self.register_pbr_geometry(source, previous.map(|h| &h.0))?,
+        ))
+    }
+    pub fn retire_pbr_geometry_source(&self, handle: &PbrGeometry3D) -> PbrSourceResult3D<()> {
+        Ok(self.retire_pbr_geometry(&handle.0)?)
+    }
+}
+
+// Both public paths use these exact conversions. The synchronous checkpoint is
+// a statically inlined no-op; CPU cancellation cannot alter source arithmetic.
+fn convert_geometry_slice<T, U, F: FnMut() -> Result<(), p::PbrError3D>>(
+    input: &[T],
+    mut convert: impl FnMut(&T) -> U,
+    check: &mut F,
+) -> PbrSourceResult3D<Vec<U>> {
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(input.len())
+        .map_err(|_| PbrSourceError3D::Association("bounded source adapter storage unavailable"))?;
+    for value in input {
+        check()?;
+        output.push(convert(value));
+    }
+    Ok(output)
+}
+pub(super) fn convert_geometry_input<F: FnMut() -> Result<(), p::PbrError3D>>(
+    input: PbrGeometryDescriptor3D,
+    check: &mut F,
+) -> PbrSourceResult3D<(Vec<g::PbrVertex52>, GeometryIndices, g::PbrCertifiedInput3D)> {
+    check()?;
+    let original = input.original;
+    let source = g::PbrCertifiedInput3D {
+        original: g::PbrOriginalGeometry3D {
+            identity: original.identity.into(),
+            vertices: convert_geometry_slice(
+                &original.vertices,
+                |v| g::PbrOriginalVertex3D {
                     position: v.position,
                     normal: v.normal,
                     uv0: v.uv0,
                     color: v.color,
-                })?
-                .into(),
-                indices: original.indices,
-                signed_tangents: original.signed_tangents,
-                tangent_origin: match original.tangent_provenance {
-                    PbrTangentProvenance3D::Authored => g::PbrTangentOrigin3D::Authored,
-                    PbrTangentProvenance3D::DefaultMikk {
-                        producer,
-                        revision,
-                        version,
-                    } => g::PbrTangentOrigin3D::DefaultMikk {
-                        producer,
-                        revision,
-                        version,
-                    },
+                },
+                check,
+            )?
+            .into(),
+            indices: original.indices,
+            signed_tangents: original.signed_tangents,
+            tangent_origin: match original.tangent_provenance {
+                PbrTangentProvenance3D::Authored => g::PbrTangentOrigin3D::Authored,
+                PbrTangentProvenance3D::DefaultMikk {
+                    producer,
+                    revision,
+                    version,
+                } => g::PbrTangentOrigin3D::DefaultMikk {
+                    producer,
+                    revision,
+                    version,
                 },
             },
-            render_vertex_sources: input.render_vertex_sources,
-            triangles: convert_slice(&input.triangles, |t| g::PbrTriangleCertificate3D {
+        },
+        render_vertex_sources: input.render_vertex_sources,
+        triangles: convert_geometry_slice(
+            &input.triangles,
+            |t| g::PbrTriangleCertificate3D {
                 original: t.original.into(),
                 triangle: t.triangle,
                 certificate_identity: t.certificate_identity,
@@ -495,28 +537,26 @@ impl Context3D {
                         }
                     }
                 },
-            })?
-            .into(),
-            mapped: input.mapped,
-            maximum_certificate_bytes: input.maximum_certificate_bytes,
-            maximum_verification_items: input.maximum_verification_items,
-        };
-        let render = convert_slice(&input.render, |v| g::PbrVertex52 {
+            },
+            check,
+        )?
+        .into(),
+        mapped: input.mapped,
+        maximum_certificate_bytes: input.maximum_certificate_bytes,
+        maximum_verification_items: input.maximum_verification_items,
+    };
+    let render = convert_geometry_slice(
+        &input.render,
+        |v| g::PbrVertex52 {
             position: v.position,
             normal: v.normal,
             uv0: v.uv0,
             color: v.color,
             tangent: v.tangent,
-        })?;
-        let source =
-            g::PbrGeometrySource3D::try_new_certified(render, input.render_indices, source)?;
-        Ok(PbrGeometry3D(
-            self.register_pbr_geometry(source, previous.map(|h| &h.0))?,
-        ))
-    }
-    pub fn retire_pbr_geometry_source(&self, handle: &PbrGeometry3D) -> PbrSourceResult3D<()> {
-        Ok(self.retire_pbr_geometry(&handle.0)?)
-    }
+        },
+        check,
+    )?;
+    Ok((render, input.render_indices, source))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

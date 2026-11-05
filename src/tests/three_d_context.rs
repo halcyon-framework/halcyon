@@ -3226,6 +3226,558 @@ fn r025_complete_source_metric_interval_cone_near_coverage_and_certificate_refus
     assert_eq!(context.target_charges_for_test(), (0, 0));
 }
 
+fn hal380_descriptor(mode: u8) -> crate::three_d::PbrGeometryDescriptor3D {
+    use crate::three_d as a;
+    let (render, input) =
+        super::three_d_geometry::r024_abc_fixture::packet(if mode == 3 { 0 } else { mode }, false);
+    let o = input.original;
+    let identity = a::PbrOriginalIdentity3D {
+        source: o.identity.source,
+        revision: o.identity.revision,
+        node: o.identity.node,
+        mesh: o.identity.mesh,
+        primitive: o.identity.primitive,
+    };
+    let frame = match &input.triangles[0].frame {
+        crate::three_d::pbr::PbrFrameCertificate3D::OldCone => a::PbrFrameCertificate3D::OldCone,
+        crate::three_d::pbr::PbrFrameCertificate3D::AuthoredSmooth { separator, lower } => {
+            a::PbrFrameCertificate3D::AuthoredSmooth {
+                separator: *separator,
+                lower: *lower,
+            }
+        }
+        crate::three_d::pbr::PbrFrameCertificate3D::SourceGeometric {
+            separator, lower, ..
+        } => a::PbrFrameCertificate3D::SourceGeometric {
+            separator: *separator,
+            lower: *lower,
+            singularity: a::PbrSmoothSingularity3D::VertexInCone {
+                normal_vertex: true,
+                vertex: 1,
+                basis: [0, 1, 0],
+                count: 2,
+                antiparallel: false,
+            },
+        },
+        _ => unreachable!(),
+    };
+    a::PbrGeometryDescriptor3D {
+        original: a::PbrOriginalGeometry3D {
+            identity,
+            vertices: o
+                .vertices
+                .iter()
+                .map(|v| a::PbrOriginalVertex3D {
+                    position: v.position,
+                    normal: v.normal,
+                    uv0: if mode == 3 { None } else { v.uv0 },
+                    color: v.color,
+                })
+                .collect(),
+            indices: o.indices,
+            signed_tangents: o.signed_tangents,
+            tangent_provenance: a::PbrTangentProvenance3D::Authored,
+        },
+        render: render
+            .into_iter()
+            .map(|v| a::PbrVertex3D {
+                position: v.position,
+                normal: v.normal,
+                uv0: if mode == 3 { [0.0; 2] } else { v.uv0 },
+                color: v.color,
+                tangent: v.tangent,
+            })
+            .collect(),
+        render_indices: GeometryIndices::Unindexed,
+        render_vertex_sources: input.render_vertex_sources,
+        triangles: Arc::from([a::PbrTriangleCertificate3D {
+            original: identity,
+            triangle: 0,
+            certificate_identity: 901,
+            certificate_revision: 1,
+            frame: if mode == 3 {
+                a::PbrFrameCertificate3D::NormalOnly {
+                    separator: [0.0, 0.0, 1.0],
+                    lower: [0.5; 3],
+                }
+            } else {
+                frame
+            },
+        }]),
+        mapped: mode != 3,
+        maximum_certificate_bytes: 4096,
+        maximum_verification_items: 16,
+    }
+}
+
+fn hal380_run(
+    context: &Context3D,
+    input: crate::three_d::PbrGeometryDescriptor3D,
+    previous: Option<&crate::three_d::PbrGeometry3D>,
+) -> crate::three_d::PbrSourceResult3D<crate::three_d::PbrGeometry3D> {
+    use crate::three_d::*;
+    use std::sync::atomic::AtomicBool;
+    let prepared = std::thread::spawn(move || {
+        PbrGeometryCpuPrepared3D::prepare(input, 128 << 20, Arc::new(AtomicBool::new(false)))
+    })
+    .join()
+    .unwrap()?;
+    let (job, pending) = context.begin_pbr_geometry_cpu_admission(prepared, previous)?;
+    let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))))
+        .join()
+        .unwrap()?;
+    context.finish_pbr_geometry_cpu_admission(pending, result, previous)
+}
+
+#[test]
+fn hal380_public_cpu_geometry_differential_frames_indices_and_refusals() {
+    use crate::three_d::*;
+    fn cpu<T: Send + Sync>() {}
+    cpu::<PbrGeometryCpuPrepared3D>();
+    cpu::<PbrGeometryCpuSuccessorJob3D>();
+    cpu::<PbrGeometryCpuResult3D>();
+    for mode in 0..4 {
+        for index in 0..3 {
+            let mut input = hal380_descriptor(mode);
+            input.render_indices = match index {
+                0 => GeometryIndices::Unindexed,
+                1 => GeometryIndices::from_u16(vec![0, 1, 2]),
+                _ => GeometryIndices::from_u32(vec![0, 1, 2]),
+            };
+            input.original.indices = input.render_indices.clone();
+            let old = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+            let new = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+            let original = old.admit_pbr_geometry(input.clone(), None).unwrap();
+            let split = hal380_run(&new, input.clone(), None).unwrap();
+            let a = old.lease_pbr_geometry(&original.0).unwrap();
+            let b = new.lease_pbr_geometry(&split.0).unwrap();
+            assert_eq!(a.data.source, b.data.source, "mode{mode}/index{index}");
+            let bits = |s: &crate::three_d::pbr::PbrGeometrySource3D| {
+                s.certified_frames()
+                    .unwrap()
+                    .iter()
+                    .map(|f| {
+                        [
+                            f.normal_lower,
+                            f.tangent_lower,
+                            f.cross_lower,
+                            f.local_g_lower,
+                            f.maximum_direction_pack_error,
+                        ]
+                        .map(f64::to_bits)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(bits(&a.data.source), bits(&b.data.source));
+            assert_eq!(
+                old.resource_usage().unwrap().retained_cpu_descriptor_bytes,
+                new.resource_usage().unwrap().retained_cpu_descriptor_bytes
+            );
+            let next_a = old
+                .admit_pbr_geometry(input.clone(), Some(&original))
+                .unwrap();
+            let next_b = hal380_run(&new, input.clone(), Some(&split)).unwrap();
+            assert_eq!(
+                old.lease_pbr_geometry(&next_a.0).unwrap().data.source,
+                new.lease_pbr_geometry(&next_b.0).unwrap().data.source
+            );
+            assert_eq!(hal373_fixture::settled(&new), 0);
+            for corruption in 0..4 {
+                let mut bad = input.clone();
+                match corruption {
+                    0 => Arc::make_mut(&mut bad.triangles)[0].original.source += 1,
+                    1 => Arc::make_mut(&mut bad.render)[0].normal = [0.0, 0.0, 0.0],
+                    2 => bad.maximum_verification_items = 1,
+                    _ => Arc::make_mut(&mut bad.render_vertex_sources)[0] = 99,
+                }
+                let expected = old.admit_pbr_geometry(bad.clone(), None).unwrap_err();
+                assert_eq!(
+                    hal380_run(&new, bad, None).unwrap_err(),
+                    expected,
+                    "mode{mode}/corruption{corruption}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hal380_successor_source_revision_and_certificate_identity() {
+    use crate::three_d::*;
+    for case in 0..7 {
+        let old = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+        let new = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+        let mut initial = hal380_descriptor(0);
+        if case == 6 {
+            initial.original.identity.revision = 2;
+            Arc::make_mut(&mut initial.triangles)[0].original = initial.original.identity;
+        }
+        let a = old.admit_pbr_geometry(initial.clone(), None).unwrap();
+        let b = hal380_run(&new, initial.clone(), None).unwrap();
+        let mut next = initial;
+        match case {
+            0 => {}
+            1 => {
+                for v in Arc::make_mut(&mut next.original.vertices) {
+                    v.position[0] += 0.125;
+                }
+                for v in Arc::make_mut(&mut next.render) {
+                    v.position[0] += 0.125;
+                }
+            }
+            2 => {
+                next.original.identity.revision += 1;
+                Arc::make_mut(&mut next.triangles)[0].original = next.original.identity;
+                Arc::make_mut(&mut next.triangles)[0].certificate_revision += 1;
+                for v in Arc::make_mut(&mut next.original.vertices) {
+                    v.position[0] += 0.125;
+                }
+                for v in Arc::make_mut(&mut next.render) {
+                    v.position[0] += 0.125;
+                }
+            }
+            3 => {
+                Arc::make_mut(&mut next.triangles)[0].frame =
+                    PbrFrameCertificate3D::AuthoredSmooth {
+                        separator: [0.0, 1.0, 0.0],
+                        lower: [0.5; 9],
+                    };
+            }
+            4 => {
+                next.original.identity.source += 1;
+                Arc::make_mut(&mut next.triangles)[0].original = next.original.identity;
+            }
+            5 => {
+                next.original.tangent_provenance = PbrTangentProvenance3D::DefaultMikk {
+                    producer: 1,
+                    revision: 1,
+                    version: [1, 0, 0],
+                };
+            }
+            _ => {
+                next.original.identity.revision = 1;
+                Arc::make_mut(&mut next.triangles)[0].original = next.original.identity;
+            }
+        }
+        let expected = old.admit_pbr_geometry(next.clone(), Some(&a));
+        let actual = hal380_run(&new, next, Some(&b));
+        match (expected, actual) {
+            (Ok(a), Ok(b)) => assert_eq!(
+                old.lease_pbr_geometry(&a.0).unwrap().data.source,
+                new.lease_pbr_geometry(&b.0).unwrap().data.source
+            ),
+            (Err(a), Err(b)) => assert_eq!(a, b),
+            (a, b) => panic!("case{case}: old{a:?}/new{b:?}"),
+        }
+    }
+}
+
+#[test]
+fn hal380_quota_shared_allocations_cancel_and_retention_escrow() {
+    use crate::three_d::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut shared = hal380_descriptor(0);
+    let mapping: Arc<[u32]> = Arc::from([0, 1, 2]);
+    shared.original.indices = GeometryIndices::U32(mapping.clone());
+    shared.render_indices = GeometryIndices::U32(mapping.clone());
+    shared.render_vertex_sources = mapping;
+    let mut separate = shared.clone();
+    separate.original.indices = GeometryIndices::from_u32(vec![0, 1, 2]);
+    separate.render_indices = GeometryIndices::from_u32(vec![0, 1, 2]);
+    separate.render_vertex_sources = Arc::from([0, 1, 2]);
+    let a = PbrGeometryCpuPrepared3D::prepare(shared, 1 << 20, Arc::new(AtomicBool::new(false)))
+        .unwrap();
+    let b = PbrGeometryCpuPrepared3D::prepare(separate, 1 << 20, Arc::new(AtomicBool::new(false)))
+        .unwrap();
+    assert_eq!(
+        b.peak_for_test() - a.peak_for_test(),
+        2 * (3 * 4 + 2 * std::mem::size_of::<usize>())
+    );
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_retained_dynamic_cpu_bytes = 1;
+    let tiny = cpu_context(policy, u64::MAX);
+    assert!(matches!(
+        tiny.begin_pbr_geometry_cpu_admission(a, None),
+        Err(PbrSourceError3D::Context(
+            Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::RetainedDynamicCpuBytes,
+                ..
+            }
+        ))
+    ));
+    assert_eq!(hal373_fixture::settled(&tiny), 0);
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let old = context
+        .admit_pbr_geometry(hal380_descriptor(0), None)
+        .unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (job, pending) = context
+        .begin_pbr_geometry_cpu_admission(b, Some(&old))
+        .unwrap();
+    drop(pending);
+    context.retire_pbr_geometry_source(&old).unwrap();
+    assert!(hal373_fixture::settled(&context) > 0);
+    let retained = context
+        .resource_usage()
+        .unwrap()
+        .retained_cpu_descriptor_bytes;
+    cancel.store(true, Ordering::Release);
+    assert!(matches!(
+        std::thread::spawn(move || job.verify(cancel))
+            .join()
+            .unwrap(),
+        Err(PbrSourceError3D::Association(
+            "geometry CPU operation cancelled"
+        ))
+    ));
+    assert_eq!(hal373_fixture::settled(&context), 0);
+    assert!(
+        context
+            .resource_usage()
+            .unwrap()
+            .retained_cpu_descriptor_bytes
+            < retained
+    );
+    assert!(matches!(
+        PbrGeometryCpuPrepared3D::prepare(
+            hal380_descriptor(0),
+            1,
+            Arc::new(AtomicBool::new(false))
+        ),
+        Err(PbrSourceError3D::Context(
+            Context3DError::PolicyBudgetExceeded { .. }
+        ))
+    ));
+}
+
+#[test]
+fn hal380_binding_liveness_one_use_cancel_and_generation_exhaustion() {
+    use crate::three_d::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let context = cpu_context(PolicyLimits3D::conservative(), 2);
+    let foreign = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let old = context
+        .admit_pbr_geometry(hal380_descriptor(0), None)
+        .unwrap();
+    let prepare = || {
+        PbrGeometryCpuPrepared3D::prepare(
+            hal380_descriptor(0),
+            1 << 20,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap()
+    };
+    let selected = Arc::new(AtomicBool::new(false));
+    let obsolete =
+        PbrGeometryCpuPrepared3D::prepare(hal380_descriptor(0), 1 << 20, selected.clone()).unwrap();
+    selected.store(true, Ordering::Release);
+    assert!(matches!(
+        context.begin_pbr_geometry_cpu_admission(obsolete, None),
+        Err(PbrSourceError3D::Association(
+            "geometry CPU operation cancelled"
+        ))
+    ));
+    assert!(foreign
+        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
+        .is_err());
+    let (a, pa) = context
+        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
+        .unwrap();
+    let (b, pb) = context
+        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
+        .unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let ra = a.verify(cancel.clone()).unwrap();
+    assert!(context
+        .finish_pbr_geometry_cpu_admission(pb, ra, Some(&old))
+        .is_err());
+    let rb = b.verify(cancel.clone()).unwrap();
+    assert!(foreign
+        .finish_pbr_geometry_cpu_admission(pa, rb, Some(&old))
+        .is_err());
+    let (job, pending) = context
+        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
+        .unwrap();
+    let result = job.verify(cancel.clone()).unwrap();
+    cancel.store(true, Ordering::Release);
+    assert!(matches!(
+        context.finish_pbr_geometry_cpu_admission(pending, result, Some(&old)),
+        Err(PbrSourceError3D::Association(
+            "geometry CPU operation cancelled"
+        ))
+    ));
+    let (job, pending) = context
+        .begin_pbr_geometry_cpu_admission(prepare(), Some(&old))
+        .unwrap();
+    let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
+    let next = context
+        .admit_pbr_geometry(hal380_descriptor(0), Some(&old))
+        .unwrap();
+    assert!(context
+        .finish_pbr_geometry_cpu_admission(pending, result, Some(&old))
+        .is_err());
+    assert!(matches!(
+        hal380_run(&context, hal380_descriptor(0), Some(&next)),
+        Err(PbrSourceError3D::Context(
+            Context3DError::GenerationExhausted { .. }
+        ))
+    ));
+    assert!(context.lease_pbr_geometry(&next.0).is_ok());
+    assert_eq!(hal373_fixture::settled(&context), 0);
+}
+
+#[test]
+fn hal380_large_geometry_math_runs_on_cpu_and_ui_has_zero_source_visits() {
+    use crate::three_d::*;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Instant;
+    let mut input = hal380_descriptor(3);
+    let triangles = 12000usize;
+    let vertices = input.original.vertices.to_vec();
+    let render = input.render.to_vec();
+    let certificate = input.triangles[0].clone();
+    input.original.vertices = (0..triangles)
+        .flat_map(|_| vertices.iter().cloned())
+        .collect();
+    input.original.signed_tangents = Arc::from([]);
+    input.render = (0..triangles)
+        .flat_map(|_| render.iter().copied())
+        .collect();
+    input.render_vertex_sources = (0..triangles * 3).map(|i| i as u32).collect();
+    input.triangles = (0..triangles)
+        .map(|i| {
+            let mut c = certificate.clone();
+            c.triangle = i;
+            c.certificate_identity += i as u64;
+            c
+        })
+        .collect();
+    input.maximum_verification_items = (13 * triangles) as u64;
+    input.maximum_certificate_bytes = 64 << 20;
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let begin_visits = crate::three_d::cpu_geometry_visits_for_test();
+    let ui = std::thread::current().id();
+    let (prepared, worker, work, prepare_ms) = std::thread::spawn(move || {
+        let before = crate::three_d::cpu_geometry_visits_for_test();
+        let start = Instant::now();
+        let p =
+            PbrGeometryCpuPrepared3D::prepare(input, 128 << 20, Arc::new(AtomicBool::new(false)))
+                .unwrap();
+        let after = crate::three_d::cpu_geometry_visits_for_test();
+        (
+            p,
+            std::thread::current().id(),
+            [after[0] - before[0], after[1] - before[1]],
+            start.elapsed().as_secs_f64() * 1000.0,
+        )
+    })
+    .join()
+    .unwrap();
+    assert_ne!(ui, worker);
+    assert_eq!(work, [1, 1]);
+    let bytes = prepared.peak_for_test();
+    let start = Instant::now();
+    let (job, pending) = context
+        .begin_pbr_geometry_cpu_admission(prepared, None)
+        .unwrap();
+    let begin_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let result = std::thread::spawn(move || job.verify(Arc::new(AtomicBool::new(false))).unwrap())
+        .join()
+        .unwrap();
+    let start = Instant::now();
+    let geometry = context
+        .finish_pbr_geometry_cpu_admission(pending, result, None)
+        .unwrap();
+    let finish_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(crate::three_d::cpu_geometry_visits_for_test(), begin_visits);
+    assert_eq!(hal373_fixture::settled(&context), 0);
+    assert_eq!(
+        context
+            .lease_pbr_geometry(&geometry.0)
+            .unwrap()
+            .data
+            .source
+            .certified_frames()
+            .unwrap()
+            .len(),
+        triangles
+    );
+    std::io::Write::write_fmt(&mut std::io::stdout(),format_args!("HAL380 measured fixture triangles={triangles} ui={ui:?} worker={worker:?} kernel_calls={work:?} peak_cpu_bytes={bytes} prepare_ms={prepare_ms:.6} begin_ms={begin_ms:.6} finish_ms={finish_ms:.6} ui_geometry_visits=0; source-only CPU fixture, not native Fabiana latency\n")).unwrap();
+}
+
+#[test]
+fn hal380_actual_context_n1_n4_source_admission_and_device_failure() {
+    use crate::three_d::*;
+    use std::sync::atomic::AtomicBool;
+    let renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    let context = Context3D::new(gpu.clone()).unwrap();
+    let geometry = hal380_run(&context, hal380_descriptor(3), None).unwrap();
+    let mut material = PbrMaterialDescriptor3D::new(380, 1, PbrSamplingFamily3D::V1);
+    material.emissive_rgb = [1.0; 3];
+    let material = context.admit_pbr_material(material, None).unwrap();
+    let snapshot = context
+        .admit_pbr_snapshot(
+            StructuralRevision::new(1),
+            vec![PbrDrawPacket3D {
+                geometry: geometry.clone(),
+                material,
+                raster: RasterMode::SingleSided,
+                stable_ordinal: 0,
+            }],
+        )
+        .unwrap();
+    let model = context
+        .admit_pbr_model(
+            &snapshot,
+            ModelRevision::new(1),
+            vec![ModelPlacement3::try_new(
+                WorldPoint3::origin(),
+                Orientation3::identity(),
+                PositiveScale3::one(),
+            )
+            .unwrap()],
+        )
+        .unwrap();
+    for samples in [SampleCount3D::ONE, SampleCount3D::FOUR] {
+        assert_eq!(
+            context
+                .admit_pbr_scene(PbrSceneDescriptor3D {
+                    snapshot: snapshot.clone(),
+                    model: model.clone(),
+                    hdr: PbrHdrSource3D {
+                        identity: 380,
+                        revision: 1,
+                        exposure_ev: 0.0,
+                        maximum_rgb: [1.0; 3]
+                    },
+                    samples,
+                    direct: None,
+                    indirect: None
+                })
+                .unwrap()
+                .samples(),
+            samples.value()
+        );
+    }
+    let prepared = PbrGeometryCpuPrepared3D::prepare(
+        hal380_descriptor(3),
+        1 << 20,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    let (job, pending) = context
+        .begin_pbr_geometry_cpu_admission(prepared, Some(&geometry))
+        .unwrap();
+    let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
+    gpu.device.destroy();
+    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    assert!(context
+        .finish_pbr_geometry_cpu_admission(pending, result, Some(&geometry))
+        .is_err());
+    assert_eq!(hal373_fixture::settled(&context), 0);
+}
+
 fn local_vector(x: f32, y: f32, z: f32) -> LocalVector3 {
     LocalVector3::try_new(x, y, z).unwrap()
 }

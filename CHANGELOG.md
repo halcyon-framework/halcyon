@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **CPU PBR geometry admission (HAL380)** — Add CPU-only geometry preparation and successor certification with short Context begin/finish registration. Reuse the original source converter and R024 certificate/successor kernels, preserve synchronous admission, and retain real CPU charges and predecessor custody through cancellation and stale results. Consumer integration and native selection latency remain separately qualified.
+
 - **Explicit focus-request lifecycle** — Route ordinary widget `request_focus()` through the existing focus transition owner so old keyboard Capture is released before Blur and the new owner receives Focus. Restore native SplitPane divider keyboard resizing after pointer focus without changing panel-content focus, keyboard policy or widget APIs.
 
 - **TreeView leaf activation (HAL371)** — Add `set_activation_callback(FnMut(u64))` for qualified same-leaf pointer release and framework-focused routed Enter. Keep stable node identity, headerless composition and existing selection/disclosure behavior; retire an armed body's pointer capture on parent Blur through an engine-checked descendant effect. Preserve PointerDriven keyboard restrictions and no-callback behavior. Consumer integration and native visual acceptance remain separate.

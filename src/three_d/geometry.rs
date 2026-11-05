@@ -674,7 +674,7 @@ pub(crate) struct PbrCheckedFrame3D {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct PbrCertifiedGeometry3D {
+pub(super) struct PbrCertifiedGeometry3D {
     input: PbrCertifiedInput3D,
     frames: std::sync::Arc<[PbrCheckedFrame3D]>,
     metadata_bytes: u64,
@@ -683,12 +683,120 @@ struct PbrCertifiedGeometry3D {
 
 type CertificateResult<T> = Result<T, super::pbr::PbrError3D>;
 
+/// Constructible only after this module's original complete source verifier.
+pub(super) struct VerifiedCpuGeometry3D(PbrGeometrySource3D);
+/// Constructible only after the same original successor verifier as registration.
+pub(super) struct AdmissibleCpuGeometry3D(PbrGeometrySource3D);
+
+impl VerifiedCpuGeometry3D {
+    pub(super) fn source(&self) -> &PbrGeometrySource3D {
+        &self.0
+    }
+    pub(super) fn successor<F: FnMut() -> CertificateResult<()>>(
+        self,
+        previous: Option<&PbrGeometrySource3D>,
+        check: &mut F,
+    ) -> CertificateResult<AdmissibleCpuGeometry3D> {
+        check()?;
+        if let Some(previous) = previous {
+            self.0
+                .validate_certified_successor_controlled(previous, check)?;
+        }
+        check()?;
+        Ok(AdmissibleCpuGeometry3D(self.0))
+    }
+}
+impl AdmissibleCpuGeometry3D {
+    pub(super) fn into_source(self) -> PbrGeometrySource3D {
+        self.0
+    }
+}
+
+#[cfg(test)]
+std::thread_local! { static CPU_GEOMETRY_VISITS: std::cell::Cell<[u64;3]> = const { std::cell::Cell::new([0;3]) }; }
+#[cfg(test)]
+pub(crate) fn cpu_geometry_visits_for_test() -> [u64; 3] {
+    CPU_GEOMETRY_VISITS.with(|v| v.get())
+}
+#[cfg(test)]
+fn cpu_geometry_visit(which: usize) {
+    CPU_GEOMETRY_VISITS.with(|v| {
+        let mut n = v.get();
+        n[which] += 1;
+        v.set(n);
+    });
+}
+
 fn certificate_error(triangle: usize, cause: &'static str) -> super::pbr::PbrError3D {
     super::pbr::PbrError3D::FrameCertificate {
         triangle,
         normal_corner: None,
         tangent_corner: None,
         cause,
+    }
+}
+
+fn cpu_equal<T: PartialEq, F: FnMut() -> CertificateResult<()>>(
+    a: &[T],
+    b: &[T],
+    check: &mut F,
+) -> CertificateResult<bool> {
+    if a.len() != b.len() {
+        return Ok(false);
+    }
+    for (a, b) in a.iter().zip(b) {
+        check()?;
+        if a != b {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn cpu_indices_equal<F: FnMut() -> CertificateResult<()>>(
+    a: &GeometryIndices,
+    b: &GeometryIndices,
+    check: &mut F,
+) -> CertificateResult<bool> {
+    match (a, b) {
+        (GeometryIndices::Unindexed, GeometryIndices::Unindexed) => Ok(true),
+        (GeometryIndices::U16(a), GeometryIndices::U16(b)) => cpu_equal(a, b, check),
+        (GeometryIndices::U32(a), GeometryIndices::U32(b)) => cpu_equal(a, b, check),
+        _ => Ok(false),
+    }
+}
+
+impl PbrGeometrySource3D {
+    // Fixed nine allocations, irrespective of the source's vertex/triangle count.
+    pub(super) fn cpu_allocations(&self) -> [(usize, usize); 9] {
+        fn arc<T>(value: &std::sync::Arc<[T]>) -> (usize, usize) {
+            (
+                std::sync::Arc::as_ptr(value) as *const () as usize,
+                std::mem::size_of_val(value.as_ref()),
+            )
+        }
+        fn indices(value: &GeometryIndices) -> (usize, usize) {
+            match value {
+                GeometryIndices::Unindexed => (0, 0),
+                GeometryIndices::U16(v) => arc(v),
+                GeometryIndices::U32(v) => arc(v),
+            }
+        }
+        let mut values = [(0, 0); 9];
+        values[0] = arc(&self.vertices);
+        values[1] = indices(&self.indices);
+        if let Some(c) = &self.certified {
+            values[2] = (
+                std::sync::Arc::as_ptr(c) as usize,
+                std::mem::size_of::<PbrCertifiedGeometry3D>(),
+            );
+            values[3] = arc(&c.input.original.vertices);
+            values[4] = indices(&c.input.original.indices);
+            values[5] = arc(&c.input.original.signed_tangents);
+            values[6] = arc(&c.input.render_vertex_sources);
+            values[7] = arc(&c.input.triangles);
+            values[8] = arc(&c.frames);
+        }
+        values
     }
 }
 
@@ -1444,6 +1552,27 @@ impl PbrGeometrySource3D {
         indices: GeometryIndices,
         input: PbrCertifiedInput3D,
     ) -> CertificateResult<Self> {
+        Self::try_new_certified_controlled(render, indices, input, &mut || Ok(()))
+    }
+
+    pub(super) fn prepare_cpu_certified<F: FnMut() -> CertificateResult<()>>(
+        render: Vec<PbrVertex52>,
+        indices: GeometryIndices,
+        input: PbrCertifiedInput3D,
+        check: &mut F,
+    ) -> CertificateResult<VerifiedCpuGeometry3D> {
+        Self::try_new_certified_controlled(render, indices, input, check).map(VerifiedCpuGeometry3D)
+    }
+
+    fn try_new_certified_controlled<F: FnMut() -> CertificateResult<()>>(
+        render: Vec<PbrVertex52>,
+        indices: GeometryIndices,
+        input: PbrCertifiedInput3D,
+        check: &mut F,
+    ) -> CertificateResult<Self> {
+        check()?;
+        #[cfg(test)]
+        cpu_geometry_visit(0);
         certified_capture_bounds(
             render.len(),
             certified_element_count(&indices, render.len()),
@@ -1454,6 +1583,7 @@ impl PbrGeometrySource3D {
             .try_reserve_exact(render.len())
             .map_err(|_| certificate_error(0, "certified render storage unavailable"))?;
         for (index, v) in render.into_iter().enumerate() {
+            check()?;
             if v.position
                 .iter()
                 .chain(v.normal.iter())
@@ -1509,7 +1639,8 @@ impl PbrGeometrySource3D {
             indices,
             certified: None,
         };
-        let (frames, metadata_bytes, verification_items) = source.check_certified_input(&input)?;
+        let (frames, metadata_bytes, verification_items) =
+            source.check_certified_input(&input, check)?;
         source.certified = Some(std::sync::Arc::new(PbrCertifiedGeometry3D {
             input,
             frames: frames.into(),
@@ -1530,7 +1661,7 @@ impl PbrGeometrySource3D {
     }
     pub(super) fn validate_certified_registration(&self) -> CertificateResult<()> {
         if let Some(c) = &self.certified {
-            let (frames, bytes, items) = self.check_certified_input(&c.input)?;
+            let (frames, bytes, items) = self.check_certified_input(&c.input, &mut || Ok(()))?;
             if frames.as_slice() != c.frames.as_ref()
                 || bytes != c.metadata_bytes
                 || items != c.verification_items
@@ -1544,6 +1675,17 @@ impl PbrGeometrySource3D {
         Ok(())
     }
     pub(super) fn validate_certified_successor(&self, previous: &Self) -> CertificateResult<()> {
+        self.validate_certified_successor_controlled(previous, &mut || Ok(()))
+    }
+
+    fn validate_certified_successor_controlled<F: FnMut() -> CertificateResult<()>>(
+        &self,
+        previous: &Self,
+        check: &mut F,
+    ) -> CertificateResult<()> {
+        check()?;
+        #[cfg(test)]
+        cpu_geometry_visit(2);
         let (Some(next), Some(old)) = (&self.certified, &previous.certified) else {
             return Ok(());
         };
@@ -1557,13 +1699,18 @@ impl PbrGeometrySource3D {
             return Err(certificate_error(0, "stale original source revision"));
         }
         if same_asset && a.identity.revision == b.identity.revision {
-            let tangent_equal = a.signed_tangents.len() == b.signed_tangents.len()
-                && a.signed_tangents
-                    .iter()
-                    .zip(b.signed_tangents.iter())
-                    .all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits));
-            if a.vertices != b.vertices
-                || a.indices != b.indices
+            let mut tangent_equal = a.signed_tangents.len() == b.signed_tangents.len();
+            if tangent_equal {
+                for (a, b) in a.signed_tangents.iter().zip(b.signed_tangents.iter()) {
+                    check()?;
+                    if a.map(f32::to_bits) != b.map(f32::to_bits) {
+                        tangent_equal = false;
+                        break;
+                    }
+                }
+            }
+            if !cpu_equal(&a.vertices, &b.vertices, check)?
+                || !cpu_indices_equal(&a.indices, &b.indices, check)?
                 || (a.tangent_origin == b.tangent_origin && !tangent_equal)
             {
                 return Err(certificate_error(
@@ -1577,6 +1724,7 @@ impl PbrGeometrySource3D {
         // under the old certificate revision.
         if same_asset {
             for (a, b) in next.input.triangles.iter().zip(old.input.triangles.iter()) {
+                check()?;
                 if a.certificate_identity == b.certificate_identity
                     && (a.certificate_revision < b.certificate_revision
                         || (a.certificate_revision == b.certificate_revision && a != b))
@@ -1591,10 +1739,14 @@ impl PbrGeometrySource3D {
         Ok(())
     }
 
-    fn check_certified_input(
+    fn check_certified_input<F: FnMut() -> CertificateResult<()>>(
         &self,
         input: &PbrCertifiedInput3D,
+        check: &mut F,
     ) -> CertificateResult<(Vec<PbrCheckedFrame3D>, u64, u64)> {
+        check()?;
+        #[cfg(test)]
+        cpu_geometry_visit(1);
         let original = &input.original;
         let count = certified_element_count(&original.indices, original.vertices.len());
         let (bytes, items) =
@@ -1613,6 +1765,7 @@ impl PbrGeometrySource3D {
             }
         }
         for v in original.vertices.iter() {
+            check()?;
             frame_points(v.position)?;
             frame_unit(frame_points(v.normal)?)?;
             if v.uv0.is_some_and(|uv| uv.iter().any(|v| !v.is_finite())) {
@@ -1620,12 +1773,14 @@ impl PbrGeometrySource3D {
             }
         }
         for t in original.signed_tangents.iter() {
+            check()?;
             frame_unit(frame_points([t[0], t[1], t[2]])?)?;
             if t[3] != 1.0 && t[3] != -1.0 {
                 return Err(certificate_error(0, "invalid original tangent sign"));
             }
         }
         for (index, &src) in input.render_vertex_sources.iter().enumerate() {
+            check()?;
             let v = &self.vertices[index];
             let o = original
                 .vertices
@@ -1652,6 +1807,7 @@ impl PbrGeometrySource3D {
             .try_reserve_exact(count / 3)
             .map_err(|_| certificate_error(0, "checked frame storage unavailable"))?;
         for triangle in 0..count / 3 {
+            check()?;
             let result = (|| {
                 let certificate = &input.triangles[triangle];
                 if certificate.original != original.identity
