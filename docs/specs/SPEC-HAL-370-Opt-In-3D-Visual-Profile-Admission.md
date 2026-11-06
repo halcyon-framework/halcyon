@@ -1,5 +1,11 @@
 # SPEC-HAL-370: Opt-In 3D Visual Profile Admission
 
+## Adopted feature-free MRT4 linear scene amendment — 2026-11-06 [S1]
+
+**Adopted / Active / Binding [S1 technical contract only].** Independent architectural review under JC's delegated technical authority and retained constitutional/product veto adopts `HAL-R027-HAL370-MRT4-FEATURE-FREE-S1-ADOPTION-01` jointly with [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md) §16. The exact reviewed seven-clause candidate SHA256 is `bfdc6a9a7a4ee5ce7cc75c767e1c0d3ebb37756120a17a0d14b43146638329f2`. The reviewed live HAL370 beforeimage is `783a3a1ae76576195976960ff820ec52208e93fe24e349d048691a3c40a4a90b`; all pre-existing unrelated amendment/working text is preserved.
+
+This replaces ONLY the private single-FP16 scene with R/G/B/Coverage R32Float MRT4, its private scene/tone ABI, attachment accounting and unconditional actual-nearest premise, as specified in §§3/6/8/13 and R027 §§3–13/16. The original final Rgba16Float pair, native surface/Image ABI, source math, N1/N4, exposure after storage, same Device/Queue and all other adopted laws stay unchanged. Old private-FP16-scene descriptions are historical within this exact scope; §6.1 explicitly qualifies the retained earlier numeric paragraph. There is no Device feature request, runtime switch, new renderer or S2 implementation permission. Isolated feasibility is not full source/backend/native acceptance; S3/S4 dispositions and R024/R026 residual causes are unchanged.
+
 ## Adopted real-time numeric proof-boundary reform — 2026-11-03 [S1]
 
 **Adopted / Binding [S1].** The coordinated adoption record below activates the complete 2026-11-03 reform reviewed at source revision `8d449eeb` across R024/R028/HAL370.
@@ -101,7 +107,7 @@ The S1-adopted family is closed to the following selected profiles. A selection 
 | [R-024](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md), PbrMetallicRoughnessRealtimeF32V1 | Typed immutable material generations/role leases; local-first Gram–Schmidt and dual transforms; explicit R-024 A/B/C mapped frame or genuine-absence certificate, original normal/Mikk/corner provenance, complete normal-domain proof and positive-scale domain;52-byte stream, tangent offset36; Material64 and the dedicated controlled evaluator. Source roughness remains unchanged; r_eff=max(r,.045), GGX/Smith/Schlick/F0=.04 and all source/color/mask/default rules remain exact. |
 | [R-025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md), PbrDirectLightShadowV1 | At most1 directional/4 point/4 spot; source-calibrated metric inputs and complete off-camera casters; group3/b0–5, Light608/Transform1984, seven1024² 2D depth layers/four512² depth cubes,54,525,952-byte pool. Both comparison samplers have GreaterEqual, Nearest mag/min/mipmap, ClampToEdge U/V/W, LOD0/0, anisotropy1; exactly nine Boolean observations. Original bias, near/far, reverse-Z, D7 six-chart/tie/U/B=T×q/cross-face/depth rules remain exact. |
 | [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), PbrEnvironmentIndirectV1 | Independent distant E and static source-baked two-bounce diffuse G; world-aligned prefiltered assets/GI6, group3/b6–10 and eight D/E/G layouts. E uses six32² irradiance faces, eight independent one-mip128² specular cubes and128² LUT,6,406,144 logical bytes. G remains producer T(L0)+T(T(L0)), excluding L0; no runtime bake, shader-side source-frame transform or implicit ambient. |
-| [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md), HdrSceneColorToneMapV1 | Private Rgba16Float scene at sample1 or4 with matching Depth32Float; no scene resolve; tone each covered sample before averaging; linear Rgba16Float sample1 final pair; ToneMapUniform16; unchanged coverage, EV and<=60000 complete radiance certificate. |
+| [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md), HdrSceneColorToneMapV1 | ONE private R/G/B/Coverage R32Float MRT4 scene at N1/N4 with common Depth32Float, one existing PBR/depth pass; no scene resolve; same-sample per-plane loads and original tone BEFORE averaging; unchanged linear Rgba16Float[1] final pair/Uniform16/coverage/EV/full<=60000 source certificate. |
 | [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md), PbrTextureMipSamplingF32V2 | Explicit additional 2D material full-chain/role-correct sampler/gradient version paired with the EXACT R-024 V1 evaluator. Six MIN modes, authored U/V/MAG and derivative-before-discard remain exact. V1's one-level sampling stays selectable under the coordinated R-024 source certificate; V1 does not enable V2. No E cube, shadow or HDR mip change. |
 
 R-023 is the S1-adopted foundational ownership/quality architecture, not an additional runtime or blanket grant. This law neither duplicates the R feature algorithms nor relaxes their independently selected source, numerical, resource and native gates.
@@ -143,7 +149,7 @@ D/E/G are explicit, validated source presence facts. D and its counts must agree
 | 1 | 1 | 0 | b0–10; all six GI lobes zero | Common metric render-relative |
 | 1 | 1 | 1 | b0–10 | Common metric render-relative |
 
-G-only never binds dummy E textures; direct-absent never binds dummy b0–5. The tone pass is a SEPARATE controlled pipeline/layout using its own group0/b0 ToneMapUniform16 and group0/b1 the exact single- or multisampled scene texture, with no sampler. It does not consume a fifth material group or assign a new light ABI.
+G-only never binds dummy E textures; direct-absent never binds dummy b0–5. The tone pass remains a SEPARATE controlled pipeline/layout: original group0/b0 ToneMapUniform16, then b1=R,b2=G,b3=B,b4=Coverage R32Float views, all exact single- or multisampled unfiltered Float textures, no sampler. It consumes no fifth material group and changes no light/View80/Object112/Object128/Material64 input ABI; only private scene fragment outputs and tone loads change.
 
 ## 4. B-02: complete immutable input, revisions and writer admission
 
@@ -249,7 +255,7 @@ The selected HDR path remains R-027, without a new Image ingress or output owner
 
 ```text
 qualified complete source + actual HAL-266A target W,H,N
-  -> private Rgba16Float scene[N] + Depth32Float[N], N=1 or4
+  -> ONE PBR/depth pass: private R32Float R/G/B/Coverage[N] + common Depth32Float[N], N=1 or4
   -> controlled per-sample textureLoad tone pass (NO scene hardware resolve)
   -> private Rgba16Float FINAL back[1]
   -> same captured Queue writer submit(s) return
@@ -261,7 +267,7 @@ qualified complete source + actual HAL-266A target W,H,N
 
 Scene clear is(0,0,0,0); surviving opaque/mask/depth samples write nonnegative finite straight scene RGB and alpha1 by REPLACE, not blending/alpha-to-coverage. R-027's full source certificate bounds every covered RGB component<=60000 before dispatch. EV is explicitly immutable in[-16,+16], e=2^EV checked positive finite; ToneMapUniform16 carries e and three zero components, with no autoexposure.
 
-The two exact tone pipeline/layout classes use texture_2d<f32> for N1 and texture_multisampled_2d<f32> for N4. Each physical output pixel uses textureLoad at its corresponding in-bounds scene texel; N4 loads sample indices0,1,2,3 separately. No sampler, hardware scene resolve or out-of-bounds observation supplies a missing sample. This is the S1-adopted R-027 interface, not a new public shader API.
+The two exact tone pipeline/layout classes use FOUR texture_2d<f32> inputs for N1 or FOUR texture_multisampled_2d<f32> inputs for N4, fixed b1=R,b2=G,b3=B,b4=Coverage. Reconstruct logical RGBA from .x of ALL FOUR textureLoad results at the SAME physical in-bounds pixel and sample index; N4 uses0,1,2,3 separately. R32Float unused returned components do not supply alpha. No sampler, filtering feature, hardware HDR resolve or cross-plane/sample/generation mixing. Only Coverage1 admits original RGB to the unchanged tone; average colors and binary coverage only after per-sample tone.
 
 ```text
 T_e(x) = e*x/(1+e*x)
@@ -271,9 +277,15 @@ final.a = covered_sample_count / N
 
 Tone occurs BEFORE averaging. For N4 with one covered(4,2,1), e1, final=(1/5,1/6,1/8,1/4); tone-after-resolve would be wrong. FINAL front AND back are fixed LINEAR Rgba16Float, sample1,8 bytes/texel, not surface-dependent or sRGB. Coverage alpha is exactly representable in ideal binary16; monotone nearest conversion preserves RGB<=alpha and convex filtering preserves ideal premultiplication. Actual shader/f32/FP16/filtering errors and Image sampling remain S3 obligations, not proof from that algebra.
 
+### 6.1 Binding MRT4 representation and numerical precedence — 2026-11-06
+
+The preceding retained paragraph's nearest-conversion statement is an IDEAL conditional model, not a universal hardware final-conversion guarantee. R027 §§7.3–7.4 now govern ACTUAL numeric qualification: exact ideal tone and exact actual alpha=k/N, zero-alpha zeroRGB, finite nonnegative RGB<=alpha remain mandatory with no epsilon. For the controlled2^-26/EV16 versus2^-24/EV14 N1/N4 oracle at every k, require bit-identical paired actual arrays and <=2^-20 absolute ideal RGB error; the expressly listed high/mixed/black/late-depth stress fixtures use <=2^-11. The measured N4 two-near/two-far tone-control0.5004878044128418 produced final0.5 despite mathematical nearest half0.50048828125; it is within2^-11, not2^-20. Neither bound automatically qualifies the entire source domain/backend. Earlier OPEN additional-bound wording is superseded ONLY for these selected fixtures; wider domain/backend acceptance still requires PRIMARY's declared comparison rule and independent qualification under the preserved R024/HAL370 trust boundary. No new source floor, tolerance-based alpha repair or arbitrary executor bound.
+
+All four scene planes form one immutable target-local source/Context/resource-generation association, cleared0, written and depth-tested together in ONE existing PBR scene pass. Original finite0<=L<=60000 and source/evaluator/certificate/geometry/material/normal/light identities remain unchanged, with component-wise identity transport of computed source-linear f32 and no universal exact-real/subnormal claim. No gain, pre-exposure, emissive floor, source rewrite or extra scene pass per channel. Existing complete-caster depth-only shadows and HAL372 derivative-valid coverage/Mask behavior stay unchanged. Current private writer/tone/target keys distinguish MRT4 R32Float/order/N/b1..b4 from old FP16 storage and legacy pipelines; no stale old scene is relabeled. Exposure-only re-tone requires the exact complete live bundle plus real new tone/commit. Resize/source/cancel/device closure, compatible original last-good and queue-safe retirement remain owned by the same existing participant.
+
 The final-format selector is PRIVATE to the already-admitted 3D participant's existing CustomRenderPass resource/configuration owner under this S1 contract; its engineering and proof remain gated. No public Image/renderer format selector, second publisher, raw texture escape or generic2D tone pass is granted. HAL-263A's existing preassociated LOW-LEVEL ingress receives the filterable FP16 final without conversion or extra gamma/alpha association; the ordinary compositor owns eventual native surface encoding. The HDR scene is never an Image front.
 
-Require actual Device support for scene Rgba16Float render/sample1|4 and exact single-/multisampled textureLoad, matching depth, final Rgba16Float render attachment/filterable float Image view/sampler, dimensions, limits and all reservations. Unsupported format/sample/filter/load/capacity refuses before writes: no Bgra8 fallback, sample4-to1 downgrade, alpha repair, invented success or new Device feature negotiation. The real native surface format and generic Image shader remain unchanged.
+Before allocation/writes, require actual enabled/guaranteed R32Float render+unfiltered texture-load N1/N4, at least4 color attachments/16 color bytes per sample/4 tone texture bindings, common Depth32Float[N], unchanged final Rgba16Float sample1 render/binding/FILTERABLE Image view/sampler, physical dimensions/limits and complete reservations. No additional Device feature is requested; adapter-only flags are not enabled capability. Unsupported capability or capacity refuses with truthful compatible last-good, no format/quality/count fallback, sample4-to1 downgrade, alpha repair or changed native surface/generic Image path.
 
 ## 7. Architecture, engineering and capability proof stages
 
@@ -322,9 +334,9 @@ Every DELTA below is adopted at S1 ONLY for the expressly selected optional fami
 | HAL-355 §9.3 | Admit the fixed R-024 evaluator, R-025 direct, R-026 qualified E/G and R-027 bounded scene color/tone as their distinct controlled opt-in stages; do not silently remove legacy clamp/alpha1 or add general transparency. |
 | HAL-355 §9.4 | Controlled Halcyon-owned shader/IR validation for the exact family/variants; no new public application WGSL globals/entry/bind-layout escape. Actual pinned validation required. |
 | HAL-355 §9.5 | Add distinct family/ABI/profile/presence/fixed-shader/raster/target/depth/sample pipeline identities. No old-pipeline migration or material-identity-as-variant churn. |
-| HAL-355 §10.1 | Profile-specific internal scene/depth formats/sample count and fixed LINEAR Rgba16Float final pair, physical extent from actual target. Legacy surface-compatible pair unchanged. |
+| HAL-355 §10.1 | Exact profile-specific FOUR R32Float scene planes R/G/B/Coverage with common Depth32Float[N] and unchanged linear Rgba16Float[1] final pair; same private owner and actual target extent. Legacy surface-compatible pair unchanged. |
 | HAL-355 §10.2 | Preserve exact HAL-266A physical extent/activity and incompatible-front withdrawal; inactive/zero targets allocate/render nothing. New resource classes remain target-local; no independent DPR/extent calculation or preparation phase. |
-| HAL-355 §10.3 | Add ONLY R-027 bounded scene radiance, tone-before-coverage-average and linear-FP16 final storage. Preserve transparent clear, surviving scene alpha1, REPLACE/discard, white Image tint and exact sampled premultiplication; no HDR hardware resolve, general translucency or Image repair. |
+| HAL-355 §10.3 | Add ONLY R027 bounded source-linear MRT4 storage, same-sample tone-before-average and unchanged FP16 final. Preserve zero clear, binary covered samples, original depth/Mask/REPLACE, white Image and exact association; no HDR resolve, translucency, gain, Image repair or new feature. Conditional ideal nearest and actual finite numerical gates are in R027 §§7.3–7.4. |
 | HAL-355 §10.4 | Extend the existing per-front ordered transaction to shadow/scene/tone/final writers on the SAME Queue before existing swap/registration/atomic commit. No global submission scheduler or GPU-completion fiction. |
 | HAL-355 §10.5 | Include actual extension-source/calibration/light/E/G/exposure changes in dirtiness/dependency qualification. Equal complete inputs and stable target reuse the original compatible front with no work; no hidden uniform writes, uploads, encodes or registrations. |
 | HAL-355 §11 | Commit only the whole extended requested/prepared/source/target tuple and leases. Failure keeps original compatible last-good; incompatible/retired target withdraws. Never fresh material/light with old shadow/bake or old-front relabel. |
@@ -373,11 +385,11 @@ Reserve ALL fallible source/CPU/host/capability/target/resource work before cand
 | R-026 complete E generation | 6,406,144 bytes |
 | R-026 indirect block | 112 bytes per live draw slot, before actual alignment |
 | Five distinct fully mipped1024² RGBA8 material roles | 5×5,592,404=27,962,020 bytes |
-| R-027 scene[N]+depth[N]+BOTH final[1] textures | (12*N+16)*W*H bytes |
-| R-0271920×1080,N4 attachment minimum | 132,710,400 bytes |
-| Shadow+E+five role chains+that HDR attachment example | 221,604,516 bytes BEFORE other resources |
+| R-027 FOUR R32Float scene[N]+common depth[N]+BOTH final[1] textures | (20*N+16)*W*H bytes; +8*N*W*H over former private scene policy |
+| R-0271920×1080,N4 attachment minimum | 199,065,600 bytes |
+| Shadow+E+five role chains+that HDR attachment example | 287,959,716 bytes BEFORE other resources |
 
-The subtotal is54,525,952+6,406,144+27,962,020+132,710,400, not a capacity promise or an excuse to omit2592/112/80/112/64/16-byte blocks, real dynamic alignment, geometry, views, samplers, bind groups, staging/row padding, compiler/pipeline variants, caches, old fronts or ALL still-leased in-flight generations. Matching encodings/coordinates/generations may share only when original R contracts permit; accounting must reflect actual ownership and leases.
+The revised subtotal is54,525,952+6,406,144+27,962,020+199,065,600=287,959,716, not a capacity promise or an excuse to omit unchanged uniform blocks/alignment, geometry, FOUR scene texture/view objects and tone references/bindings, samplers, staging/uploads, modules/layout/pipeline variants, warmed capacity, old fronts or ALL still-leased current/pending/in-flight/retiring generations. Count P=W*H active target pixels, not4P. Charge shared allocations once under actual identity/leases while retaining every still-live liability; Direct shadow/source/independent texture/single-target/aggregate caps remain unchanged. Checked full preflight precedes allocation/writes; oversized N4 or old+new overlap refuses and preserves only compatible original last-good, never a cap increase, early cancellation release or format/count fallback. Logical payload is not portable driver VRAM size.
 
 In addition, charge exact finite certificate witnesses/cell coverage/metadata, source verification work/storage and any explicit C render-corner duplication with all old/current/pending/in-flight generations. A certificate digest, source bound or one small descriptor is not a substitute for actual complete cost or independently checked inequalities. Warm unchanged captured content performs no repeated source scan, optimizer, certificate search or content upload.
 
