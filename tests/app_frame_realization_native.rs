@@ -1,6 +1,7 @@
 //! Native public-API proofs: --run-native, --run-ui-scale-native, --run-startup-native,
 //! --run-flat-viewport3d-transfer-native, or --run-pbr-object-reveal-native
 //! or --run-r027-mrt4-native [--samples-one] (PBR modes require test-harness).
+//! --run-idle-wake-native requires test-harness and observes a wake-only N4->N1 update.
 //! Each mode uses canonical App::run.
 //! The normal test suite builds it without opening OS windows.
 
@@ -1654,6 +1655,328 @@ mod pbr_object_reveal_native {
         }
     }
 
+    pub(super) fn run_idle_wake() {
+        idle_wake::run();
+    }
+
+    mod idle_wake {
+        use super::*;
+        use std::sync::{atomic::AtomicU8, mpsc};
+
+        fn observe_quiet(
+            receiver: &mpsc::Receiver<u8>,
+            observer: &AppFrameObserver,
+            inputs: &std::sync::atomic::AtomicU64,
+        ) -> Result<(), String> {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let before = observer.latest().unwrap().attempt_id();
+                let input = inputs.load(Ordering::Acquire);
+                // Observe real startup/retirement completion. This worker
+                // sends no event and provides no cadence while observing.
+                match receiver.recv_timeout(Duration::from_millis(80)) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    result => return Err(format!("unexpected quiet-window message {result:?}")),
+                }
+                if inputs.load(Ordering::Acquire) != input {
+                    return Err("external input invalidated quiet observation".into());
+                }
+                let after = observer.latest().unwrap().attempt_id();
+                if after == before {
+                    println!(
+                        "native_idle_wake:80ms genuine quiet at attempt{}; no observation wake or input",
+                        after.sequence()
+                    );
+                    return Ok(());
+                }
+                println!(
+                    "native_idle_wake: prior in-flight/Timeline work completed attempts{}->{}; not yet quiet",
+                    before.sequence(),
+                    after.sequence()
+                );
+                if Instant::now() >= deadline {
+                    return Err("no quiet native interval after bounded real Timeline/retirement completion".into());
+                }
+            }
+        }
+
+        struct WakeScreen {
+            stub: ScreenHost,
+            observer: AppFrameObserver,
+            target: Option<TreeWidgetId>,
+            sources: Option<[PbrScene3D; 2]>,
+            view: Option<ViewDescriptor3>,
+            desired: Arc<AtomicU8>,
+            progress: mpsc::Sender<u8>,
+            receive: Option<mpsc::Receiver<u8>>,
+            worker: Arc<Mutex<Option<std::thread::JoinHandle<Result<(), String>>>>>,
+            stage: u8,
+            switch_attempt: u64,
+            switched: bool,
+            done: Arc<AtomicBool>,
+            inputs: Arc<std::sync::atomic::AtomicU64>,
+            input_baseline: u64,
+        }
+        impl Screen for WakeScreen {
+            fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+                let waker = cx.app.ui_waker().expect("actual App native proxy");
+                let receiver = self.receive.take().unwrap();
+                let desired = self.desired.clone();
+                let observer = self.observer.clone();
+                let inputs = self.inputs.clone();
+                *self.worker.lock().unwrap() = Some(std::thread::spawn(move || {
+                    let proof = (|| -> Result<(), String> {
+                        if receiver
+                            .recv_timeout(Duration::from_secs(10))
+                            .map_err(|e| format!("initial N4: {e}"))?
+                            != 0
+                        {
+                            return Err("wrong initial stage".into());
+                        }
+                        observe_quiet(&receiver, &observer, &inputs)?;
+                        desired.store(1, Ordering::Release);
+                        // First deliver the consumer's UI install intent. The
+                        // measured wake is sent AFTER actual source admission,
+                        // exactly while paint is dirty and needs_update=false.
+                        waker.wake().map_err(|e| e.to_string())?;
+                        if receiver
+                            .recv_timeout(Duration::from_secs(10))
+                            .map_err(|e| format!("UI source admission: {e}"))?
+                            != 2
+                        {
+                            return Err("wrong source admission stage".into());
+                        }
+                        waker.wake().map_err(|e| e.to_string())?;
+                        if receiver
+                            .recv_timeout(Duration::from_secs(10))
+                            .map_err(|e| format!("wake-only N1 completion: {e}"))?
+                            != 1
+                        {
+                            return Err("wrong completion stage".into());
+                        }
+                        observe_quiet(&receiver, &observer, &inputs)?;
+                        Ok(())
+                    })();
+                    // Watchdog wake only exits a FAILED test; its delayed frame
+                    // can never count as a successful render/liveness receipt.
+                    desired.store(if proof.is_ok() { 2 } else { 3 }, Ordering::Release);
+                    if let Err(e) = waker.wake() {
+                        return Err(format!("test shutdown wake: {e}"));
+                    }
+                    proof
+                }));
+            }
+            fn take_rebuild_flag(&mut self) -> bool {
+                false
+            }
+            fn handle_input(
+                &mut self,
+                _: &halcyon::core::event::FusedInputEvent,
+                _: &mut ScreenContext<'_>,
+            ) -> bool {
+                self.inputs.fetch_add(1, Ordering::AcqRel);
+                false
+            }
+            fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+                let context =
+                    Arc::new(Context3D::new(cx.app.gpu_resources().unwrap().clone()).unwrap());
+                assert!(cx.app.gpu_resources().unwrap().device.features().is_empty());
+                // Original HAL-owned certified fixture, independent of external assets.
+                let a = source(&context, SampleCount3D::FOUR, false);
+                let b = context
+                    .admit_pbr_scene(PbrSceneDescriptor3D {
+                        snapshot: a.snapshot(),
+                        model: a.model(),
+                        hdr: PbrHdrSource3D {
+                            revision: 2,
+                            ..a.hdr()
+                        },
+                        samples: SampleCount3D::ONE,
+                        direct: None,
+                        indirect: None,
+                    })
+                    .unwrap();
+                let view = ViewDescriptor3::new(
+                    RigidPose3::new(
+                        WorldPoint3::try_new(0., 0., 3.).unwrap(),
+                        Orientation3::identity(),
+                    ),
+                    OrthographicProjection::try_new(2., 0.1, 10.)
+                        .unwrap()
+                        .into(),
+                );
+                let node = cx.mount_child(Box::new(
+                    Viewport3D::new_pbr(context, a.clone(), Viewport3DViewRevision::new(4), view)
+                        .unwrap(),
+                ));
+                self.target = Some(cx.tree.node(node).unwrap().id());
+                self.sources = Some([a, b]);
+                self.view = Some(view);
+                &mut self.stub
+            }
+            fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+                if self.done.load(Ordering::Acquire) {
+                    return;
+                }
+                let desired = self.desired.load(Ordering::Acquire);
+                if desired >= 2 {
+                    self.done.store(desired == 2, Ordering::Release);
+                    cx.request_exit();
+                    return;
+                }
+                let Some(tree) = cx.tree.as_deref_mut() else {
+                    return;
+                };
+                let Some(node) = self.target.and_then(|id| tree.find_by_id(id)) else {
+                    return;
+                };
+                let viewport = tree
+                    .node_mut(node)
+                    .unwrap()
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<Viewport3D>()
+                    .unwrap();
+                assert!(
+                    !viewport.needs_update() && !viewport.needs_animation(),
+                    "quiet PBR has no animation/update escape from idle throttle"
+                );
+                if desired == 1 && !self.switched {
+                    self.switch_attempt = self.observer.latest().unwrap().attempt_id().sequence();
+                    assert_eq!(
+                        self.inputs.load(Ordering::Acquire),
+                        self.input_baseline,
+                        "no OS input may deliver the changed source"
+                    );
+                    let changed = viewport
+                        .request_pbr_scene(
+                            self.sources.as_ref().unwrap()[1].clone(),
+                            Viewport3DViewRevision::new(5),
+                            self.view.unwrap(),
+                        )
+                        .unwrap();
+                    assert!(changed);
+                    assert!(!viewport.needs_update());
+                    self.switched = true;
+                    tree.mark_paint_dirty(node);
+                    assert!(tree.node(node).unwrap().dirty_paint);
+                    assert!(!tree.node(node).unwrap().dirty_layout);
+                    println!(
+                        "native_idle_wake: accepted original source N4->N1, view5, changed=true, needs_update=false, paint-only dirty, after attempt{}",
+                        self.switch_attempt
+                    );
+                    self.progress.send(2).unwrap();
+                    return;
+                }
+                let Some(target) = viewport.current_prepared_target() else {
+                    return;
+                };
+                let Some(metrics) = target.metrics() else {
+                    return;
+                };
+                let Some(receipt) = self
+                    .observer
+                    .latest()
+                    .filter(|r| Some(r.attempt_id()) == metrics.app_frame_attempt)
+                else {
+                    return;
+                };
+                let Some(tuple) = target.status().pbr_committed() else {
+                    return;
+                };
+                let expected = if self.switched { 1 } else { 0 };
+                if !tuple
+                    .source()
+                    .same_identity(&self.sources.as_ref().unwrap()[expected])
+                {
+                    return;
+                }
+                let output = receipt.surface(target.surface_id()).unwrap();
+                assert!(
+                    output.output_produced() && output.submitted() && output.presented_called()
+                );
+                let extent = tuple.target_key().physical_render_extent();
+                let pixel = viewport
+                    .pbr_front_pixel_for_test_harness(
+                        target.surface_id(),
+                        [extent.width / 2, extent.height / 2],
+                    )
+                    .unwrap();
+                assert!(pixel.source.same_identity(&tuple.source()));
+                assert_eq!(pixel.rgba[3], 1.);
+                assert_eq!(
+                    tuple.target_key().sample_count(),
+                    if expected == 0 {
+                        SampleCount3D::FOUR
+                    } else {
+                        SampleCount3D::ONE
+                    }
+                );
+                if self.stage == 0 && expected == 0 {
+                    self.input_baseline = self.inputs.load(Ordering::Acquire);
+                    self.stage = 1;
+                    println!(
+                        "native_idle_wake: original registered N4 matched at attempt{}",
+                        receipt.attempt_id().sequence()
+                    );
+                    self.progress.send(0).unwrap();
+                } else if self.stage == 1 && expected == 1 {
+                    assert!(receipt.attempt_id().sequence() > self.switch_attempt);
+                    assert_eq!(tuple.view_revision(), Viewport3DViewRevision::new(5));
+                    assert_eq!(self.inputs.load(Ordering::Acquire), self.input_baseline);
+                    self.stage = 2;
+                    println!(
+                        "native_idle_wake: registered source-matched N1, request{}, attempt{}, F={:?}, no OS input",
+                        pixel.request_serial.value(),
+                        receipt.attempt_id().sequence(),
+                        pixel.rgba
+                    );
+                    self.progress.send(1).unwrap();
+                }
+            }
+        }
+        pub(super) fn run() {
+            let _ = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .try_init();
+            let (config, observer) = AppConfig::new("Native wake-only PBR source regression")
+                .with_size(384., 384.)
+                .with_frame_realization_observer();
+            let (progress, receive) = mpsc::channel();
+            let worker = Arc::new(Mutex::new(None));
+            let done = Arc::new(AtomicBool::new(false));
+            App::new(config).run(WakeScreen {
+                stub: ScreenHost::new(),
+                observer,
+                target: None,
+                sources: None,
+                view: None,
+                desired: Arc::new(AtomicU8::new(0)),
+                progress,
+                receive: Some(receive),
+                worker: worker.clone(),
+                stage: 0,
+                switch_attempt: 0,
+                switched: false,
+                done: done.clone(),
+                inputs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                input_baseline: 0,
+            });
+            worker
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .join()
+                .unwrap()
+                .unwrap();
+            assert!(done.load(Ordering::Acquire));
+            println!(
+                "native_idle_wake PASS: actual App::run/UiWakeHandle, qualified HAL PBR N4->N1 view5 registered current front, no OS input/resize/debugger, settled quiet. Fabiana original-asset qualification and physical display remain separate."
+            );
+        }
+    }
+
     pub(super) fn run(samples: SampleCount3D, precision: bool) {
         let (config, observer) = AppConfig::new("Halcyon source-qualified PBR Object Reveal")
             .with_size(384.0, 384.0)
@@ -2133,6 +2456,7 @@ fn main() {
     let outline = args
         .iter()
         .any(|arg| arg == "--run-selection-outline-native");
+    let idle_wake = args.iter().any(|arg| arg == "--run-idle-wake-native");
     let scale_proof = args.iter().any(|arg| arg == "--run-ui-scale-native");
     let native = scale_proof || args.iter().any(|arg| arg == "--run-native");
     assert!(
@@ -2143,7 +2467,8 @@ fn main() {
             reveal,
             mrt4,
             presence,
-            outline
+            outline,
+            idle_wake
         ]
         .into_iter()
         .filter(|v| *v)
@@ -2151,6 +2476,13 @@ fn main() {
             <= 1,
         "choose one native proof mode per process"
     );
+    if idle_wake {
+        #[cfg(feature = "test-harness")]
+        pbr_object_reveal_native::run_idle_wake();
+        #[cfg(not(feature = "test-harness"))]
+        panic!("native wake observation requires the existing test-harness feature");
+        return;
+    }
     if outline {
         #[cfg(feature = "test-harness")]
         selection_outline_native::run(if args.iter().any(|a| a == "--samples-one") {

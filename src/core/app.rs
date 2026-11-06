@@ -8070,6 +8070,29 @@ mod ui_wake_tests {
     use super::*;
 
     #[test]
+    fn native_ui_wake_actual_user_event_owner_notifies_before_about_to_wait() {
+        // Wiring proof for the actual native arm, alongside the exercised
+        // ticker and real App::run regression. This grants no scheduler policy.
+        let source = include_str!("app.rs");
+        let arm = source
+            .rsplit_once("\n                    WinitEvent::UserEvent(()) => {")
+            .unwrap()
+            .1
+            .split("WinitEvent::AboutToWait => {")
+            .next()
+            .unwrap();
+        assert!(arm.contains("pending_render = true;"));
+        assert!(
+            arm.contains("ticker.notify_reason(FrameReason::Forced);"),
+            "native wake must retain its explicit ticker reason before the one-shot redraw can be throttled"
+        );
+        assert!(
+            !arm.contains("request_redraw"),
+            "existing AboutToWait owns coalescing"
+        );
+    }
+
+    #[test]
     fn hal373_ui_waker_manual_contexts_have_no_native_sender() {
         assert!(AppContext::new(Theme::default()).ui_waker().is_none());
         let context = AppContext::new_with_flat_viewport3d_transfer_capacity(
@@ -19729,6 +19752,7 @@ impl App {
                     WinitEvent::UserEvent(()) => {
                         // Wake-only ingress for agent actions and resource dependency changes.
                         pending_render = true;
+                        ticker.notify_reason(FrameReason::Forced);
                     }
                     WinitEvent::AboutToWait => {
                         if !primary_visible {

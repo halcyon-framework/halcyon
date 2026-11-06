@@ -20,6 +20,85 @@ use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::widgets::screen_host::ScreenHost;
 
+mod native_wake_ticker_tests {
+    use halcyon::core::app::{EngineTicker, FrameReason};
+    use std::time::{Duration, Instant};
+
+    fn recently_rendered_idle_ticker() -> (EngineTicker, Instant) {
+        let start = Instant::now();
+        let mut ticker = EngineTicker::new(start);
+        for elapsed in [0, 34, 68] {
+            let at = start + Duration::from_millis(elapsed);
+            let frame = ticker.begin_frame_at(at);
+            assert!(!ticker.should_throttle(frame.now));
+            ticker.mark_rendered(frame.now);
+        }
+        assert!(ticker.is_idle());
+        (ticker, start + Duration::from_millis(68))
+    }
+
+    #[test]
+    fn native_ui_wake_old_unclassified_redraw_consumes_the_only_request() {
+        let (mut ticker, last) = recently_rendered_idle_ticker();
+        // The old native UserEvent arm changed only pending_render. Its
+        // AboutToWait consumes that one request, before the idle throttle.
+        let mut pending_render = true;
+        let redraw = std::mem::take(&mut pending_render);
+        assert!(redraw && !pending_render);
+        let frame = ticker.begin_frame_at(last + Duration::from_millis(1));
+        assert_eq!(frame.reason, FrameReason::Tick);
+        assert!(ticker.should_throttle(frame.now));
+        assert!(
+            !pending_render,
+            "no second redraw exists under ControlFlow::Wait"
+        );
+        assert!(ticker.should_throttle(last + Duration::from_millis(32)));
+        assert!(!ticker.should_throttle(last + Duration::from_millis(33)));
+    }
+
+    #[test]
+    fn native_ui_wake_forced_reason_admits_once_and_preserves_idle_interval() {
+        let (mut ticker, last) = recently_rendered_idle_ticker();
+        let before = 3; // The helper begins exactly three real frames.
+        // Coalesced notifications retain one pending frame/reason, not a queue
+        // of synthetic frames. A hidden window does not consume either value.
+        let mut pending_render = false;
+        for _ in 0..4 {
+            pending_render = true;
+            ticker.notify_reason(FrameReason::Forced);
+        }
+        assert!(!ticker.is_idle());
+        let visible = false;
+        if visible {
+            pending_render = false;
+        }
+        assert!(pending_render);
+        assert!(std::mem::take(&mut pending_render));
+        let wake = ticker.begin_frame_at(last + Duration::from_millis(1));
+        assert_eq!(wake.reason, FrameReason::Forced);
+        assert_eq!(wake.frame_index, before);
+        assert!(!ticker.should_throttle(wake.now));
+        ticker.mark_rendered(wake.now);
+        assert!(!pending_render);
+        // Existing unprompted Tick behavior remains. No timer/redraw is added.
+        let next = ticker.begin_frame_at(last + Duration::from_millis(2));
+        assert_eq!(next.frame_index, before + 1);
+        assert_eq!(next.reason, FrameReason::Tick);
+        let quiet = ticker.begin_frame_at(last + Duration::from_millis(3));
+        assert_eq!(quiet.reason, FrameReason::Tick);
+        assert!(ticker.is_idle());
+        assert!(ticker.should_throttle(quiet.now));
+        assert!(ticker.should_throttle(wake.now + Duration::from_millis(32)));
+        assert!(!ticker.should_throttle(wake.now + Duration::from_millis(33)));
+        for reason in [FrameReason::Input, FrameReason::Animation, FrameReason::Forced] {
+            ticker.notify_reason(reason);
+            let f = ticker.begin_frame_at(wake.now + Duration::from_millis(34));
+            assert_eq!(f.reason, reason);
+            assert!(!ticker.should_throttle(f.now));
+        }
+    }
+}
+
 mod control_subtree_phase_tests {
     use super::*;
     use halcyon::core::rect_authority::{

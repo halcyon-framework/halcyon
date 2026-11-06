@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Native wake admission** — Retain the existing Forced ticker reason when a native unit UserEvent requests a redraw, so the idle33ms throttle cannot consume and lose that one-shot request. Preserve coalescing, hidden-window deferral and ordinary idle policy.
+
 - **Source-qualified visible selection outline (HAL374, 0.232.0-beta)** — Add explicit scene-bound packet occurrence selection and a static two-physical-pixel outer stroke. Replay the complete certified opaque scene into private exact float winner tags and reverse-Z depth, reject hidden/internal samples, and compose MAX analytic stroke coverage over the registered, immutable-pinned original PBR front. Preserve canonical MRT4, original no-selection output, finite shared target/upload budgets and queue-safe retirement. Add a stable native `pbr_selection_outline` example with A/B/None, orbit and zoom controls; physical display/input and JC appearance acceptance remain separate.
 
 - **Source-qualified loading presence (HAL381, 0.231.0-beta)** — Add CPU-prepared, Context-admitted proxy geometry and scoped viewport source association. Present a real self-occluding matte ghost while full PBR is unavailable, then materialize over160ms only after the matching canonical front is registered and content-pinned. Preserve canonical MRT4/PBR coverage, use one rounded clip at every stage, retain actual queued-reader charges through re-tone/cancellation, and respect explicit static motion. Add a stable native `pbr_loading_presence` example and N1/N4 GPU/native proofs. Fabiana proxy production, physical display/input observation and JC visual acceptance remain separate.
