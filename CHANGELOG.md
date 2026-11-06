@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Control subtree phase guards (HAL359)** — Permit lawful construction and deferred subtree-order changes in Release as well as Debug. Track actual Paint activity independently of relaxed release authority checks, retain Layout/Paint mutation rejection, and preserve nested scope and unwind cleanup.
+
 - **Independent PBR scene replacement and reveal replay (HAL355/HAL372)** — Add explicit `Viewport3D::replace_pbr_scene` for a separately admitted, live complete source with a different HDR identity. Preserve the original successor API and view-revision checks, retire the prior reveal, and retain truthful compatible last-good fronts. Add the native `pbr_object_reveal` example with two immutable certified 3D sources and source-qualified 900ms replay; native and physical evidence remain separately reported.
 
 - **CPU PBR geometry admission (HAL380)** — Add CPU-only geometry preparation and successor certification with short Context begin/finish registration. Expose HAL-calculated input, additional-peak and additional-retained CPU cost preflight/receipts for one request-wide producer budget. Reuse the original source converter and R024 certificate/successor kernels, preserve synchronous admission, and retain real CPU charges and predecessor custody through cancellation and stale results. Consumer integration and native selection latency remain separately qualified.

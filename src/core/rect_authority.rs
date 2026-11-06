@@ -509,7 +509,7 @@ impl Drop for UpdateAuthorityGuard {
 }
 
 // ============================================================================
-// SPEC-HAL-146: Paint-phase authority (debug-only)
+// Paint-phase activity (all builds), SPEC-HAL-146 mutation checks (debug-only)
 // ============================================================================
 //
 // Paint phase runs AFTER layout and transition. Visual state mutations during
@@ -517,9 +517,9 @@ impl Drop for UpdateAuthorityGuard {
 // by opening an AllowPaintMutationGuard scope.
 
 thread_local! {
-    /// SPEC-HAL-146: Track whether Paint phase is active.
-    /// Debug-only enforcement for paint-time visual state mutations.
-    static PAINT_PHASE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// Actual traversal activity for HAL359 exclusion, independent of mutation permission.
+    /// Depth preserves release nesting; debug retains its existing re-entry rejection.
+    static PAINT_PHASE_DEPTH: Cell<usize> = const { Cell::new(0) };
 
     /// SPEC-HAL-146: Paint mutation gate - DENY BY DEFAULT.
     /// Only AllowPaintMutationGuard can temporarily open mutation.
@@ -536,51 +536,55 @@ thread_local! {
 /// Panics if Paint phase is already active (re-entrant call).
 #[inline]
 pub fn enter_paint_authority() {
+    PAINT_PHASE_DEPTH.with(|a| {
+        #[cfg(debug_assertions)]
+        assert!(
+            a.get() == 0,
+            "SPEC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase"
+        );
+        a.set(a.get().checked_add(1).expect("Paint phase depth overflow"));
+    });
+    // Default deny: mutation not allowed until explicitly opened.
     #[cfg(debug_assertions)]
-    {
-        PAINT_PHASE_ACTIVE.with(|a| {
-            assert!(
-                !a.get(),
-                "SPEC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase"
-            );
-            a.set(true);
-        });
-        // Default deny: mutation not allowed until explicitly opened
-        PAINT_MUTATION_ALLOWED.with(|a| a.set(false));
-    }
+    PAINT_MUTATION_ALLOWED.with(|a| a.set(false));
 }
 
 /// Exit Paint-phase authority scope.
 /// Called at the end of paint traversal.
 ///
-/// # Panics (debug only)
+/// # Panics
 /// Panics if not currently in Paint phase.
 #[inline]
 pub fn exit_paint_authority() {
+    PAINT_PHASE_DEPTH.with(|a| {
+        a.set(
+            a.get()
+                .checked_sub(1)
+                .expect("SPEC-HAL-146 VIOLATION: Cannot exit Paint phase when not in Paint phase"),
+        );
+    });
+    // Ensure mutation gate is closed.
     #[cfg(debug_assertions)]
-    {
-        PAINT_PHASE_ACTIVE.with(|a| {
-            assert!(
-                a.get(),
-                "SPEC-HAL-146 VIOLATION: Cannot exit Paint phase when not in Paint phase"
-            );
-            a.set(false);
-        });
-        // Ensure mutation gate is closed
-        PAINT_MUTATION_ALLOWED.with(|a| a.set(false));
-    }
+    PAINT_MUTATION_ALLOWED.with(|a| a.set(false));
 }
 
-/// Check if Paint-phase authority is currently active.
+/// Actual Paint traversal activity in every build, for mutation exclusion.
+#[inline]
+pub(crate) fn is_paint_phase_active() -> bool {
+    PAINT_PHASE_DEPTH.with(|a| a.get() != 0)
+}
+
+/// Legacy Paint authority check: tracks activity in debug and permits release.
+/// Mutation exclusion must use `is_paint_phase_active`, not this relaxed check.
 #[inline]
 pub fn is_paint_authority_active() -> bool {
     #[cfg(debug_assertions)]
     {
-        PAINT_PHASE_ACTIVE.with(|a| a.get())
+        is_paint_phase_active()
     }
     #[cfg(not(debug_assertions))]
     {
-        true // Always "authorized" in release (no tracking overhead)
+        true // Legacy release permission, not traversal activity.
     }
 }
 
@@ -597,7 +601,7 @@ pub fn is_paint_authority_active() -> bool {
 pub fn assert_paint_mutation_authorized(context: &str) {
     #[cfg(debug_assertions)]
     {
-        let phase_active = PAINT_PHASE_ACTIVE.with(|a| a.get());
+        let phase_active = is_paint_phase_active();
         let mutation_allowed = PAINT_MUTATION_ALLOWED.with(|a| a.get());
         assert!(
             phase_active && mutation_allowed,
@@ -635,9 +639,9 @@ pub fn assert_paint_mutation_authorized(context: &str) {
 /// // guard dropped, authority exits
 /// ```
 ///
-/// # Panics (debug only)
-/// - `enter()` panics if already in Paint phase
-/// - `drop()` panics if not in Paint phase
+/// # Panics
+/// - In debug builds, `enter()` panics if already in Paint phase.
+/// - In every build, `drop()` panics if the scope is unbalanced.
 pub struct PaintAuthorityGuard {
     /// Marker to prevent Send/Sync (authority is thread-local)
     _not_send_sync: std::marker::PhantomData<*const ()>,
@@ -699,12 +703,10 @@ impl AllowPaintMutationGuard {
     pub fn enter() -> Self {
         #[cfg(debug_assertions)]
         {
-            PAINT_PHASE_ACTIVE.with(|a| {
-                assert!(
-                    a.get(),
-                    "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard requires Paint phase to be active"
-                );
-            });
+            assert!(
+                is_paint_phase_active(),
+                "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard requires Paint phase to be active"
+            );
             PAINT_MUTATION_ALLOWED.with(|a| {
                 assert!(
                     !a.get(),

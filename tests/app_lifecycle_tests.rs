@@ -20,6 +20,176 @@ use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::widgets::screen_host::ScreenHost;
 
+mod control_subtree_phase_tests {
+    use super::*;
+    use halcyon::core::rect_authority::{
+        AllowPaintMutationGuard, LayoutAuthorityGuard, PaintAuthorityGuard,
+    };
+    use halcyon::core::widget_tree::{ControlSubtreePlacement, NodeId};
+    use halcyon::widgets::{flex::Flex, label::Label};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    fn tree_and_host() -> (WidgetTree, NodeId) {
+        let mut tree = WidgetTree::new();
+        let host = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        (tree, host)
+    }
+
+    fn assert_mutation_is_legal() {
+        let (mut tree, host) = tree_and_host();
+        tree.set_control_subtree_order(host, &[], ControlSubtreePlacement::Main { z_index: 200 })
+            .unwrap();
+        tree.clear_control_subtree_order(host).unwrap();
+    }
+
+    #[test]
+    fn hal359_control_subtree_phase_app_build_and_deferred_mutation() {
+        struct OrderedScreen {
+            placeholder: ScreenHost,
+            nodes: Rc<Cell<Option<(NodeId, [NodeId; 2])>>>,
+            flushed: Rc<Cell<bool>>,
+        }
+
+        impl Screen for OrderedScreen {
+            fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+                let host = cx.mount_child(Box::new(Flex::column()));
+                let a = cx.tree.add_child(host, Box::new(Label::new("A")), None, 0);
+                let b = cx.tree.add_child(host, Box::new(Label::new("B")), None, 0);
+                cx.tree
+                    .set_control_subtree_order(
+                        host,
+                        &[a, b],
+                        ControlSubtreePlacement::Main { z_index: 200 },
+                    )
+                    .unwrap();
+                self.nodes.set(Some((host, [a, b])));
+                &mut self.placeholder
+            }
+
+            fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+                let (host, [a, b]) = self.nodes.get().unwrap();
+                let tree = cx.tree.as_deref_mut().unwrap();
+                tree.clear_control_subtree_order(host).unwrap();
+                tree.set_control_subtree_order(
+                    host,
+                    &[b, a],
+                    ControlSubtreePlacement::Main { z_index: 200 },
+                )
+                .unwrap();
+                self.flushed.set(true);
+            }
+        }
+
+        let (mut tree, root) = tree_and_host();
+        let mut app = AppRoot::new(AppContext::new(Theme::default()), root);
+        let nodes = Rc::new(Cell::new(None));
+        let flushed = Rc::new(Cell::new(false));
+        app.push_screen(Box::new(OrderedScreen {
+            placeholder: ScreenHost::new(),
+            nodes: nodes.clone(),
+            flushed: flushed.clone(),
+        }));
+        app.rebuild_active_view(&mut tree);
+        let (host, [a, b]) = nodes.get().unwrap();
+        assert_eq!(tree.children(host), [a, b]);
+        app.flush_pending_actions_all(&mut tree);
+        assert!(flushed.get());
+        tree.clear_control_subtree_order(host).unwrap();
+    }
+
+    #[test]
+    #[should_panic(expected = "INV-359-CONTROL-MUTATION-PHASE")]
+    fn hal359_control_subtree_phase_set_during_layout_panics() {
+        let (mut tree, host) = tree_and_host();
+        let _layout = LayoutAuthorityGuard::enter();
+        tree.set_control_subtree_order(host, &[], ControlSubtreePlacement::Main { z_index: 200 })
+            .unwrap();
+    }
+
+    #[test]
+    #[should_panic(expected = "INV-359-CONTROL-MUTATION-PHASE")]
+    fn hal359_control_subtree_phase_clear_during_layout_panics() {
+        let (mut tree, host) = tree_and_host();
+        let _layout = LayoutAuthorityGuard::enter();
+        tree.clear_control_subtree_order(host).unwrap();
+    }
+
+    #[test]
+    #[should_panic(expected = "INV-359-CONTROL-MUTATION-PHASE")]
+    fn hal359_control_subtree_phase_set_during_paint_panics() {
+        let (mut tree, host) = tree_and_host();
+        let _paint = PaintAuthorityGuard::enter();
+        tree.set_control_subtree_order(host, &[], ControlSubtreePlacement::Main { z_index: 200 })
+            .unwrap();
+    }
+
+    #[test]
+    #[should_panic(expected = "INV-359-CONTROL-MUTATION-PHASE")]
+    fn hal359_control_subtree_phase_clear_during_allowed_paint_panics() {
+        let (mut tree, host) = tree_and_host();
+        let _paint = PaintAuthorityGuard::enter();
+        let _allow = AllowPaintMutationGuard::enter();
+        tree.clear_control_subtree_order(host).unwrap();
+    }
+
+    #[test]
+    fn hal359_control_subtree_phase_return_and_thread_isolation() {
+        fn paint_then_return() {
+            let _paint = PaintAuthorityGuard::enter();
+            std::thread::spawn(assert_mutation_is_legal).join().unwrap();
+        }
+        paint_then_return();
+        assert_mutation_is_legal();
+    }
+
+    #[test]
+    fn hal359_control_subtree_phase_unwind_cleanup() {
+        struct ObserveCleanup(Arc<AtomicBool>);
+        impl Drop for ObserveCleanup {
+            fn drop(&mut self) {
+                assert_mutation_is_legal();
+                self.0.store(true, Ordering::Release);
+            }
+        }
+
+        for paint in [false, true] {
+            let cleaned = Arc::new(AtomicBool::new(false));
+            let observation = cleaned.clone();
+            let result = std::thread::spawn(move || {
+                let _observe = ObserveCleanup(observation);
+                if paint {
+                    let _paint = PaintAuthorityGuard::enter();
+                    panic!("exercise Paint guard unwind");
+                } else {
+                    let _layout = LayoutAuthorityGuard::enter();
+                    panic!("exercise Layout guard unwind");
+                }
+            })
+            .join();
+            assert!(result.is_err());
+            assert!(cleaned.load(Ordering::Acquire));
+        }
+        assert_mutation_is_legal();
+    }
+
+    #[test]
+    #[cfg(not(debug_assertions))]
+    #[should_panic(expected = "INV-359-CONTROL-MUTATION-PHASE")]
+    fn hal359_control_subtree_phase_release_nested_paint_preserves_outer_scope() {
+        let (mut tree, host) = tree_and_host();
+        let _outer = PaintAuthorityGuard::enter();
+        {
+            let _inner = PaintAuthorityGuard::enter();
+        }
+        tree.clear_control_subtree_order(host).unwrap();
+    }
+}
+
 // ============================================================================
 // Test Modal Implementation
 // ============================================================================

@@ -1860,7 +1860,7 @@ impl WidgetTree {
     fn assert_control_subtree_mutation_phase() {
         assert!(
             !crate::core::rect_authority::is_layout_authority_active()
-                && !crate::core::rect_authority::is_paint_authority_active(),
+                && !crate::core::rect_authority::is_paint_phase_active(),
             "INV-359-CONTROL-MUTATION-PHASE: construction/deferred mutation only"
         );
     }
