@@ -224,6 +224,14 @@ Update: complete immutable source request + explicit exposure + bound evidence
 
 The HDR scene path replaces the profile's legacy direct-LDR raster destination; the controlled conversion is the additional output pass. This is not a new application phase, scene graph, general Image/compositor pass or scheduler. Any future additional light/shadow scene passes are separately owned/bounded R-025/R-026 work, not authorized by the plural label here. Submission return, registration, sampled output, GPU completion, native presentation and JC visual acceptance remain distinct stages.
 
+### 6.4 Binding distinct HAL381 private presentation boundary — 2026-11-06 [S1]
+
+Independent architectural review under JC's existing technical delegation and retained veto adopts only the [HAL381](SPEC-HAL-381-Source-Qualified-Loading-Presence-and-Materialization.md) presentation extension coordinated with HAL355 §17.2 and HAL370 §8.1. This does NOT modify §§6.1–6.3/7.1/8/10's canonical four R32Float source-linear/binary-Coverage planes, same-sample tone, exact alpha k/N, original final Rgba16Float pair, source radiance/material/normal/shadow law or Device features.
+
+The separately typed, charged, source-associated private proxy target may hold fractional presentation opacity; its ONE private composite is opaque G/T against HAL381's display-linear B. It never becomes a canonical PBR scene/front or changes F. Only a fully committed, actually drained/registered and generation-content-pinned matching canonical F may enter H=`F.rgb+(1-F.alpha)*B` and the160ms temporal blend. Terminal retires that temporary composite and uses the viewport-only CanonicalOverNeutral presenter, emitting `(H,1)` from genuine F before ONE inherited clip. No B rectangle, stacked Images, second tone/exposure, scene resolve, source alpha rewrite, cross-source depth equivalence or new general Image/postprocess ingress is authorized. The generic Image shader remains unchanged.
+
+Both private presentation stages have ideal output `c*RGB+(1-c)*U`; actual rounding/filter/surface compatibility at interior and rounded edges is an explicit GPU/native gate, never a universal nearest-half/8-bit scanout claim. Registered Image metadata alone cannot pin immutable GPU content. Re-tone/source/target/cancel/Device transitions must maintain actual generation-specific read/write exclusion and queue-safe retirement. In addition to unchanged `P*(20*N+16)`, charge HAL381's `P*(12*N+8)`,108*T vertex payload, real overhead and all overlapping lifetimes under the same single/aggregate caps. Ordinary PBR and its compatible last-good remain independently eligible on optional preview refusal. This narrow boundary supersedes only exclusions that would otherwise forbid this named private presentation; it does not widen canonical fractional alpha, material blending or general transparency.
+
 ## 7. Coverage resolve, transfer and mathematical proof
 
 ### 7.1 Exact ideal sampled-front equation

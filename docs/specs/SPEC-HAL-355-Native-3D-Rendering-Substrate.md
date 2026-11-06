@@ -1915,6 +1915,16 @@ The admitted architecture reuses the same HAL-266A current-target preparation, H
 
 ---
 
+### 17.2 Binding HAL381 loading-presence presentation extension — 2026-11-06 [S1]
+
+The supervising technical reviewer, under JC's existing technical delegation and retained constitutional/product veto, adopts [HAL381](SPEC-HAL-381-Source-Qualified-Loading-Presence-and-Materialization.md) as the following exact optional presentation exception. This is S1 law; implementation, executed GPU/native proof and physical JC acceptance remain separate.
+
+Only for that named source-associated preview, §§8.5/9.3/10.3 permit its private fractional premultiplied Rgba16Float[N] proxy surface and opaque display-linear presentation. Canonical geometry/PBR materials, Mask, reverse-Z, R027 binary coverage/alpha k/N, source certificates and canonical Image bytes are unchanged. Sections9.1/9.2 admit a distinct PRIVATE Style64 group0/b0, semantic View80 group0/b1 and semantic Object112 group1/b0 layout with HAL381's triangle-expanded36-byte p/e01/e02 input and flat transformed geometric normal. Original shaders/layouts/packing remain unchanged.
+
+Sections10.1/10.4/11.3–11.6 admit one Viewport-local source/request/Context/mount/view/target/N/physical-size/generation-qualified eligibility slot, one private one-texture Rgba16Float[1] writer and a real registered canonical-front generation content pin that blocks back-buffer reuse. Preview is not PBR Committed; canonical pair/publication semantics and compatible last-good backup retain their original truth. Pending/transition paints exactly ONE opaque private G/T Image. Terminal paints exactly ONE viewport-only CanonicalOverNeutral primitive reading actual matching F and emitting `(F.rgb+(1-F.alpha)*B,1)` BEFORE the inherited clip is applied ONCE. No separately clipped B rectangle or second visible Image is admitted; generic Image shader and canonical F are unchanged. Thus ideal output is `c*RGB+(1-c)*U` at every stage, including fractional c; actual FP16/filter/native endpoint compatibility requires executed evidence, not a scanout-equality assertion.
+
+Section13.1 charges additional `P*(12*N+8)` attachment payload,108 bytes per expanded proxy triangle, actual aligned uniforms/buffers/pipelines/views/bindings/upload work and every current/old/pending/in-flight lifetime to the SAME view's limits and actual aggregate. No cap increase, feature demand, sample downgrade, silent source/provenance equivalence, general compositor/renderer/clock or semantic authority is added. Missing/refused preview preserves the independently lawful ordinary PBR loader/front. Only these exact HAL381 exceptions take precedence over the cited baseline clauses; all other authority remains controlling.
+
 ## 18. Consistency and Reduction Audit
 
 | Existing authority | Result |
