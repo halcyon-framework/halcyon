@@ -1,8 +1,8 @@
 # SPEC-HAL-374: Source-Qualified 3D Selection Outline and Halo
 
 **Author:** JC; product direction recorded by PRIMARY Daedalus on 2026-11-05.
-**Status:** DRAFT / INACTIVE / NOT BINDING.
-**Authority:** PRIMARY-selected first visual profile and source-qualified S1 findings in §5; unresolved technical selections remain explicitly OPEN. No binding adoption, source implementation, new API, renderer admission or shader ABI is authorized by this Draft.
+**Status:** Adopted / Active / Binding [first Outline profile S1 technical contract only].
+**Authority:** PRIMARY Daedalus's attributed 2026-11-06 selections and adoption in §8, under JC's retained constitutional/product veto. Historical §5 findings do not override the selected contract. Executed source/GPU/native conformance and physical visual acceptance remain separate.
 **Implementation:** the specific capability described here is NOT established as implemented. Reused primitives retain only their own verified scope.
 **Owner:** existing Halcyon 3D Viewport/PBR/raster and current source/target render owners; consumer owns selection semantics.
 **Governing foundation:** SPEC-HAL-002 Constitution and SPEC-HAL-002A amendment law; canonical Work Doctrine, adopted SPEC-HAL-309. HAL021, HAL355, HAL357, HAL358, HAL359, HAL370 and actual R024/R025/R027/R028 apply within their accepted scopes.
@@ -13,22 +13,22 @@
 - Objective: qualify the first selected-object Outline profile against current source and identify the exact remaining PRIMARY decisions before adoption and implementation.
 - Standing objective: deliver excellent source-faithful native Halcyon/Fabiana presentation, without a disconnected visual demo, parallel runtime or inferred product semantics.
 - Current role and delegation: JC owns product intent and final visual acceptance; PRIMARY Daedalus chooses technical architecture within the active delegation; sole Halcyon Actual implements only after a separately accepted technical contract.
-- Continuation disposition: this file remains Draft. PRIMARY closes the specific mechanical decisions in §5, independently adopts S1 and separately authorizes S2. Existing HAL372 Object Reveal and HAL381 Loading Presence remain supported under their own accepted contracts.
+- Continuation disposition: §8 closes the previously reserved decisions and records the coordinated HAL355/R027/HAL370 S1 adoption. The same PRIMARY mandate authorizes one subsequent bounded S2 after this law gate; implementation and actual proof must not be inferred from adoption. HAL372 and HAL381 retain their accepted behavior.
 - Mandatory reading: current canonical Work Doctrine and Halcyon AGENTS/PRE-FLIGHT/ENGINEERING/PROJECT-ENTRY, full HAL002/002A, adopted HAL309, source-relevant existing authorities and advisory DESIGN-INTELLIGENCE.
-- Governing status: Constitution is superior, HAL309 adopted, this document inactive. Every cited Draft/Proposed/Design remains at its original status.
-- Authority change: NONE. No production edit, new feature flag, render resource allocation or new user behavior is granted.
+- Governing status: HAL002/002A remain superior; only this named first Outline S1 is adopted. Adjacent Drafts remain inactive.
+- Authority change: the exact private source-bound Outline extension in §8 and its coordinated parent clauses, without source-math, canonical MRT4, Device-feature or constitutional changes.
 - Target owner and verified existing boundary: HAL358 is Adopted/Binding for analytic screen-space 2D LuminousContour, not a 3D object silhouette. HAL357 §12 excludes generic picking/selection. HAL372 owns whole-source Object Reveal; HAL381 owns its named loading presentation. Neither supplies selected-occurrence membership or an Outline evaluator.
 - Owned mechanism/files: this Markdown SPEC only. No existing authority, code, tests, assets, consumer state or unrelated document changes.
-- Reuse and dependencies: existing HAL355 Context/source/target, R-series geometry/material/depth, and registered immutable-front ownership. The first Outline is static and creates no animation demand. No new runtime mechanism is activated by this Draft.
+- Reuse and dependencies: existing HAL355 Context/source/target, R-series geometry/material/depth, and registered immutable-front ownership. The first Outline is static and creates no animation demand. Section8 selects the mechanism; adoption alone proves no runtime execution.
 - Named invariants: INV-374-SOURCE current source/group membership must be exact. INV-374-DEPTH visible/hidden silhouette uses real depth. INV-374-PBR original materials, depth and normal/shadow paths remain unchanged. INV-374-INPUT canonical picking/focus/capture preserved. INV-374-LIFETIME correct source/current-front/target/cancellation. INV-374-BOUNDED finite GPU costs and frame time.
 - Forbidden behavior: FORBID-374-2D-IMAGE-EDGE-AS-OBJECT; FORBID-374-ORDINAL-AS-PART; FORBID-374-POSTIMAGE-FADE; FORBID-374-SELECT-IN-RENDERER; FORBID-374-DEPTH-LIE; FORBID-374-R028-DERIVATIVE-DRIFT; FORBID-374-UNBOUNDED-BLUR.
 - External boundary: Fabiana remains sole owner of product identity, real physical components, source facts, configuration and domain semantic state. Halcyon owns qualified visual execution and its existing input, text, layout, GPU and target mechanisms.
 - Verification here: source/draft-classification, exact file and reference checks; no code, Cargo, backend, native or physical visual proof follows.
 - Future test placement: actual nearest engine source tests and existing canonical native owner, as determined during S1 by source inspection.
-- Output boundary: the fixed first profile, four-row source findings, minimum required owner extension and exact OPEN mechanism decisions; no claimed complete executable ABI or implementation.
-- Release effect: N/A, inactive documentation only.
+- Output boundary: the exact selected first profile and coordinated technical S1; actual implementation and executed proof remain explicit later stages.
+- Release effect: S1 law recording changes no binary or public API by itself; S2 follows the repository's actual additive-API release policy.
 - External/destructive effects: NONE.
-- Out of scope: halo blur, pulse, picking/semantic selection, source import, Fabiana changes, R024/R026 shading changes, HAL381 redesign, runtime engineering and physical visual acceptance.
+- Out of scope: halo blur, pulse, picking/semantic selection, source import, Fabiana changes, R024/R026 shading changes, HAL381 redesign and physical JC acceptance inferred from technical tests.
 
 ## 1. User-visible capability
 
@@ -54,9 +54,9 @@ FORBID-374-2D-IMAGE-EDGE-AS-OBJECT; FORBID-374-ORDINAL-AS-PART; FORBID-374-POSTI
 
 An incomplete, stale or unsupported extra effect must be refused at its actual owner without corrupting current source/target, semantic revision or existing compatible last-good front. The source, GPU, presentation and consumer-fact authorities remain separate.
 
-## 5. First-profile source qualification — 2026-11-06 S1 candidate
+## 5. Historical first-profile source qualification — 2026-11-06
 
-PRIMARY Daedalus selected §1's product profile in `HAL374-FIRST-REAL-SELECTED-OBJECT-OUTLINE-S1-SOURCE-CLOSURE-01`. The previous blanket “all OPEN” applied to the historical 2026-11-05 product-intent record. The visual profile is now selected; the source findings below are verified by read-only inspection. This remains DRAFT / INACTIVE / NOT BINDING. No GPU/native execution occurred in this unit.
+PRIMARY initially selected §1's visual profile while the mechanism remained Draft. The following four rows preserve that earlier read-only source audit. Their OPEN dispositions and requests for decisions are HISTORICAL ONLY and are superseded by the selected binding §8; no source/GPU/native implementation PASS was established by that audit.
 
 ### 5.1 Four-row boundary sheet
 
@@ -79,7 +79,7 @@ The narrow additive contract required for B is **one viewport-owned private sele
 - **R027 §§6.1–6.3/8/10:** retain the closed four-plane scene, same-sample tone, canonical F alpha k/N, existing final pair and finite caps. Any additional mask/read-only depth ownership, derived presentation alpha/output and front pin must be separately typed and charged; never repurpose RGB or Coverage as an ID. R027 §6.4 (`lines227–234`) admits HAL381 only and cannot authorize this new effect implicitly.
 - **HAL370 profile/ABI boundary:** §8.1 (`lines364–371`) names HAL381's exact private layouts and eligibility. HAL374 needs its own exact selected ABI/profile keys and capability/accounting proof before implementation, without changing canonical PBR, generic Image or HAL381 keys. HAL357 §12 and HAL358's 2D authority grant neither semantic selection nor this private 3D path.
 
-**Remaining PRIMARY decisions, before a binding-ready executable S1:** A's exact typed membership ingress; B's precise visibility pass, formats and scene/depth pin; C's exact physical edge/AA/occluder/composition rule. D's complete concrete byte/work witness follows those selections. Actual has not chosen an algorithm, ABI, fallback, tolerance or quota. No superior authority contradiction forbids a separately adopted narrow extension, but present binding law and inspected APIs do not already implement it. Mechanical closure is therefore OPEN, not an implementation authorization or an all-rows-CLOSED claim.
+**Historical reserved decisions:** A's membership ingress, B's visibility representation, C's edge/AA/occlusion/composition and D's concrete budget were subsequently selected by PRIMARY in §8. Those decisions are no longer delegated to Actual or OPEN. Existing source APIs at the audit revision still do not establish their implementation.
 
 ### 5.4 Checked source capture
 
@@ -97,7 +97,7 @@ The original Draft beforeimage was SHA256 `310d0a1e11d543789a90a8847f8128fa17235
 
 ## 6. Required independent conformance after future adoption
 
-After PRIMARY closes §5 and separately adopts/authorizes S2, one coherent unit must integrate the selected membership, depth/mask, edge and exclusive presentation through existing owners. Use a real HAL-owned original two-object PBR scene with explicit A/B membership, an unrelated foreground occluder, A→B→None, camera orbit,800×600 resize and source replacement at N1/N4. Prove winner association and hidden-boundary rejection,2 physical-pixel width and declared subpixel AA oracle, rounded UI clipping over a nontrivial background, unchanged original material/shadow/normal pixels away from stroke, and bit-identical no-selection output. Test shared geometry at distinct placements, wrong/retired Context/member/source, stale/front/target/sample completion, Device failure, oversized/overlap refusal and queue-safe pin retirement. HAL372 reveal state and HAL381 presentation must not leak an incompatible mask or front.
+The authorized coherent S2 must integrate §8's membership, full replay, projected edges and exclusive presentation through existing owners. Use a real HAL-owned original two-object PBR scene with explicit A/B membership, an unrelated foreground occluder, two occurrences sharing an actual geometry lease at distinct placements, A→B→None, camera orbit/zoom,800×600 resize and source replacement at N1/N4. Prove winner association and hidden-boundary rejection,2 physical-pixel width and the selected analytic AA oracle, rounded UI clipping over a nontrivial background, unchanged original material/shadow/normal pixels away from stroke, and bit-identical no-selection output. Test wrong/retired Context/member/source, stale/front/target/sample completion, Device failure, oversized/overlap refusal and queue-safe pin retirement. HAL372 and HAL381 must not leak an incompatible mask or front.
 
 Nearest existing source owners are `src/tests/three_d_snapshot.rs`, `src/tests/three_d_viewport.rs`, `src/tests/three_d_raster.rs` and relevant private `hdr.rs`/raster owner tests; the canonical native owner is `tests/app_frame_realization_native.rs`. Future `hal374_` tests must be real nonzero source/GPU tests of the adopted mechanism, followed by an actual stable native App sample with existing input. These are future placements/gates, not presently materialized tests or PASS receipts. No Cargo/GPU/native verification is warranted by this documentary edit.
 
@@ -107,4 +107,40 @@ Backend output, native App behavior, physical user input and JC visual acceptanc
 
 No new generic picking/selection system. This does not amend HAL358, implement HAL372 Reveal, infer physical part boundaries, or activate any Draft related to appearance.
 
-**Historical provenance:** the original product-intent Draft was recorded on 2026-11-05. **Current status, 2026-11-06:** DRAFT / INACTIVE / NOT BINDING; §5 records PRIMARY's first-profile selection and Actual's source findings, with remaining mechanism decisions explicitly OPEN. Future independent PRIMARY adoption and separate S2 authorization must preserve HAL002/002A and all unchanged parent/source laws.
+**Historical provenance:** original product-intent Draft2026-11-05; source-closure Draft2026-11-06. Current technical adoption is attributed in §8. It does not retrospectively turn those Drafts into implementation or visual acceptance.
+
+## 8. Attributed first Outline S1 adoption — 2026-11-06
+
+Independent architectural review under JC's delegated technical authority and retained constitutional/product/visual veto selects and adopts ONLY this first profile through `HAL374-FIRST-REAL-OUTLINE-OWNER-SELECTED-S1-TO-S2-01` and its in-unit `HAL374-B-N4-FLOAT-EXACT-TAG-OWNER-CORRECTION-01`. A/B/C/D below are CLOSED technical choices, not executor-selected alternatives. HAL355 §17.3, R027 §6.5 and HAL370 §8.2 admit only the coordinated private extension. No Constitution, canonical material/normal/geometry proof, source lighting/shadow, picking, ordinary Image ABI or Device feature is changed. S1 adoption, S2 engineering, S3 supported backend/domain qualification and physical JC acceptance are separate.
+
+### 8.1 A — explicit scene-bound occurrence selection
+
+`Context3D::admit_pbr_outline_selection(&PbrScene3D, &[u32])` returns an opaque immutable `PbrOutlineSelection3D` through existing typed source errors. Inputs are a finite nonempty unique set of CURRENT packet OCCURRENCE slots in the exact already admitted scene's snapshot/model Arc pair, not stable ordinals or geometry/material identities. Check actual indices, packet kind, independently admitted placements, real geometry/material resource leases, Context identity/generations and source revision before accepting custody; multiple slots form one selected group. Reused geometry at different placements is distinct membership. The consumer alone maps semantic/product selection to these slots.
+
+`Viewport3D::request_pbr_outline(Option<PbrOutlineSelection3D>)` validates the same actual requested source and returns an opaque `PbrOutlineRequest3D` for selected eligibility (or no token when explicitly cleared), through existing typed source errors. The same viewport owner captures current source/request/view/mount/target/N/physical-size/front epoch before GPU publication; a token cannot rebind stale content. Equivalent selection is idempotent. None bypasses all effect work and shows ORIGINAL F, not a manufactured zero-overlay Image. Source replacement or invalid membership immediately revokes old eligibility; no global selection registry, scene writer or inference is admitted. Exact Rust receiver/result syntax and error layout do not supply alternate authority.
+
+### 8.2 B — private complete opaque replay and exact float tags
+
+In the SAME existing encoder and same qualified frame as actual canonical PBR geometry, replay the COMPLETE admitted opaque PBR draw list in original order with identical source positions, placements, view, culling, clip, sample count and strict reverse-Z Greater/clear0. Use a separate PRIVATE `R32Float[N]` winner-tag texture, RENDER_ATTACHMENT|TEXTURE_BINDING, and separate PRIVATE `Depth32Float[N]` attachment, both exact W/H/N. No fifth canonical MRT, canonical lighting/color/depth rewrite or equality-only selected replay is admitted. Per-packet fragment output is constant exact f32(packet_slot+1), no blend, clear0.0; never interpolate, filter, tone or convert the tag through half-float.
+
+Decode only integer-position, matching-sample textureLoad. Zero means uncovered; nonzero must be finite positive integral, in1..packet_count and exactly equal to f32(u32(value)), with no epsilon, rounding recovery or nearest-ID guess. Refuse the effect on invalid tag/alias/generation/capability. Binary32 exactly represents all integers0..16777216. Reject Outline when actual packet_count exceeds16777216; this adds no global ordinary-PBR cap. Current configured default100000 packets is inside that range. All depth contributors, including unselected occluders, must be certified PBR OPAQUE. Mask, legacy, partial reveal/other derivative-discard state without certified replay parity refuses Outline alone, never omits the occluder or refuses valid ordinary PBR. Exact coplanar ties retain HAL355's undefined-content boundary; source/backend no-tie winner parity must be qualified.
+
+The former R32Uint[N] choice is SUPERSEDED ONLY by this R32Float choice: actual empty-feature Metal Device rejected N4 R32Uint before allocation. The corrected isolated Metal witness rendered two distinct exact tags1/100000 plus zero, proved a later farther tag2 never won, and loaded actual mixed N4 boundary samples with no validation error at N1/N4. This is format/depth/sample feasibility, not a qualified original PBR vertical or physical display claim. No adapter-specific Device feature is requested.
+
+### 8.3 C — true projected edges, visibility, analytic outer stroke and output
+
+For EACH selected original source-qualified triangle at its actual checked placement/view, project and clip its three TRUE source edges into physical-screen segments. Expand each valid segment to one finite two-triangle stroke quad confined to distance<=2 physical pixels, with source-consistent interpolated reverse-Z depth. Reject nonfinite/degenerate/uncertifiable near-plane or lowering cases; never invent an AABB, vertex normal, position/depth bias or fallback geometry. Private edge raster tests Greater against the private full replay depth with writes OFF. Require a <=2px bounded neighboring sample won by the SAME exact packet slot; suppress EVERY destination sample already won by ANY selected member. Wholly hidden meshes and foreground occluders must not emit X-ray strokes; internal selected-union triangle seams must not be drawn. Unproved per-sample cases refuse the effect.
+
+At actual fragment/sample position use continuous Euclidean segment distance d: `a=1-smoothstep(1,2,d)`, with h=clamp(d-1,0,1) and smoothstep=h*h*(3-2*h). Outer visibility masking yields opaque coverage for d<=1, feathered1..2 and zero beyond2. No binary N1 mask is called analytic AA. Overlap is MAX coverage, never additive. The PRIVATE `Rgba16Float[N]` stroke plane clears0 and stores `(.24,.62,.84)*a,a` only for qualified source/depth-visible outer samples. Original canonical RGB/material/normal/shadow and alpha remain unchanged.
+
+One separate source/target-qualified PRIVATE `Rgba16Float[1]` output reads real post-drain registered, generation-content-pinned immutable canonical premultiplied FP16 F. Average matching stroke samples to S, then write `C.rgb=S.rgb+(1-S.a)*F.rgb`, `C.a=S.a+(1-S.a)*F.a`. When no stroke is eligible at a pixel, copy F's exact half values; None selection bypasses this target entirely. This is display-space stroke OVER resolved F, not tone/sample-before-average equivalence. Paint only ONE exclusive viewport output under inherited rounded clipping ONCE, with no second Image, neutral background rectangle, HAL381 CanonicalOverNeutral or generic Image shader change. The private C is not a canonical PBR Committed source/front. Retire incompatible output rather than relabel it.
+
+### 8.4 D — finite source/target custody and actual costs
+
+Extra minimum payload is4PN float tags +4PN private depth +8PN stroke +8P private output = `Q(P,N)=P*(16*N+8)`: N1=24P; N4=72P. At2048x1024,N4 this is150994944 bytes EXTRA; canonical R027 minimum201326592 gives352321536 before the separate Direct pool54525952 and actual remaining objects. Count P physical viewport pixels, not4P. Before work charge actual CPU source/selection/view transformations, expanded edge buffers and staging, uniform alignment, shaders/pipelines/views/bindings, bounded replay/neighbor/compose work and all overlapping current/pending/old/in-flight/retiring generations. Actual edge packing/vertex count and costs must be proved before allocation, not guessed from this texture minimum.
+
+Use the SAME existing single-view536870912 and aggregate1073741824 caps, no increase, extra per-view cap, feature demand, N4 downgrade, hidden target, timer, worker or global effect manager. Original full source/view/scene and F pin, private winner/depth/stroke/output and associated resource generations remain queue-safe for every dependent read. Shared physical allocations count once while their real charges remain live. Exposure/re-tone, selection A→B→None, source replacement, resize, inactive/unmount, wrong target/sample and Device failure revoke incompatible eligibility. Typed source/capacity/capability refusal removes Outline only; independently lawful original current/compatible last-good PBR remains available.
+
+### 8.5 Execution gate and acceptance
+
+The exact source beforeimage and current parent bytes were checked before this coordinated adoption. The R32Float feasibility gate passed on actual Apple M4 Max Metal Features::empty at N1/N4. This records no production Outline PASS. PRIMARY expressly authorizes ONE following substantial S2 only under these exact adopted clauses; a literal new source/Device/parent conflict stops that change and returns its smallest evidence, without selecting alternatives. Section6's real original multi-object GPU/native fixture, exact source/front tuple, edge/occlusion/AA/alpha/clip oracles, same-scene no-selection identity, original HAL381/HAL372 regressions, finite failure/retirement proof and stable keyboard-driven native example are mandatory. Actual input/scanout and JC physical appearance acceptance may be claimed only when observed. No unrelated effect work is authorized.
