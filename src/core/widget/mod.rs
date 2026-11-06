@@ -2909,6 +2909,12 @@ impl<'a> UpdateContext<'a> {
         self.animation.as_ref().map(|ctx| ctx.sample(handle))
     }
 
+    pub(crate) fn animation_frame_timestamp_secs(&self) -> Option<f64> {
+        self.animation
+            .as_ref()
+            .and_then(|ctx| ctx.frame_timestamp_secs())
+    }
+
     /// SPEC-HAL-354: Request local paint regeneration after this update.
     pub fn invalidate_paint(&mut self) {
         self.paint_invalidated = true;

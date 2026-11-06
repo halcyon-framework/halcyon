@@ -120,6 +120,7 @@ impl RenderGraph {
                     sdf_rect_pipeline: render_resources.sdf_rect_pipeline,
                     shape_pipeline: render_resources.shape_pipeline,
                     image_pipeline: render_resources.image_pipeline,
+                    presence_terminal_pipelines: render_resources.presence_terminal_pipelines,
                     image_bind_groups: render_resources.image_bind_groups,
                     image_index_capacity: render_resources.image_index_capacity,
                     path_globals_bind_group: render_resources.path_globals_bind_group,

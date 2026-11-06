@@ -132,6 +132,7 @@ pub(crate) mod audit {
 pub enum CustomRenderPassError {
     ZeroSizedTexture { width: u32, height: u32 },
     Destroyed,
+    ContentPinned,
 }
 
 impl std::fmt::Display for CustomRenderPassError {
@@ -143,6 +144,7 @@ impl std::fmt::Display for CustomRenderPassError {
                 width, height
             ),
             Self::Destroyed => write!(f, "custom render pass has been destroyed"),
+            Self::ContentPinned => write!(f, "custom render back texture has a live content lease"),
         }
     }
 }
@@ -164,6 +166,7 @@ pub struct CustomRenderPresentationId(NonZeroU64);
 pub struct CustomRenderPresentationBinding {
     presentation_id: CustomRenderPresentationId,
     texture_id: u64,
+    canonical_over_neutral: bool,
 }
 
 impl CustomRenderPresentationBinding {
@@ -173,6 +176,10 @@ impl CustomRenderPresentationBinding {
 
     pub const fn texture_id(self) -> u64 {
         self.texture_id
+    }
+
+    pub(crate) const fn canonical_over_neutral(self) -> bool {
+        self.canonical_over_neutral
     }
 }
 
@@ -207,6 +214,19 @@ impl CustomRenderAdmission {
         CustomRenderPresentationBinding {
             presentation_id: self.presentation_id,
             texture_id,
+            canonical_over_neutral: false,
+        }
+    }
+
+    pub(crate) fn loading_presence_binding(
+        &self,
+        texture_id: u64,
+        terminal: bool,
+    ) -> CustomRenderPresentationBinding {
+        CustomRenderPresentationBinding {
+            presentation_id: self.presentation_id,
+            texture_id,
+            canonical_over_neutral: terminal,
         }
     }
 
@@ -267,9 +287,82 @@ pub struct CustomRenderPass {
     hdr_custody: Option<Arc<HdrFinalCustody>>,
     front_texture: Option<wgpu::Texture>,
     back_texture: Option<wgpu::Texture>,
+    // Lazy HAL381 content guards. Ordinary custom/3D callers allocate none.
+    front_content: Option<Arc<HdrContentView>>,
+    back_content: Option<Arc<HdrContentView>>,
     swap_count: u64,
     destroyed: bool,
     unadmitted_preparation: Option<Arc<UnadmittedPreparation>>,
+}
+
+struct HdrContentView {
+    view: wgpu::TextureView,
+}
+
+/// Real retained bytes plus write exclusion; registration evidence alone owns
+/// neither. Kept private to the existing offscreen resource owner.
+pub(crate) struct HdrFrontReadLease {
+    content: Arc<HdrContentView>,
+    texture: wgpu::Texture,
+    custody: Arc<HdrFinalCustody>,
+    queue: std::sync::Weak<wgpu::Queue>,
+    wake: crate::renderer::image_binding::ImageAdmissionMailbox,
+}
+
+impl Drop for HdrFrontReadLease {
+    fn drop(&mut self) {
+        let retained = (
+            self.content.clone(),
+            self.texture.clone(),
+            self.custody.clone(),
+        );
+        let wake = self.wake.clone();
+        // The last CPU reader ends only after its submitted reads are ordered.
+        // Retain the write exclusion through actual same-Queue completion.
+        if let Some(queue) = self.queue.upgrade() {
+            queue.on_submitted_work_done(move || {
+                drop(retained);
+                wake.notify();
+            });
+        } else {
+            // No live renderer/Context Queue owner remains. Keeping an Arc to
+            // that Queue inside its own retirement callback would leak both.
+            drop(retained);
+            wake.notify();
+        }
+    }
+}
+
+pub(crate) struct HdrFrontPin {
+    lease: Arc<HdrFrontReadLease>,
+    registration: crate::renderer::image_binding::ImageBindingRequest,
+    swap_count: u64,
+    _ui_owner: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl HdrFrontPin {
+    pub(crate) fn registered(
+        &self,
+    ) -> Result<
+        Option<crate::renderer::image_binding::ImageBinding>,
+        crate::renderer::image_binding::ImageAdmissionError,
+    > {
+        let binding = self.registration.try_resolve()?;
+        if let Some(binding) = &binding {
+            binding
+                .availability()
+                .map_err(crate::renderer::image_binding::ImageAdmissionError::Unavailable)?;
+        }
+        Ok(binding)
+    }
+
+    pub(crate) fn view(&self) -> &wgpu::TextureView {
+        &self.lease.content.view
+    }
+
+    pub(crate) fn read_lease(&self) -> Arc<HdrFrontReadLease> {
+        self.lease.clone()
+    }
 }
 
 struct UnadmittedPreparation {
@@ -467,6 +560,8 @@ impl CustomRenderPass {
             hdr_custody: None,
             front_texture,
             back_texture,
+            front_content: None,
+            back_content: None,
             swap_count: 0,
             destroyed: false,
             unadmitted_preparation,
@@ -567,6 +662,13 @@ impl CustomRenderPass {
 
     pub fn begin_frame(&self, label: Option<&str>) -> CustomRenderPassResult<CustomRenderFrame> {
         self.ensure_live()?;
+        if self
+            .back_content
+            .as_ref()
+            .is_some_and(|content| Arc::strong_count(content) != 1)
+        {
+            return Err(CustomRenderPassError::ContentPinned);
+        }
         let back_texture = self
             .back_texture
             .as_ref()
@@ -609,6 +711,7 @@ impl CustomRenderPass {
         #[cfg(test)]
         audit::record_submission();
         std::mem::swap(&mut self.front_texture, &mut self.back_texture);
+        std::mem::swap(&mut self.front_content, &mut self.back_content);
         self.swap_count += 1;
         Ok(())
     }
@@ -713,6 +816,8 @@ impl CustomRenderPass {
     }
 
     fn recreate_textures(&mut self, rect: PhysicalRect) {
+        self.front_content = None;
+        self.back_content = None;
         self.front_texture = Some(Self::create_offscreen_texture(
             &self.gpu,
             rect,
@@ -735,6 +840,8 @@ impl CustomRenderPass {
     }
 
     fn take_textures(&mut self) -> Vec<wgpu::Texture> {
+        self.front_content = None;
+        self.back_content = None;
         let mut textures = Vec::with_capacity(2);
         if let Some(texture) = self.front_texture.take() {
             textures.push(texture);
@@ -837,12 +944,98 @@ impl CustomRenderPass {
             .front_texture
             .as_ref()
             .ok_or(CustomRenderPassError::Destroyed)?;
-        let view = front_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = self
+            .front_content
+            .as_ref()
+            .map(|content| content.view.clone())
+            .unwrap_or_else(|| front_texture.create_view(&wgpu::TextureViewDescriptor::default()));
         Ok(PendingImageRegistration {
             texture_id: self.texture_id,
             view,
             nearest: self.nearest,
         })
+    }
+
+    pub(crate) fn pin_hdr_front(&mut self) -> CustomRenderPassResult<HdrFrontPin> {
+        self.ensure_live()?;
+        if self
+            .unadmitted_preparation
+            .as_ref()
+            .is_some_and(|work| Arc::strong_count(work) != 1)
+        {
+            // An encoder already handed to a producer may still submit later.
+            // Registration metadata cannot revoke that writer capability.
+            return Err(CustomRenderPassError::ContentPinned);
+        }
+        let custody = self
+            .hdr_custody
+            .as_ref()
+            .filter(|c| self.gpu.hdr_final_is_live(c))
+            .ok_or(CustomRenderPassError::Destroyed)?
+            .clone();
+        let texture = self
+            .front_texture
+            .as_ref()
+            .ok_or(CustomRenderPassError::Destroyed)?
+            .clone();
+        if self.front_content.is_none() {
+            self.front_content = Some(Arc::new(HdrContentView {
+                view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            }));
+        }
+        if self.back_content.is_none() {
+            self.back_content = Some(Arc::new(HdrContentView {
+                view: self
+                    .back_texture
+                    .as_ref()
+                    .ok_or(CustomRenderPassError::Destroyed)?
+                    .create_view(&wgpu::TextureViewDescriptor::default()),
+            }));
+        }
+        let content = self.front_content.as_ref().unwrap().clone();
+        let lease = Arc::new(HdrFrontReadLease {
+            content,
+            texture,
+            custody,
+            queue: Arc::downgrade(&self.gpu.queue),
+            wake: self.gpu.image_admission.clone(),
+        });
+        // This exact cached view must actually survive renderer registration;
+        // merely finding an entry with the same texture_id is not sufficient.
+        self.queue_front_registration()?;
+        let registration = self.gpu.image_admission.request_exact_view(
+            self.texture_id,
+            Some(lease.content.view.clone()),
+            Some(lease.clone()),
+        );
+        Ok(HdrFrontPin {
+            lease,
+            registration,
+            swap_count: self.swap_count,
+            _ui_owner: std::marker::PhantomData,
+        })
+    }
+
+    pub(crate) fn hdr_back_writable(&self) -> bool {
+        !self.destroyed
+            && self
+                .back_content
+                .as_ref()
+                .is_none_or(|c| Arc::strong_count(c) == 1)
+    }
+
+    pub(crate) fn matches_hdr_pin(&self, pin: &HdrFrontPin) -> bool {
+        !self.destroyed
+            && self.swap_count == pin.swap_count
+            && self
+                .front_content
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(c, &pin.lease.content))
+            && self
+                .hdr_custody
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(c, &pin.lease.custody))
+            && self.gpu.hdr_final_is_live(&pin.lease.custody)
     }
 }
 

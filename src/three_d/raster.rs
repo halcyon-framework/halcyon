@@ -2731,10 +2731,18 @@ impl Drop for PreparedMaterialScene3D {
             drop(self.retained.take());
             return;
         }
-        if let Some(retained) = self.retained.take() {
+        if let Some(mut retained) = self.retained.take() {
             // Only actual resource/charge custody, not Context/Device/Queue owner,
             // enters this existing same-Queue completion observation.
-            self.queue.on_submitted_work_done(move || drop(retained));
+            // Match MaterialCapacityInner3D::into_retirement: DirectTarget's
+            // qualified CPU source owns a snapshot/Context and belongs on this
+            // stack. Its exact shadow resources/charges still cover GPU use.
+            let direct = retained
+                .direct
+                .take()
+                .map(|target| target.resources.clone());
+            self.queue
+                .on_submitted_work_done(move || drop((retained, direct)));
         }
     }
 }

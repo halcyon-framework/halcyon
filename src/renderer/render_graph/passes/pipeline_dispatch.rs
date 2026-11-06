@@ -236,11 +236,24 @@ fn encode_batch<'a>(
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
-        PipelineId::Image => {
+        PipelineId::Image | PipelineId::CanonicalOverNeutral => {
             if let (Some(vb), Some(ib)) = (buffers.image_vertex_buffer, buffers.image_index_buffer)
             {
-                if state.current_pipeline != Some(PipelineId::Image) {
-                    pass.set_pipeline(render_resources.image_pipeline);
+                if state.current_pipeline != Some(batch.key.pipeline)
+                    || batch.key.pipeline == PipelineId::CanonicalOverNeutral
+                {
+                    let pipeline =
+                        if batch.key.pipeline == PipelineId::CanonicalOverNeutral {
+                            let Some(pipeline) = batch.key.texture_id.and_then(|id| {
+                                render_resources.presence_terminal_pipelines.get(&id)
+                            }) else {
+                                return;
+                            };
+                            *pipeline
+                        } else {
+                            render_resources.image_pipeline
+                        };
+                    pass.set_pipeline(pipeline);
                     pass.set_vertex_buffer(0, vb.slice(..));
                     pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
                     pass.set_bind_group(
@@ -248,7 +261,7 @@ fn encode_batch<'a>(
                         render_resources.rect_globals_bind_group,
                         &[target.globals_offset],
                     );
-                    state.current_pipeline = Some(PipelineId::Image);
+                    state.current_pipeline = Some(batch.key.pipeline);
                 }
 
                 #[cfg(debug_assertions)]

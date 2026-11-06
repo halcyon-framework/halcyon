@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Source-qualified loading presence (HAL381, 0.231.0-beta)** — Add CPU-prepared, Context-admitted proxy geometry and scoped viewport source association. Present a real self-occluding matte ghost while full PBR is unavailable, then materialize over160ms only after the matching canonical front is registered and content-pinned. Preserve canonical MRT4/PBR coverage, use one rounded clip at every stage, retain actual queued-reader charges through re-tone/cancellation, and respect explicit static motion. Add a stable native `pbr_loading_presence` example and N1/N4 GPU/native proofs. Fabiana proxy production, physical display/input observation and JC visual acceptance remain separate.
+
 - **Source-linear HDR scene precision (R027/HAL370)** — Store private PBR scene radiance and per-sample coverage in four R32Float planes in the existing depth pass. Preserve low positive radiance until the original exposure and per-sample tone operation, with unchanged final FP16 Image, N1/N4 coverage, source shading and Device features. Account the larger complete scene and retiring fronts under the existing finite target caps; residual source-zero shading and physical visual acceptance remain separate.
 
 - **Control subtree phase guards (HAL359)** — Permit lawful construction and deferred subtree-order changes in Release as well as Debug. Track actual Paint activity independently of relaxed release authority checks, retain Layout/Paint mutation rejection, and preserve nested scope and unwind cleanup.

@@ -278,6 +278,7 @@ impl SurfaceCompiledData {
 /// }
 /// ```
 pub struct MultiTargetDrawPlan {
+    pub(crate) presence: HashMap<SurfaceId, Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>>,
     pub(crate) preparation: std::sync::Arc<()>,
     pub(crate) preparation_epoch: crate::renderer::FrameEpoch,
     // ========================================================================

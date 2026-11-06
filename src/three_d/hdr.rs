@@ -256,6 +256,8 @@ pub(crate) enum HdrError3D {
     Source(&'static str),
     #[error("R-027 target/capability: {0}")]
     Target(&'static str),
+    #[error("R-027 final back buffer is retained by a registered presentation reader")]
+    PinnedFront,
     #[error("R-027 controlled shader/device: {0}")]
     Shader(String),
 }
@@ -523,7 +525,7 @@ pub struct HdrRenderTiming3D {
 pub(crate) struct HdrOutput3D {
     pass: Option<CustomRenderPass>,
     work: Option<HdrWork3D>,
-    active: Option<TargetBudgetLease3D>,
+    active: Option<Arc<TargetBudgetLease3D>>,
     gpu: GpuResources,
     pub(crate) extent: (u32, u32),
     pub(crate) samples: u32,
@@ -538,6 +540,18 @@ impl HdrOutput3D {
         height: u32,
         samples: u32,
         source: &HdrSource3D,
+    ) -> Result<Self, HdrError3D> {
+        Self::new_with_presence(context, width, height, samples, source, None, 0)
+    }
+
+    pub(crate) fn new_with_presence(
+        context: &Context3D,
+        width: u32,
+        height: u32,
+        samples: u32,
+        source: &HdrSource3D,
+        active: Option<Arc<TargetBudgetLease3D>>,
+        private_bytes: u64,
     ) -> Result<Self, HdrError3D> {
         source.exposure()?;
         if width == 0 || height == 0 || !matches!(samples, 1 | 4) {
@@ -589,10 +603,19 @@ impl HdrOutput3D {
         // The complete target is qualified once, before partition or allocation.
         budget(
             PolicyBudget3D::SingleTargetAttachmentBytes,
-            total,
+            total
+                .checked_add(private_bytes)
+                .ok_or(HdrError3D::Target("combined HAL381 byte overflow"))?,
             policy.max_single_target_attachment_bytes,
         )?;
-        let full_charge = context.reserve_target_budget(pixels, total)?;
+        if active
+            .as_ref()
+            .is_some_and(|a| !a.active_for(context, pixels))
+        {
+            return Err(HdrError3D::Target("foreign HAL381 active-target credit"));
+        }
+        let full_charge =
+            context.reserve_target_budget(if active.is_some() { 0 } else { pixels }, total)?;
         let uniform_bytes =
             u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment).max(16);
         if uniform_bytes > gpu.device.limits().max_buffer_size
@@ -622,7 +645,9 @@ impl HdrOutput3D {
             16 + std::mem::size_of::<HdrWork3D>() as u64,
         )?;
         let program = ToneProgram3D::new(context, samples)?;
-        let (active, scene_charge, final_charge) = full_charge.split_hdr(scene_bytes, final_bytes);
+        let (new_active, scene_charge, final_charge) =
+            full_charge.split_hdr(scene_bytes, final_bytes);
+        let active = active.unwrap_or_else(|| Arc::new(new_active));
         let extent = wgpu::Extent3d {
             width,
             height,
@@ -732,8 +757,40 @@ impl HdrOutput3D {
         self.pass.as_ref().expect("live HDR output").texture_id()
     }
 
+    pub(crate) fn active_credit(&self) -> Option<Arc<TargetBudgetLease3D>> {
+        self.active.clone()
+    }
+    pub(crate) fn back_writable(&self) -> bool {
+        self.pass.as_ref().is_some_and(|p| p.hdr_back_writable())
+    }
+
     pub(crate) fn is_live(&self) -> bool {
         self.pass.is_some() && self.gpu.private_hdr_owner_live()
+    }
+
+    pub(crate) fn pin_front(
+        &mut self,
+    ) -> Result<crate::renderer::custom_render_pass::HdrFrontPin, HdrError3D> {
+        self.pass
+            .as_mut()
+            .ok_or(HdrError3D::Target("retired output"))?
+            .pin_hdr_front()
+            .map_err(|_| {
+                HdrError3D::Target(
+                    "canonical front retirement or pending write prevents immutable pin",
+                )
+            })
+    }
+
+    pub(crate) fn matches_pin(
+        &self,
+        pin: &crate::renderer::custom_render_pass::HdrFrontPin,
+    ) -> bool {
+        self.is_live()
+            && self
+                .pass
+                .as_ref()
+                .is_some_and(|pass| pass.matches_hdr_pin(pin))
     }
 
     /// All qualification/reservation is complete before entering this producer
@@ -859,7 +916,10 @@ impl HdrOutput3D {
             .ok_or((HdrError3D::Target("retired output"), BeforeWrites))?;
         let mut frame: CustomRenderFrame = pass
             .begin_frame(Some("Halcyon R027 scene -> tone"))
-            .map_err(|_| (HdrError3D::Target("retired renderer/target"), BeforeWrites))?;
+            .map_err(|error| (match error {
+                crate::renderer::custom_render_pass::CustomRenderPassError::ContentPinned=>HdrError3D::PinnedFront,
+                _=>HdrError3D::Target("retired renderer/target"),
+            }, BeforeWrites))?;
         let work = self.work.as_ref().expect("live HDR work");
         let values = [e, 0.0, 0.0, 0.0];
         if completion.is_none() {

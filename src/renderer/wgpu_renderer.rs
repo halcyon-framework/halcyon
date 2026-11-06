@@ -54,6 +54,12 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[path = "loading_presence_output.rs"]
+mod loading_presence_output;
+pub(crate) use loading_presence_output::{
+    PresenceFrameUse, PresenceOutput, PresenceTerminalPipeline,
+};
+
 /// Failures of the bounded diagnostic Image sample, never a production source
 /// admission or permission to replace a missing image with a pixel.
 #[cfg(any(test, feature = "test-harness"))]
@@ -771,6 +777,8 @@ struct PendingImageRgba8Registrations {
     // This existing shared Image-ingress owner hosts the lazy private custody;
     // no HDR map/allocation exists for ordinary RGBA8/legacy callers.
     hdr_finals: std::sync::OnceLock<std::sync::Mutex<HdrFinalCustodies>>,
+    presence: std::sync::OnceLock<std::sync::Mutex<loading_presence_output::PresenceIngress>>,
+    presence_layout: std::sync::OnceLock<loading_presence_output::PresenceImageLayout>,
 }
 
 #[derive(Default)]
@@ -1482,6 +1490,7 @@ pub struct WgpuRenderer {
 
 impl Drop for WgpuRenderer {
     fn drop(&mut self) {
+        self.close_loading_presence();
         // Terminal registry disposal precedes release; a callback owns only the
         // textures/opaque charges, never a strong Device/Queue reference.
         if let Some(shared) = self.pending_rgba8_registrations.get() {
@@ -3246,7 +3255,7 @@ impl WgpuRenderer {
         output: MultiTargetRenderOutput,
         custody: Vec<SdfImageCpuUse>,
     ) -> Result<(), SdfImageCustodyError> {
-        self.submit_and_present_after(output, custody, || {})
+        self.submit_and_present_after(output, custody, Vec::new(), || {})
     }
 
     pub(crate) fn submit_and_present_startup(
@@ -3264,7 +3273,7 @@ impl WgpuRenderer {
         custody: Vec<SdfImageCpuUse>,
         reveal: impl FnOnce(),
     ) -> Result<(), SdfImageCustodyError> {
-        self.submit_and_present_after(output, custody, || {
+        self.submit_and_present_after(output, custody, Vec::new(), || {
             self.device
                 .poll(wgpu::PollType::Wait)
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
@@ -3276,13 +3285,8 @@ impl WgpuRenderer {
         &self,
         output: SdfRenderOutput,
     ) -> Result<(), SdfFrameCustodyError> {
-        if output.custody.is_empty() {
-            self.submit_and_present(output.output);
-            Ok(())
-        } else {
-            self.submit_and_present_with_sdf_custody(output.output, output.custody)
-                .map_err(Into::into)
-        }
+        self.submit_and_present_after(output.output, output.custody, output.presence, || {})
+            .map_err(Into::into)
     }
 
     pub(crate) fn submit_sdf_output_startup(
@@ -3290,22 +3294,29 @@ impl WgpuRenderer {
         output: SdfRenderOutput,
         reveal: impl FnOnce(),
     ) -> Result<(), SdfFrameCustodyError> {
-        if output.custody.is_empty() {
-            self.submit_and_present_startup(output.output, reveal);
-            Ok(())
-        } else {
-            self.submit_and_present_startup_with_sdf_custody(output.output, output.custody, reveal)
-                .map_err(Into::into)
-        }
+        self.submit_and_present_after(output.output, output.custody, output.presence, || {
+            self.device
+                .poll(wgpu::PollType::Wait)
+                .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
+            reveal();
+        })
+        .map_err(Into::into)
     }
 
     fn submit_and_present_after(
         &self,
         output: MultiTargetRenderOutput,
         custody: Vec<SdfImageCpuUse>,
+        presence: Vec<PresenceFrameUse>,
         before_present: impl FnOnce(),
     ) -> Result<(), SdfImageCustodyError> {
-        self.submit_frame_command_with_sdf_custody(output.command_buffer, custody)?;
+        let submitted = self.submit_frame_command_with_sdf_custody(output.command_buffer, custody);
+        if !presence.is_empty() {
+            // Register at the actual submit owner before presentation, including
+            // a typed post-submit SDF failure. No read lease escapes early.
+            self.queue.on_submitted_work_done(move || drop(presence));
+        }
+        submitted?;
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_submission();
         before_present();
@@ -5060,6 +5071,14 @@ impl WgpuRenderer {
     /// Convenience method that bundles device, queue, and format into
     /// a single struct for widget initialization.
     pub fn gpu_resources(&self) -> GpuResources {
+        self.pending_rgba8_registrations
+            .get_or_init(Default::default)
+            .presence_layout
+            .get_or_init(|| loading_presence_output::PresenceImageLayout {
+                globals: self.rect_globals_layout.clone(),
+                image: self.image_bind_group_layout.clone(),
+                format: self.surface_format,
+            });
         GpuResources {
             device: self.device.clone(),
             queue: self.queue.clone(),
@@ -5364,6 +5383,7 @@ impl WgpuRenderer {
     /// Processes all registrations queued by widgets during layout without
     /// converting their premultiplied-linear sampled content.
     pub fn drain_pending_image_registrations(&mut self) {
+        self.drain_loading_presence();
         // Validate one locked mutation batch before taking any entries. In
         // particular, a rejected removal must keep its front textures queued.
         let (removals, entries, rgba8_entries) = {
@@ -5512,7 +5532,19 @@ impl WgpuRenderer {
             delivered |= entry.admission.sender.send(result).is_ok();
         }
         for request in requests {
-            let result = self.admit_image(request.texture_id);
+            let result = if request.expected_view.as_ref().is_some_and(|expected| {
+                self.image_textures
+                    .get(&request.texture_id)
+                    .is_none_or(|entry| entry.view != *expected)
+            }) {
+                Err(
+                    crate::renderer::image_binding::ImageAdmissionError::MissingRegistration(
+                        request.texture_id,
+                    ),
+                )
+            } else {
+                self.admit_image(request.texture_id)
+            };
             delivered |= request.sender.send(result).is_ok();
         }
         if delivered {
@@ -6191,7 +6223,10 @@ impl WgpuRenderer {
 
         // Collect unique clips from batches (Rect + Image pipelines use rounded clip UBO)
         for batch in &frame.batches {
-            if batch.key.pipeline != PipelineId::Rect && batch.key.pipeline != PipelineId::Image {
+            if !matches!(
+                batch.key.pipeline,
+                PipelineId::Rect | PipelineId::Image | PipelineId::CanonicalOverNeutral
+            ) {
                 continue;
             }
 
@@ -7018,7 +7053,8 @@ impl WgpuRenderer {
                 let mut adjusted_batches = scene.batches.clone();
                 for batch in &mut adjusted_batches {
                     match batch.key.pipeline {
-                        crate::renderer::batcher::PipelineId::Image => {
+                        crate::renderer::batcher::PipelineId::Image
+                        | crate::renderer::batcher::PipelineId::CanonicalOverNeutral => {
                             batch.vertex_range.start += global_image_vertex_offset;
                             batch.index_range.start += global_image_index_offset;
                         }
@@ -7338,11 +7374,16 @@ impl WgpuRenderer {
                 continue;
             };
             surface_compiled.frame_batches.batches.retain(|batch| {
-                if batch.key.pipeline != PipelineId::Image {
+                if !matches!(batch.key.pipeline,PipelineId::Image|PipelineId::CanonicalOverNeutral) {
                     return true;
                 }
 
                 let texture_id = batch.key.texture_id;
+                if texture_id.is_some_and(|id|self.image_textures.get(&id)
+                    .is_some_and(|entry|!self.loading_presence_view_matches(id,&entry.view))) {
+                    tracing::error!(?texture_id,"HAL381 private presentation registration changed; withdrawing the unqualified image");
+                    return false;
+                }
                 if texture_id.is_some_and(|id| self.image_textures.get(&id).is_some_and(|entry| {
                     batch.key.image_generation.is_none_or(|generation| generation == entry.generation)
                     && entry.admission.as_ref().is_none_or(|state| {
@@ -7542,7 +7583,9 @@ impl WgpuRenderer {
         // Remember batch layout for next frame diff
         self.last_batches = Some(combined_frame_batches);
 
+        let presence = self.loading_presence_frame_uses(&surface_data);
         Ok(Some(MultiTargetDrawPlan {
+            presence,
             preparation,
             preparation_epoch: self.frame_epoch,
             target_descriptors,
@@ -7782,6 +7825,11 @@ impl WgpuRenderer {
             path_draw_offset: surface_compiled.path_draw_offset,
             draw_commands: &surface_compiled.draw_commands,
         };
+        let presence_programs = self.loading_presence_terminal_pipelines();
+        let presence_terminal_pipelines = presence_programs
+            .iter()
+            .map(|(id, p)| (*id, &p.pipeline))
+            .collect();
         let render_resources = RenderResources {
             rect_pipeline: &self.rect_pipeline,
             rect_globals_bind_group: &self.rect_globals_bind_group,
@@ -7797,6 +7845,7 @@ impl WgpuRenderer {
             sdf_rect_pipeline: self.sdf_rect_pipeline.as_ref(),
             shape_pipeline: self.shape_pipeline.pipeline(),
             image_pipeline: &self.image_pipeline,
+            presence_terminal_pipelines: &presence_terminal_pipelines,
             image_bind_groups: &image_bind_groups,
             image_index_capacity: self.image_index_capacity,
             path_globals_bind_group: &self.path_globals_bind_group,
@@ -7855,6 +7904,19 @@ impl WgpuRenderer {
     ///
     /// A vector of MultiTargetRenderOutput, one per target in z-order.
     pub fn render_multi(
+        &mut self,
+        compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
+    ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
+        // HAL381 sampled generations require the canonical consuming native
+        // output wrapper. The legacy public output has no lifetime field.
+        if !compiled.presence.is_empty() {
+            tracing::error!("HAL381 output requires canonical frame custody");
+            return Vec::new();
+        }
+        self.render_multi_owned(compiled)
+    }
+
+    fn render_multi_owned(
         &mut self,
         compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
     ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
@@ -7974,14 +8036,19 @@ impl WgpuRenderer {
         frame: SdfCompiledFrame,
     ) -> Result<Vec<SdfRenderOutput>, SdfFrameCustodyError> {
         let SdfCompiledFrame { plan, custody } = frame;
+        let presence = plan.presence.clone();
         // Retained CPU references stay alive through all command encoding. A
         // failed/skipped target has no output; its queued use cancels normally.
-        let outputs = self.render_multi(plan);
+        let outputs = self.render_multi_owned(plan);
         outputs
             .into_iter()
             .map(|output| {
                 let uses = custody.output_uses(output.surface_id)?;
                 Ok(SdfRenderOutput {
+                    presence: presence
+                        .get(&output.surface_id)
+                        .cloned()
+                        .unwrap_or_default(),
                     output,
                     custody: uses,
                 })

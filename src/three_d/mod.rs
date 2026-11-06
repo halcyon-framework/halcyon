@@ -14,13 +14,19 @@ pub(crate) mod indirect;
 #[allow(dead_code)]
 pub(crate) mod mip_sampling;
 // Source math is not a public programmable-shader surface.
-mod material_api;
 mod geometry_cpu;
+mod loading_presence;
+mod material_api;
 #[cfg(test)]
 pub(crate) use geometry::cpu_geometry_visits_for_test;
 pub use geometry_cpu::{
-    PbrGeometryCpuCost3D, PbrGeometryCpuPrepared3D, PbrGeometryCpuSuccessorJob3D,
-    PbrGeometryCpuPending3D, PbrGeometryCpuResult3D,
+    PbrGeometryCpuCost3D, PbrGeometryCpuPending3D, PbrGeometryCpuPrepared3D,
+    PbrGeometryCpuResult3D, PbrGeometryCpuSuccessorJob3D,
+};
+pub use loading_presence::{
+    LoadingPresenceAssociation3D, LoadingPresenceError3D, LoadingPresenceProxy3D,
+    LoadingPresenceProxyPrepared3D, LoadingPresenceRequest3D, LoadingPresenceSource3D,
+    PresentationMotionPolicy,
 };
 pub(crate) mod math;
 mod navigation;

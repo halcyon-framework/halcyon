@@ -273,6 +273,9 @@ pub enum PipelineId {
     RadialGauge = 10,  // SPEC-HAL-278
     /// SPEC-R-022: SDF rounded rect pipeline
     SdfRect = 11,
+    /// HAL381 private, viewport-scoped canonical-front presenter. No public
+    /// Image ingress selects this pipeline.
+    CanonicalOverNeutral = 12,
 }
 
 /// Key that determines batch compatibility
@@ -2069,6 +2072,12 @@ impl Batcher {
                 );
             }
             SceneNode::Image(image_node) => {
+                let terminal = match (image_node.texture_source, target) {
+                    (ImageTextureSource::TargetBound(id), Some((surface, bindings))) => {
+                        bindings.canonical_over_neutral(id, surface)
+                    }
+                    _ => false,
+                };
                 let texture_id = match image_node.texture_source {
                     ImageTextureSource::Registered(texture_id) => Some(texture_id),
                     ImageTextureSource::Admitted(identity) => {
@@ -2095,6 +2104,11 @@ impl Batcher {
                         image_node.tint,
                         image_node.z_index,
                     );
+                    if terminal {
+                        if let Some(primitive) = self.primitives.last_mut() {
+                            primitive.key.pipeline = PipelineId::CanonicalOverNeutral;
+                        }
+                    }
                 }
             }
             SceneNode::Clip(clip_node) => {
@@ -2413,7 +2427,9 @@ impl Batcher {
                 // SPEC-R-001 Stage 2: Use ClipState from primitive
                 // SPEC-HAL-081A: Pass validated scene_key from compositor
                 let (v_start, i_start) = match prim.key.pipeline {
-                    PipelineId::Image => (image_vertex_offset, image_index_offset),
+                    PipelineId::Image | PipelineId::CanonicalOverNeutral => {
+                        (image_vertex_offset, image_index_offset)
+                    }
                     PipelineId::Shadow => (shadow_vertex_offset, shadow_index_offset),
                     PipelineId::Gradient => (gradient_vertex_offset, gradient_index_offset),
                     PipelineId::ColorPickerSv => {
@@ -2440,7 +2456,7 @@ impl Batcher {
                 let (v_count, i_count) = primitive_vertex_index_count(&prim.data);
                 builder.add_primitive(v_count, i_count);
                 match prim.key.pipeline {
-                    PipelineId::Image => {
+                    PipelineId::Image | PipelineId::CanonicalOverNeutral => {
                         image_vertex_offset += v_count;
                         image_index_offset += i_count;
                     }

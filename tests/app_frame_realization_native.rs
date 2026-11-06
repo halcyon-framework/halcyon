@@ -28,6 +28,10 @@ use halcyon::utils::id::WidgetInternalId;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "test-harness")]
+#[path = "../examples/pbr_loading_presence.rs"]
+mod loading_presence_example;
+
 const PROBE_TITLE: &str = "Frame realization public API proof";
 
 #[derive(Default)]
@@ -1683,6 +1687,182 @@ mod pbr_object_reveal_native {
     }
 }
 
+#[cfg(feature = "test-harness")]
+mod loading_presence_native {
+    use super::*;
+    use halcyon::three_d::{PbrScene3D, SampleCount3D, Viewport3D};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct NativePresence {
+        inner: loading_presence_example::PresenceScreen,
+        observer: AppFrameObserver,
+        stage: usize,
+        partial: [bool; 3],
+        a: Option<PbrScene3D>,
+        started: Instant,
+        done: Arc<AtomicBool>,
+        samples: SampleCount3D,
+    }
+    impl Screen for NativePresence {
+        fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+            self.inner.on_enter(cx);
+        }
+        fn on_leave(&mut self, cx: &mut ScreenContext<'_>) {
+            self.inner.on_leave(cx);
+        }
+        fn take_rebuild_flag(&mut self) -> bool {
+            self.inner.take_rebuild_flag()
+        }
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            self.inner.build(cx)
+        }
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            assert!(
+                self.started.elapsed() < Duration::from_secs(30),
+                "HAL381 native proof deadline, stage {}",
+                self.stage
+            );
+            self.inner.flush_pending_actions(cx);
+            let Some(id) = self.inner.viewport else {
+                return;
+            };
+            let Some(viewport) = cx
+                .tree
+                .as_deref()
+                .and_then(|t| t.node(id))
+                .and_then(|n| n.widget().as_any().downcast_ref::<Viewport3D>())
+            else {
+                return;
+            };
+            assert!(
+                viewport.loading_presence_error().is_none(),
+                "{:?}",
+                viewport.loading_presence_error()
+            );
+            let Some(target) = viewport.current_prepared_target() else {
+                return;
+            };
+            let Some(metrics) = target.metrics() else {
+                return;
+            };
+            let Some(receipt) = self
+                .observer
+                .latest()
+                .filter(|r| Some(r.attempt_id()) == metrics.app_frame_attempt)
+            else {
+                return;
+            };
+            let output = receipt
+                .surface(target.surface_id())
+                .expect("actual native surface receipt");
+            assert!(output.output_produced() && output.submitted() && output.presented_called());
+            let Some((weight, terminal)) =
+                viewport.loading_presence_progress_for_test_harness(target.surface_id())
+            else {
+                return;
+            };
+            if self.stage % 2 == 0 {
+                if target.status().pbr_requested().is_some() {
+                    return;
+                }
+                assert_eq!(weight, 0.0);
+                assert!(!terminal);
+                println!(
+                    "hal381_native N{} stage={} ghost: attempt={} source_request=PENDING_FULL output/submitted/presented_called=true; programmatic consumer intent, not OS input",
+                    self.samples.value(),
+                    self.stage,
+                    receipt.attempt_id().sequence()
+                );
+                self.inner.complete = true;
+                self.stage += 1;
+                return;
+            }
+            let Some(tuple) = target.status().pbr_committed() else {
+                return;
+            };
+            assert_eq!(tuple.target_key().sample_count(), self.samples);
+            let iteration = self.stage / 2;
+            if weight > 0.0 && weight < 1.0 {
+                if !self.partial[iteration] {
+                    println!(
+                        "hal381_native N{} materialization {}: weight={weight} attempt={}",
+                        self.samples.value(),
+                        iteration,
+                        receipt.attempt_id().sequence()
+                    );
+                }
+                self.partial[iteration] = true;
+            }
+            if !terminal || viewport.needs_update() {
+                return;
+            }
+            assert!(
+                self.partial[iteration],
+                "actual native frames must include an intermediate materialization output"
+            );
+            let extent = tuple.target_key().physical_render_extent();
+            let pixel = viewport
+                .pbr_front_pixel_for_test_harness(
+                    target.surface_id(),
+                    [extent.width / 2, extent.height / 2],
+                )
+                .unwrap();
+            assert!(pixel.source.same_identity(&tuple.source()));
+            assert_eq!(pixel.rgba[3], 1.0);
+            assert!(pixel.rgba[..3].iter().all(|v| v.is_finite() && *v >= 0.0));
+            if iteration == 0 {
+                self.a = Some(tuple.source().clone());
+            }
+            if iteration == 2 {
+                assert!(
+                    self.a.as_ref().unwrap().same_identity(&tuple.source()),
+                    "A/B/A reuses the actual immutable A source"
+                );
+            }
+            println!(
+                "hal381_native N{} terminal {}: attempt={} canonical_image={} F={:?}; pin/registered=true, animation_demand=false",
+                self.samples.value(),
+                iteration,
+                receipt.attempt_id().sequence(),
+                pixel.image_id,
+                pixel.rgba
+            );
+            if iteration == 2 {
+                self.done.store(true, Ordering::Release);
+                self.stage = 6;
+                cx.request_exit();
+            } else {
+                self.inner.desired = if iteration == 0 { 1 } else { 0 };
+                self.stage += 1;
+            }
+        }
+    }
+    pub(super) fn run(samples: halcyon::three_d::SampleCount3D) {
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .try_init();
+        let (config, observer) = AppConfig::new("HAL381 native source-qualified loading proof")
+            .with_size(900.0, 650.0)
+            .with_frame_realization_observer();
+        let done = Arc::new(AtomicBool::new(false));
+        App::new(config).run(NativePresence {
+            inner: loading_presence_example::PresenceScreen::with_samples(samples),
+            observer,
+            stage: 0,
+            partial: [false; 3],
+            a: None,
+            started: Instant::now(),
+            done: done.clone(),
+            samples,
+        });
+        assert!(done.load(Ordering::Acquire));
+        println!(
+            "hal381_native N{} PASS: real App::run, one example-owned CPU worker + UiWakeHandle, original/proxy A/B/A, real registered PBR pin, intermediate+terminal frames, no permanent demand. Physical scanout/keyboard/JC review UNOBSERVED.",
+            samples.value()
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let startup = args.iter().any(|arg| arg == "--run-startup-native");
@@ -1693,16 +1873,30 @@ fn main() {
         .iter()
         .any(|arg| arg == "--run-pbr-object-reveal-native");
     let mrt4 = args.iter().any(|arg| arg == "--run-r027-mrt4-native");
+    let presence = args
+        .iter()
+        .any(|arg| arg == "--run-loading-presence-native");
     let scale_proof = args.iter().any(|arg| arg == "--run-ui-scale-native");
     let native = scale_proof || args.iter().any(|arg| arg == "--run-native");
     assert!(
-        [startup, native, flat_transfer, reveal, mrt4]
+        [startup, native, flat_transfer, reveal, mrt4, presence]
             .into_iter()
             .filter(|v| *v)
             .count()
             <= 1,
         "choose one native proof mode per process"
     );
+    if presence {
+        #[cfg(feature = "test-harness")]
+        loading_presence_native::run(if args.iter().any(|a| a == "--samples-one") {
+            halcyon::three_d::SampleCount3D::ONE
+        } else {
+            halcyon::three_d::SampleCount3D::FOUR
+        });
+        #[cfg(not(feature = "test-harness"))]
+        panic!("native HAL381 observation requires the existing test-harness feature");
+        return;
+    }
     if reveal || mrt4 {
         #[cfg(feature = "test-harness")]
         pbr_object_reveal_native::run(

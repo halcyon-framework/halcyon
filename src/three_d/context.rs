@@ -804,6 +804,11 @@ pub(super) struct TargetBudgetLease3D {
 }
 
 impl TargetBudgetLease3D {
+    pub(super) fn active_for(&self, context: &Context3D, pixels: u64) -> bool {
+        Arc::ptr_eq(&self.accounting, &context.core.viewport_accounting)
+            && self.active_target_pixels == pixels
+            && self.attachment_bytes == 0
+    }
     // Partition one already-admitted complete target; never admit its parts separately.
     pub(super) fn split_hdr(mut self, scene_bytes: u64, final_bytes: u64) -> (Self, Self, Self) {
         assert_eq!(
@@ -1604,6 +1609,16 @@ pub(super) struct ShaderModuleReservation<'a> {
 }
 
 impl ShaderModuleReservation<'_> {
+    pub(super) fn commit_all(self) -> ShaderModuleResidency {
+        let residency = ShaderModuleResidency {
+            accounting: self.accounting.clone(),
+            modules: self.modules,
+        };
+        self.accounting
+            .resident_modules
+            .store(self.requested_modules, Ordering::Release);
+        residency
+    }
     pub(super) fn commit_one(self) -> ShaderModuleResidency {
         debug_assert_eq!(self.modules, 1);
         let residency = ShaderModuleResidency {
@@ -1970,6 +1985,15 @@ impl Context3D {
             .reserve_modules(1, self.core.limits.policy.max_shader_modules)
     }
 
+    pub(super) fn reserve_controlled_shader_modules(
+        &self,
+        count: u32,
+    ) -> Result<ShaderModuleReservation<'_>, Context3DError> {
+        self.core
+            .appearance_module_accounting
+            .reserve_modules(count, self.core.limits.policy.max_shader_modules)
+    }
+
     pub(super) fn direct_program(
         &self,
     ) -> Result<Arc<super::raster::PbrProgram3D>, super::pbr::PbrError3D> {
@@ -2095,6 +2119,10 @@ impl Context3D {
 
     pub(super) fn identity_token(&self) -> usize {
         self.core.id.token()
+    }
+
+    pub(super) fn context_identity(&self) -> ContextId {
+        self.core.id.clone()
     }
 
     pub(super) fn reserve_view(&self) -> Result<ViewLease3D, Context3DError> {
@@ -4409,6 +4437,7 @@ pub(crate) enum ControlledResourceKind3D {
     StaticIrradiance,
     MaterialMipChain,
     MaterialMipSampler,
+    LoadingPresenceProxy,
 }
 
 #[derive(Clone)]
@@ -4680,6 +4709,16 @@ impl ResourceRegistry {
         bytes: u64,
         previous: Option<&ControlledResourceKey3D>,
     ) -> Result<ControlledResourceKey3D, ControlledResourceError3D> {
+        self.insert_controlled_with(kind, || source, bytes, previous)
+    }
+
+    fn insert_controlled_with(
+        &mut self,
+        kind: ControlledResourceKind3D,
+        source: impl FnOnce() -> Arc<dyn Any + Send + Sync>,
+        bytes: u64,
+        previous: Option<&ControlledResourceKey3D>,
+    ) -> Result<ControlledResourceKey3D, ControlledResourceError3D> {
         self.collect()?;
         let replaced = previous
             .map(|key| self.controlled_current(key, kind))
@@ -4747,7 +4786,12 @@ impl ResourceRegistry {
                 })?,
             self.limits.policy.max_cache_residency_bytes,
         )?;
-        let record = Arc::new(ControlledResourceRecord3D { source, bytes });
+        // HAL381's borrowed sealed input must not acquire strong Context custody
+        // until the same existing slot/generation/byte checks have succeeded.
+        let record = Arc::new(ControlledResourceRecord3D {
+            source: source(),
+            bytes,
+        });
         if new_slot {
             self.slots.push(ResourceSlot {
                 state: SlotState::Vacant {
@@ -4778,6 +4822,23 @@ impl ResourceRegistry {
 }
 
 impl Context3D {
+    pub(super) fn register_controlled_source_with<T: Any + Send + Sync>(
+        &self,
+        kind: ControlledResourceKind3D,
+        bytes: u64,
+        source: impl FnOnce() -> Arc<T>,
+    ) -> Result<(ControlledResourceKey3D, ControlledResourceLease3D), ControlledResourceError3D>
+    {
+        let mut registry = self.registry()?;
+        let key = registry.insert_controlled_with(kind, || source(), bytes, None)?;
+        let record = registry.controlled_current(&key, kind)?;
+        let lease = ControlledResourceLease3D {
+            key: key.clone(),
+            record,
+        };
+        Ok((key, lease))
+    }
+
     pub(super) fn register_controlled_source<T: Any + Send + Sync>(
         &self,
         kind: ControlledResourceKind3D,

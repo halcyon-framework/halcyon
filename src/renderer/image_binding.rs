@@ -241,7 +241,12 @@ impl ImageBindingRequest {
                 receiver,
                 result: OnceLock::new(),
             },
-            PendingImageAdmission { texture_id, sender },
+            PendingImageAdmission {
+                texture_id,
+                sender,
+                expected_view: None,
+                _retained: None,
+            },
         )
     }
 
@@ -285,6 +290,12 @@ struct PendingImageAdmissions {
 pub(crate) struct PendingImageAdmission {
     pub(crate) texture_id: u64,
     pub(crate) sender: mpsc::Sender<Result<ImageBinding, ImageAdmissionError>>,
+    // HAL381: only the private resource owner may request evidence for a
+    // particular retained view. An equal public texture ID is insufficient.
+    pub(crate) expected_view: Option<wgpu::TextureView>,
+    // A pending exact-view request itself owns a physical view. Keep its real
+    // storage charge alive even if the caller cancels before renderer drain.
+    _retained: Option<Arc<dyn Send + Sync>>,
 }
 
 impl ImageAdmissionMailbox {
@@ -306,7 +317,18 @@ impl ImageAdmissionMailbox {
     }
 
     pub(crate) fn request(&self, texture_id: u64) -> ImageBindingRequest {
-        let (request, admission) = ImageBindingRequest::pending(texture_id);
+        self.request_exact_view(texture_id, None, None)
+    }
+
+    pub(crate) fn request_exact_view(
+        &self,
+        texture_id: u64,
+        expected_view: Option<wgpu::TextureView>,
+        retained: Option<Arc<dyn Send + Sync>>,
+    ) -> ImageBindingRequest {
+        let (request, mut admission) = ImageBindingRequest::pending(texture_id);
+        admission.expected_view = expected_view;
+        admission._retained = retained;
         let mut pending = self
             .state
             .pending
@@ -360,6 +382,33 @@ impl ImageAdmissionMailbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hal381_cancelled_exact_view_admission_keeps_retention_until_drain_or_close() {
+        let mailbox = ImageAdmissionMailbox::default();
+        let charge = Arc::new(());
+        let weak = Arc::downgrade(&charge);
+        let request = mailbox.request_exact_view(381, None, Some(charge));
+        drop(request);
+        assert!(
+            weak.upgrade().is_some(),
+            "a pending physical-view observation still owns its charge"
+        );
+        let pending = mailbox.take();
+        assert_eq!(pending.len(), 1);
+        assert!(weak.upgrade().is_some());
+        drop(pending);
+        assert!(weak.upgrade().is_none());
+        let charge = Arc::new(());
+        let weak = Arc::downgrade(&charge);
+        let request = mailbox.request_exact_view(382, None, Some(charge));
+        mailbox.close();
+        assert!(weak.upgrade().is_none());
+        assert_eq!(
+            request.try_resolve(),
+            Err(ImageAdmissionError::RequestCancelled)
+        );
+    }
 
     #[test]
     fn image_admission_unused_mailbox_retirement_allocates_no_pending_queue() {

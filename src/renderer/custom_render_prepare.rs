@@ -99,7 +99,7 @@ pub(crate) enum CustomRenderPreparationError {
 /// materialization.
 #[derive(Debug, Default)]
 pub(crate) struct CustomRenderPresentationBindings {
-    entries: HashMap<(CustomRenderPresentationId, SurfaceId), u64>,
+    entries: HashMap<(CustomRenderPresentationId, SurfaceId), CustomRenderPresentationBinding>,
 }
 
 impl CustomRenderPresentationBindings {
@@ -122,7 +122,7 @@ impl CustomRenderPresentationBindings {
         }
         match self.entries.entry((expected, surface_id)) {
             std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(binding.texture_id());
+                entry.insert(binding);
                 Ok(())
             }
             std::collections::hash_map::Entry::Occupied(_) => {
@@ -141,7 +141,19 @@ impl CustomRenderPresentationBindings {
     ) -> Option<u64> {
         #[cfg(test)]
         audit::record_presentation_lookup();
-        self.entries.get(&(presentation_id, surface_id)).copied()
+        self.entries
+            .get(&(presentation_id, surface_id))
+            .map(|b| b.texture_id())
+    }
+
+    pub(crate) fn canonical_over_neutral(
+        &self,
+        id: CustomRenderPresentationId,
+        surface: SurfaceId,
+    ) -> bool {
+        self.entries
+            .get(&(id, surface))
+            .is_some_and(|b| b.canonical_over_neutral())
     }
 
     #[cfg(test)]

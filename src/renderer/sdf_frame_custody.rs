@@ -222,6 +222,8 @@ impl SdfCompiledFrame {
 /// Dropping an unsubmitted native output cancels exactly its CPU uses. The
 /// public SurfaceTexture output shape and all ordinary call sites stay valid.
 pub(crate) struct SdfRenderOutput {
+    // Separate HAL381 custody, not SDF admission or a different frame owner.
+    pub(super) presence: Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>,
     pub(super) output: MultiTargetRenderOutput,
     pub(super) custody: Vec<SdfImageCpuUse>,
 }

@@ -821,6 +821,10 @@ pub struct AnimationContext<'a> {
 }
 
 impl<'a> AnimationContext<'a> {
+    /// Frozen timestamp of this engine Timeline frame, never another clock.
+    pub(crate) fn frame_timestamp_secs(&self) -> Option<f64> {
+        self.timeline.last_update_time
+    }
     /// Create a new AnimationContext wrapping a mutable Timeline reference.
     pub fn new(timeline: &'a mut Timeline) -> Self {
         Self { timeline }

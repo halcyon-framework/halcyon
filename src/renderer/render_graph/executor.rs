@@ -199,6 +199,7 @@ pub struct RenderResources<'a> {
     pub shape_pipeline: Option<&'a wgpu::RenderPipeline>,
     /// Image rendering pipeline.
     pub image_pipeline: &'a wgpu::RenderPipeline,
+    pub(crate) presence_terminal_pipelines: &'a HashMap<u64, &'a wgpu::RenderPipeline>,
     /// Image texture bind groups keyed by texture id.
     pub image_bind_groups: &'a HashMap<u64, &'a wgpu::BindGroup>,
     /// Image index buffer capacity for execute-phase invariant checks.
