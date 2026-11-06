@@ -4,7 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
-- **Native wake admission** — Retain the existing Forced ticker reason when a native unit UserEvent requests a redraw, so the idle33ms throttle cannot consume and lose that one-shot request. Preserve coalescing, hidden-window deferral and ordinary idle policy.
+- **Native wake admission** — Retain the existing Forced ticker reason when a native unit UserEvent requests a redraw, so the idle33ms throttle cannot consume and lose that one-shot request. Admit retained paint settled by Screen flush in the current redraw without requiring a second wake or scheduling another frame. Preserve coalescing, hidden-window deferral and ordinary idle policy for clean Tick frames.
 
 - **Source-qualified visible selection outline (HAL374, 0.232.0-beta)** — Add explicit scene-bound packet occurrence selection and a static two-physical-pixel outer stroke. Replay the complete certified opaque scene into private exact float winner tags and reverse-Z depth, reject hidden/internal samples, and compose MAX analytic stroke coverage over the registered, immutable-pinned original PBR front. Preserve canonical MRT4, original no-selection output, finite shared target/upload budgets and queue-safe retirement. Add a stable native `pbr_selection_outline` example with A/B/None, orbit and zoom controls; physical display/input and JC appearance acceptance remain separate.
 

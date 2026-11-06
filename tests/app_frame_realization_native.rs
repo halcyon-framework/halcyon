@@ -1716,6 +1716,7 @@ mod pbr_object_reveal_native {
             done: Arc<AtomicBool>,
             inputs: Arc<std::sync::atomic::AtomicU64>,
             input_baseline: u64,
+            observed_front_attempt: Arc<std::sync::atomic::AtomicU64>,
         }
         impl Screen for WakeScreen {
             fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
@@ -1724,6 +1725,7 @@ mod pbr_object_reveal_native {
                 let desired = self.desired.clone();
                 let observer = self.observer.clone();
                 let inputs = self.inputs.clone();
+                let observed_front_attempt = self.observed_front_attempt.clone();
                 *self.worker.lock().unwrap() = Some(std::thread::spawn(move || {
                     let proof = (|| -> Result<(), String> {
                         if receiver
@@ -1734,10 +1736,11 @@ mod pbr_object_reveal_native {
                             return Err("wrong initial stage".into());
                         }
                         observe_quiet(&receiver, &observer, &inputs)?;
+                        let before = observer.latest().unwrap().attempt_id();
                         desired.store(1, Ordering::Release);
-                        // First deliver the consumer's UI install intent. The
-                        // measured wake is sent AFTER actual source admission,
-                        // exactly while paint is dirty and needs_update=false.
+                        // Deliver one source intent. No test wake follows its
+                        // settlement until a genuinely new completed AppFrame
+                        // has independently been observed.
                         waker.wake().map_err(|e| e.to_string())?;
                         if receiver
                             .recv_timeout(Duration::from_secs(10))
@@ -1746,13 +1749,43 @@ mod pbr_object_reveal_native {
                         {
                             return Err("wrong source admission stage".into());
                         }
-                        waker.wake().map_err(|e| e.to_string())?;
-                        if receiver
-                            .recv_timeout(Duration::from_secs(10))
-                            .map_err(|e| format!("wake-only N1 completion: {e}"))?
-                            != 1
-                        {
-                            return Err("wrong completion stage".into());
+                        // Passive, bounded test observation only: no event,
+                        // timer, redraw or polling is delivered to the UI.
+                        let reported = match receiver.recv_timeout(Duration::from_secs(1)) {
+                            Ok(1) => true,
+                            Err(mpsc::RecvTimeoutError::Timeout) => false,
+                            result => return Err(format!("unexpected completion {result:?}")),
+                        };
+                        if !reported {
+                            let after = observer.latest().ok_or("missing completed AppFrame")?;
+                            if after.attempt_id().sequence() <= before.sequence()
+                                || !after.surfaces().iter().any(|surface| {
+                                    surface.output_produced()
+                                        && surface.submitted()
+                                        && surface.presented_called()
+                                })
+                            {
+                                return Err(format!(
+                                    "no genuine successor output after settlement: before={before:?}, after={after:?}"
+                                ));
+                            }
+                            println!(
+                                "native_idle_wake: independent observer advanced {before:?}->{:?} before any post-settlement test wake; submitted/presented_called=true",
+                                after.attempt_id()
+                            );
+                            observed_front_attempt
+                                .store(after.attempt_id().sequence(), Ordering::Release);
+                            // Observation only, after the liveness fact is
+                            // already proven. UI must validate the SAME prior
+                            // registered front, not a frame rescued by this wake.
+                            waker.wake().map_err(|e| e.to_string())?;
+                            if receiver
+                                .recv_timeout(Duration::from_secs(10))
+                                .map_err(|e| format!("registered N1 observation: {e}"))?
+                                != 1
+                            {
+                                return Err("wrong completion stage".into());
+                            }
                         }
                         observe_quiet(&receiver, &observer, &inputs)?;
                         Ok(())
@@ -1922,6 +1955,15 @@ mod pbr_object_reveal_native {
                     self.progress.send(0).unwrap();
                 } else if self.stage == 1 && expected == 1 {
                     assert!(receipt.attempt_id().sequence() > self.switch_attempt);
+                    let independently_observed =
+                        self.observed_front_attempt.load(Ordering::Acquire);
+                    if independently_observed != 0 {
+                        assert_eq!(
+                            receipt.attempt_id().sequence(),
+                            independently_observed,
+                            "the observation wake cannot substitute a newer rescued frame"
+                        );
+                    }
                     assert_eq!(tuple.view_revision(), Viewport3DViewRevision::new(5));
                     assert_eq!(self.inputs.load(Ordering::Acquire), self.input_baseline);
                     self.stage = 2;
@@ -1961,6 +2003,7 @@ mod pbr_object_reveal_native {
                 done: done.clone(),
                 inputs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 input_baseline: 0,
+                observed_front_attempt: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             });
             worker
                 .lock()
@@ -1972,7 +2015,7 @@ mod pbr_object_reveal_native {
                 .unwrap();
             assert!(done.load(Ordering::Acquire));
             println!(
-                "native_idle_wake PASS: actual App::run/UiWakeHandle, qualified HAL PBR N4->N1 view5 registered current front, no OS input/resize/debugger, settled quiet. Fabiana original-asset qualification and physical display remain separate."
+                "native_idle_wake PASS: actual App::run/UiWakeHandle, one source-intent wake, no post-settlement rescue, qualified HAL PBR N4->N1 view5 registered current front, no OS input/resize/debugger, settled quiet. Fabiana original-asset qualification and physical display remain separate."
             );
         }
     }
@@ -2252,7 +2295,14 @@ mod selection_outline_native {
             let output = receipt
                 .surface(target.surface_id())
                 .expect("actual canonical native surface receipt");
-            assert!(output.output_produced() && output.submitted() && output.presented_called());
+            assert!(
+                output.output_produced() && output.submitted() && output.presented_called(),
+                "stage={} receipt={receipt:?} committed={} pbr_failure={:?} outline_error={:?}",
+                self.stage,
+                target.status().pbr_committed().is_some(),
+                viewport.pbr_failure(target.surface_id()),
+                viewport.pbr_outline_error(target.surface_id())
+            );
             assert!(
                 viewport.pbr_failure(target.surface_id()).is_none(),
                 "{:?}",

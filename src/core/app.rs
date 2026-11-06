@@ -1034,6 +1034,18 @@ impl EngineTicker {
     }
 }
 
+fn should_throttle_native_frame(
+    ticker: &EngineTicker,
+    now: Instant,
+    tree: &WidgetTree,
+    root: NodeId,
+) -> bool {
+    // HAL354: a settled paint/composition dependency is work for this already
+    // delivered frame. Only authoritative Paint clears it. Do not require a
+    // second wake, queue a future reason, or relax throttling for a clean Tick.
+    ticker.should_throttle(now) && !tree.node(root).is_some_and(|node| node.dirty_composition)
+}
+
 // ============================================================================
 // SPEC-HAL-042 Phase-2: Engine Frame Context
 // ============================================================================
@@ -8068,6 +8080,79 @@ impl AppContext {
 #[cfg(test)]
 mod ui_wake_tests {
     use super::*;
+
+    #[test]
+    fn native_paint_settlement_is_not_lost_at_the_idle_gate() {
+        use crate::widgets::{flex::Flex, label::Label};
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let child = tree.add_child(root, Box::new(Label::new("retained")), None, 0);
+        let theme = Theme::default();
+        let icons = crate::core::icons::builtin_registry();
+        let mut text = crate::platform::font_manager_text_engine::FontManagerTextEngine::new();
+        let mut retained = RetainedSceneTestHarness::new();
+        let constraints = Constraints::tight(Size::new(240.0, 100.0));
+        retained.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(!tree.node(root).unwrap().dirty_composition);
+        let geometry = tree.get_absolute_paint_rect(child).unwrap();
+
+        let start = Instant::now();
+        let mut ticker = EngineTicker::new(start);
+        for elapsed in [0, 34, 68] {
+            let frame = ticker.begin_frame_at(start + Duration::from_millis(elapsed));
+            ticker.mark_rendered(frame.now);
+        }
+        let frame = ticker.begin_frame_at(start + Duration::from_millis(69));
+        assert_eq!(frame.reason, FrameReason::Tick);
+        assert!(ticker.is_idle() && ticker.should_throttle(frame.now));
+        assert!(should_throttle_native_frame(
+            &ticker, frame.now, &tree, root
+        ));
+
+        // Real paint-only invalidation as settled by Screen flush, after the
+        // current event's frame time was captured. There is no second wake.
+        for _ in 0..3 {
+            tree.mark_paint_dirty(child);
+        }
+        assert!(!tree.any_widget_needs_update());
+        assert!(!tree.node(root).unwrap().dirty_layout);
+        assert!(!tree.node(child).unwrap().dirty_layout);
+        assert!(tree.node(child).unwrap().dirty_paint);
+        assert!(tree.node(root).unwrap().dirty_composition);
+        assert!(ticker.should_throttle(frame.now));
+        assert!(
+            !should_throttle_native_frame(&ticker, frame.now, &tree, root),
+            "settled retained paint must reach the current AppFrame without another UserEvent"
+        );
+
+        let painted = retained.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(painted.scene_built);
+        assert!(!tree.node(root).unwrap().dirty_composition);
+        assert!(!tree.node(child).unwrap().dirty_paint);
+        assert_eq!(tree.get_absolute_paint_rect(child).unwrap(), geometry);
+        // The admission predicate queues nothing and does not change ticker
+        // activity/reasons. A clean unprompted Tick keeps the original policy.
+        assert!(ticker.is_idle());
+        assert_eq!(ticker.pending_reason, FrameReason::Tick);
+        assert!(should_throttle_native_frame(
+            &ticker, frame.now, &tree, root
+        ));
+        assert!(!ticker.should_throttle(start + Duration::from_millis(101)));
+    }
+
+    #[test]
+    fn native_paint_settlement_gate_follows_screen_flush() {
+        let source = include_str!("app.rs");
+        let gate = source.rfind("if should_throttle_native_frame(").unwrap();
+        let flush = source[..gate]
+            .rfind("app_root.flush_pending_actions_with_composite_editors(")
+            .unwrap();
+        assert!(flush < gate);
+        assert!(source[gate..].starts_with(
+            "if should_throttle_native_frame(\n                            &ticker,\n                            frame_time.now,\n                            &widget_tree,\n                            app_root.active_root_node(),\n                        )"
+        ));
+    }
 
     #[test]
     fn native_ui_wake_actual_user_event_owner_notifies_before_about_to_wait() {
@@ -18284,7 +18369,12 @@ impl App {
                             animation_needed = true;
                             pending_render = true;
                         }
-                        if ticker.should_throttle(frame_time.now) {
+                        if should_throttle_native_frame(
+                            &ticker,
+                            frame_time.now,
+                            &widget_tree,
+                            app_root.active_root_node(),
+                        ) {
                             return;
                         }
 
