@@ -4935,36 +4935,69 @@ fn r024_typed_material_roles_defaults_generations_and_shared_slots_are_qualified
 #[test]
 fn hdr_complete_target_charge_splits_without_gap_or_duplicate_and_refuses_old_plus_new() {
     let mut policy = PolicyLimits3D::conservative();
-    policy.max_total_attachment_bytes = 65_536;
+    policy.max_total_attachment_bytes = 98_304;
     let context = cpu_context(policy, u64::MAX);
     let [active, scene, finals] = context
-        .split_hdr_charges_for_test(1024, 49_152, 16_384)
+        .split_hdr_charges_for_test(1024, 81_920, 16_384)
         .unwrap();
-    assert_eq!(context.target_charges_for_test(), (1024, 65_536));
+    assert_eq!(context.target_charges_for_test(), (1024, 98_304));
     drop(active);
-    assert_eq!(context.target_charges_for_test(), (0, 65_536));
+    assert_eq!(context.target_charges_for_test(), (0, 98_304));
     drop(scene);
     assert_eq!(context.target_charges_for_test(), (0, 16_384));
     let error = context
-        .split_hdr_charges_for_test(1024, 49_152, 16_384)
+        .split_hdr_charges_for_test(1024, 81_920, 16_384)
         .err()
         .unwrap();
     assert_eq!(
         error,
         Context3DError::PolicyBudgetExceeded {
             budget: PolicyBudget3D::TotalAttachmentBytes,
-            requested: 81_920,
-            maximum: 65_536
+            requested: 114_688,
+            maximum: 98_304
         }
     );
     assert_eq!(context.target_charges_for_test(), (0, 16_384));
     drop(finals);
     assert_eq!(context.target_charges_for_test(), (0, 0));
     let successor = context
-        .split_hdr_charges_for_test(1024, 49_152, 16_384)
+        .split_hdr_charges_for_test(1024, 81_920, 16_384)
         .unwrap();
-    assert_eq!(context.target_charges_for_test(), (1024, 65_536));
+    assert_eq!(context.target_charges_for_test(), (1024, 98_304));
     drop(successor);
+    assert_eq!(context.target_charges_for_test(), (0, 0));
+}
+
+#[test]
+fn r027_mrt4_aggregate_accounting_refuses_overlap_without_releasing_old_custody() {
+    let policy = PolicyLimits3D::conservative();
+    assert_eq!(policy.max_single_target_attachment_bytes, 536_870_912);
+    assert_eq!(policy.max_total_attachment_bytes, 1_073_741_824);
+    let context = cpu_context(policy, u64::MAX);
+    // Accounting-only oracle: two independently bounded old/retiring liabilities.
+    // No giant GPU textures are allocated, nor is the independently oversized
+    // candidate asserted to have passed the single-target admission check.
+    let old_a = context
+        .split_hdr_charges_for_test(0, 295_763_968, 0)
+        .unwrap();
+    let old_b = context
+        .split_hdr_charges_for_test(0, 295_763_968, 0)
+        .unwrap();
+    assert_eq!(context.target_charges_for_test(), (0, 591_527_936));
+    let error = context
+        .split_hdr_charges_for_test(4097 * 2048, 860_028_928, 0)
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::TotalAttachmentBytes,
+            requested: 1_451_556_864,
+            maximum: 1_073_741_824,
+        }
+    );
+    assert_eq!(context.target_charges_for_test(), (0, 591_527_936));
+    drop((old_a, old_b));
     assert_eq!(context.target_charges_for_test(), (0, 0));
 }
 

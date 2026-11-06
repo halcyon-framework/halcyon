@@ -185,12 +185,18 @@ impl DepthStateKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ColorTargetLayout3D {
+    Single(wgpu::TextureFormat),
+    HdrMrt4,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct PipelineKey {
     abi_version: u32,
     appearance_source_hash: [u8; 32],
     appearance_mode: AppearanceMode,
     raster_mode: RasterMode,
-    color_format: wgpu::TextureFormat,
+    color_target: ColorTargetLayout3D,
     depth: DepthStateKey,
     sample_count: u32,
 }
@@ -207,7 +213,7 @@ impl PipelineKey {
             appearance_source_hash: appearance.source_hash(),
             appearance_mode: appearance.mode(),
             raster_mode,
-            color_format,
+            color_target: ColorTargetLayout3D::Single(color_format),
             depth: DepthStateKey::REVERSE_Z,
             sample_count,
         }
@@ -620,6 +626,7 @@ impl GpuState3D {
 
     fn prepare_pipelines(
         &self,
+        context: &Context3D,
         requests: &[PipelineRequest<'_>],
         maximum: u32,
     ) -> Result<Vec<Arc<wgpu::RenderPipeline>>, Context3DError> {
@@ -636,7 +643,7 @@ impl GpuState3D {
                     .try_reserve_exact(reservations.owned().len())
                     .map_err(|_| Context3DError::PipelineCacheUnavailable)?;
                 for owned in reservations.owned() {
-                    pipelines.push(self.create_pipeline(owned.key, owned.appearance)?);
+                    pipelines.push(self.create_pipeline(context, owned.key, owned.appearance)?);
                 }
                 reservations.publish(pipelines)?;
             }
@@ -744,11 +751,26 @@ impl GpuState3D {
 
     fn create_pipeline(
         &self,
+        context: &Context3D,
         key: PipelineKey,
         appearance: &AppearanceGpuLease,
     ) -> Result<Arc<wgpu::RenderPipeline>, Context3DError> {
-        let (vertex_module, fragment_module) =
-            appearance.materialize_shader_modules(&self.device)?;
+        let (vertex_module, fragment_module) = match key.color_target {
+            ColorTargetLayout3D::Single(_) => {
+                appearance.materialize_shader_modules(&self.device)?
+            }
+            ColorTargetLayout3D::HdrMrt4 => {
+                appearance.materialize_scene_shader_modules(context, &self.device)?
+            }
+        };
+        let targets = match key.color_target {
+            ColorTargetLayout3D::Single(format) => vec![Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            ColorTargetLayout3D::HdrMrt4 => super::hdr::scene_color_targets().to_vec(),
+        };
         let pipeline = Arc::new(
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -767,11 +789,7 @@ impl GpuState3D {
                     fragment: Some(wgpu::FragmentState {
                         module: &fragment_module,
                         entry_point: Some(FRAGMENT_ENTRY_POINT_NAME),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: key.color_format,
-                            blend: None,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
+                        targets: &targets,
                         compilation_options: Default::default(),
                     }),
                     primitive: wgpu::PrimitiveState {
@@ -1021,7 +1039,12 @@ impl DirectTarget3D {
         let p = context.limits().policy;
         let hdr = u64::from(extent.0)
             .checked_mul(u64::from(extent.1))
-            .and_then(|n| n.checked_mul(12 * u64::from(scene.samples) + 16))
+            .and_then(|n| {
+                n.checked_mul(
+                    super::hdr::SCENE_DEPTH_BYTES_PER_SAMPLE * u64::from(scene.samples)
+                        + super::hdr::FINAL_PAIR_BYTES_PER_PIXEL,
+                )
+            })
             .ok_or(PbrError3D::Association(
                 "complete direct/HDR target byte overflow",
             ))?;
@@ -2150,7 +2173,7 @@ impl MaterialCapacitySlot3D {
     fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        scene: &wgpu::TextureView,
+        scene: &super::hdr::HdrScene3D,
         depth: &wgpu::TextureView,
         tone: &wgpu::Buffer,
         tone_bytes: &[u8; 16],
@@ -2839,7 +2862,7 @@ impl PreparedMaterialScene3D {
     pub(crate) fn encode(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        scene: &wgpu::TextureView,
+        scene: &super::hdr::HdrScene3D,
         depth: &wgpu::TextureView,
     ) {
         if let Some(uploads) = self.uploads.take() {
@@ -2875,7 +2898,7 @@ fn encode_material_scene(
     state: Option<&MaterialGpuRetention3D>,
     packed: &MaterialFrameBytes3D,
     encoder: &mut wgpu::CommandEncoder,
-    scene: &wgpu::TextureView,
+    scene: &super::hdr::HdrScene3D,
     depth: &wgpu::TextureView,
 ) {
     #[cfg(test)]
@@ -2884,14 +2907,7 @@ fn encode_material_scene(
     }
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("R024 actual typed geometry/material -> R027 private scene; no resolve"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: scene,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                store: wgpu::StoreOp::Store,
-            },
-        })],
+        color_attachments: &scene.attachments(),
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: depth,
             depth_ops: Some(wgpu::Operations {
@@ -2993,7 +3009,7 @@ impl MaterialScenePreparation3D {
     pub(crate) fn encode_encoder_bound(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        scene: &wgpu::TextureView,
+        scene: &super::hdr::HdrScene3D,
         depth: &wgpu::TextureView,
         tone: &wgpu::Buffer,
         tone_bytes: &[u8; 16],
@@ -3011,7 +3027,7 @@ impl MaterialScenePreparation3D {
         &mut self,
         current: Option<&PreparedMaterialScene3D>,
         encoder: &mut wgpu::CommandEncoder,
-        scene: &wgpu::TextureView,
+        scene: &super::hdr::HdrScene3D,
         depth: &wgpu::TextureView,
     ) {
         match self {
@@ -3535,6 +3551,8 @@ pub(crate) fn prepare_material_scene_with_reveal(
 ) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
     use super::snapshot::CommittedMaterialPacket3D;
+    super::hdr::scene_capabilities(&context.gpu_resources()?.device, source.samples)
+        .map_err(|e| PbrError3D::Shader(e.to_string()))?;
     #[cfg(any(test, feature = "test-harness"))]
     if let Some(t) = timing.as_deref_mut() {
         t.attempts += 1;
@@ -4262,17 +4280,15 @@ pub(crate) fn prepare_material_scene_with_reveal(
                     let mesh = legacy_geometry_map[&key].retained_clone();
                     let module = context
                         .admit_appearance_lease(appearance, geometry.descriptor().semantics())?;
+                    let mut key =
+                        PipelineKey::new(&module, *class, super::hdr::SCENE_FORMAT, source.samples);
+                    key.color_target = ColorTargetLayout3D::HdrMrt4;
                     let request = PipelineRequest {
-                        key: PipelineKey::new(
-                            &module,
-                            *class,
-                            super::hdr::FINAL_FORMAT,
-                            source.samples,
-                        ),
+                        key,
                         appearance: &module,
                     };
                     let pipeline = raster
-                        .prepare_pipelines(&[request], p.max_pipeline_variants)?
+                        .prepare_pipelines(context, &[request], p.max_pipeline_variants)?
                         .remove(0);
                     let mut textures = Vec::new();
                     let mut samplers = Vec::new();
@@ -4610,8 +4626,19 @@ impl PbrProgram3D {
         if profile.indirect() && !direct_enabled {
             source.push_str(super::indirect::PROBE_WGSL);
         }
-        let ir = naga::front::wgsl::parse_str(&source)
+        let mut ir = naga::front::wgsl::parse_str(&source)
             .map_err(|e| PbrError3D::Shader(e.emit_to_string(&source)))?;
+        super::hdr::scene_fragment_outputs(
+            &mut ir,
+            &[
+                "pbr_fragment",
+                "direct_fragment",
+                "indirect_fragment",
+                "pbr_observe_fragment",
+                "direct_observe_fragment",
+            ],
+        )
+        .map_err(PbrError3D::Shader)?;
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             if direct_enabled || profile.environment() {
@@ -4628,7 +4655,7 @@ impl PbrProgram3D {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Halcyon private controlled R024 PBR V1"),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
+                source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(ir)),
             });
         let uniform = |binding, visibility, size| wgpu::BindGroupLayoutEntry {
             binding,
@@ -4907,11 +4934,7 @@ impl PbrProgram3D {
                 fragment: Some(wgpu::FragmentState {
                     module: &self.module,
                     entry_point: Some(entry),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: super::hdr::FINAL_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    targets: &super::hdr::scene_color_targets(),
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState {
@@ -7445,6 +7468,7 @@ fn prepare_snapshot_raster(
             .push(context.materialize_appearance_binding(appearance, &mut upload_budget)?);
     }
     let pipelines = raster_gpu.prepare_pipelines(
+        context,
         &pipeline_requests,
         context.limits().policy.max_pipeline_variants,
     )?;

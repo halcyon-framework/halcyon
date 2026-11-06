@@ -2701,6 +2701,7 @@ impl Context3D {
             abi_layout: self.core.abi_layout,
             fallback: AppearanceFallbackBindingContract::OPAQUE_WHITE,
             gpu_module: Mutex::new(None),
+            scene_gpu_module: Mutex::new(None),
             _residency: fragment_residency,
         });
         *admitted_cache = Some(appearance.clone());
@@ -3624,7 +3625,14 @@ struct AdmittedAppearance {
     abi_layout: AbiLayout3D,
     fallback: AppearanceFallbackBindingContract,
     gpu_module: Mutex<Option<Arc<wgpu::ShaderModule>>>,
+    scene_gpu_module: Mutex<Option<SceneAppearanceModule3D>>,
     _residency: ShaderModuleResidency,
+}
+
+struct SceneAppearanceModule3D {
+    module: Arc<wgpu::ShaderModule>,
+    _residency: ShaderModuleResidency,
+    _metadata: DynamicStorageLease3D,
 }
 
 #[derive(Clone)]
@@ -3662,6 +3670,92 @@ impl AppearanceGpuLease {
         &self,
         device: &wgpu::Device,
     ) -> Result<(Arc<wgpu::ShaderModule>, Arc<wgpu::ShaderModule>), Context3DError> {
+        let vertex = self.materialize_vertex_module(device)?;
+        let fragment = {
+            let mut cached = self
+                .appearance
+                .gpu_module
+                .lock()
+                .map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
+            if let Some(module) = cached.as_ref() {
+                module.clone()
+            } else {
+                let module = Arc::new(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Halcyon 3D Controlled Fragment Module"),
+                    source: wgpu::ShaderSource::Naga(Cow::Owned(self.appearance.module.clone())),
+                }));
+                *cached = Some(module.clone());
+                #[cfg(test)]
+                super::audit::record_shader_module();
+                module
+            }
+        };
+        Ok((vertex, fragment))
+    }
+
+    pub(crate) fn materialize_scene_shader_modules(
+        &self,
+        context: &Context3D,
+        device: &wgpu::Device,
+    ) -> Result<(Arc<wgpu::ShaderModule>, Arc<wgpu::ShaderModule>), Context3DError> {
+        let mut cached = self
+            .appearance
+            .scene_gpu_module
+            .lock()
+            .map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
+        let vertex = self.materialize_vertex_module(device)?;
+        if let Some(module) = cached.as_ref() {
+            return Ok((vertex, module.module.clone()));
+        }
+        let reservation = context.reserve_controlled_shader_module()?;
+        let metadata = context.reserve_dynamic_storage(
+            0,
+            0,
+            1,
+            std::mem::size_of::<SceneAppearanceModule3D>() as u64
+                + std::mem::size_of::<Mutex<Option<SceneAppearanceModule3D>>>() as u64,
+        )?;
+        let mut ir = self.appearance.module.clone();
+        let error = |detail: String| Appearance3DAdmissionError::InternalCompilerAdapter {
+            stage: "R027 MRT4 fragment output packing",
+            detail: detail.into(),
+        };
+        super::hdr::scene_fragment_outputs(
+            &mut ir,
+            &[super::appearance::FRAGMENT_ENTRY_POINT_NAME],
+        )
+        .map_err(error)?;
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&ir)
+        .map_err(|e| error(e.to_string()))?;
+        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = Arc::new(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Halcyon controlled appearance R027 MRT4 output"),
+            source: wgpu::ShaderSource::Naga(Cow::Owned(ir)),
+        }));
+        let validation = pollster::block_on(device.pop_error_scope());
+        let allocation = pollster::block_on(device.pop_error_scope());
+        if let Some(e) = validation.or(allocation) {
+            return Err(error(e.to_string()).into());
+        }
+        *cached = Some(SceneAppearanceModule3D {
+            module: module.clone(),
+            _residency: reservation.commit_one(),
+            _metadata: metadata,
+        });
+        #[cfg(test)]
+        super::audit::record_shader_module();
+        Ok((vertex, module))
+    }
+
+    fn materialize_vertex_module(
+        &self,
+        device: &wgpu::Device,
+    ) -> Result<Arc<wgpu::ShaderModule>, Context3DError> {
         let vertex = {
             let mut cached = self
                 .canonical_vertex
@@ -3683,26 +3777,7 @@ impl AppearanceGpuLease {
                 module
             }
         };
-        let fragment = {
-            let mut cached = self
-                .appearance
-                .gpu_module
-                .lock()
-                .map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
-            if let Some(module) = cached.as_ref() {
-                module.clone()
-            } else {
-                let module = Arc::new(device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("Halcyon 3D Controlled Fragment Module"),
-                    source: wgpu::ShaderSource::Naga(Cow::Owned(self.appearance.module.clone())),
-                }));
-                *cached = Some(module.clone());
-                #[cfg(test)]
-                super::audit::record_shader_module();
-                module
-            }
-        };
-        Ok((vertex, fragment))
+        Ok(vertex)
     }
 }
 

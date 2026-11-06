@@ -1,6 +1,7 @@
 //! Native public-API proofs: --run-native, --run-ui-scale-native, --run-startup-native,
 //! --run-flat-viewport3d-transfer-native, or --run-pbr-object-reveal-native
-//! (the last requires test-harness). Each mode uses canonical App::run.
+//! or --run-r027-mrt4-native [--samples-one] (PBR modes require test-harness).
+//! Each mode uses canonical App::run.
 //! The normal test suite builds it without opening OS windows.
 
 use halcyon::compositor::SurfaceId;
@@ -1291,7 +1292,7 @@ mod pbr_object_reveal_native {
 
     type Completion = Result<PbrObjectRevealExtentCpuResult3D, PbrObjectRevealExtentCpuError3D>;
 
-    fn source(context: &Context3D) -> PbrScene3D {
+    fn source(context: &Context3D, samples: SampleCount3D, precision: bool) -> PbrScene3D {
         let identity = PbrOriginalIdentity3D {
             source: 372,
             revision: 1,
@@ -1363,7 +1364,11 @@ mod pbr_object_reveal_native {
             )
             .unwrap();
         let mut material = PbrMaterialDescriptor3D::new(372, 1, PbrSamplingFamily3D::V1);
-        material.emissive_rgb = [1.0, 0.25, 0.05];
+        material.emissive_rgb = if precision {
+            [2f32.powi(-26); 3]
+        } else {
+            [1.0, 0.25, 0.05]
+        };
         let material = context.admit_pbr_material(material, None).unwrap();
         let snapshot = context
             .admit_pbr_snapshot(
@@ -1397,10 +1402,10 @@ mod pbr_object_reveal_native {
                 hdr: PbrHdrSource3D {
                     identity: 372,
                     revision: 1,
-                    exposure_ev: 0.0,
+                    exposure_ev: if precision { 16.0 } else { 0.0 },
                     maximum_rgb: [1.0; 3],
                 },
-                samples: SampleCount3D::FOUR,
+                samples,
                 direct: None,
                 indirect: None,
             })
@@ -1423,6 +1428,8 @@ mod pbr_object_reveal_native {
         partial: bool,
         started: Instant,
         done: Arc<AtomicBool>,
+        samples: SampleCount3D,
+        precision: bool,
     }
 
     impl Screen for RevealScreen {
@@ -1435,7 +1442,11 @@ mod pbr_object_reveal_native {
         fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
             let context =
                 Arc::new(Context3D::new(cx.app.gpu_resources().unwrap().clone()).unwrap());
-            let source = source(&context);
+            let source = source(&context, self.samples, self.precision);
+            assert_eq!(
+                cx.app.gpu_resources().unwrap().device.features(),
+                wgpu::Features::empty()
+            );
             let view = ViewDescriptor3::new(
                 RigidPose3::new(
                     WorldPoint3::try_new(0.0, 0.0, 3.0).unwrap(),
@@ -1527,8 +1538,28 @@ mod pbr_object_reveal_native {
             let output = receipt.surface(target.surface_id()).unwrap();
             assert!(output.output_produced() && output.submitted() && output.presented_called());
             assert!(tuple.source().same_identity(source));
-            assert_eq!(tuple.target_key().sample_count(), SampleCount3D::FOUR);
+            assert_eq!(tuple.target_key().sample_count(), self.samples);
             if self.stage == 0 {
+                if self.precision {
+                    let extent = tuple.target_key().physical_render_extent();
+                    let pixel = viewport
+                        .pbr_front_pixel_for_test_harness(
+                            target.surface_id(),
+                            [extent.width / 2, extent.height / 2],
+                        )
+                        .unwrap();
+                    assert!(pixel.source.same_identity(source));
+                    assert_eq!(pixel.rgba[3], 1.0);
+                    for c in &pixel.rgba[..3] {
+                        assert!(*c > 0.0 && (f64::from(*c) - 1.0 / 1025.0).abs() <= 2f64.powi(-20));
+                    }
+                    println!(
+                        "r027_mrt4_native N{} initial: attempt={} source=2^-26 EV16 final={:?}; Features::empty; output/submitted/presented_called=true",
+                        self.samples.value(),
+                        receipt.attempt_id().sequence(),
+                        pixel.rgba
+                    );
+                }
                 assert!(
                     !viewport.needs_update(),
                     "ordinary baseline has no effect demand"
@@ -1570,7 +1601,8 @@ mod pbr_object_reveal_native {
             if bottom.rgba[3] == 0.0 && top.rgba[3] == 0.0 {
                 if !self.hidden {
                     println!(
-                        "hal372_native N4 p0: attempt={} image={} hidden={:?}/{:?}",
+                        "pbr_native N{} p0: attempt={} image={} hidden={:?}/{:?}",
+                        self.samples.value(),
                         receipt.attempt_id().sequence(),
                         bottom.image_id,
                         bottom.rgba,
@@ -1581,7 +1613,8 @@ mod pbr_object_reveal_native {
             } else if self.hidden && bottom.rgba[3] == 1.0 && top.rgba[3] == 0.0 {
                 if !self.partial {
                     println!(
-                        "hal372_native N4 partial: attempt={} image={} retained={:?} hidden={:?}",
+                        "pbr_native N{} partial: attempt={} image={} retained={:?} hidden={:?}",
+                        self.samples.value(),
                         receipt.attempt_id().sequence(),
                         bottom.image_id,
                         bottom.rgba,
@@ -1599,7 +1632,8 @@ mod pbr_object_reveal_native {
                     "actual native progression must include a partial front"
                 );
                 println!(
-                    "hal372_native N4 terminal: attempt={} image={} complete={:?}/{:?} effect_needs_update=false; same source, target and ordinary submit/present calls",
+                    "pbr_native N{} terminal: attempt={} image={} complete={:?}/{:?} effect_needs_update=false; same source, target and ordinary submit/present calls",
+                    self.samples.value(),
                     receipt.attempt_id().sequence(),
                     bottom.image_id,
                     bottom.rgba,
@@ -1612,7 +1646,7 @@ mod pbr_object_reveal_native {
         }
     }
 
-    pub(super) fn run() {
+    pub(super) fn run(samples: SampleCount3D, precision: bool) {
         let (config, observer) = AppConfig::new("Halcyon source-qualified PBR Object Reveal")
             .with_size(384.0, 384.0)
             .with_frame_realization_observer();
@@ -1634,6 +1668,8 @@ mod pbr_object_reveal_native {
             partial: false,
             started: Instant::now(),
             done: done.clone(),
+            samples,
+            precision,
         };
         App::new(config).run(screen);
         if let Some(worker) = worker.lock().unwrap().take() {
@@ -1641,7 +1677,8 @@ mod pbr_object_reveal_native {
         }
         assert!(done.load(Ordering::Acquire));
         println!(
-            "hal372_native: PASS canonical App::run + caller CPU extent/wake + actual N4 FP16 fronts + submit/present; physical display/input/JC acceptance not observed"
+            "pbr_native: PASS canonical App::run + caller CPU extent/wake + actual N{} FP16 fronts + submit/present; low-radiance oracle={precision}; physical display/input/JC acceptance not observed",
+            samples.value()
         );
     }
 }
@@ -1655,19 +1692,27 @@ fn main() {
     let reveal = args
         .iter()
         .any(|arg| arg == "--run-pbr-object-reveal-native");
+    let mrt4 = args.iter().any(|arg| arg == "--run-r027-mrt4-native");
     let scale_proof = args.iter().any(|arg| arg == "--run-ui-scale-native");
     let native = scale_proof || args.iter().any(|arg| arg == "--run-native");
     assert!(
-        [startup, native, flat_transfer, reveal]
+        [startup, native, flat_transfer, reveal, mrt4]
             .into_iter()
             .filter(|v| *v)
             .count()
             <= 1,
         "choose one native proof mode per process"
     );
-    if reveal {
+    if reveal || mrt4 {
         #[cfg(feature = "test-harness")]
-        pbr_object_reveal_native::run();
+        pbr_object_reveal_native::run(
+            if mrt4 && args.iter().any(|arg| arg == "--samples-one") {
+                halcyon::three_d::SampleCount3D::ONE
+            } else {
+                halcyon::three_d::SampleCount3D::FOUR
+            },
+            mrt4,
+        );
         #[cfg(not(feature = "test-harness"))]
         panic!("--run-pbr-object-reveal-native requires the existing test-harness feature");
         return;

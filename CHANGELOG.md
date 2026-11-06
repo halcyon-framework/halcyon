@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Source-linear HDR scene precision (R027/HAL370)** — Store private PBR scene radiance and per-sample coverage in four R32Float planes in the existing depth pass. Preserve low positive radiance until the original exposure and per-sample tone operation, with unchanged final FP16 Image, N1/N4 coverage, source shading and Device features. Account the larger complete scene and retiring fronts under the existing finite target caps; residual source-zero shading and physical visual acceptance remain separate.
+
 - **Control subtree phase guards (HAL359)** — Permit lawful construction and deferred subtree-order changes in Release as well as Debug. Track actual Paint activity independently of relaxed release authority checks, retain Layout/Paint mutation rejection, and preserve nested scope and unwind cleanup.
 
 - **Independent PBR scene replacement and reveal replay (HAL355/HAL372)** — Add explicit `Viewport3D::replace_pbr_scene` for a separately admitted, live complete source with a different HDR identity. Preserve the original successor API and view-revision checks, retire the prior reveal, and retain truthful compatible last-good fronts. Add the native `pbr_object_reveal` example with two immutable certified 3D sources and source-qualified 900ms replay; native and physical evidence remain separately reported.

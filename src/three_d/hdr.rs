@@ -20,6 +20,184 @@ pub(crate) use super::raster::{
 };
 
 pub(crate) const FINAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+pub(crate) const SCENE_DEPTH_BYTES_PER_SAMPLE: u64 = 20;
+pub(crate) const FINAL_PAIR_BYTES_PER_PIXEL: u64 = 16;
+
+/// Fixed R027 scene ABI. The four views cannot be supplied from different targets.
+pub(crate) struct HdrScene3D {
+    _textures: [wgpu::Texture; 4],
+    views: [wgpu::TextureView; 4],
+}
+
+impl HdrScene3D {
+    pub(crate) fn attachments(&self) -> [Option<wgpu::RenderPassColorAttachment<'_>>; 4] {
+        std::array::from_fn(|i| {
+            Some(wgpu::RenderPassColorAttachment {
+                view: &self.views[i],
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        })
+    }
+}
+
+pub(crate) fn scene_color_targets() -> [Option<wgpu::ColorTargetState>; 4] {
+    std::array::from_fn(|_| {
+        Some(wgpu::ColorTargetState {
+            format: SCENE_FORMAT,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })
+    })
+}
+
+pub(crate) fn scene_capabilities(device: &wgpu::Device, samples: u32) -> Result<(), HdrError3D> {
+    let limits = device.limits();
+    let features = SCENE_FORMAT.guaranteed_format_features(device.features());
+    if !matches!(samples, 1 | 4)
+        || limits.max_color_attachments < 4
+        || limits.max_color_attachment_bytes_per_sample < 16
+        || limits.max_sampled_textures_per_shader_stage < 4
+        || limits.max_bindings_per_bind_group < 5
+        || !features
+            .allowed_usages
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
+        || !features.flags.sample_count_supported(samples)
+    {
+        return Err(HdrError3D::Target(
+            "R027 four R32Float scene attachment/load limits",
+        ));
+    }
+    Ok(())
+}
+
+/// Change only selected fragment return packing, preserving all source expressions,
+/// discard/control flow, input interfaces and depth-only/diagnostic entry points.
+pub(crate) fn scene_fragment_outputs(
+    module: &mut naga::Module,
+    entries: &[&str],
+) -> Result<(), String> {
+    use naga::{Binding, Expression, Scalar, Span, Statement, StructMember, Type, TypeInner};
+    fn block(
+        body: &mut naga::Block,
+        expressions: &mut naga::Arena<Expression>,
+        output: naga::Handle<Type>,
+    ) {
+        let old = std::mem::take(body);
+        for (statement, span) in old.span_iter() {
+            let mut statement = statement.clone();
+            match &mut statement {
+                Statement::Return { value: Some(value) } => {
+                    let mut emitter = naga::proc::Emitter::default();
+                    emitter.start(expressions);
+                    let components = (0..4)
+                        .map(|index| {
+                            expressions.append(
+                                Expression::AccessIndex {
+                                    base: *value,
+                                    index,
+                                },
+                                Span::UNDEFINED,
+                            )
+                        })
+                        .collect();
+                    *value = expressions.append(
+                        Expression::Compose {
+                            ty: output,
+                            components,
+                        },
+                        Span::UNDEFINED,
+                    );
+                    body.extend(emitter.finish(expressions));
+                }
+                Statement::Block(b) => block(b, expressions, output),
+                Statement::If { accept, reject, .. } => {
+                    block(accept, expressions, output);
+                    block(reject, expressions, output);
+                }
+                Statement::Switch { cases, .. } => {
+                    for case in cases {
+                        block(&mut case.body, expressions, output);
+                    }
+                }
+                Statement::Loop {
+                    body, continuing, ..
+                } => {
+                    block(body, expressions, output);
+                    block(continuing, expressions, output);
+                }
+                _ => {}
+            }
+            body.push(statement, *span);
+        }
+    }
+    let scalar = module.types.insert(
+        Type {
+            name: None,
+            inner: TypeInner::Scalar(Scalar::F32),
+        },
+        Span::UNDEFINED,
+    );
+    let output = module.types.insert(
+        Type {
+            name: None,
+            inner: TypeInner::Struct {
+                members: (0..4)
+                    .map(|i| StructMember {
+                        name: Some(["red", "green", "blue", "coverage"][i as usize].into()),
+                        ty: scalar,
+                        binding: Some(Binding::Location {
+                            location: i,
+                            interpolation: None,
+                            sampling: None,
+                            blend_src: None,
+                        }),
+                        offset: i * 4,
+                    })
+                    .collect(),
+                span: 16,
+            },
+        },
+        Span::UNDEFINED,
+    );
+    let mut mapped = 0;
+    for entry in &mut module.entry_points {
+        if entry.stage != naga::ShaderStage::Fragment || !entries.contains(&entry.name.as_str()) {
+            continue;
+        }
+        let result = entry
+            .function
+            .result
+            .as_mut()
+            .ok_or("missing R027 color output")?;
+        if !matches!(
+            module.types[result.ty].inner,
+            TypeInner::Vector {
+                size: naga::VectorSize::Quad,
+                scalar: Scalar::F32
+            }
+        ) {
+            return Err("R027 color output is not the original vec4<f32>".into());
+        }
+        result.ty = output;
+        result.binding = None;
+        block(
+            &mut entry.function.body,
+            &mut entry.function.expressions,
+            output,
+        );
+        mapped += 1;
+    }
+    if mapped == 0 {
+        Err("missing R027 source color entry point".into())
+    } else {
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 pub(crate) trait HdrProofSceneWriter3D: Send + Sync {
@@ -29,7 +207,7 @@ pub(crate) trait HdrProofSceneWriter3D: Send + Sync {
     fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        scene: &wgpu::TextureView,
+        scene: &HdrScene3D,
         depth: &wgpu::TextureView,
     );
 }
@@ -152,6 +330,7 @@ impl ToneProgram3D {
             return Err(HdrError3D::Target("scene sample count must be 1 or 4"));
         }
         let gpu = context.gpu_resources()?;
+        scene_capabilities(&gpu.device, samples)?;
         if !gpu.private_hdr_owner_live() {
             return Err(HdrError3D::Target("renderer retired"));
         }
@@ -192,6 +371,36 @@ impl ToneProgram3D {
                     },
                     wgpu::BindGroupLayoutEntry {
                         binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: samples == 4,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: samples == 4,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: samples == 4,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Texture {
                             sample_type: wgpu::TextureSampleType::Float { filterable: false },
@@ -261,7 +470,10 @@ fn tone_source(samples: u32) -> String {
     format!(
         r#"
 @group(0) @binding(0) var<uniform> tone: vec4<f32>;
-@group(0) @binding(1) var scene: {texture};
+@group(0) @binding(1) var scene_r: {texture};
+@group(0) @binding(2) var scene_g: {texture};
+@group(0) @binding(3) var scene_b: {texture};
+@group(0) @binding(4) var scene_coverage: {texture};
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{
     let p = array<vec2<f32>,3>(vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
     return vec4(p[i],0.0,1.0);
@@ -270,7 +482,10 @@ fn tone_source(samples: u32) -> String {
     let pixel = vec2<i32>(position.xy);
     var result = vec4<f32>(0.0);
     for (var i = 0; i < {samples}; i = i + 1) {{
-        let c = textureLoad(scene, pixel, {sample_index});
+        let c = vec4(textureLoad(scene_r, pixel, {sample_index}).x,
+                     textureLoad(scene_g, pixel, {sample_index}).x,
+                     textureLoad(scene_b, pixel, {sample_index}).x,
+                     textureLoad(scene_coverage, pixel, {sample_index}).x);
         if c.a == 1.0 {{
             let exposed = tone.x * c.rgb;
             result += vec4(exposed / (vec3(1.0) + exposed), 1.0);
@@ -284,8 +499,7 @@ fn tone_source(samples: u32) -> String {
 }
 
 struct HdrWork3D {
-    _scene: wgpu::Texture,
-    scene_view: wgpu::TextureView,
+    scene: HdrScene3D,
     _depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
     uniform: wgpu::Buffer,
@@ -344,6 +558,7 @@ impl HdrOutput3D {
             u64::from(policy.max_target_dimension_2d),
         )?;
         let features = FINAL_FORMAT.guaranteed_format_features(gpu.device.features());
+        scene_capabilities(&gpu.device, samples)?;
         if !features.allowed_usages.contains(
             wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
@@ -351,7 +566,7 @@ impl HdrOutput3D {
         ) || !features
             .flags
             .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
-            || !features.flags.sample_count_supported(samples)
+            || !features.flags.sample_count_supported(1)
             || !DEPTH_FORMAT
                 .guaranteed_format_features(gpu.device.features())
                 .flags
@@ -363,10 +578,10 @@ impl HdrOutput3D {
         }
         let pixels = u64::from(width) * u64::from(height);
         let scene_bytes = pixels
-            .checked_mul(12 * u64::from(samples))
+            .checked_mul(SCENE_DEPTH_BYTES_PER_SAMPLE * u64::from(samples))
             .ok_or(HdrError3D::Target("scene byte overflow"))?;
         let final_bytes = pixels
-            .checked_mul(16)
+            .checked_mul(FINAL_PAIR_BYTES_PER_PIXEL)
             .ok_or(HdrError3D::Target("final byte overflow"))?;
         let total = scene_bytes
             .checked_add(final_bytes)
@@ -400,7 +615,12 @@ impl HdrOutput3D {
             16,
             policy.max_upload_bytes_per_frame,
         )?;
-        let uniform_charge = context.reserve_dynamic_storage(uniform_bytes, 0, 1, 16)?;
+        let uniform_charge = context.reserve_dynamic_storage(
+            uniform_bytes,
+            0,
+            1,
+            16 + std::mem::size_of::<HdrWork3D>() as u64,
+        )?;
         let program = ToneProgram3D::new(context, samples)?;
         let (active, scene_charge, final_charge) = full_charge.split_hdr(scene_bytes, final_bytes);
         let extent = wgpu::Extent3d {
@@ -410,17 +630,23 @@ impl HdrOutput3D {
         };
         gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let scene = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Halcyon private R027 scene"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: samples,
-            dimension: wgpu::TextureDimension::D2,
-            format: FINAL_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+        let textures = std::array::from_fn(|_| {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Halcyon private R027 R/G/B/Coverage scene plane"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format: SCENE_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
         });
-        let scene_view = scene.create_view(&Default::default());
+        let scene = HdrScene3D {
+            views: std::array::from_fn(|i| textures[i].create_view(&Default::default())),
+            _textures: textures,
+        };
         let depth = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Halcyon private R027 reverse-Z depth"),
             size: extent,
@@ -452,7 +678,19 @@ impl HdrOutput3D {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&scene_view),
+                    resource: wgpu::BindingResource::TextureView(&scene.views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&scene.views[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&scene.views[2]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&scene.views[3]),
                 },
             ],
         });
@@ -474,8 +712,7 @@ impl HdrOutput3D {
             #[cfg(any(test, feature = "test-harness"))]
             timing: None,
             work: Some(HdrWork3D {
-                _scene: scene,
-                scene_view,
+                scene,
                 _depth: depth,
                 depth_view,
                 uniform,
@@ -504,7 +741,7 @@ impl HdrOutput3D {
     pub(crate) fn render(
         &mut self,
         source: &HdrSource3D,
-        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &HdrScene3D, &wgpu::TextureView),
     ) -> Result<(), HdrError3D> {
         self.render_with_submission_stage(source, write_scene)
             .map(|_| ())
@@ -514,7 +751,7 @@ impl HdrOutput3D {
     pub(crate) fn render_with_submission_stage(
         &mut self,
         source: &HdrSource3D,
-        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &HdrScene3D, &wgpu::TextureView),
     ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
         self.render_staged(
             source,
@@ -533,7 +770,7 @@ impl HdrOutput3D {
         completion: Arc<HdrWriterCompletion3D>,
         write_scene: impl FnOnce(
             &mut wgpu::CommandEncoder,
-            &wgpu::TextureView,
+            &HdrScene3D,
             &wgpu::TextureView,
             &wgpu::Buffer,
             &[u8; 16],
@@ -560,7 +797,7 @@ impl HdrOutput3D {
         completion: Arc<HdrWriterCompletion3D>,
         write_scene: impl FnOnce(
             &mut wgpu::CommandEncoder,
-            &wgpu::TextureView,
+            &HdrScene3D,
             &wgpu::TextureView,
             &wgpu::Buffer,
             &[u8; 16],
@@ -584,7 +821,7 @@ impl HdrOutput3D {
     pub(crate) fn render_interposed_for_test(
         &mut self,
         source: &HdrSource3D,
-        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+        write_scene: impl FnOnce(&mut wgpu::CommandEncoder, &HdrScene3D, &wgpu::TextureView),
         before_submit: impl FnOnce(),
         before_registration: impl FnOnce(),
     ) -> Result<HdrSubmissionStage3D, (HdrError3D, HdrSubmissionStage3D)> {
@@ -602,7 +839,7 @@ impl HdrOutput3D {
         source: &HdrSource3D,
         write_scene: impl FnOnce(
             &mut wgpu::CommandEncoder,
-            &wgpu::TextureView,
+            &HdrScene3D,
             &wgpu::TextureView,
             Option<(&wgpu::Buffer, &[u8; 16])>,
         ),
@@ -634,7 +871,7 @@ impl HdrOutput3D {
         let tone_bytes = bytemuck::cast::<[f32; 4], [u8; 16]>(values);
         write_scene(
             encoder,
-            &work.scene_view,
+            &work.scene,
             &work.depth_view,
             completion.as_ref().map(|_| (&work.uniform, &tone_bytes)),
         );

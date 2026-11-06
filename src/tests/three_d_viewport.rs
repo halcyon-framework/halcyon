@@ -4990,7 +4990,7 @@ fn r028_actual_120_frame_multiscale_temporal_reprojected_area_reference_n1_n4() 
     );
 }
 
-fn r028_presence_scene(context: &Context3D, n: u32, bits: u8) -> Arc<MaterialSceneSource3D> {
+fn r028_presence_material(context: &Context3D) -> PbrMaterialSource3D {
     use super::three_d_context::r028_fixture as producer;
     use crate::three_d::mip_sampling::{MipMin3D, MipRole3D, SamplingFamily3D};
     use crate::three_d::{SamplerAddressMode::ClampToEdge, SamplerFilterMode::Linear};
@@ -5030,6 +5030,11 @@ fn r028_presence_scene(context: &Context3D, n: u32, bits: u8) -> Arc<MaterialSce
     for i in 0..5 {
         material.roles[i] = Some(resources[i].0.clone());
     }
+    material
+}
+
+fn r028_presence_scene(context: &Context3D, n: u32, bits: u8) -> Arc<MaterialSceneSource3D> {
+    let material = r028_presence_material(context);
     let mut scene = r024_source(
         context,
         r028_quad([1.0; 2], [0.0; 2]),
@@ -11457,7 +11462,7 @@ fn r025_actual_full_nine_sources_and_budget_failure_preserve_old_front_then_zero
     let gpu = renderer.gpu_resources();
     for n in [1, 4] {
         let mut policy = PolicyLimits3D::conservative();
-        policy.max_total_attachment_bytes = POOL_BYTES + (12 * u64::from(n) + 16) * 32 * 32;
+        policy.max_total_attachment_bytes = POOL_BYTES + (20 * u64::from(n) + 16) * 32 * 32;
         policy.max_single_target_attachment_bytes = policy.max_total_attachment_bytes;
         let context = Arc::new(Context3D::with_policy(gpu.clone(), policy).unwrap());
         let mut source = r025_source(&context, n, 0, 1.0);
@@ -11594,7 +11599,7 @@ fn r025_actual_full_nine_sources_and_budget_failure_preserve_old_front_then_zero
         assert!(context.resource_usage().unwrap().resident_texture_bytes < POOL_BYTES);
         assert_eq!(
             context.target_charges_for_test().1,
-            (12 * u64::from(n) + 16) * 32 * 32
+            (20 * u64::from(n) + 16) * 32 * 32
         );
         std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 N{n} all9 sources/31 actual faces: {pixel:?}; failed full-pool successor kept original source/front; D=0 covered black and shadow charges retired\n")).unwrap();
         viewport.on_unmount();
@@ -13920,6 +13925,18 @@ impl R027SceneFixture {
         covered: u32,
         ev: f32,
     ) -> Arc<Self> {
+        Self::at_depth(context, samples, revision, colors, covered, ev, 0.5)
+    }
+
+    fn at_depth(
+        context: &Context3D,
+        samples: u32,
+        revision: u64,
+        colors: [[f32; 3]; 4],
+        covered: u32,
+        ev: f32,
+        depth: f32,
+    ) -> Arc<Self> {
         assert!(matches!(samples, 1 | 4) && covered <= samples);
         assert!(
             colors
@@ -13938,7 +13955,14 @@ impl R027SceneFixture {
         source.exposure().unwrap();
         let values = colors
             .iter()
-            .map(|c| format!("vec3<f32>({:.9},{:.9},{:.9})", c[0], c[1], c[2]))
+            .map(|c| {
+                format!(
+                    "vec3<f32>(bitcast<f32>({}u),bitcast<f32>({}u),bitcast<f32>({}u))",
+                    c[0].to_bits(),
+                    c[1].to_bits(),
+                    c[2].to_bits()
+                )
+            })
             .collect::<Vec<_>>()
             .join(",");
         let sample_arg = if samples == 4 {
@@ -13950,7 +13974,7 @@ impl R027SceneFixture {
         let wgsl = format!(
             r#"
 @vertex fn vs(@builtin(vertex_index) i:u32) -> @builtin(position) vec4<f32> {{
- let p=array<vec2<f32>,3>(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0)); return vec4(p[i],0.5,1.0);
+ let p=array<vec2<f32>,3>(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0)); return vec4(p[i],{depth},1.0);
 }}
 @fragment fn fs({sample_arg}) -> @location(0) vec4<f32> {{
  let i={sample}; if i >= {covered}u {{ discard; }}
@@ -13960,11 +13984,13 @@ impl R027SceneFixture {
         );
         let gpu = context.gpu_resources_for_test();
         gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut ir = naga::front::wgsl::parse_str(&wgsl).unwrap();
+        crate::three_d::hdr::scene_fragment_outputs(&mut ir, &["fs"]).unwrap();
         let module = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("strict R027 test scene producer"),
-                source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+                source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(ir)),
             });
         let layout = gpu
             .device
@@ -13987,11 +14013,7 @@ impl R027SceneFixture {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some("fs"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    targets: &crate::three_d::hdr::scene_color_targets(),
                     compilation_options: Default::default(),
                 }),
                 primitive: Default::default(),
@@ -14022,6 +14044,32 @@ impl R027SceneFixture {
             samples,
         })
     }
+
+    fn encode_layers(
+        layers: &[&Self],
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &crate::three_d::hdr::HdrScene3D,
+        depth: &wgpu::TextureView,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("R027 same-pass source depth/coverage layers"),
+            color_attachments: &scene.attachments(),
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        for layer in layers {
+            pass.set_pipeline(&layer.pipeline);
+            pass.draw(0..3, 0..1);
+        }
+    }
 }
 
 impl crate::three_d::hdr::HdrProofSceneWriter3D for R027SceneFixture {
@@ -14037,19 +14085,12 @@ impl crate::three_d::hdr::HdrProofSceneWriter3D for R027SceneFixture {
     fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        scene: &wgpu::TextureView,
+        scene: &crate::three_d::hdr::HdrScene3D,
         depth: &wgpu::TextureView,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("strict R027 GPU covered/clear scene samples"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: scene,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &scene.attachments(),
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
                 depth_ops: Some(wgpu::Operations {
@@ -14561,6 +14602,401 @@ fn r027_submission_stage_controls(renderer: &mut WgpuRenderer, context: &Context
 }
 
 #[test]
+fn r027_mrt4_feature_free_pair_stress_and_late_depth_n1_n4() {
+    use crate::three_d::hdr::{HdrOutput3D, HdrProofSceneWriter3D};
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    assert_eq!(gpu.device.features(), wgpu::Features::empty());
+    let context = Context3D::new(gpu.clone()).unwrap();
+    for n in [1, 4] {
+        let mut pair: [Vec<[u32; 4]>; 2] = Default::default();
+        for (p, (color, ev)) in [(2f32.powi(-26), 16.0), (2f32.powi(-24), 14.0)]
+            .into_iter()
+            .enumerate()
+        {
+            for k in 0..=n {
+                let fixture = R027SceneFixture::new(&context, n, 1, [[color; 3]; 4], k, ev);
+                let mut output = HdrOutput3D::new(&context, 8, 8, n, &fixture.source).unwrap();
+                output
+                    .render(&fixture.source, |e, s, d| fixture.encode(e, s, d))
+                    .unwrap();
+                let actual = read_r027_fp16(output.front_for_test(), &gpu);
+                let alpha = k as f32 / n as f32;
+                assert_eq!(actual[3], alpha);
+                for c in &actual[..3] {
+                    assert!(c.is_finite() && (0.0..=alpha).contains(c));
+                    assert!((f64::from(*c) - f64::from(alpha) / 1025.0).abs() <= 2f64.powi(-20));
+                }
+                if k == 0 {
+                    assert_eq!(actual, [0.0; 4]);
+                }
+                pair[p].push(actual.map(f32::to_bits));
+                std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!(
+                        "R027_MRT4_PAIR N{n} k{k} EV{ev} source={color:?} final={actual:?}\n"
+                    ),
+                )
+                .unwrap();
+            }
+        }
+        assert_eq!(pair[0], pair[1]);
+        for (rgb, ev) in [
+            ([60000.0; 3], 16.0),
+            ([60000.0; 3], -16.0),
+            ([60000.0, 2f32.powi(-26), 0.0], 16.0),
+            ([0.0; 3], 16.0),
+        ] {
+            let fixture = R027SceneFixture::new(&context, n, 1, [rgb; 4], n, ev);
+            let mut output = HdrOutput3D::new(&context, 8, 8, n, &fixture.source).unwrap();
+            output
+                .render(&fixture.source, |e, s, d| fixture.encode(e, s, d))
+                .unwrap();
+            let actual = read_r027_fp16(output.front_for_test(), &gpu);
+            assert_eq!(actual[3], 1.0);
+            for c in 0..3 {
+                let e = 2f64.powf(f64::from(ev)) * f64::from(rgb[c]);
+                assert!((f64::from(actual[c]) - e / (1.0 + e)).abs() <= 2f64.powi(-11));
+                assert!(actual[c].is_finite() && (0.0..=1.0).contains(&actual[c]));
+            }
+        }
+        let near_k = if n == 4 { 2 } else { 1 };
+        let far = R027SceneFixture::at_depth(&context, n, 1, [[60000.0; 3]; 4], n, 16.0, 0.25);
+        let near = R027SceneFixture::at_depth(
+            &context,
+            n,
+            1,
+            [[2f32.powi(-26); 3]; 4],
+            near_k,
+            16.0,
+            0.75,
+        );
+        let late = R027SceneFixture::at_depth(&context, n, 1, [[0.0; 3]; 4], n, 16.0, 0.125);
+        let mut output = HdrOutput3D::new(&context, 8, 8, n, &far.source).unwrap();
+        output
+            .render(&far.source, |e, s, d| {
+                R027SceneFixture::encode_layers(&[&far, &near, &late], e, s, d)
+            })
+            .unwrap();
+        let actual = read_r027_fp16(output.front_for_test(), &gpu);
+        assert_eq!(actual[3], 1.0);
+        let low = 1.0 / 1025.0;
+        let high = 3932160000.0 / (1.0 + 3932160000.0);
+        let ideal = (f64::from(near_k) * low + f64::from(n - near_k) * high) / f64::from(n);
+        for c in &actual[..3] {
+            assert!(c.is_finite() && (0.0..=1.0).contains(c));
+            assert!((f64::from(*c) - ideal).abs() <= 2f64.powi(-11));
+        }
+        std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!("R027_MRT4_DEPTH N{n} near={near_k} ideal={ideal:?} final={actual:?}\n"),
+        )
+        .unwrap();
+    }
+    renderer.drain_pending_image_registrations();
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    assert_eq!(context.target_charges_for_test(), (0, 0));
+}
+
+#[test]
+fn r027_mrt4_production_mapped_pbr_emission_and_four_spots_n1_n4() {
+    use super::three_d_context::r028_fixture as producer;
+    use crate::three_d::direct_shadow::{DirectSource3D, PointLight3D, SpotLight3D};
+    use crate::three_d::mip_sampling::{MipMin3D, MipRole3D};
+    use crate::three_d::{SamplerAddressMode::ClampToEdge, SamplerFilterMode::Linear};
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    assert_eq!(gpu.device.features(), wgpu::Features::empty());
+    for n in [1, 4] {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        for lit in [false, true] {
+            let mut pair = Vec::new();
+            for (p, ev) in [16.0, 14.0].into_iter().enumerate() {
+                let scalar = 2f32.powi(if p == 0 { -26 } else { -24 });
+                let mut material = r028_presence_material(&context);
+                material.identity = 27_420 + p as u64;
+                material.normal_scale = 1.0;
+                material.emissive_rgb = if lit { [0.0; 3] } else { [scalar; 3] };
+                material.roles[0] = Some(
+                    r028_role(
+                        &context,
+                        producer::produce(
+                            MipRole3D::OpaqueBase,
+                            2,
+                            2,
+                            [128, 64, 32, 255].repeat(4),
+                            27_430 + p as u64,
+                            1,
+                            true,
+                        ),
+                        27_440 + p as u64,
+                        MipMin3D::LinearMipLinear,
+                        Linear,
+                        ClampToEdge,
+                        ClampToEdge,
+                    )
+                    .0,
+                );
+                assert!(material.roles.iter().all(Option::is_some));
+                let mut source = r024_source(
+                    &context,
+                    r028_quad([1.0; 2], [0.0; 2]),
+                    material,
+                    n,
+                    false,
+                    r024_identity(),
+                    1,
+                );
+                let s = Arc::get_mut(&mut source).unwrap();
+                s.hdr.exposure_ev = ev;
+                s.hdr.maximum_rgb = [64.0; 3];
+                if lit {
+                    // Four fixed WORLD positions, unchanged between the radiometric pair.
+                    // Radius>=.5, four sources and the original r=1 evaluator give
+                    // a conservative whole-domain bound below64, independent of pixels.
+                    s.direct = Some(Arc::new(DirectSource3D {
+                        identity: 27_450,
+                        revision: 1,
+                        meters_per_scene_unit: 1.0,
+                        directional: None,
+                        points: Arc::from([]),
+                        spots: [[-0.4, -0.3], [0.4, -0.3], [-0.4, 0.3], [0.4, 0.3]]
+                            .into_iter()
+                            .map(|[x, y]| SpotLight3D {
+                                point: PointLight3D {
+                                    position: WorldPoint3::try_new(x, y, 2.0).unwrap(),
+                                    intensity: [scalar; 3],
+                                    radius_m: 0.5,
+                                    range_m: 10.0,
+                                },
+                                emitter_to_scene: [0.0, 0.0, -1.0],
+                                inner_radians: 0.2,
+                                outer_radians: 0.7,
+                            })
+                            .collect::<Vec<_>>()
+                            .into(),
+                        snapshot: s.snapshot.clone(),
+                        model: s.model.clone(),
+                    }));
+                }
+                let mut viewport = r024_viewport(context.clone(), source, r024_view(2.0));
+                let metrics = active_metrics(27_460, 32, 32, 1.0);
+                viewport.prepare_custom_render(&metrics);
+                assert!(
+                    viewport.pbr_failure(metrics.surface_id).is_none(),
+                    "{:?}",
+                    viewport.pbr_failure(metrics.surface_id)
+                );
+                let actual = read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu);
+                assert_eq!(actual[3], 1.0);
+                assert!(
+                    actual[..3]
+                        .iter()
+                        .all(|c| c.is_finite() && *c > 0.0 && *c <= 1.0)
+                );
+                if !lit {
+                    for c in &actual[..3] {
+                        assert!((f64::from(*c) - 1.0 / 1025.0).abs() <= 2f64.powi(-20));
+                    }
+                }
+                pair.push(actual.map(f32::to_bits));
+                std::io::Write::write_fmt(&mut std::io::stderr(),format_args!(
+                    "R027_MRT4_PRODUCTION N{n} normal=mapped roles=5 spots={} EV{ev} source_scalar={scalar:?} final={actual:?}\n",if lit {4} else {0}
+                )).unwrap();
+                if !lit && p == 0 {
+                    let resized = active_metrics(27_460, 800, 600, 1.0);
+                    viewport.prepare_custom_render(&resized);
+                    assert!(viewport.pbr_failure(resized.surface_id).is_none());
+                    assert_eq!(
+                        read_r027_fp16(viewport.hdr_front_for_test(resized.surface_id), &gpu)
+                            .map(f32::to_bits),
+                        actual.map(f32::to_bits)
+                    );
+                    assert_eq!(
+                        viewport.hdr_front_for_test(resized.surface_id).size(),
+                        wgpu::Extent3d {
+                            width: 800,
+                            height: 600,
+                            depth_or_array_layers: 1,
+                        }
+                    );
+                }
+                drop(viewport);
+                renderer.drain_pending_image_registrations();
+                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            }
+            assert_eq!(
+                pair[0], pair[1],
+                "same original material/view/lighting geometry; source energy x4 and EV-2"
+            );
+        }
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+    }
+}
+
+#[test]
+fn r027_mrt4_real_payload_and_oversized_direct_refusal_before_target_allocation() {
+    use crate::three_d::hdr::{HdrOutput3D, HdrSource3D};
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+    let source = HdrSource3D {
+        identity: 27_470,
+        revision: 1,
+        exposure_ev: 0.0,
+        maximum_rgb: [1.0; 3],
+    };
+    for (width, height, n, bytes) in [
+        (1920, 1080, 4, 199_065_600),
+        (2048, 1024, 4, 201_326_592),
+        (800, 600, 1, 17_280_000),
+    ] {
+        let output = HdrOutput3D::new(&context, width, height, n, &source).unwrap();
+        assert_eq!(
+            context.target_charges_for_test(),
+            (u64::from(width) * u64::from(height), bytes)
+        );
+        drop(output);
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+    }
+    let scene = r025_source(&context, 4, 2, 1.0);
+    let mut viewport = r024_viewport(context.clone(), scene, r025_view());
+    let metrics = active_metrics(27_471, 4097, 2048, 1.0);
+    viewport.prepare_custom_render(&metrics);
+    assert!(matches!(
+        viewport.material_failure_for_test(metrics.surface_id),
+        Some(crate::three_d::pbr::PbrError3D::Context(
+            Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::SingleTargetAttachmentBytes,
+                requested: 860_028_928,
+                maximum: 536_870_912,
+            }
+        ))
+    ));
+    assert!(
+        viewport
+            .target_texture_id_for_test(metrics.surface_id)
+            .is_none()
+    );
+    assert_eq!(context.target_charges_for_test(), (0, 0));
+}
+
+#[test]
+fn r027_mrt4_legacy_appearance_keeps_single_target_and_hdr_pipeline_variants_separate() {
+    use crate::three_d::hdr::HdrSource3D;
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    for samples in [SampleCount3D::ONE, SampleCount3D::FOUR] {
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        let geometry = context.register_geometry(geometry(true)).unwrap();
+        let appearance = context
+            .register_appearance(
+                AppearanceSourceDescriptor::try_new_with_mode(
+                    constant_source([1.0; 3]),
+                    GeometrySemantics::NONE,
+                    AppearanceMode::Opaque,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let packet = DrawPacketDescriptor::new(
+            geometry.handle().clone(),
+            appearance.handle().clone(),
+            RasterMode::SingleSided,
+            0,
+        );
+        let snapshot = context
+            .admit_render_snapshot(RenderSnapshotDescriptor::new(
+                StructuralRevision::new(1),
+                vec![packet.clone()],
+            ))
+            .unwrap();
+        let mut baseline = make_viewport(
+            context.clone(),
+            Viewport3DViewRevision::new(1),
+            r024_view(2.0),
+            snapshot,
+            samples,
+        )
+        .unwrap();
+        let metrics = active_metrics(27_480, 32, 32, 1.0);
+        baseline.prepare_custom_render(&metrics);
+        let baseline_id = baseline
+            .target_texture_id_for_test(metrics.surface_id)
+            .unwrap();
+        renderer.drain_pending_image_registrations();
+        assert_eq!(
+            renderer.render_registered_image_pixel_for_test(
+                baseline_id,
+                [0.5; 2],
+                [1.0; 4],
+                wgpu::Color::TRANSPARENT
+            ),
+            [255; 4]
+        );
+        assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 2);
+        let snapshot = context
+            .admit_material_snapshot(
+                StructuralRevision::new(1),
+                vec![MaterialPacketSource3D::LegacyAppearance(packet)],
+            )
+            .unwrap();
+        let model = context
+            .admit_material_model(
+                snapshot.clone(),
+                ModelRevision::new(1),
+                vec![r024_identity()],
+            )
+            .unwrap();
+        let scene = Arc::new(MaterialSceneSource3D {
+            snapshot,
+            model,
+            hdr: HdrSource3D {
+                identity: 27_481,
+                revision: 1,
+                exposure_ev: 0.0,
+                maximum_rgb: [1.0; 3],
+            },
+            samples: samples.value(),
+            direct: None,
+            indirect: None,
+            observe: false,
+        });
+        let mut hdr = r024_viewport(context.clone(), scene, r024_view(2.0));
+        hdr.prepare_custom_render(&active_metrics(27_482, 32, 32, 1.0));
+        assert!(
+            hdr.material_failure_for_test(SurfaceId::test_id(27_482))
+                .is_none()
+        );
+        assert_eq!(
+            read_r027_fp16(hdr.hdr_front_for_test(SurfaceId::test_id(27_482)), &gpu),
+            [0.5, 0.5, 0.5, 1.0]
+        );
+        assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 4);
+        assert_eq!(
+            baseline.target_texture_id_for_test(metrics.surface_id),
+            Some(baseline_id)
+        );
+        renderer.drain_pending_image_registrations();
+        assert_eq!(
+            renderer.render_registered_image_pixel_for_test(
+                baseline_id,
+                [0.5; 2],
+                [1.0; 4],
+                wgpu::Color::TRANSPARENT
+            ),
+            [255; 4]
+        );
+        drop((baseline, hdr));
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+    }
+}
+
+#[test]
 fn r027_actual_n1_n4_tone_fp16_and_target_bound_image_composition() {
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
         .expect("UNVERIFIED R027: actual Device required");
@@ -14803,8 +15239,10 @@ fn r027_actual_old_final_pair_blocks_successor_until_renderer_removal_and_queue_
         pollster::block_on(WgpuRenderer::new_headless()).expect("UNVERIFIED R027: Device required");
     let gpu = renderer.gpu_resources();
     let mut policy = PolicyLimits3D::conservative();
-    policy.max_total_attachment_bytes = 65_536;
-    policy.max_single_target_attachment_bytes = 65_536;
+    // Exactly one target, as before: update the fixture's physical charge, not
+    // the production limits. A retained old final pair still blocks its successor.
+    policy.max_total_attachment_bytes = 32 * 32 * (20 * 4 + 16);
+    policy.max_single_target_attachment_bytes = policy.max_total_attachment_bytes;
     let context = Arc::new(Context3D::with_policy(gpu.clone(), policy).unwrap());
     let fixture = R027SceneFixture::new(&context, 4, 1, [[1.0; 3]; 4], 2, 16.0);
     let mut a = r027_viewport(context.clone(), SampleCount3D::FOUR, fixture.clone());
@@ -14832,8 +15270,8 @@ fn r027_actual_old_final_pair_blocks_successor_until_renderer_removal_and_queue_
             .error(),
         Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
             budget: PolicyBudget3D::TotalAttachmentBytes,
-            requested: 81_920,
-            maximum: 65_536
+            requested: 114_688,
+            maximum: 98_304
         })
     ));
     assert!(b.target_texture_id_for_test(second.surface_id).is_none());
@@ -14844,7 +15282,7 @@ fn r027_actual_old_final_pair_blocks_successor_until_renderer_removal_and_queue_
     // source revision is neither needed nor permitted as a retirement signal.
     b.prepare_custom_render(&second);
     assert!(b.target_texture_id_for_test(second.surface_id).is_some());
-    assert_eq!(context.target_charges_for_test(), (1024, 65_536));
+    assert_eq!(context.target_charges_for_test(), (1024, 98_304));
     drop((a, b));
     renderer.drain_pending_image_registrations();
     gpu.device.poll(wgpu::PollType::Wait).unwrap();
