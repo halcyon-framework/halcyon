@@ -1008,6 +1008,16 @@ impl HdrOutput3D {
             .unwrap()
     }
 
+    #[cfg(test)]
+    pub(crate) fn scene_planes_for_test(&self) -> &[wgpu::Texture; 4] {
+        &self
+            .work
+            .as_ref()
+            .expect("live complete scene")
+            .scene
+            ._textures
+    }
+
     #[cfg(feature = "test-harness")]
     pub(crate) fn front_for_test_harness(&self) -> Result<&wgpu::Texture, HdrError3D> {
         self.pass

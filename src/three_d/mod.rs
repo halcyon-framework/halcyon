@@ -32,10 +32,14 @@ pub(crate) mod math;
 mod navigation;
 mod normal_cpu;
 pub(crate) mod object_reveal;
+mod outline;
 pub use object_reveal::{
     PbrObjectRevealExtent3D, PbrObjectRevealExtentCpuError3D, PbrObjectRevealExtentCpuJob3D,
     PbrObjectRevealExtentCpuResult3D, PbrObjectRevealExtentPending3D, PbrObjectRevealRequest3D,
 };
+#[cfg(test)]
+pub(crate) use outline::validate_programs_for_test as validate_outline_programs_for_test;
+pub use outline::{PbrOutlineRequest3D, PbrOutlineSelection3D};
 #[allow(dead_code)]
 pub(crate) mod pbr;
 mod raster;

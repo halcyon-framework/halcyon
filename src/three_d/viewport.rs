@@ -809,6 +809,9 @@ impl Drop for Viewport3DTargetResources {
 }
 
 struct Viewport3DTargetState {
+    outline: Option<OutlineTargetState>,
+    outline_failure: Option<super::PbrSourceError3D>,
+    last_outline_attempt_revision: u64,
     presence: Option<PresenceTargetState>,
     last_reveal_attempt_revision: u64,
     key: Option<Viewport3DTargetCompatibilityKey>,
@@ -833,6 +836,9 @@ struct Viewport3DTargetState {
 impl Viewport3DTargetState {
     fn new(render_origin: WorldPoint3) -> Self {
         Self {
+            outline: None,
+            outline_failure: None,
+            last_outline_attempt_revision: 0,
             presence: None,
             last_reveal_attempt_revision: 0,
             key: None,
@@ -918,6 +924,8 @@ impl Viewport3DTargetState {
     }
 
     fn retire_incompatible(&mut self) {
+        self.outline = None;
+        self.outline_failure = None;
         self.presence = None;
         drop(self.material_capacity.take());
         drop(self.material_capacity_budget.take());
@@ -972,6 +980,9 @@ impl Viewport3DTargetState {
     }
 
     fn mark_terminal(&mut self, failure: GpuDeviceFailure) {
+        self.terminal_publication_withdrawal_pending |= self.outline.is_some();
+        self.outline = None;
+        self.outline_failure = None;
         self.terminal_publication_withdrawal_pending |= self.presence.is_some();
         self.presence = None;
         drop(self.material_capacity.take());
@@ -995,6 +1006,8 @@ impl Viewport3DTargetState {
     }
 
     fn retire(&mut self, state: Viewport3DLifecycleState) {
+        self.outline = None;
+        self.outline_failure = None;
         self.presence = None;
         drop(self.material_capacity.take());
         drop(self.material_capacity_budget.take());
@@ -1149,7 +1162,22 @@ struct PresenceTargetState {
     notified_full: Option<Viewport3DRequestSerial>,
 }
 
+struct OutlineTargetState {
+    gpu: super::outline::OutlineGpuTarget,
+    epoch: u64,
+    mount: u64,
+    key: Viewport3DTargetCompatibilityKey,
+    view_revision: Viewport3DViewRevision,
+    view: ViewDescriptor3,
+    request: Viewport3DRequestSerial,
+    pin: Option<crate::renderer::custom_render_pass::HdrFrontPin>,
+    notified: bool,
+}
+
 pub struct Viewport3D {
+    outline_request: Option<super::PbrOutlineRequest3D>,
+    outline_revision: u64,
+    outline_queued: bool,
     presence: Option<PresenceOccurrence>,
     presence_epoch: u64,
     presence_mount: u64,
@@ -1255,6 +1283,9 @@ impl Viewport3D {
         #[cfg(test)]
         audit::record_viewport();
         Ok(Self {
+            outline_request: None,
+            outline_revision: 0,
+            outline_queued: false,
             presence: None,
             presence_epoch: 0,
             presence_mount: 0,
@@ -1280,6 +1311,192 @@ impl Viewport3D {
             #[cfg(any(test, feature = "test-harness"))]
             pbr_coarse_timing: None,
         })
+    }
+
+    /// Request HAL374's static source-bound selected visible outer Outline.
+    /// None restores original F without changing scene, camera or source revision.
+    pub fn request_pbr_outline(
+        &mut self,
+        selection: Option<super::PbrOutlineSelection3D>,
+    ) -> super::PbrSourceResult3D<Option<super::PbrOutlineRequest3D>> {
+        if let Some(selection) = &selection {
+            selection.current(&self.context)?;
+            let RequestedSource3D::Material(source) = &self.requested.source else {
+                return Err(super::PbrSourceError3D::Association(
+                    "HAL374 requires an actual requested PBR source",
+                ));
+            };
+            if !selection.matches_source(source.source()) || self.presence.is_some() {
+                return Err(super::PbrSourceError3D::Association(
+                    "HAL374 source or exclusive presentation owner mismatch",
+                ));
+            }
+            if self
+                .outline_request
+                .as_ref()
+                .is_some_and(|r| r.selection.matches(selection))
+                && self.targets.values().all(|t| t.outline_failure.is_none())
+            {
+                return Ok(self.outline_request.clone());
+            }
+        } else if self.outline_request.is_none() {
+            return Ok(None);
+        }
+        let Some(epoch) = self.outline_revision.checked_add(1) else {
+            if selection.is_none() {
+                self.retire_pbr_outline();
+            }
+            return Err(super::PbrSourceError3D::Association(
+                "HAL374 request epoch exhausted",
+            ));
+        };
+        self.outline_revision = epoch;
+        self.outline_request =
+            selection.map(|selection| super::PbrOutlineRequest3D { selection, epoch });
+        for target in self.targets.values_mut() {
+            target.outline = None;
+            target.outline_failure = None;
+            if self.outline_request.is_none() {
+                target.last_outline_attempt_revision = epoch;
+            }
+        }
+        self.outline_queued = true;
+        Ok(self.outline_request.clone())
+    }
+
+    pub fn pbr_outline_error(&self, surface: SurfaceId) -> Option<&super::PbrSourceError3D> {
+        self.targets
+            .get(&surface)
+            .and_then(|t| t.outline_failure.as_ref())
+    }
+
+    fn retire_pbr_outline(&mut self) {
+        self.outline_queued |= self.outline_request.take().is_some();
+        for target in self.targets.values_mut() {
+            self.outline_queued |= target.outline.take().is_some();
+            target.outline_failure = None;
+            target.last_outline_attempt_revision = self.outline_revision;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn outline_textures_for_test(
+        &self,
+        surface: SurfaceId,
+    ) -> Option<(&wgpu::Texture, &wgpu::Texture, &wgpu::Texture)> {
+        let target = &self.targets.get(&surface)?.outline.as_ref()?.gpu;
+        if !target.composed() {
+            return None;
+        }
+        Some((target.output_texture(), target.winners(), target.strokes()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hdr_scene_planes_for_test(&self, surface: SurfaceId) -> &[wgpu::Texture; 4] {
+        self.targets[&surface]
+            .hdr
+            .as_ref()
+            .expect("actual HDR owner")
+            .scene_planes_for_test()
+    }
+
+    fn update_pbr_outline(&mut self, cx: &mut UpdateContext) {
+        let mut changed = std::mem::take(&mut self.outline_queued);
+        let Some(request) = self.outline_request.as_ref() else {
+            if changed {
+                cx.invalidate_paint();
+            }
+            return;
+        };
+        let source_matches = matches!(&self.requested.source, RequestedSource3D::Material(source)
+            if request.selection.matches_source(source.source()));
+        if !source_matches
+            || !self.presence_mounted
+            || self.presence.is_some()
+            || self.context.device_failure().is_some()
+        {
+            for target in self.targets.values_mut() {
+                changed |= target.outline.take().is_some();
+            }
+            if changed {
+                cx.invalidate_paint();
+            }
+            return;
+        }
+        for target in self.targets.values_mut() {
+            let Some(outline) = target.outline.as_mut() else {
+                continue;
+            };
+            let valid = outline.epoch == request.epoch
+                && outline.mount == self.presence_mount
+                && outline.view_revision == self.requested.view_revision
+                && outline.view == self.requested.view
+                && target.status.committed_material().is_some_and(|tuple| {
+                    tuple.target_key == outline.key
+                        && tuple.request_serial == outline.request
+                        && tuple.view_revision == outline.view_revision
+                        && tuple.view == outline.view
+                        && request.selection.matches_source(&tuple.source)
+                });
+            if !valid {
+                target.outline = None;
+                changed = true;
+                continue;
+            }
+            let Some(hdr) = target.hdr.as_mut() else {
+                target.outline = None;
+                changed = true;
+                continue;
+            };
+            if outline
+                .pin
+                .as_ref()
+                .is_some_and(|pin| !hdr.matches_pin(pin))
+            {
+                target.outline = None;
+                changed = true;
+                continue;
+            }
+            if outline.pin.is_none() {
+                match hdr.pin_front() {
+                    Ok(pin) => outline.pin = Some(pin),
+                    Err(super::hdr::HdrError3D::PinnedFront) => continue,
+                    Err(error) => {
+                        target.outline_failure =
+                            Some(super::PbrSourceError3D::Gpu(error.to_string()));
+                        target.outline = None;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            let tuple = target
+                .status
+                .committed_material()
+                .expect("qualified complete canonical tuple");
+            match outline.gpu.compose(
+                &self.context,
+                outline.pin.as_ref().expect("actual immutable pin"),
+                tuple,
+            ) {
+                Ok(rendered) => changed |= rendered,
+                Err(error) => {
+                    if outline
+                        .pin
+                        .as_ref()
+                        .is_some_and(|p| matches!(p.registered(), Ok(None)))
+                    {
+                        continue;
+                    }
+                    target.outline_failure = Some(error);
+                    target.outline = None;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            cx.invalidate_paint();
+        }
     }
 
     /// HAL-370 checked ordinary UNLINKED material writer. No Legacy snapshot or
@@ -1404,6 +1621,7 @@ impl Viewport3D {
         };
         self.retire_loading_presence();
         self.retire_object_reveal();
+        self.retire_pbr_outline();
         self.presence_epoch = epoch;
         self.requested = RequestedSemanticState {
             view_revision: revision,
@@ -2138,6 +2356,52 @@ impl Viewport3D {
         surface: SurfaceId,
         pixel: [u32; 2],
     ) -> Result<PbrFrontPixelForTestHarness3D, PbrFrontProofError3D> {
+        self.pbr_presentation_pixel_for_test_harness(surface, pixel, false)
+    }
+
+    /// Read the actual registered private HAL374 output, retaining its genuine
+    /// canonical tuple attribution. None means no eligible composed Outline.
+    /// This is GPU evidence only, not a claim about physical display pixels.
+    #[cfg(feature = "test-harness")]
+    pub fn pbr_outline_pixel_for_test_harness(
+        &self,
+        surface: SurfaceId,
+        pixel: [u32; 2],
+    ) -> Result<Option<PbrFrontPixelForTestHarness3D>, PbrFrontProofError3D> {
+        let target = self
+            .targets
+            .get(&surface)
+            .ok_or(PbrFrontProofError3D::MissingTarget(surface))?;
+        let Some(outline) = target.outline.as_ref().filter(|o| o.gpu.composed()) else {
+            return Ok(None);
+        };
+        let valid = self.presence_mounted
+            && self.outline_request.as_ref().is_some_and(|r| {
+                r.epoch == outline.epoch
+                    && outline.mount == self.presence_mount
+                    && target
+                        .status
+                        .committed_material()
+                        .is_some_and(|t| r.selection.matches_source(&t.source))
+            })
+            && outline
+                .pin
+                .as_ref()
+                .is_some_and(|pin| target.hdr.as_ref().is_some_and(|h| h.matches_pin(pin)));
+        if !valid {
+            return Err(PbrFrontProofError3D::NotCurrent);
+        }
+        self.pbr_presentation_pixel_for_test_harness(surface, pixel, true)
+            .map(Some)
+    }
+
+    #[cfg(feature = "test-harness")]
+    fn pbr_presentation_pixel_for_test_harness(
+        &self,
+        surface: SurfaceId,
+        pixel: [u32; 2],
+        outline: bool,
+    ) -> Result<PbrFrontPixelForTestHarness3D, PbrFrontProofError3D> {
         use crate::renderer::wgpu_renderer::{TestHarnessImageProofError, mapped_test_pixel_bytes};
         if self.context.device_failure().is_some() {
             return Err(PbrFrontProofError3D::DeviceUnavailable);
@@ -2171,9 +2435,17 @@ impl Viewport3D {
         if pixel[0] >= extent[0] || pixel[1] >= extent[1] {
             return Err(PbrFrontProofError3D::PixelOutOfBounds { pixel, extent });
         }
-        let texture = hdr
-            .front_for_test_harness()
-            .map_err(|_| PbrFrontProofError3D::FrontUnavailable)?;
+        let texture = if outline {
+            target
+                .outline
+                .as_ref()
+                .ok_or(PbrFrontProofError3D::FrontUnavailable)?
+                .gpu
+                .output_texture()
+        } else {
+            hdr.front_for_test_harness()
+                .map_err(|_| PbrFrontProofError3D::FrontUnavailable)?
+        };
         if texture.format() != wgpu::TextureFormat::Rgba16Float
             || texture.sample_count() != 1
             || texture.width() != extent[0]
@@ -2185,9 +2457,19 @@ impl Viewport3D {
             return Err(PbrFrontProofError3D::InvalidFinal);
         }
         let gpu = self.context.gpu_resources()?;
-        let image_id = target
-            .sampleable_texture_id()
-            .ok_or(PbrFrontProofError3D::FrontUnavailable)?;
+        let image_id = if outline {
+            target
+                .outline
+                .as_ref()
+                .ok_or(PbrFrontProofError3D::FrontUnavailable)?
+                .gpu
+                .output
+                .id()
+        } else {
+            target
+                .sampleable_texture_id()
+                .ok_or(PbrFrontProofError3D::FrontUnavailable)?
+        };
         let registration_pending = gpu
             .pending_registrations
             .lock()
@@ -2443,6 +2725,7 @@ impl Viewport3D {
         }
 
         self.retire_object_reveal();
+        self.retire_pbr_outline();
         self.requested = RequestedSemanticState {
             view_revision,
             view,
@@ -2566,6 +2849,17 @@ impl Viewport3D {
                             .loading_presence_binding(gpu.output.id(), false),
                     );
                 }
+            }
+            if let Some(outline) = target.outline.as_ref().filter(|o| {
+                self.outline_request.as_ref().is_some_and(|r| {
+                    r.epoch == o.epoch && self.presence_mounted && o.mount == self.presence_mount
+                        && o.view_revision == self.requested.view_revision && o.view == self.requested.view
+                        && matches!(&self.requested.source, RequestedSource3D::Material(s) if r.selection.matches_source(s.source()))
+                        && target.status.committed_material().is_some_and(|t| t.request_serial == o.request
+                            && t.target_key == o.key && r.selection.matches_source(&t.source))
+                }) && o.gpu.composed() && o.pin.as_ref().is_some_and(|p| target.hdr.as_ref().is_some_and(|h| h.matches_pin(p)))
+            }) {
+                return Some(self.admission.loading_presence_binding(outline.gpu.output.id(), false));
             }
             target
                 .sampleable_texture_id()
@@ -2734,6 +3028,7 @@ impl Viewport3D {
             .get(&surface_id)
             .map(|target| {
                 !target.requested_matches(key, &self.requested)
+                    || target.last_outline_attempt_revision != self.outline_revision
                     || target.last_reveal_attempt_revision != self.reveal_frame_revision
                     || capacity_progress_error.is_some()
                     || (target
@@ -2795,6 +3090,7 @@ impl Viewport3D {
         }
         if let Some(target) = self.targets.get_mut(&surface_id) {
             target.last_reveal_attempt_revision = self.reveal_frame_revision;
+            target.last_outline_attempt_revision = self.outline_revision;
             target.last_dynamic_budget_attempt_revision = dynamic_release_revision;
             target.last_hdr_budget_attempt = hdr_budget;
             target.last_capacity_ready_attempt = target
@@ -3242,6 +3538,18 @@ impl Viewport3D {
         source: super::pbr::ValidatedMaterialSceneSource3D,
     ) -> Result<(), HdrError3D> {
         use super::pbr::PbrError3D;
+        let outline_request = self
+            .outline_request
+            .as_ref()
+            .filter(|r| {
+                self.presence_mounted
+                    && self.presence.is_none()
+                    && r.selection.matches_source(source.source())
+            })
+            .cloned();
+        let outline_key = outline_request
+            .as_ref()
+            .map(|_| self.key_for(surface, extent));
         #[cfg(any(test, feature = "test-harness"))]
         let mut timing = self.pbr_timing.as_mut();
         #[cfg(any(test, feature = "test-harness"))]
@@ -3252,6 +3560,10 @@ impl Viewport3D {
             .targets
             .get_mut(&surface)
             .expect("requested material target");
+        let mut previous_outline = target.outline.take();
+        if let Some(previous) = previous_outline.as_mut() {
+            previous.pin = None;
+        }
         if target.hdr.as_ref().is_some_and(|hdr| !hdr.back_writable()) {
             return Err(HdrError3D::PinnedFront);
         }
@@ -3409,6 +3721,25 @@ impl Viewport3D {
                     t.hdr_allocation += start.elapsed();
                 }
             }
+            // HAL374 is subordinate to lawful original PBR. Reserve canonical
+            // HDR first, so private aggregate denial cannot consume its quota.
+            let mut outline_gpu = None;
+            if let Some(request) = outline_request.as_ref() {
+                match prepared.outline_target(
+                    target.material.as_ref(),
+                    &self.context,
+                    &request.selection,
+                    (extent.width, extent.height),
+                    previous_outline.as_ref().map(|p| &p.gpu),
+                ) {
+                    Ok(gpu) => {
+                        prepared.force_scene_for_outline();
+                        outline_gpu = Some(gpu);
+                        target.outline_failure = None;
+                    }
+                    Err(error) => target.outline_failure = Some(error),
+                }
+            }
             #[cfg(any(test, feature = "test-harness"))]
             if timing.is_some() {
                 target
@@ -3437,6 +3768,9 @@ impl Viewport3D {
                     completion,
                     |encoder, scene, depth, tone, bytes| {
                         prepared.encode_encoder_bound(encoder, scene, depth, tone, bytes);
+                        if let Some(outline) = &outline_gpu {
+                            outline.encode(encoder);
+                        }
                     },
                 )
                 .map(|_| ())
@@ -3444,6 +3778,9 @@ impl Viewport3D {
             } else {
                 hdr.render(&source.hdr, |encoder, scene, depth| {
                     prepared.encode(target.material.as_ref(), encoder, scene, depth);
+                    if let Some(outline) = &outline_gpu {
+                        outline.encode(encoder);
+                    }
                 })
             };
             rendered.map_err(|e| match e {
@@ -3470,6 +3807,24 @@ impl Viewport3D {
             let coarse_commit_start = coarse.as_ref().map(|_| std::time::Instant::now());
             prepared.commit(&mut target.material);
             target.render_origin = origin;
+            if let (Some(gpu), Some(request), Some(key), Some(tuple)) = (
+                outline_gpu,
+                outline_request.as_ref(),
+                outline_key,
+                target.status.requested_material(),
+            ) {
+                target.outline = Some(OutlineTargetState {
+                    gpu,
+                    epoch: request.epoch,
+                    mount: self.presence_mount,
+                    key,
+                    view_revision: self.requested.view_revision,
+                    view: self.requested.view,
+                    request: tuple.request_serial,
+                    pin: None,
+                    notified: false,
+                });
+            }
             #[cfg(any(test, feature = "test-harness"))]
             if let (Some(t), Some(start)) = (timing.as_deref_mut(), commit_start) {
                 t.material_commit += start.elapsed();
@@ -3642,6 +3997,7 @@ impl Viewport3D {
         if !matches!(&self.requested.source, RequestedSource3D::Material(old) if Arc::ptr_eq(old.source(), &source))
         {
             self.retire_object_reveal();
+            self.retire_pbr_outline();
         }
         if self.presence.is_some() {
             self.retire_loading_presence();
@@ -4049,7 +4405,20 @@ impl CustomRenderParticipant for Viewport3D {
                             }
                         }
                     }
-                    if self.presence.is_some() {
+                    if let Some(outline) = self
+                        .targets
+                        .get_mut(&metrics.surface_id)
+                        .and_then(|t| t.outline.as_mut())
+                    {
+                        if !outline.notified {
+                            outline.notified = true;
+                            self.outline_queued = true;
+                            if let Ok(gpu) = self.context.gpu_resources() {
+                                gpu.image_admission.notify();
+                            }
+                        }
+                    }
+                    if self.presence.is_some() || self.outline_request.is_some() {
                         self.preparation_outcome_for(
                             metrics.surface_id,
                             presence_changed || outcome.front_publication_changed,
@@ -4083,6 +4452,7 @@ impl CustomRenderParticipant for Viewport3D {
 
 impl Widget for Viewport3D {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        self.update_pbr_outline(cx);
         self.update_loading_presence(cx);
         if let Some(handle) = self.retired_reveal_handle.take() {
             cx.cancel_animation(handle);
@@ -4159,7 +4529,8 @@ impl Widget for Viewport3D {
     }
 
     fn needs_update(&self) -> bool {
-        self.retired_presence_handle.is_some()
+        self.outline_queued
+            || self.retired_presence_handle.is_some()
             || self
                 .presence
                 .as_ref()
@@ -4209,6 +4580,8 @@ impl Widget for Viewport3D {
     }
 
     fn on_unmount(&mut self) {
+        self.outline_request = None;
+        self.outline_queued = false;
         self.presence_mounted = false;
         self.retire_loading_presence();
         self.retired_presence_handle = None;

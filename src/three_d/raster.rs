@@ -2679,6 +2679,7 @@ pub(crate) struct PreparedMaterialScene3D {
     write_shadows: bool,
     uploads: Option<MaterialSceneUploads3D>,
     capacity_slot: Option<Arc<MaterialCapacitySlot3D>>,
+    upload_bytes: u64,
 }
 
 #[cfg(test)]
@@ -3003,10 +3004,140 @@ pub(crate) enum MaterialScenePreparation3D {
         view_changed: bool,
         objects_changed: bool,
         write_scene: bool,
+        upload_bytes: u64,
     },
 }
 
 impl MaterialScenePreparation3D {
+    pub(crate) fn force_scene_for_outline(&mut self) {
+        match self {
+            Self::New(next) => next.write_scene = true,
+            Self::Dynamic { write_scene, .. } => *write_scene = true,
+        }
+    }
+
+    /// HAL374 captures actual retained source buffers/slots, never ordinals or a
+    /// second admission path. The caller encodes the replay in this SAME encoder.
+    pub(crate) fn outline_target(
+        &self,
+        current: Option<&PreparedMaterialScene3D>,
+        context: &Context3D,
+        selection: &super::PbrOutlineSelection3D,
+        extent: (u32, u32),
+        previous: Option<&super::outline::OutlineGpuTarget>,
+    ) -> super::PbrSourceResult3D<super::outline::OutlineGpuTarget> {
+        use super::PbrSourceError3D as E;
+        let (source, state, packed, upload_bytes) = match self {
+            Self::New(next) => (
+                &next.source,
+                next.retained(),
+                next.packed(),
+                next.upload_bytes,
+            ),
+            Self::Dynamic {
+                source,
+                packed,
+                upload_bytes,
+                ..
+            } => (
+                source,
+                current.and_then(PreparedMaterialScene3D::retained),
+                packed,
+                *upload_bytes,
+            ),
+        };
+        if !selection.matches_source(source) {
+            return Err(E::Association("HAL374 exact scene capture mismatch"));
+        }
+        selection.current(context)?;
+        let state = state.ok_or(E::Association("HAL374 retained PBR draws unavailable"))?;
+        if state.draws.len() != source.snapshot.packets.len()
+            || packed.object_offsets.len() != state.draws.len()
+        {
+            return Err(E::Association(
+                "HAL374 complete retained draw mapping mismatch",
+            ));
+        }
+        if packed.object_binding_bytes == 128
+            && packed.object_offsets.iter().any(|&at| {
+                let start = at as usize + 112;
+                packed
+                    .objects
+                    .get(start..start + 4)
+                    .is_none_or(|b| f32::from_ne_bytes(b.try_into().expect("scalar width")) != 1.0)
+            })
+        {
+            return Err(E::Association(
+                "HAL374 partial HAL372 discard has no opaque replay parity",
+            ));
+        }
+        let bytes = state
+            .draws
+            .len()
+            .checked_mul(std::mem::size_of::<super::outline::OutlineDraw>())
+            .and_then(|b| b.checked_add(3 * std::mem::size_of::<wgpu::BindGroup>()))
+            .ok_or(E::Association("HAL374 retained capture byte overflow"))?;
+        let charge = context.reserve_dynamic_storage(0, 0, 0, bytes as u64)?;
+        let mut draws = Vec::new();
+        draws
+            .try_reserve_exact(state.draws.len())
+            .map_err(|_| E::Association("HAL374 retained capture capacity"))?;
+        for (slot, (draw, packet)) in state
+            .draws
+            .iter()
+            .zip(source.snapshot.packets.iter())
+            .enumerate()
+        {
+            let (
+                MaterialGeometry3D::Pbr { gpu, _source },
+                MaterialPipeline3D::Pbr(_),
+                super::snapshot::CommittedMaterialPacket3D::PbrMaterial {
+                    geometry,
+                    material,
+                    raster,
+                    ..
+                },
+            ) = (&draw.geometry, &draw.pipeline, packet)
+            else {
+                return Err(E::Association(
+                    "HAL374 complete opaque replay excludes legacy packets",
+                ));
+            };
+            if _source.handle != geometry.handle
+                || !Arc::ptr_eq(&_source.data, &geometry.data)
+                || draw._material.as_ref().is_none_or(|m| {
+                    m.handle != material.handle || !Arc::ptr_eq(&m.data, &material.data)
+                })
+                || material.data.source.alpha_mode != super::pbr::PbrAlphaMode3D::Opaque
+                || geometry.data.source.certified_input().is_none()
+            {
+                return Err(E::Association(
+                    "HAL374 original slot/geometry/material/certificate mapping mismatch",
+                ));
+            }
+            draws.push(super::outline::OutlineDraw {
+                geometry: gpu.clone(),
+                source: geometry.clone(),
+                object_offset: packed.object_offsets[slot],
+                cull: raster.culls_back_faces(),
+                edge_vertices: 0..0,
+            });
+        }
+        super::outline::OutlineGpuTarget::new(
+            context,
+            selection,
+            extent,
+            &packed.view,
+            &packed.objects,
+            &state.uniforms.view,
+            &state.uniforms.objects,
+            draws,
+            charge,
+            previous,
+            upload_bytes,
+        )
+    }
+
     pub(crate) fn encoder_completion(&self) -> Option<Arc<super::hdr::HdrWriterCompletion3D>> {
         match self {
             Self::New(next) => next.encoder_completion(),
@@ -3228,7 +3359,7 @@ fn refresh_capacity_frame(
     #[cfg(any(test, feature = "test-harness"))] mut coarse: Option<
         &mut super::viewport::PbrCoarseTiming3D,
     >,
-) -> Result<(), super::pbr::PbrError3D> {
+) -> Result<u64, super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
     #[cfg(any(test, feature = "test-harness"))]
     debug_assert!(timing.is_none() || coarse.is_none());
@@ -3347,7 +3478,7 @@ fn refresh_capacity_frame(
         bytes,
         context.limits().policy.max_dynamic_upload_bytes_per_frame,
     )?;
-    Ok(())
+    Ok(bytes)
 }
 
 pub(crate) fn prepare_material_scene_with_capacity(
@@ -3420,7 +3551,7 @@ pub(crate) fn prepare_material_scene_with_capacity(
                     t.same_snapshot = true;
                     t.view_changed = true;
                 }
-                refresh_capacity_frame(
+                let upload_bytes = refresh_capacity_frame(
                     context,
                     &source,
                     view,
@@ -3462,6 +3593,7 @@ pub(crate) fn prepare_material_scene_with_capacity(
                     write_shadows: true,
                     uploads: None,
                     capacity_slot: Some(slot.clone()),
+                    upload_bytes,
                 }));
             }
         }
@@ -3609,6 +3741,7 @@ pub(crate) fn prepare_material_scene_with_reveal(
             write_shadows: false,
             uploads: None,
             capacity_slot: None,
+            upload_bytes: 16,
         }));
     }
     let mut upload = context.begin_preparation_upload_budget();
@@ -3666,6 +3799,7 @@ pub(crate) fn prepare_material_scene_with_reveal(
             view_changed,
             objects_changed,
             write_scene,
+            upload_bytes: p.max_upload_bytes_per_frame - upload.remaining_bytes(),
         });
     }
     let scalar_bytes = (packed.view.len() as u64)
@@ -4417,6 +4551,7 @@ pub(crate) fn prepare_material_scene_with_reveal(
         retained: Some(retained),
         uploads: Some(uploads),
         capacity_slot: None,
+        upload_bytes: p.max_upload_bytes_per_frame - upload.remaining_bytes(),
     }))
 }
 

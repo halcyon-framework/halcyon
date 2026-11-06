@@ -42,6 +42,1430 @@ use crate::three_d::{
 };
 use crate::widgets::panel::Panel;
 
+#[test]
+fn hal374_actual_private_programs_n1_n4() {
+    let (_renderer, context, _) =
+        setup(PolicyLimits3D::conservative()).expect("actual Metal renderer");
+    for samples in [1, 4] {
+        crate::three_d::validate_outline_programs_for_test(&context, samples).unwrap();
+    }
+}
+
+fn hal374_cube_geometry(context: &Context3D) -> crate::three_d::PbrGeometry3D {
+    use crate::three_d as a;
+    let id = a::PbrOriginalIdentity3D {
+        source: 374001,
+        revision: 1,
+        node: 0,
+        mesh: 0,
+        primitive: 0,
+    };
+    let mut original = Vec::new();
+    let mut render = Vec::new();
+    let mut triangles = Vec::new();
+    for axis in 0..3 {
+        let u = (axis + 1) % 3;
+        let v = (axis + 2) % 3;
+        for sign in [-1.0, 1.0] {
+            let mut normal = [0.0; 3];
+            normal[axis] = sign;
+            let mut tangent = [0.0, 0.0, 0.0, 1.0];
+            tangent[u] = 1.0;
+            let mut corners = [[0.0; 3]; 4];
+            for (corner, (x, y)) in
+                corners
+                    .iter_mut()
+                    .zip([(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)])
+            {
+                corner[axis] = sign * 0.5;
+                corner[u] = x;
+                corner[v] = y;
+            }
+            let order = if sign > 0.0 {
+                [0, 1, 2, 0, 2, 3]
+            } else {
+                [0, 2, 1, 0, 3, 2]
+            };
+            for i in order {
+                original.push(a::PbrOriginalVertex3D {
+                    position: corners[i],
+                    normal,
+                    uv0: None,
+                    color: None,
+                });
+                render.push(a::PbrVertex3D {
+                    position: corners[i],
+                    normal,
+                    uv0: [0.0; 2],
+                    color: [255; 4],
+                    tangent,
+                });
+            }
+            for _ in 0..2 {
+                let triangle = triangles.len();
+                triangles.push(a::PbrTriangleCertificate3D {
+                    original: id,
+                    triangle,
+                    certificate_identity: 374010 + triangle as u64,
+                    certificate_revision: 1,
+                    frame: a::PbrFrameCertificate3D::NormalOnly {
+                        separator: normal.map(f64::from),
+                        lower: [0.5; 3],
+                    },
+                });
+            }
+        }
+    }
+    let mapping = (0..render.len() as u32).collect();
+    context
+        .admit_pbr_geometry(
+            a::PbrGeometryDescriptor3D {
+                original: a::PbrOriginalGeometry3D {
+                    identity: id,
+                    vertices: original.into(),
+                    indices: GeometryIndices::Unindexed,
+                    signed_tangents: Arc::from([]),
+                    tangent_provenance: a::PbrTangentProvenance3D::Authored,
+                },
+                render: render.into(),
+                render_indices: GeometryIndices::Unindexed,
+                render_vertex_sources: mapping,
+                triangles: triangles.into(),
+                mapped: false,
+                maximum_certificate_bytes: 65536,
+                maximum_verification_items: 10000,
+            },
+            None,
+        )
+        .unwrap()
+}
+
+fn hal374_scene(context: &Context3D, n: u32) -> crate::three_d::PbrScene3D {
+    hal374_scene_control(context, n, false)
+}
+
+fn hal374_scene_control(
+    context: &Context3D,
+    n: u32,
+    emission_control: bool,
+) -> crate::three_d::PbrScene3D {
+    use crate::three_d as a;
+    let geometry = hal374_cube_geometry(context);
+    let mut packets = Vec::new();
+    for (slot, color) in [
+        [0.88, 0.27, 0.055, 1.0],
+        [0.045, 0.34, 0.88, 1.0],
+        [0.3, 0.32, 0.35, 1.0],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut material =
+            a::PbrMaterialDescriptor3D::new(374100 + slot as u64, 1, a::PbrSamplingFamily3D::V1);
+        material.base_rgba = color;
+        material.metallic = 0.15;
+        material.roughness = 0.65;
+        if emission_control {
+            material.emissive_rgb = match slot {
+                0 => [0.2, 0.0, 0.0],
+                1 => [0.0, 0.4, 0.0],
+                _ => [0.0, 0.0, 0.6],
+            };
+        }
+        let material = context.admit_pbr_material(material, None).unwrap();
+        packets.push(a::PbrDrawPacket3D {
+            geometry: geometry.clone(),
+            material,
+            raster: RasterMode::SingleSided,
+            // Deliberately not occurrence order: selection must NEVER use this.
+            stable_ordinal: 900 - slot as u64,
+        });
+    }
+    let snapshot = context
+        .admit_pbr_snapshot(StructuralRevision::new(1), packets)
+        .unwrap();
+    let pitch = 0.19f32;
+    let yaw = -0.27f32;
+    let rotation = Orientation3::try_from_xyzw(pitch.sin(), 0.0, 0.0, pitch.cos())
+        .unwrap()
+        .compose_local(Orientation3::try_from_xyzw(0.0, yaw.sin(), 0.0, yaw.cos()).unwrap())
+        .unwrap();
+    let placement = |p: [f64; 3], scale: [f32; 3]| {
+        ModelPlacement3::try_new(
+            WorldPoint3::try_new(p[0], p[1], p[2]).unwrap(),
+            rotation,
+            PositiveScale3::try_new(scale[0], scale[1], scale[2]).unwrap(),
+        )
+        .unwrap()
+    };
+    let model = context
+        .admit_pbr_model(
+            &snapshot,
+            ModelRevision::new(1),
+            vec![
+                placement([-0.70, 0.0, 0.0], [1.1, 1.1, 1.1]),
+                placement([0.70, 0.0, 0.0], [1.0, 1.0, 1.0]),
+                // Its complete source z interval is in front of both selected cubes,
+                // giving a non-ambiguous foreground-depth oracle, not a bias change.
+                placement([0.0, 0.0, 2.0], [0.35, 1.6, 0.2]),
+            ],
+        )
+        .unwrap();
+    let inv = 14.0f64.sqrt().recip();
+    let direct = if emission_control {
+        None
+    } else {
+        Some(
+            a::PbrDirectSource3D::capture(
+                a::PbrDirectDescriptor3D {
+                    identity: 374200,
+                    revision: 1,
+                    meters_per_scene_unit: 1.0,
+                    directional: Some(a::PbrDirectionalLight3D {
+                        surface_to_source: [-1.0, 2.0, 3.0].map(|v| v * inv),
+                        irradiance: [3.0, 2.8, 2.5],
+                        shadow_far_m: 24.0,
+                    }),
+                    points: Arc::from([a::PbrPointLight3D {
+                        position: WorldPoint3::try_new(3.0, 1.0, 4.0).unwrap(),
+                        intensity: [6.0, 8.0, 10.0],
+                        radius_m: 0.5,
+                        range_m: 24.0,
+                    }]),
+                    spots: Arc::from([]),
+                },
+                &snapshot,
+                &model,
+            )
+            .unwrap(),
+        )
+    };
+    // Same source bound as the accepted true-box native fixture: r=.65,
+    // f*cos<3.21 and incident RGB<=3+10/.5²=43, giving RGB<139<256.
+    context
+        .admit_pbr_scene(a::PbrSceneDescriptor3D {
+            snapshot,
+            model,
+            hdr: a::PbrHdrSource3D {
+                identity: 374300 + u64::from(emission_control),
+                revision: 1,
+                exposure_ev: 0.0,
+                maximum_rgb: if emission_control {
+                    [0.2, 0.4, 0.6]
+                } else {
+                    [256.0; 3]
+                },
+            },
+            samples: SampleCount3D::try_new(n).unwrap(),
+            direct,
+            indirect: None,
+        })
+        .unwrap()
+}
+
+fn hal374_view() -> ViewDescriptor3 {
+    ViewDescriptor3::new(
+        RigidPose3::new(
+            WorldPoint3::try_new(0.0, 0.0, 5.0).unwrap(),
+            Orientation3::identity(),
+        ),
+        PerspectiveProjection::try_finite(45.0f32.to_radians(), 0.1, 20.0)
+            .unwrap()
+            .into(),
+    )
+}
+
+fn hal374_half_pixels(
+    texture: &wgpu::Texture,
+    gpu: &crate::renderer::wgpu_renderer::GpuResources,
+) -> Vec<[u16; 4]> {
+    let row = (texture.width() * 8).div_ceil(256) * 256;
+    let bytes = u64::from(row) * u64::from(texture.height());
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("HAL374 exact full FP16 proof"),
+        size: bytes,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(texture.height()),
+            },
+        },
+        wgpu::Extent3d {
+            width: texture.width(),
+            height: texture.height(),
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    rx.recv().unwrap().unwrap();
+    let mapped = buffer.slice(..).get_mapped_range();
+    let mut result = Vec::new();
+    for y in 0..texture.height() {
+        for x in 0..texture.width() {
+            let at = (y * row + x * 8) as usize;
+            result.push(std::array::from_fn(|c| {
+                u16::from_le_bytes(mapped[at + c * 2..at + c * 2 + 2].try_into().unwrap())
+            }));
+        }
+    }
+    drop(mapped);
+    buffer.unmap();
+    result
+}
+
+fn hal374_float_samples(
+    texture: &wgpu::Texture,
+    gpu: &crate::renderer::wgpu_renderer::GpuResources,
+) -> Vec<[f32; 4]> {
+    let n = texture.sample_count();
+    let width = texture.width();
+    let height = texture.height();
+    let ty = if n == 1 {
+        "texture_2d<f32>"
+    } else {
+        "texture_multisampled_2d<f32>"
+    };
+    let load = if n == 1 {
+        "textureLoad(tex,vec2<i32>(id.xy),0)"
+    } else {
+        "textureLoad(tex,vec2<i32>(id.xy),i32(s))"
+    };
+    let source = format!(
+        r#"
+@group(0) @binding(0) var tex:{ty};
+@group(0) @binding(1) var<storage,read_write> values:array<vec4<f32>>;
+@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) id:vec3<u32>) {{
+ if id.x>={width}u||id.y>={height}u {{return;}}
+ for(var s=0u;s<{n}u;s++){{values[(id.y*{width}u+id.x)*{n}u+s]={load};}}
+}}
+"#
+    );
+    let module = gpu
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("HAL374 read-only actual sample observation"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+    let layout = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: n == 4,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+    let pipeline_layout = gpu
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+    let pipeline = gpu
+        .device
+        .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+    let size = u64::from(width) * u64::from(height) * u64::from(n) * 16;
+    let output = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let view = texture.create_view(&Default::default());
+    let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: output.as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &binding, &[]);
+        pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
+    gpu.queue.submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    rx.recv().unwrap().unwrap();
+    let data = readback.slice(..).get_mapped_range();
+    let values = data
+        .chunks_exact(16)
+        .map(|v| {
+            std::array::from_fn(|i| f32::from_le_bytes(v[i * 4..i * 4 + 4].try_into().unwrap()))
+        })
+        .collect();
+    drop(data);
+    readback.unmap();
+    values
+}
+
+fn hal374_half(v: u16) -> f32 {
+    let e = (v >> 10) & 31;
+    let f = v & 1023;
+    assert_eq!(v >> 15, 0);
+    assert_ne!(e, 31);
+    if e == 0 {
+        f32::from(f) * 2.0f32.powi(-24)
+    } else {
+        (1.0 + f32::from(f) / 1024.0) * 2.0f32.powi(i32::from(e) - 15)
+    }
+}
+
+fn hal374_flat_source(context: &Context3D, n: u32, mask: bool) -> crate::three_d::PbrScene3D {
+    use crate::three_d::*;
+    let id = PbrOriginalIdentity3D {
+        source: 374400,
+        revision: 1,
+        node: 0,
+        mesh: 0,
+        primitive: 0,
+    };
+    let points = [
+        [-1., -1., 0.],
+        [1., -1., 0.],
+        [-1., 1., 0.],
+        [1., -1., 0.],
+        [1., 1., 0.],
+        [-1., 1., 0.],
+    ];
+    let geometry = context
+        .admit_pbr_geometry(
+            PbrGeometryDescriptor3D {
+                original: PbrOriginalGeometry3D {
+                    identity: id,
+                    vertices: points
+                        .map(|position| PbrOriginalVertex3D {
+                            position,
+                            normal: [0., 0., 1.],
+                            uv0: None,
+                            color: None,
+                        })
+                        .into(),
+                    indices: GeometryIndices::Unindexed,
+                    signed_tangents: Arc::from([]),
+                    tangent_provenance: PbrTangentProvenance3D::Authored,
+                },
+                render: points
+                    .map(|position| PbrVertex3D {
+                        position,
+                        normal: [0., 0., 1.],
+                        uv0: [0.; 2],
+                        color: [255; 4],
+                        tangent: [1., 0., 0., 1.],
+                    })
+                    .into(),
+                render_indices: GeometryIndices::Unindexed,
+                render_vertex_sources: Arc::from([0, 1, 2, 3, 4, 5]),
+                triangles: (0..2)
+                    .map(|triangle| PbrTriangleCertificate3D {
+                        original: id,
+                        triangle,
+                        certificate_identity: 374401 + triangle as u64,
+                        certificate_revision: 1,
+                        frame: PbrFrameCertificate3D::NormalOnly {
+                            separator: [0., 0., 1.],
+                            lower: [0.5; 3],
+                        },
+                    })
+                    .collect(),
+                mapped: false,
+                maximum_certificate_bytes: 65536,
+                maximum_verification_items: 1000,
+            },
+            None,
+        )
+        .unwrap();
+    let mut material = PbrMaterialDescriptor3D::new(374410, 1, PbrSamplingFamily3D::V1);
+    material.emissive_rgb = [0.125, 0.25, 0.5];
+    let material = context.admit_pbr_material(material, None).unwrap();
+    let mut packets = vec![PbrDrawPacket3D {
+        geometry: geometry.clone(),
+        material,
+        raster: RasterMode::SingleSided,
+        stable_ordinal: 999,
+    }];
+    let mut placements = vec![
+        ModelPlacement3::try_new(
+            WorldPoint3::origin(),
+            Orientation3::identity(),
+            PositiveScale3::one(),
+        )
+        .unwrap(),
+    ];
+    if mask {
+        let mut descriptor = PbrMaterialDescriptor3D::new(374411, 1, PbrSamplingFamily3D::V1);
+        descriptor.alpha_mode = PbrAlphaMode3D::Mask;
+        let material = context.admit_pbr_material(descriptor, None).unwrap();
+        packets.push(PbrDrawPacket3D {
+            geometry,
+            material,
+            raster: RasterMode::SingleSided,
+            stable_ordinal: 123,
+        });
+        placements.push(
+            ModelPlacement3::try_new(
+                WorldPoint3::try_new(0., 0., 1.).unwrap(),
+                Orientation3::identity(),
+                PositiveScale3::one(),
+            )
+            .unwrap(),
+        );
+    }
+    let snapshot = context
+        .admit_pbr_snapshot(StructuralRevision::new(1), packets)
+        .unwrap();
+    let model = context
+        .admit_pbr_model(&snapshot, ModelRevision::new(1), placements)
+        .unwrap();
+    context
+        .admit_pbr_scene(PbrSceneDescriptor3D {
+            snapshot,
+            model,
+            hdr: PbrHdrSource3D {
+                identity: 374420,
+                revision: 1,
+                exposure_ev: 0.,
+                maximum_rgb: [0.125, 0.25, 0.5],
+            },
+            samples: SampleCount3D::try_new(n).unwrap(),
+            direct: None,
+            indirect: None,
+        })
+        .unwrap()
+}
+
+fn hal374_flat_view() -> ViewDescriptor3 {
+    ViewDescriptor3::new(
+        RigidPose3::new(
+            WorldPoint3::try_new(0., 0., 5.).unwrap(),
+            Orientation3::identity(),
+        ),
+        crate::three_d::OrthographicProjection::try_new(4., 1., 9.)
+            .unwrap()
+            .into(),
+    )
+}
+
+#[test]
+fn hal374_exact_physical_two_pixel_aa_n1_and_n4_sample_stroke() {
+    for n in [1, 4] {
+        let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
+        let gpu = renderer.gpu_resources();
+        let source = hal374_flat_source(&context, n, false);
+        let group = context.admit_pbr_outline_selection(&source, &[0]).unwrap();
+        let mut viewport = Viewport3D::new_pbr(
+            context,
+            source,
+            Viewport3DViewRevision::new(1),
+            hal374_flat_view(),
+        )
+        .unwrap();
+        viewport.on_mount();
+        viewport.request_pbr_outline(Some(group)).unwrap();
+        assert!(
+            viewport.needs_update(),
+            "one queued request must enter ordinary Update"
+        );
+        let metrics = active_metrics(37403, 64, 64, 1.0);
+        let mut timeline = Timeline::new();
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+        let (_, _, stroke) = viewport
+            .outline_textures_for_test(metrics.surface_id)
+            .unwrap();
+        let values = hal374_float_samples(stroke, &gpu);
+        // Orthographic source edges are EXACTLY x/y16 and48. N1 centres
+        // are half-integers: at14.5 d=1.5 -> a=.5; at15.5 d=.5 ->1.
+        // All are binary-exact, so this oracle needs no geometric epsilon.
+        for y in 24..40 {
+            for s in 0..n as usize {
+                assert_eq!(values[(y * 64 + 13) * n as usize + s][3], 0.);
+                assert_eq!(
+                    values[(y * 64 + 16) * n as usize + s][3],
+                    0.,
+                    "selected interior is untouched"
+                );
+                if n == 1 {
+                    assert_eq!(values[y * 64 + 14][3], 0.5);
+                    assert_eq!(values[y * 64 + 15][3], 1.);
+                } else {
+                    assert!(
+                        values[(y * 64 + 14) * 4 + s][3] > 0.
+                            && values[(y * 64 + 14) * 4 + s][3] < 1.
+                    );
+                    assert_eq!(values[(y * 64 + 15) * 4 + s][3], 1.);
+                }
+            }
+        }
+        if n == 4 {
+            assert_ne!(
+                values[(32 * 64 + 14) * 4][3],
+                values[(32 * 64 + 14) * 4 + 1][3],
+                "true sample-position AA, not one pixel-centre value copied four times"
+            );
+        }
+        assert!(
+            !viewport.needs_update(),
+            "static Outline must settle, not demand continuous frames"
+        );
+        assert!(!viewport.needs_animation());
+        let dpr2 = active_metrics(37403, 64, 64, 2.0);
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &dpr2, 0.);
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &dpr2, 0.);
+        let (_, _, stroke2) = viewport.outline_textures_for_test(dpr2.surface_id).unwrap();
+        assert!(
+            hal374_float_samples(stroke2, &gpu) == values,
+            "same physical extent at DPR2 must preserve the exact physical-width/sample AA output"
+        );
+        viewport.on_unmount();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    }
+}
+
+#[test]
+fn hal374_membership_refuses_foreign_duplicate_mask_and_source_regression() {
+    let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
+    let source = hal374_scene_control(&context, 4, true);
+    for slots in [&[][..], &[0, 0], &[3], &[u32::MAX]] {
+        assert!(context.admit_pbr_outline_selection(&source, slots).is_err());
+    }
+    let (_foreign_renderer, foreign, _) = setup(PolicyLimits3D::conservative()).unwrap();
+    assert!(foreign.admit_pbr_outline_selection(&source, &[0]).is_err());
+    let masked = hal374_flat_source(&context, 4, true);
+    assert!(
+        context.admit_pbr_outline_selection(&masked, &[0]).is_err(),
+        "an UNSELECTED masked occluder must refuse the effect"
+    );
+    let selected = context
+        .admit_pbr_outline_selection(&source, &[0, 1])
+        .unwrap();
+    let other = hal374_flat_source(&context, 4, false);
+    let wrong = context.admit_pbr_outline_selection(&other, &[0]).unwrap();
+    let mut viewport = Viewport3D::new_pbr(
+        context.clone(),
+        source.clone(),
+        Viewport3DViewRevision::new(1),
+        hal374_view(),
+    )
+    .unwrap();
+    viewport.on_mount();
+    viewport.request_pbr_outline(Some(selected)).unwrap();
+    assert!(viewport.request_pbr_outline(Some(wrong)).is_err());
+    let metrics = active_metrics(37404, 64, 64, 1.);
+    let mut timeline = Timeline::new();
+    hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+    assert!(
+        viewport
+            .outline_textures_for_test(metrics.surface_id)
+            .is_some()
+    );
+    viewport
+        .replace_pbr_scene(other, Viewport3DViewRevision::new(1), hal374_view())
+        .unwrap();
+    hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+    assert!(
+        viewport
+            .outline_textures_for_test(metrics.surface_id)
+            .is_none()
+    );
+    viewport
+        .replace_pbr_scene(
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            hal374_view(),
+        )
+        .unwrap();
+    hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+    assert!(
+        viewport
+            .outline_textures_for_test(metrics.surface_id)
+            .is_none(),
+        "A->B->A cannot resurrect retired selection"
+    );
+    // Settle the preceding source's actual submitted-reader release, then
+    // drive the normal image-owner retry. No wait enters production code.
+    renderer
+        .gpu_resources()
+        .device
+        .poll(wgpu::PollType::Wait)
+        .unwrap();
+    renderer.drain_pending_image_registrations();
+    renderer
+        .gpu_resources()
+        .device
+        .poll(wgpu::PollType::Wait)
+        .unwrap();
+    hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+    assert!(
+        viewport.pbr_failure(metrics.surface_id).is_none(),
+        "A retry: {:?}",
+        viewport.pbr_failure(metrics.surface_id)
+    );
+    assert!(Arc::ptr_eq(
+        viewport
+            .status_for(metrics.surface_id)
+            .unwrap()
+            .committed_material()
+            .unwrap()
+            .source(),
+        &source.0
+    ));
+    let before = hal374_half_pixels(
+        viewport.hdr_front_for_test(metrics.surface_id),
+        &renderer.gpu_resources(),
+    );
+    let retone = context
+        .admit_pbr_scene(crate::three_d::PbrSceneDescriptor3D {
+            snapshot: source.snapshot(),
+            model: source.model(),
+            hdr: crate::three_d::PbrHdrSource3D {
+                revision: 2,
+                exposure_ev: 1.,
+                ..source.hdr()
+            },
+            samples: SampleCount3D::FOUR,
+            direct: None,
+            indirect: None,
+        })
+        .unwrap();
+    viewport
+        .request_pbr_scene(
+            retone.clone(),
+            Viewport3DViewRevision::new(1),
+            hal374_view(),
+        )
+        .unwrap();
+    hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+    renderer
+        .gpu_resources()
+        .device
+        .poll(wgpu::PollType::Wait)
+        .unwrap();
+    renderer.drain_pending_image_registrations();
+    renderer
+        .gpu_resources()
+        .device
+        .poll(wgpu::PollType::Wait)
+        .unwrap();
+    hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+    assert!(
+        viewport.pbr_failure(metrics.surface_id).is_none(),
+        "re-tone: {:?}",
+        viewport.pbr_failure(metrics.surface_id)
+    );
+    assert!(Arc::ptr_eq(
+        viewport
+            .status_for(metrics.surface_id)
+            .unwrap()
+            .committed_material()
+            .unwrap()
+            .source(),
+        &retone.0
+    ));
+    let after = hal374_half_pixels(
+        viewport.hdr_front_for_test(metrics.surface_id),
+        &renderer.gpu_resources(),
+    );
+    assert!(
+        after != before,
+        "real exposure-only re-tone must change actual covered source pixels"
+    );
+    let selected = context.admit_pbr_outline_selection(&retone, &[1]).unwrap();
+    viewport.request_pbr_outline(Some(selected)).unwrap();
+    hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+    assert!(
+        viewport
+            .outline_textures_for_test(metrics.surface_id)
+            .is_some(),
+        "new actual source generation needs its own selected association"
+    );
+    viewport.on_unmount();
+}
+
+#[test]
+fn hal374_combined_original_private_upload_refuses_effect_only_and_safe_retry() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_upload_bytes_per_frame = 10_000;
+    let (mut renderer, context, _) = setup(policy).unwrap();
+    let source = hal374_scene_control(&context, 4, true);
+    let group = context.admit_pbr_outline_selection(&source, &[0]).unwrap();
+    let mut viewport = Viewport3D::new_pbr(
+        context,
+        source,
+        Viewport3DViewRevision::new(1),
+        hal374_view(),
+    )
+    .unwrap();
+    viewport.on_mount();
+    viewport.request_pbr_outline(Some(group.clone())).unwrap();
+    let metrics = active_metrics(37405, 64, 64, 1.);
+    let mut timeline = Timeline::new();
+    hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+    assert!(viewport.pbr_failure(metrics.surface_id).is_none());
+    assert!(matches!(
+        viewport.pbr_outline_error(metrics.surface_id),
+        Some(crate::three_d::PbrSourceError3D::Context(
+            Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::UploadBytesPerFrame,
+                ..
+            }
+        ))
+    ));
+    assert!(
+        viewport
+            .outline_textures_for_test(metrics.surface_id)
+            .is_none()
+    );
+    assert!(
+        viewport
+            .status_for(metrics.surface_id)
+            .unwrap()
+            .committed_material()
+            .is_some(),
+        "valid original PBR is not refused with Outline"
+    );
+    // Source geometry/material uploads are now resident; an explicit same-group
+    // retry must use their actual warm receipt rather than re-debit cold bytes.
+    viewport.request_pbr_outline(Some(group)).unwrap();
+    hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+    assert!(
+        viewport.pbr_outline_error(metrics.surface_id).is_none(),
+        "{:?}",
+        viewport.pbr_outline_error(metrics.surface_id)
+    );
+    assert!(
+        viewport
+            .outline_textures_for_test(metrics.surface_id)
+            .is_some()
+    );
+    viewport.on_unmount();
+}
+
+#[test]
+fn hal374_union_hidden_orbit_resize_inactive_and_device_lifetimes_n1_n4() {
+    use crate::three_d::*;
+    for n in [1, 4] {
+        let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
+        let gpu = renderer.gpu_resources();
+        let source = hal374_scene_control(&context, n, true);
+        let group = context
+            .admit_pbr_outline_selection(&source, &[0, 1])
+            .unwrap();
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            source.clone(),
+            Viewport3DViewRevision::new(1),
+            hal374_view(),
+        )
+        .unwrap();
+        viewport.on_mount();
+        viewport.request_pbr_outline(Some(group)).unwrap();
+        let small = active_metrics(37406, 96, 80, 1.);
+        let mut timeline = Timeline::new();
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &small, 0.);
+        let (_, tags, stroke) = viewport
+            .outline_textures_for_test(small.surface_id)
+            .unwrap();
+        for (t, s) in hal374_float_samples(tags, &gpu)
+            .iter()
+            .zip(hal374_float_samples(stroke, &gpu))
+        {
+            if t[0] == 1. || t[0] == 2. {
+                assert_eq!(s[3], 0., "union interiors and seams must stay unchanged");
+            }
+        }
+        let orbit = ViewDescriptor3::new(
+            RigidPose3::new(
+                WorldPoint3::try_new(0.6, 0., 5.4).unwrap(),
+                Orientation3::try_from_xyzw(0., 0.055f32.sin(), 0., 0.055f32.cos()).unwrap(),
+            ),
+            PerspectiveProjection::try_finite(42.0f32.to_radians(), 0.1, 20.)
+                .unwrap()
+                .into(),
+        );
+        viewport
+            .request_pbr_scene(source.clone(), Viewport3DViewRevision::new(2), orbit)
+            .unwrap();
+        let large = active_metrics(37406, 800, 600, 1.);
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &large, 0.);
+        assert!(
+            viewport.pbr_outline_error(large.surface_id).is_none(),
+            "{:?}",
+            viewport.pbr_outline_error(large.surface_id)
+        );
+        let (output, _, _) = viewport
+            .outline_textures_for_test(large.surface_id)
+            .unwrap();
+        assert_eq!((output.width(), output.height()), (800, 600));
+        assert!(!viewport.needs_update());
+        viewport.prepare_custom_render(&inactive_metrics(37406, 800, 600));
+        assert!(
+            viewport
+                .outline_textures_for_test(large.surface_id)
+                .is_none()
+        );
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &large, 0.);
+        assert!(
+            viewport
+                .outline_textures_for_test(large.surface_id)
+                .is_some()
+        );
+        viewport.on_unmount();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert!(
+            viewport
+                .outline_textures_for_test(large.surface_id)
+                .is_none()
+        );
+        // Same real original meshes; selected source is wholly behind a wider
+        // independently placed foreground. No selected winner may leak a halo.
+        let q = Orientation3::try_from_xyzw(0.19f32.sin(), 0., 0., 0.19f32.cos())
+            .unwrap()
+            .compose_local(
+                Orientation3::try_from_xyzw(0., (-0.27f32).sin(), 0., (-0.27f32).cos()).unwrap(),
+            )
+            .unwrap();
+        let place = |x: f64, z: f64, s: [f32; 3]| {
+            ModelPlacement3::try_new(
+                WorldPoint3::try_new(x, 0., z).unwrap(),
+                q,
+                PositiveScale3::try_new(s[0], s[1], s[2]).unwrap(),
+            )
+            .unwrap()
+        };
+        let model = context
+            .admit_pbr_model(
+                &source.snapshot(),
+                ModelRevision::new(2),
+                vec![
+                    place(-0.3, 0., [0.2; 3]),
+                    place(0.3, 0., [0.2; 3]),
+                    place(0., 2., [3., 3., 0.2]),
+                ],
+            )
+            .unwrap();
+        let hidden = context
+            .admit_pbr_scene(PbrSceneDescriptor3D {
+                snapshot: source.snapshot(),
+                model,
+                hdr: PbrHdrSource3D {
+                    identity: 374430,
+                    revision: 1,
+                    ..source.hdr()
+                },
+                samples: SampleCount3D::try_new(n).unwrap(),
+                direct: None,
+                indirect: None,
+            })
+            .unwrap();
+        let group = context
+            .admit_pbr_outline_selection(&hidden, &[0, 1])
+            .unwrap();
+        let mut hidden_view = Viewport3D::new_pbr(
+            context.clone(),
+            hidden,
+            Viewport3DViewRevision::new(1),
+            hal374_view(),
+        )
+        .unwrap();
+        hidden_view.on_mount();
+        hidden_view.request_pbr_outline(Some(group)).unwrap();
+        hal381_resolve_front(&mut hidden_view, &mut renderer, &mut timeline, &small, 0.);
+        let (output, tags, stroke) = hidden_view
+            .outline_textures_for_test(small.surface_id)
+            .unwrap();
+        assert!(
+            hal374_float_samples(tags, &gpu)
+                .iter()
+                .all(|v| v[0] != 1. && v[0] != 2.)
+        );
+        assert!(
+            hal374_float_samples(stroke, &gpu)
+                .iter()
+                .all(|v| v[3] == 0.)
+        );
+        assert_eq!(
+            hal374_half_pixels(output, &gpu),
+            hal374_half_pixels(hidden_view.hdr_front_for_test(small.surface_id), &gpu)
+        );
+        let snapshot = source.snapshot();
+        let MaterialPacketSource3D::PbrMaterial { geometry, .. } = &snapshot.0.source_packets()[0]
+        else {
+            unreachable!()
+        };
+        context.retire_pbr_geometry(geometry).unwrap();
+        assert!(
+            context.admit_pbr_outline_selection(&source, &[0]).is_err(),
+            "retired source generation cannot admit a new selected association"
+        );
+        gpu.device.destroy();
+        let _ = gpu.device.poll(wgpu::PollType::Wait);
+        hidden_view.prepare_custom_render(&small);
+        assert!(
+            hidden_view
+                .outline_textures_for_test(small.surface_id)
+                .is_none()
+        );
+        assert_eq!(
+            hidden_view.status_for(small.surface_id).unwrap().state(),
+            Viewport3DLifecycleState::TerminalDeviceFailure
+        );
+        assert!(
+            context.admit_pbr_outline_selection(&source, &[0]).is_err(),
+            "failed Device cannot admit selection"
+        );
+        hidden_view.on_unmount();
+    }
+}
+
+#[test]
+fn hal374_same_cap_preflight_denies_only_outline_and_charges_real_overlap() {
+    for aggregate in [false, true] {
+        let mut policy = PolicyLimits3D::conservative();
+        // 64² N4 canonical=393216; private=294912. Each alone fits,
+        // combined doesn't. No target-size downgrade or hidden separate cap.
+        if aggregate {
+            policy.max_total_attachment_bytes = 600_000;
+        } else {
+            policy.max_single_target_attachment_bytes = 600_000;
+        }
+        let (mut renderer, context, _) = setup(policy).unwrap();
+        let gpu = renderer.gpu_resources();
+        let source = hal374_scene_control(&context, 4, true);
+        let selection = context.admit_pbr_outline_selection(&source, &[0]).unwrap();
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            source,
+            Viewport3DViewRevision::new(1),
+            hal374_view(),
+        )
+        .unwrap();
+        viewport.on_mount();
+        viewport.request_pbr_outline(Some(selection)).unwrap();
+        let metrics = active_metrics(37407, 64, 64, 1.);
+        let mut timeline = Timeline::new();
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+        assert!(
+            viewport.pbr_failure(metrics.surface_id).is_none(),
+            "aggregate={aggregate}: {:?}",
+            viewport.pbr_failure(metrics.surface_id)
+        );
+        assert!(
+            matches!(viewport.pbr_outline_error(metrics.surface_id),Some(crate::three_d::PbrSourceError3D::Context(
+            Context3DError::PolicyBudgetExceeded{budget,..})) if *budget==if aggregate {PolicyBudget3D::TotalAttachmentBytes}else{PolicyBudget3D::SingleTargetAttachmentBytes})
+        );
+        assert_eq!(context.target_charges_for_test(), (4096, 393216));
+        viewport.on_unmount();
+        drop(viewport);
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+    }
+}
+
+#[test]
+fn hal374_actual_same_sample_canonical_winner_occlusion_max_and_copy_n1_n4() {
+    for n in [1, 4] {
+        let (mut renderer, context, _) =
+            setup(PolicyLimits3D::conservative()).expect("actual Metal renderer");
+        let gpu = renderer.gpu_resources();
+        let source = hal374_scene_control(&context, n, true);
+        let group = context.admit_pbr_outline_selection(&source, &[0]).unwrap();
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            source,
+            Viewport3DViewRevision::new(1),
+            hal374_view(),
+        )
+        .unwrap();
+        viewport.on_mount();
+        viewport.request_pbr_outline(Some(group)).unwrap();
+        let metrics = active_metrics(37402, 128, 112, 1.0);
+        let mut timeline = Timeline::new();
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.0);
+        viewport.prepare_custom_render(&metrics);
+        renderer.drain_pending_image_registrations();
+        assert!(
+            viewport.pbr_outline_error(metrics.surface_id).is_none(),
+            "{:?}",
+            viewport.pbr_outline_error(metrics.surface_id)
+        );
+        let (output, winners, stroke) = viewport
+            .outline_textures_for_test(metrics.surface_id)
+            .expect("registered F and actually queued composition");
+        let tags = hal374_float_samples(winners, &gpu);
+        let strokes = hal374_float_samples(stroke, &gpu);
+        let planes = viewport.hdr_scene_planes_for_test(metrics.surface_id);
+        let scene: Vec<_> = planes
+            .iter()
+            .map(|p| hal374_float_samples(p, &gpu))
+            .collect();
+        let original = hal374_half_pixels(viewport.hdr_front_for_test(metrics.surface_id), &gpu);
+        let composed = hal374_half_pixels(output, &gpu);
+        let mut populations = [0usize; 4];
+        let mut feather = 0;
+        let mut opaque = 0;
+        let mut partial_pixels = 0;
+        for (sample, tag) in tags.iter().enumerate() {
+            let id = tag[0] as usize;
+            assert!(id <= 3);
+            assert_eq!(tag[0], id as f32);
+            populations[id] += 1;
+            let expected: [f32; 3] = match id {
+                0 => [0.0, 0.0, 0.0],
+                1 => [0.2, 0.0, 0.0],
+                2 => [0.0, 0.4, 0.0],
+                3 => [0.0, 0.0, 0.6],
+                _ => unreachable!(),
+            };
+            // These are ACTUAL canonical MRT4 values from the winning source
+            // fragment, not a second-pass observation overwritten by losers.
+            for c in 0..3 {
+                assert_eq!(
+                    scene[c][sample][0].to_bits(),
+                    expected[c].to_bits(),
+                    "N{n} canonical source winner sample{sample} tag{id}"
+                );
+            }
+            assert_eq!(scene[3][sample][0], f32::from(id != 0));
+            let a = strokes[sample][3];
+            assert!(a.is_finite() && (0.0..=1.0).contains(&a));
+            if id == 1 || id == 3 {
+                assert_eq!(
+                    a, 0.0,
+                    "selected destination or proved nearer foreground must suppress stroke"
+                );
+            }
+            if a > 0.0 && a < 1.0 {
+                feather += 1;
+            }
+            if a == 1.0 {
+                opaque += 1;
+            }
+            // Finite fixture envelope: one half-storage error in alpha and one
+            // in RGB, each<=2^-11 on [0,1], give <=2^-10 premult comparison.
+            for c in 0..3 {
+                assert!((strokes[sample][c] - [0.24, 0.62, 0.84][c] * a).abs() <= 2.0f32.powi(-10));
+            }
+        }
+        assert!(
+            populations.iter().all(|&n| n > 0),
+            "all original members and uncovered samples must exist: {populations:?}"
+        );
+        assert!(
+            feather > 0 && opaque > 0,
+            "real analytic AA must contain fractional AND opaque stroke: {feather}/{opaque}"
+        );
+        for p in 0..original.len() {
+            let s = &strokes[p * n as usize..(p + 1) * n as usize];
+            let covered = tags[p * n as usize..(p + 1) * n as usize]
+                .iter()
+                .filter(|v| v[0] != 0.0)
+                .count();
+            assert_eq!(
+                hal374_half(original[p][3]),
+                covered as f32 / n as f32,
+                "N{n} exact source alpha k/N"
+            );
+            if covered > 0 && covered < n as usize {
+                partial_pixels += 1;
+            }
+            if s.iter().all(|v| v[3] == 0.0) {
+                assert_eq!(
+                    composed[p], original[p],
+                    "outside stroke must copy original half bits"
+                );
+            }
+        }
+        if n == 4 {
+            assert!(partial_pixels > 0);
+        }
+        eprintln!(
+            "HAL374 N{n}: actual canonical/replay winners={populations:?}; opaque/AA stroke={opaque}/{feather}; mixed source pixels={partial_pixels}"
+        );
+        viewport.on_unmount();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    }
+}
+
+#[test]
+fn hal374_original_multi_pbr_selection_ab_none_n1_n4() {
+    for samples in [1, 4] {
+        let (mut renderer, context, _) =
+            setup(PolicyLimits3D::conservative()).expect("actual Metal renderer");
+        let gpu = renderer.gpu_resources();
+        let scene = hal374_scene(&context, samples);
+        let selected_a = context.admit_pbr_outline_selection(&scene, &[0]).unwrap();
+        let selected_b = context.admit_pbr_outline_selection(&scene, &[1]).unwrap();
+        assert_eq!(selected_a.packet_slots(), &[0]);
+        assert_eq!(selected_b.packet_slots(), &[1]);
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            scene.clone(),
+            Viewport3DViewRevision::new(1),
+            hal374_view(),
+        )
+        .unwrap();
+        viewport.on_mount();
+        let metrics = active_metrics(37401, 96, 80, 1.0);
+        let mut timeline = Timeline::new();
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.0);
+        let original = hal374_half_pixels(viewport.hdr_front_for_test(metrics.surface_id), &gpu);
+        assert!(
+            original.iter().any(|p| p[3] != 0),
+            "original 3D source must really cover samples"
+        );
+        assert!(
+            viewport
+                .outline_textures_for_test(metrics.surface_id)
+                .is_none()
+        );
+        let mut results = Vec::new();
+        for selected in [selected_a.clone(), selected_b.clone()] {
+            viewport.request_pbr_outline(Some(selected)).unwrap();
+            hal372_update(&mut viewport, &mut timeline, 0.0);
+            hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.0);
+            viewport.prepare_custom_render(&metrics);
+            renderer.drain_pending_image_registrations();
+            assert!(
+                viewport.pbr_failure(metrics.surface_id).is_none(),
+                "{:?}",
+                viewport.pbr_failure(metrics.surface_id)
+            );
+            assert!(
+                viewport.pbr_outline_error(metrics.surface_id).is_none(),
+                "{:?}",
+                viewport.pbr_outline_error(metrics.surface_id)
+            );
+            let (output, _, _) = viewport
+                .outline_textures_for_test(metrics.surface_id)
+                .expect("real private source frame");
+            let pixels = hal374_half_pixels(output, &gpu);
+            assert_eq!(
+                hal374_half_pixels(viewport.hdr_front_for_test(metrics.surface_id), &gpu),
+                original,
+                "Outline must not change canonical F"
+            );
+            let changed = pixels.iter().zip(&original).filter(|(a, b)| a != b).count();
+            assert!(
+                changed > 0,
+                "N{samples} must actually draw the selected 3D Outline"
+            );
+            eprintln!(
+                "HAL374 actual original multi-PBR N{samples}: changed={changed}, canonical FP16 unchanged"
+            );
+            results.push(pixels);
+        }
+        assert_ne!(
+            results[0], results[1],
+            "actual occurrence A->B must move the outline"
+        );
+        let front = viewport.target_texture_id_for_test(metrics.surface_id);
+        let serial = viewport
+            .status_for(metrics.surface_id)
+            .unwrap()
+            .committed_material()
+            .unwrap()
+            .request_serial();
+        viewport.request_pbr_outline(None).unwrap();
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        viewport.prepare_custom_render(&metrics);
+        renderer.drain_pending_image_registrations();
+        assert!(
+            viewport
+                .outline_textures_for_test(metrics.surface_id)
+                .is_none()
+        );
+        assert_eq!(
+            viewport.target_texture_id_for_test(metrics.surface_id),
+            front
+        );
+        assert_eq!(
+            viewport
+                .status_for(metrics.surface_id)
+                .unwrap()
+                .committed_material()
+                .unwrap()
+                .request_serial(),
+            serial
+        );
+        assert_eq!(
+            hal374_half_pixels(viewport.hdr_front_for_test(metrics.surface_id), &gpu),
+            original
+        );
+        viewport.on_unmount();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    }
+}
+
+#[test]
+fn hal374_exclusive_output_one_rounded_clip_and_real_compiled_retirement_n1_n4() {
+    for n in [1, 4] {
+        let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
+        let gpu = renderer.gpu_resources();
+        let source = hal374_flat_source(&context, n, false);
+        let selection = context.admit_pbr_outline_selection(&source, &[0]).unwrap();
+        let angle = std::f32::consts::FRAC_PI_8;
+        let view = ViewDescriptor3::new(
+            RigidPose3::new(
+                WorldPoint3::try_new(0., 0., 5.).unwrap(),
+                Orientation3::try_from_xyzw(0., 0., angle.sin(), angle.cos()).unwrap(),
+            ),
+            crate::three_d::OrthographicProjection::try_new(1.75, 1., 9.)
+                .unwrap()
+                .into(),
+        );
+        let rect = RectF::new(0., 0., 64., 64.);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(surface, (64, 64), 1.)
+            .unwrap();
+        let metrics = active_metrics_for_surface(surface, 64, 64, 1.);
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            source,
+            Viewport3DViewRevision::new(1),
+            view,
+        )
+        .unwrap();
+        viewport.on_mount();
+        viewport.request_pbr_outline(Some(selection)).unwrap();
+        let mut timeline = Timeline::new();
+        hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
+        let (output, _, _) = viewport.outline_textures_for_test(surface).unwrap();
+        let c = hal374_half_pixels(output, &gpu);
+        let composed =
+            hal381_composed_pixels(&mut renderer, &mut viewport, &metrics, &compositor, false);
+        let at = 5 * 64 + 5;
+        assert!(
+            hal374_half(c[at][3]) > 0.,
+            "real stroke must meet the fractional rounded clip"
+        );
+        let h = ((2.0f32 * 14.5 * 14.5).sqrt() - 20.).clamp(0., 1.);
+        let clip = 1. - h * h * (3. - 2. * h);
+        assert!(clip > 0. && clip < 1.);
+        let encode = |v: f32| {
+            if gpu.format.is_srgb() {
+                if v <= 0.0031308 {
+                    12.92 * v
+                } else {
+                    1.055 * v.powf(1. / 2.4) - 0.055
+                }
+            } else {
+                v
+            }
+        };
+        let alpha = hal374_half(c[at][3]);
+        for channel in 0..3 {
+            let rgb = hal374_half(c[at][channel]);
+            let expected = clip * rgb + (1. - clip * alpha) * [0.40, 0.05, 0.20][channel];
+            let byte = (encode(expected).clamp(0., 1.) * 255.).round() as u8;
+            // Same scoped two-code-value UI envelope as the HAL381 endpoint:
+            // measured half input plus native8 storage/blending conversion.
+            assert!(
+                composed[at][channel].abs_diff(byte) <= 2,
+                "N{n} channel{channel}: actual{:?} expected{byte}; clip applied once",
+                composed[at]
+            );
+        }
+        assert_eq!(composed[at][3], 255);
+        let retained =
+            hal381_compile_presence(&mut renderer, &mut viewport, &metrics, &compositor, false);
+        let original = hal374_half_pixels(viewport.hdr_front_for_test(surface), &gpu);
+        viewport.request_pbr_outline(None).unwrap();
+        hal372_update(&mut viewport, &mut timeline, 0.);
+        viewport.prepare_custom_render(&metrics);
+        renderer.drain_pending_image_registrations();
+        assert!(viewport.outline_textures_for_test(surface).is_none());
+        assert_eq!(
+            hal374_half_pixels(viewport.hdr_front_for_test(surface), &gpu),
+            original
+        );
+        viewport.on_unmount();
+        drop(viewport);
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert!(
+            context.target_charges_for_test().1 >= 64 * 64 * (16 * n as u64 + 8),
+            "compiled old private output still owns its actual allocations"
+        );
+        drop(retained);
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+    }
+}
+
 fn hal381_proxy_fixture(
     context: &Context3D,
 ) -> (

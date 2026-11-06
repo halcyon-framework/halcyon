@@ -962,7 +962,6 @@ impl PreparationUploadBudget3D {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(crate) const fn remaining_bytes(&self) -> u64 {
         self.remaining_bytes
     }

@@ -32,6 +32,10 @@ use std::time::{Duration, Instant};
 #[path = "../examples/pbr_loading_presence.rs"]
 mod loading_presence_example;
 
+#[cfg(feature = "test-harness")]
+#[path = "../examples/pbr_selection_outline.rs"]
+mod selection_outline_example;
+
 const PROBE_TITLE: &str = "Frame realization public API proof";
 
 #[derive(Default)]
@@ -1863,6 +1867,256 @@ mod loading_presence_native {
     }
 }
 
+#[cfg(feature = "test-harness")]
+mod selection_outline_native {
+    use super::*;
+    use halcyon::three_d::{SampleCount3D, Viewport3D};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct NativeOutline {
+        inner: selection_outline_example::OutlineScreen,
+        observer: AppFrameObserver,
+        stage: usize,
+        last_image: Option<u64>,
+        candidate: Option<(u64, u64)>,
+        started: Instant,
+        done: Arc<AtomicBool>,
+        samples: SampleCount3D,
+    }
+    impl Screen for NativeOutline {
+        fn take_rebuild_flag(&mut self) -> bool {
+            self.inner.take_rebuild_flag()
+        }
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            self.inner.build(cx)
+        }
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            if self.done.load(Ordering::Acquire) {
+                return;
+            }
+            assert!(
+                self.started.elapsed() < Duration::from_secs(30),
+                "HAL374 native bounded deadline stage{}",
+                self.stage
+            );
+            self.inner.flush_pending_actions(cx);
+            let Some(viewport) = cx
+                .tree
+                .as_deref()
+                .and_then(|t| {
+                    self.inner
+                        .viewport
+                        .and_then(|id| t.find_by_id(id))
+                        .and_then(|n| t.node(n))
+                })
+                .and_then(|n| n.widget().as_any().downcast_ref::<Viewport3D>())
+            else {
+                return;
+            };
+            let Some(target) = viewport.current_prepared_target() else {
+                return;
+            };
+            let Some(metrics) = target.metrics() else {
+                return;
+            };
+            let Some(receipt) = self
+                .observer
+                .latest()
+                .filter(|r| Some(r.attempt_id()) == metrics.app_frame_attempt)
+            else {
+                return;
+            };
+            let output = receipt
+                .surface(target.surface_id())
+                .expect("actual canonical native surface receipt");
+            assert!(output.output_produced() && output.submitted() && output.presented_called());
+            assert!(
+                viewport.pbr_failure(target.surface_id()).is_none(),
+                "{:?}",
+                viewport.pbr_failure(target.surface_id())
+            );
+            assert!(
+                viewport.pbr_outline_error(target.surface_id()).is_none(),
+                "{:?}",
+                viewport.pbr_outline_error(target.surface_id())
+            );
+            let Some(tuple) = target.status().pbr_committed() else {
+                return;
+            };
+            assert_eq!(tuple.target_key().sample_count(), self.samples);
+            let original = viewport
+                .pbr_front_pixel_for_test_harness(target.surface_id(), [0, 0])
+                .unwrap();
+            let private = viewport
+                .pbr_outline_pixel_for_test_harness(target.surface_id(), [0, 0])
+                .unwrap();
+            let selected = self.stage != 2;
+            if selected && private.is_none() {
+                return;
+            }
+            if !selected {
+                assert!(
+                    private.is_none(),
+                    "None must bypass private output entirely"
+                );
+            }
+            if viewport.needs_update() {
+                return;
+            }
+            let image = private.as_ref().map_or(original.image_id, |p| p.image_id);
+            match self.candidate {
+                Some((expected, attempt))
+                    if expected == image && receipt.attempt_id().sequence() > attempt => {}
+                Some((expected, _)) if expected == image => return,
+                _ => {
+                    // Require a COMPLETE subsequent real frame while this
+                    // registered generation is eligible. An old receipt from
+                    // before the consumer changed selection is insufficient.
+                    self.candidate = Some((image, receipt.attempt_id().sequence()));
+                    cx.app
+                        .ui_waker()
+                        .expect("actual native loop")
+                        .wake()
+                        .expect("bounded native proof stimulus");
+                    return;
+                }
+            }
+            if let Some(private) = private {
+                assert!(private.source.same_identity(&original.source));
+                assert_eq!(private.request_serial, original.request_serial);
+                assert_eq!(private.target_key, original.target_key);
+                assert_ne!(
+                    private.image_id, original.image_id,
+                    "private output cannot masquerade as canonical F"
+                );
+                if let Some(previous) = self.last_image {
+                    assert_ne!(
+                        private.image_id, previous,
+                        "retargeted occurrence must retire old output"
+                    );
+                }
+                assert_eq!(
+                    private.rgba, original.rgba,
+                    "uncovered corner retains exact original F"
+                );
+                self.last_image = Some(private.image_id);
+                // Project the exact example cube's eight original corners.
+                // The leftmost A / rightmost B silhouette is outside the
+                // independent foreground. Read a bounded3x3 neighborhood of
+                // that TRUE source vertex, never a guessed screen rectangle.
+                let extent = tuple.target_key().physical_render_extent();
+                let rotation =
+                    glam::Quat::from_rotation_x(0.38) * glam::Quat::from_rotation_y(-0.54);
+                let scale = if self.stage == 0 { 1.1 } else { 1. };
+                let x = if self.stage == 0 { -0.7 } else { 0.7 };
+                let mut corners = Vec::new();
+                for a in [-0.5, 0.5] {
+                    for b in [-0.5, 0.5] {
+                        for c in [-0.5, 0.5] {
+                            let p = rotation * (glam::Vec3::new(a, b, c) * scale)
+                                + glam::Vec3::new(x, 0., 0.);
+                            let reciprocal =
+                                1. / ((5. - p.z) * (std::f32::consts::FRAC_PI_8).tan());
+                            corners.push([
+                                (p.x * reciprocal * extent.height as f32 / extent.width as f32
+                                    * 0.5
+                                    + 0.5)
+                                    * extent.width as f32,
+                                (0.5 - p.y * reciprocal * 0.5) * extent.height as f32,
+                            ]);
+                        }
+                    }
+                }
+                corners.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                let q = if self.stage == 0 {
+                    corners[0]
+                } else {
+                    corners[7]
+                };
+                let sx = (q[0] + if self.stage == 0 { -1. } else { 1. }).floor() as i32;
+                let sy = q[1].floor() as i32;
+                let mut witness = None;
+                'pixels: for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let p = [sx + dx, sy + dy];
+                        if p[0] < 0
+                            || p[1] < 0
+                            || p[0] >= extent.width as i32
+                            || p[1] >= extent.height as i32
+                        {
+                            continue;
+                        }
+                        let p = p.map(|v| v as u32);
+                        let f = viewport
+                            .pbr_front_pixel_for_test_harness(target.surface_id(), p)
+                            .unwrap();
+                        let c = viewport
+                            .pbr_outline_pixel_for_test_harness(target.surface_id(), p)
+                            .unwrap()
+                            .expect("same registered generation");
+                        if c.rgba[3] > f.rgba[3] {
+                            witness = Some((p, c.rgba, f.rgba));
+                            break 'pixels;
+                        }
+                    }
+                }
+                assert!(
+                    witness.is_some(),
+                    "actual native-selected source silhouette must contribute visible premult stroke pixels"
+                );
+                println!(
+                    "hal374_native N{} source-vertex outer-stroke readback {:?}",
+                    self.samples.value(),
+                    witness.unwrap()
+                );
+            }
+            println!(
+                "hal374_native N{} stage{} PASS: registered source/current/pinned output, attempt{}, submitted/presented_called, static no animation demand; stimulus is programmatic, not OS keyboard",
+                self.samples.value(),
+                self.stage,
+                receipt.attempt_id().sequence()
+            );
+            if self.stage == 2 {
+                self.done.store(true, Ordering::Release);
+                cx.request_exit();
+            } else {
+                self.stage += 1;
+                self.inner.desired = self.stage;
+                self.candidate = None;
+                cx.app
+                    .ui_waker()
+                    .expect("actual native loop")
+                    .wake()
+                    .expect("native consumer notification");
+            }
+        }
+    }
+    pub(super) fn run(samples: SampleCount3D) {
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .try_init();
+        let (config, observer) = AppConfig::new("HAL374 original PBR selection native proof")
+            .with_size(900., 650.)
+            .with_frame_realization_observer();
+        let done = Arc::new(AtomicBool::new(false));
+        App::new(config).run(NativeOutline {
+            inner: selection_outline_example::OutlineScreen::with_samples(samples),
+            observer,
+            stage: 0,
+            last_image: None,
+            candidate: None,
+            started: Instant::now(),
+            done: done.clone(),
+            samples,
+        });
+        assert!(done.load(Ordering::Acquire));
+        println!(
+            "hal374_native N{} PASS: real App::run + original 3D shared-geometry occurrences + A/B/None + registered private/ordinary F + settled input-driven frames. Physical scanout/keyboard/JC review UNOBSERVED.",
+            samples.value()
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let startup = args.iter().any(|arg| arg == "--run-startup-native");
@@ -1876,16 +2130,38 @@ fn main() {
     let presence = args
         .iter()
         .any(|arg| arg == "--run-loading-presence-native");
+    let outline = args
+        .iter()
+        .any(|arg| arg == "--run-selection-outline-native");
     let scale_proof = args.iter().any(|arg| arg == "--run-ui-scale-native");
     let native = scale_proof || args.iter().any(|arg| arg == "--run-native");
     assert!(
-        [startup, native, flat_transfer, reveal, mrt4, presence]
-            .into_iter()
-            .filter(|v| *v)
-            .count()
+        [
+            startup,
+            native,
+            flat_transfer,
+            reveal,
+            mrt4,
+            presence,
+            outline
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
             <= 1,
         "choose one native proof mode per process"
     );
+    if outline {
+        #[cfg(feature = "test-harness")]
+        selection_outline_native::run(if args.iter().any(|a| a == "--samples-one") {
+            halcyon::three_d::SampleCount3D::ONE
+        } else {
+            halcyon::three_d::SampleCount3D::FOUR
+        });
+        #[cfg(not(feature = "test-harness"))]
+        panic!("native HAL374 observation requires the existing test-harness feature");
+        return;
+    }
     if presence {
         #[cfg(feature = "test-harness")]
         loading_presence_native::run(if args.iter().any(|a| a == "--samples-one") {
