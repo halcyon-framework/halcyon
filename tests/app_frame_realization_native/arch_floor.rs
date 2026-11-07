@@ -339,9 +339,17 @@ impl Screen for FloorScreen {
             assert!(!timing.complete);
             assert_eq!(timing.hdr, HdrRenderTiming3D::default());
             assert_eq!(timing.raster.gpu_creations, [0; 5]);
+            assert_eq!(timing.raster.material_group2_creations, 0);
+            assert_eq!(timing.raster.material_group2_hits, 0);
+            assert_eq!(timing.raster.material_group2_scratch_bytes, 0);
             assert_eq!(timing.raster.shadow_faces, 0);
         } else {
             assert!(timing.complete && timing.raster.direct_present);
+            assert_eq!(timing.raster.branch, "New");
+            assert_eq!(timing.raster.gpu_creations[1], 10);
+            assert_eq!(timing.raster.material_group2_creations, 4);
+            assert_eq!(timing.raster.material_group2_hits, OCCURRENCES - 4);
+            assert!(timing.raster.material_group2_scratch_bytes > 0);
             assert_eq!(timing.raster.shadow_faces, 3);
             assert_eq!(timing.raster.direct_receiver_triangles, 12 * OCCURRENCES);
             assert_eq!(
@@ -399,6 +407,15 @@ impl Screen for FloorScreen {
             if unchanged { 0 } else { OCCURRENCES },
             timing.raster.shadow_faces * OCCURRENCES,
             usize::from(!unchanged),
+        );
+        println!(
+            "arch_floor_group2 {:?} created={} hits={} scratch_bytes={} create_ns={} lookup_ns={}",
+            self.step,
+            timing.raster.material_group2_creations,
+            timing.raster.material_group2_hits,
+            timing.raster.material_group2_scratch_bytes,
+            timing.raster.material_group2_create_cpu.as_nanos(),
+            timing.raster.material_group2_lookup_cpu.as_nanos(),
         );
         println!(
             "arch_floor_slots {:?} reused={} rebuilt={} plan_ns={} rebuild_ns={} table_recompose_ns={} incoming_cpu_bytes={} seed_ns={} seed_cpu_bytes={}",

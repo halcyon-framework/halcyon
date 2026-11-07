@@ -1683,6 +1683,11 @@ pub struct PbrPreparationTiming3D {
     pub mip_plans: usize,
     /// Actual buffer/bind-group/texture/view/sampler creation calls, in that order.
     pub gpu_creations: [u64; 5],
+    pub material_group2_creations: usize,
+    pub material_group2_hits: usize,
+    pub material_group2_scratch_bytes: u64,
+    pub material_group2_create_cpu: std::time::Duration,
+    pub material_group2_lookup_cpu: std::time::Duration,
     pub capacity_reused: bool,
     pub capacity_slots: usize,
     pub capacity_ready_revision: u64,
@@ -1878,6 +1883,62 @@ struct MaterialDraw3D {
     _material: Option<super::pbr::PbrMaterialLease3D>,
     textures: Vec<MaterialTextureGpu3D>,
     samplers: Vec<MaterialSamplerGpu3D>,
+}
+
+struct MaterialGroup2Entry3D<'a> {
+    generation: (u32, u64),
+    first_draw: Option<(usize, &'a wgpu::BindGroupLayout)>,
+}
+
+fn material_group2_table<'a>(
+    packets: &[super::snapshot::CommittedMaterialPacket3D],
+    packed: &MaterialFrameBytes3D,
+    packing_reserve: u64,
+) -> (Vec<MaterialGroup2Entry3D<'a>>, u64) {
+    use super::snapshot::CommittedMaterialPacket3D::PbrMaterial;
+    let generations = packets.iter().filter_map(|packet| match packet {
+        PbrMaterial { material, .. } => Some(material.handle.0.slot_generation()),
+        _ => None,
+    });
+    let count = generations.clone().count();
+    if count < 2 {
+        return (Vec::new(), 0);
+    }
+    let Ok(layout) = std::alloc::Layout::array::<MaterialGroup2Entry3D<'_>>(count) else {
+        return (Vec::new(), 0);
+    };
+    let bytes = layout.size() as u64;
+    // The table borrows the reserved packing space while only the original
+    // packed arenas and offsets are live. It is gone before any upload or
+    // capacity-ledger copy. Draw metadata and staging have separate charges.
+    let live = [
+        packed.view.capacity(),
+        packed.objects.capacity(),
+        packed.materials.capacity(),
+        std::mem::size_of::<u32>() * packed.object_offsets.capacity(),
+        std::mem::size_of::<u32>() * packed.material_offsets.capacity(),
+    ];
+    if !live
+        .into_iter()
+        .try_fold(bytes, |total, n| total.checked_add(n as u64))
+        .is_some_and(|total| total <= packing_reserve)
+    {
+        return (Vec::new(), 0);
+    }
+    let mut groups = Vec::new();
+    if groups.try_reserve_exact(count).is_err() {
+        return (Vec::new(), 0);
+    }
+    groups.extend(generations.map(|generation| MaterialGroup2Entry3D {
+        generation,
+        first_draw: None,
+    }));
+    groups.sort_unstable_by_key(|entry| entry.generation);
+    groups.dedup_by_key(|entry| entry.generation);
+    if groups.len() == count {
+        return (Vec::new(), bytes);
+    }
+    (groups, bytes)
 }
 
 struct MaterialGpuRetention3D {
@@ -2757,6 +2818,8 @@ impl DirectProof3D {
 pub(crate) struct MaterialCapacityObjects3D {
     pub(crate) buffers: Vec<wgpu::Buffer>,
     pub(crate) bindings: Vec<wgpu::BindGroup>,
+    pub(crate) material_offsets: Vec<u32>,
+    pub(crate) object_offsets: Vec<u32>,
     pub(crate) textures: [wgpu::Texture; 2],
     pub(crate) views: Vec<wgpu::TextureView>,
     pub(crate) sampler: wgpu::Sampler,
@@ -2921,6 +2984,8 @@ impl PreparedMaterialScene3D {
                 .chain(state.draws.iter().map(|p| &p.binding))
                 .cloned()
                 .collect(),
+            material_offsets: packed.material_offsets.clone(),
+            object_offsets: packed.object_offsets.clone(),
             textures: [d._depth_2d.clone(), d._depth_cube.clone()],
             views: [&d.sampled_2d, &d.sampled_cube]
                 .into_iter()
@@ -4036,15 +4101,19 @@ fn prepare_material_scene_with_reveal(
         storage_bytes,
         p.max_dynamic_storage_bytes_per_target,
     )?;
-    let retained_cpu = scalar_bytes
-        .checked_mul(2)
-        .and_then(|n| {
-            n.checked_add((source.snapshot.packets.len() as u64).checked_mul(
-                (std::mem::size_of::<MaterialDraw3D>()
-                    + 5 * (std::mem::size_of::<MaterialTextureGpu3D>()
-                        + std::mem::size_of::<MaterialSamplerGpu3D>())) as u64,
-            )?)
-        })
+    let packing_reserve =
+        scalar_bytes
+            .checked_mul(2)
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "charging retained material packing/custody",
+            })?;
+    let retained_cpu = (source.snapshot.packets.len() as u64)
+        .checked_mul(
+            (std::mem::size_of::<MaterialDraw3D>()
+                + 5 * (std::mem::size_of::<MaterialTextureGpu3D>()
+                    + std::mem::size_of::<MaterialSamplerGpu3D>())) as u64,
+        )
+        .and_then(|n| packing_reserve.checked_add(n))
         .ok_or(Context3DError::ArithmeticOverflow {
             operation: "charging retained material packing/custody",
         })?;
@@ -4070,6 +4139,21 @@ fn prepare_material_scene_with_reveal(
     let built = (|| -> Result<(MaterialGpuRetention3D, MaterialSceneUploads3D), PbrError3D> {
         // Every allocation below is uninitialized. No Queue write occurs before this
         // complete candidate, all reservations and its Device error scopes succeed.
+        #[cfg(any(test, feature = "test-harness"))]
+        let group2_table_start = timing
+            .as_ref()
+            .filter(|_| has_pbr)
+            .map(|_| std::time::Instant::now());
+        let (mut material_groups, _group2_bytes) = if has_pbr {
+            material_group2_table(&source.snapshot.packets, &packed, packing_reserve)
+        } else {
+            (Vec::new(), 0)
+        };
+        #[cfg(any(test, feature = "test-harness"))]
+        if let (Some(t), Some(start)) = (timing.as_deref_mut(), group2_table_start) {
+            t.material_group2_scratch_bytes = t.material_group2_scratch_bytes.max(_group2_bytes);
+            t.material_group2_lookup_cpu += start.elapsed();
+        }
         let create_buffer = |label, size, usage| {
             #[cfg(any(test, feature = "test-harness"))]
             creations.bump(0);
@@ -4269,7 +4353,7 @@ fn prepare_material_scene_with_reveal(
         let mut sampler_map = std::collections::HashMap::new();
         let mut geometry_map = std::collections::HashMap::new();
         let mut legacy_geometry_map = std::collections::HashMap::new();
-        let mut draws = Vec::new();
+        let mut draws = Vec::<MaterialDraw3D>::new();
         for packet in source.snapshot.packets.iter() {
             match packet {
                 CommittedMaterialPacket3D::PbrMaterial {
@@ -4511,32 +4595,79 @@ fn prepare_material_scene_with_reveal(
                         .iter()
                         .find(|p| p.sampling == material.data.source.sampling)
                         .expect("typed sampling program");
-                    let mut entries = vec![wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &materials,
-                            offset: 0,
-                            size: NonZeroU64::new(64),
-                        }),
-                    }];
-                    for i in 0..5 {
-                        entries.push(wgpu::BindGroupEntry {
-                            binding: i as u32 + 1,
-                            resource: wgpu::BindingResource::TextureView(textures[i].view()),
-                        });
-                    }
-                    for i in 0..5 {
-                        entries.push(wgpu::BindGroupEntry {
-                            binding: i as u32 + 6,
-                            resource: wgpu::BindingResource::Sampler(samplers[i].sampler()),
-                        });
-                    }
+                    let layout = &program.layouts[2];
+                    // The lookup is sealed to this builder's admitted Context and
+                    // newly created materials buffer at base 0, size 64. A hit
+                    // also proves the exact layout and resolved ordered resources
+                    // of the same immutable typed material generation.
                     #[cfg(any(test, feature = "test-harness"))]
-                    creations.bump(1);
-                    let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("typed immutable PBR roles"),
-                        layout: &program.layouts[2],
-                        entries: &entries,
+                    let lookup_start = timing
+                        .as_ref()
+                        .filter(|_| !material_groups.is_empty())
+                        .map(|_| std::time::Instant::now());
+                    let generation = material.handle.0.slot_generation();
+                    let shared = material_groups
+                        .binary_search_by_key(&generation, |entry| entry.generation)
+                        .ok()
+                        .and_then(|i| {
+                            let entry = &mut material_groups[i];
+                            let Some((index, first_layout)) = entry.first_draw else {
+                                entry.first_draw = Some((draws.len(), layout));
+                                return None;
+                            };
+                            let first = &draws[index];
+                            let admitted = first._material.as_ref().expect("PBR material");
+                            (first_layout == layout
+                                && admitted.handle == material.handle
+                                && Arc::ptr_eq(&admitted.data, &material.data)
+                                && (0..5).all(|role| {
+                                    first.textures[role].view() == textures[role].view()
+                                        && first.samplers[role].sampler()
+                                            == samplers[role].sampler()
+                                }))
+                            .then(|| first.binding.clone())
+                        });
+                    #[cfg(any(test, feature = "test-harness"))]
+                    if let (Some(t), Some(start)) = (timing.as_deref_mut(), lookup_start) {
+                        t.material_group2_lookup_cpu += start.elapsed();
+                        t.material_group2_hits += usize::from(shared.is_some());
+                    }
+                    let binding = shared.unwrap_or_else(|| {
+                        let mut entries = vec![wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &materials,
+                                offset: 0,
+                                size: NonZeroU64::new(64),
+                            }),
+                        }];
+                        for i in 0..5 {
+                            entries.push(wgpu::BindGroupEntry {
+                                binding: i as u32 + 1,
+                                resource: wgpu::BindingResource::TextureView(textures[i].view()),
+                            });
+                        }
+                        for i in 0..5 {
+                            entries.push(wgpu::BindGroupEntry {
+                                binding: i as u32 + 6,
+                                resource: wgpu::BindingResource::Sampler(samplers[i].sampler()),
+                            });
+                        }
+                        #[cfg(any(test, feature = "test-harness"))]
+                        creations.bump(1);
+                        #[cfg(any(test, feature = "test-harness"))]
+                        let group2_start = timing.as_ref().map(|_| std::time::Instant::now());
+                        let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("typed immutable PBR roles"),
+                            layout,
+                            entries: &entries,
+                        });
+                        #[cfg(any(test, feature = "test-harness"))]
+                        if let (Some(t), Some(start)) = (timing.as_deref_mut(), group2_start) {
+                            t.material_group2_creations += 1;
+                            t.material_group2_create_cpu += start.elapsed();
+                        }
+                        binding
                     });
                     let observe = {
                         #[cfg(test)]
@@ -4654,6 +4785,7 @@ fn prepare_material_scene_with_reveal(
                 }
             }
         }
+        drop(material_groups);
         let uniforms = MaterialUniforms3D {
             view: view_buffer,
             objects,

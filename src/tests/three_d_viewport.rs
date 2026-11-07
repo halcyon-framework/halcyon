@@ -80,6 +80,7 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
         let steady = pixels * (20 * n + 16) + POOL_BYTES;
         let mut previous_binding = None::<crate::renderer::image_binding::ImageBinding>;
         let mut previous_direct = None;
+        let mut previous_groups = None::<Vec<wgpu::BindGroup>>;
         for (step, (view_revision, swaps)) in [(1, 1), (2, 2), (2, 3), (2, 4), (2, 4)]
             .into_iter()
             .enumerate()
@@ -124,6 +125,47 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
             assert_eq!(viewport.hdr_swaps_for_test(surface), swaps);
             let direct = viewport.direct_proof_for_test(surface).unwrap();
             let timing = viewport.pbr_timing_for_test().unwrap().raster;
+            let objects = viewport.capacity_objects_for_test(surface).unwrap();
+            let groups = &objects.bindings[6..];
+            assert_eq!(groups.len(), OCCURRENCES);
+            assert_eq!(
+                groups
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                4
+            );
+            assert!(groups[2..28].iter().all(|g| g == &groups[2]));
+            assert!(groups[28..].iter().all(|g| g == &groups[28]));
+            if let Some(prior) = &previous_groups {
+                if step == 4 {
+                    assert_eq!(prior, groups);
+                    assert_eq!(timing.material_group2_creations, 0);
+                } else {
+                    assert!(groups.iter().zip(prior).all(|(new, old)| new != old));
+                    assert_eq!(timing.material_group2_creations, 4);
+                }
+            }
+            let alignment = gpu
+                .device
+                .limits()
+                .min_uniform_buffer_offset_alignment
+                .max(16);
+            for (offsets, size, arena) in [
+                (&objects.material_offsets, 64u32, &objects.buffers[2]),
+                (&objects.object_offsets, 112u32, &objects.buffers[1]),
+            ] {
+                let stride = size.div_ceil(alignment) * alignment;
+                assert_eq!(offsets.len(), OCCURRENCES);
+                assert!(
+                    offsets
+                        .iter()
+                        .copied()
+                        .eq((0..OCCURRENCES as u32).map(|i| i * stride))
+                );
+                assert_eq!(arena.size(), OCCURRENCES as u64 * u64::from(stride));
+            }
+            previous_groups = Some(groups.to_vec());
             assert_eq!(
                 (timing.direct_slots_reused, timing.direct_slots_rebuilt),
                 match step {
@@ -201,6 +243,7 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
             gpu.device.poll(wgpu::PollType::Wait).unwrap();
             assert_eq!(context.target_charges_for_test(), (pixels, steady));
         }
+        drop(previous_groups);
         viewport.prepare_custom_render(&inactive_metrics(355_540 + n, width, height));
         gpu.device.poll(wgpu::PollType::Wait).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 16 * pixels));
@@ -15448,7 +15491,6 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
             let mr = role(MipRole3D::MetallicRoughness, 8, [255, 255, 0, 255], 98210);
             let opaque_base = role(MipRole3D::OpaqueBase, 2, [255, 255, 255, 0], 98220);
             let clear_mask = role(MipRole3D::MaskBase, 2, [255, 255, 255, 0], 98230);
-            let solid_mask = role(MipRole3D::MaskBase, 2, [255; 4], 98240);
             // Keep the receiver independent of the caster's V2 alpha sources.
             // Its original certified B geometry and constant normal are unchanged.
             let receiver_normal = context
@@ -15482,7 +15524,11 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                     .unwrap()
                     .into(),
             );
-            let scene_for = |revision, caster: Option<crate::three_d::pbr::PbrMaterialHandle3D>| {
+            let scene_for = |revision,
+                             caster: Option<(
+                crate::three_d::pbr::PbrMaterialHandle3D,
+                RasterMode,
+            )>| {
                 let mut packets = vec![MaterialPacketSource3D::PbrMaterial {
                     geometry: geometry.0.clone(),
                     material: receiver.clone(),
@@ -15490,21 +15536,24 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                     stable_ordinal: 0,
                 }];
                 let mut placements = vec![r024_identity()];
-                if let Some(material) = caster {
-                    packets.push(MaterialPacketSource3D::PbrMaterial {
-                        geometry: geometry.0.clone(),
-                        material,
-                        raster: RasterMode::SingleSided,
-                        stable_ordinal: 1,
-                    });
-                    placements.push(
-                        ModelPlacement3::try_new(
-                            WorldPoint3::try_new(0.5, 0.0, 1.0).unwrap(),
-                            Orientation3::identity(),
-                            PositiveScale3::try_new(0.2, 0.2, 1.0).unwrap(),
-                        )
-                        .unwrap(),
-                    );
+                if let Some((material, raster)) = caster {
+                    let placement = ModelPlacement3::try_new(
+                        WorldPoint3::try_new(0.5, 0.0, 1.0).unwrap(),
+                        Orientation3::identity(),
+                        PositiveScale3::try_new(0.2, 0.2, 1.0).unwrap(),
+                    )
+                    .unwrap();
+                    // Repeat the packet without expanding the complete caster
+                    // bounds. The second draw still has its own dynamic offsets.
+                    for _ in 0..2 {
+                        packets.push(MaterialPacketSource3D::PbrMaterial {
+                            geometry: geometry.0.clone(),
+                            material: material.clone(),
+                            raster,
+                            stable_ordinal: placements.len() as u64,
+                        });
+                        placements.push(placement);
+                    }
                 }
                 let snapshot = context
                     .admit_material_snapshot(StructuralRevision::new(revision), packets)
@@ -15574,6 +15623,7 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                     Some(opaque_base.0.clone()),
                     0.0,
                     true,
+                    false,
                 ),
                 (
                     "Mask/base0",
@@ -15581,19 +15631,22 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                     Some(clear_mask.0.clone()),
                     1.0,
                     false,
+                    false,
                 ),
                 (
                     "Mask/base1/factor=cutoff",
                     PbrAlphaMode3D::Mask,
-                    Some(solid_mask.0.clone()),
+                    Some(clear_mask.0.clone()),
                     0.5,
                     true,
+                    false,
                 ),
                 (
                     "Mask/absent-base/factor.25",
                     PbrAlphaMode3D::Mask,
                     None,
                     0.25,
+                    false,
                     false,
                 ),
                 (
@@ -15602,25 +15655,85 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                     None,
                     0.5,
                     true,
+                    false,
+                ),
+                (
+                    "Opaque/double-sided/changed-factors",
+                    PbrAlphaMode3D::Opaque,
+                    Some(opaque_base.0.clone()),
+                    0.0,
+                    true,
+                    true,
                 ),
             ];
             let mut view_revision = Viewport3DViewRevision::new(1);
-            for (step, (label, mode, base, alpha, blocked)) in cases.into_iter().enumerate() {
+            let mut previous_material = None;
+            let mut previous_binding = None;
+            for (step, (label, mode, base, alpha, blocked, double_sided)) in
+                cases.into_iter().enumerate()
+            {
                 let revision = step as u64 + 2;
                 let base_present = base.is_some();
+                let replace_mask_texture = mode == PbrAlphaMode3D::Mask && base_present && blocked;
+                let base = if replace_mask_texture {
+                    let Some(PbrRoleBinding3D::V2 { texture, sampler }) = base else {
+                        unreachable!("V2 Mask successor")
+                    };
+                    let chain =
+                        p::produce(MipRole3D::MaskBase, 2, 2, vec![255; 16], 98230, 2, true);
+                    let mut next_sampler = p::sampler(
+                        &chain,
+                        98231,
+                        MipMin3D::LinearMipLinear,
+                        Linear,
+                        ClampToEdge,
+                        ClampToEdge,
+                    );
+                    next_sampler.revision = 2;
+                    let next_texture = context.register_mip_chain(chain, Some(&texture)).unwrap();
+                    let next_sampler = context
+                        .register_mip_sampler(next_sampler, Some(&sampler))
+                        .unwrap();
+                    assert!(matches!(
+                        context.lease_mip_chain(&texture),
+                        Err(crate::three_d::pbr::PbrError3D::Resource(_))
+                    ));
+                    assert!(matches!(
+                        context.lease_mip_sampler(&sampler),
+                        Err(crate::three_d::pbr::PbrError3D::Resource(_))
+                    ));
+                    Some(PbrRoleBinding3D::V2 {
+                        texture: next_texture,
+                        sampler: next_sampler,
+                    })
+                } else {
+                    base
+                };
                 let mut material = PbrMaterialSource3D::defaults(98103, revision);
                 material.sampling = SamplingFamily3D::V2;
                 material.alpha_mode = mode;
-                material.base_rgba = [0.5, 0.5, 0.5, alpha];
+                material.base_rgba = [0.5, 0.5, if double_sided { 0.7 } else { 0.5 }, alpha];
                 material.metallic = 0.0;
-                material.roughness = 1.0;
+                material.roughness = if double_sided { 0.9 } else { 1.0 };
+                material.double_sided = double_sided;
                 material.roles[0] = base;
                 material.roles[1] = Some(normal.0.clone());
                 material.roles[2] = Some(mr.0.clone());
                 let admitted = context
-                    .register_pbr_material(material.clone(), None)
+                    .register_pbr_material(material.clone(), previous_material.as_ref())
                     .unwrap();
-                let source = scene_for(revision, Some(admitted));
+                if let Some(old) = previous_material.replace(admitted.clone()) {
+                    assert!(matches!(
+                        context.lease_pbr_material(&old),
+                        Err(crate::three_d::pbr::PbrError3D::Resource(_))
+                    ));
+                }
+                let raster = if material.double_sided {
+                    RasterMode::DoubleSided
+                } else {
+                    RasterMode::SingleSided
+                };
+                let source = scene_for(revision, Some((admitted, raster)));
                 source.validate(&context).unwrap();
                 viewport.set_pbr_timing_for_test(true);
                 assert!(
@@ -15631,6 +15744,19 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                 r024_prepare(&mut viewport, &metrics);
                 let timing = viewport.pbr_timing_for_test().unwrap();
                 assert!(timing.complete && timing.hdr.complete);
+                assert_eq!(timing.raster.material_group2_creations, 2);
+                assert_eq!(timing.raster.material_group2_hits, 1);
+                let objects = viewport
+                    .capacity_objects_for_test(metrics.surface_id)
+                    .unwrap();
+                let groups = &objects.bindings[6..];
+                assert_eq!(groups.len(), 3);
+                assert_ne!(groups[0], groups[1]);
+                assert_eq!(groups[1], groups[2]);
+                assert_ne!(objects.material_offsets[1], objects.material_offsets[2]);
+                if let Some(old) = previous_binding.replace(groups[1].clone()) {
+                    assert_ne!(old, groups[1]);
+                }
                 assert_no_runtime_gpu_model(&timing.raster);
                 // Only the explicitly invoked offline model below visits UV triangles.
                 let offline_shadow_uv = mode == PbrAlphaMode3D::Mask && base_present;
@@ -15797,6 +15923,18 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
                     r024_prepare(&mut viewport, &metrics);
                 }
             }
+            let other = active_metrics(98110 + u64::from(n), 40, 32, 1.0);
+            viewport.set_pbr_timing_for_test(true);
+            r024_prepare(&mut viewport, &other);
+            let timing = viewport.pbr_timing_for_test().unwrap().raster;
+            assert_eq!(timing.material_group2_creations, 2);
+            assert_eq!(timing.material_group2_hits, 1);
+            let objects = viewport
+                .capacity_objects_for_test(other.surface_id)
+                .unwrap();
+            assert_eq!(objects.bindings[7], objects.bindings[8]);
+            assert_ne!(previous_binding.unwrap(), objects.bindings[7]);
+            drop(objects);
             viewport.on_unmount();
         }
         renderer.drain_pending_image_registrations();
