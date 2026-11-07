@@ -489,3 +489,172 @@ state git
 Full artifact readback/source SHA, exact new-file-only scope and the selected atlas/ideal proof must be reported honestly. No existing runtime capability, test count, native result, actual sampler/backend acceptance or parent adoption is inferred.
 
 The [official WGSL texture comparison reference](https://gpuweb.github.io/gpuweb/wgsl/#texturesamplecompare) distinguishes a single comparison from a sampler-filtered result and supplies depth-array/cube-array forms; pinned [wgpu25.0.2 types](https://github.com/gfx-rs/wgpu/blob/v25.0.2/wgpu-types/src/lib.rs) supplies comparison/format/limit descriptions. They are reference evidence, not acceptance by the actual Naga/Device/backend. No newer feature or arbitrary shader API is assumed.
+
+## 15. Proposed S1 — per-occurrence complete R025 source geometry reuse
+
+**Proposed / Inactive / Non-binding.** The delegated architectural reviewer
+selected this scope for a proposal under JC's
+large architectural-floor program. Independent technical adoption and a separate
+S2 grant are required. The proposed route has no implementation or conformance
+at the inspected revision `c80d8e072794e9bf0858dc4f6e70c13409409fbf`. Sections
+1–14 retain their original text, authority and historical status records.
+
+### 15.1 Authority and scope
+
+The proposed clarification of §8 applies exact dependency identity to the
+view-independent geometry result of one packet occurrence. The whole-source
+association, invalidation of dependent maps on placement changes, and the
+current view, caster, receiver and shadow obligations of §§3 and 5–11 remain
+complete. In particular,
+§8's exact-dependency rule at line 296 and the provenance invariant at line 405
+still govern whole map and front reuse. The current implementation's exact
+whole-basis guard also requires the same model and Direct captures. That guard
+stays in force for whole-basis and radiance reuse. The proposed permission is
+limited to a separately qualified packet-local geometry result for a model-only
+successor. [Current whole-basis and radiance guards](../../src/three_d/direct_shadow.rs#L934-L1018)
+
+HAL-355's immutable flat structure, target, lease and last-good rules and
+HAL-370 §§4 and 9–10 continue to govern. Each changed dependency still receives
+its required original source, host and current frame checks. HAL-357 and
+HAL-266A/HAL-295A keep their existing phase, writer and publication authority.
+R-023/R-024/R-026/R-027/R-028 retain their source, material, indirect and output
+contracts. This section changes no other clause or SPEC, including the parent
+compatibility records.
+
+### 15.2 Exact predecessor and occurrence eligibility
+
+- The ordinary unlinked flat R025 target owner may use only its immediately
+  preceding, successfully qualified and still-live basis. The same active
+  target lineage, extent, sample count, view descriptor and view revision,
+  Context3D resource family, live Device/Queue, render-origin binary64 bits and
+  positive finite calibration `k` binary64 bits MUST match. Inactive or absent
+  direct use performs no occurrence lookup, allocation, rebuild or idle work.
+- The candidate must pass ordinary successor admission with the same strong
+  `Arc<MaterialSnapshot3D>` and a distinct, strictly advancing immutable
+  `MaterialModelState3D` bound to that snapshot. The ordered packet and placement
+  counts must agree. Only placement values and the model revision may change as
+  independent inputs. The current Direct capture and HDR association use the
+  lawful current model and any revision advances required by the existing
+  successor rules. Authored light identity, presence, order and descriptor bits,
+  HDR identity and exposure/bound bits, and independently qualified indirect
+  inputs must stay the same. Changed indirect dependencies still require
+  current R026 evidence. A stale G capture cannot be kept by reusing Direct
+  geometry. [Snapshot and model admission](../../src/three_d/snapshot.rs#L154-L177) · [PBR successor checks](../../src/three_d/pbr.rs#L178-L208) · [View and HDR successor checks](../../src/three_d/viewport.rs#L4293-L4321)
+- One immutable chunk belongs to one authenticated index in that exact snapshot's
+  ordered packet array. The snapshot pins the original geometry generation and
+  certified source/triangle interpretation, material and Mask leases, and raster
+  semantics for the slot. Stable ordinals, repeated geometry handles, equal
+  packet counts, names, digests and equal-looking packed transforms confer no
+  occurrence identity. This exact-snapshot gate prevents positional cache drift
+  across removal, insertion or reorder. [Immutable packet capture](../../src/three_d/snapshot.rs#L114-L120) · [PM-010 positional invalidation failure](SPEC-PM-010-Incremental-Cache-Fragility.md#3-root-cause-architectural)
+- Reuse requires a completed proof for that slot, equal translation binary64
+  bits and equal quaternion and positive scale binary32 bits, including signed
+  zero, and the same actual checked matrix dependencies. The previously checked
+  model and normal packing must apply bit-for-bit under the same source, origin,
+  calibration and canonical transform derivation. Required current host and
+  packing checks remain in force. A change to any placement bit rebuilds the
+  whole slot using the original qualified triangle interpretation, winding-face
+  and transformed-normal checks, `metric_object` packing, binary64 metric
+  triangles and `metric_position_intervals` where directional is present.
+  [Checked metric packing](../../src/three_d/direct_shadow.rs#L719-L758) · [Existing slot calculation](../../src/three_d/direct_shadow.rs#L1279-L1324)
+
+### 15.3 Complete recomposition and current proof
+
+The new basis MUST carry the current strong `DirectSource3D` capture. Its
+snapshot and model MUST match the current scene's exact strong references. The
+existing complete light/source and R027 radiance validation, or the existing
+independently validated witness for that exact current scene, MUST qualify the
+current request. A predecessor supplies only proved geometry chunks. Its
+complete source, model, HDR or radiance witness, view proof, map and front confer
+no current certification, including when every slot's placement bits are
+unchanged. [Source provenance checks](../../src/three_d/direct_shadow.rs#L454-L495) · [Current validation and basis selection](../../src/three_d/direct_shadow.rs#L1497-L1537)
+
+Recompose the complete ordered triangle sequence and, when directional is
+present, the matching interval sequence by concatenating slots in snapshot
+order and original triangles and corners in their existing order. Each current
+triangle and interval has exactly the bits and position it would have after the
+original full calculation. Proof consumers MUST receive those full sequences
+with the same grouping across slot boundaries, operation order and first
+failure. Any assembly scratch is private to the current preparation and must be
+charged. A point/spot-only source keeps the current empty directional interval
+sequence.
+
+Run the current full frame calculation on that result. It checks the actual
+view and packed matrices, clips all receiver triangles to the current frustum,
+fits all three directional cascades when selected, and proves packed f32 depth
+and all-caster XY/PCF coverage. It repeats the required point and spot near-cap,
+face/cone and tap/receiver proofs for all current dependencies. The same
+off-camera casters, geometric winding, Mask/Opaque raster evaluation, active
+face order and changed-dependency shadow draws remain mandatory. No chunk
+authorizes culling, reuse of an invalidated map, missing receiver proof or a
+lit result for out-of-range coverage. [Directional calculation](../../src/three_d/direct_shadow.rs#L1586-L1858) · [Point and spot calculation](../../src/three_d/direct_shadow.rs#L1866-L2022) · [Existing caster encoding](../../src/three_d/raster.rs#L1460-L1518)
+
+### 15.4 Reservation, custody and refusal
+
+The existing `DirectTarget3D` and `RetainedQualifiedDirectSource3D` remain the
+target-local owners. A new basis owns its complete ordered slot references and
+its own current source association. Shared immutable chunks carry their own
+retained CPU charge through the last actual holder. A chunk holds no link to
+an entire predecessor basis or its model. Lookup is confined to the preceding
+qualified basis of this target. No history table, global cache or extra
+writer, worker, Queue, feature or user-facing mode is introduced.
+[Existing ownership](../../src/three_d/raster.rs#L872-L906)
+
+Plan and reserve all actual candidate costs within the existing checked
+`Context3D` limits before allocation, recomposition or candidate writes. Charge
+the basis and its slot table, each newly allocated chunk including its Arc
+header, inline keys/proof metadata and the triangle and interval allocation
+capacities and alignment, and current reconstruction/coverage scratch and work.
+Charge shared payload storage once by actual ownership. Charge every separately
+allocated slot reference/table and any copies or scratch that coexist with it.
+Preserve the existing projection/fit reserve and the complete GPU pool,
+attachment, dynamic-storage, work and in-flight charges. Live old, pending and
+retiring generations remain in the ledger until their actual CPU/Queue owners
+can release them under the existing rules. Chunks are immutable CPU storage.
+Existing submission custody retains the actual GPU resources that it uses.
+[Current charge partition and reservation](../../src/three_d/raster.rs#L1103-L1160) · [Context accounting](../../src/three_d/context.rs#L2216-L2299) · [Retirement boundary](../../src/three_d/raster.rs#L2708-L2734)
+
+An ineligible or incomplete optimization input or an unreservable optional
+representation is an optimization miss. Drop only the unused candidate
+reservations, then take the exact existing full R025 calculation if the same
+current request independently qualifies and its complete costs fit. A cold or
+full calculation can retain the same proved per-slot results when that
+representation is separately budgeted, within its one basis and the same
+calculation. If the optional form cannot fit, the existing complete-array form
+remains available under its original charges. A current source, transform,
+coverage, capability or full-path budget failure returns its original typed
+refusal. A failed candidate changes neither current publication nor compatible
+last-good provenance. Incompatibility and retirement withdraw the target under
+existing rules. Quality, sample count and policy caps stay unchanged.
+
+### 15.5 Future S2 boundaries and proof
+
+After adoption and a separate implementation grant, one source unit would
+isolate the existing slot calculation in `direct_shadow.rs`, compose its
+proved output under the current source, and keep the existing whole-basis
+route for an exact view-only match. The existing raster target preparation
+would qualify the predecessor and reserve the selected form, then hand the full
+sequence to the unchanged current shadow calculation and submit/commit path.
+The snapshot/model admission owner stays unchanged. The existing direct-target
+reuse predicate and its GPU dependencies are separate from this CPU change.
+[Whole-basis preparation](../../src/three_d/direct_shadow.rs#L1368-L1423) · [Raster predecessor and map selection](../../src/three_d/raster.rs#L4076-L4118)
+
+| Future S2 case | Required observation |
+|---|---|
+| Fixed 540-occurrence floor, one moved slot | On the admitted partial route, 539 reused and 1 rebuilt. All 6,480 triangles and 19,440 directional corner interval triples remain in current order. Compare their coordinate and endpoint bits, the checked D packing, Light608/Shadow1984 bytes and active faces with the original full calculation of the same current request. |
+| New model revision with identical placement bits | All 540 chunks may reuse if eligible. The current source still receives its own valid proof and all current view and shadow work. Camera-only exact-basis reuse and identical-request no-work behavior are separately retained. |
+| Changed snapshot, geometry, Mask/material, added/removed/reordered slots, Context/Device, origin or k | No cross-association chunk hit. Check existing source or capacity refusal when applicable and full-calculation parity otherwise. Repeated handles and unchanged ordinals cannot make the candidate eligible. |
+| Changed authored HDR/light or mixed view/model successor, stale Direct capture or stale scene snapshot | The new route is ineligible. Keep ordinary view-only reuse and legal full successors. Current Direct, model and radiance mismatches return their existing typed failures without publication. |
+| Real directional, point and spot geometry, including off-camera Opaque/Mask and invalid near/far/PCF inputs | Compare the full and incremental results on the same current source and effective conditions. Require matching typed geometry/coverage refusal and compatible old front on failure, or matching current packed proof and actual shadow output on success. |
+| Optional storage miss, full-path capacity refusal, no view/unlit, last-good overlap and retirement | Exercise the exact full branch or its typed refusal. Check retained and scratch charges, unchanged caps, no new work when inactive, no early release, and no retained history after the last live owner releases. |
+| Native N1/N4 at physical 1920×1080 | Use the existing 540-occurrence `App::run` owner, `--run-arch-floor-native` with `--samples-one` for N1. Compare actual source-associated shadow/FP16 pixel evidence with the full calculation. Require the current model/view/serial and target, registered Image, submitted and presented-called AppFrame. Observe physical scanout separately if available. |
+
+Record checked slot counts, actual reused/rebuilt chunks, charged live/peak
+bytes by branch and elapsed CPU time for the slot comparison, rebuild and
+sequence reconstruction. Keep these separate from `direct_source_validation`,
+receiver clipping, cascade fit and depth/XY/PCF checks in the existing
+test-harness diagnostics. Compare the same current input in the same proof
+conditions and record any ordinary full-path case as such. No GPU timer feature,
+FPS claim or S3/S4 acceptance follows. The floor source and its native and
+custody tests are existing baseline owners. This S1 executes no tests and
+claims no new conformance. [Floor source](../../tests/app_frame_realization_native/arch_floor_source.rs#L118-L239) · [Native owner](../../tests/app_frame_realization_native/arch_floor.rs#L78-L132) · [Resource oracle](../../src/tests/three_d_viewport.rs#L53-L186)
