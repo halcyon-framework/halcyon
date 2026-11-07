@@ -1198,3 +1198,225 @@ original R025 faces and casters, R028's complete original normal chain and
 the existing renderer, ABI and Context ownership. A source name, triangle ID
 or failed qualification supplies no alternate admission. **KOMPLEMENT
 902.779.61 remains NOT ADMITTED.**
+
+### 8.9 Canonical two-Arc private proof grammar
+
+**Proposed / Inactive / Non-binding.** JC retains final product authority. This section proposes the private
+record encoding, framing and offsets left open by §§8.6–8.8 for the
+additive input of §8.2. Public geometry types, legacy preparation and
+cost, and the sole Context registrar retain their current contracts.
+FAB021 §13 defines a separate inactive prepared-wire proposal.
+[R024 source modes](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#712-exactly-three-mapped-source-frame-modes)
+· [HAL370 proposed coordination](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-admission-of-two-derived-source-frames)
+Fabiana’s proposed prepared evidence remains a separate source-owner design.
+
+**Primitive-wide owner.** Keep one immutable original identity
+(`source` and `revision` as u64, `node`, `mesh` and `primitive` as u32),
+original vertices, indices and raw signed tangents, and render vertices,
+indices and corner map. Bind the qualified source and callback association,
+source digest where supplied, actual source material/role, mapped flag,
+primitive-wide tangent origin, and producer algorithm, version, capture
+and interpretation/proof revisions. Keep separate
+`maximum_certificate_bytes`, `maximum_verification_items`,
+`maximum_exact_verification_work` and `maximum_cpu_bytes` ceilings, and
+§8.7's effective Context limits snapshot. The existing material and
+snapshot owner checks the role against the actual lease. The worker
+receives immutable data and scalar bounds without a live Context or lease.
+
+Producer/consumer qualification rebinds file-local R9/R34/R41 symbols to
+the actual HAL identities before preparation. Convert qualified prepared
+or source-only evidence losslessly into the HAL-owned proof backing,
+preserving source, certificate, version and proof meaning. The same HAL
+checker validates the original association and mathematical proof.
+FAB011/FAB021 TLV parsing stays at its current owner. A filename or digest
+alone supplies neither source association nor historical Mikk capture.
+This backing is private to the additive input.
+[Current original and descriptor](../../src/three_d/material_api.rs#L265-L307)
+· [Role lease check](../../src/three_d/snapshot.rs#L219-L238)
+
+**Roster and backing.** Use one immutable Arc of fixed-size logical roster
+values and one immutable `Arc<[u8]>` of proof bytes. Each roster value has
+this exact 56-byte canonical little-endian representation in field order.
+
+| Field | Canonical type | Bytes |
+|---|---|---:|
+| triangle_ordinal | u64 | 8 |
+| certificate_identity | u64 | 8 |
+| certificate_revision | u64 | 8 |
+| interpretation_revision | u64 | 8 |
+| class | u8 | 1 |
+| reserved | u8[7], all zero | 7 |
+| proof_offset | u64 | 8 |
+| proof_length | u64 | 8 |
+
+The 56 bytes describe canonical data for checking and comparison. Actual
+Rust storage and its charge use the owner-recorded Layout. Require the
+ordinal to equal its sequence index, nonzero certificate identity and
+certificate and interpretation revisions, and complete original/render
+association to the primitive owner. A qualified primitive certificate
+identity may repeat across triangles.
+
+Check each u64 offset-plus-length addition, each offset, length and end
+conversion to usize, and the actual backing bounds. Start at offset zero.
+Every record starts at the previous checked end and the final end equals
+the backing length. An
+empty payload leaves the cursor unchanged. Reject overlap, gaps, trailing
+data and shared proof bytes. The roster class selects the closed payload.
+There is no additional per-record header, tag, count or padding. The
+fields below include all class-specific discriminants and lengths. Store
+IEEE float bits in little-endian, including signed zero. Check finiteness
+where the proof requires it and require boolean bytes 0 or 1. Unknown
+kinds, nonzero reserved bytes and wrong lengths refuse before dependent
+allocation.
+
+**Closed class payloads.** The class values and all lengths here are
+HAL-private. The fields are listed in encoding order.
+
+| Class | Evidence | Ordered payload | Bytes |
+|---:|---|---|---:|
+| 0 | Legacy OldCone | Empty. Recompute the existing cone proof from source and packed data. | 0 |
+| 1 | Legacy AuthoredSmooth | separator f64[3], row-major lower f64[9]. | 96 |
+| 2 | Legacy SourceGeometric | separator f64[3], row-major lower f64[9], singularity_kind u8, then the singularity fields below. | 103 or 104 |
+| 3 | Legacy NormalOnly | separator f64[3], lower f64[3]. | 48 |
+| 4 | Z | Compact R42 semantic fields, then zero-corner mask u8. | 170 |
+| 5 | N | Compact R42 semantic fields, then the ordered N fields below. | 543–10,763 |
+
+For class 2, retain the existing HAL singularity rules and bit-exact seed
+and lower values.
+
+| singularity_kind | Witness | Ordered fields after kind | Field bytes | Class 2 bytes |
+|---:|---|---|---:|---:|
+| 0 | VertexInCone | normal_vertex bool, vertex u8, basis u8[3], count u8, antiparallel bool | 7 | 104 |
+| 1 | EdgePlanes | normals u8[2], tangents u8[2], reverse_ray bool, antiparallel bool | 6 | 103 |
+| 2 | MixedCone | generators u8[4], reverse_coefficients bool, antiparallel bool | 6 | 103 |
+
+For the additive input, genuine normal-role absence requires class 3 on
+every triangle and qualified primitive-wide `NotRequiredNoNormalRole`
+under the separately adopted source contract. Verify original TANGENT
+absence, no generated capture and an empty raw signed stream. The current
+legacy unmapped OldCone proof stays on the legacy route. An old
+DefaultMikk label with an empty signed stream supplies no new origin
+evidence. Existing legacy class meanings and entry points continue under
+§§1–5.
+[Public frame variants](../../src/three_d/material_api.rs#L370-L409)
+· [Private legacy witnesses](../../src/three_d/geometry.rs#L602-L682)
+· [Legacy unmapped OldCone](../../src/three_d/geometry.rs#L1957-L1976)
+
+**Compact geometric frame.** Classes 4 and 5 start with these R42 semantic
+fields in order. `derivation_revision:u64`, `H:i8` exactly −1 or +1,
+`packed_Fp:f32[3]`, `packed_Up:f32[3]`, `unit_witness_seed:f64[3]`,
+`packed_nine_lower:f64[9]` in row-major order, `packed_MF:f64`,
+`packed_MU:f64`, `epsilon_bounds:f64[2]`, `pack_proof_revision:u64`.
+The field sum is `8+1+12+12+24+72+8+8+16+8=169` bytes. Independently
+derive F/U/H from the original ordered POSITION/UV, verify the packing,
+magnitude and error enclosures, and require bit-identical Fp/Up and
+tangent.w equal to H at all three source-mapped render corners. Verify
+each of the nine packed cross lower bounds at or above `1/16`. Z and N
+require qualified mapped DefaultMikk, genuine original TANGENT absence
+and complete pinned signed-corner capture. N requires all original
+tangent xyz vectors to be nonzero.
+
+For Z, the following mask is nonzero and uses only the low three bits.
+Bit k equals the presence of exact raw zero xyz at the corresponding
+original indexed corner, including either signed zero. Check original
+raw w for exact −1 or +1, separately from H. Match the Z proof before both
+normalization gates. Retain the actual raw bits and apply the required
+checks to all nonzero directions. Z and N carry their own evidence
+without manufacturing a legacy frame or singularity witness.
+[Derived frame source rule](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#183-shared-derived-frame-and-cpu-evidence)
+· [Raw gate](../../src/three_d/geometry.rs#L1775-L1781)
+· [Smooth candidate](../../src/three_d/geometry.rs#L1844-L1859)
+
+**N fields after the compact frame.**
+
+1. `A_family:u8` (0 normal, 1 tangent), `A_corner:u8` (0–2),
+   `A_strict_upper:f64` outward-verified on its original direction and
+   strictly below `3/4`, then nonzero `B/C_proof_revision:u64`. These
+   fields total 18 bytes.
+2. Exactly ten rational pairs, the nine full B weights in row-major
+   `(i,j)` order and then the stored reduced d². Each is
+   `length_num:u16LE`, `length_den:u16LE`, then exactly those numerator
+   and denominator byte spans, respectively. Lengths are 1–512 each.
+   Use minimal unsigned little-endian encodings, positive denominator,
+   exact reducedness by gcd and canonical zero `0/1`. Verify the complete
+   exact B proof and equality to the stored d² under §8.3.
+3. Exactly four R44-like records in §8.8 order, original/+T,
+   original/−T, packed-smooth/+T, packed-smooth/−T. Each has `domain:u8`,
+   `sign:u8`, `seed:f64[3]` and `six_outward_lowers:f64[6]` in that
+   order. Domain/sign use §8.8's values. Require the finite nonzero
+   homogeneous seed, the original and actual reconstructed smooth
+   source bits and all 24 strict directed lower checks. Each record
+   is 74 bytes, totaling 296 bytes.
+
+Consume exactly those fields and refuse any oversize, malformed or
+unconsumed data. The structural minimum is `169+18+10*(4+2)+296=543`.
+The maximum is `169+18+10*(4+2*512)+296=10,763` bytes. The private stored
+d² pair has the same 512-byte operand limit as the weights. The computed
+quotient bounds in §8.3 remain arithmetic bounds. Fabiana’s separate
+11,681-byte full-record upper bound includes its own framing and association.
+It is independent of the HAL-private proof backing.
+
+**Preflight and consumers.** Before the roster scan, check the actual
+outer source counts, backing lengths and caller input and worst-case
+work ceilings under §8.7. On the existing worker, check the complete
+roster, cursor, lengths, association and exact LE decoding. Derive
+class counts only from checked records. Charge all input, proof backing
+and roster bytes, scan work, temporaries and bounded successor work
+before expensive verification or dependent allocation. Enforce the
+independent certificate-byte, input/peak and exact-work limits against
+actual lengths as well as the per-kind bounds. A million N triangles
+at the per-record maximum imply 10,763,000,000 proof bytes before the
+roster or other charges. The caller and Context ceilings still apply.
+
+Use one private accessor for the verified count and original identity
+and ordinal at a checked triangle index. It reads the fixed roster for
+additive input and the existing certificate array for legacy. Both
+supply O(1) lookup and the same count and identity semantics used by
+Outline and mip diagnostics. The roster and proof backing supply the
+additive certificate facts without a second certificate array or an
+old-enum stand-in.
+[Outline count and topology](../../src/three_d/outline.rs#L744-L756)
+· [Mip diagnostic association](../../src/three_d/mip_sampling.rs#L3539-L3545)
+
+**Successor and custody.** Bind the sealed source and successor to actual
+immutable original bits, primitive tangent origin and capture evidence,
+class and roster, complete proof bytes and the packed interpretation and
+certificate revisions. At equal effective original revision, refuse
+changed original bits or reassigned origin or capture. At the same
+certificate identity and revision for a source triangle, refuse changed
+semantic proof, class or interpretation. For permitted old-to-additive
+legacy comparison, compare the semantic fields and exact float bits of
+the old certificate against the corresponding evidence. Compare
+canonical bytes where both records use this grammar. A digest alone
+cannot establish equality. Source and certificate changes require
+separately checked nonwrapping successors. Keep the exact permitted
+generation transitions and priced, cancel-polled comparison schedule
+open for separate S1 review.
+
+The nine caller and eleven sealed named positions of §8.5 have at most
+eight and ten occupied, respectively, on this additive route. Each
+corresponding legacy certificate-array position is vacant. Preserve the
+old seven/nine inventory and HEADER-based legacy cost. Context escrow
+uses owner-recorded requested Layout and proven same-backing aliases.
+Charge live copies, generated checked frames, scratch and lifecycle
+overlap separately according to actual lifetimes. The final peak and
+receipt formulas remain open.
+[Successor kernel](../../src/three_d/geometry.rs#L1681-L1740)
+· [Legacy cost](../../src/three_d/geometry_cpu.rs#L126-L211)
+· [Context handoff](../../src/three_d/geometry_cpu.rs#L347-L442)
+
+**Open authority and evidence.** R024 §§7.1.1–7.1.2 and HAL370 §4.1
+still govern current mapped source modes. The live legacy enums and
+normalization gates cannot admit Z/N through the old input. This proposal
+requires separate coordinated adoption and preserves R025's original
+faces and complete casters, R028's complete `1/510` normal-domain proof,
+R027's radiance, compatible last-good, front and Queue law, and actual
+material-role and lease checks. Exact checker/reconstruction revision,
+priced work and 256-operation cancellation proof, predecessor charge,
+final phase peak/escrow and receipts, genuine qualified pack capture and
+Fabiana prepared wire remain open. Use the owner-local arithmetic of §8.3.
+Source names and triangle IDs confer no eligibility. This proposal supplies
+no source admission or S2 grant. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
+[R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
+· [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
+· [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
