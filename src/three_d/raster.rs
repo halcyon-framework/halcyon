@@ -876,6 +876,12 @@ struct RetainedQualifiedDirectSource3D {
     _cpu: DynamicStorageLease3D,
 }
 
+impl RetainedQualifiedDirectSource3D {
+    fn holder_bytes() -> u64 {
+        (std::mem::size_of::<Self>() + 2 * std::mem::size_of::<usize>()) as u64
+    }
+}
+
 struct DirectGpuRetention3D {
     _depth_2d: wgpu::Texture,
     _depth_cube: wgpu::Texture,
@@ -1029,6 +1035,7 @@ impl DirectTarget3D {
         upload: &mut super::context::PreparationUploadBudget3D,
         material_bytes: u64,
         previous: Option<&Self>,
+        predecessor_scene: Option<&super::pbr::MaterialSceneSource3D>,
         captured: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
         #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
     ) -> Result<Self, super::pbr::PbrError3D> {
@@ -1139,8 +1146,7 @@ impl DirectTarget3D {
                     "shadow source/scratch charge partition",
                 ))?;
         let qualified_bytes = qualified_payload
-            .checked_add(std::mem::size_of::<RetainedQualifiedDirectSource3D>() as u64)
-            .and_then(|n| n.checked_add(2 * std::mem::size_of::<usize>() as u64))
+            .checked_add(RetainedQualifiedDirectSource3D::holder_bytes())
             .ok_or(PbrError3D::Association(
                 "qualified shadow source charge overflow",
             ))?;
@@ -1153,7 +1159,28 @@ impl DirectTarget3D {
             1,
             host_bytes,
         )?;
-        let qualified_charge = if qualified.is_none() {
+        #[cfg(any(test, feature = "test-harness"))]
+        let slot_compare_start = timing.as_ref().map(|_| std::time::Instant::now());
+        let mut slots = predecessor_scene
+            .zip(previous)
+            .filter(|_| qualified.is_none())
+            .and_then(|(predecessor, old)| {
+                old.qualified_source.source.reserve_slot_successor(
+                    context,
+                    predecessor,
+                    scene,
+                    origin,
+                    RetainedQualifiedDirectSource3D::holder_bytes(),
+                    qualified_bytes,
+                )
+            });
+        #[cfg(any(test, feature = "test-harness"))]
+        if let (Some(t), Some(start)) = (timing.as_deref_mut(), slot_compare_start)
+            && predecessor_scene.is_some()
+        {
+            t.direct_slot_compare += start.elapsed();
+        }
+        let qualified_charge = if qualified.is_none() && slots.is_none() {
             Some(context.reserve_dynamic_storage(0, 0, 0, qualified_bytes)?)
         } else {
             None
@@ -1164,7 +1191,7 @@ impl DirectTarget3D {
             .map_or(std::time::Duration::ZERO, |t| t.direct_projection_body);
         #[cfg(any(test, feature = "test-harness"))]
         let projection_start = timing.as_ref().map(|_| std::time::Instant::now());
-        let (frame, new_qualified) = source.prepare_frame_with_source_proof(
+        let (frame, new_qualified) = source.prepare_frame_with_slots(
             scene,
             view,
             origin,
@@ -1172,6 +1199,7 @@ impl DirectTarget3D {
             extent.1,
             qualified.map(|q| &q.source),
             captured,
+            slots.as_mut(),
             #[cfg(any(test, feature = "test-harness"))]
             timing.as_deref_mut(),
         )?;
@@ -1249,7 +1277,10 @@ impl DirectTarget3D {
         let qualified_source = match new_qualified {
             Some(source) => Arc::new(RetainedQualifiedDirectSource3D {
                 source,
-                _cpu: qualified_charge.expect("new source reserved before qualification"),
+                _cpu: slots
+                    .map(|slots| slots.into_table_charge())
+                    .or(qualified_charge)
+                    .expect("new source reserved before qualification"),
             }),
             None => qualified.expect("exact qualified source retained").clone(),
         };
@@ -1588,6 +1619,14 @@ pub struct PbrPreparationTiming3D {
     /// Exclusive internal source phases. Cascade arrays are indexed0..2.
     pub direct_source_validation: std::time::Duration,
     pub direct_source_basis: std::time::Duration,
+    pub direct_slots_reused: usize,
+    pub direct_slots_rebuilt: usize,
+    pub direct_slot_compare: std::time::Duration,
+    pub direct_slot_rebuild: std::time::Duration,
+    pub direct_slot_recompose: std::time::Duration,
+    pub direct_slot_reserved_cpu_bytes: u64,
+    pub direct_slot_seed: std::time::Duration,
+    pub direct_slot_seed_cpu_bytes: u64,
     pub direct_receiver_clipping: std::time::Duration,
     pub direct_cascade_fit: [std::time::Duration; 3],
     pub direct_depth_certification: [std::time::Duration; 3],
@@ -2691,6 +2730,26 @@ impl DirectProof3D {
     pub(crate) fn same_source_basis(&self, other: &Self) -> bool {
         std::sync::Weak::ptr_eq(&self.source_basis, &other.source_basis)
     }
+
+    pub(crate) fn slot_preflight_for_test(
+        &self,
+        context: &Context3D,
+        previous: &super::pbr::MaterialSceneSource3D,
+        scene: &super::pbr::MaterialSceneSource3D,
+        origin: WorldPoint3,
+    ) -> bool {
+        self.source_basis
+            .upgrade()
+            .unwrap()
+            .source
+            .slot_preflight_for_test(
+                context,
+                previous,
+                scene,
+                origin,
+                RetainedQualifiedDirectSource3D::holder_bytes(),
+            )
+    }
 }
 
 #[cfg(test)]
@@ -2734,6 +2793,18 @@ impl Drop for PreparedMaterialScene3D {
 }
 
 impl PreparedMaterialScene3D {
+    #[cfg(test)]
+    pub(super) fn assert_direct_full_parity_for_test(&self) -> (usize, usize) {
+        let direct = self.retained().unwrap().direct.as_ref().unwrap();
+        direct.qualified_source.source.assert_full_parity_for_test(
+            &self.source,
+            self.view,
+            self.origin,
+            self.extent,
+            &direct.frame,
+        )
+    }
+
     pub(super) fn hud_budget_base(
         &self,
         capacity: Option<&MaterialCapacityBudget3D>,
@@ -3042,6 +3113,45 @@ pub(super) fn pack_material_view(
 }
 
 impl MaterialScenePreparation3D {
+    /// The current frame has already passed full qualification and all of its
+    /// resource reservations. Seed only this new owner's basis for a successor.
+    pub(super) fn seed_direct_slots(
+        &mut self,
+        context: &Context3D,
+        #[cfg(any(test, feature = "test-harness"))] timing: Option<&mut PbrPreparationTiming3D>,
+    ) {
+        let Self::New(next) = self else { return };
+        if next.packed().object_binding_bytes != 112 {
+            return;
+        }
+        let Some(direct) = next
+            .retained
+            .as_mut()
+            .and_then(|retained| retained.direct.as_mut())
+            .and_then(Arc::get_mut)
+        else {
+            return;
+        };
+        #[cfg(any(test, feature = "test-harness"))]
+        let start = timing.as_ref().map(|_| std::time::Instant::now());
+        let Some((source, charge, _bytes)) = direct
+            .qualified_source
+            .source
+            .seed_slots(context, RetainedQualifiedDirectSource3D::holder_bytes())
+        else {
+            return;
+        };
+        direct.qualified_source = Arc::new(RetainedQualifiedDirectSource3D {
+            source,
+            _cpu: charge,
+        });
+        #[cfg(any(test, feature = "test-harness"))]
+        if let (Some(t), Some(start)) = (timing, start) {
+            t.direct_slot_seed = start.elapsed();
+            t.direct_slot_seed_cpu_bytes = _bytes;
+        }
+    }
+
     pub(crate) fn force_scene_write(&mut self) {
         match self {
             Self::New(next) => next.write_scene = true,
@@ -3527,6 +3637,7 @@ pub(crate) fn prepare_material_scene_with_capacity(
     capacity_budget: &mut Option<Arc<MaterialCapacityBudget3D>>,
     captured: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
     reveal: Option<&super::object_reveal::ObjectRevealFrame3D>,
+    committed_predecessor: Option<&Arc<super::pbr::MaterialSceneSource3D>>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
     #[cfg(any(test, feature = "test-harness"))] mut coarse: Option<
         &mut super::viewport::PbrCoarseTiming3D,
@@ -3642,6 +3753,7 @@ pub(crate) fn prepare_material_scene_with_capacity(
         current.as_ref(),
         captured,
         reveal,
+        committed_predecessor,
         #[cfg(any(test, feature = "test-harness"))]
         timing.as_deref_mut(),
     )?;
@@ -3708,12 +3820,13 @@ pub(crate) fn prepare_material_scene(
         current,
         captured,
         None,
+        None,
         #[cfg(any(test, feature = "test-harness"))]
         timing,
     )
 }
 
-pub(crate) fn prepare_material_scene_with_reveal(
+fn prepare_material_scene_with_reveal(
     context: &Context3D,
     source: Arc<super::pbr::MaterialSceneSource3D>,
     view: ViewDescriptor3,
@@ -3722,6 +3835,7 @@ pub(crate) fn prepare_material_scene_with_reveal(
     current: Option<&PreparedMaterialScene3D>,
     captured: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
     reveal: Option<&super::object_reveal::ObjectRevealFrame3D>,
+    committed_predecessor: Option<&Arc<super::pbr::MaterialSceneSource3D>>,
     #[cfg(any(test, feature = "test-harness"))] mut timing: Option<&mut PbrPreparationTiming3D>,
 ) -> Result<MaterialScenePreparation3D, super::pbr::PbrError3D> {
     use super::pbr::PbrError3D;
@@ -4095,6 +4209,16 @@ pub(crate) fn prepare_material_scene_with_reveal(
         let direct = if reusable_direct.is_some() {
             reusable_direct
         } else if let Some(direct) = &source.direct {
+            let predecessor_scene = current
+                .filter(|old| {
+                    reveal.is_none()
+                        && committed_predecessor
+                            .is_some_and(|source| Arc::ptr_eq(source, &old.source))
+                        && old.extent == extent
+                        && old.packed().object_binding_bytes == 112
+                        && super::direct_shadow::same_view_bits(old.view, view)
+                })
+                .map(|old| old.source.as_ref());
             Some(Arc::new(DirectTarget3D::new(
                 context,
                 &source,
@@ -4109,6 +4233,7 @@ pub(crate) fn prepare_material_scene_with_reveal(
                     .filter(|old| old.extent == extent && old.source.samples == source.samples)
                     .and_then(PreparedMaterialScene3D::retained)
                     .and_then(|old| old.direct.as_deref()),
+                predecessor_scene,
                 captured,
                 #[cfg(any(test, feature = "test-harness"))]
                 timing.as_deref_mut(),

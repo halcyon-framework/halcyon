@@ -1213,6 +1213,7 @@ pub struct Viewport3D {
     admission: CustomRenderAdmission,
     _view_lease: ViewLease3D,
     requested: RequestedSemanticState,
+    pbr_request_intent: PbrSceneRequestIntent3D,
     next_request_serial: Option<u64>,
     targets: HashMap<SurfaceId, Viewport3DTargetState>,
     current_prepared_surface: Option<SurfaceId>,
@@ -1326,6 +1327,7 @@ impl Viewport3D {
             admission: CustomRenderAdmission::from_gpu_resources(&gpu),
             _view_lease: view_lease,
             requested,
+            pbr_request_intent: PbrSceneRequestIntent3D::Successor,
             next_request_serial: Some(1),
             targets: HashMap::new(),
             current_prepared_surface: None,
@@ -3852,6 +3854,8 @@ impl Viewport3D {
         let outline_key = outline_request
             .as_ref()
             .map(|_| self.key_for(surface, extent));
+        let slot_target = (source.direct.is_some() && !self.linked_writer_active())
+            .then(|| self.key_for(surface, extent));
         #[cfg(any(test, feature = "test-harness"))]
         let mut timing = self.pbr_timing.as_mut();
         #[cfg(any(test, feature = "test-harness"))]
@@ -3936,6 +3940,14 @@ impl Viewport3D {
             if source.samples != self.requested.sample_count.value() {
                 return Err(PbrError3D::Association("source/target sample mismatch"));
             }
+            let committed_predecessor = slot_target
+                .filter(|_| matches!(self.pbr_request_intent, PbrSceneRequestIntent3D::Successor))
+                .and_then(|key| {
+                    target.status.committed_material().filter(|old| {
+                        old.target_key() == key && old.view_revision() == self.requested.view_revision
+                    })
+                })
+                .map(MaterialViewport3DTuple::source);
             let mut origin = target.render_origin;
             #[cfg_attr(not(any(test, feature = "test-harness")), allow(unused_mut))]
             let mut prepare = |origin| {
@@ -3954,6 +3966,7 @@ impl Viewport3D {
                     &mut target.material_capacity_budget,
                     Some(&source),
                     reveal_frame.as_ref(),
+                    committed_predecessor,
                     #[cfg(any(test, feature = "test-harness"))]
                     timing.as_deref_mut().map(|t| &mut t.raster),
                     #[cfg(any(test, feature = "test-harness"))]
@@ -4055,10 +4068,6 @@ impl Viewport3D {
                     .expect("qualified HDR owner")
                     .take_render_timing_for_test();
             }
-            #[cfg(any(test, feature = "test-harness"))]
-            let hdr_start = timing.as_ref().map(|_| std::time::Instant::now());
-            #[cfg(any(test, feature = "test-harness"))]
-            let coarse_hdr_start = coarse.as_ref().map(|_| std::time::Instant::now());
             let hdr = target.hdr.as_mut().expect("qualified HDR owner");
             if wants_spatial_hud {
                 let depth_replaced = hdr.hud_depth().is_none();
@@ -4084,6 +4093,17 @@ impl Viewport3D {
                     Err(error) => target.spatial_hud_failure = Some(error),
                 }
             }
+            if slot_target.is_some() && reveal_frame.is_none() {
+                prepared.seed_direct_slots(
+                    &self.context,
+                    #[cfg(any(test, feature = "test-harness"))]
+                    timing.as_deref_mut().map(|t| &mut t.raster),
+                );
+            }
+            #[cfg(any(test, feature = "test-harness"))]
+            let hdr_start = timing.as_ref().map(|_| std::time::Instant::now());
+            #[cfg(any(test, feature = "test-harness"))]
+            let coarse_hdr_start = coarse.as_ref().map(|_| std::time::Instant::now());
             let rendered = if let Some(completion) = prepared.encoder_completion() {
                 hdr.render_encoder_bound(
                     &source.hdr,
@@ -4343,6 +4363,7 @@ impl Viewport3D {
             sample_count: samples,
             source: RequestedSource3D::Material(captured),
         };
+        self.pbr_request_intent = intent;
         #[cfg(any(test, feature = "test-harness"))]
         if let (Some(t), Some(start)) = (self.pbr_timing.as_mut(), request_start) {
             t.request_total = start.elapsed();
@@ -4429,6 +4450,15 @@ impl Viewport3D {
         surface: SurfaceId,
     ) -> Option<&super::pbr::PbrError3D> {
         self.targets.get(&surface)?.material_failure.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn assert_direct_full_parity_for_test(&self, surface: SurfaceId) -> (usize, usize) {
+        self.targets[&surface]
+            .material
+            .as_ref()
+            .unwrap()
+            .assert_direct_full_parity_for_test()
     }
 
     #[cfg(test)]

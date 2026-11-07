@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "arch_floor_source.rs"]
 mod source;
-use source::{EXTENT, FloorSource, MOVED_SLOT, OCCURRENCES, bounds, camera};
+use source::{EXTENT, FloorSource, MOVED_SLOT, OCCURRENCES, bounds, camera, sun_direction};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -18,11 +18,17 @@ enum Step {
     Identical,
     Camera,
     Placement,
+    RevisionOnly,
+    FullControl,
 }
 
 impl Step {
     fn view_revision(self) -> Viewport3DViewRevision {
-        Viewport3DViewRevision::new(if self == Self::Cold { 1 } else { 2 })
+        Viewport3DViewRevision::new(match self {
+            Self::Cold => 1,
+            Self::FullControl | Self::Identical => 3,
+            _ => 2,
+        })
     }
 }
 
@@ -145,6 +151,8 @@ struct FloorScreen {
     last_front: Option<Front>,
     camera_pixels: Option<[[f32; 4]; 2]>,
     settled_pixels: Option<[[f32; 4]; 2]>,
+    lit_floor_pixel: Option<[f32; 4]>,
+    shadow_floor_pixel: Option<[f32; 4]>,
     request_at: Instant,
     done: Arc<AtomicBool>,
 }
@@ -276,7 +284,7 @@ impl Screen for FloorScreen {
         assert_eq!(committed.view_revision(), self.step.view_revision());
         assert_eq!(
             committed.view(),
-            camera(committed.view_revision().value() == 2)
+            camera(self.step != Step::Cold)
         );
         assert_eq!(committed.structural_revision(), StructuralRevision::new(1));
         assert_eq!(committed.model_revision(), scene.model().revision());
@@ -297,6 +305,21 @@ impl Screen for FloorScreen {
             .last();
         let timing = viewport.pbr_timing_for_test().unwrap();
         let unchanged = self.step == Step::Identical;
+        assert_eq!(
+            (
+                timing.raster.direct_slots_reused,
+                timing.raster.direct_slots_rebuilt
+            ),
+            match self.step {
+                Step::Placement => (OCCURRENCES - 1, 1),
+                Step::RevisionOnly => (OCCURRENCES, 0),
+                _ => (0, 0),
+            }
+        );
+        assert_eq!(
+            timing.raster.direct_source_qualification_reused,
+            self.step == Step::Camera
+        );
         if output.submitted() {
             assert_eq!(receipt.compile_outcome(), &AppFrameCompileOutcome::Compiled);
             assert!(output.output_produced() && output.presented_called());
@@ -377,12 +400,24 @@ impl Screen for FloorScreen {
             timing.raster.shadow_faces * OCCURRENCES,
             usize::from(!unchanged),
         );
+        println!(
+            "arch_floor_slots {:?} reused={} rebuilt={} plan_ns={} rebuild_ns={} table_recompose_ns={} incoming_cpu_bytes={} seed_ns={} seed_cpu_bytes={}",
+            self.step,
+            timing.raster.direct_slots_reused,
+            timing.raster.direct_slots_rebuilt,
+            timing.raster.direct_slot_compare.as_nanos(),
+            timing.raster.direct_slot_rebuild.as_nanos(),
+            timing.raster.direct_slot_recompose.as_nanos(),
+            timing.raster.direct_slot_reserved_cpu_bytes,
+            timing.raster.direct_slot_seed.as_nanos(),
+            timing.raster.direct_slot_seed_cpu_bytes,
+        );
 
         let placements = &self.fixture.as_ref().unwrap().placements;
         let (floor_point, fixture_point) = match self.step {
             Step::Cold => (DVec3::new(-0.15, 0.0, -14.3), DVec3::new(5.6, 0.8, -10.8)),
             Step::Camera => (DVec3::new(7.8, 0.0, -8.8), DVec3::new(5.6, 0.8, -10.8)),
-            Step::Placement | Step::Identical => {
+            Step::Placement | Step::RevisionOnly | Step::FullControl | Step::Identical => {
                 (DVec3::new(7.8, 0.0, -8.8), DVec3::new(6.4, 0.8, -10.8))
             }
         };
@@ -398,6 +433,27 @@ impl Screen for FloorScreen {
         assert!(floor.rgba[2] > floor.rgba[0] && floor.rgba[0] > 0.0);
         assert!(fixture.rgba[0] > fixture.rgba[2] && fixture.rgba[2] > 0.0);
         assert_eq!(floor.image_id, fixture.image_id);
+        let shadow_floor = if self.step != Step::Cold {
+            // Light ray from an actual floor receiver passes through the
+            // fixture after its 0.8 m move. The view ray must still hit floor.
+            let p = DVec3::new(6.16, 0.0, -8.8);
+            let l = sun_direction();
+            let ray = Ray3::try_new(
+                WorldPoint3::try_new(p.x, p.y, p.z).unwrap(),
+                WorldVector3::try_new(l.x, l.y, l.z).unwrap(),
+            )
+            .unwrap();
+            let caster = placements
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, &placement)| box_entry(ray, placement).map(|d| (slot, d)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(slot, _)| slot);
+            assert_eq!(caster, (self.step != Step::Camera).then_some(MOVED_SLOT));
+            Some(read_box_pixel(viewport, target, scene, placements, p, 0).rgba)
+        } else {
+            None
+        };
         assert!(
             viewport
                 .pbr_outline_pixel_for_test_harness(surface, floor.pixel)
@@ -431,6 +487,7 @@ impl Screen for FloorScreen {
                     183,
                 );
                 self.camera_pixels = Some([fixture.rgba, destination.rgba]);
+                self.lit_floor_pixel = shadow_floor;
                 Step::Placement
             }
             Step::Placement => {
@@ -447,10 +504,22 @@ impl Screen for FloorScreen {
                 assert_ne!(fixture.rgba, before_new);
                 assert!(vacated.rgba[2] > vacated.rgba[0] && vacated.rgba[0] > 0.0);
                 self.settled_pixels = Some([floor.rgba, fixture.rgba]);
-                Step::Identical
+                self.shadow_floor_pixel = shadow_floor;
+                assert!(shadow_floor.unwrap()[2] < self.lit_floor_pixel.unwrap()[2]);
+                Step::RevisionOnly
+            }
+            Step::RevisionOnly | Step::FullControl => {
+                assert_eq!(self.settled_pixels, Some([floor.rgba, fixture.rgba]));
+                assert_eq!(self.shadow_floor_pixel, shadow_floor);
+                if self.step == Step::RevisionOnly {
+                    Step::FullControl
+                } else {
+                    Step::Identical
+                }
             }
             Step::Identical => {
                 assert_eq!(self.settled_pixels, Some([floor.rgba, fixture.rgba]));
+                assert_eq!(self.shadow_floor_pixel, shadow_floor);
                 println!(
                     "arch_floor_native N{} PASS: 540 source occurrences, one mesh, four materials, exact physical 1920x1080, current native fronts and fixture move. GPU execution time and physical scanout unmeasured.",
                     self.samples.value()
@@ -475,8 +544,19 @@ impl Screen for FloorScreen {
                 self.request_at.elapsed().as_micros(),
             );
             self.scene = Some(successor);
+        } else if matches!(next, Step::RevisionOnly | Step::FullControl) {
+            // Same placements and physical view. The FullControl view revision
+            // changes, which makes the original full path mandatory.
+            let revision = if next == Step::RevisionOnly { 3 } else { 4 };
+            self.scene = Some(
+                self.fixture
+                    .as_ref()
+                    .unwrap()
+                    .scene(context, self.samples, revision)
+                    .unwrap(),
+            );
         }
-        let next_view = camera(next.view_revision().value() == 2);
+        let next_view = camera(next != Step::Cold);
         viewport.set_pbr_timing_for_test(true);
         let changed = viewport
             .request_pbr_scene(
@@ -524,6 +604,8 @@ pub(super) fn run(samples: SampleCount3D) {
         last_front: None,
         camera_pixels: None,
         settled_pixels: None,
+        lit_floor_pixel: None,
+        shadow_floor_pixel: None,
         request_at: Instant::now(),
         done: done.clone(),
     });

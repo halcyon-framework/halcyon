@@ -2,6 +2,7 @@
 //! No application shader, light default, public source ingress or second output
 //! owner is introduced. D=0 never constructs any object in this module.
 
+use super::context::DynamicStorageLease3D;
 use super::pbr::{MaterialSceneSource3D, PbrError3D};
 use super::snapshot::CommittedMaterialPacket3D;
 use super::{ModelPlacement3, PerspectiveFar, Projection3, ViewDescriptor3, WorldPoint3};
@@ -15,6 +16,36 @@ pub(crate) const NEAR: f64 = 0.01;
 fn point64(p: WorldPoint3) -> DVec3 {
     DVec3::new(p.x(), p.y(), p.z())
 }
+fn point_bits(p: WorldPoint3) -> [u64; 3] {
+    [p.x(), p.y(), p.z()].map(f64::to_bits)
+}
+fn orientation_bits(q: super::Orientation3) -> [u32; 4] {
+    [q.x(), q.y(), q.z(), q.w()].map(f32::to_bits)
+}
+
+pub(super) fn same_view_bits(a: ViewDescriptor3, b: ViewDescriptor3) -> bool {
+    point_bits(a.pose().translation()) == point_bits(b.pose().translation())
+        && orientation_bits(a.pose().orientation()) == orientation_bits(b.pose().orientation())
+        && match (a.projection(), b.projection()) {
+            (Projection3::Perspective(a), Projection3::Perspective(b)) => {
+                a.vertical_fov_radians().to_bits() == b.vertical_fov_radians().to_bits()
+                    && a.near().to_bits() == b.near().to_bits()
+                    && match (a.far(), b.far()) {
+                        (PerspectiveFar::Finite(a), PerspectiveFar::Finite(b)) => {
+                            a.to_bits() == b.to_bits()
+                        }
+                        (PerspectiveFar::Infinite, PerspectiveFar::Infinite) => true,
+                        _ => false,
+                    }
+            }
+            (Projection3::Orthographic(a), Projection3::Orthographic(b)) => {
+                [a.vertical_span(), a.near(), a.far()].map(f32::to_bits)
+                    == [b.vertical_span(), b.near(), b.far()].map(f32::to_bits)
+            }
+            _ => false,
+        }
+}
+
 pub(super) fn orientation64(q: super::Orientation3) -> glam::DQuat {
     glam::DQuat::from_xyzw(
         f64::from(q.x()),
@@ -204,6 +235,7 @@ fn triangle_depth_certificate(row: [f32; 4], triangle: &[[F32Interval; 3]]) -> (
 }
 
 const DEPTH_GROUP_TRIANGLES: usize = 16;
+const DEPTH_GROUP_CORNERS: usize = 3 * DEPTH_GROUP_TRIANGLES;
 
 fn triangle_sequence_depth_certificate(
     row: [f32; 4],
@@ -940,11 +972,197 @@ pub(crate) struct QualifiedDirectSource3D {
     k_bits: u64,
     validated_radiance: ValidatedDirectRadiance3D,
     source_corners: usize,
+    geometry: QualifiedGeometry3D,
+}
+
+#[derive(Default)]
+struct DirectGeometryArrays3D {
     triangles: Vec<[DVec3; 3]>,
     metric_intervals: Vec<[F32Interval; 3]>,
 }
 
+impl DirectGeometryArrays3D {
+    fn with_capacity(corners: usize, directional: bool) -> Self {
+        Self {
+            triangles: Vec::with_capacity(corners / 3),
+            metric_intervals: Vec::with_capacity(if directional { corners } else { 0 }),
+        }
+    }
+}
+
+enum QualifiedGeometry3D {
+    Flat(DirectGeometryArrays3D),
+    Slots(Vec<Arc<QualifiedDirectSlot3D>>),
+}
+
+impl QualifiedGeometry3D {
+    fn triangles(&self) -> impl Iterator<Item = &[DVec3; 3]> {
+        let (flat, slots): (&[_], &[_]) = match self {
+            Self::Flat(geometry) => (&geometry.triangles, &[]),
+            Self::Slots(slots) => (&[], slots),
+        };
+        flat.iter()
+            .chain(slots.iter().flat_map(|slot| &slot.geometry.triangles))
+    }
+
+    #[cfg(test)]
+    fn intervals(&self) -> impl Iterator<Item = &[F32Interval; 3]> {
+        let (flat, slots): (&[_], &[_]) = match self {
+            Self::Flat(geometry) => (&geometry.metric_intervals, &[]),
+            Self::Slots(slots) => (&[], slots),
+        };
+        flat.iter().chain(
+            slots
+                .iter()
+                .flat_map(|slot| &slot.geometry.metric_intervals),
+        )
+    }
+
+    fn all_depth_groups(&self, mut check: impl FnMut(&[[F32Interval; 3]]) -> bool) -> bool {
+        match self {
+            Self::Flat(geometry) => geometry
+                .metric_intervals
+                .chunks(DEPTH_GROUP_CORNERS)
+                .all(check),
+            Self::Slots(slots) => {
+                // Global groups retain the original first/last corner even when
+                // they cross packet boundaries. Only one group is staged.
+                let mut group = [[F32Interval::ZERO; 3]; DEPTH_GROUP_CORNERS];
+                let mut used = 0;
+                for slot in slots {
+                    let mut remaining = slot.geometry.metric_intervals.as_slice();
+                    while !remaining.is_empty() {
+                        let count = remaining.len().min(group.len() - used);
+                        group[used..used + count].copy_from_slice(&remaining[..count]);
+                        remaining = &remaining[count..];
+                        used += count;
+                        if used == group.len() {
+                            if !check(&group) {
+                                return false;
+                            }
+                            used = 0;
+                        }
+                    }
+                }
+                used == 0 || check(&group[..used])
+            }
+        }
+    }
+}
+
+/// Valid only inside a basis pinned to the exact same snapshot. Its packet
+/// leases authenticate the handle generations and their source interpretation.
+#[derive(PartialEq, Eq)]
+struct DirectSlotKey3D {
+    index: usize,
+    geometry: (u32, u64),
+    material: (u32, u64),
+    raster: super::RasterMode,
+    translation: [u64; 3],
+    orientation: [u32; 4],
+    scale: [u32; 3],
+}
+
+impl DirectSlotKey3D {
+    fn new(
+        index: usize,
+        packet: &CommittedMaterialPacket3D,
+        placement: ModelPlacement3,
+    ) -> Option<(Self, usize)> {
+        let CommittedMaterialPacket3D::PbrMaterial {
+            geometry,
+            material,
+            raster,
+            ..
+        } = packet
+        else {
+            return None;
+        };
+        let scale = placement.scale();
+        Some((
+            Self {
+                index,
+                geometry: geometry.handle.0.slot_generation(),
+                material: material.handle.0.slot_generation(),
+                raster: *raster,
+                translation: point_bits(placement.translation()),
+                orientation: orientation_bits(placement.orientation()),
+                scale: [scale.x(), scale.y(), scale.z()].map(f32::to_bits),
+            },
+            geometry.data.source.element_count(),
+        ))
+    }
+}
+
+struct QualifiedDirectSlot3D {
+    key: DirectSlotKey3D,
+    geometry: DirectGeometryArrays3D,
+    _cpu: DynamicStorageLease3D,
+}
+
+impl QualifiedDirectSlot3D {
+    fn bytes(corners: usize, directional: bool) -> Option<u64> {
+        let arc = std::alloc::Layout::new::<[usize; 2]>()
+            .extend(std::alloc::Layout::new::<Self>())
+            .ok()?
+            .0
+            .pad_to_align();
+        QualifiedDirectSource3D::payload_bytes(corners as u64, directional)
+            .ok()?
+            .checked_add(arc.size() as u64)
+    }
+
+    fn table_bytes(count: usize, directional: bool) -> Option<u64> {
+        let bytes = std::alloc::Layout::array::<Arc<Self>>(count).ok()?.size() as u64;
+        // Reserve one stack group for each slot-backed basis's frame proof.
+        // As with the existing fit reserve, it covers future view proofs of
+        // the same retained basis and is separate from shared chunk payload.
+        bytes.checked_add(if directional {
+            std::mem::size_of::<[[F32Interval; 3]; DEPTH_GROUP_CORNERS]>() as u64
+        } else {
+            0
+        })
+    }
+
+    fn new(
+        key: DirectSlotKey3D,
+        geometry: DirectGeometryArrays3D,
+        charge: &mut DynamicStorageLease3D,
+    ) -> Arc<Self> {
+        let bytes = Self::bytes(
+            geometry.triangles.capacity() * 3,
+            !geometry.metric_intervals.is_empty(),
+        )
+        .expect("qualified slot storage was preflighted");
+        debug_assert!(
+            geometry.metric_intervals.capacity() == 0
+                || geometry.metric_intervals.capacity() == geometry.triangles.capacity() * 3
+        );
+        Arc::new(Self {
+            key,
+            geometry,
+            _cpu: charge.split_retained_cpu(bytes),
+        })
+    }
+}
+
+/// The target has authenticated the predecessor and reserved all new CPU bytes.
+/// This borrow never outlives synchronous frame preparation.
+pub(super) struct ReservedDirectSlots3D<'a> {
+    predecessor: &'a [Arc<QualifiedDirectSlot3D>],
+    charge: DynamicStorageLease3D,
+    #[cfg(any(test, feature = "test-harness"))]
+    bytes: u64,
+}
+
+impl ReservedDirectSlots3D<'_> {
+    pub(super) fn into_table_charge(self) -> DynamicStorageLease3D {
+        self.charge
+    }
+}
+
 /// The successful full source proof's captured HDR inputs, not a view proof.
+#[derive(Clone, Copy)]
 struct ValidatedDirectRadiance3D {
     hdr_identity: u64,
     hdr_revision: u64,
@@ -954,6 +1172,87 @@ struct ValidatedDirectRadiance3D {
 }
 
 impl QualifiedDirectSource3D {
+    #[cfg(test)]
+    pub(super) fn slot_preflight_for_test(
+        &self,
+        context: &super::Context3D,
+        previous: &MaterialSceneSource3D,
+        scene: &MaterialSceneSource3D,
+        origin: WorldPoint3,
+        holder_bytes: u64,
+    ) -> bool {
+        let full =
+            Self::payload_bytes(self.source_corners as u64, self.source.directional.is_some())
+                .unwrap()
+                + holder_bytes;
+        self.reserve_slot_successor(context, previous, scene, origin, holder_bytes, full)
+            .is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn assert_full_parity_for_test(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        extent: (u32, u32),
+        actual: &DirectFrame3D,
+    ) -> (usize, usize) {
+        let direct = scene.direct.as_ref().unwrap();
+        assert!(self.matches_validated_radiance(direct, &scene.snapshot.context, scene, origin));
+        let (expected, flat) = direct
+            .prepare_frame_source::<true, false, true>(
+                scene, view, origin, extent.0, extent.1, None, None, None, None,
+            )
+            .unwrap();
+        let flat = flat.unwrap();
+        assert_eq!(self.source_corners, flat.source_corners);
+        let triangle_bits =
+            |triangle: &[DVec3; 3]| triangle.map(|p| p.to_array().map(f64::to_bits));
+        let interval_bits =
+            |point: &[F32Interval; 3]| point.map(|c| [c.lo.to_bits(), c.hi.to_bits()]);
+        assert!(
+            self.geometry
+                .triangles()
+                .map(triangle_bits)
+                .eq(flat.geometry.triangles().map(triangle_bits))
+        );
+        assert!(
+            self.geometry
+                .intervals()
+                .map(interval_bits)
+                .eq(flat.geometry.intervals().map(interval_bits))
+        );
+        assert_eq!(
+            bytemuck::bytes_of(&actual.light),
+            bytemuck::bytes_of(&expected.light)
+        );
+        assert_eq!(
+            bytemuck::bytes_of(&actual.transforms),
+            bytemuck::bytes_of(&expected.transforms)
+        );
+        assert_eq!(actual.active_faces, expected.active_faces);
+        let depth_bits = |proof: &CascadeDepthProof3D| {
+            (
+                proof.t.to_bits(),
+                proof.row.map(f32::to_bits),
+                proof.range.map(f64::to_bits),
+                proof.corners.map(|p| p.map(f64::to_bits)),
+            )
+        };
+        assert!(
+            actual
+                .depth_proofs
+                .iter()
+                .map(depth_bits)
+                .eq(expected.depth_proofs.iter().map(depth_bits))
+        );
+        (
+            self.geometry.triangles().count(),
+            self.geometry.intervals().count(),
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn check_retired_cpu_budget_for_test(
         context: &super::Context3D,
@@ -1014,6 +1313,137 @@ impl QualifiedDirectSource3D {
         corners.checked_mul(per_corner as u64).ok_or(source(
             "directional source storage",
             "qualified source byte count overflow",
+        ))
+    }
+
+    pub(super) fn reserve_slot_successor(
+        &self,
+        context: &super::Context3D,
+        previous: &MaterialSceneSource3D,
+        scene: &MaterialSceneSource3D,
+        origin: WorldPoint3,
+        holder_bytes: u64,
+        full_bytes: u64,
+    ) -> Option<ReservedDirectSlots3D<'_>> {
+        let QualifiedGeometry3D::Slots(predecessor) = &self.geometry else {
+            return None;
+        };
+        let direct = scene.direct.as_ref()?;
+        if !self.matches(context, previous, origin)
+            || !Arc::ptr_eq(&scene.snapshot, &previous.snapshot)
+            || !Arc::ptr_eq(&scene.model.snapshot, &scene.snapshot)
+            || !Arc::ptr_eq(&direct.snapshot, &scene.snapshot)
+            || !Arc::ptr_eq(&direct.model, &scene.model)
+            || scene.model.revision <= previous.model.revision
+            || direct.revision <= self.source.revision
+            || scene.samples != previous.samples
+            || scene.hdr.identity != previous.hdr.identity
+            || scene.hdr.revision <= previous.hdr.revision
+            || scene.hdr.exposure_ev.to_bits() != previous.hdr.exposure_ev.to_bits()
+            || scene.hdr.maximum_rgb.map(f32::to_bits) != previous.hdr.maximum_rgb.map(f32::to_bits)
+            || !match (&scene.indirect, &previous.indirect) {
+                (None, None) => true,
+                (Some(current), Some(old)) => Arc::ptr_eq(current, old),
+                _ => false,
+            }
+            || direct.meters_per_scene_unit.to_bits() != self.k_bits
+            || !direct.same_authored_lights(&self.source)
+            || predecessor.len() != scene.snapshot.packets.len()
+            || predecessor.len() != scene.model.placements.len()
+        {
+            return None;
+        }
+
+        let directional = direct.directional.is_some();
+        let mut bytes = holder_bytes.checked_add(QualifiedDirectSlot3D::table_bytes(
+            predecessor.len(),
+            directional,
+        )?)?;
+        for (index, ((packet, placement), old)) in scene
+            .snapshot
+            .packets
+            .iter()
+            .zip(scene.model.placements.iter())
+            .zip(predecessor)
+            .enumerate()
+        {
+            let (key, corners) = DirectSlotKey3D::new(index, packet, *placement)?;
+            if old.key != key {
+                bytes = bytes.checked_add(QualifiedDirectSlot3D::bytes(corners, directional)?)?;
+            }
+        }
+
+        // Optional work must leave at least the original preparation's CPU
+        // headroom for later mandatory reservations. Cold seeding uses only
+        // additional capacity after those reservations have succeeded.
+        if bytes > full_bytes {
+            return None;
+        }
+        let charge = context.reserve_dynamic_storage(0, 0, 0, bytes).ok()?;
+        Some(ReservedDirectSlots3D {
+            predecessor,
+            charge,
+            #[cfg(any(test, feature = "test-harness"))]
+            bytes,
+        })
+    }
+
+    pub(super) fn seed_slots(
+        &self,
+        context: &super::Context3D,
+        holder_bytes: u64,
+    ) -> Option<(Self, DynamicStorageLease3D, u64)> {
+        let QualifiedGeometry3D::Flat(flat) = &self.geometry else {
+            return None;
+        };
+        let packets = &self.source.snapshot.packets;
+        let placements = &self.source.model.placements;
+        if packets.is_empty() {
+            return None;
+        }
+        let directional = self.source.directional.is_some();
+        let mut bytes = holder_bytes.checked_add(QualifiedDirectSlot3D::table_bytes(
+            packets.len(),
+            directional,
+        )?)?;
+        for (index, (packet, placement)) in packets.iter().zip(placements.iter()).enumerate() {
+            let (_, corners) = DirectSlotKey3D::new(index, packet, *placement)?;
+            bytes = bytes.checked_add(QualifiedDirectSlot3D::bytes(corners, directional)?)?;
+        }
+        // Both representations coexist during the copy. Reserve before
+        // allocating either the slot table or any per-slot payload.
+        let mut charge = context.reserve_dynamic_storage(0, 0, 0, bytes).ok()?;
+        let mut slots = Vec::with_capacity(packets.len());
+        let mut triangles = flat.triangles.as_slice();
+        let mut intervals = flat.metric_intervals.as_slice();
+        for (index, (packet, placement)) in packets.iter().zip(placements.iter()).enumerate() {
+            let (key, corners) = DirectSlotKey3D::new(index, packet, *placement)
+                .expect("completed exact packet proof");
+            let (slot_triangles, rest) = triangles.split_at(corners / 3);
+            triangles = rest;
+            let (slot_intervals, rest) = intervals.split_at(if directional { corners } else { 0 });
+            intervals = rest;
+            slots.push(QualifiedDirectSlot3D::new(
+                key,
+                DirectGeometryArrays3D {
+                    triangles: slot_triangles.to_vec(),
+                    metric_intervals: slot_intervals.to_vec(),
+                },
+                &mut charge,
+            ));
+        }
+        debug_assert!(triangles.is_empty() && intervals.is_empty());
+        Some((
+            Self {
+                source: self.source.clone(),
+                origin_bits: self.origin_bits,
+                k_bits: self.k_bits,
+                validated_radiance: self.validated_radiance,
+                source_corners: self.source_corners,
+                geometry: QualifiedGeometry3D::Slots(slots),
+            },
+            charge,
+            bytes,
         ))
     }
 }
@@ -1243,6 +1673,38 @@ fn perspective_from_axes(
 }
 
 impl DirectSource3D {
+    fn same_authored_lights(&self, old: &Self) -> bool {
+        let point_matches = |a: &PointLight3D, b: &PointLight3D| {
+            point_bits(a.position) == point_bits(b.position)
+                && a.intensity.map(f32::to_bits) == b.intensity.map(f32::to_bits)
+                && a.radius_m.to_bits() == b.radius_m.to_bits()
+                && a.range_m.to_bits() == b.range_m.to_bits()
+        };
+        self.identity == old.identity
+            && match (&self.directional, &old.directional) {
+                (None, None) => true,
+                (Some(a), Some(b)) => {
+                    a.surface_to_source.map(f64::to_bits) == b.surface_to_source.map(f64::to_bits)
+                        && a.irradiance.map(f32::to_bits) == b.irradiance.map(f32::to_bits)
+                        && a.shadow_far_m.to_bits() == b.shadow_far_m.to_bits()
+                }
+                _ => false,
+            }
+            && self.points.len() == old.points.len()
+            && self
+                .points
+                .iter()
+                .zip(old.points.iter())
+                .all(|(a, b)| point_matches(a, b))
+            && self.spots.len() == old.spots.len()
+            && self.spots.iter().zip(old.spots.iter()).all(|(a, b)| {
+                point_matches(&a.point, &b.point)
+                    && a.emitter_to_scene.map(f64::to_bits) == b.emitter_to_scene.map(f64::to_bits)
+                    && a.inner_radians.to_bits() == b.inner_radians.to_bits()
+                    && a.outer_radians.to_bits() == b.outer_radians.to_bits()
+            })
+    }
+
     // Called only after complete direct-source validation, and in production
     // only after the target owner has reserved the exact retained CPU charge.
     fn qualify_geometry(
@@ -1250,7 +1712,6 @@ impl DirectSource3D {
         scene: &MaterialSceneSource3D,
         origin: WorldPoint3,
     ) -> Result<QualifiedDirectSource3D, PbrError3D> {
-        let k = self.meters_per_scene_unit;
         let source_corners = scene
             .snapshot
             .packets
@@ -1266,71 +1727,161 @@ impl DirectSource3D {
                         "source corner count overflow",
                     ))
             })?;
-        // Exact capacities keep the complete source/interval/fit temporaries
-        // inside the existing reserved144 bytes per source corner, rather than
-        // allowing geometric Vec growth to double the new interval allocation.
-        let mut triangles = Vec::<[DVec3; 3]>::with_capacity(source_corners / 3);
-        let mut metric_intervals =
-            Vec::<[F32Interval; 3]>::with_capacity(if self.directional.is_some() {
-                source_corners
-            } else {
-                0
-            });
+        // Exact capacities preserve the original source/fit reservation.
+        let mut arrays =
+            DirectGeometryArrays3D::with_capacity(source_corners, self.directional.is_some());
         for (packet, placement) in scene
             .snapshot
             .packets
             .iter()
             .zip(scene.model.placements.iter())
         {
-            let CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = packet else {
-                unreachable!("D family validated")
-            };
-            let object = metric_object(*placement, origin, k)?;
-            let model_columns: [[f32; 4]; 4] =
-                bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&object)[..64]);
-            let normal_columns: [[f32; 4]; 3] =
-                bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&object)[64..112]);
-            let normal_matrix =
-                glam::Mat3::from_cols_array_2d(&normal_columns.map(|c| [c[0], c[1], c[2]]));
-            let q = orientation64(placement.orientation());
-            let s = placement.scale();
-            let scale = DVec3::new(f64::from(s.x()), f64::from(s.y()), f64::from(s.z())) * k;
-            let translation = (point64(placement.translation()) - point64(origin)) * k;
-            for t in 0..geometry.data.source.element_count() / 3 {
-                let p = geometry.data.source.triangle_positions(t)?;
-                let original = p.map(DVec3::from_array);
-                let face = unit(
-                    (original[1] - original[0]).cross(original[2] - original[0]),
-                    "source winding face",
-                )?
-                .as_vec3();
-                let transformed_face = normal_matrix * face;
-                if !transformed_face.is_finite() || transformed_face.abs().max_element() == 0.0 {
-                    return Err(source(
-                        "geometric face f32",
-                        "true normal transform is not finite/nonzero",
-                    ));
+            self.append_qualified_slot(packet, *placement, origin, &mut arrays)?;
+        }
+        Ok(self.qualified_geometry(
+            scene,
+            origin,
+            source_corners,
+            QualifiedGeometry3D::Flat(arrays),
+        ))
+    }
+
+    fn qualify_slots(
+        &self,
+        scene: &MaterialSceneSource3D,
+        origin: WorldPoint3,
+        reserved: &mut ReservedDirectSlots3D<'_>,
+        #[cfg(any(test, feature = "test-harness"))] mut timing: Option<
+            &mut super::raster::PbrPreparationTiming3D,
+        >,
+    ) -> Result<QualifiedDirectSource3D, PbrError3D> {
+        #[cfg(any(test, feature = "test-harness"))]
+        let start = timing.as_ref().map(|_| std::time::Instant::now());
+        #[cfg(any(test, feature = "test-harness"))]
+        let rebuilt_before = timing
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |t| t.direct_slot_rebuild);
+        let directional = self.directional.is_some();
+        let mut slots = Vec::with_capacity(reserved.predecessor.len());
+        let mut source_corners = 0usize;
+        for (index, ((packet, placement), old)) in scene
+            .snapshot
+            .packets
+            .iter()
+            .zip(scene.model.placements.iter())
+            .zip(reserved.predecessor)
+            .enumerate()
+        {
+            let (key, corners) = DirectSlotKey3D::new(index, packet, *placement)
+                .expect("reserved exact packet roster");
+            source_corners = source_corners.checked_add(corners).ok_or(source(
+                "directional source storage",
+                "source corner count overflow",
+            ))?;
+            if old.key == key {
+                slots.push(old.clone());
+                #[cfg(any(test, feature = "test-harness"))]
+                if let Some(t) = timing.as_deref_mut() {
+                    t.direct_slots_reused += 1;
                 }
-                let p = p.map(|p| q * (DVec3::from_array(p) * scale) + translation);
-                if p.iter().any(|p| !p.is_finite()) {
-                    return Err(source("metric geometry", "nonfinite transformed source"));
+            } else {
+                #[cfg(any(test, feature = "test-harness"))]
+                let slot_start = timing.as_ref().map(|_| std::time::Instant::now());
+                let mut arrays = DirectGeometryArrays3D::with_capacity(corners, directional);
+                self.append_qualified_slot(packet, *placement, origin, &mut arrays)?;
+                slots.push(QualifiedDirectSlot3D::new(
+                    key,
+                    arrays,
+                    &mut reserved.charge,
+                ));
+                #[cfg(any(test, feature = "test-harness"))]
+                if let (Some(t), Some(slot_start)) = (timing.as_deref_mut(), slot_start) {
+                    t.direct_slots_rebuilt += 1;
+                    t.direct_slot_rebuild += slot_start.elapsed();
                 }
-                if self.directional.is_some() {
-                    for local in original {
-                        metric_intervals.push(metric_position_intervals(model_columns, local)?);
-                    }
-                }
-                triangles.push(p);
             }
         }
-        Ok(QualifiedDirectSource3D {
+        #[cfg(any(test, feature = "test-harness"))]
+        if let (Some(t), Some(start)) = (timing, start) {
+            t.direct_slot_recompose += start.elapsed() - (t.direct_slot_rebuild - rebuilt_before);
+            t.direct_slot_reserved_cpu_bytes = reserved.bytes;
+        }
+        Ok(self.qualified_geometry(
+            scene,
+            origin,
+            source_corners,
+            QualifiedGeometry3D::Slots(slots),
+        ))
+    }
+
+    fn append_qualified_slot(
+        &self,
+        packet: &CommittedMaterialPacket3D,
+        placement: ModelPlacement3,
+        origin: WorldPoint3,
+        arrays: &mut DirectGeometryArrays3D,
+    ) -> Result<(), PbrError3D> {
+        let CommittedMaterialPacket3D::PbrMaterial { geometry, .. } = packet else {
+            unreachable!("D family validated")
+        };
+        let k = self.meters_per_scene_unit;
+        let object = metric_object(placement, origin, k)?;
+        let model_columns: [[f32; 4]; 4] =
+            bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&object)[..64]);
+        let normal_columns: [[f32; 4]; 3] =
+            bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&object)[64..112]);
+        let normal_matrix =
+            glam::Mat3::from_cols_array_2d(&normal_columns.map(|c| [c[0], c[1], c[2]]));
+        let q = orientation64(placement.orientation());
+        let s = placement.scale();
+        let scale = DVec3::new(f64::from(s.x()), f64::from(s.y()), f64::from(s.z())) * k;
+        let translation = (point64(placement.translation()) - point64(origin)) * k;
+        for t in 0..geometry.data.source.element_count() / 3 {
+            let p = geometry.data.source.triangle_positions(t)?;
+            let original = p.map(DVec3::from_array);
+            let face = unit(
+                (original[1] - original[0]).cross(original[2] - original[0]),
+                "source winding face",
+            )?
+            .as_vec3();
+            let transformed_face = normal_matrix * face;
+            if !transformed_face.is_finite() || transformed_face.abs().max_element() == 0.0 {
+                return Err(source(
+                    "geometric face f32",
+                    "true normal transform is not finite/nonzero",
+                ));
+            }
+            let p = p.map(|p| q * (DVec3::from_array(p) * scale) + translation);
+            if p.iter().any(|p| !p.is_finite()) {
+                return Err(source("metric geometry", "nonfinite transformed source"));
+            }
+            if self.directional.is_some() {
+                for local in original {
+                    arrays
+                        .metric_intervals
+                        .push(metric_position_intervals(model_columns, local)?);
+                }
+            }
+            arrays.triangles.push(p);
+        }
+        Ok(())
+    }
+
+    fn qualified_geometry(
+        &self,
+        scene: &MaterialSceneSource3D,
+        origin: WorldPoint3,
+        source_corners: usize,
+        geometry: QualifiedGeometry3D,
+    ) -> QualifiedDirectSource3D {
+        QualifiedDirectSource3D {
             source: scene
                 .direct
                 .as_ref()
                 .expect("validated direct capture")
                 .clone(),
-            origin_bits: [origin.x(), origin.y(), origin.z()].map(f64::to_bits),
-            k_bits: k.to_bits(),
+            origin_bits: point_bits(origin),
+            k_bits: self.meters_per_scene_unit.to_bits(),
             validated_radiance: ValidatedDirectRadiance3D {
                 hdr_identity: scene.hdr.identity,
                 hdr_revision: scene.hdr.revision,
@@ -1339,9 +1890,8 @@ impl DirectSource3D {
                 samples: scene.samples,
             },
             source_corners,
-            triangles,
-            metric_intervals,
-        })
+            geometry,
+        }
     }
 
     pub(crate) fn prepare_frame(
@@ -1381,7 +1931,7 @@ impl DirectSource3D {
             &mut super::raster::PbrPreparationTiming3D,
         >,
     ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
-        self.prepare_frame_source::<true, true, true>(
+        self.prepare_frame_with_source_proof(
             scene,
             view,
             origin,
@@ -1409,6 +1959,34 @@ impl DirectSource3D {
             &mut super::raster::PbrPreparationTiming3D,
         >,
     ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
+        self.prepare_frame_with_slots(
+            scene,
+            view,
+            origin,
+            width,
+            height,
+            qualified,
+            proof,
+            None,
+            #[cfg(any(test, feature = "test-harness"))]
+            timing,
+        )
+    }
+
+    pub(super) fn prepare_frame_with_slots(
+        &self,
+        scene: &MaterialSceneSource3D,
+        view: ViewDescriptor3,
+        origin: WorldPoint3,
+        width: u32,
+        height: u32,
+        qualified: Option<&QualifiedDirectSource3D>,
+        proof: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
+        reserved: Option<&mut ReservedDirectSlots3D<'_>>,
+        #[cfg(any(test, feature = "test-harness"))] timing: Option<
+            &mut super::raster::PbrPreparationTiming3D,
+        >,
+    ) -> Result<(DirectFrame3D, Option<QualifiedDirectSource3D>), PbrError3D> {
         self.prepare_frame_source::<true, true, true>(
             scene,
             view,
@@ -1417,6 +1995,7 @@ impl DirectSource3D {
             height,
             qualified,
             proof,
+            reserved,
             #[cfg(any(test, feature = "test-harness"))]
             timing,
         )
@@ -1432,7 +2011,7 @@ impl DirectSource3D {
         height: u32,
     ) -> Result<DirectFrame3D, PbrError3D> {
         self.prepare_frame_source::<false, false, true>(
-            scene, view, origin, width, height, None, None, None,
+            scene, view, origin, width, height, None, None, None, None,
         )
         .map(|(frame, _)| frame)
     }
@@ -1456,6 +2035,7 @@ impl DirectSource3D {
             Some(qualified),
             None,
             None,
+            None,
         )
         .map(|(frame, _)| frame)
     }
@@ -1472,7 +2052,7 @@ impl DirectSource3D {
         timing: Option<&mut super::raster::PbrPreparationTiming3D>,
     ) -> Result<DirectFrame3D, PbrError3D> {
         self.prepare_frame_source::<true, true, false>(
-            scene, view, origin, width, height, qualified, None, timing,
+            scene, view, origin, width, height, qualified, None, None, timing,
         )
         .map(|(frame, _)| frame)
     }
@@ -1490,6 +2070,7 @@ impl DirectSource3D {
         height: u32,
         qualified: Option<&QualifiedDirectSource3D>,
         proof: Option<&super::pbr::ValidatedMaterialSceneSource3D>,
+        reserved: Option<&mut ReservedDirectSlots3D<'_>>,
         #[cfg(any(test, feature = "test-harness"))] mut timing: Option<
             &mut super::raster::PbrPreparationTiming3D,
         >,
@@ -1520,7 +2101,16 @@ impl DirectSource3D {
         }
         let qualified = qualified.filter(|q| q.matches(&scene.snapshot.context, scene, origin));
         let new_qualified = if qualified.is_none() {
-            Some(self.qualify_geometry(scene, origin)?)
+            Some(match reserved {
+                Some(reserved) => self.qualify_slots(
+                    scene,
+                    origin,
+                    reserved,
+                    #[cfg(any(test, feature = "test-harness"))]
+                    timing.as_deref_mut(),
+                )?,
+                None => self.qualify_geometry(scene, origin)?,
+            })
         } else {
             None
         };
@@ -1530,8 +2120,7 @@ impl DirectSource3D {
             .expect("qualified source geometry");
         let k = self.meters_per_scene_unit;
         let source_corners = geometry.source_corners;
-        let triangles = &geometry.triangles;
-        let metric_intervals = &geometry.metric_intervals;
+        let triangles = || geometry.geometry.triangles();
         #[cfg(any(test, feature = "test-harness"))]
         if let Some(c) = clock.as_mut() {
             c.mark(DirectProjectionClock3D::BASIS);
@@ -1589,7 +2178,7 @@ impl DirectSource3D {
             if let Some(c) = clock.as_mut() {
                 c.mark(DirectProjectionClock3D::OTHER);
             }
-            for triangle in triangles {
+            for triangle in triangles() {
                 reset_clip::<REUSE_CLIP>(&mut polygon, triangle);
                 for plane in 0..6 {
                     clip_current::<REUSE_CLIP>(&mut polygon, &mut clip_scratch, |p| {
@@ -1617,7 +2206,7 @@ impl DirectSource3D {
             }
             #[cfg(any(test, feature = "test-harness"))]
             {
-                receiver_triangles += triangles.len();
+                receiver_triangles += source_corners / 3;
                 if let Some(c) = clock.as_mut() {
                     c.mark(DirectProjectionClock3D::RECEIVERS);
                 }
@@ -1641,7 +2230,7 @@ impl DirectSource3D {
                         "directional source storage",
                         "frustum corner count overflow",
                     ))?);
-                points.extend(triangles.iter().flatten().copied());
+                points.extend(triangles().flatten().copied());
                 for depth in [start, end] {
                     let y = match view.projection() {
                         Projection3::Perspective(p) => {
@@ -1737,8 +2326,7 @@ impl DirectSource3D {
                     };
                     #[cfg(test)]
                     let mut corners = [[0.0; 2]; 8];
-                    let mut certified = true;
-                    for group in metric_intervals.chunks(3 * DEPTH_GROUP_TRIANGLES) {
+                    let mut certified = geometry.geometry.all_depth_groups(|group| {
                         let result = if GROUPS {
                             triangle_group_depth_certificate(
                                 row,
@@ -1776,15 +2364,12 @@ impl DirectSource3D {
                                 "group hull changed depth truth or first rejected triangle"
                             );
                         }
-                        if result.is_err() {
-                            certified = false;
-                            break;
-                        }
-                    }
+                        result.is_ok()
+                    });
                     if certified {
                         // All eight view-frustum corners retain the original
                         // conversion, dot predicate and visitation order.
-                        for (_i, point) in points[metric_intervals.len()..].iter().enumerate() {
+                        for (_i, point) in points[source_corners..].iter().enumerate() {
                             #[cfg(any(test, feature = "test-harness"))]
                             {
                                 hull_counts[3] += 1;
@@ -1883,7 +2468,7 @@ impl DirectSource3D {
         for (p, point) in self.points.iter().enumerate() {
             light.points[p] = pack_point(point)?;
             let pos = (point64(point.position) - point64(origin)) * k;
-            for triangle in triangles {
+            for triangle in triangles() {
                 // The closest source triangle point bounds every displaced tap:
                 // d_major_i>=d/sqrt(3). This geometric proof includes interiors.
                 let min = closest_triangle_squared(*triangle, pos);
@@ -1929,7 +2514,7 @@ impl DirectSource3D {
             let pos = (point64(spot.point.position) - point64(origin)) * k;
             let (right, up) = basis(axis)?;
             let tan = spot.outer_radians.tan();
-            for triangle in triangles {
+            for triangle in triangles() {
                 reset_clip::<REUSE_CLIP>(&mut polygon, triangle);
                 for plane in 0..5 {
                     clip_current::<REUSE_CLIP>(&mut polygon, &mut clip_scratch, |p| {
@@ -1963,7 +2548,7 @@ impl DirectSource3D {
                 1.0 / tan,
             ))?;
             let projector = glam::Mat4::from_cols_array_2d(&packed);
-            for triangle in triangles {
+            for triangle in triangles() {
                 reset_clip::<REUSE_CLIP>(&mut polygon, triangle);
                 for plane in 0..6 {
                     clip_current::<REUSE_CLIP>(&mut polygon, &mut clip_scratch, |p| {
@@ -2033,7 +2618,7 @@ impl DirectSource3D {
         if let (Some(clock), Some(timing)) = (clock, timing) {
             clock.finish(
                 timing,
-                triangles.len(),
+                source_corners / 3,
                 receiver_triangles,
                 cascades,
                 [

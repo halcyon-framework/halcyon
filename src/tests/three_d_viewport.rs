@@ -79,8 +79,10 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
         let surface = metrics.surface_id;
         let steady = pixels * (20 * n + 16) + POOL_BYTES;
         let mut previous_binding = None::<crate::renderer::image_binding::ImageBinding>;
-        for (step, (view_revision, swaps)) in
-            [(1, 1), (2, 2), (2, 3), (2, 3)].into_iter().enumerate()
+        let mut previous_direct = None;
+        for (step, (view_revision, swaps)) in [(1, 1), (2, 2), (2, 3), (2, 4), (2, 4)]
+            .into_iter()
+            .enumerate()
         {
             if step == 2 {
                 let old = fixture.placements.clone();
@@ -99,6 +101,10 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
                 );
                 scene = fixture.scene(&context, samples, 2).unwrap();
             }
+            if step == 3 {
+                scene = fixture.scene(&context, samples, 3).unwrap();
+            }
+            viewport.set_pbr_timing_for_test(true);
             if step > 0 {
                 assert_eq!(
                     viewport
@@ -108,7 +114,7 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
                             camera(true),
                         )
                         .unwrap(),
-                    step != 3,
+                    step != 4,
                 );
             }
             r024_prepare(&mut viewport, &metrics);
@@ -117,6 +123,25 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
             assert!(charged.1 == steady || charged.1 == steady + POOL_BYTES);
             assert_eq!(viewport.hdr_swaps_for_test(surface), swaps);
             let direct = viewport.direct_proof_for_test(surface).unwrap();
+            let timing = viewport.pbr_timing_for_test().unwrap().raster;
+            assert_eq!(
+                (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+                match step {
+                    2 => (OCCURRENCES - 1, 1),
+                    3 => (OCCURRENCES, 0),
+                    _ => (0, 0),
+                }
+            );
+            if let Some(prior) = previous_direct.as_ref() {
+                assert_eq!(direct.same_source_basis(prior), matches!(step, 1 | 4));
+                assert_eq!(direct.pool_identity == prior.pool_identity, step == 4);
+            }
+            if matches!(step, 2 | 3) {
+                assert_eq!(
+                    viewport.assert_direct_full_parity_for_test(surface),
+                    (6_480, 19_440)
+                );
+            }
             assert_eq!(direct.faces, [0, 1, 2]);
             assert_eq!(direct.passes_encoded, 3);
             assert_eq!(direct.primary_and_face_bytes.len(), OCCURRENCES);
@@ -145,7 +170,7 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
                     prior.identity().texture_id(),
                     binding.identity().texture_id()
                 );
-                if step == 3 {
+                if step == 4 {
                     assert_eq!(prior.identity(), binding.identity());
                 } else {
                     assert!(binding.identity().generation() > prior.identity().generation());
@@ -162,7 +187,17 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
                 usage.resident_texture_bytes,
                 usage.retained_cpu_descriptor_bytes,
             );
+            println!(
+                "r025_floor_slots N{n} step={step} reused={} rebuilt={} incoming_cpu={} seed_cpu={} retained_cpu={} peak_retained_cpu={}",
+                timing.direct_slots_reused,
+                timing.direct_slots_rebuilt,
+                timing.direct_slot_reserved_cpu_bytes,
+                timing.direct_slot_seed_cpu_bytes,
+                dynamic.retained_cpu_bytes,
+                dynamic.retained_cpu_bytes_high_water,
+            );
             previous_binding = Some(binding);
+            previous_direct = Some(direct);
             gpu.device.poll(wgpu::PollType::Wait).unwrap();
             assert_eq!(context.target_charges_for_test(), (pixels, steady));
         }
@@ -182,6 +217,110 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
             16 * pixels,
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn r025_incremental_optional_seed_denial_preserves_full_path_and_last_good() {
+    use crate::three_d::pbr::PbrError3D;
+    use arch_floor_source::{EXTENT, FloorSource, camera};
+
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    let [w, h] = EXTENT;
+    let metrics = active_metrics(355_548, w, h, 2.0);
+    let surface = metrics.surface_id;
+    let new_floor = |context: Arc<Context3D>| {
+        let fixture = FloorSource::admit(&context).unwrap();
+        let scene = fixture.scene(&context, SampleCount3D::ONE, 1).unwrap();
+        let mut viewport = Viewport3D::new_pbr(
+            context,
+            scene.clone(),
+            Viewport3DViewRevision::new(1),
+            camera(false),
+        )
+        .unwrap();
+        viewport.set_pbr_timing_for_test(true);
+        r024_prepare(&mut viewport, &metrics);
+        (fixture, scene, viewport)
+    };
+    let baseline = Arc::new(Context3D::new(gpu.clone()).unwrap());
+    let (_, _, viewport) = new_floor(baseline.clone());
+    let seeded = viewport
+        .pbr_timing_for_test()
+        .unwrap()
+        .raster
+        .direct_slot_seed_cpu_bytes;
+    assert!(seeded > 0);
+    let charged = baseline.dynamic_state_accounting_for_test().unwrap();
+    // The seed reservation coexists with the fully reserved flat preparation.
+    let flat_peak = charged.retained_cpu_bytes_high_water - seeded;
+    drop(viewport);
+    renderer.drain_pending_image_registrations();
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_retained_dynamic_cpu_bytes = flat_peak;
+    let context = Arc::new(Context3D::with_policy(gpu.clone(), policy).unwrap());
+    let (mut fixture, scene, mut viewport) = new_floor(context.clone());
+    assert_eq!(
+        viewport
+            .pbr_timing_for_test()
+            .unwrap()
+            .raster
+            .direct_slot_seed_cpu_bytes,
+        0
+    );
+    assert_eq!(
+        viewport.assert_direct_full_parity_for_test(surface),
+        (6_480, 19_440)
+    );
+    renderer.drain_pending_image_registrations();
+    let image = viewport.target_texture_id_for_test(surface).unwrap();
+    let binding = renderer.admit_image(image).unwrap();
+    let swaps = viewport.hdr_swaps_for_test(surface);
+    let previous = viewport
+        .status_for(surface)
+        .unwrap()
+        .pbr_committed()
+        .unwrap();
+    let previous_serial = previous.request_serial();
+    assert!(previous.source().same_identity(&scene));
+
+    fixture.move_fixture();
+    let next = fixture.scene(&context, SampleCount3D::ONE, 2).unwrap();
+    viewport.set_pbr_timing_for_test(true);
+    assert!(
+        viewport
+            .request_pbr_scene(next, Viewport3DViewRevision::new(1), camera(false))
+            .unwrap()
+    );
+    viewport.prepare_custom_render(&metrics);
+    assert!(matches!(
+        viewport.material_failure_for_test(surface),
+        Some(PbrError3D::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::RetainedDynamicCpuBytes,
+            ..
+        }))
+    ));
+    let timing = viewport.pbr_timing_for_test().unwrap().raster;
+    assert_eq!(
+        (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+        (0, 0)
+    );
+    assert_eq!(viewport.hdr_swaps_for_test(surface), swaps);
+    let previous = viewport
+        .status_for(surface)
+        .unwrap()
+        .pbr_committed()
+        .unwrap();
+    assert_eq!(previous.request_serial(), previous_serial);
+    assert!(previous.source().same_identity(&scene));
+    assert!(binding.availability().is_ok());
+    println!(
+        "r025_flat_budget cap={flat_peak} denied_optional_seed={seeded} successor={:?}",
+        viewport.material_failure_for_test(surface)
+    );
 }
 
 #[test]
@@ -14845,6 +14984,7 @@ fn pbr_direct_warm_fov_encoder_abort_submit_custody_n1_n4() {
                     None,
                     None,
                     None,
+                    None,
                 )
                 .unwrap();
                 let completion = candidate
@@ -15731,10 +15871,16 @@ fn r025_actual_off_camera_opaque_mask_movement_and_six_cube_depth_orientations()
                 for (step, caster) in modes.into_iter().enumerate() {
                     let (source, view) =
                         r025_occluder_source(&context, n, kind, caster, rotation, step as u64 + 2);
+                    viewport.set_pbr_timing_for_test(true);
                     viewport
                         .set_material_source_for_test(source, Viewport3DViewRevision::new(1), view)
                         .unwrap();
                     r024_prepare(&mut viewport, &metrics);
+                    let timing = viewport.pbr_timing_for_test().unwrap().raster;
+                    assert_eq!(
+                        (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+                        (0, 0)
+                    );
                     let pixel =
                         read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu);
                     assert_eq!(pixel[3], 1.0);
@@ -15769,6 +15915,303 @@ fn r025_actual_off_camera_opaque_mask_movement_and_six_cube_depth_orientations()
                 gpu.device.poll(wgpu::PollType::Wait).unwrap();
                 assert_eq!(context.target_charges_for_test(), (0, 0));
             }
+        }
+    }
+}
+
+#[test]
+fn r025_incremental_local_lights_preserve_mask_and_near_cap_refusal_n1_n4() {
+    use crate::three_d::direct_shadow::DirectSource3D;
+    use crate::three_d::pbr::{MaterialSnapshot3D, PbrError3D};
+
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let gpu = renderer.gpu_resources();
+    let foreign_renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let foreign_gpu = foreign_renderer.gpu_resources();
+    assert!(!Arc::ptr_eq(&gpu.device, &foreign_gpu.device));
+    let foreign = Context3D::new(foreign_gpu).unwrap();
+    for n in [1, 4] {
+        for kind in [1, 2] {
+            let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+            let (base, view) =
+                r025_occluder_source(&context, n, kind, 3, Orientation3::identity(), 1);
+            let rebind = |old: &MaterialSceneSource3D,
+                          snapshot: Arc<MaterialSnapshot3D>,
+                          placements: Vec<ModelPlacement3>,
+                          revision: u64| {
+                let model = context
+                    .admit_material_model(
+                        snapshot.clone(),
+                        ModelRevision::new(revision),
+                        placements,
+                    )
+                    .unwrap();
+                let light = old.direct.as_ref().unwrap();
+                Arc::new(MaterialSceneSource3D {
+                    snapshot: snapshot.clone(),
+                    model: model.clone(),
+                    hdr: crate::three_d::hdr::HdrSource3D {
+                        revision,
+                        ..old.hdr.clone()
+                    },
+                    samples: n,
+                    direct: Some(Arc::new(DirectSource3D {
+                        identity: light.identity,
+                        revision,
+                        meters_per_scene_unit: light.meters_per_scene_unit,
+                        directional: light.directional.clone(),
+                        points: light.points.clone(),
+                        spots: light.spots.clone(),
+                        snapshot,
+                        model,
+                    })),
+                    indirect: None,
+                    observe: false,
+                })
+            };
+            let mut packets = base.snapshot.source_packets().to_vec();
+            let MaterialPacketSource3D::PbrMaterial {
+                geometry,
+                material,
+                raster,
+                ..
+            } = packets[0].clone()
+            else {
+                unreachable!()
+            };
+            let translate = |x, z| {
+                ModelPlacement3::try_new(
+                    WorldPoint3::try_new(x, 0.0, z).unwrap(),
+                    Orientation3::identity(),
+                    PositiveScale3::one(),
+                )
+                .unwrap()
+            };
+            let mut placements = vec![translate(0.0, 0.0); packets.len()];
+            // Real repeated occurrences out of view and out of light range.
+            // They are still part of every current complete caster sequence.
+            for i in 2..8 {
+                packets.push(MaterialPacketSource3D::PbrMaterial {
+                    geometry: geometry.clone(),
+                    material: material.clone(),
+                    raster,
+                    stable_ordinal: i,
+                });
+                placements.push(translate(20.0 + i as f64 * 2.0, 0.0));
+            }
+            let snapshot = context
+                .admit_material_snapshot(StructuralRevision::new(1), packets)
+                .unwrap();
+            let first = rebind(&base, snapshot.clone(), placements.clone(), 1);
+            let mut viewport = r024_viewport(context.clone(), first.clone(), view);
+            let metrics = active_metrics(938 + u64::from(kind), 32, 32, 1.0);
+            let surface = metrics.surface_id;
+            r024_prepare(&mut viewport, &metrics);
+            let occluded = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+            assert_eq!(occluded, [0.0, 0.0, 0.0, 1.0]);
+
+            placements[1] = translate(2.0, 0.0);
+            let moved = rebind(&first, snapshot.clone(), placements.clone(), 2);
+            let proof = viewport.direct_proof_for_test(surface).unwrap();
+            let origin = view.pose().translation();
+            assert!(proof.slot_preflight_for_test(&context, &first, &moved, origin));
+            let changed_origin =
+                WorldPoint3::try_new(origin.x().next_up(), origin.y(), origin.z()).unwrap();
+            assert!(!proof.slot_preflight_for_test(&context, &first, &moved, changed_origin));
+            assert!(!proof.slot_preflight_for_test(&foreign, &first, &moved, origin));
+            let mut stale = rebind(&first, snapshot.clone(), placements.clone(), 2);
+            Arc::get_mut(&mut stale).unwrap().direct = first.direct.clone();
+            assert!(matches!(
+                viewport.set_material_source_for_test(stale, Viewport3DViewRevision::new(1), view),
+                Err(PbrError3D::Direct { .. }) | Err(PbrError3D::Association(_))
+            ));
+
+            viewport.set_pbr_timing_for_test(true);
+            viewport
+                .set_material_source_for_test(moved.clone(), Viewport3DViewRevision::new(1), view)
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            assert_eq!(
+                viewport.assert_direct_full_parity_for_test(surface),
+                (16, 0)
+            );
+            let timing = viewport.pbr_timing_for_test().unwrap().raster;
+            assert_eq!(
+                (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+                (7, 1)
+            );
+            let lit = read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu);
+            assert!(lit[0] > 0.005 && lit[3] == 1.0);
+            let serial = viewport
+                .status_for(surface)
+                .unwrap()
+                .committed_material()
+                .unwrap()
+                .request_serial();
+            let swaps = viewport.hdr_swaps_for_test(surface);
+
+            placements[1] = translate(0.5, 1.0);
+            let refused = rebind(&moved, snapshot.clone(), placements.clone(), 3);
+            let full_error = refused
+                .direct
+                .as_ref()
+                .unwrap()
+                .prepare_frame(&refused, view, view.pose().translation(), 32, 32)
+                .err()
+                .expect("full near-cap refusal");
+            assert!(matches!(
+                &full_error,
+                PbrError3D::Direct {
+                    field: "point near cap" | "spot near cap",
+                    ..
+                }
+            ));
+            viewport.set_pbr_timing_for_test(true);
+            viewport
+                .set_material_source_for_test(refused, Viewport3DViewRevision::new(1), view)
+                .unwrap();
+            viewport.prepare_custom_render(&metrics);
+            assert_eq!(
+                viewport
+                    .material_failure_for_test(surface)
+                    .unwrap()
+                    .to_string(),
+                full_error.to_string()
+            );
+            let timing = viewport.pbr_timing_for_test().unwrap().raster;
+            assert_eq!(
+                (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+                (7, 1)
+            );
+            assert_eq!(viewport.hdr_swaps_for_test(surface), swaps);
+            assert_eq!(
+                viewport
+                    .status_for(surface)
+                    .unwrap()
+                    .committed_material()
+                    .unwrap()
+                    .request_serial(),
+                serial
+            );
+            assert_eq!(
+                read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu),
+                lit
+            );
+            println!(
+                "r025_local_slots N{n} kind={kind} shadow={occluded:?} lit={lit:?} refused={full_error}"
+            );
+
+            placements[1] = translate(2.0, 0.0);
+            let mut current = moved;
+            for (case, revision) in [("exposure", 4), ("bound", 5), ("light", 6), ("k", 7)] {
+                let mut next = rebind(&current, snapshot.clone(), placements.clone(), revision);
+                let next_source = Arc::get_mut(&mut next).unwrap();
+                let direct = Arc::get_mut(next_source.direct.as_mut().unwrap()).unwrap();
+                match case {
+                    "exposure" => next_source.hdr.exposure_ev = 1.0,
+                    "bound" => next_source.hdr.maximum_rgb[0] = 65.0,
+                    "light" if kind == 1 => Arc::make_mut(&mut direct.points)[0].intensity[0] = 3.5,
+                    "light" => Arc::make_mut(&mut direct.spots)[0].point.intensity[0] = 3.5,
+                    "k" => direct.meters_per_scene_unit = 1.0f64.next_up(),
+                    _ => unreachable!(),
+                }
+                viewport.set_pbr_timing_for_test(true);
+                viewport
+                    .set_material_source_for_test(
+                        next.clone(),
+                        Viewport3DViewRevision::new(1),
+                        view,
+                    )
+                    .unwrap();
+                r024_prepare(&mut viewport, &metrics);
+                let timing = viewport.pbr_timing_for_test().unwrap().raster;
+                assert_eq!(
+                    (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+                    (0, 0),
+                    "{case}"
+                );
+                assert_eq!(
+                    viewport.assert_direct_full_parity_for_test(surface),
+                    (16, 0)
+                );
+                current = next;
+            }
+            let signed_zero = translate(-0.0, 0.0);
+            assert_ne!(
+                placements[0].translation().x().to_bits(),
+                signed_zero.translation().x().to_bits()
+            );
+            placements[0] = signed_zero;
+            let next = rebind(&current, snapshot.clone(), placements.clone(), 8);
+            viewport.set_pbr_timing_for_test(true);
+            viewport
+                .set_material_source_for_test(next.clone(), Viewport3DViewRevision::new(1), view)
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            let timing = viewport.pbr_timing_for_test().unwrap().raster;
+            assert_eq!(
+                (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+                (7, 1)
+            );
+            assert_eq!(
+                viewport.assert_direct_full_parity_for_test(surface),
+                (16, 0)
+            );
+
+            let mut replacement = rebind(&next, snapshot.clone(), placements.clone(), 9);
+            Arc::get_mut(&mut replacement).unwrap().hdr.identity += 1;
+            viewport.set_pbr_timing_for_test(true);
+            viewport
+                .replace_pbr_scene(
+                    crate::three_d::PbrScene3D(replacement.clone()),
+                    Viewport3DViewRevision::new(1),
+                    view,
+                )
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            let timing = viewport.pbr_timing_for_test().unwrap().raster;
+            assert_eq!(
+                (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+                (0, 0)
+            );
+
+            let mut packets = snapshot.source_packets().to_vec();
+            packets.swap(0, 1);
+            placements.swap(0, 1);
+            let reordered = context
+                .admit_material_snapshot(StructuralRevision::new(2), packets)
+                .unwrap();
+            let next = rebind(&replacement, reordered.clone(), placements.clone(), 10);
+            viewport.set_pbr_timing_for_test(true);
+            viewport
+                .set_material_source_for_test(next.clone(), Viewport3DViewRevision::new(1), view)
+                .unwrap();
+            r024_prepare(&mut viewport, &metrics);
+            let timing = viewport.pbr_timing_for_test().unwrap().raster;
+            assert_eq!(
+                (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+                (0, 0)
+            );
+            assert_eq!(
+                viewport.assert_direct_full_parity_for_test(surface),
+                (16, 0)
+            );
+
+            let resized = active_metrics(938 + u64::from(kind), 40, 32, 1.0);
+            let next = rebind(&next, reordered, placements, 11);
+            viewport.set_pbr_timing_for_test(true);
+            viewport
+                .set_material_source_for_test(next, Viewport3DViewRevision::new(1), view)
+                .unwrap();
+            r024_prepare(&mut viewport, &resized);
+            let timing = viewport.pbr_timing_for_test().unwrap().raster;
+            assert_eq!(
+                (timing.direct_slots_reused, timing.direct_slots_rebuilt),
+                (0, 0)
+            );
+            viewport.on_unmount();
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
         }
     }
 }

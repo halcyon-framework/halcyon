@@ -873,6 +873,23 @@ pub(super) struct DynamicStorageLease3D {
     retained_cpu_bytes: u64,
 }
 
+impl DynamicStorageLease3D {
+    /// Divide an existing reservation between independently retained allocations.
+    pub(super) fn split_retained_cpu(&mut self, bytes: u64) -> Self {
+        self.retained_cpu_bytes = self
+            .retained_cpu_bytes
+            .checked_sub(bytes)
+            .expect("retained CPU allocation was preflighted");
+        Self {
+            accounting: self.accounting.clone(),
+            dynamic_storage_bytes: 0,
+            dynamic_object_capacity: 0,
+            dynamic_storage_slots: 0,
+            retained_cpu_bytes: bytes,
+        }
+    }
+}
+
 // UI-owned retirement of a CPU proof charge. The worker carries only the inert
 // ticket, never this node, lease, Context or accounting owner. One node is charged
 // and allocated at begin; retirement itself performs no allocation.

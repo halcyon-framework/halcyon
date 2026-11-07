@@ -193,7 +193,7 @@ impl FloorSource {
                 revision,
                 meters_per_scene_unit: 1.0,
                 directional: Some(PbrDirectionalLight3D {
-                    surface_to_source: DVec3::new(0.12, 0.18, -1.0).normalize().to_array(),
+                    surface_to_source: sun_direction().to_array(),
                     irradiance: [3.0; 3],
                     shadow_far_m: f64::from(SHADOW_FAR),
                 }),
@@ -229,6 +229,10 @@ impl FloorSource {
         )
         .unwrap();
     }
+}
+
+pub(super) fn sun_direction() -> DVec3 {
+    DVec3::new(0.12, 0.18, -1.0).normalize()
 }
 
 pub(super) fn camera(second: bool) -> ViewDescriptor3 {
