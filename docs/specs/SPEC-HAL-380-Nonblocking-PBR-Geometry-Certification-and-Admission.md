@@ -1107,3 +1107,94 @@ Keep all R024 Z/N/A/B/C/NormalOnly proofs, R025 original casters,
 R028's complete `1/510` domain, and R027 compatible last-good and Queue
 law. Independent S1 and producer/wire gates remain open. **KOMPLEMENT
 902.779.61 remains NOT ADMITTED.**
+
+### 8.8 Exact R44 witnesses for N Mode C exclusion
+
+**Proposed / Inactive / Non-binding.** JC retains final authority. N still requires its separate A exclusion, exact
+B KKT and d² proof, and shared F/U/H derivation and nine-pair packed check.
+Z and Legacy C retain their respective proofs. All current admission remains
+under the binding contracts.
+[R024 §18.4](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#184-proposed-nonzero-canonical-mikk-class-outside-abc)
+· [HAL370 §14.2](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#142-prepared-source-and-future-gates)
+
+**Records.** Per N triangle, R40 tag 6 carries `A(R44/schema2)` with exactly
+four unique domain/sign pairs in order: original/+T, original/−T,
+actual-packed-smooth/+T, actual-packed-smooth/−T. R44 tags 1–4 carry domain
+`u8` (0 original, 1 normalized/packed smooth), sign `u8` (0 +T, 1 −T),
+separator seed `f64[3]`, and six outward lower values `f64[6]`, respectively.
+Require a finite seed with at least one nonzero component and six finite,
+strictly positive lower values in every record. Interpret the seed as its
+exact binary64 vector at its supplied magnitude. Use the record sign
+independently of the original `tangent.w` handedness.
+Fabiana’s separate prepared proof design supplies the external framing.
+
+**Source domains.** For original triangle `t` and corner `k`, take raw
+NORMAL binary32 from the checked original vertex index and raw pinned Mikk
+xyz from signed callback slot `3*t+k`. Preserve their ordered source bits,
+including signed zeros. Apply the original-domain test directly to these
+raw triples. N refuses zero raw direction vectors and invalid signed `w`
+under its separate class checks. Reconstruct the actual normalized and
+packed smooth binary32 triples for the second domain under pinned R024
+§7.1.1 and HAL's checked normalization and packing rules before F/U/H
+substitution. Bind both domains to the same original corner order, source,
+certificate and packing revision. Verify the actual ordered packed bits,
+including signed zero, separately from `packed_direction`'s numerical
+round-trip. Reuse the checked source interpretation with A/B where the
+checks use the same values. A retains its original unit-direction test.
+[Original corner and smooth packing owner](../../src/three_d/geometry.rs#L1809-L1859)
+· [Packing check](../../src/three_d/geometry.rs#L1012-L1027)
+
+**Enclosure.** Use `FrameInterval::point` for each exact finite binary64
+seed component and `frame_points` for exact widening of each finite binary32
+triple. For the record's domain and sign `s`, check the first three bounds
+on `a·N_i` and the next three on `−a·(s*T_j)` using `frame_dot` and directed
+`FrameInterval::mul`, `add` and exact interval `neg`. The seed enters the
+dot product directly without `frame_witness`, unit normalization or epsilon.
+Require `0 < stored_lower <= verified_interval.lo` for all 24 inequalities
+on the actual vectors. A nonfinite input, overflow, unmatched source bits,
+an overstated bound or an unresolved enclosure, including a lower endpoint
+at or below zero after underflow, yields typed refusal.
+[Outward bounds](../../src/three_d/geometry.rs#L199-L218)
+· [Interval operations](../../src/three_d/geometry.rs#L803-L875)
+· [Point widening and dot](../../src/three_d/geometry.rs#L955-L976)
+· [Existing normalizing witness helper](../../src/three_d/geometry.rs#L1006-L1010)
+
+The six strict inequalities put every nontrivial nonnegative combination of
+the normal generators on the positive side of the plane through the origin
+and every such combination of the signed tangent generators on the negative
+side. Positive rescaling preserves both signs, so the cones share no nonzero
+ray. Both signs exclude parallel and antiparallel common rays in each domain.
+Affine separation of bounded hull points alone is insufficient.
+
+**Work and custody.** Each N triangle decodes four records of two `u8`
+and nine `f64` values. Its 24 three-term dots use 72 interval multiplications,
+48 interval additions, at most 12 interval sign operations and 24 lower
+validations. Each multiply has at most four endpoint products, the guarded
+exact-residual check and bounded outward steps. Each add has two endpoint
+sums and bounded residual and outward steps. Reconstruct the six smooth
+triples in the separately bounded source-interpretation stage and charge
+that shared work once. Price record decoding and framing, finite and
+nonzero checks, bit association, interval arithmetic including residuals
+and outward steps, signs, lower comparisons and cancellation. Whole-source
+cost uses the verified N count plus the separate source and roster work.
+These operation counts are inputs to a work bound.
+
+The four records occupy 296 scalar field bytes per N before R44 array and
+TLV framing. Retain them in the single immutable proof-byte Arc at checked
+roster offsets. Decode bounded records into fixed local interval scratch.
+Charge the actual proof backing, roster, source and decoded copies, metadata
+and temporary peak under §§8.5–8.7. Retained custody uses the two flat
+allocations from §8.2. The existing worker checks the proofs and passes a
+sealed O(1)-in-source-size handoff to the Context registrar.
+
+**Open S1 decisions.** Fix the C proof and verifier revision, private proof
+encoding, exact source bit identity rule, framing and offsets, finite work
+coefficients and charged peak phases, and the complete 256-operation B
+cancellation and successor boundary. Qualified controlled producer capture,
+Fabiana schema2 and coordinated HAL adoption remain separate gates. Preserve
+the proof of genuine normal-role absence and original TANGENT absence, all
+original R025 faces and casters, R028's complete original normal chain and
+`1/510` bound, and R027's compatible last-good, front and Queue law. Retain
+the existing renderer, ABI and Context ownership. A source name, triangle ID
+or failed qualification supplies no alternate admission. **KOMPLEMENT
+902.779.61 remains NOT ADMITTED.**
