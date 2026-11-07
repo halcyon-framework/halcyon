@@ -936,21 +936,42 @@ POSITION/NORMAL/UV0 and color presence, and the original proper node
 transform and checked placement under current rules. The affected triangle
 must have exact positive geometric area and exact nonzero UV determinant.
 
-Retain the complete original Mikk input and actual finished signed vec4 for
-every original indexed corner occurrence. Bind the capture to the pinned
-producer, generator version/configuration and checksum, adapter revision,
-successful complete callback and ordered input/corner correspondence. The
-Fabiana reference pin is `mikktspace 0.3.0`, default 180 degrees, with the
-nalgebra default feature, adapter revision 1 and package checksum
+Qualification originates in the actual controlled pack/source transaction.
+The qualified producer verifies the original glTF/GLB root and closure,
+genuine authored TANGENT absence and the present normal role before
+invoking pinned default-Mikk. Require successful generator return and a
+final assigned signed vec4 for every original indexed corner. Retain the
+complete original input and all final raw outputs. Bind that capture to
+the exact source and producer revisions, generator configuration and
+checksum, adapter revision, ordered input/corner correspondence and the
+separate generated-frame proof. The Fabiana reference pin is
+`mikktspace 0.3.0`, default 180 degrees, with the nalgebra default feature,
+adapter revision 1 and package checksum
 `7d0b56b403871a8f992ca626d52cc0a690d4841baea8955dc4af6304ac62f8b0`.
 Every callback output must be present, finite and signed with exact w of
 `-1` or `+1`. The declared triangle must have at least one callback whose
 xyz components are exactly zero. Preserve the exact bits of all four
 components at each of its three corners, including signed zero and the
 actual w. Preserve all other original callback records and normals.
-An asserted origin, digest or validity flag alone cannot authenticate
-the callback. Qualification of the pinned producer and the exact
-source capture remains required.
+
+The reviewed Fabiana producer setter can overwrite an occupied slot.
+Successful return and complete final assignments establish final
+coverage at pack time. The inspected producer records cannot establish
+at-most-once setter execution. The pinned emission loop describes the
+shape of a successful run. The container retains the final capture
+without a historical setter trace. A stronger multiplicity condition
+would require separate pack-time specification and checkable enforcement.
+
+Ordinary prepared opening would check source root and binding, digests,
+the exact ordered capture, configured producer and proof metadata without
+regenerating Mikk. Those checks establish structural association for
+producer-attributed data. With a hostile full-HAC rewrite and recomputed
+hashes, independently establishing historical execution would require an
+externally trusted asset-origin channel outside this S1 boundary. This
+proposal adds no signature, attestation or auxiliary service. Refuse
+provenance that cannot be qualified under the controlled producer
+boundary. A digest, declared `invocation_completed` flag, source name or
+producer claim alone cannot qualify the capture or replace HAL's checks.
 
 Retain the complete `PbrOriginalGeometry3D.signed_tangents` count. Never
 normalize an admitted exact-zero raw record or replace it with the rendered
@@ -1011,13 +1032,16 @@ packed-frame proof. For the mapped classes, bind original identity, source
 digest, all input and callback corners, producer and interpretation
 versions, derivation and checked render-corner output. Verify source
 identity, digest correspondence and complete input/callback coverage against
-the authenticated original capture. The digest alone does not establish
-callback truth. Use the existing independent HAL geometry checker and
-Context owner. Associate each raw zero with its exact zero-callback
-certificate before skipping its unit-direction check. Require all §18.4
-exclusion proofs on a nonzero-class record before checking its derived
-frame. Both classes validate the packed geometric frame independently of
-Mode C's singularity branch. Counts and original/render mapping checks
+the qualified producer's immutable original capture under §18.2. The
+existing HAL geometry checker and Context owner independently verify the
+original and render counts, exact bits and corner mapping, original
+normal and signed Mikk evidence, and class-specific frame and numerical
+proofs under the current Context and leases. Associate each raw zero with
+its exact zero-callback certificate before skipping its unit-direction
+check. Require all §18.4 exclusion proofs on a nonzero-class record
+before checking its derived frame. Both classes validate the packed
+geometric frame independently of Mode C's singularity branch. Counts and
+original/render mapping checks
 remain complete.
 [Public frame alternatives](../../src/three_d/material_api.rs#L370)
 [Complete count check](../../src/three_d/geometry.rs#L1070)
@@ -1029,11 +1053,12 @@ remain complete.
 `PbrDefaultMikkNonzeroOutOfDomainGeometricFrameV1` would be an explicit
 producer-selected source shading interpretation for an original mapped
 triangle with positive exact area, nonzero original UV determinant, and
-genuine glTF TANGENT absence. Require the same authenticated complete
-pinned default-Mikk input and callback provenance as §18.2. All three
-original xyz vectors must be finite and nonzero, each with exact w of
-`-1` or `+1`. Preserve the original smooth NORMAL and every signed Mikk
-bit, independently of the derived frame. Require all three proofs below
+genuine glTF TANGENT absence. Require the same qualified producer and
+complete pinned default-Mikk input and final callback capture under
+§18.2. All three original xyz vectors must be finite and nonzero, each
+with exact w of `-1` or `+1`. Preserve the original smooth NORMAL and
+every signed Mikk bit, independently of the derived frame. Require all
+three proofs below
 for the same triangle. Bind the raw vectors and the actual normalized
 and packed smooth candidates to the same source and checked §7.1.1
 normalization/packing revision. The packed smooth candidate used in
@@ -1090,12 +1115,12 @@ for A/B/C. This proposal selects no runtime fallback.
 ### 18.5 Invariants, refusal and future proof
 
 - **Original custody.** Retain original GLB bytes, complete original
-  attributes and indices under the source identity. Retain every signed
-  callback result actually generated on a present-mapped source, including
-  the exact raw bits. Preserve any actual authored tangent. The separately
-  qualified branch with a genuinely absent normal role, no authored
-  TANGENT and no Mikk invocation or capture has an empty original signed
-  tangent stream.
+  attributes and indices under the source identity. Retain every final
+  signed callback result for all original indexed corners of a
+  present-mapped source, including the exact raw bits. Preserve any
+  actual authored tangent. The separately qualified branch with a
+  genuinely absent normal role, no authored TANGENT and no Mikk invocation
+  or capture has an empty original signed tangent stream.
   Under the proposed private origin in [HAL380 §6](SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md#6-dual-class-complete-cpu-source-ingress-clarification),
   every original triangle keeps §7.1.4's normal-only proof through the old
   normal cone or certified packed unit-d projections at least `1/16`.
@@ -1143,7 +1168,7 @@ These are supplied evidence, not independently reproduced.
 The exact rational receipts are unavailable in the current Halcyon
 workspace. The decimal table cannot establish support, KKT, A/C exclusion
 or actual packed-frame proof. Verify the original rational receipts
-against the authenticated source and exact packed bits before claiming
+against the qualified original capture and exact packed bits before claiming
 any of the five exclusions. These triangle IDs are proof locators.
 
 After separate authority, reproduce the original refusal and triangle 151

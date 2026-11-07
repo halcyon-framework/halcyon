@@ -567,7 +567,8 @@ declarations would qualify §4.1 and require express later coordination
 with R024 §7.1.2's binding A/B/C and “no fourth guessed frame” rule.
 Their inputs are complete original mapped triangles with exact positive
 area, nonzero original UV determinant, genuine TANGENT absence and
-authenticated complete pinned default-Mikk results.
+complete final pinned default-Mikk results from the qualified producer's
+controlled pack/source transaction under R024 §18.2.
 
 - `PbrDefaultMikkZeroGeometricFrameV1` requires an exact-zero xyz vector
   at a verified original corner. Retain the raw signed bits and apply
@@ -579,7 +580,7 @@ authenticated complete pinned default-Mikk results.
   for B, and positive outward separation from both signed tangent
   hulls in both original and actual packed smooth domains for C.
 
-Keep every original attribute, index, triangle, raw signed callback
+Keep every original attribute, index, triangle, final raw signed callback
 and immutable source identity. Qualify the same original POSITION/UV
 geometric F/U/H, actual bit-identical packed frame and all nine
 outward `1/16` bounds for both classes. The renderer consumes already
@@ -592,11 +593,12 @@ The typed addition is CPU source evidence at the existing geometry owner.
 Require distinct per-triangle variants for zero versus nonzero exclusion,
 with the original data and existing A/B/C or genuine-absence records
 separate. Preserve the existing exhaustive public frame enum and geometry
-descriptor and the current Fabiana encoder. Independently verify
-source identity/digest association, complete counts and callback coverage,
-eligibility, derivation and actual packed bytes before admission. Use the
-HAL380 bounded CPU verification and Context registration boundary, with the
-existing owner, cancellation and complete immutable successor checks.
+descriptor and the current Fabiana encoder. HAL independently verifies
+source identity/digest association, complete original/render counts and
+ordered final callback coverage, eligibility, derivation and actual packed
+bytes before admission. Use the HAL380 bounded CPU verification and Context
+registration boundary, with the existing owner, cancellation and complete
+immutable successor checks.
 The original digest, producer, interpretation, certificate and geometry
 generation remain distinct. A changed interpretation advances the
 affected structural and complete source association under §4.2.
@@ -637,7 +639,11 @@ linked-writer exclusion, target/front law and zero-view behavior apply.
 Fabiana would need to adopt its prepared-recipe extension independently before ordinary prepared inspection.
 Bind the unchanged original GLB and SourceBinding to the typed derived recipe. Preserve exact render/corner association, all original records including raw zeros, and pinned callback provenance for the mapped classes. Keep the distinct typed per-triangle evidence.
 Preserve original lineage and account for each class in the prepared summary. Existing recipes retain their exact meaning. This proposal assigns no wire discriminant or parser permission.
-Ordinary prepared opening would consume the qualified immutable recipe and existing HAL checks without Mikk regeneration or implicit producer authority. Private wire records are withheld.
+
+The supplied inactive external schema keeps existing A/B/C/NormalOnly certificates and distinguishes the legacy and mapped Z/N records. Both proposed mapped classes share their common derived-frame proof. Z supplies a zero mask. N supplies its separate exclusion proofs. Bind tangent origin. The mapped DefaultMikk capture evidence is conditional and absent for genuine normal-role absence. Private wire numbers, record identifiers and format details are withheld. Existing legacy certificates cannot represent the proposed Z/N evidence.
+
+Ordinary prepared opening would verify the original root, SourceBinding, digests, exact ordered captured data, configured producer and proofs without Mikk regeneration. This verifies structural association. Live provenance originates in the qualified pack transaction under R024 §18.2. Independent proof of historical execution after a hostile full rewrite lies outside this boundary. HAL independently checks geometry, material and source certificates on admission. Canonical input/output digest preimages, symbol and generation bindings and actual producer qualification remain separate application S1 gates.
+[Capture boundary](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#182-proposed-zero-callback-source-class)
 
 Fabiana’s proposed original no-normal-role source claim remains Proposed / Inactive. Prepared use requires independent Fabiana wire adoption and producer provenance, followed by the same HAL origin and material-association checks. The proposed wire encoding is withheld.
 

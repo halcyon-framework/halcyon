@@ -96,10 +96,10 @@ The numbered prepared-source records used below are local notation for an inacti
 - **Named invariants** — INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED and INV-380-LAST-GOOD.
 - **Forbidden behavior** — Fabricated legacy proof, fallback class selection, proof bypass, unbounded proof work, a second verifier or registrar, and partial publication.
 - **Existing mechanisms inspected and reuse decision** — Reuse the private certified input, checker, HAL380 sealed handoff and controlled Context registry.
-- **Relevant external or dependent boundaries** — The source producer owns authentic Mikk capture. Fabiana prepared input and wire changes require separate FAB011/FAB021 authority.
+- **Relevant external or dependent boundaries** — The qualified source producer owns Mikk capture in the controlled pack transaction. Fabiana prepared input and wire changes require separate adoption by their source-producer owner.
 - **Test ownership and placement** — N/A for this document unit. Existing HAL geometry, admission and rendering owners retain later proof responsibility.
 - **Exact runnable verification commands and expected proof** — `git diff --check` for whitespace, `git diff --name-only` for one owned path and `git diff --unified=0 -- docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md` for an append-only diff. Verify exact prefix bytes, status, link targets and source anchors against the live readback.
-- **Output or artifact completeness boundary** — One self-contained inactive appendix. Callback authentication and bounded proof accounting still require exact owner decisions before adoption.
+- **Output or artifact completeness boundary** — One self-contained inactive appendix. Qualified producer and completed-capture evidence and bounded proof accounting still require exact owner decisions before adoption.
 - **SemVer and changelog impact** — N/A. Documentary proposal only.
 - **Git, history-rewrite, destructive, and external effects** — One verified local document commit. No history rewrite, push or destructive effects. Report to the designated PRIMARY.
 - **Out of scope** — Binding adoption, Rust and API design, producer or prepared wire changes, shader changes, source math execution, tests, GPU and native execution.
@@ -140,20 +140,39 @@ unchanged. The proposal selects no new public API name, field layout or ABI.
 
 ### 6.3 Callback evidence and class eligibility
 
-For Z and N, the producer shall generate and authenticate the completed
-pinned default-Mikk callback on the original source with genuine glTF
-TANGENT absence and a present normal role. Bind the actual original identity,
-revision and digest, whole ordered input and corner capture, pinned producer,
-generator version/configuration/checksum and adapter revision, and every
-completed signed vec4 callback result to its exact original indexed corner.
-Keep all raw bits. Every output shall be finite with exact w of `-1` or `+1`.
-HAL shall independently check the authenticated source and callback
-associations, complete ordered input and output coverage, and distinct
-interpretation and certificate versions before class verification.
-The current producer/revision/version presence gate establishes none of
-callback authenticity, completion or correspondence on its own. A flag or
-digest alone cannot substitute for that evidence.
-[Current provenance gate](../../src/three_d/geometry.rs#L1754-L1765)
+For Z and N, the qualified producer verifies the actual original glTF/GLB
+root and closure, authored TANGENT absence and the present normal role in
+the controlled pack/source transaction. Invoke pinned default-Mikk there
+and require successful return and complete final signed vec4 assignments.
+Bind original identity, revision and digest, whole ordered input and
+corner capture, producer revision, generator version/configuration/checksum,
+adapter revision, every final result at its exact indexed corner and the
+separate generated-frame proof. Keep all raw bits. Every output shall be
+finite with exact w of `-1` or `+1`. The final slots establish coverage under
+R024 §18.2 and supply no at-most-once setter evidence.
+
+Ordinary prepared opening would verify root and binding, digests, exact
+ordered captured data, configured producer and proof metadata without
+regenerating Mikk. This establishes structural association of
+producer-attributed claims. It supplies no independent historical-run
+proof against a hostile full-HAC rewrite with recomputed hashes.
+An externally trusted asset-origin channel for that stronger claim is
+outside the selected S1 boundary. No signature, attestation or auxiliary
+service is selected.
+
+HAL independently checks original and render counts, complete ordered
+input and output coverage, exact bits and corner mapping, and original
+normal and signed Mikk source conditions for the declared class. Bind
+distinct interpretation and certificate versions before the exact frame
+and numerical proofs. Retain material, Context, generation and lease
+checks and the sealed HAL-only
+verification result. The current producer/revision/version presence gate
+alone does not establish provenance or final coverage. A digest, source
+name, `invocation_completed` flag or arbitrary producer assertion cannot
+replace qualification of the controlled capture or HAL verification.
+Refuse an unqualified source.
+[Capture boundary](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#182-proposed-zero-callback-source-class)
+· [Current provenance gate](../../src/three_d/geometry.rs#L1754-L1765)
 
 - **Z.** Require at least one original callback with exactly zero xyz.
   Bind each such raw record, including signed zeros and the actual w, to
@@ -311,11 +330,15 @@ fronts and retire submitted work at the existing Queue-safe boundary.
 
 ### 6.6 Decisions before adoption and separate proof gates
 
-1. **Callback authentication.** Fix the exact accepted producer
-   qualification and authentication evidence and how HAL validates genuine
-   TANGENT absence, pinned execution and complete signed output
-   correspondence against the immutable original capture. The current tags
-   and source digest do not settle this decision.
+1. **Qualified producer and completed capture.** Fix the exact accepted
+   evidence for the qualified producer and controlled pack transaction,
+   genuine authored TANGENT absence, successful pinned execution and final
+   signed coverage, exact source/corner correspondence and revision
+   binding. Specify reader structural checks and independent HAL
+   validation at their respective owners. This is the producer evidence
+   gate referenced by §7. Historical-run verification after a hostile
+   full-HAC rewrite is outside the selected boundary and implies no
+   signature or attestation service.
 2. **Peak proof budget.** Fix finite count, operand, intermediate and work
    bounds, exact storage and scratch accounting, and the allocation
    metadata and receipt formula that permit checked producer preflight and
@@ -325,10 +348,11 @@ Independent S1 review and express adoption must coordinate R024
 §§7.1.1–7.1.2/§18, HAL370 §4.1/§14 and this HAL380 clarification of §§2 and
 2.1. Fabiana must separately qualify its provenance and adopt
 the closed prepared-source recipe and wire format for this source. The
-current encoder and prepared formats have their existing scope. Historical
-callback authentication, the exact-rational cost and implementation
-decisions under §7, and Fabiana wire and producer qualification remain
-independently unresolved. Separate HAL and Fabiana S2 units require
+current encoder and prepared formats have their existing scope. The exact
+rational cost and implementation decisions under §7 remain proposed.
+The canonical R41 digest preimages, R11/R3/R34 symbol and generation
+bindings, wire adoption and actual producer qualification remain separate
+Fabiana S1 gates. Separate HAL and Fabiana S2 units require
 their respective S1 gates. Actual original-source and CPU checks,
 N1/N4 GPU and native execution, independent S3 review and JC physical
 appearance acceptance remain distinct gates. Source and prepared Inspector
