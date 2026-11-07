@@ -4,6 +4,7 @@
 //! --run-idle-wake-native requires test-harness and observes a wake-only N4->N1 update.
 //! --run-spatial-hud-native [--samples-one] observes HAL375 on the submitted frame.
 //! --run-spatial-hud-zero-view-native [--inactive-context] observes the ordinary Plot/Label path.
+//! --run-arch-floor-native [--samples-one] measures a flat PBR floor on the macOS 2x target.
 //! Each mode uses canonical App::run.
 //! The normal test suite builds it without opening OS windows.
 
@@ -30,6 +31,10 @@ use halcyon::renderer::{
 use halcyon::utils::id::WidgetInternalId;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+#[cfg(all(target_os = "macos", feature = "test-harness"))]
+#[path = "app_frame_realization_native/arch_floor.rs"]
+mod arch_floor_native;
 
 #[cfg(feature = "test-harness")]
 #[path = "../examples/pbr_loading_presence.rs"]
@@ -3519,6 +3524,17 @@ mod native_resize {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--run-arch-floor-native") {
+        #[cfg(all(target_os = "macos", feature = "test-harness"))]
+        arch_floor_native::run(if args.iter().any(|arg| arg == "--samples-one") {
+            halcyon::three_d::SampleCount3D::ONE
+        } else {
+            halcyon::three_d::SampleCount3D::FOUR
+        });
+        #[cfg(not(all(target_os = "macos", feature = "test-harness")))]
+        panic!("--run-arch-floor-native requires macOS and test-harness");
+        return;
+    }
     if let Some(mode) = args
         .iter()
         .find_map(|arg| arg.strip_prefix("--run-resize-native="))

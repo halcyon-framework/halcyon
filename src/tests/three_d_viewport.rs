@@ -42,6 +42,148 @@ use crate::three_d::{
 };
 use crate::widgets::panel::Panel;
 
+#[cfg(target_os = "macos")]
+use crate::three_d;
+#[cfg(target_os = "macos")]
+#[path = "../../tests/app_frame_realization_native/arch_floor_source.rs"]
+mod arch_floor_source;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn hal_arch_floor_current_path_resource_custody_n1_n4() {
+    use crate::three_d::direct_shadow::POOL_BYTES;
+    use arch_floor_source::{EXTENT, FloorSource, MOVED_SLOT, OCCURRENCES, bounds, camera};
+
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let adapter = renderer.headless_adapter_for_test();
+    assert_eq!(adapter.backend, wgpu::Backend::Metal);
+    let gpu = renderer.gpu_resources();
+    assert!(gpu.device.features().is_empty());
+    println!("arch_floor_ledger_adapter {adapter:?}");
+    let [width, height] = EXTENT;
+    let pixels = u64::from(width) * u64::from(height);
+
+    for samples in [SampleCount3D::ONE, SampleCount3D::FOUR] {
+        let n = u64::from(samples.value());
+        let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+        let mut fixture = FloorSource::admit(&context).unwrap();
+        let mut scene = fixture.scene(&context, samples, 1).unwrap();
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            scene.clone(),
+            Viewport3DViewRevision::new(1),
+            camera(false),
+        )
+        .unwrap();
+        let metrics = active_metrics(355_540 + n, width, height, 2.0);
+        let surface = metrics.surface_id;
+        let steady = pixels * (20 * n + 16) + POOL_BYTES;
+        let mut previous_binding = None::<crate::renderer::image_binding::ImageBinding>;
+        for (step, (view_revision, swaps)) in
+            [(1, 1), (2, 2), (2, 3), (2, 3)].into_iter().enumerate()
+        {
+            if step == 2 {
+                let old = fixture.placements.clone();
+                fixture.move_fixture();
+                assert_eq!(
+                    old.iter()
+                        .zip(&fixture.placements)
+                        .enumerate()
+                        .filter_map(|(slot, (a, b))| (a != b).then_some(slot))
+                        .collect::<Vec<_>>(),
+                    [MOVED_SLOT],
+                );
+                assert_eq!(
+                    bounds(old[MOVED_SLOT]).1.y,
+                    bounds(fixture.placements[MOVED_SLOT]).1.y
+                );
+                scene = fixture.scene(&context, samples, 2).unwrap();
+            }
+            if step > 0 {
+                assert_eq!(
+                    viewport
+                        .request_pbr_scene(
+                            scene.clone(),
+                            Viewport3DViewRevision::new(view_revision),
+                            camera(true),
+                        )
+                        .unwrap(),
+                    step != 3,
+                );
+            }
+            r024_prepare(&mut viewport, &metrics);
+            let charged = context.target_charges_for_test();
+            assert_eq!(charged.0, pixels);
+            assert!(charged.1 == steady || charged.1 == steady + POOL_BYTES);
+            assert_eq!(viewport.hdr_swaps_for_test(surface), swaps);
+            let direct = viewport.direct_proof_for_test(surface).unwrap();
+            assert_eq!(direct.faces, [0, 1, 2]);
+            assert_eq!(direct.passes_encoded, 3);
+            assert_eq!(direct.primary_and_face_bytes.len(), OCCURRENCES);
+            assert!(
+                direct
+                    .primary_and_face_bytes
+                    .iter()
+                    .all(|bytes| *bytes == (36 * 52, 36 * 12))
+            );
+            let usage = context.resource_usage().unwrap();
+            assert_eq!(usage.resident_geometry_bytes, 36 * (52 + 12));
+            let dynamic = context.dynamic_state_accounting_for_test().unwrap();
+            assert!(dynamic.retained_cpu_bytes > 0);
+            assert!(dynamic.retained_cpu_bytes_high_water >= dynamic.retained_cpu_bytes);
+            renderer.drain_pending_image_registrations();
+            let id = viewport.target_texture_id_for_test(surface).unwrap();
+            let binding = renderer.admit_image(id).unwrap();
+            let front = viewport
+                .status_for(surface)
+                .unwrap()
+                .pbr_committed()
+                .unwrap();
+            assert!(front.source().same_identity(&scene));
+            if let Some(prior) = &previous_binding {
+                assert_eq!(
+                    prior.identity().texture_id(),
+                    binding.identity().texture_id()
+                );
+                if step == 3 {
+                    assert_eq!(prior.identity(), binding.identity());
+                } else {
+                    assert!(binding.identity().generation() > prior.identity().generation());
+                    assert!(prior.availability().is_err());
+                }
+            }
+            println!(
+                "arch_floor_ledger N{n} step={step} view={view_revision} source={:?} serial={} swaps={swaps} registration={:?} geometry={:?} materials={:?} attachments={charged:?} resident_texture_bytes={} descriptor_cpu_bytes={} dynamic={dynamic:?}",
+                scene.identity(),
+                front.request_serial(),
+                binding.identity(),
+                fixture.geometry_generation,
+                fixture.material_generations,
+                usage.resident_texture_bytes,
+                usage.retained_cpu_descriptor_bytes,
+            );
+            previous_binding = Some(binding);
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            assert_eq!(context.target_charges_for_test(), (pixels, steady));
+        }
+        viewport.prepare_custom_render(&inactive_metrics(355_540 + n, width, height));
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 16 * pixels));
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+        assert!(previous_binding.unwrap().availability().is_err());
+        drop((viewport, scene));
+        let retired = context.dynamic_state_accounting_for_test().unwrap();
+        assert_eq!(retired.retained_model_states, 0);
+        assert_eq!(retired.retained_cpu_bytes, 0);
+        println!(
+            "arch_floor_ledger N{n} retirement final_pair={} until renderer unregister, attachments=0 retained_dynamic_cpu=0",
+            16 * pixels,
+        );
+    }
+}
+
 #[test]
 fn hal375_zero_view_keeps_ordinary_clipped_pixels_and_schedule() {
     use crate::core::layout::FlexParams;
