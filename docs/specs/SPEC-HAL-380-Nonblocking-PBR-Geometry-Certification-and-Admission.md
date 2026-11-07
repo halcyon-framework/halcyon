@@ -301,3 +301,312 @@ disclose derived shading and possible faceting.
 4,500 indexed corner occurrences. This is supplied evidence, not
 independently reproduced. This appendix records no source math, test,
 GPU or native acceptance.
+
+## 7. Fixed exact-rational verification and CPU peak-cost proposal for Z/N
+
+**Proposed / Inactive / Non-binding.** This candidate supplies
+analytical bounds for §6, [R024 §18](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#18-proposed-s1--two-source-qualified-geometric-rendering-classes)
+and [HAL370 §14](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-admission-of-two-derived-source-frames).
+Sections 1–5 retain their binding scope and §6 retains its proposed status.
+This appendix supplies no admission, ABI selection or S2 grant. JC retains
+constitutional and product authority and final veto.
+
+### 7.1 Pre-Flight
+
+- **Objective** — Verify the finite arithmetic and peak-cost basis of the selected Z/N candidate for independent review.
+- **Standing objective** — Preserve faithful original source, complete proof and responsive Context admission for supported assets.
+- **Current role and delegation** — PRIMARY selects the candidate. Sole Halcyon Actual drafts the inactive appendix.
+- **Continuation disposition** — Return exact bounds and unresolved decisions for independent coordinated S1 review.
+- **Mandatory startup and authority entry chain completed** — Full Grip doctrine `70be2bffea42dcd475355e775fe8556b09cab323039403bf39e1164fe6e27ab5`, PROJECT-ENTRY, HAL002/002A, HAL309 and the exact affected SPECs and source. Prior readings were reused after exact live matches.
+- **Governing authority and status** — HAL002/002A, HAL355, adopted HAL380 §§1–5, R024, HAL370, R025, R027 and R028 govern. HAL380 §6, R024 §18 and HAL370 §14 are inactive.
+- **Authority change, if any** — None. This is a candidate for the later coordinated cost and verification decision.
+- **Target layer and existing state verified** — HAL CPU source, cost, proof and Context custody at `1abc9ea7c07fa5bb3ce28a5c495fc5e47d17f381`.
+- **Owned mechanisms and files** — This appendix in SPEC-HAL-380 only.
+- **Named invariants** — INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED and INV-380-LAST-GOOD.
+- **Forbidden behavior** — Rounded or incomplete proof, unverified counts, hidden allocation or work, synthetic source association, fallback shading and partial publication.
+- **Existing mechanisms inspected and reuse decision** — Keep the existing HAL checker, worker, sealed handoff and Context owner. Extend only the proposed proof accounting.
+- **Relevant external or dependent boundaries** — FAB021 §13 R43 supplies the nonbinding candidate operand limit. Producer authentication and prepared-wire admission are separate owner decisions.
+- **Test ownership and placement** — N/A for this document unit. Existing geometry and admission owners retain later proof responsibility.
+- **Exact runnable verification commands and expected proof** — `git diff --check` for whitespace, `git diff --name-only` for the sole path and `git diff --unified=0 -- docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md` for the append span. Verify exact prefix bytes, status, links and source anchors on readback.
+- **Output or artifact completeness boundary** — One inactive appendix with checked bit, operation and arena bounds and explicit unresolved admission and cost choices.
+- **SemVer and changelog impact** — N/A. Documentary proposal only.
+- **Git, history-rewrite, destructive, and external effects** — One verified local document commit. No history rewrite, push or destructive effects. Report to the designated PRIMARY.
+- **Out of scope** — Binding adoption, S2, public API or ABI selection, Rust, Cargo, tests, GPU, native, source generation and producer or shader changes.
+
+### 7.2 Encoded operands and exact B envelope
+
+Require nine canonical nonnegative reduced rational weights `w_i=n_i/d_i`
+with a positive denominator and one record for every ordered cross pair,
+including zero weights and off-diagonal pairs. Each numerator and denominator
+has at most 512 bytes (4,096 bits) in canonical unsigned little-endian
+encoding. The reduced zero is `0/1`. Validate lengths, canonicality, counts
+and association before dependent work. The limit is the supplied proposed
+FAB021 §13 R43 operand limit, with no wire authority granted here.
+
+For each finite packed binary32 component, write the exact value as
+`X·2^-149`. A subnormal lifts its fraction bits directly. A normal lifts
+its 24-bit significand by the raw exponent minus one, at most 253 places.
+The sign is separate and `|X| < 2^277`, including the largest finite
+component. Each of the 27 cross coordinates is `C_ik·2^-298`, where
+`C_ik` is the difference of two signed integer products. Each product is
+less than `2^554` in magnitude, hence `|C_ik| < 2^555`. These bounds use
+the full finite binary32 domain.
+
+Use the selected product-denominator order. With `L=4096`, form
+`D=∏d_i`, exact `E_i=D/d_i`, and `A_i=n_i E_i`. Check zero division
+remainders and prove `ΣA_i=D` before forming `Q_k=Σ_i A_i C_ik`.
+The largest bit counts of D, E_i and A_i are `9L`, `8L` and `9L`.
+Before the equality check the sum of A_i is less than `9·2^(9L)`, which
+takes at most 36,868 bits. After equality, nonnegative A_i bound every
+signed partial sum of Q by `D·max|C_ik|`. The product also bounds the
+LCM. The following bounds count magnitude bits.
+
+| Quantity | Derivation | Bits at most |
+|---|---|---:|
+| D and A_i | `9L` | 36,864 |
+| Q and its denominator | `q=Q/(D·2^298)`, `9L+555` and `9L+298` | 37,419 and 37,162 |
+| S | `S=Σ_k Q_k²`, three squares bounded by `2^(2·37419+2)` | 74,840 |
+| T_i | `T_i=Σ_k Q_k C_ik`, three products bounded by `2^(37419+555+2)` | 37,976 |
+| KKT sides and optional difference | `D T_i` and S, with one further bit if subtracting | 74,840 and 74,841 |
+| Unreduced d² denominator | `Δ=D²·2^596` | 74,324 |
+| Strict threshold sides | `S< D²·2^588`, equivalent to `256S<Δ` | 74,316 for the shifted right side of the first form, 74,848 for `256S` |
+
+For every ordered pair, `q·(c_i−q)=(D T_i−S)/Δ`. Compare `D T_i≥S`
+exactly, with equality for every `A_i>0`. A single ordered comparison
+suffices for the inequality and equality. This is the full KKT check, with
+no subset search, rounded comparison or elided pair. The strict threshold
+and equality with the stored reduced exact `d²` are distinct obligations.
+[Source exclusion rule](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#184-proposed-nonzero-canonical-mikk-class-outside-abc)
+
+### 7.3 Verified work ceilings and stored-distance reduction
+
+For the common-denominator calculation, use magnitude lengths rounded up
+to 64-bit limbs. An unsigned 64×64 product plus old digit and carry fits
+128 bits because `(2^64−1)^2+2(2^64−1)=2^128−1`. A 1,170-limb magnitude
+holds 74,880 bits. Store sign separately and reserve a guard limb in the
+wide working slots. These bounds include the full digit product width
+for each audited multiply.
+
+| Product stage | Calls | Schoolbook MAC ceiling |
+|---|---:|---:|
+| 27 cross coordinates, two products each | 54 | `54·5²` |
+| D, growing from one denominator to nine | 8 | `(1+…+8)·64²` |
+| A_i | 9 | `9·64·512` |
+| Q_k | 27 | `27·576·9` |
+| S | 3 | `3·585²` |
+| D² | 1 | `576²` |
+| T_i | 27 | `27·585·9` |
+| D T_i | 9 | `9·576·594` |
+| Total | 138 | 5,163,588 |
+
+The selected comparison order has at most
+`27+9+27+3+27=93` top-level add/subtract calls for cross differences,
+the weight sum, Q, S and T. This counts accumulations starting from
+zero. Forming nine KKT differences instead would add nine subtractions.
+Also price 11 result comparisons for the sum, threshold and KKT, the
+dyadic denominator and threshold shifts, sign and length work, and
+decoding and canonicality scans of 18 bounded integer fields. Each
+product of a and b limbs has at most a+b initialization writes, a carry
+write per row and an a+b scan of the result, besides the a·b MAC steps.
+Price bounded copy, shift, add/subtract and compare passes over their
+actual capped slots. The MAC total is only the multiplication term.
+
+The nine exact E_i quotients need at most `9·36,864=331,776` restoring
+division bit rounds. Each round shifts, compares and conditionally
+subtracts using a partial remainder of at most 4,097 bits (65 limbs),
+and writes one quotient bit. Price initialization, scans and all nine
+zero-remainder checks. For each reduced weight, handle zero as 0/1
+and reject two even operands. For two positive operands, a binary GCD
+round halves an even operand or replaces the larger odd operand by
+half its positive difference. The sum of their bit lengths strictly
+decreases. This gives at most `9·2·4096=73,728` rounds on at most
+64-limb values, plus the checks that the terminal gcd is one. Each
+round uses bounded parity, compare, subtract and shift operations.
+
+**Stored d² equality adds work.** The previous division and GCD counts
+price the nine weights only. They cannot price reduction of `S/Δ`.
+Before comparing the canonical numerator and denominator with the stored
+reduced pair, S=0 yields 0/1. For positive S, reduction requires
+`g=gcd(S,Δ)` and the exact quotients `S/g` and `Δ/g`. As a sizing
+witness, a binary reduction with common powers of two extracted and
+restored takes at most `74,840+74,324=149,164` additional rounds. Each
+halving or half-difference decreases the sum of bit lengths. Price up to
+two shifts and a checked common-power increment, or compare, subtract
+and shift per wide round, plus the final bounded restoration shift.
+Two restoring quotient divisions add at most 149,164 bit rounds in total,
+with a partial remainder of at most 74,325 bits (1,162 limbs). Each round
+uses the same bounded shift, compare and conditional subtract. Price the
+two zero remainders and the canonical lengths and byte comparisons of
+both quotients. Their matching byte spans are at most 9,355 and 9,291
+bytes, respectively. Comparing canonical computed bytes directly requires
+no second gcd of a matching stored pair.
+
+For this analytical reduction schedule the combined ceilings are
+**222,892 GCD rounds and 480,940 division bit rounds**, with the additional
+rounds on wide operands. The multiplication total above is unchanged.
+The computed reduced operands are bounded by the respective 74,840-bit
+and 74,324-bit unreduced components. A stored pair must have an explicit
+encoded-length cap and allocation charge. These mathematical ceilings do
+not select that cap or show that a particular prepared receipt fits it.
+A different reduction, cross multiplication by stored operands or hidden
+library temporaries would require its own width, work and scratch proof.
+
+### 7.4 Arena lifetime and bounded class work
+
+One active B proof has a constructive magnitude payload of
+`8·(18·64+18·5+27·9+10·576+3·585+2·1170+4·1171)=128,192 bytes`.
+The terms cover decoded weight magnitudes, lifted components, cross
+coordinates, D and nine A_i, Q, S and Δ, and four guarded working slots.
+The following lifetime check applies to a single active record on the
+existing worker, with bounded in-place word passes and no hidden copies.
+
+- Weight gcd uses two working slots. Cross generation uses two product
+  slots. Denominator construction uses one product slot. Each E_i
+  calculation uses a quotient and a remainder while a third slot holds
+  the pre-equality weight sum. Store A_i in its named slot.
+- Q and S accumulate from one product at a time. During KKT, keep T_i,
+  its dot-product temporary and the D T_i result in three slots, with a
+  fourth available for a checked signed difference. S and Δ stay in
+  their wide slots and the threshold uses a working slot.
+- For stored d², keep S and Δ, use two mutable gcd copies, and restore the
+  gcd in a working slot. Keep that gcd while dividing S and Δ in turn
+  using one quotient and one remainder slot. Compare each quotient with
+  its immutable encoded operand before reusing the slots. This bound
+  assumes direct length and byte comparison with that input, or a copy
+  within the remaining guarded slot after checking lengths. It assumes
+  no additional full-width temporaries and no overlapping B evaluations.
+
+This proves the magnitude payload for the stated lifetime witness. Sign,
+length, carry, proof state, header, alignment and backing allocation
+capacity are separate. The integer decode slots cover the magnitude
+copies shown above. Typed decoded records, interval enclosures, immutable
+proof and source arrays and any additional conversion copies require
+their own charges. This is neither a complete peak receipt nor an actual
+stack, heap or timing measurement.
+
+Keep the legacy A/B/C and genuine-absence checks under their existing
+bounded source loops. A legacy B certificate keeps its nine packed
+pair checks. Z verifies the three original corner associations, the
+authorized exact-zero records and the common F/U/H and packing checks.
+N adds the strict original A exclusion, testing at most six normal and
+tangent cone dots for an upper bound below 3/4, and C exclusion using
+two domains by two signs, four separators with six positive bounds each.
+Each of these 24 C dots is three interval products and two additions.
+Price the finite binary64 witness and outward-enclosure work separately
+from exact B. Both Z and N verify the common F/U/H derivation, the six
+packed directions and all nine packed cross lower bounds at least 1/16.
+Current binary64 enclosures and fixed dyadic expansions have bounded
+operations. Inspection of the manifest, lock and checker identifies no
+existing exact multi-limb rational facility for this proof.
+[Intervals](../../src/three_d/geometry.rs#L803-L951)
+· [Fixed determinant](../../src/three_d/geometry.rs#L1147-L1198)
+· [Frame derivation](../../src/three_d/geometry.rs#L1421-L1544)
+· [Packed pairs](../../src/three_d/geometry.rs#L2008-L2046)
+· [Manifest](../../Cargo.toml)
+· [Lock](../../Cargo.lock)
+
+For one complete primitive, require `E_o=E_r=3t` and a mechanically
+checked roster with `t_legacy+t_Z+t_N=t`. Check a versioned total of
+`W_scan+t_legacy·W_legacy+t_Z·W_Z+t_N·(W_frame+W_A+W_C+W_B)+W_bind+W_successor`.
+W_scan covers the full source scans, W_Z covers zero association and its
+common packed frame proof, and W_B includes the wide distance reduction
+and all non-MAC terms in §7.3. W_bind and W_successor cover bounded source
+association and predecessor comparisons. Check every count, sum and
+product under the selected source and request work ceilings. The existing
+`V_o+E_o+V_r+E_r+t` count prices structural work items and cannot bound
+N by itself. Price class-specific work only from the checked type and
+complete association. An unverified low N count cannot reduce an initial
+pre-allocation bound. Fix how the additive cost boundary obtains that
+checked count without a UI source scan. Refuse malformed counts, lengths,
+unbounded intermediate work or insufficient budget before new dependent
+allocation or proof work. Check cancellation between records and within
+long arithmetic loops at fixed bounded iteration intervals. The maximum
+uninterrupted work and exact coefficients are S1 decisions.
+[Count and certificate limits](../../src/three_d/geometry.rs#L1070-L1144)
+· [CPU checkpoints](../../src/three_d/geometry_cpu.rs#L234-L270)
+· [Successor verification](../../src/three_d/geometry_cpu.rs#L329-L343)
+
+### 7.5 Producer preflight and Context escrow
+
+The current preflight enumerates seven public Arc slots and sizes fixed
+records, copies and checked frames. The sealed source enumerates nine
+CPU allocation slots. Neither price includes the proposed rational and
+interval proof storage. The additive path must have a physically
+fixed-cardinality allocation-identity inventory for its immutable inputs,
+retained proof backing and generated arrays, and a bounded temporary
+work allocation schedule. A declared limit on a variable collection of
+per-triangle Arcs does not give fixed-cardinality escrow. Count actual
+capacities, headers, padding, alignment, and proven allocation aliases
+including old and candidate sharing. Mechanically check proof counts and
+spans against the actual backing. Preserve immutable identities and
+checked scalar counts in the sealed value. UI begin and finish stay O(1)
+in source size, with no traversal of the proof records.
+[Existing input and peak accounting](../../src/three_d/geometry_cpu.rs#L126-L211)
+· [Existing sealed inventory](../../src/three_d/geometry.rs#L770-L800)
+
+For primitive j, let `I_j` be the charge of the unique caller-owned
+immutable allocations. Include the full source and render inputs, typed
+roster and certificate identities, callback and source association,
+stored rational weights and d², and required frame and C proof data.
+Let `A_j` be the additional retained charge from generated source,
+converted certificate and checked frame arrays, any retained proof copies
+and fixed lifecycle charges. An input allocation moved into the sealed
+source remains in I_j. Let `P_j` be the fixed lifecycle charge plus the
+maximum over preparation phases of all simultaneously live generated
+blocks, decode/conversion copies and scratch. Include the full retained
+phase in the maximum so `A_j≤P_j`. Charge producer-owned scratch in the
+caller baseline while live. Account for actual simultaneous phases and
+deduplicate only proven shared allocations.
+
+Under §§2.1 and 3, check `I_j+P_j≤M` and
+`B+R+P_j≤M` with checked arithmetic. B is the already charged live caller
+baseline including the applicable immutable input allocations, and R is
+earlier additional retained charge. Require the preflight and success
+receipts to use the same immutable input and proven alias account.
+On successful agreement add only A_j to R. Failure or cancellation
+creates no success debit. The subsequent normal proof gets the checked
+remainder `M−B−R`.
+
+Context escrow is independent of that receipt. Price sealed reachable
+allocations including moved inputs, custody overhead and any successor
+scratch before retaining worker references. Deduplicate against the
+eligible predecessor only where actual allocation identity proves prior
+charge. Include all live old, current, candidate, pending and in-flight
+ownership and registration overlap. Hold charges through the existing
+ticket and Queue retirement boundaries. Preserve the same worker and
+registrar, `PbrGeometryDescriptor3D`, `PbrFrameCertificate3D` and the
+existing synchronous and CPU entry semantics.
+Keep true normal absence, R025 original caster order, R028's complete
+normal domain and 1/510 floor, and R027's current front and Queue law.
+Typed refusal keeps only the compatible last-good with its original
+provenance, withdraws incompatible fronts and grants no shadow fallback
+or partial publication.
+[Begin, verify and finish](../../src/three_d/geometry_cpu.rs#L313-L442)
+· [Context escrow](../../src/three_d/context.rs#L1951-L1989)
+· [Registration charge](../../src/three_d/pbr.rs#L849-L876)
+· [R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
+· [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
+· [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
+
+### 7.6 Unclosed S1 decisions and source status
+
+Before binding S1, select the exact versioned checker schedule and
+representation, including stored-d² reduction and operand framing and
+limits. Fix the complete source and request count, byte and work ceilings,
+cancellation granularity, and the C witness and trusted outward-bound
+format and verification. Select the fixed allocation topology and exact
+peak and escrow formulas with the actual layout, overhead and lifetimes.
+The arena and loop bounds above demonstrate a conditional accounting
+basis. They do not select a library, allocate resources or certify a
+physical performance limit. Producer callback authentication remains
+separate and open under §6.6.
+
+The corrected reported triangle 258 `d²` decimal is
+`0.00065754309713464`. The decimal is evidence reporting, not the stored
+exact rational comparison. The complete five rational receipts and their
+fit to the proposed 4,096-bit limit have not been independently established
+in the Halcyon workspace. The five candidate triangles and **KOMPLEMENT
+902.779.61 remain NOT ADMITTED**. This unit checks mathematical bounds
+and documentation only. All coordinated adoption, producer and prepared
+wire, S2, independent proof and JC physical appearance gates remain
+separate. [Reported source evidence](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#185-invariants-refusal-and-future-proof)
