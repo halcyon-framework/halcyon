@@ -74,3 +74,230 @@ One HAL-owned checked formula, `geometry_cpu.rs::preparation_cost`, factors the 
 ## 5. Disposition
 
 ADOPTED / ACTIVE / BINDING S1 for this narrow measured HAL-only geometry certification/registration split. The prior immutable source and Context registry own all truth; this is NOT a new generic CPU/GPU subsystem. JC's direct ongoing mandate authorizes distinct complete Halcyon S2 implementation and independent verification. Actual owns no authority to change this ABI/worker/semantics, and must send any exact proven source contradiction to PRIMARY for an immediate owner choice while continuing unblocked existing-source work. No S3/native consumer/JC appearance PASS is inferred.
+
+## 6. Dual-class complete CPU source ingress clarification
+
+**Proposed / Inactive / Non-binding.** PRIMARY Daedalus
+selected this proposal for review in
+`HAL380-DUAL-GEOMETRIC-MIKK-ADDITIVE-CPU-INGRESS-S1-INACTIVE-CLARIFICATION-01`.
+It coordinates [R024 §18](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#18-proposed-s1--two-source-qualified-geometric-rendering-classes)
+and [HAL370 §14](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-admission-of-two-derived-source-frames).
+Sections 1–5 govern as written. This appendix grants neither admission nor
+implementation authority. JC retains constitutional and product authority and
+final veto.
+
+### 6.1 Pre-Flight
+
+- **Objective** — Specify how one complete mixed-class input could reach HAL380's existing CPU proof and Context admission.
+- **Standing objective** — Preserve faithful original source and complete, responsive PBR admission for supported assets.
+- **Current role and delegation** — PRIMARY selects the proposal. Sole Halcyon Actual drafts it for review.
+- **Continuation disposition** — Return the exact inactive appendix for independent coordinated S1 review.
+- **Mandatory startup and authority entry chain completed** — Complete Grip doctrine `70be2bffea42dcd475355e775fe8556b09cab323039403bf39e1164fe6e27ab5`, PROJECT-ENTRY, HAL002/002A, HAL309 and exact affected source and SPECs, with prior readings reused after exact current matches.
+- **Governing authority and status** — HAL002/002A control. HAL355, the adopted HAL370 and R024 clauses, R025, R027, R028 and HAL380 §§1–5 govern. The dual-class appendices are inactive.
+- **Authority change, if any** — None. The proposed addition to §§2 and 2.1 depends on independent adoption with the source-class clauses.
+- **Target layer and existing state verified** — HAL CPU geometry input, proof, checked successor and UI registration at `9b2604734d255f2523d46c9fe853c4d6fc547445`.
+- **Owned mechanisms and files** — This appendix in SPEC-HAL-380 only.
+- **Named invariants** — INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED and INV-380-LAST-GOOD.
+- **Forbidden behavior** — Fabricated legacy proof, fallback class selection, proof bypass, unbounded proof work, a second verifier or registrar, and partial publication.
+- **Existing mechanisms inspected and reuse decision** — Reuse the private certified input, checker, HAL380 sealed handoff and controlled Context registry.
+- **Relevant external or dependent boundaries** — The source producer owns authentic Mikk capture. Fabiana prepared input and wire changes require separate FAB011/FAB021 authority.
+- **Test ownership and placement** — N/A for this document unit. Existing HAL geometry, admission and rendering owners retain later proof responsibility.
+- **Exact runnable verification commands and expected proof** — `git diff --check` for whitespace, `git diff --name-only` for one owned path and `git diff --unified=0 -- docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md` for an append-only diff. Verify exact prefix bytes, status, link targets and source anchors against the live readback.
+- **Output or artifact completeness boundary** — One self-contained inactive appendix. Callback authentication and bounded proof accounting still require exact owner decisions before adoption.
+- **SemVer and changelog impact** — N/A. Documentary proposal only.
+- **Git, history-rewrite, destructive, and external effects** — One verified local document commit. No history rewrite, push or destructive effects. Report to the designated PRIMARY.
+- **Out of scope** — Binding adoption, Rust and API design, producer or prepared wire changes, shader changes, source math execution, tests, GPU and native execution.
+
+### 6.2 Complete typed input and shared owner
+
+Today the public `PbrGeometryDescriptor3D` requires one
+`PbrTriangleCertificate3D` with an existing `PbrFrameCertificate3D` on every
+triangle. The converter lowers those alternatives into the private
+`PbrCertifiedInput3D`. The current `prepare` and `cost_for_input` accept
+only the legacy descriptor. A mixed source cannot truthfully use that
+descriptor for its Z or N triangles.
+[Public types and conversion](../../src/three_d/material_api.rs#L370-L543)
+· [Private evidence](../../src/three_d/geometry.rs#L626-L682)
+· [Worker preparation](../../src/three_d/geometry_cpu.rs#L234-L270)
+
+The proposed additive preparation ingress shall take one complete immutable
+geometry input with original and render attributes, ordered indices, exact
+corner mapping and checked cost facts. One closed evidence sum shall cover
+every original triangle in source order. Each record shall bind the original
+source/node/mesh/primitive/revision, exact triangle and corner association,
+and its own certificate identity and generation. Legacy A/B/C and genuine
+normal-role absence retain their full existing meaning. Z
+(`PbrDefaultMikkZeroGeometricFrameV1`) and N
+(`PbrDefaultMikkNonzeroOutOfDomainGeometricFrameV1`) are distinct
+producer-declared alternatives with their own proofs. Fabricated OldCone,
+SourceGeometric or prepared R14 stand-ins, override maps, partial inputs and
+automatic fallback are forbidden.
+
+Both inputs shall lower to the same private certified source and triangle
+checker. The additive worker entry shall produce the existing HAL-sealed
+`PbrGeometryCpuPrepared3D` for the same Context registrar. The existing
+public descriptor and frame enum, synchronous `Context3D::admit_pbr_geometry`,
+and existing `prepare` and `cost_for_input` signatures and behavior remain
+unchanged. The proposal selects no new public API name, field layout or ABI.
+[Shared verification entry](../../src/three_d/geometry.rs#L1558-L1573)
+· [Context registrar](../../src/three_d/pbr.rs#L784-L790)
+
+### 6.3 Callback evidence and class eligibility
+
+For Z and N, the producer shall generate and authenticate the completed
+pinned default-Mikk callback on the original source with genuine glTF
+TANGENT absence and a present normal role. Bind the actual original identity,
+revision and digest, whole ordered input and corner capture, pinned producer,
+generator version/configuration/checksum and adapter revision, and every
+completed signed vec4 callback result to its exact original indexed corner.
+Keep all raw bits. Every output shall be finite with exact w of `-1` or `+1`.
+HAL shall independently check the authenticated source and callback
+associations, complete ordered input and output coverage, and distinct
+interpretation and certificate versions before class verification.
+The current producer/revision/version presence gate establishes none of
+callback authenticity, completion or correspondence on its own. A flag or
+digest alone cannot substitute for that evidence.
+[Current provenance gate](../../src/three_d/geometry.rs#L1754-L1765)
+
+- **Z.** Require at least one original callback with exactly zero xyz.
+  Bind each such raw record, including signed zeros and the actual w, to
+  its exact original triangle and corner and to its checked Z
+  evidence before both the raw `frame_unit` gate and the per-triangle
+  smooth-candidate normalization. Only those zeros are exempt from
+  normalization. Keep the raw w and all original records, verify all
+  nonzero callbacks under their required checks and never fabricate a unit
+  tangent for a zero.
+- **N.** Require all three raw xyz vectors nonzero. Bind the original
+  smooth triples and the actual normalized and packed smooth triples to
+  the same source and checked normalization/packing revision. Before
+  accepting the derived frame,
+  prove all three exclusions from R024 §18.4.
+  1. An outward upper bound strictly below `3/4` on at least one required
+     original Mode A unit normal or tangent cone dot product.
+  2. For all nine exact packed smooth crosses `c_ij = N_i × T_j`, full
+     nonnegative rational weights including zeros, with sum one and
+     `q = sum(w_ij * c_ij)`. Check all nine KKT inequalities
+     `q · (c_ij - q) >= 0` and equality on the positive support. Require
+     exact `q · q < 1/256`, which bounds the best possible Mode B
+     unit-separator lower bound strictly below `1/16`.
+  3. In each of the original and actual packed smooth domains, a finite
+     nonzero homogeneous separator for each sign `s` in `{+1,-1}`.
+     Require strictly positive outward lower bounds for every
+     `a_s · N_i` and `-a_s · (s*T_j)`. This excludes both parallel and
+     antiparallel nonzero common rays. The sign test is independent of w.
+
+Missing, stale, malformed, unresolved or ineligible evidence shall refuse
+the entire geometry. A failed search or failed legacy certificate supplies
+no eligibility.
+[Raw normalization](../../src/three_d/geometry.rs#L1767-L1781)
+· [Smooth candidate](../../src/three_d/geometry.rs#L1844-L1859)
+· [Existing C singularity check](../../src/three_d/geometry.rs#L1896-L1905)
+
+### 6.4 Shared derived frame and original source
+
+Both classes shall independently prove positive exact original face area,
+nonzero original UV determinant and nonzero in-plane projected tangent.
+Use the ordered original local binary32 POSITION and UV0 under R024 §18.3
+to derive F from the oriented face cross, U from the normalized in-plane
+projection of dPdu and H from the sign of the exact UV determinant.
+Verify bitangent orientation, the actual packed direction enclosures and
+finite norm bounds, bit-identical Fp and Up across all three render corners,
+exact packed tangent.w = H and every one of the nine outward cross
+projections at least `1/16` against the checked unit separator. This proof
+is independent of the existing Mode C eligibility witness.
+
+Retain the complete raw normal and callback streams, every original
+triangle, original winding, positions, indices, UVs and material lineage.
+Require one certificate per original triangle, one corresponding ordered
+render element per original element and exact original-to-render mapping.
+Seam expansion may duplicate render vertices with proven source
+correspondence. Refuse any epsilon substitute or removal of a present normal
+role. Keep original source revision and raw bits distinct from derived
+interpretation, certificate generation and checked render bits. The
+existing successor verifier shall compare those associations and exact
+bytes and refuse stale generations or changes behind an unchanged
+generation. A changed interpretation advances the affected structural and
+complete source associations and requires current Direct and radiance
+qualification.
+[Complete counts](../../src/three_d/geometry.rs#L1070-L1096)
+· [Corner order](../../src/three_d/geometry.rs#L1809-L1837)
+· [Frame derivation](../../src/three_d/geometry.rs#L1421)
+· [Packed proof](../../src/three_d/geometry.rs#L2008-L2046)
+· [Successor check](../../src/three_d/geometry.rs#L1681-L1740)
+
+### 6.5 Bounded preparation, successor and publication
+
+The current fixed Arc inventory, fixed certificate-size and fixed work-item
+accounting do not cover new out-of-line source, rational, KKT and separation
+proofs. Under §§2.1 and 3 the additive ingress shall deterministically
+preflight actual immutable input counts, allocation identities, bytes and
+work with checked arithmetic. Charge every original, derived, frame and
+certificate proof allocation, headers, conversion copies and temporary
+exact-arithmetic scratch. Deduplicate only actual shared allocations. Bound encoded operands,
+intermediate sizes and operation counts per proof and for the full input.
+Before allocation, check the peak of simultaneous live input, retained data,
+copies and scratch against the caller's existing limit. Preserve checked
+aggregate accounting across earlier retained preparations and the normal
+proof remainder. Preflight and the sealed success receipt shall agree on
+the same immutable input and aliases. No receipt grants Context capacity.
+Overflow, insufficient budget or an unbounded proof item shall produce a
+typed refusal before the affected work. The existing worker shall check
+cancellation between bounded items, including successor comparison.
+
+The same HAL380 handoff shall keep CPU-only prepared data, Send+Sync job and
+one-use result, and UI-only !Send Pending. UI begin and finish shall remain
+O(1) in source and proof size, using checked scalar and fixed allocation
+metadata, without proof traversal. Context shall reserve actual retained
+and successor-work charges and predecessor escrow before cloning worker
+referents. Account for simultaneous predecessor, current, candidate,
+in-flight and retiring data without releasing charges before the actual
+last use. Verify the exact previous source and generation on the worker.
+Finish shall recheck the one-use ticket, live Context, Device, predecessor
+and cancellation before registration. No Context, Device, Queue or
+controlled GPU lease crosses into worker proof.
+
+Retain the full R025 original face and caster sequence, R028's entire
+original normal-domain proof and `1/510` bound, and current R027 radiance,
+FP16 Image, front and Queue requirements. The existing PBR52 and D-only
+52+12 layouts, renderer, target and Device feature set remain unchanged.
+No new shading flag is authorized. Failure or cancellation yields a typed
+refusal and no partial registration or publication. A compatible last-good
+source/front retains its original provenance. Withdraw incompatible
+fronts and retire submitted work at the existing Queue-safe boundary.
+[Preparation cost](../../src/three_d/geometry_cpu.rs#L126-L211)
+· [Allocation inventory](../../src/three_d/geometry.rs#L770-L800)
+· [Certificate limits](../../src/three_d/geometry.rs#L1098-L1144)
+· [HAL380 handoff](../../src/three_d/geometry_cpu.rs#L313-L442)
+· [Context escrow](../../src/three_d/context.rs#L1951-L1989)
+· [R025 face stream](../../src/three_d/direct_shadow.rs#L1817-L1854)
+· [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md#6-normal-chain-correlated-domain-certificate-and-quality-limits)
+· [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
+
+### 6.6 Decisions before adoption and separate proof gates
+
+1. **Callback authentication.** Fix the exact accepted producer
+   qualification and authentication evidence and how HAL validates genuine
+   TANGENT absence, pinned execution and complete signed output
+   correspondence against the immutable original capture. The current tags
+   and source digest do not settle this decision.
+2. **Peak proof budget.** Fix finite count, operand, intermediate and work
+   bounds, exact storage and scratch accounting, and the allocation
+   metadata and receipt formula that permit checked producer preflight and
+   O(1) Context escrow. No limits or proof representation are selected here.
+
+Independent S1 review and express adoption must coordinate R024
+§§7.1.1–7.1.2/§18, HAL370 §4.1/§14 and this HAL380 clarification of §§2 and
+2.1. Fabiana must separately qualify its provenance and adopt
+the closed prepared-source recipe and wire format for this source. The
+current encoder and prepared formats have their existing scope. Only
+after the respective S1 gates may separate HAL and Fabiana S2 units be
+authorized. Actual original-source and CPU checks, N1/N4 GPU and native
+execution, independent S3 review and JC physical appearance acceptance
+remain distinct gates. Source and prepared Inspector receipts must
+disclose derived shading and possible faceting.
+
+**KOMPLEMENT 902.779.61 remains NOT ADMITTED.** The reported partition is
+1,492 A/B, 3 Z and 5 N candidates across 1,500 original triangles and
+4,500 indexed corner occurrences. This is supplied evidence, not
+independently reproduced. This appendix records no source math, test,
+GPU or native acceptance.
