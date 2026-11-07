@@ -113,6 +113,9 @@ presentation is introduced. Existing acquisition failures remain separate.
 
 Complete surfaces retain SPEC-HAL-359 ordering, contiguous text/background runs,
 clipping and scale behavior. Non-text and empty surfaces retain normal admission.
+
+**HAL375 scoped adoption, 2026-11-07.** The [first passive PBR HUD](SPEC-HAL-375-3D-Anchored-Spatial-HUD-and-Information-Connectors.md#9-adopted-first-passive-pbr-hud-profile--2026-11-07-s1) is optional until complete group admission. Finish ordinary required working-set admission under §§2–3 first and protect those glyphs. Then attempt the bounded HUD group through those same realization and atlas owners, before final UV lowering. If the group cannot be completely realized and lowered, omit that whole candidate from the schedule with a typed HUD refusal. The ordinary surface retains its actual §4 result. Once admitted the group's complete text, backgrounds and leader commands obey HAL359 and the matching HAL375 GPU gate. This exception creates no general optional text primitive and does not relax any ordinary surface failure.
+
 The new result API is additive; refusing previously silently degraded text is
 the intentional normal-behavior correction. Release the capability in the next
 Halcyon minor version with a changelog entry.

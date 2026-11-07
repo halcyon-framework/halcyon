@@ -98,6 +98,8 @@ All geometry must originate from:
 presentation values produced after SPEC-HAL-145/147 ownership resolution.
 This grants the compositor no geometry ownership.
 
+**HAL375 scoped adoption, 2026-11-07.** The existing Viewport3D layout and final-target preparation may supply the [first passive PBR HUD](SPEC-HAL-375-3D-Anchored-Spatial-HUD-and-Information-Connectors.md#9-adopted-first-passive-pbr-hud-profile--2026-11-07-s1)'s bounded derived label and leader geometry. The existing surface compiler/executor consumes it in the HAL359/360 scope with its matching private depth visibility result. The compositor owns neither projection, placement, source facts nor input.
+
 ---
 
 ## SECTION E — Allowed Operations

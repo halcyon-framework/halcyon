@@ -50,7 +50,6 @@ impl ViewBlockBytes {
         }
     }
 
-    #[cfg(test)]
     pub(crate) const fn view_projection(self) -> [[f32; 4]; 4] {
         self.view_projection
     }

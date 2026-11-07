@@ -224,6 +224,7 @@ impl SdfCompiledFrame {
 pub(crate) struct SdfRenderOutput {
     // Separate HAL381 custody, not SDF admission or a different frame owner.
     pub(super) presence: Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>,
+    pub(super) spatial_hud: Vec<Arc<crate::renderer::wgpu_renderer::spatial_hud::SpatialHudWork>>,
     pub(super) output: MultiTargetRenderOutput,
     pub(super) custody: Vec<SdfImageCpuUse>,
 }

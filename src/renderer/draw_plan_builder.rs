@@ -192,6 +192,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                     surface_id,
                     SurfaceSceneData {
                         primitives,
+                        spatial_hud_images: self.batcher.spatial_hud_images.clone(),
                         path_draws: frame_batches.paths.clone(),
                         path_clips: frame_batches.path_clips.clone(),
                         batches: frame_batches.batches.clone(),
@@ -207,6 +208,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                 surface_data.insert(
                     surface_id,
                     SurfaceSceneData {
+                        spatial_hud_images: Vec::new(),
                         primitives: Vec::new(),
                         path_draws: Vec::new(),
                         path_clips: Vec::new(),

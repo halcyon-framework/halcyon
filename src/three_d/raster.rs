@@ -1733,22 +1733,7 @@ fn material_frame_bytes(
         bytes.resize(len, 0);
         arenas.push(bytes);
     }
-    let vb = if let Some(direct) = &source.direct {
-        super::direct_shadow::metric_view(
-            view,
-            origin,
-            direct.meters_per_scene_unit,
-            width,
-            height,
-        )?
-    } else {
-        let projection = view.prepared_matrices(origin, width, height)?;
-        let camera = view.pose().translation().render_relative_to(origin)?;
-        super::appearance::ViewBlockBytes::new(
-            projection.view_projection().columns(),
-            [camera.x(), camera.y(), camera.z()],
-        )
-    };
+    let vb = pack_material_view(source, view, origin, width, height)?;
     arenas[0][..80].copy_from_slice(bytemuck::bytes_of(&vb));
     let mut object_offsets = Vec::new();
     let mut material_offsets = Vec::new();
@@ -2749,6 +2734,30 @@ impl Drop for PreparedMaterialScene3D {
 }
 
 impl PreparedMaterialScene3D {
+    pub(super) fn hud_budget_base(
+        &self,
+        capacity: Option<&MaterialCapacityBudget3D>,
+    ) -> (u64, u64) {
+        let storage = if let Some(capacity) = capacity {
+            capacity.bytes.load(std::sync::atomic::Ordering::Acquire)
+        } else {
+            self.retained().map_or(0, |r| {
+                let uniforms = &r.uniforms;
+                let direct = r
+                    .direct
+                    .as_ref()
+                    .map_or(0, |d| d.light.size() + d.transforms.size() + d.views.size());
+                let indirect = r.indirect.as_ref().map_or(0, |d| d.buffer.size());
+                uniforms.view.size()
+                    + uniforms.objects.size()
+                    + uniforms.materials.size()
+                    + direct
+                    + indirect
+            })
+        };
+        (storage, self.upload_bytes)
+    }
+
     fn retained(&self) -> Option<&MaterialGpuRetention3D> {
         self.capacity_slot
             .as_ref()
@@ -3008,8 +3017,32 @@ pub(crate) enum MaterialScenePreparation3D {
     },
 }
 
+pub(super) fn pack_material_view(
+    source: &super::pbr::MaterialSceneSource3D,
+    view: ViewDescriptor3,
+    origin: WorldPoint3,
+    width: u32,
+    height: u32,
+) -> Result<super::appearance::ViewBlockBytes, super::pbr::PbrError3D> {
+    if let Some(direct) = &source.direct {
+        return super::direct_shadow::metric_view(
+            view,
+            origin,
+            direct.meters_per_scene_unit,
+            width,
+            height,
+        );
+    }
+    let projection = view.prepared_matrices(origin, width, height)?;
+    let camera = view.pose().translation().render_relative_to(origin)?;
+    Ok(super::appearance::ViewBlockBytes::new(
+        projection.view_projection().columns(),
+        [camera.x(), camera.y(), camera.z()],
+    ))
+}
+
 impl MaterialScenePreparation3D {
-    pub(crate) fn force_scene_for_outline(&mut self) {
+    pub(crate) fn force_scene_write(&mut self) {
         match self {
             Self::New(next) => next.write_scene = true,
             Self::Dynamic { write_scene, .. } => *write_scene = true,
@@ -3208,6 +3241,7 @@ impl MaterialScenePreparation3D {
                 view,
                 origin,
                 packed,
+                upload_bytes,
                 ..
             } => {
                 let current = target.as_mut().expect("retained material target");
@@ -3215,6 +3249,7 @@ impl MaterialScenePreparation3D {
                 current.view = view;
                 current.origin = origin;
                 current.packed = packed;
+                current.upload_bytes = upload_bytes;
             }
         }
     }

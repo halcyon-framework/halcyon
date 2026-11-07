@@ -26,7 +26,7 @@ pub use geometry_cpu::{
 pub use loading_presence::{
     LoadingPresenceAssociation3D, LoadingPresenceError3D, LoadingPresenceProxy3D,
     LoadingPresenceProxyPrepared3D, LoadingPresenceRequest3D, LoadingPresenceSource3D,
-    PresentationMotionPolicy,
+    LoadingPresenceTransitionDuration3D, PresentationMotionPolicy,
 };
 pub(crate) mod math;
 mod navigation;
@@ -44,6 +44,8 @@ pub use outline::{PbrOutlineRequest3D, PbrOutlineSelection3D};
 pub(crate) mod pbr;
 mod raster;
 mod snapshot;
+pub(crate) mod spatial_hud;
+pub use spatial_hud::{PbrSpatialHud3D, PbrSpatialHudAnchor3D};
 pub(crate) mod transfer;
 mod viewport;
 

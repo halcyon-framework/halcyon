@@ -172,6 +172,8 @@ text run without a producer-supplied `ZIndex`.
 threshold or move text into another semantic surface. Internal text-run order
 under §4 and Compile/Execute ownership under §5 remain unchanged.
 
+**HAL375 scoped adoption, 2026-11-07.** Only the [first passive PBR HUD](SPEC-HAL-375-3D-Anchored-Spatial-HUD-and-Information-Connectors.md#9-adopted-first-passive-pbr-hud-profile--2026-11-07-s1) may add its fully admitted optional group to the same surface's immutable draw schedule. Its exact current viewport depth result gates the whole leader/label pair. Order the viewport Image, leaders and text by strict local Z, keeping text backgrounds contiguous and inherited clips and external order intact. Unavailable or unadmitted candidates contribute no draw commands. This does not grant another surface, an out-of-order pass or a general GPU-driven ordering API.
+
 ---
 
 ### 2.5 Closed ordinary-control-subtree order — Accepted / Binding

@@ -333,6 +333,18 @@ pub(super) fn encode_draw_commands_for_scope<'a>(
         }
 
         match command {
+            SurfaceDrawCommand::SpatialHud { leader, work, .. } => {
+                state.invalidate();
+                work.encode_draw(
+                    pass,
+                    constants,
+                    render_resources,
+                    draw_data.target.globals_offset,
+                    draw_data.target.path_clips_offset,
+                    *leader,
+                );
+                command_index += 1;
+            }
             SurfaceDrawCommand::Batch {
                 z_index,
                 batch_index,

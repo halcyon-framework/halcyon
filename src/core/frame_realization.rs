@@ -41,6 +41,8 @@ pub struct AppSurfaceRealization {
     output_produced: bool,
     submitted: bool,
     presented_called: bool,
+    #[cfg(feature = "test-harness")]
+    visible_spatial_hud_pairs: Option<u32>,
 }
 
 impl AppSurfaceRealization {
@@ -66,6 +68,11 @@ impl AppSurfaceRealization {
     /// Whether `SurfaceTexture::present` was called; not display completion.
     pub const fn presented_called(&self) -> bool {
         self.presented_called
+    }
+
+    #[cfg(feature = "test-harness")]
+    pub fn visible_spatial_hud_pairs_for_test_harness(&self) -> Option<u32> {
+        self.visible_spatial_hud_pairs
     }
 }
 
@@ -164,6 +171,11 @@ impl AppFrameAttempts {
 /// Exists only while an opted-in canonical attempt is being observed.
 pub(crate) struct AppFrameRecorder {
     receipt: AppFrameRealization,
+    #[cfg(feature = "test-harness")]
+    spatial_hud: Vec<(
+        SurfaceId,
+        Arc<crate::renderer::wgpu_renderer::spatial_hud::SpatialHudWork>,
+    )>,
 }
 
 impl AppFrameRecorder {
@@ -172,6 +184,8 @@ impl AppFrameRecorder {
         surfaces: impl Iterator<Item = SurfaceId>,
     ) -> Self {
         Self {
+            #[cfg(feature = "test-harness")]
+            spatial_hud: Vec::new(),
             receipt: AppFrameRealization {
                 attempt_id,
                 compile_outcome: AppFrameCompileOutcome::SceneUnchanged,
@@ -182,6 +196,8 @@ impl AppFrameRecorder {
                         output_produced: false,
                         submitted: false,
                         presented_called: false,
+                        #[cfg(feature = "test-harness")]
+                        visible_spatial_hud_pairs: None,
                     })
                     .collect(),
             },
@@ -192,6 +208,39 @@ impl AppFrameRecorder {
         self.receipt.compile_outcome = AppFrameCompileOutcome::Compiled;
         for surface in &mut self.receipt.surfaces {
             surface.text_realization = compiled.text_realization(surface.surface_id).copied();
+            #[cfg(feature = "test-harness")]
+            if let Some(data) = compiled.surface_compiled_data(surface.surface_id) {
+                for command in &data.draw_commands {
+                    if let crate::renderer::compiled_draw_plan::SurfaceDrawCommand::SpatialHud {
+                        leader: true,
+                        work,
+                        ..
+                    } = command
+                    {
+                        self.spatial_hud.push((surface.surface_id, work.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "test-harness")]
+    pub(crate) fn observe_submitted_hud_for_test_harness(
+        &mut self,
+        renderer: &crate::renderer::wgpu_renderer::WgpuRenderer,
+    ) {
+        let gpu = renderer.gpu_resources();
+        for (id, work) in self.spatial_hud.drain(..) {
+            let surface = self
+                .receipt
+                .surfaces
+                .iter_mut()
+                .find(|surface| surface.surface_id == id)
+                .unwrap();
+            if surface.submitted && surface.presented_called {
+                let visible = work.read_visibility_for_test(&gpu).into_iter().sum::<u32>();
+                *surface.visible_spatial_hud_pairs.get_or_insert(0) += visible;
+            }
         }
     }
 

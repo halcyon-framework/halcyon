@@ -1421,13 +1421,33 @@ impl WidgetTree {
                 .widget
                 .custom_render_participant_mut()
                 .expect("SPEC-HAL-266A: indexed widget lost its participant capability");
-            let outcome = participant.prepare_custom_render(&metrics);
+            let mut outcome = participant.prepare_custom_render(&metrics);
             if let Some(binding) = outcome.presentation_binding() {
                 presentation_bindings.publish_for_target(
                     metrics.surface_id,
                     presentation_id,
                     binding,
                 )?;
+            }
+            if let Some(viewport) = node
+                .widget
+                .as_any_mut()
+                .downcast_mut::<crate::three_d::Viewport3D>()
+            {
+                let (hud, changed) = viewport.prepare_spatial_hud_publication(
+                    &metrics,
+                    outcome
+                        .presentation_binding()
+                        .map(|binding| binding.texture_id()),
+                );
+                outcome.front_publication_changed |= changed;
+                if let Some(hud) = hud {
+                    presentation_bindings.publish_spatial_hud(
+                        presentation_id,
+                        metrics.surface_id,
+                        hud,
+                    );
+                }
             }
             aggregate.merge(outcome);
         }

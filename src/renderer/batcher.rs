@@ -821,6 +821,10 @@ impl FrameBatches {
 /// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
+    pub(crate) spatial_hud_images: Vec<(
+        crate::renderer::custom_render_pass::CustomRenderPresentationId,
+        u32,
+    )>,
     control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
     /// Flattened primitives collected during scene traversal
     primitives: Vec<FlatPrimitive>,
@@ -873,6 +877,7 @@ impl Batcher {
     /// Only `DrawPlanBuilder` within the renderer crate should create batchers.
     pub(crate) fn new() -> Self {
         Self {
+            spatial_hud_images: Vec::new(),
             control_subtree_order: None,
             primitives: Vec::new(),
             clip_stack: Vec::new(),
@@ -925,6 +930,7 @@ impl Batcher {
     pub(super) fn begin_frame(&mut self, scene_key: SceneKey) {
         self.control_subtree_order = None;
         self.primitives.clear();
+        self.spatial_hud_images.clear();
         self.clip_stack.clear();
         self.current_clip_state = ClipState::none();
         // SPEC-HAL-086 Stage 7: Clear scroll offset state
@@ -2097,6 +2103,7 @@ impl Batcher {
                     }
                 };
                 if let Some(texture_id) = texture_id {
+                    let image_index = self.primitives.len();
                     self.add_image(
                         image_node.rect,
                         texture_id,
@@ -2104,6 +2111,16 @@ impl Batcher {
                         image_node.tint,
                         image_node.z_index,
                     );
+                    if self.primitives.len() > image_index && !terminal {
+                        if let (ImageTextureSource::TargetBound(id), Some((surface, bindings))) =
+                            (image_node.texture_source, target)
+                        {
+                            if bindings.spatial_hud(id, surface).is_some() {
+                                self.spatial_hud_images
+                                    .push((id, self.primitives[image_index].order_key));
+                            }
+                        }
+                    }
                     if terminal {
                         if let Some(primitive) = self.primitives.last_mut() {
                             primitive.key.pipeline = PipelineId::CanonicalOverNeutral;

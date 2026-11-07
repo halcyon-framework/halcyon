@@ -56,6 +56,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "loading_presence_output.rs"]
 mod loading_presence_output;
+pub(crate) mod spatial_hud;
 pub(crate) use loading_presence_output::{
     PresenceFrameUse, PresenceOutput, PresenceTerminalPipeline,
 };
@@ -166,6 +167,20 @@ pub(crate) fn build_surface_draw_commands(
         });
 
     merge_ordered_surface_draw_commands(batch_commands, path_commands, text_commands.into_iter())
+}
+
+fn text_background_quad(
+    rect: RectF,
+    color: crate::core::scene::Color,
+    clip_rect: Option<RectF>,
+) -> TextQuad {
+    TextQuad {
+        pos: rect,
+        uv: RectF::new(0.0, 0.0, 1.0, 1.0),
+        color,
+        clip_rect,
+        downsample_u: -1.0,
+    }
 }
 
 /// Merge three nondecreasing effective-order command streams in O(k) total work.
@@ -817,6 +832,7 @@ pub struct GpuResources {
     pub device: std::sync::Arc<wgpu::Device>,
     pub queue: std::sync::Arc<wgpu::Queue>,
     pub format: wgpu::TextureFormat,
+    pub(crate) spatial_hud_indirect: bool,
     /// Deferred low-level texture registrations. Admitted producers queue these
     /// through their declared lifecycle, and the frame loop drains before
     /// compile without converting content. Every queued view must already yield
@@ -1276,6 +1292,7 @@ fn stage_buffer_upload_parts(
 }
 
 pub struct WgpuRenderer {
+    spatial_hud_indirect: bool,
     font_manager: crate::platform::font_manager::FontManager,
     // SPEC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
     instance: wgpu::Instance,
@@ -1661,6 +1678,7 @@ impl WgpuRenderer {
 
         Self::init_core(
             instance,
+            &adapter,
             device,
             queue,
             surface_format,
@@ -1714,6 +1732,7 @@ impl WgpuRenderer {
 
         let renderer = Self::init_core(
             instance,
+            &adapter,
             device,
             queue,
             surface_format,
@@ -1772,6 +1791,7 @@ impl WgpuRenderer {
         assert_eq!(device.features(), wgpu::Features::TIMESTAMP_QUERY);
         let mut renderer = Self::init_core(
             instance,
+            &adapter,
             Arc::new(device),
             Arc::new(queue),
             wgpu::TextureFormat::Bgra8UnormSrgb,
@@ -1790,6 +1810,7 @@ impl WgpuRenderer {
     /// No surface or window state is touched — only GPU pipeline and subsystem setup.
     fn init_core(
         instance: wgpu::Instance,
+        adapter: &wgpu::Adapter,
         device: Arc<wgpu::Device>,
         queue: Arc<wgpu::Queue>,
         surface_format: wgpu::TextureFormat,
@@ -2213,6 +2234,9 @@ impl WgpuRenderer {
             image_admission: std::sync::OnceLock::new(),
             last_batches: None,
             window_focused: true,
+            spatial_hud_indirect: adapter.get_downlevel_capabilities().flags.contains(
+                wgpu::DownlevelFlags::COMPUTE_SHADERS | wgpu::DownlevelFlags::INDIRECT_EXECUTION,
+            ),
             gpu_rounded_clips_enabled: !use_cpu_fallback, // SPEC-R-020 Stage 10+11: Disabled on fallback
             rounded_clip_aa_radius: 1.0,                  // SPEC-R-020 Stage 12: Default AA radius
             glyph_atlas,
@@ -3255,7 +3279,7 @@ impl WgpuRenderer {
         output: MultiTargetRenderOutput,
         custody: Vec<SdfImageCpuUse>,
     ) -> Result<(), SdfImageCustodyError> {
-        self.submit_and_present_after(output, custody, Vec::new(), || {})
+        self.submit_and_present_after(output, custody, Vec::new(), Vec::new(), || {})
     }
 
     pub(crate) fn submit_and_present_startup(
@@ -3273,7 +3297,7 @@ impl WgpuRenderer {
         custody: Vec<SdfImageCpuUse>,
         reveal: impl FnOnce(),
     ) -> Result<(), SdfImageCustodyError> {
-        self.submit_and_present_after(output, custody, Vec::new(), || {
+        self.submit_and_present_after(output, custody, Vec::new(), Vec::new(), || {
             self.device
                 .poll(wgpu::PollType::Wait)
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
@@ -3285,7 +3309,7 @@ impl WgpuRenderer {
         &self,
         output: SdfRenderOutput,
     ) -> Result<(), SdfFrameCustodyError> {
-        self.submit_and_present_after(output.output, output.custody, output.presence, || {})
+        self.submit_and_present_after(output.output, output.custody, output.presence, output.spatial_hud, || {})
             .map_err(Into::into)
     }
 
@@ -3294,7 +3318,7 @@ impl WgpuRenderer {
         output: SdfRenderOutput,
         reveal: impl FnOnce(),
     ) -> Result<(), SdfFrameCustodyError> {
-        self.submit_and_present_after(output.output, output.custody, output.presence, || {
+        self.submit_and_present_after(output.output, output.custody, output.presence, output.spatial_hud, || {
             self.device
                 .poll(wgpu::PollType::Wait)
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
@@ -3308,9 +3332,12 @@ impl WgpuRenderer {
         output: MultiTargetRenderOutput,
         custody: Vec<SdfImageCpuUse>,
         presence: Vec<PresenceFrameUse>,
+        spatial_hud: Vec<Arc<spatial_hud::SpatialHudWork>>,
         before_present: impl FnOnce(),
     ) -> Result<(), SdfImageCustodyError> {
         let submitted = self.submit_frame_command_with_sdf_custody(output.command_buffer, custody);
+        // HUD storage owns its Queue retirement; keep it through actual submission.
+        drop(spatial_hud);
         if !presence.is_empty() {
             // Register at the actual submit owner before presentation, including
             // a typed post-submit SDF failure. No read lease escapes early.
@@ -5083,6 +5110,7 @@ impl WgpuRenderer {
             device: self.device.clone(),
             queue: self.queue.clone(),
             format: self.surface_format,
+            spatial_hud_indirect: self.spatial_hud_indirect,
             pending_registrations: self.pending_registrations.clone(),
             pending_unregistrations: self.pending_unregistrations.clone(),
             pending_rgba8_registrations: self
@@ -6649,7 +6677,7 @@ impl WgpuRenderer {
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
     ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
     {
-        self.compile_multi_admitted(draw_plan, None, None)
+        self.compile_multi_admitted(draw_plan, None, None, None)
     }
 
     /// SPEC-HAL-024 E.5: App-owned per-target geometry readiness, without changing
@@ -6660,7 +6688,7 @@ impl WgpuRenderer {
         surfaces: &std::collections::HashSet<crate::compositor::SurfaceId>,
     ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
     {
-        self.compile_multi_admitted(draw_plan, Some(surfaces), None)
+        self.compile_multi_admitted(draw_plan, Some(surfaces), None, None)
     }
 
     pub(crate) fn compile_sdf_frame(
@@ -6668,16 +6696,23 @@ impl WgpuRenderer {
         frame: SdfFramePlan,
         surfaces: Option<&std::collections::HashSet<SurfaceId>>,
     ) -> Result<Option<SdfCompiledFrame>, wgpu::SurfaceError> {
+        self.compile_sdf_frame_with_spatial_hud(frame, surfaces, None)
+    }
+
+    pub(crate) fn compile_sdf_frame_with_spatial_hud(
+        &mut self,
+        frame: SdfFramePlan,
+        surfaces: Option<&std::collections::HashSet<SurfaceId>>,
+        bindings: Option<&crate::renderer::custom_render_prepare::CustomRenderPresentationBindings>,
+    ) -> Result<Option<SdfCompiledFrame>, wgpu::SurfaceError> {
         let SdfFramePlan { plan, mut custody } = frame;
-        let compiled = if custody.is_empty() {
-            match surfaces {
-                Some(surfaces) => self.compile_multi_for_surfaces(&plan, surfaces),
-                None => self.compile_multi(&plan),
-            }
-        } else {
-            self.compile_multi_admitted(&plan, surfaces, Some(&custody))
-        };
-        let Some(compiled) = compiled? else {
+        let Some(compiled) = self.compile_multi_admitted(
+            &plan,
+            surfaces,
+            (!custody.is_empty()).then_some(&custody),
+            bindings,
+        )?
+        else {
             return Ok(None);
         };
         custody.retain_compiled(&compiled);
@@ -6692,6 +6727,9 @@ impl WgpuRenderer {
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
         surfaces: Option<&std::collections::HashSet<crate::compositor::SurfaceId>>,
         sdf_custody: Option<&SdfSceneCustody>,
+        spatial_hud_bindings: Option<
+            &crate::renderer::custom_render_prepare::CustomRenderPresentationBindings,
+        >,
     ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
     {
         use crate::compositor::Contracted;
@@ -6808,6 +6846,49 @@ impl WgpuRenderer {
             #[cfg(not(debug_assertions))]
             let _ = rasterizations;
         }
+        let mut hud_candidates = HashMap::<SurfaceId, Vec<spatial_hud::HudTextCandidate>>::new();
+        let mut hud_refusals = HashMap::<SurfaceId, Vec<crate::three_d::PbrSourceError3D>>::new();
+        if let Some(bindings) = spatial_hud_bindings {
+            for surface in output_surfaces.iter().copied() {
+                let Some(scene) = draw_plan.surface_data.get(&surface.id) else {
+                    continue;
+                };
+                if scene.spatial_hud_images.is_empty()
+                    || !text_demands[&surface.id].outcome().is_complete()
+                {
+                    continue;
+                }
+                let scale = self.multi_targets.scale_factor(surface.id).unwrap_or(1.0);
+                for &(id, order_key) in &scene.spatial_hud_images {
+                    if scene
+                        .spatial_hud_images
+                        .iter()
+                        .filter(|(other, _)| *other == id)
+                        .count()
+                        != 1
+                    {
+                        continue;
+                    }
+                    let (Some(hud), Some(image)) = (
+                        bindings.spatial_hud(id, surface.id),
+                        scene
+                            .primitives
+                            .iter()
+                            .find(|primitive| primitive.order_key == order_key),
+                    ) else {
+                        continue;
+                    };
+                    match self.admit_spatial_hud_text(hud, image, scale, &mut protected) {
+                        Ok(candidate) => hud_candidates
+                            .entry(surface.id)
+                            .or_default()
+                            .push(candidate),
+                        Err(error) => hud_refusals.entry(surface.id).or_default().push(error),
+                    }
+                }
+            }
+        }
+        let mut hud_commands = HashMap::<SurfaceId, Vec<SurfaceDrawCommand>>::new();
         if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
             self.pipeline_generation += 1;
             self.last_atlas_texture_id = self.glyph_atlas.texture_id;
@@ -7122,6 +7203,17 @@ impl WgpuRenderer {
                 };
                 let text_realization =
                     SurfaceTextRealization::new(surface_id, self.frame_epoch, demand.outcome());
+                if text_realization.outcome().is_complete() {
+                    for candidate in hud_candidates.remove(&surface_id).into_iter().flatten() {
+                        match self.compile_spatial_hud(candidate, physical_size, scale_factor) {
+                            Ok(Some(commands)) => {
+                                hud_commands.entry(surface_id).or_default().extend(commands)
+                            }
+                            Ok(None) => {}
+                            Err(error) => hud_refusals.entry(surface_id).or_default().push(error),
+                        }
+                    }
+                }
                 let text_quad_offset = global_text_quad_offset;
                 let text_quad_count = text_quads.len() as u32;
                 let path_draw_offset = global_path_draw_offset;
@@ -7278,6 +7370,7 @@ impl WgpuRenderer {
                 surface_data.insert(
                     surface_id,
                     SurfaceCompiledData {
+                        spatial_hud_refusals: hud_refusals.remove(&surface_id).unwrap_or_default(),
                         text_realization,
                         frame_batches,
                         text_quads,
@@ -7307,6 +7400,7 @@ impl WgpuRenderer {
                 surface_data.insert(
                     surface_id,
                     SurfaceCompiledData {
+                        spatial_hud_refusals: Vec::new(),
                         text_realization: SurfaceTextRealization::new(
                             surface_id,
                             self.frame_epoch,
@@ -7431,6 +7525,18 @@ impl WgpuRenderer {
             let text_commands = std::mem::take(&mut surface_compiled.draw_commands);
             surface_compiled.draw_commands =
                 build_surface_draw_commands(&surface_compiled.frame_batches, text_commands);
+            if let Some(mut commands) = hud_commands.remove(&target.surface_id) {
+                commands.sort_by(|a, b| {
+                    a.order()
+                        .cmp(b.order())
+                        .then_with(|| a.tie_rank().cmp(&b.tie_rank()))
+                });
+                surface_compiled.draw_commands = merge_ordered_surface_draw_commands(
+                    std::mem::take(&mut surface_compiled.draw_commands).into_iter(),
+                    commands.into_iter(),
+                    std::iter::empty(),
+                );
+            }
         }
 
         // ========================================================================
@@ -7698,18 +7804,16 @@ impl WgpuRenderer {
             let quad_start = text_quads.len() as u32;
             let current_clip = (!prim.clip_state.is_none()).then_some(prim.clip_state.rect);
             for bg in backgrounds {
-                text_quads.push(TextQuad {
-                    pos: RectF::new(
+                text_quads.push(text_background_quad(
+                    RectF::new(
                         position.x + bg.x_offset,
                         position.y + bg.y_offset,
                         bg.width,
                         bg.height,
                     ),
-                    uv: RectF::new(0.0, 0.0, 1.0, 1.0),
-                    color: bg.color,
-                    clip_rect: current_clip,
-                    downsample_u: -1.0,
-                });
+                    bg.color,
+                    current_clip,
+                ));
             }
             let quad_params = GlyphToQuadParams {
                 origin_phys_x: (position.x * scale_factor).floor(),
@@ -7875,6 +7979,14 @@ impl WgpuRenderer {
             text_index_buffer: self.text_index_buffer.as_ref(),
         };
 
+        for command in &surface_compiled.draw_commands {
+            if let SurfaceDrawCommand::SpatialHud {
+                leader: true, work, ..
+            } = command
+            {
+                work.encode_visibility(&mut encoder);
+            }
+        }
         RenderGraph::execute(&graph, &mut encoder, draw_data, render_resources, buffers)
             .expect("SPEC-HAL-084: RenderGraph execution failed");
         Some(encoder.finish())
@@ -8037,6 +8149,20 @@ impl WgpuRenderer {
     ) -> Result<Vec<SdfRenderOutput>, SdfFrameCustodyError> {
         let SdfCompiledFrame { plan, custody } = frame;
         let presence = plan.presence.clone();
+        let mut spatial_hud = std::collections::HashMap::new();
+        for (&surface, data) in &plan.surface_data {
+            for command in &data.draw_commands {
+                if let SurfaceDrawCommand::SpatialHud {
+                    leader: true, work, ..
+                } = command
+                {
+                    spatial_hud
+                        .entry(surface)
+                        .or_insert_with(Vec::new)
+                        .push(work.clone());
+                }
+            }
+        }
         // Retained CPU references stay alive through all command encoding. A
         // failed/skipped target has no output; its queued use cancels normally.
         let outputs = self.render_multi_owned(plan);
@@ -8049,6 +8175,7 @@ impl WgpuRenderer {
                         .get(&output.surface_id)
                         .cloned()
                         .unwrap_or_default(),
+                    spatial_hud: spatial_hud.remove(&output.surface_id).unwrap_or_default(),
                     output,
                     custody: uses,
                 })

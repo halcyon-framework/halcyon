@@ -43,6 +43,132 @@ use crate::three_d::{
 use crate::widgets::panel::Panel;
 
 #[test]
+fn hal375_canonical_depth_sample_usage_n1_n4() {
+    let (renderer, _, _) = setup(PolicyLimits3D::conservative()).expect("actual Metal renderer");
+    let gpu = renderer.gpu_resources();
+    assert!(gpu.device.features().is_empty());
+    let usages = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    let format = wgpu::TextureFormat::Depth32Float;
+    let capabilities = format.guaranteed_format_features(gpu.device.features());
+    assert!(capabilities.allowed_usages.contains(usages));
+    for n in [1, 4] {
+        assert!(capabilities.flags.sample_count_supported(n));
+        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let depth = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("HAL375 exact canonical depth format and usage"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: n,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: usages,
+            view_formats: &[],
+        });
+        let view = depth.create_view(&Default::default());
+        let depth_type = if n == 1 {
+            "texture_depth_2d"
+        } else {
+            "texture_depth_multisampled_2d"
+        };
+        let sample = if n == 1 { "0" } else { "i32(i)" };
+        let source = format!(
+            r#"
+@group(0) @binding(0) var depth: {depth_type};
+@group(0) @binding(1) var<storage, read_write> output: array<f32>;
+@compute @workgroup_size(1) fn main() {{
+    for (var i = 0u; i < {n}u; i += 1u) {{
+        output[i] = textureLoad(depth, vec2<i32>(0), {sample});
+    }}
+}}
+"#
+        );
+        let module = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("HAL375 actual depth loads"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+        let pipeline = gpu
+            .device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("HAL375 sampled depth feasibility"),
+                layout: None,
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        let size = u64::from(n) * 4;
+        let output = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let binding = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: output.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("HAL375 real depth producer"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.625),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        }));
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &binding, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
+        let error = pollster::block_on(gpu.device.pop_error_scope());
+        assert!(error.is_none(), "N{n} depth usage/load refused: {error:?}");
+        let submission = gpu.queue.submit(Some(encoder.finish()));
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        slice.map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
+        gpu.device
+            .poll(wgpu::PollType::wait_for(submission))
+            .unwrap();
+        rx.recv().unwrap().unwrap();
+        let bytes = slice.get_mapped_range();
+        let depths: &[f32] = bytemuck::cast_slice(&bytes);
+        assert_eq!(depths, &vec![0.625; n as usize]);
+        eprintln!("HAL375 actual Metal Features::empty N{n} Depth32Float loads {depths:?}");
+    }
+}
+
+#[test]
 fn hal374_actual_private_programs_n1_n4() {
     let (_renderer, context, _) =
         setup(PolicyLimits3D::conservative()).expect("actual Metal renderer");
@@ -476,6 +602,15 @@ fn hal374_half(v: u16) -> f32 {
 }
 
 fn hal374_flat_source(context: &Context3D, n: u32, mask: bool) -> crate::three_d::PbrScene3D {
+    flat_pbr_fixture(context, n, mask.then_some((1.0, 0.0, 1.0)), false)
+}
+
+fn flat_pbr_fixture(
+    context: &Context3D,
+    n: u32,
+    mask: Option<(f32, f64, f32)>,
+    shared_occurrence: bool,
+) -> crate::three_d::PbrScene3D {
     use crate::three_d::*;
     let id = PbrOriginalIdentity3D {
         source: 374400,
@@ -556,9 +691,26 @@ fn hal374_flat_source(context: &Context3D, n: u32, mask: bool) -> crate::three_d
         )
         .unwrap(),
     ];
-    if mask {
+    if shared_occurrence {
+        packets.push(PbrDrawPacket3D {
+            geometry: geometry.clone(),
+            material: packets[0].material.clone(),
+            raster: RasterMode::SingleSided,
+            stable_ordinal: 727,
+        });
+        placements.push(
+            ModelPlacement3::try_new(
+                WorldPoint3::try_new(0.55, 0.0, 0.125).unwrap(),
+                Orientation3::identity(),
+                PositiveScale3::try_new(0.25, 0.25, 0.25).unwrap(),
+            )
+            .unwrap(),
+        );
+    }
+    if let Some((opacity, y, height)) = mask {
         let mut descriptor = PbrMaterialDescriptor3D::new(374411, 1, PbrSamplingFamily3D::V1);
         descriptor.alpha_mode = PbrAlphaMode3D::Mask;
+        descriptor.base_rgba[3] = opacity;
         let material = context.admit_pbr_material(descriptor, None).unwrap();
         packets.push(PbrDrawPacket3D {
             geometry,
@@ -568,9 +720,9 @@ fn hal374_flat_source(context: &Context3D, n: u32, mask: bool) -> crate::three_d
         });
         placements.push(
             ModelPlacement3::try_new(
-                WorldPoint3::try_new(0., 0., 1.).unwrap(),
+                WorldPoint3::try_new(0., y, 1.).unwrap(),
                 Orientation3::identity(),
-                PositiveScale3::one(),
+                PositiveScale3::try_new(height, height, height).unwrap(),
             )
             .unwrap(),
         );
@@ -608,6 +760,503 @@ fn hal374_flat_view() -> ViewDescriptor3 {
             .unwrap()
             .into(),
     )
+}
+
+#[test]
+fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
+    use crate::core::math::Point;
+    use crate::core::scene::{Color, TextNode};
+    use crate::renderer::compiled_draw_plan::SurfaceDrawCommand;
+    use crate::renderer::sdf_frame_custody::SdfFramePlan;
+    use crate::three_d::PbrSpatialHudAnchor3D;
+    use std::num::NonZeroU64;
+
+    for (samples, scale, mask, expected) in [
+        (1, 1.0, (1.0, 0.0, 1.0), [1, 1, 0, 0, 0]),
+        (4, 2.0, (1.0, 0.0, 1.0), [1, 1, 0, 0, 0]),
+        (1, 1.0, (0.0, 0.0, 1.0), [1, 1, 1, 1, 1]),
+        (4, 1.25, (0.0, 0.0, 1.0), [1, 1, 1, 1, 1]),
+        // At 600 logical pixels high and a 4-unit vertical view the thin
+        // foreground Mask spans y≈297. Anchor y=300, label ends at y=294.
+        (1, 1.0, (1.0, 0.02, 0.009), [1, 1, 0, 1, 1]),
+        (4, 1.25, (1.0, 0.02, 0.009), [1, 1, 0, 1, 1]),
+    ] {
+        let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
+        let gpu = renderer.gpu_resources();
+        assert!(gpu.device.features().is_empty());
+        let scene = flat_pbr_fixture(&context, samples, Some(mask), true);
+        let anchor = |id, packet_slot, x, y, z, text| PbrSpatialHudAnchor3D {
+            label_id: NonZeroU64::new(id).unwrap(),
+            packet_slot,
+            world: WorldPoint3::try_new(x, y, z).unwrap(),
+            text: Arc::from(text),
+        };
+        let anchors = [
+            anchor(1, 0, -0.55, 0.2, 2.0, "Original"),
+            anchor(2, 1, 0.55, 0.2, 2.0, "Shared mesh"),
+            anchor(3, 0, 0.0, 0.0, 0.5, "Blocked"),
+            anchor(4, 2, 0.55, -0.40, 1.0, "Depth tie"),
+            // Anchor and leader are below the full Mask. Only the label box crosses it.
+            anchor(5, 1, -0.55, -1.08, 0.5, "Box blocked"),
+        ];
+        assert!(
+            context
+                .admit_pbr_spatial_hud(&scene, &[anchors[0].clone(), anchors[0].clone()])
+                .is_err()
+        );
+        assert!(
+            context
+                .admit_pbr_spatial_hud(&scene, &[anchor(6, 3, 0.0, 0.0, 2.0, "Bad slot")])
+                .is_err()
+        );
+        assert!(
+            context
+                .admit_pbr_spatial_hud(&scene, &[anchor(6, 0, 0.0, 0.0, 2.0, "Two\nlines")])
+                .is_err()
+        );
+        let hud = context.admit_pbr_spatial_hud(&scene, &anchors).unwrap();
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            scene.clone(),
+            Viewport3DViewRevision::new(1),
+            hal374_flat_view(),
+        )
+        .unwrap();
+        assert!(viewport.request_pbr_spatial_hud(Some(hud.clone())).unwrap());
+        assert!(!viewport.request_pbr_spatial_hud(Some(hud.clone())).unwrap());
+        let rect = RectF::new(0.0, 0.0, 800.0, 600.0);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        let w = (rect.width * scale) as u32;
+        let h = (rect.height * scale) as u32;
+        renderer
+            .register_headless_render_target(surface, (w, h), scale)
+            .unwrap();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(viewport), None, 0);
+        let mut harness = RetainedSceneTestHarness::new();
+        let theme = Theme::default();
+        let icons = IconRegistry::new(&[]);
+        let mut render = |renderer: &mut WgpuRenderer, tree: &mut WidgetTree| {
+            let frame = harness.frame_with_custom_render_target(
+                tree,
+                root,
+                Constraints::tight(rect.size()),
+                &theme,
+                renderer.text_engine_mut(),
+                &icons,
+                CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(w, h), scale).unwrap(),
+            );
+            renderer.drain_pending_image_registrations();
+            let mut data = SceneGraph::new();
+            data.root = frame.scene_root;
+            data.root.push(SceneNode::Text(TextNode {
+                binding: None,
+                position: Point::new(20.0, 24.0),
+                text: "Ordinary text".into(),
+                font_size: 13.0,
+                color: Color::WHITE,
+                z_index: LAYER_CONTENT + 3,
+                backgrounds: Vec::new(),
+                key: None,
+            }));
+            let bindings = harness.custom_render_presentation_bindings();
+            let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+                &std::collections::HashMap::from([(surface, data)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                bindings,
+                |_| scale,
+                0,
+            );
+            renderer.advance_frame();
+            renderer
+                .compile_sdf_frame_with_spatial_hud(
+                    SdfFramePlan::new(plan, Default::default()),
+                    None,
+                    Some(bindings),
+                )
+                .unwrap()
+                .unwrap()
+        };
+        let compiled = render(&mut renderer, &mut tree);
+        let data = &compiled.plan().surface_data[&surface];
+        assert!(data.text_realization().outcome().is_complete());
+        assert!(
+            data.spatial_hud_refusals.is_empty(),
+            "{:?}",
+            data.spatial_hud_refusals
+        );
+        let commands: Vec<_> = data
+            .draw_commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                SurfaceDrawCommand::SpatialHud { leader, work, .. } => Some((*leader, work)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            commands.len(),
+            2,
+            "HUD must reach the existing surface schedule"
+        );
+        assert!(commands[0].0 && !commands[1].0);
+        let decorated = read_compiled_surface_pixels(&renderer, compiled.plan(), surface, w, h);
+        assert_eq!(
+            commands[0].1.read_visibility_for_test(&gpu),
+            expected,
+            "N{samples} at scale {scale}, Mask {mask:?}"
+        );
+        let canonical =
+            hal374_half_pixels(tree_viewport(&tree, root).hdr_front_for_test(surface), &gpu);
+        drop(compiled);
+        assert!(
+            tree.node_mut(root)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Viewport3D>()
+                .unwrap()
+                .request_pbr_spatial_hud(None)
+                .unwrap()
+        );
+        tree.mark_paint_dirty(root);
+        let plain = render(&mut renderer, &mut tree);
+        assert!(
+            plain
+                .plan()
+                .text_realization(surface)
+                .unwrap()
+                .outcome()
+                .is_complete()
+        );
+        assert!(
+            plain.plan().surface_data[&surface]
+                .draw_commands
+                .iter()
+                .all(|command| !matches!(command, SurfaceDrawCommand::SpatialHud { .. }))
+        );
+        assert_eq!(
+            hal374_half_pixels(tree_viewport(&tree, root).hdr_front_for_test(surface), &gpu),
+            canonical
+        );
+        let original = read_compiled_surface_pixels(&renderer, plain.plan(), surface, w, h);
+        let changed: Vec<_> = decorated
+            .iter()
+            .zip(&original)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, _)| {
+                (
+                    ((i as u32 % w) as f32 / scale) as u32,
+                    ((i as u32 / w) as f32 / scale) as u32,
+                )
+            })
+            .collect();
+        assert!(
+            changed.len() > 100,
+            "both glyph boxes must draw actual surface pixels"
+        );
+        if mask == (1.0, 0.0, 1.0) {
+            assert!(
+                changed
+                    .iter()
+                    .all(|&(x, y)| (260..540).contains(&x) && (205..275).contains(&y))
+            );
+            for center in [318, 482] {
+                assert!(
+                    changed
+                        .iter()
+                        .any(|&(x, y)| x.abs_diff(center) <= 2 && (265..270).contains(&y)),
+                    "actual visible leader must reach its own anchor"
+                );
+            }
+            let glyph_colors = decorated
+                .iter()
+                .zip(&original)
+                .enumerate()
+                .filter_map(|(i, (a, b))| {
+                    let x = (i as u32 % w) as f32 / scale;
+                    let y = (i as u32 / w) as f32 / scale;
+                    (a != b && (273.0..362.0).contains(&x) && (230.0..263.0).contains(&y))
+                        .then_some(a)
+                })
+                .collect::<std::collections::HashSet<_>>();
+            assert!(
+                glyph_colors.len() >= 3,
+                "glyph ink and antialiasing must contribute actual surface pixels"
+            );
+        }
+        let p = u64::from(w) * u64::from(h);
+        assert_eq!(
+            context.target_charges_for_test(),
+            (p, p * (20 * u64::from(samples) + 16))
+        );
+        if samples == 1 && mask == (1.0, 0.0, 1.0) {
+            use crate::core::{paragraph::TextStyle, text_engine::TextEngine, text_shaper::TextDirection};
+            let rtl = "שלום";
+            assert_eq!(TextDirection::detect(rtl), TextDirection::RightToLeft);
+            let engine = renderer.text_engine_mut();
+            let style = engine.resolve_text_style(&TextStyle { font_size: 13.0, ..Default::default() }).unwrap();
+            let (_, missing) = engine.shape_bound_with_keys("\u{10ffff}", 13.0, &style.binding).unwrap();
+            assert!(missing.iter().any(|key| key.glyph_id == 0));
+            let (rtl_run, rtl_keys) = engine.shape_bound_with_keys(rtl, 13.0, &style.binding).unwrap();
+            assert!(rtl_run.clusters.iter().all(|cluster| cluster.direction == TextDirection::RightToLeft));
+            let rtl_supported = !rtl_keys.is_empty() && rtl_keys.iter().all(|key| key.glyph_id != 0);
+            for (label, allowed) in [("m".repeat(65), false), ("\u{10ffff}".into(), false), (rtl.into(), rtl_supported)] {
+                let anchor = PbrSpatialHudAnchor3D { text: Arc::from(label), ..anchors[0].clone() };
+                let candidate = context.admit_pbr_spatial_hud(&scene, &[anchor]).unwrap();
+                assert!(tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<Viewport3D>()
+                    .unwrap().request_pbr_spatial_hud(Some(candidate)).unwrap());
+                tree.mark_layout_dirty(root);
+                let composed = render(&mut renderer, &mut tree);
+                let output = &composed.plan().surface_data[&surface];
+                assert_eq!(output.spatial_hud_refusals.len(), usize::from(!allowed));
+                assert_eq!(output.text_realization().outcome(), plain.plan().surface_data[&surface].text_realization().outcome());
+                assert_eq!(read_compiled_surface_pixels(&renderer, composed.plan(), surface, w, h) != original, allowed);
+            }
+        }
+        if mask == (1.0, 0.0, 1.0) {
+            let mut changed_anchors = anchors[..2].to_vec();
+            changed_anchors.extend([
+                anchor(7, 0, 0.35, 0.0, 5.25, "Behind camera"),
+                anchor(8, 0, 0.35, 0.0, 4.95, "Before near"),
+                anchor(9, 0, 0.35, 0.0, -25.0, "After far"),
+                anchor(10, 0, 30.0, 0.0, 1.0, "Offscreen"),
+            ]);
+            let changed_hud = context
+                .admit_pbr_spatial_hud(&scene, &changed_anchors)
+                .unwrap();
+            let perspective = ViewDescriptor3::new(
+                RigidPose3::new(
+                    WorldPoint3::try_new(0.35, 0.0, 5.0).unwrap(),
+                    Orientation3::identity(),
+                ),
+                PerspectiveProjection::try_finite(50.0f32.to_radians(), 0.1, 20.0)
+                    .unwrap()
+                    .into(),
+            );
+            let vp = tree
+                .node_mut(root)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Viewport3D>()
+                .unwrap();
+            assert!(
+                vp.request_pbr_scene(scene.clone(), Viewport3DViewRevision::new(2), perspective)
+                    .unwrap()
+            );
+            assert!(vp.request_pbr_spatial_hud(Some(changed_hud)).unwrap());
+            tree.mark_layout_dirty(root);
+            let moved = render(&mut renderer, &mut tree);
+            let moved_pixels = read_compiled_surface_pixels(&renderer, moved.plan(), surface, w, h);
+            assert_ne!(decorated, moved_pixels);
+            let visible = moved.plan().surface_data[&surface]
+                .draw_commands
+                .iter()
+                .find_map(|command| match command {
+                    SurfaceDrawCommand::SpatialHud {
+                        leader: true, work, ..
+                    } => Some(work.read_visibility_for_test(&gpu)),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(
+                visible,
+                [1, 1, 0, 0, 0, 0],
+                "same immutable source with perspective and all rejection planes"
+            );
+        }
+        eprintln!(
+            "HAL375 actual Mask N{samples} DPR {scale} {mask:?}: flags {expected:?}; {} changed surface pixels; canonical FP16 unchanged",
+            changed.len()
+        );
+    }
+}
+
+#[test]
+fn hal375_attachment_refusal_keeps_original_and_rejects_foreign_source() {
+    use crate::three_d::{PbrSourceError3D, PbrSpatialHudAnchor3D};
+    use std::num::NonZeroU64;
+
+    for samples in [1, 4] {
+        let bytes = 64 * 64 * (20 * u64::from(samples) + 16);
+        let policy = PolicyLimits3D {
+            max_single_target_attachment_bytes: bytes,
+            ..PolicyLimits3D::conservative()
+        };
+        let (mut renderer, context, _) = setup(policy).unwrap();
+        let foreign = Context3D::with_policy(renderer.gpu_resources(), policy).unwrap();
+        let scene = hal374_flat_source(&context, samples, false);
+        let other = hal374_scene(&context, samples);
+        let anchor = PbrSpatialHudAnchor3D {
+            label_id: NonZeroU64::MIN,
+            packet_slot: 0,
+            world: WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(),
+            text: Arc::from("Exterior"),
+        };
+        let anchors = std::slice::from_ref(&anchor);
+        assert!(foreign.admit_pbr_spatial_hud(&scene, anchors).is_err());
+        let wrong = context.admit_pbr_spatial_hud(&other, anchors).unwrap();
+        let hud = context.admit_pbr_spatial_hud(&scene, anchors).unwrap();
+        let view = hal374_flat_view();
+        let mut viewport =
+            Viewport3D::new_pbr(context.clone(), scene, Viewport3DViewRevision::new(1), view)
+                .unwrap();
+        assert!(viewport.request_pbr_spatial_hud(Some(wrong)).is_err());
+        viewport.request_pbr_spatial_hud(Some(hud.clone())).unwrap();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(viewport), None, 0);
+        let surface = SurfaceId::test_id(37501);
+        let theme = Theme::default();
+        let icons = IconRegistry::new(&[]);
+        let mut harness = RetainedSceneTestHarness::new();
+        harness.frame_with_custom_render_target(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(64.0, 64.0)),
+            &theme,
+            renderer.text_engine_mut(),
+            &icons,
+            CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(64, 64), 1.0).unwrap(),
+        );
+        renderer.drain_pending_image_registrations();
+        let viewport = tree_viewport(&tree, root);
+        assert!(matches!(viewport.spatial_hud_error_for_test(surface),
+            Some(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::SingleTargetAttachmentBytes, requested, maximum,
+            })) if *requested == bytes + 64 * 64 * 4 * u64::from(samples) && *maximum == bytes));
+        assert_eq!(
+            viewport.status_for(surface).unwrap().state(),
+            Viewport3DLifecycleState::Committed
+        );
+        assert!(
+            hal374_half_pixels(
+                viewport.hdr_front_for_test(surface),
+                &renderer.gpu_resources()
+            )
+            .iter()
+            .any(|p| p[3] != 0)
+        );
+        assert_eq!(context.target_charges_for_test(), (64 * 64, bytes));
+        assert!(
+            harness
+                .custom_render_presentation_bindings()
+                .spatial_hud(
+                    viewport
+                        .custom_render_admission()
+                        .unwrap()
+                        .presentation_id(),
+                    surface,
+                )
+                .is_none()
+        );
+        let viewport = tree
+            .node_mut(root)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Viewport3D>()
+            .unwrap();
+        viewport
+            .replace_pbr_scene(other, Viewport3DViewRevision::new(1), view)
+            .unwrap();
+        assert!(viewport.request_pbr_spatial_hud(Some(hud)).is_err());
+    }
+}
+
+#[test]
+fn hal375_depth_lease_survives_resize_and_device_withdrawal() {
+    use crate::three_d::PbrSpatialHudAnchor3D;
+    use std::num::NonZeroU64;
+
+    for samples in [1, 4] {
+        let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
+        let gpu = renderer.gpu_resources();
+        let scene = hal374_flat_source(&context, samples, false);
+        let hud = context
+            .admit_pbr_spatial_hud(
+                &scene,
+                &[PbrSpatialHudAnchor3D {
+                    label_id: NonZeroU64::MIN,
+                    packet_slot: 0,
+                    world: WorldPoint3::try_new(0.0, 0.0, 2.0).unwrap(),
+                    text: Arc::from("Exterior"),
+                }],
+            )
+            .unwrap();
+        let mut viewport = Viewport3D::new_pbr(
+            context.clone(),
+            scene,
+            Viewport3DViewRevision::new(1),
+            hal374_flat_view(),
+        )
+        .unwrap();
+        let id = viewport
+            .custom_render_admission()
+            .unwrap()
+            .presentation_id();
+        viewport.request_pbr_spatial_hud(Some(hud)).unwrap();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(viewport), None, 0);
+        let surface = SurfaceId::test_id(37502);
+        let theme = Theme::default();
+        let icons = IconRegistry::new(&[]);
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut prepare =
+            |renderer: &mut WgpuRenderer, tree: &mut WidgetTree, w: u32, h: u32, scale: f32| {
+                harness.frame_with_custom_render_target(
+                    tree,
+                    root,
+                    Constraints::tight(Size::new(w as f32 / scale, h as f32 / scale)),
+                    &theme,
+                    renderer.text_engine_mut(),
+                    &icons,
+                    CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(w, h), scale)
+                        .unwrap(),
+                );
+                renderer.drain_pending_image_registrations();
+                harness
+                    .custom_render_presentation_bindings()
+                    .spatial_hud(id, surface)
+                    .cloned()
+            };
+        let old = prepare(&mut renderer, &mut tree, 128, 96, 1.0).unwrap();
+        assert_eq!(old.depth.extent, (128, 96));
+        assert!(old.front.registered().unwrap().is_some());
+        let current = prepare(&mut renderer, &mut tree, 1200, 900, 1.5).unwrap();
+        assert_eq!(current.depth.extent, (1200, 900));
+        assert_ne!(current.request, old.request);
+        assert!(!Arc::ptr_eq(&old.depth, &current.depth));
+        assert!(current.front.registered().unwrap().is_some());
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        let p = 1200 * 900;
+        let current_bytes = p * (20 * u64::from(samples) + 16);
+        let (pixels, resident) = context.target_charges_for_test();
+        assert_eq!(pixels, p);
+        assert!(
+            resident >= current_bytes + 128 * 96 * 4 * u64::from(samples),
+            "old depth is still retained and charged"
+        );
+        drop(old);
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (p, current_bytes));
+        drop(current);
+        gpu.device.destroy();
+        let _ = gpu.device.poll(wgpu::PollType::Wait);
+        assert!(prepare(&mut renderer, &mut tree, 1200, 900, 1.5).is_none());
+        assert_eq!(
+            tree_viewport(&tree, root)
+                .status_for(surface)
+                .unwrap()
+                .state(),
+            Viewport3DLifecycleState::TerminalDeviceFailure
+        );
+        assert_eq!(context.target_charges_for_test().0, 0);
+    }
 }
 
 #[test]
@@ -1546,6 +2195,79 @@ fn hal381_proxy_fixture(
 }
 
 #[test]
+fn hal381_ready_full_before_first_preview_publishes_only_canonical_n1_n4() {
+    use crate::three_d::PresentationMotionPolicy;
+    for n in [1, 4] {
+        let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
+        let view = hal374_view();
+        let (proxy, association) = hal381_proxy_fixture(&context);
+        let revision = Viewport3DViewRevision::new(1);
+        let mut viewport = Viewport3D::new_loading_presence(
+            context.clone(),
+            proxy,
+            revision,
+            view,
+            SampleCount3D::try_new(n).unwrap(),
+            PresentationMotionPolicy {
+                allow_nonessential_motion: true,
+            },
+        )
+        .unwrap();
+        viewport.on_mount();
+        let mut time = Timeline::new();
+        hal372_update(&mut viewport, &mut time, 0.0);
+        let request = viewport.loading_presence_request(&association).unwrap();
+        let full = consumer_pbr_source(&context, &consumer_pbr_geometry(&context), n, false, 1);
+        viewport
+            .request_loading_presence_pbr(full.clone(), &request, revision, view)
+            .unwrap();
+        let metrics = active_metrics(38100, 64, 64, 1.0);
+        let surface = metrics.surface_id;
+        hal372_update(&mut viewport, &mut time, 0.030);
+        let outcome = viewport.prepare_custom_render(&metrics);
+        renderer.drain_pending_image_registrations();
+        let status = viewport.status_for(surface).unwrap();
+        assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+        let committed = status.committed_material().unwrap();
+        assert!(Arc::ptr_eq(committed.source(), &full.0));
+        assert_eq!(committed.view_revision(), revision);
+        assert_eq!(
+            committed.request_serial(),
+            status.requested_material().unwrap().request_serial()
+        );
+        let binding = outcome.presentation_binding().unwrap();
+        assert!(!binding.canonical_over_neutral());
+        assert_eq!(
+            Some(binding.texture_id()),
+            viewport.target_texture_id_for_test(surface)
+        );
+        let pixel = renderer.render_registered_image_pixel_for_test(
+            binding.texture_id(),
+            [0.5, 0.5],
+            [1.0; 4],
+            wgpu::Color::TRANSPARENT,
+        );
+        assert_eq!(pixel[3], 255, "actual registered PBR source at 30ms");
+        assert!(
+            viewport
+                .loading_presence_texture_for_test(surface)
+                .is_none()
+        );
+        assert!(
+            viewport
+                .loading_presence_target_progress_for_test(surface)
+                .is_none()
+        );
+        assert!(viewport.loading_presence_error().is_none());
+        hal372_update(&mut viewport, &mut time, 0.030);
+        assert!(
+            !viewport.needs_update(),
+            "no compulsory preview dwell or Timeline"
+        );
+    }
+}
+
+#[test]
 fn hal381_actual_early_proxy_then_registered_full_front_n1_n4() {
     use crate::three_d::{OrthographicProjection, PresentationMotionPolicy};
     for samples in [1, 4] {
@@ -1602,9 +2324,14 @@ fn hal381_actual_early_proxy_then_registered_full_front_n1_n4() {
         );
         assert_eq!(g[3], 1.0);
         for c in 0..3 {
+            // The centered front-facing surface has e=0 and no contour.
+            // Its scalar noise may only vary the bounded interior term.
+            let b = [0.025, 0.031, 0.040][c];
+            let base = [0.10, 0.22, 0.29][c];
+            let low = 0.0825 * 0.94 * base + (1.0 - 0.0825) * b;
+            let high = 0.1175 * 1.06 * base + (1.0 - 0.1175) * b;
             assert!(
-                (g[c] - (0.3 * [0.110, 0.180, 0.250][c] + 0.7 * [0.025, 0.031, 0.040][c])).abs()
-                    < 0.0002,
+                (low - 0.0001..=high + 0.0001).contains(&g[c]),
                 "N{samples}: {g:?}"
             );
         }
@@ -1661,6 +2388,15 @@ fn hal381_actual_early_proxy_then_registered_full_front_n1_n4() {
             "{:?}",
             viewport.loading_presence_error()
         );
+        viewport.prepare_custom_render(&metrics);
+        renderer.drain_pending_image_registrations();
+        let ready_g = read_r027_fp16(
+            viewport
+                .loading_presence_texture_for_test(metrics.surface_id)
+                .unwrap(),
+            &gpu,
+        );
+        let f = read_r027_fp16(viewport.hdr_front_for_test(metrics.surface_id), &gpu);
         hal372_update(&mut viewport, &mut timeline, 32.080);
         assert!(
             (viewport.loading_presence_weight_for_test().unwrap() - 0.5).abs() < 0.0001,
@@ -1679,6 +2415,10 @@ fn hal381_actual_early_proxy_then_registered_full_front_n1_n4() {
         );
         assert_eq!(t[3], 1.0);
         assert_ne!(t, g);
+        for c in 0..3 {
+            let h = f[c] + (1.0 - f[3]) * [0.025, 0.031, 0.040][c];
+            assert!((t[c] - (ready_g[c] + h) * 0.5).abs() <= 2.0_f32.powi(-11));
+        }
         hal372_update(&mut viewport, &mut timeline, 32.1601);
         assert!(viewport.loading_presence_terminal_for_test(metrics.surface_id));
         assert_eq!(viewport.loading_presence_weight_for_test(), Some(1.0));
@@ -1799,9 +2539,23 @@ fn hal381_composed_pixels(
     terminal: bool,
 ) -> Vec<[u8; 4]> {
     let compiled = hal381_compile_presence(renderer, viewport, metrics, compositor, terminal);
+    read_compiled_surface_pixels(
+        renderer,
+        &compiled,
+        metrics.surface_id,
+        metrics.target_physical_extent.width,
+        metrics.target_physical_extent.height,
+    )
+}
+
+fn read_compiled_surface_pixels(
+    renderer: &WgpuRenderer,
+    compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
+    surface: SurfaceId,
+    w: u32,
+    h: u32,
+) -> Vec<[u8; 4]> {
     let gpu = renderer.gpu_resources();
-    let w = metrics.target_physical_extent.width;
-    let h = metrics.target_physical_extent.height;
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("HAL381 production UI endpoint readback"),
         size: wgpu::Extent3d {
@@ -1818,8 +2572,8 @@ fn hal381_composed_pixels(
     });
     let render = renderer
         .encode_compiled_target_for_test(
-            &compiled,
-            metrics.surface_id,
+            compiled,
+            surface,
             &output.create_view(&Default::default()),
         )
         .unwrap();
@@ -1876,14 +2630,16 @@ fn hal381_composed_pixels(
     }
     drop(bytes);
     buffer.unmap();
-    drop(compiled);
     pixels
 }
 
 #[test]
 fn hal381_one_clip_terminal_matches_true_front_at_fractional_rounded_edge_n1_n4() {
-    use crate::three_d::{OrthographicProjection, PresentationMotionPolicy};
-    for n in [1, 4] {
+    use crate::three_d::{
+        LoadingPresenceTransitionDuration3D as Duration, OrthographicProjection,
+        PresentationMotionPolicy,
+    };
+    for (n, millis) in [(1, 160), (4, 160), (1, 3_000), (4, 3_000)] {
         let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
         let (proxy, association) = hal381_proxy_fixture(&context);
         let rect = RectF::new(0.0, 0.0, 64.0, 64.0);
@@ -1915,6 +2671,14 @@ fn hal381_one_clip_terminal_matches_true_front_at_fractional_rounded_edge_n1_n4(
         )
         .unwrap();
         viewport.on_mount();
+        let duration = Duration::try_from_millis(millis).unwrap();
+        if duration != Duration::DEFAULT {
+            assert!(
+                viewport
+                    .set_loading_presence_transition_duration(duration)
+                    .unwrap()
+            );
+        }
         let request = viewport.loading_presence_request(&association).unwrap();
         let mut timeline = Timeline::new();
         hal372_update(&mut viewport, &mut timeline, 0.0);
@@ -1930,13 +2694,14 @@ fn hal381_one_clip_terminal_matches_true_front_at_fractional_rounded_edge_n1_n4(
         hal372_update(&mut viewport, &mut timeline, 0.0);
         renderer.drain_pending_image_registrations();
         hal372_update(&mut viewport, &mut timeline, 0.0);
-        // A legal last transition frame rounds its smoothstep weight to one,
-        // while the temporal terminal remains strictly at/after 160ms.
-        hal372_update(&mut viewport, &mut timeline, 0.1599999);
+        let seconds = f64::from(millis) / 1_000.0;
+        // The last transition frame can round its smoothstep weight to one
+        // before reaching the actual elapsed-time threshold.
+        hal372_update(&mut viewport, &mut timeline, seconds - 0.0000001);
         assert!(!viewport.loading_presence_terminal_for_test(surface));
         let transition =
             hal381_composed_pixels(&mut renderer, &mut viewport, &metrics, &compositor, false);
-        hal372_update(&mut viewport, &mut timeline, 0.1601);
+        hal372_update(&mut viewport, &mut timeline, seconds + 0.0001);
         assert!(viewport.loading_presence_terminal_for_test(surface));
         assert!(
             !viewport.needs_update(),
@@ -2152,8 +2917,212 @@ fn hal381_resolve_front(
 }
 
 #[test]
+fn hal381_transition_duration_checks_integer_domain() {
+    use crate::three_d::{
+        LoadingPresenceError3D as Error, LoadingPresenceTransitionDuration3D as Duration,
+    };
+    assert_eq!(Duration::DEFAULT.as_millis(), 160);
+    for millis in [80, 160, 3_000] {
+        assert_eq!(
+            Duration::try_from_millis(millis).unwrap().as_millis(),
+            millis
+        );
+    }
+    for millis in [79, 3_001] {
+        assert!(matches!(
+            Duration::try_from_millis(millis),
+            Err(Error::Source(_))
+        ));
+    }
+}
+
+#[test]
+fn hal381_transition_duration_uses_registered_front_and_freezes_per_occurrence_n1_n4() {
+    use crate::three_d::{
+        LoadingPresenceError3D as Error, LoadingPresenceTransitionDuration3D as Duration,
+        PresentationMotionPolicy,
+    };
+    for n in [1, 4] {
+        let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
+        let gpu = renderer.gpu_resources();
+        let (a, association) = hal381_proxy_fixture(&context);
+        let (b, _) = hal381_proxy_fixture(&context);
+        let full = consumer_pbr_source(&context, &consumer_pbr_geometry(&context), n, false, 1);
+        let view = hal374_view();
+        let samples = SampleCount3D::try_new(n).unwrap();
+        let motion = PresentationMotionPolicy {
+            allow_nonessential_motion: true,
+        };
+        for millis in [80, 160, 3_000] {
+            let duration = Duration::try_from_millis(millis).unwrap();
+            let other =
+                Duration::try_from_millis(if millis == 3_000 { 80 } else { 3_000 }).unwrap();
+            let revision = Viewport3DViewRevision::new(1);
+            let mut viewport = Viewport3D::new_loading_presence(
+                context.clone(),
+                a.clone(),
+                revision,
+                view,
+                samples,
+                motion,
+            )
+            .unwrap();
+            assert!(matches!(
+                viewport.set_loading_presence_transition_duration(duration),
+                Err(Error::Association(_))
+            ));
+            viewport.on_mount();
+            let metrics = active_metrics(38140, 64, 64, 1.0);
+            let surface = metrics.surface_id;
+            let mut time = Timeline::new();
+            hal372_update(&mut viewport, &mut time, 0.0);
+            let preview = viewport.prepare_custom_render(&metrics);
+            renderer.drain_pending_image_registrations();
+            let request = viewport.loading_presence_request(&association).unwrap();
+            assert_eq!(
+                viewport
+                    .set_loading_presence_transition_duration(duration)
+                    .unwrap(),
+                duration != Duration::DEFAULT
+            );
+            assert!(
+                !viewport
+                    .set_loading_presence_transition_duration(duration)
+                    .unwrap()
+            );
+            assert!(
+                !viewport
+                    .request_loading_presence(a.clone(), revision, view, samples, motion)
+                    .unwrap()
+            );
+            let unchanged = viewport.prepare_custom_render(&metrics);
+            assert!(!unchanged.front_publication_changed);
+            assert_eq!(
+                unchanged.presentation_binding(),
+                preview.presentation_binding()
+            );
+
+            viewport
+                .request_loading_presence_pbr(full.clone(), &request, revision, view)
+                .unwrap();
+            viewport.prepare_custom_render(&metrics);
+            let texture = viewport.target_texture_id_for_test(surface).unwrap();
+            let swaps = viewport.hdr_swaps_for_test(surface);
+            let serial = viewport
+                .status_for(surface)
+                .unwrap()
+                .committed_material()
+                .unwrap()
+                .request_serial();
+            // A committed CPU tuple is insufficient to freeze the setting.
+            assert!(
+                viewport
+                    .set_loading_presence_transition_duration(other)
+                    .unwrap()
+            );
+            assert!(
+                viewport
+                    .set_loading_presence_transition_duration(duration)
+                    .unwrap()
+            );
+            hal381_resolve_front(&mut viewport, &mut renderer, &mut time, &metrics, 0.0);
+            assert_eq!(
+                viewport.loading_presence_target_progress_for_test(surface),
+                Some((0.0, false))
+            );
+            assert!(matches!(
+                viewport.set_loading_presence_transition_duration(other),
+                Err(Error::Association(_))
+            ));
+            assert!(
+                !viewport
+                    .set_loading_presence_transition_duration(duration)
+                    .unwrap()
+            );
+
+            let seconds = f64::from(millis) / 1_000.0;
+            for (fraction, weight) in [(0.25, 0.15625), (0.5, 0.5)] {
+                hal372_update(&mut viewport, &mut time, seconds * fraction);
+                assert_eq!(
+                    viewport.loading_presence_target_progress_for_test(surface),
+                    Some((weight, false))
+                );
+            }
+            hal372_update(&mut viewport, &mut time, seconds - 0.0001);
+            assert!(!viewport.loading_presence_terminal_for_test(surface));
+            hal372_update(&mut viewport, &mut time, seconds);
+            assert!(viewport.loading_presence_terminal_for_test(surface));
+            assert!(!viewport.needs_update());
+            assert_eq!(viewport.target_texture_id_for_test(surface), Some(texture));
+            assert_eq!(viewport.hdr_swaps_for_test(surface), swaps);
+            let committed = viewport
+                .status_for(surface)
+                .unwrap()
+                .committed_material()
+                .unwrap();
+            assert_eq!(committed.request_serial(), serial);
+            assert!(Arc::ptr_eq(committed.source(), &full.0));
+
+            if millis == 3_000 {
+                let revision = Viewport3DViewRevision::new(2);
+                assert!(
+                    viewport
+                        .request_loading_presence(a.clone(), revision, view, samples, motion)
+                        .unwrap()
+                );
+                let resized = active_metrics_for_surface(surface, 80, 72, 1.0);
+                viewport.prepare_custom_render(&resized);
+                renderer.drain_pending_image_registrations();
+                assert!(
+                    !viewport
+                        .set_loading_presence_transition_duration(duration)
+                        .unwrap()
+                );
+                assert!(matches!(
+                    viewport.set_loading_presence_transition_duration(other),
+                    Err(Error::Association(_))
+                ));
+                for proxy in [&b, &a] {
+                    assert!(
+                        viewport
+                            .request_loading_presence(
+                                proxy.clone(),
+                                revision,
+                                view,
+                                samples,
+                                motion
+                            )
+                            .unwrap()
+                    );
+                    assert!(
+                        !viewport
+                            .set_loading_presence_transition_duration(Duration::DEFAULT)
+                            .unwrap()
+                    );
+                    assert!(
+                        viewport
+                            .set_loading_presence_transition_duration(duration)
+                            .unwrap()
+                    );
+                }
+                assert!(viewport.cancel_loading_presence());
+                assert!(matches!(
+                    viewport.set_loading_presence_transition_duration(duration),
+                    Err(Error::Association(_))
+                ));
+            }
+            viewport.on_unmount();
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        }
+    }
+}
+
+#[test]
 fn hal381_two_targets_have_independent_ready_times_on_one_timeline_n1_n4() {
-    use crate::three_d::PresentationMotionPolicy;
+    use crate::three_d::{
+        LoadingPresenceError3D, LoadingPresenceTransitionDuration3D, PresentationMotionPolicy,
+    };
     for n in [1, 4] {
         let (mut renderer, context, view) = setup(PolicyLimits3D::conservative()).unwrap();
         let (proxy, association) = hal381_proxy_fixture(&context);
@@ -2175,12 +3144,19 @@ fn hal381_two_targets_have_independent_ready_times_on_one_timeline_n1_n4() {
         let mut time = Timeline::new();
         hal372_update(&mut viewport, &mut time, 0.0);
         viewport.prepare_custom_render(&a);
+        viewport.prepare_custom_render(&b);
         renderer.drain_pending_image_registrations();
         let full = consumer_pbr_source(&context, &consumer_pbr_geometry(&context), n, false, 1);
         viewport
             .request_loading_presence_pbr(full, &request, Viewport3DViewRevision::new(1), view)
             .unwrap();
         hal381_resolve_front(&mut viewport, &mut renderer, &mut time, &a, 1.0);
+        assert!(matches!(
+            viewport.set_loading_presence_transition_duration(
+                LoadingPresenceTransitionDuration3D::try_from_millis(80).unwrap()
+            ),
+            Err(LoadingPresenceError3D::Association(_))
+        ));
         hal381_resolve_front(&mut viewport, &mut renderer, &mut time, &b, 1.04);
         hal372_update(&mut viewport, &mut time, 1.08);
         assert!(
@@ -2222,7 +3198,9 @@ fn hal381_two_targets_have_independent_ready_times_on_one_timeline_n1_n4() {
 
 #[test]
 fn hal381_static_wait_cancel_retone_and_target_retirement_n1_n4() {
-    use crate::three_d::{OrthographicProjection, PresentationMotionPolicy};
+    use crate::three_d::{
+        LoadingPresenceTransitionDuration3D, OrthographicProjection, PresentationMotionPolicy,
+    };
     for n in [1, 4] {
         let (mut renderer, context, _) = setup(PolicyLimits3D::conservative()).unwrap();
         let gpu = renderer.gpu_resources();
@@ -2248,6 +3226,13 @@ fn hal381_static_wait_cancel_retone_and_target_retirement_n1_n4() {
         )
         .unwrap();
         viewport.on_mount();
+        assert!(
+            viewport
+                .set_loading_presence_transition_duration(
+                    LoadingPresenceTransitionDuration3D::try_from_millis(3_000).unwrap()
+                )
+                .unwrap()
+        );
         let request = viewport.loading_presence_request(&association).unwrap();
         let metrics = active_metrics(38141, 64, 64, 1.0);
         let mut time = Timeline::new();
@@ -2442,6 +3427,101 @@ fn hal381_preview_budget_refuses_before_allocating_single_and_aggregate() {
 }
 
 #[test]
+fn hal381_combined_single_cap_refusal_preserves_current_pbr_n1_n4() {
+    use crate::three_d::{
+        LoadingPresenceError3D, PbrScene3D, PresentationMotionPolicy, direct_shadow::POOL_BYTES,
+    };
+
+    for n in [1, 4] {
+        let pixels = 64 * 64;
+        let canonical_bytes = pixels * (20 * u64::from(n) + 16) + POOL_BYTES;
+        let preview_bytes = pixels * (12 * u64::from(n) + 8);
+        let combined = canonical_bytes + preview_bytes;
+        let mut policy = PolicyLimits3D::conservative();
+        policy.max_active_target_pixels = pixels;
+        policy.max_single_target_attachment_bytes = combined - 1;
+        let (mut renderer, context, _) = setup(policy).unwrap();
+        let gpu = renderer.gpu_resources();
+        let (proxy, association) = hal381_proxy_fixture(&context);
+        let full = PbrScene3D(r025_source(&context, n, 0, 1.0));
+        let revision = Viewport3DViewRevision::new(1);
+        let view = r025_view();
+        let mut viewport = Viewport3D::new_loading_presence(
+            context.clone(),
+            proxy,
+            revision,
+            view,
+            SampleCount3D::try_new(n).unwrap(),
+            PresentationMotionPolicy {
+                allow_nonessential_motion: true,
+            },
+        )
+        .unwrap();
+        viewport.on_mount();
+        let metrics = active_metrics(38153, 64, 64, 1.0);
+        let surface = metrics.surface_id;
+        let mut timeline = Timeline::new();
+        hal372_update(&mut viewport, &mut timeline, 0.0);
+        let preview = viewport.prepare_custom_render(&metrics);
+        assert!(
+            preview.presentation_binding().is_some(),
+            "N{n}: {:?}",
+            viewport.loading_presence_error()
+        );
+        renderer.drain_pending_image_registrations();
+        assert_eq!(context.target_charges_for_test(), (pixels, preview_bytes));
+        hal372_update(&mut viewport, &mut timeline, 0.02);
+        assert!(viewport.needs_update());
+
+        let request = viewport.loading_presence_request(&association).unwrap();
+        viewport
+            .request_loading_presence_pbr(full.clone(), &request, revision, view)
+            .unwrap();
+        let canonical = viewport.prepare_custom_render(&metrics);
+        assert!(
+            viewport.pbr_failure(surface).is_none(),
+            "N{n}: {:?}",
+            viewport.pbr_failure(surface)
+        );
+        assert!(matches!(
+            viewport.loading_presence_error(),
+            Some(LoadingPresenceError3D::Context(Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::SingleTargetAttachmentBytes,
+                requested,
+                maximum,
+            })) if *requested == combined && *maximum == combined - 1
+        ));
+        let status = viewport.status_for(surface).unwrap();
+        assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+        assert!(status.pbr_committed().unwrap().source().same_identity(&full));
+        assert!(canonical.presentation_binding().is_some());
+        assert_ne!(
+            canonical.presentation_binding(),
+            preview.presentation_binding()
+        );
+        assert_eq!(context.target_charges_for_test(), (pixels, combined));
+
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (pixels, canonical_bytes));
+        assert_eq!(
+            read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu)[3],
+            1.0
+        );
+        hal372_update(&mut viewport, &mut timeline, 0.1);
+        assert!(!viewport.needs_update());
+        let quiet = viewport.prepare_custom_render(&metrics);
+        assert!(!quiet.front_publication_changed);
+        assert_eq!(quiet.presentation_binding(), canonical.presentation_binding());
+        viewport.on_unmount();
+        drop(viewport);
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+    }
+}
+
+#[test]
 fn hal381_compiled_reader_pins_real_old_front_across_retone_and_release_n1_n4() {
     use crate::three_d::{OrthographicProjection, PresentationMotionPolicy};
     for n in [1, 4] {
@@ -2606,13 +3686,13 @@ fn hal381_owner_entry_time_survives_view_resize_and_inactive_targets_n1_n4() {
         hal372_update(&mut viewport, &mut timeline, 0.8);
         viewport.prepare_custom_render(&metrics);
         renderer.drain_pending_image_registrations();
-        let pulsed = read_r027_fp16(
+        let advected = read_r027_fp16(
             viewport
                 .loading_presence_texture_for_test(metrics.surface_id)
                 .unwrap(),
             &gpu,
         );
-        assert!(pulsed[0] > base[0]);
+        assert_ne!(advected, base);
         let geometry_bytes = context.resource_usage().unwrap().resident_geometry_bytes;
         viewport
             .request_loading_presence(
@@ -2633,27 +3713,30 @@ fn hal381_owner_entry_time_survives_view_resize_and_inactive_targets_n1_n4() {
                     .unwrap(),
                 &gpu
             ),
-            pulsed
+            advected
         );
         assert_eq!(
             context.resource_usage().unwrap().resident_geometry_bytes,
             geometry_bytes,
             "view refresh does not reupload geometry"
         );
-        let resized = active_metrics_for_surface(metrics.surface_id, 80, 80, 1.0);
+        let resized = active_metrics_for_surface(metrics.surface_id, 192, 192, 1.0);
         viewport.prepare_custom_render(&resized);
         renderer.drain_pending_image_registrations();
         hal372_update(&mut viewport, &mut timeline, 0.8);
         viewport.prepare_custom_render(&resized);
         renderer.drain_pending_image_registrations();
+        // Match the original (32, 32) center with an odd integer resize ratio.
         assert_eq!(
-            read_r027_fp16(
+            read_r027_fp16_at(
                 viewport
                     .loading_presence_texture_for_test(metrics.surface_id)
                     .unwrap(),
-                &gpu
+                &gpu,
+                97,
+                97,
             ),
-            pulsed,
+            advected,
             "target refresh cannot reset source entry time"
         );
         let mut inactive = resized;
@@ -2664,18 +3747,20 @@ fn hal381_owner_entry_time_survives_view_resize_and_inactive_targets_n1_n4() {
             !viewport.needs_update(),
             "unavailable target owns no infinite frame demand"
         );
-        hal372_update(&mut viewport, &mut timeline, 1.6);
+        hal372_update(&mut viewport, &mut timeline, 3.2);
         viewport.prepare_custom_render(&resized);
         renderer.drain_pending_image_registrations();
-        hal372_update(&mut viewport, &mut timeline, 1.6);
+        hal372_update(&mut viewport, &mut timeline, 3.2);
         viewport.prepare_custom_render(&resized);
         renderer.drain_pending_image_registrations();
         assert_eq!(
-            read_r027_fp16(
+            read_r027_fp16_at(
                 viewport
                     .loading_presence_texture_for_test(metrics.surface_id)
                     .unwrap(),
-                &gpu
+                &gpu,
+                97,
+                97,
             ),
             base,
             "restore uses the same occurrence's actual owner time"

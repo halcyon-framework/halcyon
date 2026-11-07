@@ -92,7 +92,8 @@ pub(crate) enum CustomRenderPreparationError {
     },
 }
 
-/// Renderer-owned, CPU-only bindings for one application frame.
+/// Renderer-owned target bindings for one application frame. Ordinary Image
+/// metadata is CPU-only. HAL375's separate lease is private to Compile/Encode.
 ///
 /// The table is cleared once before preparation, populated only from validated
 /// participant outcomes, and read immutably during per-surface DrawPlan
@@ -100,11 +101,38 @@ pub(crate) enum CustomRenderPreparationError {
 #[derive(Debug, Default)]
 pub(crate) struct CustomRenderPresentationBindings {
     entries: HashMap<(CustomRenderPresentationId, SurfaceId), CustomRenderPresentationBinding>,
+    spatial_hud: HashMap<
+        (CustomRenderPresentationId, SurfaceId),
+        std::sync::Arc<crate::three_d::spatial_hud::PreparedHud3D>,
+    >,
 }
 
 impl CustomRenderPresentationBindings {
     pub(crate) fn begin_frame(&mut self) {
         self.entries.clear();
+        self.spatial_hud.clear();
+    }
+
+    pub(crate) fn publish_spatial_hud(
+        &mut self,
+        id: CustomRenderPresentationId,
+        surface: SurfaceId,
+        hud: std::sync::Arc<crate::three_d::spatial_hud::PreparedHud3D>,
+    ) {
+        if self.entries.get(&(id, surface)).is_some_and(|binding| {
+            binding.texture_id() == hud.texture_id && !binding.canonical_over_neutral()
+        }) && hud.metrics.surface_id == surface
+        {
+            self.spatial_hud.insert((id, surface), hud);
+        }
+    }
+
+    pub(crate) fn spatial_hud(
+        &self,
+        id: CustomRenderPresentationId,
+        surface: SurfaceId,
+    ) -> Option<&std::sync::Arc<crate::three_d::spatial_hud::PreparedHud3D>> {
+        self.spatial_hud.get(&(id, surface))
     }
 
     pub(crate) fn publish_for_target(

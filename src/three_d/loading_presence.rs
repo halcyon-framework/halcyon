@@ -16,6 +16,27 @@ pub struct PresentationMotionPolicy {
     pub allow_nonessential_motion: bool,
 }
 
+/// A checked materialization duration for one loading-presence occurrence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadingPresenceTransitionDuration3D(u32);
+
+impl LoadingPresenceTransitionDuration3D {
+    pub const DEFAULT: Self = Self(160);
+
+    pub fn try_from_millis(millis: u32) -> Result<Self, LoadingPresenceError3D> {
+        match millis {
+            80..=3_000 => Ok(Self(millis)),
+            _ => Err(LoadingPresenceError3D::Source(
+                "transition duration must be within 80..=3000 milliseconds",
+            )),
+        }
+    }
+
+    pub const fn as_millis(self) -> u32 {
+        self.0
+    }
+}
+
 /// Upstream-qualified provenance, not a HAL certificate of derivation. The
 /// original digest and the PBR HDR identity are deliberately separate domains.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +102,7 @@ pub(crate) struct ProxyCpu {
     pub placement: ModelPlacement3,
     pub vertices: Arc<[ProxyVertex]>,
     pub extent: ([f32; 3], [f32; 3]),
+    spectral_basis: [f32; 4],
     pub retained_bytes: u64,
     pub cancel: Arc<AtomicBool>,
 }
@@ -413,6 +435,17 @@ impl LoadingPresenceProxyPrepared3D {
                 ));
             }
         }
+        let center: [f32; 3] = std::array::from_fn(|axis| {
+            ((f64::from(lower[axis]) + f64::from(upper[axis])) * 0.5) as f32
+        });
+        let half_span = (0..3)
+            .map(|axis| (f64::from(upper[axis]) - f64::from(lower[axis])) * 0.5)
+            .fold(0.0_f64, f64::max) as f32;
+        if !center.iter().all(|v| v.is_finite()) || !half_span.is_finite() || half_span <= 0.0 {
+            return Err(LoadingPresenceError3D::Source(
+                "unrepresentable spectral model basis",
+            ));
+        }
         let retained_bytes = u64::try_from(plus(plus(input, fixed)?, vertex_allocation)?)
             .map_err(|_| LoadingPresenceError3D::Capacity)?;
         let vertices = vertices.into();
@@ -423,6 +456,7 @@ impl LoadingPresenceProxyPrepared3D {
             placement,
             vertices,
             extent: (lower, upper),
+            spectral_basis: [center[0], center[1], center[2], half_span],
             retained_bytes,
             cancel,
         })))
@@ -627,17 +661,71 @@ struct Uniform {{ background:vec4<f32>, weight:vec4<f32> }}
 @group(0) @binding(0) var proxy: {kind};
 {full}
 @group(0) @binding(2) var<uniform> u:Uniform;
+const N: u32 = {samples}u;
+// One representative per nonzero integer-distance shell. Rotations and
+// reflections generate the complete disk with squared distance below 25.
+const SHELLS = array<vec2<i32>,12>(
+ vec2(1,0),vec2(1,1),vec2(2,0),vec2(2,1),vec2(2,2),vec2(3,0),
+ vec2(3,1),vec2(3,2),vec2(4,0),vec2(4,1),vec2(3,3),vec2(4,2));
+fn proxy_sample(q: vec2<i32>, i: i32) -> vec4<f32> {{
+ return textureLoad(proxy,q,{index});
+}}
+fn coverage(q: vec2<i32>, extent: vec2<i32>) -> u32 {{
+ if any(q < vec2(0)) || any(q >= extent) {{ return 0u; }}
+ var count = 0u;
+ for (var i=0; i<i32(N); i+=1) {{
+  count += select(0u, 1u, proxy_sample(q,i).a > 0.0);
+ }}
+ return count;
+}}
+fn shell_coverage(q: vec2<i32>, extent: vec2<i32>, d: vec2<i32>) -> u32 {{
+ var a = d;
+ var b = d.yx;
+ let reflected = d.y != 0 && d.y != d.x;
+ var maximum = 0u;
+ for (var rotation=0; rotation<4; rotation+=1) {{
+  maximum = max(maximum, coverage(q+a,extent));
+  if maximum == N {{ return maximum; }}
+  if reflected {{
+   maximum = max(maximum, coverage(q+b,extent));
+   if maximum == N {{ return maximum; }}
+   b = vec2(-b.y,b.x);
+  }}
+  a = vec2(-a.y,a.x);
+ }}
+ return maximum;
+}}
+fn spectral_contour(q: vec2<i32>, count: u32, base: vec3<f32>) -> vec3<f32> {{
+ if count == N {{ return base; }}
+ let extent = vec2<i32>(textureDimensions(proxy));
+ var core = 0.0;
+ var halo = 0.0;
+ for (var shell=0u; shell<12u; shell+=1u) {{
+  let d = SHELLS[shell];
+  let adjacent = shell_coverage(q,extent,d);
+  if adjacent > count {{
+   let delta = f32(adjacent-count)*u.weight.y;
+   let distance = sqrt(f32(d.x*d.x+d.y*d.y));
+   core = max(core, delta*(1.0-smoothstep(1.0,2.0,distance)));
+   halo = max(halo, delta*(1.0-smoothstep(1.0,5.0,distance)));
+  }}
+  // A full shell at this distance dominates all farther monotone weights.
+  if adjacent == N {{ break; }}
+ }}
+ return clamp(mix(base,vec3(0.58,0.78,0.88),0.24*core+0.08*halo),vec3(0.0),vec3(1.0));
+}}
 @vertex fn vs(@builtin(vertex_index) i:u32) -> @builtin(position) vec4<f32> {{
  let p=array<vec2<f32>,3>(vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0));
  return vec4(p[i],0.0,1.0);
 }}
 @fragment fn fs(@builtin(position) p:vec4<f32>) -> @location(0) vec4<f32> {{
- let q=vec2<i32>(p.xy); var g=vec3<f32>(0.0);
- for(var i=0;i<{samples};i=i+1) {{
-  let c=textureLoad(proxy,q,{index});
-  g+=c.rgb+(1.0-c.a)*u.background.rgb;
+ let q=vec2<i32>(p.xy); var base=vec3<f32>(0.0); var count=0u;
+ for(var i=0;i<i32(N);i+=1) {{
+  let c=proxy_sample(q,i);
+  base+=c.rgb+(1.0-c.a)*u.background.rgb;
+  count+=select(0u,1u,c.a>0.0);
  }}
- g*=u.weight.y;
+ let g=spectral_contour(q,count,base*u.weight.y);
  {output}
 }}
 "#,
@@ -672,8 +760,9 @@ impl PresenceGpuPrograms {
             || limits.max_bind_groups < 2
             || limits.max_vertex_attributes < 3
             || limits.max_vertex_buffer_array_stride < 36
+            || limits.max_inter_stage_shader_components < 9
             || limits.max_uniform_buffer_binding_size < 112
-            || limits.max_uniform_buffers_per_shader_stage < 2
+            || limits.max_uniform_buffers_per_shader_stage < 3
             || limits.max_sampled_textures_per_shader_stage < 2
         {
             return Err(LoadingPresenceError3D::Device(
@@ -718,7 +807,7 @@ impl PresenceGpuPrograms {
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("HAL381 Style64 and semantic View80"),
                 entries: &[
-                    uniform(0, 64, wgpu::ShaderStages::FRAGMENT),
+                    uniform(0, 64, wgpu::ShaderStages::VERTEX_FRAGMENT),
                     uniform(1, 80, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 ],
             });
@@ -843,6 +932,7 @@ struct Out {
  @builtin(position) clip:vec4<f32>,
  @location(0) point:vec3<f32>,
  @location(1) @interpolate(flat) geometric_normal:vec3<f32>,
+ @location(2) spectral_point:vec3<f32>,
 }
 @vertex fn vs(@location(0) p:vec3<f32>, @location(1) e01:vec3<f32>, @location(2) e02:vec3<f32>) -> Out {
  var o:Out;
@@ -850,16 +940,39 @@ struct Out {
  o.clip=view.view_projection*r; o.point=r.xyz;
  let a=(object.model_relative*vec4(e01,0.0)).xyz;
  let b=(object.model_relative*vec4(e02,0.0)).xyz;
- o.geometric_normal=normalize(cross(a,b)); return o;
+ o.geometric_normal=normalize(cross(a,b));
+ let center=vec3(style.base.w,style.rim.w,style.phase.y);
+ o.spectral_point=clamp((p-center)/style.phase.z,vec3(-1.0),vec3(1.0));
+ return o;
+}
+fn lattice(cell:vec3<i32>) -> f32 {
+ let c=bitcast<vec3<u32>>(cell);
+ var h=(c.x*0x8da6b343u)^(c.y*0xd8163841u)^(c.z*0xcb1ab31fu);
+ h=(h^(h>>16u))*0x7feb352du;
+ h=(h^(h>>15u))*0x846ca68bu;
+ return f32((h^(h>>16u))>>8u)/16777215.0;
+}
+fn value_noise(p:vec3<f32>) -> f32 {
+ let cell=vec3<i32>(floor(p));
+ let f=fract(p);
+ let u=f*f*(3.0-2.0*f);
+ let a=mix(lattice(cell),lattice(cell+vec3(1,0,0)),u.x);
+ let b=mix(lattice(cell+vec3(0,1,0)),lattice(cell+vec3(1,1,0)),u.x);
+ let c=mix(lattice(cell+vec3(0,0,1)),lattice(cell+vec3(1,0,1)),u.x);
+ let d=mix(lattice(cell+vec3(0,1,1)),lattice(cell+vec3(1,1,1)),u.x);
+ return mix(mix(a,b,u.y),mix(c,d,u.y),u.z);
 }
 @fragment fn fs(i:Out) -> @location(0) vec4<f32> {
  let v=normalize(view.camera_relative-i.point);
  let x=clamp(abs(dot(normalize(i.geometric_normal),v)),0.0,1.0);
  let h=clamp((x-style.opacity.z)/(style.opacity.w-style.opacity.z),0.0,1.0);
  let e=1.0-h*h*(3.0-2.0*h);
- let a=style.opacity.x+style.opacity.y*e;
- let c=mix(style.base.rgb,style.rim.rgb,e)*(1.0+style.phase.y*sin(style.phase.x));
- return vec4(a*c,a);
+ let offset=vec3(sin(style.phase.x),cos(style.phase.x)-1.0,0.0)/16.0;
+ let p=clamp(i.spectral_point,vec3(-1.0),vec3(1.0))+offset;
+ let noise=clamp((2.0*value_noise(p*3.0)+value_noise(p*8.0))/3.0,0.0,1.0);
+ let a=clamp(style.opacity.x+style.opacity.y*e+0.035*(noise-0.5),0.08,0.24);
+ let c=mix(style.base.rgb,style.rim.rgb,e)*(0.94+0.12*noise);
+ return vec4(clamp(a*c,vec3(0.0),vec3(1.0)),a);
 }
 "#;
 
@@ -996,6 +1109,10 @@ impl PresenceGpuTarget {
             return Err(LoadingPresenceError3D::Capacity);
         }
         let pixels = u64::from(width) * u64::from(height);
+        // One central read and 68 admitted neighbors per sample, plus F when ready.
+        pixels
+            .checked_mul(69 * u64::from(samples) + 1)
+            .ok_or(LoadingPresenceError3D::Capacity)?;
         let bytes = pixels
             .checked_mul(12 * u64::from(samples) + 8)
             .ok_or(LoadingPresenceError3D::Capacity)?;
@@ -1275,11 +1392,12 @@ impl PresenceGpuTarget {
             matrices.view_projection().columns(),
             [camera.x(), camera.y(), camera.z()],
         );
+        let [x, y, z, half_span] = self.work.cpu.spectral_basis;
         let style: [[f32; 4]; 4] = [
-            [0.110, 0.180, 0.250, 0.0],
-            [0.240, 0.340, 0.450, 0.0],
-            [0.30, 0.18, 0.20, 0.65],
-            [phase, 0.035, 0.0, 0.0],
+            [0.10, 0.22, 0.29, x],
+            [0.40, 0.68, 0.81, y],
+            [0.10, 0.10, 0.20, 0.65],
+            [phase, z, half_span, 0.0],
         ];
         let compose: [[f32; 4]; 2] = [
             [NEUTRAL[0], NEUTRAL[1], NEUTRAL[2], 1.0],
@@ -1702,10 +1820,99 @@ mod tests {
         context.admit_loading_presence_proxy(&prepared).unwrap()
     }
 
-    fn samples(target: &PresenceGpuTarget) -> Vec<[f32; 4]> {
+    fn spectral_ring_points() -> Vec<[f32; 3]> {
+        // The original source is an asymmetric planar ring with a real hole
+        // and a recessed upper-right corner. Each proxy triangle is identical
+        // to its original, including the shared planar edges.
+        let mut points = Vec::new();
+        for (x0, y0, x1, y1) in [
+            (-0.78, -0.64, -0.24, 0.66),
+            (0.17, -0.64, 0.74, 0.23),
+            (0.17, 0.23, 0.42, 0.66),
+            (-0.24, -0.64, 0.17, -0.19),
+            (-0.24, 0.23, 0.17, 0.66),
+        ] {
+            let a = [x0, y0, 0.0];
+            let b = [x1, y0, 0.0];
+            let c = [x1, y1, 0.0];
+            let d = [x0, y1, 0.0];
+            points.extend([a, b, c, a, c, d]);
+        }
+        points
+    }
+
+    fn spectral_fixture_view() -> super::super::ViewDescriptor3 {
+        use crate::three_d::{OrthographicProjection, RigidPose3, ViewDescriptor3};
+        ViewDescriptor3::new(
+            RigidPose3::new(
+                WorldPoint3::try_new(0.0, 0.0, 3.0).unwrap(),
+                Orientation3::identity(),
+            ),
+            OrthographicProjection::try_new(2.0, 0.1, 10.0)
+                .unwrap()
+                .into(),
+        )
+    }
+
+    #[test]
+    fn hal381_profile_queue_completion_cost() {
+        use crate::renderer::wgpu_renderer::WgpuRenderer;
+        use crate::three_d::Context3D;
+        use std::time::Instant;
+
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let gpu = renderer.gpu_resources();
+        assert!(gpu.device.features().is_empty());
+        let adapter = renderer.headless_adapter_for_test().clone();
+        assert_eq!(adapter.backend, wgpu::Backend::Metal);
+        let context = Context3D::new(gpu.clone()).unwrap();
+        let source = gpu_proxy(&context, spectral_ring_points());
+        let (w, h) = (1600, 1200);
+        for n in [1, 4] {
+            let mut target = PresenceGpuTarget::new(&context, &source, w, h, n, None).unwrap();
+            let mut encode = [0; 7];
+            let mut completion = [0; 7];
+            for frame in 0..10 {
+                let start = Instant::now();
+                assert!(
+                    target
+                        .render(
+                            spectral_fixture_view(),
+                            frame as f32 * 0.1,
+                            0.0,
+                            frame + 1,
+                            None,
+                            None
+                        )
+                        .unwrap()
+                );
+                let encoded = start.elapsed();
+                renderer.drain_pending_image_registrations();
+                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                if frame >= 3 {
+                    encode[(frame - 3) as usize] = encoded.as_micros();
+                    completion[(frame - 3) as usize] = start.elapsed().as_micros();
+                }
+            }
+            encode.sort_unstable();
+            completion.sort_unstable();
+            eprintln!(
+                "HAL381 {} {w}x{h} N{n}, 7 frames after 3 warmup, median encode {} us, encode+submit+GPU completion {} us, samples {completion:?}",
+                adapter.name, encode[3], completion[3],
+            );
+            drop(target);
+            renderer.drain_pending_image_registrations();
+            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        }
+    }
+
+    fn texture_samples(
+        target: &PresenceGpuTarget,
+        view: &wgpu::TextureView,
+        n: u32,
+    ) -> Vec<[f32; 4]> {
         use wgpu::util::DeviceExt;
         let gpu = &target.gpu;
-        let n = target.samples;
         let (w, h) = target.extent;
         let count = w * h * n;
         let bytes = u64::from(count) * 16;
@@ -1741,7 +1948,7 @@ mod tests {
         let shader = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("HAL381 test observes production proxy samples"),
+                label: Some("HAL381 test observes private FP16 samples"),
                 source: wgpu::ShaderSource::Wgsl(text.into()),
             });
         let pipeline = gpu
@@ -1760,7 +1967,7 @@ mod tests {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&target.work.proxy_view),
+                    resource: wgpu::BindingResource::TextureView(view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -1787,6 +1994,157 @@ mod tests {
         drop(data);
         read.unmap();
         result
+    }
+
+    #[test]
+    fn hal381_spectral_contour_follows_real_coverage_and_physical_pixels_n1_n4() {
+        use crate::renderer::wgpu_renderer::WgpuRenderer;
+        use crate::three_d::Context3D;
+
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let gpu = renderer.gpu_resources();
+        assert_eq!(
+            renderer.headless_adapter_for_test().backend,
+            wgpu::Backend::Metal
+        );
+        assert!(gpu.device.features().is_empty());
+        let context = Context3D::new(gpu.clone()).unwrap();
+        let source = gpu_proxy(&context, spectral_ring_points());
+        let view = spectral_fixture_view();
+        let smooth = |lo: f32, hi: f32, x: f32| {
+            let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        for n in [1, 4] {
+            // Same source and camera at 1x, 2x and a non-square resized target.
+            for (width, height) in [(128, 128), (256, 256), (176, 144)] {
+                let mut target =
+                    PresenceGpuTarget::new(&context, &source, width, height, n, None).unwrap();
+                assert!(target.render(view, 0.0, 0.0, 1, None, None).unwrap());
+                renderer.drain_pending_image_registrations();
+                let proxy = texture_samples(&target, &target.work.proxy_view, n);
+                let output_view = target.output_texture().create_view(&Default::default());
+                let output = texture_samples(&target, &output_view, 1);
+                let coverage: Vec<_> = proxy
+                    .chunks_exact(n as usize)
+                    .map(|p| p.iter().filter(|s| s[3] > 0.0).count() as u32)
+                    .collect();
+                let at = |x, y| (y * width + x) as usize;
+                let world = |x: f32, y: f32| {
+                    at(
+                        (width as f32 * 0.5 + x * height as f32 * 0.5) as u32,
+                        (height as f32 * 0.5 - y * height as f32 * 0.5) as u32,
+                    )
+                };
+                let c = |x: i32, y: i32| {
+                    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                        0.0
+                    } else {
+                        coverage[at(x as u32, y as u32)] as f32 / n as f32
+                    }
+                };
+                assert_eq!(coverage[world(0.0, 0.0)], 0, "real central hole");
+                assert_eq!(coverage[world(0.58, 0.48)], 0, "real concave corner");
+                let interior = world(-0.51, 0.0);
+                assert_eq!(coverage[interior], n);
+                assert_eq!(coverage[world(0.14, 0.0)], 0, "near inner hole edge");
+                let partial = coverage
+                    .iter()
+                    .filter(|&&count| count > 0 && count < n)
+                    .count();
+                assert_eq!(partial > 0, n == 4);
+                let covered = proxy.iter().filter(|s| s[3] > 0.0);
+                let (a_min, a_max) = covered.fold((1.0_f32, 0.0_f32), |(min, max), s| {
+                    (min.min(s[3]), max.max(s[3]))
+                });
+                assert!(a_min >= 0.08 && a_max <= 0.24 && a_max - a_min > 0.01);
+
+                // Independent disk oracle over the observed private FP16
+                // samples, including partially covered N4 destinations.
+                for y in 0..height as i32 {
+                    for x in 0..width as i32 {
+                        let i = at(x as u32, y as u32);
+                        let s = &proxy[i * n as usize..(i + 1) * n as usize];
+                        let (mut core, mut halo) = (0.0_f32, 0.0_f32);
+                        let center = c(x, y);
+                        if center < 1.0 {
+                            for dy in -4..=4 {
+                                for dx in -4..=4 {
+                                    let r2 = dx * dx + dy * dy;
+                                    if (1..25).contains(&r2) {
+                                        let d = (r2 as f32).sqrt();
+                                        let delta = (c(x + dx, y + dy) - center).max(0.0);
+                                        core = core.max(delta * (1.0 - smooth(1.0, 2.0, d)));
+                                        halo = halo.max(delta * (1.0 - smooth(1.0, 5.0, d)));
+                                    }
+                                }
+                            }
+                        }
+                        assert_eq!(output[i][3], 1.0);
+                        let tint = 0.24 * core + 0.08 * halo;
+                        for (channel, edge) in [0.58, 0.78, 0.88].into_iter().enumerate() {
+                            let base = s
+                                .iter()
+                                .map(|s| s[channel] + (1.0 - s[3]) * NEUTRAL[channel])
+                                .sum::<f32>()
+                                / n as f32;
+                            let expected = base + tint * (edge - base);
+                            assert!(
+                                (output[i][channel] - expected).abs() <= 2.0_f32.powi(-11),
+                                "{width}x{height} N{n} ({x},{y}) c{channel}: {:?} != {expected}",
+                                output[i]
+                            );
+                        }
+                    }
+                }
+                let y = height / 2;
+                let left = (0..width).find(|&x| coverage[at(x, y)] != 0).unwrap();
+                let rim = output[at(left - 1, y)];
+                let halo = output[at(left - 4, y)];
+                let outside = output[at(left - 5, y)];
+                assert!(rim[2] > output[interior][2] + 0.08);
+                assert!(halo[2] > outside[2] + 0.0015);
+                assert!((outside[2] - NEUTRAL[2]).abs() < 0.0001);
+                // Locate the real inner edge without assuming an exact sample
+                // pattern or a DPI-dependent projection rounding mode.
+                let hole_right = (width / 2..width)
+                    .find(|&x| coverage[at(x, y)] != 0)
+                    .unwrap();
+                assert_eq!(coverage[at(hole_right - 1, y)], 0);
+                assert!(output[at(hole_right - 1, y)][2] > outside[2] + 0.05);
+                assert_eq!(output[world(0.0, 0.0)], outside);
+                eprintln!(
+                    "HAL381 spectral {width}x{height} N{n}: interior={:?}, rim={rim:?}, halo4={halo:?}, outside5={outside:?}, private alpha=[{a_min}, {a_max}], partial_pixels={partial}",
+                    output[interior],
+                );
+                if (width, height) == (128, 128) {
+                    assert!(
+                        target
+                            .render(view, std::f32::consts::FRAC_PI_2, 0.0, 2, None, None)
+                            .unwrap()
+                    );
+                    renderer.drain_pending_image_registrations();
+                    let animated = texture_samples(&target, &target.work.proxy_view, n);
+                    assert_ne!(animated, proxy, "only the appearance advances");
+                    assert!(
+                        animated
+                            .iter()
+                            .zip(&proxy)
+                            .all(|(a, b)| (a[3] > 0.0) == (b[3] > 0.0))
+                    );
+                    assert!(target.render(view, 0.0, 0.0, 3, None, None).unwrap());
+                    renderer.drain_pending_image_registrations();
+                    assert_eq!(
+                        texture_samples(&target, &target.work.proxy_view, n),
+                        proxy,
+                        "identical static phase returns identical samples"
+                    );
+                }
+                drop(target);
+                renderer.drain_pending_image_registrations();
+                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            }
+        }
     }
 
     #[test]
@@ -1820,7 +2178,7 @@ mod tests {
                 let mut target = PresenceGpuTarget::new(&context, &proxy, 64, 64, n, None).unwrap();
                 assert!(target.render(view, 0.0, 0.0, 1, None, None).unwrap());
                 renderer.drain_pending_image_registrations();
-                let actual = samples(&target);
+                let actual = texture_samples(&target, &target.work.proxy_view, n);
                 let center = ((32 * 64 + 32) * n) as usize;
                 observations.push(actual[center..center + n as usize].to_vec());
                 if observations.len() == 1 {
@@ -1841,7 +2199,7 @@ mod tests {
                                 assert_eq!(*sample, [0.0; 4]);
                             } else {
                                 assert!(
-                                    (0.30 - 2.0_f32.powi(-11)..=0.48 + 2.0_f32.powi(-11))
+                                    (0.08 - 2.0_f32.powi(-11)..=0.24 + 2.0_f32.powi(-11))
                                         .contains(&sample[3])
                                 );
                                 assert!(

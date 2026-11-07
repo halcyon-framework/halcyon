@@ -3460,6 +3460,10 @@ impl RetainedSceneTestHarness {
         )
     }
 
+    pub(crate) fn custom_render_presentation_bindings(&self) -> &CustomRenderPresentationBindings {
+        &self.custom_render_presentation_bindings
+    }
+
     pub(crate) fn image_dependency_counts(&self) -> Option<(usize, usize)> {
         self.cache
             .image_dependencies
@@ -19144,12 +19148,16 @@ impl App {
                             retained_scene_cache.sdf_scene_custody.clone(),
                         );
                         let compiled = if primary_output_ready {
-                            renderer.compile_sdf_frame(guarded_plan, None)
+                            renderer.compile_sdf_frame_with_spatial_hud(
+                                guarded_plan, None, Some(&custom_render_presentation_bindings),
+                            )
                         } else {
                             let surfaces = compositor.snapshot_multi().iter()
                                 .filter(|surface| surface.id != base_surface_id)
                                 .map(|surface| surface.id).collect();
-                            renderer.compile_sdf_frame(guarded_plan, Some(&surfaces))
+                            renderer.compile_sdf_frame_with_spatial_hud(
+                                guarded_plan, Some(&surfaces), Some(&custom_render_presentation_bindings),
+                            )
                         };
                         match compiled {
                             Ok(Some(compiled)) => {
@@ -19268,6 +19276,10 @@ impl App {
 
                             // HAL_PROFILE_RESIZE: Count completed frames
                             resize_profiler::inc_frame();
+                        }
+                        #[cfg(feature = "test-harness")]
+                        if let Some(recorder) = frame_recorder.as_mut() {
+                            recorder.observe_submitted_hud_for_test_harness(&renderer);
                         }
                         if let Some(recorder) = frame_recorder {
                             let receipt = recorder.finish();

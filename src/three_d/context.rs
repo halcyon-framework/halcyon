@@ -804,6 +804,18 @@ pub(super) struct TargetBudgetLease3D {
 }
 
 impl TargetBudgetLease3D {
+    pub(super) fn split_attachment(&mut self, bytes: u64) -> Self {
+        self.attachment_bytes = self
+            .attachment_bytes
+            .checked_sub(bytes)
+            .expect("partition of admitted attachment bytes");
+        Self {
+            accounting: self.accounting.clone(),
+            active_target_pixels: 0,
+            attachment_bytes: bytes,
+        }
+    }
+
     pub(super) fn active_for(&self, context: &Context3D, pixels: u64) -> bool {
         Arc::ptr_eq(&self.accounting, &context.core.viewport_accounting)
             && self.active_target_pixels == pixels

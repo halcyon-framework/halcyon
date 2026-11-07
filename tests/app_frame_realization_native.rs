@@ -2,6 +2,7 @@
 //! --run-flat-viewport3d-transfer-native, or --run-pbr-object-reveal-native
 //! or --run-r027-mrt4-native [--samples-one] (PBR modes require test-harness).
 //! --run-idle-wake-native requires test-harness and observes a wake-only N4->N1 update.
+//! --run-spatial-hud-native [--samples-one] observes HAL375 on the submitted frame.
 //! Each mode uses canonical App::run.
 //! The normal test suite builds it without opening OS windows.
 
@@ -1301,7 +1302,11 @@ mod pbr_object_reveal_native {
 
     type Completion = Result<PbrObjectRevealExtentCpuResult3D, PbrObjectRevealExtentCpuError3D>;
 
-    fn source(context: &Context3D, samples: SampleCount3D, precision: bool) -> PbrScene3D {
+    pub(super) fn source(
+        context: &Context3D,
+        samples: SampleCount3D,
+        precision: bool,
+    ) -> PbrScene3D {
         let identity = PbrOriginalIdentity3D {
             source: 372,
             revision: 1,
@@ -2060,8 +2065,74 @@ mod pbr_object_reveal_native {
 #[cfg(feature = "test-harness")]
 mod loading_presence_native {
     use super::*;
+    use halcyon::core::event::{
+        Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, PhysicalKeyCode,
+    };
+    use halcyon::core::widget::EventContext;
+    use halcyon::core::widget_tree::WidgetTree;
+    use halcyon::prelude::Label;
     use halcyon::three_d::{PbrScene3D, SampleCount3D, Viewport3D};
+    use halcyon::widgets::slider::Slider;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn transition_controls(tree: &WidgetTree, viewport: NodeId) -> (NodeId, &Label) {
+        let frame = tree.parent(viewport).unwrap();
+        let children = tree.children(tree.parent(frame).unwrap());
+        let slider = children
+            .iter()
+            .copied()
+            .find(|&id| tree.node(id).unwrap().widget().as_any().is::<Slider>())
+            .unwrap();
+        let legend = children
+            .iter()
+            .filter_map(|&id| {
+                tree.node(id)
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .downcast_ref::<Label>()
+            })
+            .find(|label| label.text.starts_with("Ghost preview → Full PBR"))
+            .unwrap();
+        (slider, legend)
+    }
+
+    fn simulate_slider_key(tree: &mut WidgetTree, id: NodeId, key_code: KeyCode, expected: f32) {
+        let node = tree.node_mut(id).unwrap();
+        let mut event = EventContext::new(
+            node.id(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            None,
+            None,
+            false,
+            false,
+            KeyboardAuthorityMode::Capture,
+        );
+        let slider = node
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Slider>()
+            .unwrap();
+        // Exercise the real target handler and callback with a synthetic key.
+        slider.on_focus(&mut event);
+        assert!(slider.handle_event(
+            &mut event,
+            &Event::Key(KeyEvent {
+                key_code,
+                physical_key: PhysicalKeyCode::Unknown,
+                is_down: true,
+                is_repeat: false,
+                modifiers: Default::default(),
+                text: None,
+            }),
+            EventPhase::Target,
+        ));
+        assert_eq!(slider.value(), expected);
+        slider.on_blur(&mut event);
+        tree.mark_paint_dirty(id);
+    }
 
     struct NativePresence {
         inner: loading_presence_example::PresenceScreen,
@@ -2137,12 +2208,39 @@ mod loading_presence_native {
                 }
                 assert_eq!(weight, 0.0);
                 assert!(!terminal);
+                let tree = cx.tree.as_deref().unwrap();
+                let (slider_id, legend) = transition_controls(tree, id);
+                let slider_rect = tree.get_absolute_paint_rect(slider_id).unwrap();
+                let viewport_rect = tree.get_absolute_paint_rect(id).unwrap();
+                assert!(slider_rect.width > 0.0 && slider_rect.height > 0.0);
+                assert!(viewport_rect.width > 0.0 && viewport_rect.height > 0.0);
+                assert!(slider_rect.y + slider_rect.height <= viewport_rect.y);
+                assert!(slider_rect.x + slider_rect.width <= viewport_rect.x + viewport_rect.width);
+                let millis = if self.stage == 0 { 160 } else { 3_000 };
+                assert!(legend.text.contains(&format!("duration {millis} ms")));
+                assert!(!legend.text.contains("applies to next selection"));
+                let slider = tree
+                    .node(slider_id)
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .downcast_ref::<Slider>()
+                    .unwrap();
+                assert_eq!(slider.value(), millis as f32);
                 println!(
-                    "hal381_native N{} stage={} ghost: attempt={} source_request=PENDING_FULL output/submitted/presented_called=true; programmatic consumer intent, not OS input",
+                    "hal381_native N{} stage={} spectral presence: attempt={} duration_ms={millis} slider={slider_rect:?} viewport={viewport_rect:?} source_request=PENDING_FULL output/submitted/presented_called=true",
                     self.samples.value(),
                     self.stage,
                     receipt.attempt_id().sequence()
                 );
+                if self.stage == 0 {
+                    simulate_slider_key(
+                        cx.tree.as_deref_mut().unwrap(),
+                        slider_id,
+                        KeyCode::Right,
+                        200.0,
+                    );
+                }
                 self.inner.complete = true;
                 self.stage += 1;
                 return;
@@ -2152,6 +2250,7 @@ mod loading_presence_native {
             };
             assert_eq!(tuple.target_key().sample_count(), self.samples);
             let iteration = self.stage / 2;
+            let mut adjust_next = false;
             if weight > 0.0 && weight < 1.0 {
                 if !self.partial[iteration] {
                     println!(
@@ -2160,28 +2259,52 @@ mod loading_presence_native {
                         iteration,
                         receipt.attempt_id().sequence()
                     );
+                    adjust_next = iteration == 0;
                 }
                 self.partial[iteration] = true;
             }
             if !terminal || viewport.needs_update() {
+                if adjust_next {
+                    let tree = cx.tree.as_deref_mut().unwrap();
+                    let (slider, legend) = transition_controls(tree, id);
+                    assert!(legend.text.contains("duration 200 ms"));
+                    simulate_slider_key(tree, slider, KeyCode::End, 3_000.0);
+                }
                 return;
             }
+            let (_, legend) = transition_controls(cx.tree.as_deref().unwrap(), id);
+            assert!(legend.text.contains("duration 3000 ms"));
+            assert_eq!(
+                legend.text.contains("applies to next selection"),
+                iteration == 0
+            );
             assert!(
                 self.partial[iteration],
                 "actual native frames must include an intermediate materialization output"
             );
             let extent = tuple.target_key().physical_render_extent();
-            let pixel = viewport
+            let hole = viewport
                 .pbr_front_pixel_for_test_harness(
                     target.surface_id(),
                     [extent.width / 2, extent.height / 2],
                 )
                 .unwrap();
+            let pixel = viewport
+                .pbr_front_pixel_for_test_harness(
+                    target.surface_id(),
+                    [extent.width / 2 + extent.height / 5, extent.height / 2],
+                )
+                .unwrap();
+            assert!(hole.source.same_identity(&tuple.source()));
+            assert_eq!(hole.image_id, pixel.image_id);
+            assert_eq!(hole.rgba, [0.0; 4], "the original solid has a through-hole");
             assert!(pixel.source.same_identity(&tuple.source()));
             assert_eq!(pixel.rgba[3], 1.0);
             assert!(pixel.rgba[..3].iter().all(|v| v.is_finite() && *v >= 0.0));
             if iteration == 0 {
                 self.a = Some(tuple.source().clone());
+            } else if iteration == 1 {
+                assert!(!self.a.as_ref().unwrap().same_identity(&tuple.source()));
             }
             if iteration == 2 {
                 assert!(
@@ -2190,12 +2313,13 @@ mod loading_presence_native {
                 );
             }
             println!(
-                "hal381_native N{} terminal {}: attempt={} canonical_image={} F={:?}; pin/registered=true, animation_demand=false",
+                "hal381_native N{} terminal {}: attempt={} canonical_image={} F={:?} hole={:?}; pin/registered=true, animation_demand=false",
                 self.samples.value(),
                 iteration,
                 receipt.attempt_id().sequence(),
                 pixel.image_id,
-                pixel.rgba
+                pixel.rgba,
+                hole.rgba
             );
             if iteration == 2 {
                 self.done.store(true, Ordering::Release);
@@ -2211,8 +2335,13 @@ mod loading_presence_native {
         let _ = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::INFO)
             .try_init();
+        let (width, height) = if samples.value() == 1 {
+            (800.0, 600.0)
+        } else {
+            (900.0, 650.0)
+        };
         let (config, observer) = AppConfig::new("HAL381 native source-qualified loading proof")
-            .with_size(900.0, 650.0)
+            .with_size(width, height)
             .with_frame_realization_observer();
         let done = Arc::new(AtomicBool::new(false));
         App::new(config).run(NativePresence {
@@ -2227,7 +2356,7 @@ mod loading_presence_native {
         });
         assert!(done.load(Ordering::Acquire));
         println!(
-            "hal381_native N{} PASS: real App::run, one example-owned CPU worker + UiWakeHandle, original/proxy A/B/A, real registered PBR pin, intermediate+terminal frames, no permanent demand. Physical scanout/keyboard/JC review UNOBSERVED.",
+            "hal381_native N{} PASS: real App::run at {width}x{height}, nonoverlapping Slider, synthetic target keys, 160→200 ms before readiness, 3000 ms next-selection choice after readiness and explicit A/B/A reapplication, registered PBR pin, intermediate+terminal frames, no permanent demand. Physical scanout/keyboard/JC review UNOBSERVED.",
             samples.value()
         );
     }
@@ -2490,8 +2619,724 @@ mod selection_outline_native {
     }
 }
 
+#[cfg(feature = "test-harness")]
+mod spatial_hud_native {
+    use super::*;
+    use halcyon::three_d::*;
+    use halcyon::utils::id::TreeWidgetId;
+    use halcyon::widgets::screen_host::ScreenHost;
+    use std::num::NonZeroU64;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct HudScreen {
+        host: ScreenHost,
+        observer: AppFrameObserver,
+        samples: SampleCount3D,
+        viewport: Option<TreeWidgetId>,
+        scene: Option<PbrScene3D>,
+        inspection_sent: bool,
+        first_attempt: Option<AppFrameAttemptId>,
+        first_front: Option<(Viewport3DRequestSerial, u64)>,
+        done: Arc<AtomicBool>,
+    }
+
+    impl Screen for HudScreen {
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            let gpu = cx.app.gpu_resources().unwrap();
+            assert!(gpu.device.features().is_empty());
+            let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
+            let scene = pbr_object_reveal_native::source(&context, self.samples, false);
+            let view = ViewDescriptor3::new(
+                RigidPose3::new(
+                    WorldPoint3::try_new(0.0, 0.0, 3.0).unwrap(),
+                    Orientation3::identity(),
+                ),
+                OrthographicProjection::try_new(3.0, 0.1, 10.0)
+                    .unwrap()
+                    .into(),
+            );
+            let anchor = |id, x, z, text| PbrSpatialHudAnchor3D {
+                label_id: NonZeroU64::new(id).unwrap(),
+                packet_slot: 0,
+                world: WorldPoint3::try_new(x, 0.0, z).unwrap(),
+                text: Arc::from(text),
+            };
+            let hud = context
+                .admit_pbr_spatial_hud(
+                    &scene,
+                    &[
+                        anchor(1, -0.55, 0.25, "Left exterior"),
+                        anchor(2, 0.55, 0.25, "Right exterior"),
+                        anchor(3, 0.0, -0.25, "Behind source"),
+                    ],
+                )
+                .unwrap();
+            let mut viewport =
+                Viewport3D::new_pbr(context, scene.clone(), Viewport3DViewRevision::new(1), view)
+                    .unwrap();
+            viewport.request_pbr_spatial_hud(Some(hud)).unwrap();
+            let node = cx.mount_child(Box::new(viewport));
+            self.viewport = Some(cx.tree.node(node).unwrap().id());
+            self.scene = Some(scene);
+            &mut self.host
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            if self.done.load(Ordering::Acquire) {
+                return;
+            }
+            let Some(viewport_id) = self.viewport else {
+                return;
+            };
+            let Some(receipt) = self.observer.latest() else {
+                if !std::mem::replace(&mut self.inspection_sent, true) {
+                    cx.app.ui_waker().unwrap().wake().unwrap();
+                }
+                return;
+            };
+            let tree = cx.tree.as_deref_mut().unwrap();
+            let node = tree.find_by_id(viewport_id).unwrap();
+            let viewport = tree
+                .node(node)
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<Viewport3D>()
+                .unwrap();
+            let Some(target) = viewport.current_prepared_target() else {
+                return;
+            };
+            let metrics = target.metrics().unwrap();
+            if metrics.app_frame_attempt != Some(receipt.attempt_id())
+                || self.first_attempt == Some(receipt.attempt_id())
+            {
+                return;
+            }
+            let Some(output) = receipt.surface(target.surface_id()) else {
+                return;
+            };
+            if !(output.output_produced() && output.submitted() && output.presented_called()) {
+                return;
+            }
+            assert!(output.text_realization().unwrap().outcome().is_complete());
+            let extent = metrics.target_physical_extent;
+            let pixel = viewport
+                .pbr_front_pixel_for_test_harness(
+                    target.surface_id(),
+                    [extent.width / 2, extent.height / 2],
+                )
+                .unwrap();
+            assert!(pixel.source.same_identity(self.scene.as_ref().unwrap()));
+            assert_eq!(pixel.view_revision, Viewport3DViewRevision::new(1));
+            assert_eq!(pixel.target_key.sample_count(), self.samples);
+            assert_eq!(pixel.rgba[3], 1.0);
+            assert_eq!(
+                viewport.status_for(target.surface_id()).unwrap().state(),
+                Viewport3DLifecycleState::Committed
+            );
+            if self.first_attempt.is_none() {
+                assert_eq!(output.visible_spatial_hud_pairs_for_test_harness(), Some(2));
+                assert!(
+                    !viewport.needs_update(),
+                    "a static HUD does not request more frames"
+                );
+                self.first_attempt = Some(receipt.attempt_id());
+                self.first_front = Some((pixel.request_serial, pixel.image_id));
+                let viewport = tree
+                    .node_mut(node)
+                    .unwrap()
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<Viewport3D>()
+                    .unwrap();
+                assert!(viewport.request_pbr_spatial_hud(None).unwrap());
+                tree.mark_paint_dirty(node);
+                cx.app.ui_waker().unwrap().wake().unwrap();
+            } else {
+                assert_eq!(output.visible_spatial_hud_pairs_for_test_harness(), None);
+                assert_eq!(self.first_front, Some((pixel.request_serial, pixel.image_id)));
+                assert!(!viewport.needs_update());
+                println!(
+                    "hal375_native N{} PASS: source matched, view {}, target {:?} {:?}, serial {}, same Image {}. GPU-visible pairs 2 -> absent, one initially occluded. Attempts {} -> {}; submitted/presented_called",
+                    self.samples.value(),
+                    pixel.view_revision.value(),
+                    target.surface_id(),
+                    pixel.extent,
+                    pixel.request_serial.value(),
+                    pixel.image_id,
+                    self.first_attempt.unwrap().sequence(),
+                    receipt.attempt_id().sequence()
+                );
+                self.done.store(true, Ordering::Release);
+                cx.request_exit();
+            }
+        }
+    }
+
+    pub(super) fn run(samples: SampleCount3D) {
+        let (config, observer) = AppConfig::new("HAL375 native spatial HUD proof")
+            .with_size(800.0, 600.0)
+            .with_frame_realization_observer();
+        let done = Arc::new(AtomicBool::new(false));
+        App::new(config).run(HudScreen {
+            host: ScreenHost::new(),
+            observer,
+            samples,
+            viewport: None,
+            scene: None,
+            inspection_sent: false,
+            first_attempt: None,
+            first_front: None,
+            done: done.clone(),
+        });
+        assert!(
+            done.load(Ordering::Acquire),
+            "HAL375 native proof exited before its observed terminal frame"
+        );
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "test-harness"))]
+mod native_resize {
+    use super::*;
+    use halcyon::core::agent::{AgentAction, AgentActionSender};
+    use halcyon::core::layout::{EdgeInsets, FlexParams};
+    use halcyon::prelude::{FixedSpacer, Flex, Label};
+    use halcyon::three_d::{
+        Context3DError, LoadingPresenceError3D, PbrScene3D, PbrSourceError3D, PolicyBudget3D,
+        SampleCount3D, Viewport3D, Viewport3DLifecycleState,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tracing_subscriber::{Layer, filter::filter_fn, prelude::*};
+
+    const SIZES: &[(u32, u32)] = &[
+        (1800, 1300),
+        (2048, 1400),
+        (2048, 1402),
+        (2048, 1536),
+        (2048, 1548),
+        (2048, 1550),
+        (1800, 1300),
+        (2048, 1402),
+        (2560, 2048),
+        (1800, 1300),
+    ];
+
+    #[derive(Default)]
+    struct ResizeWake {
+        wake: Option<UiWakeHandle>,
+        observe: bool,
+    }
+
+    struct ObserveResizeOutput(Arc<Mutex<ResizeWake>>);
+
+    impl<S: tracing::Subscriber> Layer<S> for ObserveResizeOutput {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut state = self.0.lock().unwrap();
+            let fields = event.metadata().fields();
+            if fields.field("resize_target_us").is_some() {
+                state.observe = true;
+            } else if fields.field("submit_us").is_some() && state.observe {
+                // This is an observation wake, after the existing output phase.
+                // It never supplies the frame that handles a Resized event.
+                state.observe = false;
+                if let Some(wake) = &state.wake {
+                    wake.wake().unwrap();
+                }
+            }
+        }
+    }
+
+    fn resize_trace(m: &tracing::Metadata<'_>) -> bool {
+        m.target() == "halcyon::core::app"
+            && (m.fields().field("resize_target_us").is_some()
+                || m.fields().field("submit_us").is_some())
+    }
+
+    enum Content {
+        Outline(selection_outline_example::OutlineScreen),
+        Presence(loading_presence_example::PresenceScreen),
+        Text(Label),
+    }
+
+    struct Probe {
+        content: Content,
+        mode: String,
+        samples: u32,
+        observer: AppFrameObserver,
+        actions: AgentActionSender,
+        wake: Arc<Mutex<ResizeWake>>,
+        step: usize,
+        pending: Option<((u32, u32), (u32, u32), Instant)>,
+        seen: u64,
+        label: Option<NodeId>,
+        full_requested: bool,
+        ready_at: (u32, u32),
+        source: Option<PbrScene3D>,
+        started: Instant,
+        done: Arc<AtomicBool>,
+    }
+
+    impl Screen for Probe {
+        fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+            {
+                let mut state = self.wake.lock().unwrap();
+                state.wake = Some(cx.app.ui_waker().expect("native observer wake"));
+                state.observe = true;
+            }
+            if let Content::Presence(screen) = &mut self.content {
+                screen.on_enter(cx);
+            }
+        }
+
+        fn on_leave(&mut self, cx: &mut ScreenContext<'_>) {
+            if let Content::Presence(screen) = &mut self.content {
+                screen.on_leave(cx);
+            }
+        }
+
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            match &mut self.content {
+                Content::Outline(screen) => screen.build(cx),
+                Content::Presence(screen) => screen.build(cx),
+                Content::Text(placeholder) => {
+                    let root = cx
+                        .mount_child(Box::new(Flex::column().with_padding(EdgeInsets::all(20.0))));
+                    cx.tree.add_child(
+                        root,
+                        Box::new(Label::new("Native resize text control")),
+                        None,
+                        0,
+                    );
+                    let fill =
+                        cx.tree
+                            .add_child(root, Box::new(FixedSpacer::vertical(1.0)), None, 1);
+                    cx.tree.set_flex(fill, FlexParams::flexible(1.0));
+                    self.label = Some(cx.tree.add_child(
+                        root,
+                        Box::new(Label::new("Bottom label follows window height")),
+                        None,
+                        2,
+                    ));
+                    placeholder
+                }
+            }
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            assert!(
+                self.started.elapsed() < Duration::from_secs(55),
+                "resize proof deadline step {}",
+                self.step
+            );
+            match &mut self.content {
+                Content::Outline(screen) => screen.flush_pending_actions(cx),
+                Content::Presence(screen) => screen.flush_pending_actions(cx),
+                Content::Text(_) => {}
+            }
+            let Some(receipt) = self.observer.latest() else {
+                return;
+            };
+            let attempt = receipt.attempt_id();
+            if attempt.sequence() == self.seen {
+                return;
+            }
+            let Some(output) = receipt.surfaces().first() else {
+                return;
+            };
+            let surface = output.surface_id();
+            let Some(effective) = cx
+                .app
+                .ui_scale_status(Some(surface))
+                .target
+                .and_then(|t| t.effective)
+            else {
+                return;
+            };
+            let window = effective.physical_size;
+            if self
+                .pending
+                .is_some_and(|(requested, _, _)| window != requested)
+            {
+                return;
+            }
+            let observed = Instant::now();
+            let tree = cx.tree.as_deref().unwrap();
+            let viewport_id = match &self.content {
+                Content::Outline(screen) => screen.viewport.and_then(|id| tree.find_by_id(id)),
+                Content::Presence(screen) => screen.viewport,
+                Content::Text(_) => None,
+            };
+            let mut render = window;
+            let mut start_full = false;
+            if let Some(id) = viewport_id {
+                let Some(viewport) = tree
+                    .node(id)
+                    .and_then(|n| n.widget().as_any().downcast_ref::<Viewport3D>())
+                else {
+                    return;
+                };
+                let Some(target) = viewport.current_prepared_target() else {
+                    return;
+                };
+                let Some(metrics) = target
+                    .metrics()
+                    .filter(|m| m.app_frame_attempt == Some(attempt))
+                else {
+                    return;
+                };
+                assert_eq!(target.surface_id(), surface);
+                let CustomRenderActivity::Active {
+                    physical_render_extent,
+                    physical_composition_coverage,
+                } = metrics.activity
+                else {
+                    return;
+                };
+                render = (physical_render_extent.width, physical_render_extent.height);
+                let requested = target.status().pbr_requested();
+                let committed = target.status().pbr_committed();
+                let pbr_error = viewport.pbr_failure(surface);
+                let outline_error = viewport.pbr_outline_error(surface);
+                let presence_error = viewport.loading_presence_error();
+                let presence = viewport.loading_presence_progress_for_test_harness(surface);
+                if matches!(self.content, Content::Presence(_)) {
+                    if !self.full_requested && presence.is_none() && presence_error.is_none() {
+                        return;
+                    }
+                    if self.full_requested
+                        && self
+                            .pending
+                            .is_some_and(|(_, expected, _)| expected == self.ready_at)
+                        && pbr_error.is_none()
+                        && presence_error.is_none()
+                        && !presence.is_some_and(|(_, terminal)| terminal)
+                    {
+                        return;
+                    }
+                    start_full = !self.full_requested
+                        && self
+                            .pending
+                            .is_some_and(|(_, expected, _)| expected == self.ready_at);
+                }
+                if let Some(c) = &committed {
+                    let source = c.source();
+                    assert!(
+                        self.source
+                            .as_ref()
+                            .is_none_or(|old| old.same_identity(&source))
+                    );
+                    self.source = Some(source);
+                }
+                let p = u64::from(render.0) * u64::from(render.1);
+                let n = u64::from(self.samples);
+                let policy = viewport.context().limits().policy;
+                let canonical_bytes = p * (20 * n + 16) + 54_525_952;
+                let presence_bytes = p * (32 * n + 24) + 54_525_952;
+                let outline_bytes = p * (36 * n + 24) + 54_525_952;
+                let cap = policy.max_single_target_attachment_bytes;
+                if let Some(request) = &requested {
+                    if canonical_bytes > cap {
+                        assert!(matches!(
+                            pbr_error,
+                            Some(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded {
+                                budget: PolicyBudget3D::SingleTargetAttachmentBytes,
+                                requested,
+                                maximum,
+                            })) if requested == canonical_bytes && maximum == cap
+                        ));
+                        assert!(committed.is_none());
+                    } else {
+                        assert!(pbr_error.is_none(), "canonical preparation: {pbr_error:?}");
+                        assert_eq!(target.status().state(), Viewport3DLifecycleState::Committed);
+                        let front = committed.as_ref().expect("complete matching PBR front");
+                        assert_eq!(front.request_serial(), request.request_serial());
+                        assert_eq!(front.view_revision(), request.view_revision());
+                        assert_eq!(front.target_key(), request.target_key());
+                    }
+                }
+                let timing = viewport.pbr_timing_for_test();
+                println!(
+                    "resize_pbr mode={} N{} seq={} state={:?} render={render:?} rect={:?} clip={physical_composition_coverage:?} requested={:?} committed={:?} pbr_error={pbr_error:?} outline_error={outline_error:?} presence_error={presence_error:?} presence={presence:?} canonical_with_direct={} outline_with_direct={} presence_with_direct={} single={} aggregate={} hdr_alloc_us={:?} active_us={:?}",
+                    self.mode,
+                    self.samples,
+                    attempt.sequence(),
+                    target.status().state(),
+                    metrics.final_logical_rect,
+                    requested.map(|t| (t.request_serial(), t.view_revision(), t.target_key())),
+                    committed.map(|t| (t.request_serial(), t.view_revision(), t.target_key())),
+                    canonical_bytes,
+                    outline_bytes,
+                    presence_bytes,
+                    cap,
+                    policy.max_total_attachment_bytes,
+                    timing.map(|t| t.hdr_allocation.as_micros()),
+                    timing.map(|t| t.active_total.as_micros()),
+                );
+                let outline_boundary = self.mode == "outline" && render == (2048, 1402);
+                let presence_boundary = self.mode == "presence"
+                    && self.full_requested
+                    && render == (2048, 1550);
+                if outline_boundary || presence_boundary {
+                    let center = [render.0 / 2, render.1 / 2];
+                    let point = if presence_boundary {
+                        let hole = viewport
+                            .pbr_front_pixel_for_test_harness(surface, center)
+                            .unwrap();
+                        assert_eq!(hole.rgba, [0.0; 4], "the original solid has a through-hole");
+                        [center[0] + render.1 / 5, center[1]]
+                    } else {
+                        center
+                    };
+                    let pixel = viewport.pbr_front_pixel_for_test_harness(surface, point).unwrap();
+                    assert!(pixel.source.same_identity(self.source.as_ref().unwrap()));
+                    assert_eq!(pixel.rgba[3], 1.0);
+                    if outline_boundary && self.samples == 4 {
+                        assert!(matches!(
+                            outline_error,
+                            Some(PbrSourceError3D::Context(Context3DError::PolicyBudgetExceeded {
+                                budget: PolicyBudget3D::SingleTargetAttachmentBytes,
+                                requested,
+                                maximum,
+                            })) if *requested == outline_bytes && *maximum == cap
+                        ));
+                        assert!(
+                            viewport
+                                .pbr_outline_pixel_for_test_harness(surface, center)
+                                .unwrap()
+                                .is_none()
+                        );
+                    }
+                    if presence_boundary && self.samples == 4 {
+                        assert!(matches!(
+                            presence_error,
+                            Some(LoadingPresenceError3D::Context(Context3DError::PolicyBudgetExceeded {
+                                budget: PolicyBudget3D::SingleTargetAttachmentBytes,
+                                requested,
+                                maximum,
+                            })) if *requested == presence_bytes && *maximum == cap
+                        ));
+                        assert!(presence.is_none());
+                    }
+                    println!(
+                        "resize_registration seq={} point={point:?} pbr_pixel={:?}",
+                        attempt.sequence(),
+                        (pixel.image_id, pixel.rgba)
+                    );
+                }
+                if self.label.is_none() {
+                    let parent = tree.parent(id).unwrap();
+                    let chrome = if matches!(self.content, Content::Presence(_)) {
+                        tree.parent(parent).unwrap()
+                    } else {
+                        parent
+                    };
+                    self.label = tree
+                        .children(chrome)
+                        .into_iter()
+                        .rev()
+                        .find(|&n| tree.node(n).unwrap().widget().as_any().is::<Label>());
+                }
+            } else if !matches!(self.content, Content::Text(_)) {
+                return;
+            }
+            if let Some((_, expected, _)) = self.pending {
+                assert_eq!(
+                    render, expected,
+                    "measured viewport must match requested test extent"
+                );
+            }
+            let label = self.label.and_then(|id| tree.get_absolute_paint_rect(id));
+            assert!(output.text_realization().unwrap().outcome().is_complete());
+            assert!(output.output_produced() && output.submitted() && output.presented_called());
+            if self.mode == "text" {
+                let label = label.expect("mounted bottom text");
+                assert_eq!(
+                    label.y + label.height,
+                    window.1 as f32 / effective.platform_density - 20.0,
+                );
+            }
+            println!(
+                "resize_frame mode={} N{} seq={} surface={surface:?} dpr={} window={window:?} render={render:?} text_rect={label:?} text={:?} outcome={:?} output={} submitted={} present={} observation_us={} since_request_us={:?}",
+                self.mode,
+                self.samples,
+                attempt.sequence(),
+                effective.platform_density,
+                output.text_realization().map(|t| t.outcome()),
+                receipt.compile_outcome(),
+                output.output_produced(),
+                output.submitted(),
+                output.presented_called(),
+                (observed - self.started).as_micros(),
+                self.pending.map(|(_, _, t)| (observed - t).as_micros()),
+            );
+            self.seen = attempt.sequence();
+            if start_full {
+                if let Content::Presence(screen) = &mut self.content {
+                    screen.complete = true;
+                    self.full_requested = true;
+                }
+                return;
+            }
+            let Some(&next) = SIZES.get(self.step) else {
+                println!(
+                    "resize_observation_complete mode={} N{}; programmatic winit resize; physical drag/scanout unobserved",
+                    self.mode, self.samples
+                );
+                self.done.store(true, Ordering::Release);
+                cx.request_exit();
+                return;
+            };
+            self.step += 1;
+            if self.mode == "outline" {
+                if let Content::Outline(screen) = &mut self.content {
+                    if self.step == 7 {
+                        screen.desired = 1;
+                    } else if self.step == SIZES.len() {
+                        screen.desired = 2;
+                    }
+                }
+            }
+            if let Some(v) = viewport_id.and_then(|id| {
+                cx.tree
+                    .as_deref_mut()?
+                    .node_mut(id)?
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<Viewport3D>()
+            }) {
+                v.set_pbr_timing_for_test(true);
+            }
+            let next_window = (window.0 - render.0 + next.0, window.1 - render.1 + next.1);
+            let dpr = effective.platform_density;
+            let start = Instant::now();
+            self.pending = Some((next_window, next, start));
+            if self.mode == "text" && next == (2048, 1536) {
+                for height in [1420, 1472, 1512] {
+                    self.actions
+                        .send(AgentAction::SetWindowSize {
+                            width: next_window.0 as f32 / dpr,
+                            height: height as f32 / dpr,
+                        })
+                        .unwrap();
+                }
+            }
+            self.actions
+                .send(AgentAction::SetWindowSize {
+                    width: next_window.0 as f32 / dpr,
+                    height: next_window.1 as f32 / dpr,
+                })
+                .unwrap();
+            self.wake
+                .lock()
+                .unwrap()
+                .wake
+                .as_ref()
+                .unwrap()
+                .wake()
+                .unwrap();
+            println!(
+                "resize_request mode={} window={next_window:?} render={next:?} at_us={}",
+                self.mode,
+                (start - self.started).as_micros()
+            );
+        }
+    }
+
+    pub(super) fn run(mode: &str, samples: SampleCount3D) {
+        let wake = Arc::new(Mutex::new(ResizeWake::default()));
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_filter(filter_fn(|m| {
+                        resize_trace(m) || *m.level() <= tracing::Level::WARN
+                            || (m.target() == "winit::platform_impl::macos::app_state"
+                                && m.fields().field("event").is_some())
+                    })),
+            )
+            .with(ObserveResizeOutput(wake.clone()).with_filter(filter_fn(resize_trace)))
+            .init();
+        let content = match mode {
+            "outline" | "pbr" => {
+                let mut screen = selection_outline_example::OutlineScreen::with_samples(samples);
+                if mode == "pbr" {
+                    screen.desired = 2;
+                }
+                Content::Outline(screen)
+            }
+            "presence" | "presence-under" => Content::Presence(
+                loading_presence_example::PresenceScreen::with_samples(samples),
+            ),
+            "text" => Content::Text(Label::new("")),
+            _ => panic!("expected outline, pbr, presence, presence-under or text"),
+        };
+        let size = if samples == SampleCount3D::ONE {
+            (800.0, 600.0)
+        } else {
+            (900.0, 650.0)
+        };
+        let (config, observer) = AppConfig::new("HAL native resize diagnostic")
+            .with_size(size.0, size.1)
+            .with_frame_realization_observer();
+        let (config, _events, actions) = config.with_agent_channel();
+        let done = Arc::new(AtomicBool::new(false));
+        App::new(config).run(Probe {
+            content,
+            mode: mode.into(),
+            samples: samples.value(),
+            observer,
+            actions,
+            wake,
+            step: 0,
+            pending: None,
+            seen: 0,
+            label: None,
+            full_requested: false,
+            ready_at: if mode == "presence-under" {
+                (2048, 1548)
+            } else {
+                (2048, 1550)
+            },
+            source: None,
+            started: Instant::now(),
+            done: done.clone(),
+        });
+        assert!(done.load(Ordering::Acquire));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(mode) = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--run-resize-native="))
+    {
+        #[cfg(all(target_os = "macos", feature = "test-harness"))]
+        native_resize::run(
+            mode,
+            if args.iter().any(|arg| arg == "--samples-one") {
+                halcyon::three_d::SampleCount3D::ONE
+            } else {
+                halcyon::three_d::SampleCount3D::FOUR
+            },
+        );
+        #[cfg(not(all(target_os = "macos", feature = "test-harness")))]
+        panic!("native resize observation requires macOS and test-harness: {mode}");
+        return;
+    }
     let startup = args.iter().any(|arg| arg == "--run-startup-native");
     let flat_transfer = args
         .iter()
@@ -2507,6 +3352,7 @@ fn main() {
         .iter()
         .any(|arg| arg == "--run-selection-outline-native");
     let idle_wake = args.iter().any(|arg| arg == "--run-idle-wake-native");
+    let spatial_hud = args.iter().any(|arg| arg == "--run-spatial-hud-native");
     let scale_proof = args.iter().any(|arg| arg == "--run-ui-scale-native");
     let native = scale_proof || args.iter().any(|arg| arg == "--run-native");
     assert!(
@@ -2518,7 +3364,8 @@ fn main() {
             mrt4,
             presence,
             outline,
-            idle_wake
+            idle_wake,
+            spatial_hud,
         ]
         .into_iter()
         .filter(|v| *v)
@@ -2526,6 +3373,17 @@ fn main() {
             <= 1,
         "choose one native proof mode per process"
     );
+    if spatial_hud {
+        #[cfg(feature = "test-harness")]
+        spatial_hud_native::run(if args.iter().any(|a| a == "--samples-one") {
+            halcyon::three_d::SampleCount3D::ONE
+        } else {
+            halcyon::three_d::SampleCount3D::FOUR
+        });
+        #[cfg(not(feature = "test-harness"))]
+        panic!("native HAL375 observation requires the existing test-harness feature");
+        return;
+    }
     if idle_wake {
         #[cfg(feature = "test-harness")]
         pbr_object_reveal_native::run_idle_wake();

@@ -809,6 +809,10 @@ impl Drop for Viewport3DTargetResources {
 }
 
 struct Viewport3DTargetState {
+    spatial_hud: Option<Arc<super::spatial_hud::PreparedHud3D>>,
+    spatial_hud_published: bool,
+    spatial_hud_failure: Option<super::PbrSourceError3D>,
+    last_spatial_hud_attempt: u64,
     outline: Option<OutlineTargetState>,
     outline_failure: Option<super::PbrSourceError3D>,
     last_outline_attempt_revision: u64,
@@ -836,6 +840,10 @@ struct Viewport3DTargetState {
 impl Viewport3DTargetState {
     fn new(render_origin: WorldPoint3) -> Self {
         Self {
+            spatial_hud: None,
+            spatial_hud_published: false,
+            spatial_hud_failure: None,
+            last_spatial_hud_attempt: 0,
             outline: None,
             outline_failure: None,
             last_outline_attempt_revision: 0,
@@ -924,6 +932,8 @@ impl Viewport3DTargetState {
     }
 
     fn retire_incompatible(&mut self) {
+        self.spatial_hud = None;
+        self.spatial_hud_failure = None;
         self.outline = None;
         self.outline_failure = None;
         self.presence = None;
@@ -980,6 +990,8 @@ impl Viewport3DTargetState {
     }
 
     fn mark_terminal(&mut self, failure: GpuDeviceFailure) {
+        self.spatial_hud = None;
+        self.spatial_hud_failure = None;
         self.terminal_publication_withdrawal_pending |= self.outline.is_some();
         self.outline = None;
         self.outline_failure = None;
@@ -1006,6 +1018,8 @@ impl Viewport3DTargetState {
     }
 
     fn retire(&mut self, state: Viewport3DLifecycleState) {
+        self.spatial_hud = None;
+        self.spatial_hud_failure = None;
         self.outline = None;
         self.outline_failure = None;
         self.presence = None;
@@ -1130,6 +1144,8 @@ struct RevealOccurrence3D {
 struct PresenceOccurrence {
     proxy: super::LoadingPresenceProxy3D,
     motion: super::PresentationMotionPolicy,
+    transition_duration: super::LoadingPresenceTransitionDuration3D,
+    transition_duration_frozen: bool,
     epoch: u64,
     backup: Option<RequestedSemanticState>,
     full: Option<Arc<super::pbr::MaterialSceneSource3D>>,
@@ -1162,6 +1178,10 @@ struct PresenceTargetState {
     notified_full: Option<Viewport3DRequestSerial>,
 }
 
+fn loading_presence_phase(entry: f64, timestamp: f64) -> f32 {
+    (((timestamp - entry).max(0.0) % 3.2) / 3.2 * std::f64::consts::TAU) as f32
+}
+
 struct OutlineTargetState {
     gpu: super::outline::OutlineGpuTarget,
     epoch: u64,
@@ -1175,6 +1195,11 @@ struct OutlineTargetState {
 }
 
 pub struct Viewport3D {
+    spatial_hud_request: Option<super::PbrSpatialHud3D>,
+    spatial_hud_typography: Option<super::spatial_hud::HudTypography>,
+    spatial_hud_program: Option<Arc<super::spatial_hud::HudProgram3D>>,
+    spatial_hud_epoch: u64,
+    spatial_hud_queued: bool,
     outline_request: Option<super::PbrOutlineRequest3D>,
     outline_revision: u64,
     outline_queued: bool,
@@ -1283,6 +1308,11 @@ impl Viewport3D {
         #[cfg(test)]
         audit::record_viewport();
         Ok(Self {
+            spatial_hud_request: None,
+            spatial_hud_typography: None,
+            spatial_hud_program: None,
+            spatial_hud_epoch: 0,
+            spatial_hud_queued: false,
             outline_request: None,
             outline_revision: 0,
             outline_queued: false,
@@ -1311,6 +1341,200 @@ impl Viewport3D {
             #[cfg(any(test, feature = "test-harness"))]
             pbr_coarse_timing: None,
         })
+    }
+
+    /// Request passive HAL375 labels for the exact requested PBR source.
+    /// None withdraws the optional presentation without replacing the PBR scene.
+    pub fn request_pbr_spatial_hud(
+        &mut self,
+        hud: Option<super::PbrSpatialHud3D>,
+    ) -> super::PbrSourceResult3D<bool> {
+        use super::spatial_hud::refused;
+        let hud = hud.filter(|hud| !hud.anchors().is_empty());
+        if let Some(hud) = &hud {
+            hud.validate_context(&self.context)?;
+            if !matches!(&self.requested.source, RequestedSource3D::Material(source)
+                if hud.matches_source(source.source()))
+            {
+                return Err(refused("HUD does not belong to the requested PBR scene"));
+            }
+            if self
+                .spatial_hud_request
+                .as_ref()
+                .is_some_and(|old| old.same_request(hud))
+            {
+                return Ok(false);
+            }
+            self.spatial_hud_epoch = self
+                .spatial_hud_epoch
+                .checked_add(1)
+                .ok_or_else(|| refused("HUD epoch exhausted"))?;
+        } else if self.spatial_hud_request.is_none() {
+            return Ok(false);
+        }
+        self.spatial_hud_request = hud;
+        if self.spatial_hud_request.is_none() {
+            self.spatial_hud_program = None;
+            self.spatial_hud_typography = None;
+        }
+        self.spatial_hud_queued = true;
+        self.clear_spatial_hud_targets();
+        Ok(true)
+    }
+
+    fn clear_spatial_hud_targets(&mut self) {
+        for target in self.targets.values_mut() {
+            target.spatial_hud = None;
+            target.spatial_hud_failure = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spatial_hud_error_for_test(
+        &self,
+        surface: SurfaceId,
+    ) -> Option<&super::PbrSourceError3D> {
+        self.targets.get(&surface)?.spatial_hud_failure.as_ref()
+    }
+
+    fn retire_spatial_hud(&mut self) {
+        if self.spatial_hud_request.take().is_some() {
+            self.spatial_hud_typography = None;
+            self.spatial_hud_program = None;
+            self.spatial_hud_queued = false;
+            self.clear_spatial_hud_targets();
+        }
+    }
+
+    pub(crate) fn prepare_spatial_hud_publication(
+        &mut self,
+        metrics: &CustomRenderTargetMetrics,
+        texture_id: Option<u64>,
+    ) -> (Option<Arc<super::spatial_hud::PreparedHud3D>>, bool) {
+        let previous = self
+            .targets
+            .get(&metrics.surface_id)
+            .and_then(|target| target.spatial_hud.clone());
+        let prepared = texture_id.and_then(|id| self.qualified_spatial_hud(metrics, id));
+        let Some(target) = self.targets.get_mut(&metrics.surface_id) else {
+            return (None, false);
+        };
+        let published = prepared.is_some();
+        let was_published = std::mem::replace(&mut target.spatial_hud_published, published);
+        if !published {
+            target.spatial_hud = None;
+        }
+        let changed = was_published != published
+            || prepared
+                .as_ref()
+                .is_some_and(|new| previous.as_ref().is_none_or(|old| !Arc::ptr_eq(old, new)));
+        (prepared, changed)
+    }
+
+    fn qualified_spatial_hud(
+        &mut self,
+        metrics: &CustomRenderTargetMetrics,
+        texture_id: u64,
+    ) -> Option<Arc<super::spatial_hud::PreparedHud3D>> {
+        use super::spatial_hud::{PreparedHud3D, project, refused};
+        let source = self.spatial_hud_request.as_ref()?;
+        let typography = self.spatial_hud_typography.as_ref()?;
+        if self.presence.is_some() || self.outline_request.is_some() {
+            return None;
+        }
+        let target = self.targets.get_mut(&metrics.surface_id)?;
+        let tuple = target.status.committed_material()?;
+        let request = tuple.request_serial;
+        if !self.presence_mounted
+            || target.status.state != Viewport3DLifecycleState::Committed
+            || !source.matches_source(&tuple.source)
+            || !target.requested_matches(tuple.target_key, &self.requested)
+            || target.status.requested_material()?.request_serial != request
+            || tuple.view != self.requested.view
+            || tuple.view_revision != self.requested.view_revision
+            || target.last_spatial_hud_attempt != self.spatial_hud_epoch
+        {
+            target.spatial_hud = None;
+            return None;
+        }
+        let hdr = target.hdr.as_mut()?;
+        if hdr.texture_id() != texture_id {
+            return None;
+        }
+        let depth = hdr.hud_depth()?.clone();
+        let program = self
+            .spatial_hud_program
+            .as_ref()
+            .filter(|program| program.samples == depth.samples)?
+            .clone();
+        if let Some(prepared) = target.spatial_hud.as_ref().filter(|p| {
+            p.request == request
+                && p.epoch == self.spatial_hud_epoch
+                && p.mount == self.presence_mount
+                && p.typography == *typography
+                && Arc::ptr_eq(&p.depth, &depth)
+                && p.metrics.final_logical_rect == metrics.final_logical_rect
+                && p.metrics.final_logical_viewport == metrics.final_logical_viewport
+                && p.metrics.target_logical_extent == metrics.target_logical_extent
+                && p.metrics.scale_factor == metrics.scale_factor
+                && hdr.matches_pin(&p.front)
+        }) {
+            return Some(prepared.clone());
+        }
+        target.spatial_hud = None;
+        let points = match project(
+            source,
+            tuple.view,
+            target.render_origin,
+            depth.extent,
+            metrics,
+        ) {
+            Ok(points) => points,
+            Err(error) => {
+                target.spatial_hud_failure = Some(error);
+                return None;
+            }
+        };
+        if points.iter().all(Option::is_none) {
+            return None;
+        }
+        let Ok(front) = hdr.pin_front() else {
+            target.spatial_hud_failure = Some(refused("current canonical front cannot be pinned"));
+            return None;
+        };
+        let (material_storage, upload) = target
+            .material
+            .as_ref()?
+            .hud_budget_base(target.material_capacity_budget.as_deref());
+        let storage = material_storage.checked_add(hdr.tone_storage_bytes())?;
+        let cpu_bytes =
+            (std::mem::size_of::<PreparedHud3D>() + 2 * std::mem::size_of::<usize>()) as u64;
+        let charge = match self.context.reserve_dynamic_storage(0, 0, 0, cpu_bytes) {
+            Ok(charge) => charge,
+            Err(error) => {
+                target.spatial_hud_failure = Some(error.into());
+                return None;
+            }
+        };
+        let prepared = Arc::new(PreparedHud3D {
+            context: self.context.clone(),
+            source: source.clone(),
+            metrics: *metrics,
+            points,
+            typography: typography.clone(),
+            depth,
+            program,
+            front,
+            texture_id,
+            epoch: self.spatial_hud_epoch,
+            mount: self.presence_mount,
+            request,
+            storage,
+            upload,
+            _cpu: charge,
+        });
+        target.spatial_hud = Some(prepared.clone());
+        Some(prepared)
     }
 
     /// Request HAL374's static source-bound selected visible outer Outline.
@@ -1622,6 +1846,7 @@ impl Viewport3D {
         self.retire_loading_presence();
         self.retire_object_reveal();
         self.retire_pbr_outline();
+        self.retire_spatial_hud();
         self.presence_epoch = epoch;
         self.requested = RequestedSemanticState {
             view_revision: revision,
@@ -1639,6 +1864,8 @@ impl Viewport3D {
         self.presence = Some(PresenceOccurrence {
             proxy,
             motion,
+            transition_duration: super::LoadingPresenceTransitionDuration3D::DEFAULT,
+            transition_duration_frozen: false,
             epoch,
             backup,
             full: None,
@@ -1651,6 +1878,30 @@ impl Viewport3D {
             revision: 1,
             failure: None,
         });
+        Ok(true)
+    }
+
+    /// Set the duration for the current mounted loading-presence occurrence.
+    /// The first registered, pinned readiness receipt freezes the choice for
+    /// all of its targets. A new occurrence starts at the default.
+    pub fn set_loading_presence_transition_duration(
+        &mut self,
+        duration: super::LoadingPresenceTransitionDuration3D,
+    ) -> Result<bool, super::LoadingPresenceError3D> {
+        use super::LoadingPresenceError3D as E;
+        let occurrence = self
+            .presence
+            .as_mut()
+            .filter(|p| self.presence_mounted && p.failure.is_none())
+            .ok_or(E::Association("no current mounted loading presence"))?;
+        occurrence.proxy.current(&self.context)?;
+        if occurrence.transition_duration == duration {
+            return Ok(false);
+        }
+        if occurrence.transition_duration_frozen {
+            return Err(E::Association("loading presence transition already ready"));
+        }
+        occurrence.transition_duration = duration;
         Ok(true)
     }
 
@@ -1933,9 +2184,15 @@ impl Viewport3D {
             return false;
         }
         if let Some(gpu) = p.gpu.as_mut() {
+            let phase = match (p.ready, p.ready_at, occurrence.entry_at) {
+                (true, Some(ready), Some(entry)) if occurrence.motion.allow_nonessential_motion => {
+                    loading_presence_phase(entry, ready)
+                }
+                _ => occurrence.phase,
+            };
             match gpu.render(
                 self.requested.view,
-                occurrence.phase,
+                phase,
                 p.weight,
                 occurrence.revision,
                 p.pin.as_ref().filter(|_| p.ready),
@@ -2024,11 +2281,12 @@ impl Viewport3D {
         if active && p.motion.allow_nonessential_motion {
             if let Some(now) = now {
                 let entry = *p.entry_at.get_or_insert(now);
-                p.phase = (((now - entry).max(0.0) % 3.2) / 3.2 * std::f64::consts::TAU) as f32;
+                p.phase = loading_presence_phase(entry, now);
             }
         } else if !p.motion.allow_nonessential_motion {
             p.phase = 0.0;
         }
+        let duration = f64::from(p.transition_duration.as_millis()) / 1_000.0;
         for target in self.targets.values_mut() {
             let Some(t) = target
                 .presence
@@ -2072,17 +2330,18 @@ impl Viewport3D {
             }
             match t.pin.as_ref().expect("issued immutable pin").registered() {
                 Ok(Some(_)) => {
+                    p.transition_duration_frozen = true;
                     t.ready = true;
                     if !p.motion.allow_nonessential_motion {
                         t.weight = 1.0;
                         t.complete = true;
                     } else if let Some(now) = now {
                         let start = *t.ready_at.get_or_insert(now);
-                        let u = ((now - start) / 0.160).clamp(0.0, 1.0) as f32;
+                        let u = ((now - start) / duration).clamp(0.0, 1.0) as f32;
                         let weight = u * u * (3.0 - 2.0 * u);
                         changed |= weight != t.weight;
                         t.weight = weight;
-                        t.complete = now - start >= 0.160;
+                        t.complete = now - start >= duration;
                     } else {
                         p.failure = Some(E::Resource("HAL021 frame timestamp unavailable".into()));
                     }
@@ -3028,6 +3287,9 @@ impl Viewport3D {
             .get(&surface_id)
             .map(|target| {
                 !target.requested_matches(key, &self.requested)
+                    || (self.spatial_hud_typography.is_some()
+                        && self.spatial_hud_request.is_some()
+                        && target.last_spatial_hud_attempt != self.spatial_hud_epoch)
                     || target.last_outline_attempt_revision != self.outline_revision
                     || target.last_reveal_attempt_revision != self.reveal_frame_revision
                     || capacity_progress_error.is_some()
@@ -3089,6 +3351,9 @@ impl Viewport3D {
             return self.preparation_outcome_for(surface_id, publication_changed);
         }
         if let Some(target) = self.targets.get_mut(&surface_id) {
+            if self.spatial_hud_typography.is_some() && self.spatial_hud_request.is_some() {
+                target.last_spatial_hud_attempt = self.spatial_hud_epoch;
+            }
             target.last_reveal_attempt_revision = self.reveal_frame_revision;
             target.last_outline_attempt_revision = self.outline_revision;
             target.last_dynamic_budget_attempt_revision = dynamic_release_revision;
@@ -3538,6 +3803,14 @@ impl Viewport3D {
         source: super::pbr::ValidatedMaterialSceneSource3D,
     ) -> Result<(), HdrError3D> {
         use super::pbr::PbrError3D;
+        let wants_spatial_hud = self.spatial_hud_typography.is_some()
+            && self.presence_mounted
+            && self.presence.is_none()
+            && self.outline_request.is_none()
+            && self
+                .spatial_hud_request
+                .as_ref()
+                .is_some_and(|hud| hud.matches_source(source.source()));
         let outline_request = self
             .outline_request
             .as_ref()
@@ -3560,6 +3833,7 @@ impl Viewport3D {
             .targets
             .get_mut(&surface)
             .expect("requested material target");
+        target.spatial_hud = None;
         let mut previous_outline = target.outline.take();
         if let Some(previous) = previous_outline.as_mut() {
             previous.pin = None;
@@ -3567,7 +3841,9 @@ impl Viewport3D {
         if target.hdr.as_ref().is_some_and(|hdr| !hdr.back_writable()) {
             return Err(HdrError3D::PinnedFront);
         }
+        let mut presence_refusal = None;
         let result = (|| -> Result<(), PbrError3D> {
+            let mut presence_active = None;
             if let Some(private) = target.presence.as_ref().and_then(|p| p.gpu.as_ref()) {
                 let p = u64::from(extent.width) * u64::from(extent.height);
                 let bytes = p
@@ -3583,22 +3859,18 @@ impl Viewport3D {
                     .ok_or(PbrError3D::Association(
                         "combined HAL381 complete target byte overflow",
                     ))?;
-                if bytes
-                    > self
-                        .context
-                        .limits()
-                        .policy
-                        .max_single_target_attachment_bytes
-                {
-                    return Err(PbrError3D::Context(Context3DError::PolicyBudgetExceeded {
+                let maximum = self.context.limits().policy.max_single_target_attachment_bytes;
+                presence_active = Some(private.active_credit());
+                if bytes > maximum {
+                    // Refuse the optional transition before preparing the original PBR
+                    // target. Reuse the same active-pixel credit; the retiring preview's
+                    // attachments remain charged through the renderer's retained reads.
+                    presence_refusal = Some(Context3DError::PolicyBudgetExceeded {
                         budget: PolicyBudget3D::SingleTargetAttachmentBytes,
                         requested: bytes,
-                        maximum: self
-                            .context
-                            .limits()
-                            .policy
-                            .max_single_target_attachment_bytes,
-                    }));
+                        maximum,
+                    });
+                    target.presence = None;
                 }
             }
             #[cfg(any(test, feature = "test-harness"))]
@@ -3701,10 +3973,7 @@ impl Viewport3D {
                         extent.height,
                         source.samples,
                         &source.hdr,
-                        target
-                            .presence
-                            .as_ref()
-                            .and_then(|p| p.gpu.as_ref().map(|gpu| gpu.active_credit())),
+                        presence_active,
                         target
                             .presence
                             .as_ref()
@@ -3733,7 +4002,7 @@ impl Viewport3D {
                     previous_outline.as_ref().map(|p| &p.gpu),
                 ) {
                     Ok(gpu) => {
-                        prepared.force_scene_for_outline();
+                        prepared.force_scene_write();
                         outline_gpu = Some(gpu);
                         target.outline_failure = None;
                     }
@@ -3762,6 +4031,30 @@ impl Viewport3D {
             #[cfg(any(test, feature = "test-harness"))]
             let coarse_hdr_start = coarse.as_ref().map(|_| std::time::Instant::now());
             let hdr = target.hdr.as_mut().expect("qualified HDR owner");
+            if wants_spatial_hud {
+                let depth_replaced = hdr.hud_depth().is_none();
+                let depth = (|| {
+                    if self
+                        .spatial_hud_program
+                        .as_ref()
+                        .is_none_or(|p| p.samples != source.samples)
+                    {
+                        self.spatial_hud_program = Some(Arc::new(
+                            super::spatial_hud::HudProgram3D::new(&self.context, source.samples)?,
+                        ));
+                    }
+                    hdr.qualify_hud_depth(&self.context, source.direct.is_some())
+                })();
+                match depth {
+                    Ok(()) => {
+                        target.spatial_hud_failure = None;
+                        if depth_replaced {
+                            prepared.force_scene_write();
+                        }
+                    }
+                    Err(error) => target.spatial_hud_failure = Some(error),
+                }
+            }
             let rendered = if let Some(completion) = prepared.encoder_completion() {
                 hdr.render_encoder_bound(
                     &source.hdr,
@@ -3835,7 +4128,7 @@ impl Viewport3D {
             }
             Ok(())
         })();
-        match result {
+        let outcome = match result {
             Ok(()) => {
                 target.material_failure = None;
                 #[cfg(test)]
@@ -3855,7 +4148,19 @@ impl Viewport3D {
                     e => HdrError3D::Shader(e.to_string()),
                 })
             }
+        };
+        if let Some(error) = presence_refusal {
+            if let Some(occurrence) = self.presence.as_mut() {
+                occurrence.failure = Some(error.into());
+                if let Some(handle) = occurrence.handle.take() {
+                    self.retired_presence_handle = Some(handle);
+                }
+            }
+            for target in self.targets.values_mut() {
+                target.presence = None;
+            }
         }
+        outcome
     }
 
     /// Internal complete-source admission only. Public material admission awaits
@@ -3998,6 +4303,7 @@ impl Viewport3D {
         {
             self.retire_object_reveal();
             self.retire_pbr_outline();
+            self.retire_spatial_hud();
         }
         if self.presence.is_some() {
             self.retire_loading_presence();
@@ -4324,28 +4630,77 @@ impl CustomRenderParticipant for Viewport3D {
                 return CustomRenderPreparationOutcome::new(withdrew);
             }
             let mut presence_changed = false;
-            if let CustomRenderActivity::Active {
-                physical_render_extent,
-                ..
-            } = metrics.activity
-            {
-                presence_changed = self.prepare_loading_presence(metrics, physical_render_extent);
-                if matches!(self.requested.source, RequestedSource3D::PresencePending) {
-                    return self.preparation_outcome_for(metrics.surface_id, presence_changed);
-                }
-            } else if let Some(target) = self.targets.get_mut(&metrics.surface_id) {
-                target.presence = None;
-            }
             let outcome = match metrics.activity {
                 CustomRenderActivity::Active {
                     physical_render_extent,
                     physical_composition_coverage,
-                } => self.prepare_active_target(
-                    metrics,
-                    physical_render_extent,
-                    physical_composition_coverage,
-                ),
-                CustomRenderActivity::Inactive => self.prepare_inactive_target(metrics),
+                } => {
+                    let key = self.key_for(metrics.surface_id, physical_render_extent);
+                    // A target that never showed this proxy has no spectral
+                    // endpoint to transition from. Try the admitted full source first.
+                    let full_first = self.presence.as_ref().is_some_and(|occurrence| {
+                        self.presence_mounted
+                            && occurrence.full.is_some()
+                            && occurrence.failure.is_none()
+                            && !self.targets.get(&metrics.surface_id).is_some_and(|target| {
+                                target.presence.as_ref().is_some_and(|p| {
+                                    p.epoch == occurrence.epoch
+                                        && p.mount == self.presence_mount
+                                        && p.key == key
+                                        && (p.rendered || p.terminal.is_some())
+                                })
+                            })
+                    });
+                    let full_outcome = full_first.then(|| {
+                        self.prepare_active_target(
+                            metrics,
+                            physical_render_extent,
+                            physical_composition_coverage,
+                        )
+                    });
+                    let matching_full = full_first
+                        && self.targets.get(&metrics.surface_id).is_some_and(|target| {
+                            target.status.state == Viewport3DLifecycleState::Committed
+                                && target.sampleable_texture_id().is_some()
+                                && target.status.committed_material().is_some_and(|tuple| {
+                                    self.presence
+                                        .as_ref()
+                                        .and_then(|p| p.full.as_ref())
+                                        .is_some_and(|full| Arc::ptr_eq(full, &tuple.source))
+                                        && tuple.view_revision == self.requested.view_revision
+                                        && tuple.view == self.requested.view
+                                        && tuple.target_key == key
+                                        && target.status.requested_material().is_some_and(|r| {
+                                            r.request_serial == tuple.request_serial
+                                        })
+                                })
+                        });
+                    if matching_full {
+                        if let Some(target) = self.targets.get_mut(&metrics.surface_id) {
+                            target.presence = None;
+                        }
+                    } else {
+                        presence_changed =
+                            self.prepare_loading_presence(metrics, physical_render_extent);
+                        if matches!(self.requested.source, RequestedSource3D::PresencePending) {
+                            return self
+                                .preparation_outcome_for(metrics.surface_id, presence_changed);
+                        }
+                    }
+                    full_outcome.unwrap_or_else(|| {
+                        self.prepare_active_target(
+                            metrics,
+                            physical_render_extent,
+                            physical_composition_coverage,
+                        )
+                    })
+                }
+                CustomRenderActivity::Inactive => {
+                    if let Some(target) = self.targets.get_mut(&metrics.surface_id) {
+                        target.presence = None;
+                    }
+                    self.prepare_inactive_target(metrics)
+                }
             };
             match self.context.device_failure() {
                 Some(failure) => {
@@ -4452,6 +4807,13 @@ impl CustomRenderParticipant for Viewport3D {
 
 impl Widget for Viewport3D {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if std::mem::take(&mut self.spatial_hud_queued) {
+            if self.spatial_hud_request.is_some() && self.spatial_hud_typography.is_none() {
+                cx.invalidate_layout();
+            } else {
+                cx.invalidate_paint();
+            }
+        }
         self.update_pbr_outline(cx);
         self.update_loading_presence(cx);
         if let Some(handle) = self.retired_reveal_handle.take() {
@@ -4529,7 +4891,8 @@ impl Widget for Viewport3D {
     }
 
     fn needs_update(&self) -> bool {
-        self.outline_queued
+        self.spatial_hud_queued
+            || self.outline_queued
             || self.retired_presence_handle.is_some()
             || self
                 .presence
@@ -4543,10 +4906,14 @@ impl Widget for Viewport3D {
     }
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        if self.spatial_hud_request.is_some() {
+            self.spatial_hud_typography =
+                super::spatial_hud::HudTypography::measure(cx.text_engine, cx.theme).ok();
+        }
         let width = if constraints.max_width.is_finite() {
             constraints.max_width
         } else {
@@ -4580,6 +4947,7 @@ impl Widget for Viewport3D {
     }
 
     fn on_unmount(&mut self) {
+        self.retire_spatial_hud();
         self.outline_request = None;
         self.outline_queued = false;
         self.presence_mounted = false;

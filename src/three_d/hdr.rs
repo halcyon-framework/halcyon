@@ -502,13 +502,30 @@ fn tone_source(samples: u32) -> String {
 
 struct HdrWork3D {
     scene: HdrScene3D,
-    _depth: wgpu::Texture,
-    depth_view: wgpu::TextureView,
+    depth: HdrDepth3D,
     uniform: wgpu::Buffer,
     binding: wgpu::BindGroup,
     program: ToneProgram3D,
     _scene_charge: TargetBudgetLease3D,
     _uniform_charge: DynamicStorageLease3D,
+}
+
+enum HdrDepth3D {
+    Attachment {
+        _texture: wgpu::Texture,
+        view: wgpu::TextureView,
+        _charge: TargetBudgetLease3D,
+    },
+    Sampled(Arc<super::spatial_hud::HudDepth3D>),
+}
+
+impl HdrDepth3D {
+    fn view(&self) -> &wgpu::TextureView {
+        match self {
+            Self::Attachment { view, .. } => view,
+            Self::Sampled(depth) => depth.view(),
+        }
+    }
 }
 
 /// Nonoverlapping CPU encode and submission/swap stages of an opt-in HDR render.
@@ -645,8 +662,9 @@ impl HdrOutput3D {
             16 + std::mem::size_of::<HdrWork3D>() as u64,
         )?;
         let program = ToneProgram3D::new(context, samples)?;
-        let (new_active, scene_charge, final_charge) =
+        let (new_active, mut scene_charge, final_charge) =
             full_charge.split_hdr(scene_bytes, final_bytes);
+        let depth_charge = scene_charge.split_attachment(pixels * 4 * u64::from(samples));
         let active = active.unwrap_or_else(|| Arc::new(new_active));
         let extent = wgpu::Extent3d {
             width,
@@ -738,8 +756,11 @@ impl HdrOutput3D {
             timing: None,
             work: Some(HdrWork3D {
                 scene,
-                _depth: depth,
-                depth_view,
+                depth: HdrDepth3D::Attachment {
+                    _texture: depth,
+                    view: depth_view,
+                    _charge: depth_charge,
+                },
                 uniform,
                 binding,
                 program,
@@ -751,6 +772,36 @@ impl HdrOutput3D {
             return Err(HdrError3D::Shader(error.to_string()));
         }
         Ok(result)
+    }
+
+    pub(super) fn hud_depth(&self) -> Option<&Arc<super::spatial_hud::HudDepth3D>> {
+        match &self.work.as_ref()?.depth {
+            HdrDepth3D::Sampled(depth) => Some(depth),
+            HdrDepth3D::Attachment { .. } => None,
+        }
+    }
+
+    pub(super) fn tone_storage_bytes(&self) -> u64 {
+        self.work.as_ref().expect("live HDR work").uniform.size()
+    }
+
+    pub(super) fn qualify_hud_depth(
+        &mut self,
+        context: &Context3D,
+        direct: bool,
+    ) -> super::PbrSourceResult3D<()> {
+        if self.hud_depth().is_none() {
+            let depth =
+                super::spatial_hud::HudDepth3D::new(context, self.extent, self.samples, direct)?;
+            let work = self.work.as_mut().expect("live canonical HDR work");
+            let previous = std::mem::replace(&mut work.depth, HdrDepth3D::Sampled(depth));
+            // Only the new attachment is used after this point. The old target
+            // attachment stays charged until the last earlier writer completes.
+            self.gpu
+                .queue
+                .on_submitted_work_done(move || drop(previous));
+        }
+        Ok(())
     }
 
     pub(crate) fn texture_id(&self) -> u64 {
@@ -932,7 +983,7 @@ impl HdrOutput3D {
         write_scene(
             encoder,
             &work.scene,
-            &work.depth_view,
+            work.depth.view(),
             completion.as_ref().map(|_| (&work.uniform, &tone_bytes)),
         );
         {

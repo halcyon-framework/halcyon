@@ -1,5 +1,5 @@
-//! Real HAL381 loading presentation. The fixed HAL-owned original/proxy pair
-//! is not a manufacturer asset or FAB011 integration. Space deliberately
+//! Real HAL381 Spectral Presence. The HAL-owned original/proxy pairs
+//! are independent of manufacturer assets or FAB011. Space deliberately
 //! requests the real full PBR admission, so the unknown waiting stage can be
 //! inspected for any duration without a fake loading timer.
 //! cargo run --release --example pbr_loading_presence
@@ -12,12 +12,14 @@ use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast}
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::{Flex, Label};
 use halcyon::three_d::*;
+use halcyon::widgets::slider::Slider;
 use sha2::Digest;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, SyncSender},
 };
+use std::{cell::Cell, rc::Rc};
 
 /// Example-local inherited clipping, using the ordinary Widget contract. It
 /// paints no background or Image: the one viewport output is clipped once.
@@ -86,7 +88,7 @@ fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
-    App::new(AppConfig::new("Halcyon Loading Presence").with_size(900.0, 650.0))
+    App::new(AppConfig::new("Halcyon Spectral Presence").with_size(900.0, 650.0))
         .run(PresenceScreen::new());
 }
 
@@ -119,70 +121,81 @@ fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String
         mesh: 0,
         primitive: 0,
     };
-    let boxes: &[([f32; 3], [f32; 3])] = if variant == 0 {
-        &[([-1.0, -1.3, -0.8], [1.0, 1.3, 0.8])]
+    // Two independently authored closed annular solids. The through-holes,
+    // uneven lobes and recessed stations belong to the original geometry.
+    let (radius, hole, half_depth) = if variant == 0 {
+        (
+            [
+                1.35, 1.50, 1.24, 0.98, 0.95, 1.27, 1.36, 1.30, 1.00, 1.10, 1.42, 1.52,
+            ],
+            [0.10, 0.08],
+            0.23,
+        )
     } else {
-        &[
-            ([-1.4, -1.1, -0.9], [1.4, -0.35, 0.9]),
-            ([-1.0, -0.35, -0.7], [1.0, 0.4, 0.7]),
-            ([-0.6, 0.4, -0.5], [0.6, 1.15, 0.5]),
-        ]
+        (
+            [
+                1.36, 1.20, 1.06, 1.43, 1.49, 1.09, 1.09, 1.38, 1.40, 0.90, 1.08, 1.24,
+            ],
+            [-0.14, 0.03],
+            0.31,
+        )
     };
+    let (outer, inner): (Vec<[f32; 2]>, Vec<[f32; 2]>) = radius
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (s, c) = (std::f32::consts::TAU * i as f32 / 12.0).sin_cos();
+            ([r * c, r * s], [hole[0] + 0.54 * c, hole[1] + 0.45 * s])
+        })
+        .unzip();
+    let front = |[x, y]: [f32; 2]| glam::Vec3::new(x, y, half_depth);
+    let back = |[x, y]: [f32; 2]| glam::Vec3::new(x, y, -half_depth);
     let mut original = Vec::new();
     let mut render = Vec::new();
     let mut certificates = Vec::new();
-    for &(lo, hi) in boxes {
-        for axis in 0..3 {
-            let u = (axis + 1) % 3;
-            let v = (axis + 2) % 3;
-            for sign in [-1.0, 1.0] {
-                let mut normal = [0.0; 3];
-                normal[axis] = sign;
-                let mut tangent = [0.0, 0.0, 0.0, 1.0];
-                tangent[u] = 1.0;
-                let mut corners = [[0.0; 3]; 4];
-                for (p, (a, b)) in corners.iter_mut().zip([
-                    (lo[u], lo[v]),
-                    (hi[u], lo[v]),
-                    (hi[u], hi[v]),
-                    (lo[u], hi[v]),
-                ]) {
-                    p[axis] = if sign > 0.0 { hi[axis] } else { lo[axis] };
-                    p[u] = a;
-                    p[v] = b;
-                }
-                for i in if sign > 0.0 {
-                    [0, 1, 2, 0, 2, 3]
-                } else {
-                    [0, 2, 1, 0, 3, 2]
-                } {
+    for i in 0..outer.len() {
+        let j = (i + 1) % outer.len();
+        let (a, b, c, d) = (outer[i], outer[j], inner[j], inner[i]);
+        for quad in [
+            [front(a), front(b), front(c), front(d)],
+            [back(a), back(d), back(c), back(b)],
+            [back(a), back(b), front(b), front(a)],
+            [back(d), front(d), front(c), back(c)],
+        ] {
+            for [a, b, c] in [[0, 1, 2], [0, 2, 3]].map(|ix| ix.map(|i| quad[i])) {
+                let edge = b.as_dvec3() - a.as_dvec3();
+                let original_normal = edge.cross(c.as_dvec3() - a.as_dvec3()).as_vec3();
+                // R024 certifies the f32 packing of the original direction's
+                // normalization. Preserve that original separately.
+                let normal = original_normal.as_dvec3().normalize().as_vec3().to_array();
+                let tangent = edge.normalize().as_vec3().extend(1.0).to_array();
+                for p in [a, b, c] {
+                    let position = p.to_array();
                     original.push(PbrOriginalVertex3D {
-                        position: corners[i],
-                        normal,
+                        position,
+                        normal: original_normal.to_array(),
                         uv0: None,
                         color: None,
                     });
                     render.push(PbrVertex3D {
-                        position: corners[i],
+                        position,
                         normal,
                         uv0: [0.0; 2],
                         color: [255; 4],
                         tangent,
                     });
                 }
-                for _ in 0..2 {
-                    let triangle = certificates.len();
-                    certificates.push(PbrTriangleCertificate3D {
-                        original: id,
-                        triangle,
-                        certificate_identity: id.source * 100 + triangle as u64,
-                        certificate_revision: 1,
-                        frame: PbrFrameCertificate3D::NormalOnly {
-                            separator: normal.map(f64::from),
-                            lower: [0.5; 3],
-                        },
-                    });
-                }
+                let triangle = certificates.len();
+                certificates.push(PbrTriangleCertificate3D {
+                    original: id,
+                    triangle,
+                    certificate_identity: id.source * 100 + triangle as u64,
+                    certificate_revision: 1,
+                    frame: PbrFrameCertificate3D::NormalOnly {
+                        separator: original_normal.as_dvec3().to_array(),
+                        lower: [0.5; 3],
+                    },
+                });
             }
         }
     }
@@ -212,7 +225,7 @@ fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String
     // Canonical bytes of this owned fixture recipe. The actual proxy is the
     // identity triangle derivative of the SAME original array, never its AABB.
     let mut root = sha2::Sha256::new();
-    root.update(b"HAL381 owned boxes recipe v1");
+    root.update(b"HAL381 owned closed annular geometry recipe v2");
     root.update(id.source.to_le_bytes());
     let mut hash = sha2::Sha256::new();
     let mut positions = Vec::new();
@@ -256,7 +269,7 @@ fn fixture(variant: usize, cancel: Arc<AtomicBool>) -> Result<CpuFixture, String
             source_revision: std::num::NonZeroU64::new(1).expect("fixed revision"),
             source_generation: std::num::NonZeroU64::new(1).expect("fixed generation"),
             original_root: format!("HAL381 owned source {}", id.source).into(),
-            original_resource: "original immutable box triangles".into(),
+            original_resource: "original immutable annular solid triangles".into(),
             proxy_hash_algorithm: "SHA256 LE f32 position bits, unindexed triangle order".into(),
             proxy_byte_hash: Arc::from(hash),
             qualification_receipt:
@@ -403,6 +416,9 @@ pub(crate) struct PresenceScreen {
     worker: Option<std::thread::JoinHandle<()>>,
     pub(crate) viewport: Option<NodeId>,
     status: Option<NodeId>,
+    transition_legend: Option<NodeId>,
+    transition_choice: Rc<Cell<LoadingPresenceTransitionDuration3D>>,
+    shown_transition: (LoadingPresenceTransitionDuration3D, bool),
     selected: usize,
     pub(crate) desired: usize,
     pub(crate) complete: bool,
@@ -431,6 +447,9 @@ impl PresenceScreen {
             worker: None,
             viewport: None,
             status: None,
+            transition_legend: None,
+            transition_choice: Rc::new(Cell::new(LoadingPresenceTransitionDuration3D::DEFAULT)),
+            shown_transition: (LoadingPresenceTransitionDuration3D::DEFAULT, false),
             selected: 0,
             desired: 0,
             complete: false,
@@ -440,6 +459,23 @@ impl PresenceScreen {
             reported: None,
             samples,
         }
+    }
+
+    fn transition_caption(
+        &self,
+        duration: LoadingPresenceTransitionDuration3D,
+        next: bool,
+    ) -> String {
+        let suffix = if next {
+            " · applies to next selection"
+        } else {
+            ""
+        };
+        format!(
+            "Ghost preview → Full PBR | duration {} ms{suffix} · N{} reverse-Z",
+            duration.as_millis(),
+            self.samples.value()
+        )
     }
 
     fn begin_full(&mut self, viewport: &mut Viewport3D) -> Result<bool, String> {
@@ -555,7 +591,7 @@ impl Screen for PresenceScreen {
         cx.tree.add_child(
             root,
             Box::new(
-                Label::new("Source-qualified loading presence")
+                Label::new("Source-qualified Spectral Presence")
                     .with_size(23.0)
                     .with_color(Color::from_hex(0xECF0F5)),
             ),
@@ -571,9 +607,26 @@ impl Screen for PresenceScreen {
             None,
             1,
         );
+        let choice = self.transition_choice.clone();
+        let slider = Slider::new(80.0, 3_000.0)
+            .with_label("Transition")
+            .with_step(40.0)
+            .with_value(choice.get().as_millis() as f32)
+            .with_value_display()
+            .with_value_formatter(|value| format!("{value:.0} ms"))
+            .on_value_changed(move |value| {
+                let millis = value as u32;
+                if value == millis as f32
+                    && let Ok(duration) =
+                        LoadingPresenceTransitionDuration3D::try_from_millis(millis)
+                {
+                    choice.set(duration);
+                }
+            });
+        cx.tree.add_child(root, Box::new(slider), None, 2);
         let frame = cx
             .tree
-            .add_child(root, Box::new(RoundedViewportFrame::new()), None, 2);
+            .add_child(root, Box::new(RoundedViewportFrame::new()), None, 3);
         cx.tree.set_flex(frame, FlexParams::flexible(1.0));
         let viewport = cx.tree.add_child(
             frame,
@@ -588,9 +641,20 @@ impl Screen for PresenceScreen {
             root,
             Box::new(Label::new(&self.message).with_color(Color::from_hex(0xD6DFEA))),
             None,
-            3,
+            4,
         ));
-        cx.tree.add_child(root,Box::new(Label::new(format!("HAL-owned 3D fixtures · N{} reverse-Z · indefinite ghost · real-front trigger · 160 ms",self.samples.value())).with_size(12.0).with_color(Color::from_hex(0x91A2B8))),None,4);
+        self.transition_legend = Some(
+            cx.tree.add_child(
+                root,
+                Box::new(
+                    Label::new(self.transition_caption(self.transition_choice.get(), false))
+                        .with_size(12.0)
+                        .with_color(Color::from_hex(0x91A2B8)),
+                ),
+                None,
+                5,
+            ),
+        );
         &mut self.placeholder
     }
     fn handle_input(&mut self, event: &FusedInputEvent, _: &mut ScreenContext<'_>) -> bool {
@@ -611,10 +675,13 @@ impl Screen for PresenceScreen {
         true
     }
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let duration = self.transition_choice.get();
+        let mut duration_for_next_selection = self.shown_transition.1;
         let result = (|| -> Result<(), String> {
             let Some(tree) = cx.tree.as_deref_mut() else {
                 return Ok(());
             };
+            let mut new_occurrence = false;
             while let Some(message) = self.ready.as_ref().and_then(|ready| ready.try_recv().ok()) {
                 match message {
                     Ready::Initial(result) => {
@@ -644,6 +711,7 @@ impl Screen for PresenceScreen {
                             self.viewport.ok_or("viewport mount unavailable")?,
                             Box::new(viewport),
                         );
+                        new_occurrence = true;
                         self.selected = self.desired;
                         self.input = Some(input);
                         self.proxies = Some(proxies);
@@ -651,7 +719,9 @@ impl Screen for PresenceScreen {
                             ui_us = admission.elapsed().as_micros(),
                             "Two immutable proxy resources admitted; GPU target preparation is separate"
                         );
-                        self.message="Qualified ghost · waiting without a timer · Space requests the real full source".into();
+                        self.message =
+                            "Qualified spectral presence · Space requests the real full source"
+                                .into();
                     }
                     Ready::Geometry(i, result, request) => {
                         self.cpu_active = false;
@@ -699,7 +769,7 @@ impl Screen for PresenceScreen {
                 return Ok(());
             };
             if self.desired != self.selected {
-                viewport
+                new_occurrence |= viewport
                     .request_loading_presence(
                         self.proxies.as_ref().ok_or("proxy source unavailable")?[self.desired]
                             .clone(),
@@ -715,7 +785,24 @@ impl Screen for PresenceScreen {
                 self.complete = false;
                 self.reported = None;
                 self.message =
-                    "New original source · qualified ghost · Space requests full PBR".into();
+                    "New original source · qualified spectral presence · Space requests full PBR"
+                        .into();
+            }
+            if new_occurrence {
+                viewport
+                    .set_loading_presence_transition_duration(duration)
+                    .map_err(|e| e.to_string())?;
+                duration_for_next_selection = false;
+            } else if duration != self.shown_transition.0 && !duration_for_next_selection {
+                duration_for_next_selection = if self.reported == Some((self.selected, false)) {
+                    true
+                } else {
+                    match viewport.set_loading_presence_transition_duration(duration) {
+                        Ok(_) => false,
+                        Err(LoadingPresenceError3D::Association(_)) => true,
+                        Err(error) => return Err(error.to_string()),
+                    }
+                };
             }
             if self.complete && self.begin_full(viewport)? {
                 self.complete = false;
@@ -766,6 +853,19 @@ impl Screen for PresenceScreen {
                 tree.mark_layout_dirty(status);
                 self.shown_message = self.message.clone();
             }
+        }
+        let transition = (duration, duration_for_next_selection);
+        if self.shown_transition != transition
+            && let (Some(tree), Some(id)) = (cx.tree.as_deref_mut(), self.transition_legend)
+        {
+            if let Some(label) = tree
+                .node_mut(id)
+                .and_then(|n| n.widget_mut().as_any_mut().downcast_mut::<Label>())
+            {
+                label.set_text(self.transition_caption(duration, duration_for_next_selection));
+            }
+            tree.mark_layout_dirty(id);
+            self.shown_transition = transition;
         }
     }
 }
