@@ -1740,3 +1740,201 @@ independent selection and proof. This section establishes no work-fit
 receipt. Qualified Mikk pack provenance, Fabiana schema2 and coordinated
 R024/HAL370/HAL380 S1 remain open. The proposal grants no implementation
 or admission. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
+
+### 8.12 Exact work ledger, stored d² reducedness and polling
+
+**Proposed / Inactive / Non-binding.** JC retains final authority. This section clarifies inactive §§8.4 and 8.9
+for the selected schedule. The arithmetic ceilings below are checked.
+Exact implementation coefficients and a numeric work receipt remain open.
+Binding §§1–5 and all legacy behavior continue to govern.
+[R024 immutable proof law](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#715-immutable-mode-source-and-certificate-association)
+· [HAL370 independent revisions](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#42-independent-revision-laws)
+
+**Mode B widths and storage.** A finite binary32 component is
+`X·2^-149` with `|X|<2^277`. A cross numerator satisfies `|C|<2^555`.
+The upper magnitude widths under §§7.2–7.4 are as follows.
+
+| Value | Bits at most |
+|---|---:|
+| D and A_i | 36,864 |
+| E_i | 32,768 |
+| Weight sum before equality | 36,868 |
+| Q after ΣA_i=D | 37,419 |
+| S | 74,840 |
+| T_i | 37,976 |
+| D T_i | 74,840 |
+| Hypothetical KKT difference | 74,841 |
+| Δ=D²·2^596 | 74,324 |
+| Strict comparison right side D²·2^588 | 74,316 |
+| Equivalent shifted left side 256S | 74,848 |
+
+An unsigned 64×64 MAC with one old digit and one carry is at most
+`(2^64−1)^2+2(2^64−1)=2^128−1`. Check signed magnitude and
+carry/borrow separately. The 1,170 magnitude limbs hold 74,880 bits,
+with a guard limb in each wide working slot. The pre-equality sum
+uses a guarded slot. Keep the §7.4 named lifetimes, bounded in-place
+passes and one active proof. They give 16,024 u64 limbs or 128,192 bytes
+of magnitude payload. Sign, length, carry, cursor, decode, alignment and
+allocation overhead are separate. Checks preserve the running state
+without replay or additional full-width arrays.
+
+**Counted visits.** The checked ceilings apply to the selected §7.3
+schedule and widths. A span counts limb positions for one pass.
+
+| Lane | Upper counts |
+|---|---|
+| Schoolbook products | 138 calls, 5,163,588 MACs, 55,565 initialization positions and 55,565 result-scan positions. At most 46,206 row-carry positions using the larger operand as the row bound. |
+| Signed additions and subtractions | 93 top-level calls, 40,779 limb positions. |
+| Sum, threshold and KKT comparisons | 11 comparisons, 12,277 positions from 577+1,170+9×1,170. |
+| Restoring division | 331,776 narrow bit rounds ×65 and 149,164 wide ×1,162, totaling 480,940 rounds. One visit span totals 194,894,008 positions. |
+| Binary GCD | 73,728 narrow rounds ×64 and 149,164 wide ×1,170, totaling 222,892 rounds. One visit span totals 179,240,472 positions. |
+
+The signed span sums `27*9+9*577+27*585+3*1170+27*594` positions.
+Compare the signed KKT sides directly, including equality on positive
+support. Forming nine explicit differences would add nine subtractions
+outside this schedule. The division widths include the one-bit growth
+of the partial remainder to 4,097 or 74,325 bits before subtracting.
+GCD uses the stated
+conservative wide operand width, and the final common-power restoration
+fits the original operands. The combined 374,134,480 division and GCD
+positions cover one visit per applicable round. Each additional pass and
+its scalar operations must be priced.
+
+**Stored d² and reducedness.** Decode ten bounded rational pairs with
+40 bytes of length fields and up to 10,240 operand bytes. Check lengths
+1–512, minimal unsigned little-endian encodings, positive denominator
+and the canonical zero `0/1`. Validate the nine weight pairs with
+the counted narrow GCDs. For S>0, use the counted wide `g=gcd(S,Δ)` and
+exact `S/g` and `Δ/g`. Require zero remainder for the nine E_i divisions
+and the two positive-S quotient divisions. For S=0 use `0/1`.
+
+Check stored lengths before comparison. Require exact canonical byte
+equality to the computed numerator and denominator, including the
+exact lengths. The computed quotient ceilings of 9,355 and 9,291 bytes
+bound arithmetic output. Each stored operand remains capped at 512
+bytes. A matching computed reduced pair proves reducedness of stored
+d². The phrase “exact reducedness by gcd” in §8.9 applies to the nine
+weight checks and the computed S/Δ reduction. The stored pair uses
+the equality proof in §8.3. A second stored-pair GCD is outside the
+schedule and could add 8,192 narrow rounds. The separate FAB021 R43
+wire requirement for canonical reduced d² retains its meaning.
+
+**Symbolic work ledger.** Use checked sums of priced primitive visits.
+Let s price one limb shift visit, c compare, a add/subtract with
+carry/borrow, z trim, and x copy. Include their bounded reads and
+writes. Let d and g price scalar work per division bit and GCD round,
+including numerator-bit access, quotient-bit update, parity, guards
+and common shift state as applicable. The following inequalities are conditional
+on a verified primitive schedule that satisfies the stated pass caps.
+
+```text
+D(w) <= w*(s+c+a+z) + d
+G(w) <= w*(2*s+c+a+2*z) + g
+
+W_div <= 331776*D(65) + 149164*D(1162) + W_div_setup_end
+W_gcd <= 73728*G(64) + 149164*G(1170) + W_gcd_setup_end
+
+W_B = W_decode + W_mul + W_signed + W_compare_shift
+      + W_div + W_gcd + W_quotient + W_state
+```
+
+Price MAC operand and old-digit reads, product and two additions,
+result writes and carry extraction, initialization, row writes and
+result scans. Price signed and comparison passes at their capped widths. Include binary32 lifts,
+endian decode, canonical and zero checks, bound arithmetic, shifts
+and restoration, length and sign work, terminal remainder checks and
+both quotient comparisons. Charge setup/end copies with x and price
+zeroing and repeated visits at their actual bounded spans. Count
+cursors, scalar guards and any nonlimb decoding explicitly. Every
+helper must expose its bounded visits. Fixed numeric prices and their
+verified schedule require independent S1 review.
+
+**Polling clarification.** For Mode B arithmetic carry a counter across
+adjacent loops and check after at most 256 actual counted limb
+operations. For L such operations and E explicit early, boundary,
+entry and exit checks, `floor(L/256)+E` is an upper bound for a
+schedule with full 256-operation chunks and every shorter forced
+poll included in E. A maximum interval of 256 alone supplies no
+such poll bound. Price polls and cursor work from the selected
+schedule, including shorter segments. Preserve row, carry, borrow,
+division remainder/quotient, GCD and copy positions across checks.
+
+The additive successor has its own carried counter for at most 256
+actual compared/copied bytes between checks under §8.10, charged
+at actual encoded widths. Nonlimb decode, frame work, source scans
+and proof parsing need bounded per-item checks and separate counts.
+A 1,162-limb pass or 9,355-byte quotient comparison needs internal
+counted checkpoints. An opaque uninterruptible helper such as a
+full Vec pack is ineligible. Use the existing FnMut and AtomicBool
+control. Legacy polling retains its current meaning.
+[Worker checkpoints](../../src/three_d/geometry_cpu.rs#L328-L343)
+· [Unpolled full pack](../../src/three_d/geometry.rs#L484-L503)
+
+**Source and request bound.** Keep the 56-byte logical roster and
+§8.9's private class lengths 0, 96, 103–104, 48, 170 and 543–10,763.
+The §8.11 S_i formula is a single-pass logical field span. Charge
+typed render projection, option presence, checked offsets and lengths,
+repeated reads, comparisons, decodes, copies and polls. Use separately
+checked predecessor and next extents and associated proof slices,
+including where offsets move. A standalone None charges zero
+predecessor comparison. Compare exact packed bytes under the selected
+proof. The retained typed source supplies no retained Vertex52 Arc.
+
+For N, C uses 24 three-term interval dots, 72 interval multiplications,
+48 additions, up to 12 signs and 24 lower checks. Also price the R44
+decode, finite/residual/outward guards, original and reconstructed
+packed bit association including signed zero, A exclusion and shared
+F/U/H, packing and normalization. Price Z's raw-zero association
+before normalization and the full common frame proof. Price actual
+Legacy helper calls and genuine normal absence. Shared work may be
+charged once only under the verified reuse graph.
+[Frame helpers](../../src/three_d/geometry.rs#L803-L1028)
+· [Derived frame and dyadic helpers](../../src/three_d/geometry.rs#L1421-L1545)
+· [Existing triangle and packed-pair checks](../../src/three_d/geometry.rs#L1809-L2069)
+
+```text
+W_N = W_frame + W_A + W_C + W_B
+K = W_input + W_preflight + W_scan + W_bind + W_successor + W_cancel
+W_early = K_cap + t*max(W_legacy,W_Z,W_N)
+W_j = K + t_L*W_legacy + t_Z*W_Z + t_N*W_N
+```
+
+W_input checks the outer input and inventory. W_preflight prices the
+bounded shape and roster checks. W_scan and W_bind cover actual source
+visits, conversion and provenance association. W_successor uses the
+independent comparison envelope. W_cancel prices all lanes' polls and
+cursor bookkeeping once. K_cap bounds these nonclass terms from
+checked lengths and the comparison envelope. Use W_early before
+trusting class counts or scanning the roster. Use the exact verified
+partition for W_j only after complete roster and source association. Sum the full request with
+checked u64 arithmetic and enforce the explicit caller
+`maximum_exact_verification_work`. Overflow or excess yields a typed
+refusal before the affected work. The sealed success receipt uses the selected checked
+preflight charge. BEGIN verifies the actual predecessor envelope under
+the live lease using fixed metadata. Source-sized work remains on the
+worker.
+[Context handoff](../../src/three_d/geometry_cpu.rs#L347-L442)
+
+The u32 index-count type alone gives a theoretical
+`t <= 1,431,655,765` with 3t elements. At that count a per-triangle
+charge above 12,884,901,891 exceeds u64 even before other terms.
+A coefficient of 35 on just the combined round visit span yields
+13,094,706,800 work units and exceeds that allowance. This calculation
+supplies no default, Device limit or work-fit receipt.
+[Index count type](../../src/three_d/context.rs#L29-L37)
+· [HAL355 finite budgets](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#13-finite-budgets-and-device-limits)
+
+**Open gates.** Select the exact versioned primitive coefficients,
+helper and reuse graph, input/proof/predecessor visit multipliers,
+poll schedules, the exact B cancellation proof and checker revisions.
+Owner-verified requested Layout, P_j peak and Context escrow phases
+remain separate. Qualified
+producer capture, Fabiana schema2, coordinated R024/HAL370/HAL380
+adoption and actual asset and native evidence remain open. Preserve
+true normal absence, R025 original faces and casters, R028's full
+`1/510` domain, and R027 last-good, front and Queue custody. This
+inactive proposal grants no S2 or admission.
+**KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
+[R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
+· [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
+· [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
