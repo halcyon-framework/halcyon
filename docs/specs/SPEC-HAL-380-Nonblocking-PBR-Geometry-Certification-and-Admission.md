@@ -1420,3 +1420,180 @@ no source admission or S2 grant. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
 [R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
 · [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
 · [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
+
+### 8.10 Initial successor lineage and bounded bit comparison
+
+**Proposed / Inactive / Non-binding.** JC retains product authority and final veto. This candidate narrows the
+open transition scope in §8.9. Sections 1–5 and the current public
+signatures, legacy source proofs, acceptance and refusal semantics remain
+governing.
+[R024 immutable source law](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#715-immutable-mode-source-and-certificate-association)
+· [HAL370 independent revisions](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#42-independent-revision-laws)
+
+**Initial transition matrix.** Classify the two immutable sources under
+the existing Context admission owner.
+
+| Predecessor | Candidate | Initial disposition |
+|---|---|---|
+| Legacy | Legacy | Use the exact existing successor kernel and accepted source and refusal semantics. Its f64 witness `PartialEq` treats +0.0 and −0.0 as equal. Additive bit comparisons and provenance fields are outside this branch. |
+| Legacy | Additive | Typed `CROSS-FORMAT-PREDECESSOR-UNSUPPORTED` refusal at the additive transition boundary. |
+| Additive | Legacy | The same typed refusal at the additive transition boundary. |
+| Additive | Additive | Require the same logical original source/node/mesh/primitive and the complete checks below. |
+
+For a cross-format pair, refuse before dispatch of a worker successor
+and before any replacement on the synchronous route. Preserve the
+existing public Legacy operation for a legitimate legacy predecessor.
+The refusal gives no legacy certificate conversion, fabricated
+historical capture, source repair, implicit no-tangent promotion or
+fallback enum. Cross-format migration requires separate authority.
+
+For `previous=None`, require complete standalone HAL proof, original
+identity and generation checks, and existing Context admission. Perform
+no predecessor comparison or retrospective authentication. A separately
+qualified independent admission and source switch follows the actual
+source, Context, structural and complete extension identity owners. It
+supplies no successor proof for the old geometry and cannot relabel an
+incompatible old front.
+[Legacy certificate fields](../../src/three_d/geometry.rs#L625-L650)
+· [Current successor kernel](../../src/three_d/geometry.rs#L1681-L1740)
+· [Standalone worker path](../../src/three_d/geometry.rs#L695-L707)
+· [Registry generation](../../src/three_d/context.rs#L4751-L4776)
+
+**Additive original lineage.** For a present predecessor require the same
+logical original identity and nonwrapping source and certificate
+revisions. Reject stale revisions, exhausted required successors or
+mismatched identity. Bind capture, interpretation, packing and proof
+versions independently.
+
+At equal effective original source revision, compare actual original
+POSITION and NORMAL f32 bits, UV option/presence and bits, color option
+and values, original index kind/count/values/order, and every raw signed
+tangent f32[4] bit. Compare the primitive-wide authored TANGENT presence
+and genuine normal-role absence evidence, tangent origin, producer and
+capture revision/evidence, and immutable source association. Refuse any
+difference. An empty legacy signed stream or legacy DefaultMikk label
+does not qualify `NotRequiredNoNormalRole`. That origin requires the
+independent source and material-role facts in §6.3.
+
+Changed original content requires a true higher original source revision.
+Changed capture requires a true higher capture generation under its actual
+owner. Requalify each affected association independently. Binding law
+leaves original revision ownership for capture-only changes unresolved,
+so the initial profile refuses those changes. A change confined to the
+derived rendering can keep the original revision when every original bit,
+origin, capture and source linkage is identical. A digest supplies no
+replacement for actual comparison.
+[Original vertex bits](../../src/three_d/geometry.rs#L576-L582)
+· [Legacy origin-sensitive tangent check](../../src/three_d/geometry.rs#L1701-L1720)
+· [Original and render association](../../src/three_d/geometry.rs#L1809-L1837)
+
+**Certificate and render continuity.** For a matching original triangle
+ordinal with the same certificate identity and revision, require exact
+class, interpretation revision, source association and all class-specific
+semantic proof bits. Compare f64 and f32 bits including signed zero,
+flags and full canonical rational encodings. Compare the verified
+class and its checked proof slice in each source. A legally newer
+certificate on another triangle can change the byte offset of this
+slice. Offset movement alone leaves the proof unchanged. A repeated
+per-primitive certificate ID is lawful when bound to each exact ordinal.
+A certificate identity mismatch at a matched ordinal refuses.
+
+For relevant equal original and interpretation generations, compare the
+exact packed render vertex bytes, render index kind/count/order/values
+and render-to-original corner map. An unchanged certificate generation
+cannot name changed class, source, mode, interpretation, proof or packed
+frame. A changed class or proof at a matching triangle requires the true
+advanced nonwrapping certificate revision, appropriate interpretation,
+structural and full extension successors, and fresh independent HAL
+mathematical certification. Changes to packing or mapping likewise require
+the corresponding interpretation, certificate, structural and full extension
+successors and source checks. Numerically identical render output cannot
+stand in for the same declared meaning.
+
+Changed topology or cardinality requires a genuine increased original
+source revision and complete recertification by original ordinal. Verify
+complete rosters and original/render correspondence, including added or
+removed ordinals. A prefix zip cannot qualify the change. Refuse
+resurrection of an old ordinal under its unchanged certificate revision.
+An ordinal absent from the immediate predecessor might have been removed
+earlier. Its absence proves neither novelty nor its earlier revision.
+Refuse an addition or return whose required generation continuity cannot
+be established under the existing owner. Exact evidence for that case
+remains an independent S1 gate. No historical registry is selected.
+[Packed render data](../../src/three_d/geometry.rs#L484-L503)
+· [Current corner proof](../../src/three_d/geometry.rs#L1782-L1859)
+· [Legacy certificate zip](../../src/three_d/geometry.rs#L1722-L1738)
+
+**Predecessor comparison envelope.** At additive preparation require the
+caller's checked envelope for expected predecessor presence and
+representation. For a present predecessor it bounds original/render
+vertex and element counts, raw corners, roster/proof bytes, fixed
+identity/capture metadata sizes and calculated maximum successor byte
+steps. Bound both sources with checked arithmetic before dependent
+allocation or proof work. The independent
+`maximum_exact_verification_work` must cover the reserved comparison as
+well as candidate proof, scan and cancellation work. The envelope sets
+a work ceiling. It supplies no predecessor authority. The next
+triangle count cannot stand in for a bound on the previous source.
+
+At UI begin the existing Context owner verifies the actual predecessor
+family/key and logical source under the live lease. Check previous
+presence, representation and sealed actual lengths and provenance
+against the envelope using fixed inventory and scalar checks. Refuse a
+mismatch or exceeded envelope or work bound before capturing predecessor
+CPU referents or dispatching comparison. The existing Pending holds the
+actual predecessor lease and escrow. The worker receives only immutable
+Arc referents and the inert issuer, then verifies through the same
+geometry checker and sealed successor job. UI begin and finish remain
+O(1) in source size. Finish rechecks the exact ticket and current
+predecessor, Device, Context and cancellation before registration.
+
+The verifiable source of the envelope and the priced coefficients
+require independent S1 review. If they cannot be obtained within this
+boundary, refuse a non-None additive successor. A standalone
+`previous=None` admission still requires all its own proof and costs.
+[Legacy preparation](../../src/three_d/geometry_cpu.rs#L234-L270)
+· [Worker successor job](../../src/three_d/geometry_cpu.rs#L328-L343)
+· [Context begin and finish](../../src/three_d/geometry_cpu.rs#L347-L442)
+· [Context escrow](../../src/three_d/context.rs#L1951-L1989)
+
+**Separate byte cancellation bound.** For new additive predecessor
+comparison, allow at most 256 actual compared or copied bytes between
+cancellation checks. Count byte-wise element reads, equality
+comparisons, copied and decoded bytes, and fixed scalar comparisons by
+their actual encoded widths. Split operations into explicit bounded
+loops or chunks. An opaque slice equality or bulk copy that exceeds the
+bound cannot count as one operation or run between polls. Check at
+entry, each completed segment of at most 256 bytes, record boundaries
+and exit. Charge the polls, cursor and record work separately. This
+byte bound is independent of §8.4's 256 counted limb operations for
+arithmetic. Legacy polling and equality stay under their existing
+contract.
+[Legacy element checks](../../src/three_d/geometry.rs#L739-L765)
+· [Worker cancellation](../../src/three_d/geometry_cpu.rs#L329-L337)
+
+**Charge and authority boundary.** Bound comparison work from actual
+checked original and packed render vertices, indices, corner maps, raw
+signed tangents, immutable provenance, roster/proof backing and checked
+certificate/frame results of both versions. Include applicable
+normal-only legacy witness fields, byte scans, decoded or copied spans,
+per-record/element work and polling. Context separately charges the
+owner-recorded requested Layout and actual old/current/candidate and
+in-flight overlap, including predecessor escrow through last use.
+Deduplicate only proven actual backing aliases. Exact work
+coefficients, peak phases and matching receipts remain open.
+
+The geometry worker verifies captured source facts. Existing
+material/snapshot/viewport owners retain actual role, texture, sampler,
+model, scene, structural and full extension identity and generations.
+Preserve R025 original faces and casters, R028's complete `1/510`
+normal-domain proof, R027's compatible last-good, actual front and same
+Queue retirement. Failed qualification supplies no alternative class.
+This is an inactive candidate with independent S1, producer and prepared
+wire gates. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
+[Material role leases](../../src/three_d/pbr.rs#L602-L675)
+· [Snapshot association](../../src/three_d/snapshot.rs#L219-L238)
+· [Extension successor](../../src/three_d/viewport.rs#L4330-L4341)
+· [R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
+· [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
+· [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
