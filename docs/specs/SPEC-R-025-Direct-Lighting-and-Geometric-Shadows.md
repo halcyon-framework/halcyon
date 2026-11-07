@@ -492,6 +492,19 @@ The [official WGSL texture comparison reference](https://gpuweb.github.io/gpuweb
 
 ## 15. Proposed S1 — per-occurrence complete R025 source geometry reuse
 
+**Adopted / Active / Binding scoped incremental CPU geometry profile.**
+Independent architectural review adopted
+the exact §15 candidate under JC's large architectural-floor program in
+`HAL-R025-INCREMENTAL-CASTER-BASIS-S1-ADOPTION-AND-S2-EXECUTION-02`.
+The reviewed beforeimage is lines 493–660 at commit
+`0aed295838bd3dbc2cf59ae10d0828efb4a177f5` and whole-document SHA-256
+`0da71074bf2523d59992319e70086bd31616b59ab536cbbba79c23ac9821d815`.
+The following proposal status record is historical. This adoption activates
+only the scoped technical clauses in §§15.1–15.5. The same task separately
+grants one bounded S2 implementation and proof unit. S2 evidence is recorded
+independently of this adoption. S3/S4 and physical visual acceptance are
+separate.
+
 **Proposed / Inactive / Non-binding.** The delegated architectural reviewer
 selected this scope for a proposal under JC's
 large architectural-floor program. Independent technical adoption and a separate
