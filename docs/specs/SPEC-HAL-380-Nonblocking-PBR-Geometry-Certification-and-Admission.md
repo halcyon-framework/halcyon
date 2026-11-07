@@ -993,3 +993,117 @@ cost must meet it. Qualified producer and capture evidence and Fabiana
 prepared schema2 adoption remain separately required. No actual fit of
 the five rational receipts or GPU/native proof follows. **KOMPLEMENT
 902.779.61 remains NOT ADMITTED.**
+
+### 8.7 Pre-prepare source limits and charged layouts
+
+**Proposed / Inactive / Non-binding.** This candidate supplies the additive limits source and accounting metric for
+§§8.4–8.6. Legacy descriptors, frame certificates, entry points, receipts
+and refusal semantics retain their binding scope.
+
+**Preflight limits snapshot.** Before dispatch, the caller reads the
+owning `Context3D::limits()` and passes only an immutable checked copy of
+its effective `max_vertices_per_mesh` and `max_indices_per_mesh` (u32),
+`max_mesh_bytes` (u64) and Device `max_buffer_size` (u64) to the existing
+CPU worker. Use the actual configured values without substituting a
+preset. The worker receives no live Context, resource handle, Device,
+Queue or registry authority. The snapshot is a preflight ceiling. The
+existing begin/finish owner rechecks applicable limits against the sealed
+scalar counts and real current Context, Device and generation before
+registration. A candidate exceeding a stricter live cap refuses.
+[HAL355 budget authority](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#13-finite-budgets-and-device-limits)
+· [Effective limits](../../src/three_d/context.rs#L1838-L1840)
+· [Current render admission checks](../../src/three_d/pbr.rs#L792-L848)
+
+**Outer source gate.** Before large roster scans or dependent
+allocations, derive checked outer counts from actual immutable backing
+lengths. Require nonzero original and render vertex counts, `t>0`,
+`E_o=E_r=3t`, a full t-record roster, complete source-index/corner
+stream lengths and one original-source mapping entry per render vertex.
+Check the applicable raw tangent count under §6. An unindexed stream
+uses its vertex count as its element count. Both vertex counts and both element
+counts must fit the snapshot's corresponding mesh V and E limits.
+Check `52·V_r+index_bytes≤max_mesh_bytes`, with index bytes zero when
+unindexed or the actual checked index length times its element width.
+Check `52·V_r` and index bytes separately against Device max_buffer_size.
+Use checked conversions and arithmetic. Actual index bounds, ordered
+corner correspondence, class and source binding require bounded worker
+validation. Outer lengths provide no proof of contents. These original
+and render count gates apply only to the additive profile.
+[Current source counts](../../src/three_d/geometry.rs#L1070-L1097)
+
+**Independent caller ceilings.** Require explicit nonzero finite
+`maximum_cpu_bytes: usize` and `maximum_exact_verification_work: u64`.
+The latter counts versioned priced work. Keep `maximum_certificate_bytes`
+as the certificate byte cap and `maximum_verification_items` as the
+structural-item cap. Both remain separate from exact work. There is no
+default exact-work threshold. Before the roster scan, enforce the
+caller ceilings on the actual input charge and the whole-source work
+upper bound derived from checked lengths. Bound the class term by
+`t·max(W_L,W_Z,W_N)` and include
+bounded scan, binding, successor and cancellation terms from §8.4.
+An unverified class count cannot discount this gate. The successor
+term needs a checked comparison bound without access to live Context
+state on the preparation worker. The existing owner checks the actual
+eligible predecessor against that bound before successor work.
+
+Scan the bounded fixed roster for class, offsets, masks, lengths and
+source correspondence against the real proof backing. Derive class
+counts from the checked roster. Price source scans, exact per-class
+work, successor checks and required scratch before allocating dependent
+data or running the expensive proof. Refuse absent or zero limits,
+overflow, malformed or unbounded lengths and checked work above the
+caller ceiling. Independently require isolated `I_j+P_j≤M` and caller
+aggregate `B+R+P_j≤M` under §§3 and 8.5.
+[Legacy worker interface](../../src/three_d/geometry_cpu.rs#L234-L270)
+· [Structural item check](../../src/three_d/geometry.rs#L1128-L1144)
+
+**Charged layout and custody.** For the additive path, allocation
+capacity and overhead in §§8.5–8.6 refer to a HAL-owned logical charge.
+Use a checked conservative requested allocation Layout footprint.
+Include the known Arc header, element alignment and padding, and the
+capacity actually requested by its owner at creation. Add explicit
+fixed custody and boxed metadata charges and price temporary or
+duplicate allocations in their live phases. For each `Arc<[T]>`,
+record and verify the owner's backing allocation request, layout and
+stable identity before sealing. A slice pointer and length do not
+supply these facts. Untrusted source values cannot supply allocation
+identity. Allocator-private overhead, fragmentation and OS RSS are
+outside this metric. The charge establishes a deterministic policy
+budget and supplies no physical RSS bound. The legacy HEADER and
+size-based quota law remain exact.
+
+Keep the one contiguous immutable proof byte Arc and one fixed-size
+roster Arc in the fixed inventory. Count moved or shared backing once
+per matching accounting scope. Deduplicate against the eligible
+predecessor only when the same backing is already charged in that scope.
+Price fresh copies and the 128,192-byte
+one-active-B magnitude arena in the live peak phases. Released scratch
+carries no retained charge. Preflight and success use the same
+immutable allocation identities and cost formula. The sealed inventory
+and scalar facts support O(1)-in-source-size UI begin/finish, with
+independent Context escrow and generation overlap until actual last use.
+[Legacy charge](../../src/three_d/geometry_cpu.rs#L46-L88)
+· [Fixed sealed inventory](../../src/three_d/geometry.rs#L770-L800)
+· [Context handoff](../../src/three_d/geometry_cpu.rs#L347-L442)
+
+**Cancellation and open decisions.** The 256 counted limb-operation
+spacing applies to the additive verifier. Count inner-loop reads,
+writes, comparisons and shifts. Retain carry, cursor, GCD and quotient
+state across checks. Split any wide pass that could exceed the
+interval. The existing FnMut and AtomicBool supply worker control.
+The exact counted schedule must establish the bound. Additive
+preparation receives unverified source and scalar bounds, with no
+source-valid result or Context lease. Preserve the existing CPU-only
+sealed successor handoff.
+[Checker callback](../../src/three_d/geometry.rs#L1558-L1565)
+· [Worker cancellation](../../src/three_d/geometry_cpu.rs#L329-L343)
+
+Exact primitive work coefficients and comparison bounds, C witness
+encoding/revision, per-record proof bytes and the final peak phase
+formula with owner-verified layout details remain pre-adoption
+decisions. Qualified pack-time provenance, separate prepared and HAL
+geometry checks, and source-owned absence evidence retain §6's scope.
+Keep all R024 Z/N/A/B/C/NormalOnly proofs, R025 original casters,
+R028's complete `1/510` domain, and R027 compatible last-good and Queue
+law. Independent S1 and producer/wire gates remain open. **KOMPLEMENT
+902.779.61 remains NOT ADMITTED.**
