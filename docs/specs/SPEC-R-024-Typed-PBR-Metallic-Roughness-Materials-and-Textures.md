@@ -889,3 +889,162 @@ Current required16-field pre-flight and seven Halcyon fields are recorded in cor
 External references are primary-source terminology/math/layout evidence ONLY: [Khronos glTF2.0.1 geometry/material/Appendix B source at8e798b0](https://raw.githubusercontent.com/KhronosGroup/glTF/8e798b02d254cea97659a333cfcb20875b62bdd4/specification/2.0/Specification.adoc); [Filament roughness numerical precedent](https://google.github.io/filament/main/filament.html); [WGSL alignment/uniform rules](https://www.w3.org/TR/WGSL/#alignment-and-size); [pinned wgpu25.0.2 limits](https://raw.githubusercontent.com/gfx-rs/wgpu/v25.0.2/wgpu-types/src/lib.rs). Registry rereads timed out; the same exact-commit Khronos source supplies the verified reference. No external reference adopts a Halcyon feature.
 
 Current disposition: selected proposed architecture and exact ideal proof complete for independent review; producer/code/parent/backend/native conformance NOT established. No self-acceptance or R-025 successor.
+
+## 18. Proposed S1 — source-qualified canonical-Mikk-zero geometric rendering frame
+
+**Proposed / Inactive / Non-binding.** On 2026-11-07 PRIMARY Daedalus
+selected this exact profile for drafting
+under `HAL-R024-CANONICAL-MIKK-ZERO-DECLARED-GEOMETRIC-SOURCE-FRAME-S1-DRAFT-01`.
+This appendix and [HAL370 §14](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-canonical-mikk-zero-derived-source-admission)
+await independent coordinated adoption. JC retains product authority and final
+veto. Existing binding text governs. S2, S3 and S4 require separate authority
+and evidence.
+
+### 18.1 Source condition and current refusal
+
+The supplied producer observations identify IKEA KOMPLEMENT 902.779.61
+triangle 151 corner 0, original indices `[228,231,239]`, and 302.779.59
+triangle 453 corner 0, original indices `[472,476,483]`. Both report the
+finished canonical Mikk value `(0,0,0,-1)` on nondegenerate geometry with a
+nonzero UV determinant. The Fabiana source producer finishes the callback
+before checking its unit direction and refuses this zero direction.
+The existing R024 §§7.1.1, 7.1.5
+and 7.3 and HAL370 §4.1 require complete valid original signed tangent
+evidence. HAL also checks every raw tangent direction before selecting a
+frame. Mode C separately requires a singularity witness involving nonzero
+original smooth normal and tangent directions. A zero callback establishes
+neither a unit tangent nor that witness.
+[Original tangent gate](../../src/three_d/geometry.rs#L1775)
+[Mode C witness gate](../../src/three_d/geometry.rs#L1884)
+
+### 18.2 Proposed immutable source admission
+
+`PbrDefaultMikkZeroGeometricFrameV1` would be an explicit per-triangle
+producer-authored rendering interpretation for a present normal role and
+genuinely absent source TANGENT. Validate the complete ordered original
+primitive, its exact source revision, node, mesh, primitive, material,
+accessors, index and corner association, actual original local f32
+POSITION/NORMAL/UV0 and color presence, and the original proper node
+transform and checked placement under current rules. The affected triangle
+must have exact positive geometric area and exact nonzero UV determinant.
+
+Retain the complete original Mikk input and actual finished signed vec4 for
+every original indexed corner occurrence. Bind the capture to the pinned
+producer, generator version/configuration and checksum, adapter revision,
+successful complete callback and ordered input/corner correspondence. The
+Fabiana reference pin is `mikktspace 0.3.0`, default 180 degrees, with the
+nalgebra default feature, adapter revision 1 and package checksum
+`7d0b56b403871a8f992ca626d52cc0a690d4841baea8955dc4af6304ac62f8b0`.
+Every callback output must be present, finite and signed with exact w of
+`-1` or `+1`. The declared triangle must have at least one callback whose
+xyz components are exactly zero. Preserve the exact bits of all four
+components at each of its three corners, including signed zero and the
+actual w. Preserve all other original callback records and normals.
+An asserted origin, digest or validity flag alone cannot authenticate
+the callback. Qualification of the pinned producer and the exact
+source capture remains required.
+
+Retain the complete `PbrOriginalGeometry3D.signed_tangents` count. Never
+normalize an admitted exact-zero raw record or replace it with the rendered
+tangent. This limited exception would apply only to the exact zero corners
+covered by the independently checked certificate for this interpretation.
+All other original and packed validations still apply. Triangles with
+nonzero canonical outputs continue to use their independently qualified
+existing A/B/C frames. A present invalid authored TANGENT, missing or
+malformed callback, nonfinite component, invalid sign, unqualified source
+identity, nonzero-only input claimed as this interpretation, degenerate
+geometry or singular UV refuses. All original triangles remain in order
+with their original winding, indices and material lineage.
+
+### 18.3 Derived frame and compatibility
+
+Use §7.1.3's exact local-source construction and outward checks for the
+geometric frame, including its bitangent orientation test.
+
+```text
+e1 = p1 - p0, e2 = p2 - p0
+C = cross(e1,e2), Aface = |C| > 0, F = C/Aface
+du1 = u1 - u0, dv1 = v1 - v0
+du2 = u2 - u0, dv2 = v2 - v0
+det = du1*dv2 - du2*dv1 != 0
+dPdu = (e1*dv2 - e2*dv1)/det
+dPdv = (-e1*du2 + e2*du1)/det
+G = dPdu - F*dot(F,dPdu), |G| > 0
+U = G/|G|, H = sign(det)
+dot(H*cross(F,U), dPdv) > 0
+```
+
+Independently check the exact original winding and UV sign, finite
+representability, packing enclosures and actual render-corner mapping.
+All three PBR52 corners must carry bit-identical checked Fp and Up triples
+and exact tangent.w = H. For one checked unit separator b, require
+`lower_outward(b · (Fp_i × Up_j)) >= 1/16` for all nine actual packed
+pairs, with the finite packed norm upper bounds of §7.1.3. Reject
+unresolved enclosures and mismatched positions, UVs, colors, packed
+directions or signs. Retain the original smooth normals and raw Mikk bits
+separately. Seam expansion may duplicate render vertices with exact
+original corner associations. The source and Inspector receipt must
+disclose the derived frame and potential faceting. Visual equivalence to
+authored smooth shading remains unproved.
+
+The proposed dedicated typed certificate belongs in an additive CPU input
+for this interpretation. Keep the existing public descriptor, source
+literals and exhaustive `PbrFrameCertificate3D` alternatives intact.
+Fabiana’s existing prepared encoder and summary match that enum
+exhaustively. The new input
+would retain one typed certificate per original triangle and distinguish
+existing frame records from this profile's raw-zero and packed-frame proof.
+It must bind the exact raw corner records, derivation/version and checked
+render-corner output. Preserve the same independent HAL geometry checker
+and Context owner for both paths. The checker must associate each raw zero
+with its exact typed proof before skipping its unit-direction check, and
+must validate the derived frame without Mode C's smooth singularity branch.
+Current count and original/render mapping checks remain complete.
+[Public frame alternatives](../../src/three_d/material_api.rs#L370)
+[Complete count check](../../src/three_d/geometry.rs#L1070)
+[Original/render correspondence](../../src/three_d/geometry.rs#L1809)
+[Packed lower bound check](../../src/three_d/geometry.rs#L2029)
+
+### 18.4 Invariants, refusal and future proof
+
+- **Original custody.** Retain original GLB bytes and complete original
+  attributes, indices and tangent capture under the source identity.
+  Forbid fabrication of a tangent, triangle deletion, material or normal
+  role substitution, an asset-name allowlist and automatic frame selection
+  following refusal. The interpretation and certificate have their own
+  immutable version and generation.
+- **Complete verification.** Keep all R028 original normal chains, bytes,
+  scale, sampler, complete common-UV proof and `1/510` floor. Retain R025's
+  same actual original faces and all eligible casters, receiver, Mask and
+  sidedness obligations. Keep §8.2.4's source/host and observed-backend
+  evidence split. Forbid epsilon classification, shader repair and
+  view-driven producer work.
+- **Bounded publication.** Check counts, certificate bytes/work, retained
+  original and render copies, seam expansion, source/mapping/producer and
+  Context generations, actual Device/target and current radiance. Charge
+  all old/current/pending/in-flight ownership. Refuse invalid or exhausted
+  candidates before writes. Publish a complete successor under §§9–10
+  and R027, with the exact compatible old front on refusal and normal
+  incompatible withdrawal and Queue-safe retirement. Forbid partial
+  publication, source relabeling and a silent fallback.
+
+The first proposed positive fixture is the exact original 902.779.61,
+one primitive with 1,500 nondegenerate original triangles and 4,500 corner
+occurrences. Independently check its complete 18,195,799-cell R028 proof
+and reported lower bound `0.00271744349 > 1/510`. Reproduce the original
+refusal and the raw triangle 151 corner 0 bits. Verify every original
+input, finished output and certified derived triangle, including the
+other retained A/B/C triangles. Exercise independent nondegenerate
+geometry and both UV orientations, all-zero positions, other zero-area
+geometry and zero-UV negatives, missing, forged, authored, nonfinite,
+invalid-sign and nonzero-only callback cases, altered corner mapping
+and packed frame, and invalid source, capacity or stale Context. Keep
+the valid original Poly Haven sofa and desk and original Vera controls.
+
+After separate engineering authority, require actual N1/N4 source-qualified
+PBR and Direct/Mask, seam, cull and off-camera shadow controls, registered
+current FP16 Image, refusal with an original compatible front and Queue
+retirement. Prove the prepared Inspector route only after the independent
+Fabiana recipe adoption in HAL370 §14. This appendix records supplied
+source observations and prospective proof obligations. No source
+execution, GPU/native acceptance or S2 grant follows.

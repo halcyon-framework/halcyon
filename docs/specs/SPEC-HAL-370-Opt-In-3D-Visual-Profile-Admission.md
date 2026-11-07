@@ -548,3 +548,79 @@ state git
 Current result is the exact coordinated source-domain Revision02 integrated as S1 binding in R-024/R-028/HAL-370 under Daedalus's delegated technical decision and JC veto. Original UNIT/.75/BLUE sufficient inputs and earlier proofs are preserved; original-source/mode/packed distinction, source-proven explicit C and real common-UV normal certificates are now law. Old-domain private S2 and internal unlinked writer remain accepted only for their tested inputs. Expanded source/producer/packed-f32/Naga/Device/Metal proof is NOT ACCEPTED; separate bounded engineering and same-scope tests remain required. No public S3/native S4 or new source implementation is granted.
 
 **HAL-370 remains Adopted / Binding [S1]; expanded inputs are NOT implemented/qualified by this adoption; old private S2 acceptance is scope-limited; S3/S4 CLOSED. JC retains veto.**
+
+## 14. Proposed S1 — coordinated canonical-Mikk-zero derived source admission
+
+**Proposed / Inactive / Non-binding.** PRIMARY Daedalus
+selected this draft on 2026-11-07 in
+`HAL-R024-CANONICAL-MIKK-ZERO-DECLARED-GEOMETRIC-SOURCE-FRAME-S1-DRAFT-01`.
+[R024 §18](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#18-proposed-s1--source-qualified-canonical-mikk-zero-geometric-rendering-frame)
+and this appendix require an independent coordinated adoption. Existing
+authority, JC's veto, and the separate S2, S3 and S4 gates remain in force.
+
+### 14.1 Proposed qualification of §4.1
+
+Within the existing unlinked opt-in writer, only the explicitly selected
+`PbrDefaultMikkZeroGeometricFrameV1` source interpretation would qualify
+the A/B/C-only and nonzero-original-tangent statements in §4.1. Apply that
+qualification only to complete certified original mapped triangles with
+positive exact area and nonzero original UV Jacobian, genuine source
+TANGENT absence and authenticated complete pinned default Mikk results
+containing an exact-zero xyz at an associated corner. Keep every original
+attribute, index, triangle, raw signed callback and immutable source
+identity. Qualify the actual constant packed Fp/Up/H on the same original
+corners under R024 §18. The renderer consumes already verified derived
+directions. No new shader flag, tangent repair, frame fallback or relaxed
+validity for other source classes is selected.
+
+The typed addition is CPU source evidence at the existing geometry owner.
+It must distinguish the zero-output proof and derived frame from all
+original data and existing A/B/C or genuine-absence certificates without
+changing the existing public descriptor or frame enum. Independently
+verify complete source/corner counts, origin and callback coverage,
+derivation and actual packed bytes before admission. Use the HAL380
+bounded CPU verification and Context registration boundary, with the
+existing owner, cancellation and complete immutable successor checks.
+The original digest, producer, interpretation, certificate and geometry
+generation remain distinct. A changed interpretation advances the
+affected structural and complete source association under §4.2.
+[Geometry verification](../../src/three_d/geometry.rs#L1742)
+[HAL380](SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md)
+
+PBR52, D-only 52+12 face expansion, Material64, all groups and the
+Device/Queue ABI keep their existing meaning. R025 receives the same
+nondegenerate original geometric faces in the same order, with the same
+Opaque/Mask, sidedness and complete off-camera caster proof. No R025
+source-geometry exception is required. Requalify current Direct and R027
+radiance for the changed source and frame under their existing owners.
+R028 and HAL373 retain the complete original normal domain, mip chain
+and `1/510` bound. HAL372 continues to consume an already admitted
+source without deriving or selecting a frame. The HAL355 baseline,
+linked-writer exclusion, target/front law and zero-view behavior apply.
+[D packing and draw owner](../../src/three_d/raster.rs#L4430)
+[R025 face normals](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md#4-direct-material-evaluation-and-finite-support)
+
+### 14.2 Prepared source and future gates
+
+Fabiana would need to adopt its prepared-recipe extension independently before ordinary prepared inspection.
+Bind the unchanged original GLB and SourceBinding to the typed derived recipe. Preserve exact render/corner association, all original records including raw zeros, and pinned callback provenance. Keep the distinct typed per-triangle evidence.
+Preserve original lineage and account for the distinct frame in the prepared summary. Existing recipes retain their exact meaning. This proposal assigns no wire discriminant or parser permission.
+Ordinary prepared opening would consume the qualified immutable recipe and existing HAL checks without Mikk regeneration or implicit producer authority. Private wire records are withheld.
+
+**Preserved invariants.** Every selected triangle has the exact original
+source and verified packed interpretation. All archive, derived,
+certificate, staging and live/retiring charges belong to the existing
+Context/target owners. Keep R027's same-Queue publication, compatible
+last-good on typed refusal and incompatible withdrawal. Forbid stale
+source or frame substitution, partial front publication, source repair,
+normal-role removal, another renderer or new Device capability.
+
+**Proof remains open.** Separately qualify the exact original source and
+its complete triangle roster, signed callback capture and R028 proof,
+then the complete host/Device/resource checks and actual N1/N4
+Direct/Mask/culling/coverage and registered FP16 Image. Retain valid
+original assets and existing ordinary controls. Verify prepared and
+native inspection with original-versus-derived disclosure only after
+the respective owner adoption and execution. Physical JC review
+and visual equivalence remain separate. This appendix grants no work
+beyond the documentary proposal.
