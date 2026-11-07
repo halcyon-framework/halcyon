@@ -672,3 +672,324 @@ in the Halcyon workspace. The five candidate triangles and **KOMPLEMENT
 and documentation only. All coordinated adoption, producer and prepared
 wire, S2, independent proof and JC physical appearance gates remain
 separate. [Reported source evidence](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#185-invariants-refusal-and-future-proof)
+
+## 8. Exact Z/N verifier and CPU escrow contract candidate
+
+**Proposed / Inactive / Non-binding.** This candidate specifies a candidate for the additive input in §6 using the analytical
+bounds in §7. Coordinate it with [R024 §18](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#18-proposed-s1--two-source-qualified-geometric-rendering-classes)
+and [HAL370 §14](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-admission-of-two-derived-source-frames).
+Sections 1–5 retain their binding scope. Sections 6–8 remain inactive.
+JC retains product authority and final veto. This candidate grants no
+admission, binding adoption or S2 authority.
+
+### 8.1 Pre-Flight
+
+- **Objective** — Specify the selected bounded exact verifier and its complete CPU work and custody boundary for independent review.
+- **Standing objective** — Preserve exact original source and responsive complete admission for supported PBR assets.
+- **Current role and delegation** — PRIMARY selects the candidate. Sole Halcyon Actual records it for review.
+- **Continuation disposition** — Return the exact inactive section and unresolved choices for coordinated S1 review.
+- **Mandatory startup and authority entry chain completed** — Full Grip doctrine `70be2bffea42dcd475355e775fe8556b09cab323039403bf39e1164fe6e27ab5`, PROJECT-ENTRY, HAL002/002A, HAL309 and the affected SPECs and source. Prior readings matched the live beforeimages.
+- **Governing authority and status** — HAL002/002A, HAL355, adopted HAL380 §§1–5, R024, HAL370, R025, R027 and R028 govern. The proposed source and CPU extensions remain inactive.
+- **Authority change, if any** — None. This is a candidate for later independent adoption.
+- **Target layer and existing state verified** — HAL geometry checker, CPU preflight and Context escrow at `49152af2fd1ca433327d371f4227c5d1da50b325`.
+- **Owned mechanisms and files** — Append §8 to SPEC-HAL-380 only.
+- **Named invariants** — INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED and INV-380-LAST-GOOD.
+- **Forbidden behavior** — Fake legacy proof, rounded exact predicates, uncharged work or storage, stale source relabel, alternate registrar, feature gate, source-name whitelist and partial publication.
+- **Existing mechanisms inspected and reuse decision** — Reuse the geometry checker, sealed worker and Context registrar. The proposed exact arithmetic is private to that owner.
+- **Relevant external or dependent boundaries** — R41 preimages and producer schema2 remain inactive drafts. Fabiana retains provenance and prepared-wire ownership.
+- **Test ownership and placement** — N/A for this document unit. Existing geometry and admission owners retain future conformance responsibility.
+- **Exact runnable verification commands and expected proof** — `git diff --check` for whitespace, `git diff --name-only` for the sole path and `git diff --unified=0 -- docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md` for the append span. Verify exact prefix, links, source anchors and status on readback.
+- **Output or artifact completeness boundary** — One inactive candidate with explicit arithmetic, work and allocation conditions and the remaining decisions before adoption.
+- **SemVer and changelog impact** — N/A. Documentary proposal only.
+- **Git, history-rewrite, destructive, and external effects** — One verified local document commit. No push, history rewrite or destructive effect. Report to the designated PRIMARY.
+- **Out of scope** — Binding adoption, S2, public API or ABI selection, Rust, Cargo, tests, source or asset generation, producer, manifest, wire, shader, GPU and native work.
+
+### 8.2 Complete additive source and fixed proof backing
+
+The additive CPU input covers one immutable original primitive. Its closed
+ordered per-triangle evidence sum is Legacy A/B/C/NormalOnly, Z or N. One
+certificate and generation binds every original triangle to its source,
+interpretation and exact ordered original/render corner correspondence.
+The separately qualified private `NotRequiredNoNormalRole` origin is
+primitive-wide and retains the normal-only route in §6.3.
+
+Use one flat immutable `Arc<[u8]>` backing all variable-sized Z/N receipts
+and exactly one flat immutable Arc of fixed-size per-triangle association
+and offset records. Each record binds its class, source, certificate and
+generation and the checked offset and length of applicable proof bytes.
+Check complete roster length, exact ordered association, checked offset
+plus length, actual backing bounds and class-specific lengths before
+decoding or allocating dependent data. The roster is the sole per-triangle
+association allocation for the additive input. Variable per-triangle Arcs,
+a pointer graph, parallel legacy stand-ins and hidden overrides are
+forbidden. Keep the ordinary original vertex, index, raw tangent, render,
+corner map and checked-frame allocation owners.
+
+The additive route enters the same underlying HAL mathematical checker
+and returns the same sealed HAL-owned worker result to the sole Context
+registrar. Retain the source bytes, qualified origin, proof identity and
+successor generations. Existing `PbrGeometryDescriptor3D`,
+`PbrFrameCertificate3D`, `PbrTangentProvenance3D`, synchronous
+`Context3D::admit_pbr_geometry` and legacy HAL380 prepare, cost, begin,
+verify and finish signatures and behavior remain exact. The proposal
+selects no public name or record ABI. No generic bigint service, external
+arithmetic crate, second verifier, resource owner, hidden global or
+proof-based feature switch is selected.
+[Legacy conversion](../../src/three_d/material_api.rs#L473-L543)
+· [Shared verification entry](../../src/three_d/geometry.rs#L1558-L1573)
+· [Context registration](../../src/three_d/pbr.rs#L784-L790)
+
+### 8.3 Exact class checks and private arithmetic
+
+- **Legacy.** Apply the existing selected A/B/C or genuine-absence proof.
+- **Z.** Bind each exact-zero xyz and its original signed w to its checked
+  original corner before both raw and smooth-candidate normalization
+  gates. Keep all raw bits and the existing checks on other corners.
+- **N.** Retain the strict original A upper bound below `3/4`, exact B
+  exclusion below and strict homogeneous C separation in both original
+  and actual packed smooth domains for both tangent signs. Each of the
+  four C separators must check its six positive bounds. Bind actual
+  original and packed bits before evaluating these proofs. Require all
+  three exclusions before accepting the derived frame.
+- **Genuine absence.** Use the existing normal cone or checked three
+  packed normal projections at least `1/16`. The no-tangent origin
+  requires independently qualified original TANGENT absence, no
+  generated capture and an empty original signed stream. HAL checks
+  genuine normal-role absence against the actual retained material
+  lease. Preserve the unused finite packed tangent/sign field.
+
+Both Z and N keep the original source F/U/H derivation and all nine
+packed cross lower bounds at least `1/16`. Outward C and common frame
+proofs retain the bounded HAL `FrameInterval` and fixed dyadic arithmetic.
+Refuse unresolved enclosures. Preserve R025 original faces and casters,
+R028's full applicable normal domain and `1/510` floor, and R027 radiance
+and current front law. Shader, renderer, target and ABI remain unchanged.
+[Original checks](../../src/three_d/geometry.rs#L1742-L1859)
+· [Bounded intervals](../../src/three_d/geometry.rs#L803-L951)
+· [Fixed determinant](../../src/three_d/geometry.rs#L1147-L1198)
+· [Derived frame](../../src/three_d/geometry.rs#L1421-L1544)
+· [Normal and packed pair checks](../../src/three_d/geometry.rs#L1993-L2069)
+· [Leased material association](../../src/three_d/snapshot.rs#L219-L238)
+· [R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
+· [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
+· [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
+
+Use private checked sign and magnitude with little-endian u64 limbs.
+Cap magnitudes at 1,170 limbs (74,880 bits) and provide one guard limb
+in the working slots. Check lengths, sign, shifts, carries and output
+width. Refuse an out-of-bound result with no truncation or unchecked
+allocation. Only one N Mode-B proof may be active on the existing worker.
+
+Require nine canonical reduced nonnegative R43 weights and a stored
+canonical reduced nonnegative d² pair. Denominators are positive. Each
+weight numerator and denominator is at most 512 bytes. Check each
+encoded length and exact canonical form, including zero as `0/1`, and
+bind all nine weights to the ordered packed binary32 cross pairs.
+The stored pair has separate checked length and byte charges. §7's
+computed quotient bounds are 9,355 and 9,291 bytes, respectively, and
+do not select its prepared-wire limit.
+
+Follow §7's product-denominator schedule. Form `D=∏d_i`, compute
+`E_i=D/d_i` by exact division, form `A_i=n_i E_i` and require
+`ΣA_i=D` before Q. Lift every finite packed binary32 component as
+`X·2^-149`, including subnormal and exponent extremes, and compute the
+27 cross numerators C at scale `2^-298` exactly. Form
+`Q_k=Σ_i A_i C_ik`, `S=Σ_k Q_k²`, and `T_i=Σ_k Q_k C_ik`.
+Check `D T_i≥S` for all nine pairs and equality at every positive
+A_i. Check `S<D²·2^588`. Reduce `S/(D²·2^596)` with a wide GCD and two
+exact restoring divisions, or canonical zero, and compare the computed
+numerator and denominator to the stored canonical pair. That equality
+establishes stored reducedness without a second GCD. Require zero
+remainders on exact divisions. No rounded d², support search,
+source-name rule or cross multiplication by stored operands.
+
+### 8.4 Work and cancellation bounds
+
+The selected order retains §7's 74,848-bit envelope, 138 long multiply
+calls, 5,163,588 schoolbook MACs and 93 top-level add/subtract calls.
+The complete count is at most 222,892 binary GCD rounds and 480,940
+restoring-division bit rounds including stored d². The 128,192-byte
+magnitude arena is one active proof's payload using §7.4's exact
+lifetimes and four guarded working slots. It includes the named
+decoded integer magnitudes. Price sign, length, carry and cursor state,
+headers, alignment, proof backing, interval enclosures and all other
+live arrays separately. Reuse these slots across N triangles on the
+same worker.
+
+Use a versioned checked work charge for B. For multiply operands of
+a and b limbs, charge a·b MACs, up to a+b initialization writes, a
+carry write per row, the a+b result scan and any bounded copies.
+Price up to 93 signed add/subtract calls, including their sign
+comparisons, carry or borrow, writes and scans at capped widths.
+Charge comparisons and shifts for sum, KKT and threshold, and bounded
+decoding, length and canonical checks of the weight and distance
+fields. The division charge includes at most 331,776
+narrow rounds with 65-limb remainder and 149,164 wide rounds with
+1,162-limb remainder. Price each shift, comparison and conditional
+subtract pass, quotient-bit write, zeroing, remainder check and
+canonical quotient comparison. The GCD charge includes at most 73,728
+rounds on 64-limb operands and 149,164 wide rounds. Price parity,
+comparison, subtraction and shift passes, the common-factor counter
+and restoration shift and the terminal checks.
+
+In the checked formula below, each term is the sum over its actual
+operations and capped limb or byte spans, multiplied by the fixed
+coefficient for that primitive in the selected verifier revision.
+
+```text
+W_B = W_decode + W_mul + W_addsub + W_compare_shift
+      + W_division + W_gcd + W_quotient_bytes
+```
+
+For example the multiplication term sums the priced MAC, initialization,
+carry, scan and copy terms above for each product. The division and GCD
+terms sum the per-round passes and scalar work with the appropriate
+narrow and wide caps. Price proved upper bounds from checked lengths
+and the selected widths before execution. Actual operand widths must
+stay within those bounds. Keep the same preflight charge on success.
+Use checked addition and multiplication throughout. Exact primitive
+coefficients and fixed-size metadata work require an adopted bound.
+The arithmetic loop counts alone cannot serve as a CPU receipt.
+
+At most **256 primitive limb operations** may occur between cancellation
+checks within every long arithmetic loop. Split multiply rows and
+division/GCD scans, shifts, copies and zeroing into counted chunks.
+A wide division pass alone can visit 1,162 limbs. A per-row or per-round
+check cannot satisfy the selected limit by itself. Retain carries,
+indices, quotient and remainder state and other resumable cursors
+across checks. Carry the count across adjacent long loops until an
+actual check. Check between triangles and during bounded successor
+comparisons as well. Price checks and cursor bookkeeping independently
+of arithmetic. Check each complete 256-operation chunk. For L counted
+limb operations and E mandatory boundary checks, this cadence costs
+at most `floor(L/256)+E` polls, with no zero-progress polling. Fix the
+primitive definition, exact placement of boundary checks and charges
+before adoption.
+The numerical counts and magnitude payload hold if checkpoints
+introduce no arithmetic replay, extra magnitude arrays or opaque
+uninterruptible bulk passes. A helper that cannot pause within the
+selected limit lacks the required bound.
+
+The additive source worker may scan the bounded roster and proof
+offsets in O(t) before allocating dependent storage. Check outer
+counts and byte bounds first. Derive class counts from the checked
+one-to-one source roster with `E_o=E_r=3t` and
+`t_L+t_Z+t_N=t`. Refuse malformed counts, lengths, overflow or excess
+work before dependent allocation or proof. An unverified low N count
+cannot discount preflight. For checked per-class maxima and source
+bounds, charge
+
+```text
+W_N = W_frame + W_A + W_C + W_B
+W_j = W_scan + t_L·W_L + t_Z·W_Z + t_N·W_N
+      + W_binding + W_successor + W_cancellation
+```
+
+W_scan covers the complete original/render vertex, element and roster
+scans. W_L covers the existing bounded legacy proof and W_Z includes
+zero-corner qualification and its common frame proof. W_binding
+includes checked source and proof byte association. W_successor
+includes exact predecessor comparisons. W_cancellation prices the
+counted checks and state. Use the exact checked partition for a
+class-priced bound. The whole-source ceiling also bounds the class
+term by `t_max·max(W_L,W_Z,W_N)`, with separately bounded source
+counts, proof bytes, association, successor and cancellation terms.
+Sum checked bounds across the full request. Numeric source and
+request ceilings remain decisions for S1. The existing structural
+item sum cannot substitute for this bound.
+[Current structural work](../../src/three_d/geometry.rs#L1070-L1144)
+· [Worker cancellation](../../src/three_d/geometry_cpu.rs#L234-L270)
+· [Successor check](../../src/three_d/geometry_cpu.rs#L329-L343)
+
+### 8.5 Fixed allocation inventory, receipt and Context escrow
+
+The live legacy cost path enumerates seven public input Arc positions.
+The sealed source enumerates nine. Use fixed named positions for those
+allocations plus the two new flat backing roles. The candidate inventory
+has nine caller positions and eleven sealed positions, including inactive
+positions. The old input and private triangle-certificate-array positions
+are inactive for the additive path, which uses its one roster. No legacy
+ledger change follows. The positions and actual roles are as follows.
+
+| Inventory | Existing named positions | Additive roles |
+|---|---|---|
+| Caller | Original vertices, original indices, raw signed tangents, render vertices, render indices, render-corner map, legacy triangle certificates | Proof bytes and the fixed-size roster |
+| Sealed | Render vertices, render indices, certified wrapper, original vertices, original indices, raw signed tangents, render-corner map, legacy private triangle certificates, checked frames | Proof bytes and the fixed-size roster |
+
+Each occupied position binds the actual immutable backing allocation
+identity, capacity and chargeable allocation layout. An unindexed or
+inactive position carries no allocation. The roster and proof backing
+each use one physically bounded Arc. The worker seals the fixed
+inventory and scalar counts with source, origin and certificate
+revisions. Check headers, padding, alignment and actual allocation
+capacity and distinguish moves, shared Arc clones and fresh allocations.
+Deduplicate only proven backing identity and charge the real live
+overlap. An allocator layout or capacity cannot be inferred from a
+slice address and logical length alone. Select and verify the charged
+layout, provenance and overhead before adoption. Preserve the existing
+legacy size-based charges and refusal behavior.
+[Legacy input cost](../../src/three_d/geometry_cpu.rs#L126-L211)
+· [Legacy sealed inventory](../../src/three_d/geometry.rs#L770-L800)
+
+For primitive j, let I_j be the charge of the unique immutable caller
+input allocations. Let A_j be the new additional retained allocation
+charge, including generated arrays and retained lifecycle data, and
+excluding moved or shared input Arcs. Let P_j be exact lifecycle
+overhead plus the maximum simultaneously live additional allocation,
+copy and checked scratch charge over all preparation phases, including
+the retained phase. Count lifecycle overhead once in each charge.
+Check `A_j≤P_j`. Charge the B arena and other released scratch only to
+the relevant peak phase. Price all typed
+decode, frame, provenance, conversion and copy storage at its actual
+lifetime. The caller baseline B already includes the relevant input
+allocations and any caller scratch still live. R is the earlier
+successful additional retained charge.
+
+Independently enforce `I_j+P_j≤M` and `B+R+P_j≤M` with checked
+arithmetic and no duplicate input charge. Preflight and success
+receipts must agree for the exact immutable input and actual alias
+account. Success adds only A_j to R. Failure adds no success debit.
+The following normal certificate uses the checked remainder
+`M−B−R`. Retain actual charges until last use on cancellation or
+failure.
+
+Context performs independent reservation and escrow using the sealed
+fixed inventory, actual capacity and live predecessor. Charge sealed
+reachable allocations including moved input, pending custody and any
+bounded successor scratch before retaining worker references. Deduplicate
+against a predecessor only by proven allocation identity and prior charge.
+Keep old, current, candidate, pending, in-flight and retiring ownership
+and registration overlap charged through existing last-use and Queue
+boundaries. UI begin and finish are O(1) in source size using sealed
+scalars and fixed inventory checks. The same worker checks exact
+successor source and origin/certificate revisions and bytes. The
+sealed one-use result and existing Context registrar retain live
+Device, generation, lease and cancellation checks. A refusal leaves
+the compatible last-good front truthful, withdraws incompatible fronts
+under R027 and supplies no partial registration or publication.
+[Current begin and finish](../../src/three_d/geometry_cpu.rs#L347-L442)
+· [Current successor kernel](../../src/three_d/geometry.rs#L1681-L1740)
+· [Context escrow](../../src/three_d/context.rs#L1951-L1989)
+· [Registration metadata](../../src/three_d/pbr.rs#L849-L876)
+
+### 8.6 Evidence boundary and remaining decisions
+
+Use the qualified producer's controlled pack transaction in §6.3 for
+actual capture provenance. The prepared reader verifies structural
+source and stream association. HAL independently checks the complete
+mathematical and material proofs. The selected boundary adds no
+signature or historical attestation infrastructure. The candidate's canonical R41 preimages are Fabiana producer-format design inputs. They
+carry no binding authority or qualified producer receipt.
+[Capture authority](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#182-proposed-zero-callback-source-class)
+· [Prepared gates](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#142-prepared-source-and-future-gates)
+
+Before coordinated S1 adoption, fix the exact private verifier revision,
+representation and source/count/byte ceilings, the flat proof and roster
+fields and encoding, bit-operation coefficients and cancellation schedule,
+C witness format and revision, and the full peak phase formulas and
+physical allocation overhead. The 256-operation spacing is selected for
+review. Exact primitive accounting, resumable state and the resulting
+cost must meet it. Qualified producer and capture evidence and Fabiana
+prepared schema2 adoption remain separately required. No actual fit of
+the five rational receipts or GPU/native proof follows. **KOMPLEMENT
+902.779.61 remains NOT ADMITTED.**
