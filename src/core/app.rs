@@ -2952,7 +2952,8 @@ fn prepare_scene_paint(
         (Some(_), None) => (None, KeyboardAuthorityMode::Navigation),
         (None, None) => (focused_widget, keyboard_mode),
     };
-    custom_render_presentation_bindings.begin_frame();
+    #[cfg(test)]
+    custom_render_presentation_bindings.reset_for_test();
     // =========================================================================
     // SPEC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
     // =========================================================================
@@ -3462,6 +3463,12 @@ impl RetainedSceneTestHarness {
 
     pub(crate) fn custom_render_presentation_bindings(&self) -> &CustomRenderPresentationBindings {
         &self.custom_render_presentation_bindings
+    }
+
+    pub(crate) fn custom_render_presentation_bindings_mut(
+        &mut self,
+    ) -> &mut CustomRenderPresentationBindings {
+        &mut self.custom_render_presentation_bindings
     }
 
     pub(crate) fn image_dependency_counts(&self) -> Option<(usize, usize)> {
@@ -18803,6 +18810,7 @@ impl App {
                                 compositor.snapshot_multi().iter().map(|surface| surface.id),
                             ));
                         let _frame_critical_section = FrameCriticalSectionGuard::enter();
+                        let mut presentation_frame = custom_render_presentation_bindings.begin_frame();
                         let mut tooltip_triggers = Vec::new();
                         let custom_render_target = if renderer.target_has_active_extent(base_surface_id) {
                             Some(
@@ -18834,7 +18842,7 @@ impl App {
                             pending_focus_reveal,
                             scene_scale_factor,
                             custom_render_target,
-                            &mut custom_render_presentation_bindings,
+                            presentation_frame.preparation(),
                             Some(&mut app_root.context.signals),
                             active_drag,
                             any_pointer_captured,
@@ -19114,6 +19122,7 @@ impl App {
 
                         let draw_plan_start = Instant::now();
                         let fc = renderer.frame_counter();
+                        let mut image_occurrences = presentation_frame.begin_materialization(fc, Some(attempt_id));
                         let surface_scale_factors: std::collections::HashMap<_, _> =
                             surface_stack
                                 .iter()
@@ -19124,7 +19133,7 @@ impl App {
                             &surface_scenes,
                             surface_stack,
                             renderer.mesh_cache(),
-                            &custom_render_presentation_bindings,
+                            &mut image_occurrences,
                             |surface_id| {
                                 surface_scale_factors
                                     .get(&surface_id)
@@ -19148,21 +19157,21 @@ impl App {
                             retained_scene_cache.sdf_scene_custody.clone(),
                         );
                         let compiled = if primary_output_ready {
-                            renderer.compile_sdf_frame_with_spatial_hud(
-                                guarded_plan, None, Some(&custom_render_presentation_bindings),
+                            renderer.compile_sdf_frame_with_presentation_bindings(
+                                guarded_plan, None, image_occurrences.freeze(),
                             )
                         } else {
                             let surfaces = compositor.snapshot_multi().iter()
                                 .filter(|surface| surface.id != base_surface_id)
                                 .map(|surface| surface.id).collect();
-                            renderer.compile_sdf_frame_with_spatial_hud(
-                                guarded_plan, Some(&surfaces), Some(&custom_render_presentation_bindings),
+                            renderer.compile_sdf_frame_with_presentation_bindings(
+                                guarded_plan, Some(&surfaces), image_occurrences.freeze(),
                             )
                         };
                         match compiled {
                             Ok(Some(compiled)) => {
                                 if let Some(recorder) = &mut frame_recorder {
-                                    recorder.compiled(compiled.plan());
+                                    recorder.compiled_frame(&compiled);
                                 }
                                 let compile_us = compile_start.elapsed().as_micros();
                                 resize_profiler::add_compile_time_us(compile_us as u64);

@@ -43,6 +43,187 @@ use crate::three_d::{
 use crate::widgets::panel::Panel;
 
 #[test]
+fn hal375_zero_view_keeps_ordinary_clipped_pixels_and_schedule() {
+    use crate::core::layout::FlexParams;
+    use crate::core::paint::LAYER_OVERLAY;
+    use crate::core::scene::{ClipNode, Color, RoundedCorners};
+    use crate::prelude::{Flex, Label};
+    use crate::renderer::sdf_frame_custody::SdfFramePlan;
+
+    let mut renderer =
+        pollster::block_on(WgpuRenderer::new_headless()).expect("actual Metal renderer");
+    let gpu = renderer.gpu_resources();
+    let (w, h) = (96, 72);
+    let rect = RectF::new(0.0, 0.0, w as f32, h as f32);
+    let mut compositor = Compositor::new(rect);
+    let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+    renderer
+        .register_headless_render_target(surface, (w, h), 1.0)
+        .unwrap();
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("HAL375 ordinary registered Image"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    gpu.queue.write_texture(
+        texture.as_image_copy(),
+        &[255, 0, 0, 255],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: None,
+            rows_per_image: None,
+        },
+        texture.size(),
+    );
+    let texture_id = crate::utils::id::WidgetInternalId::new().raw();
+    renderer.register_image_from_view(texture_id, texture.create_view(&Default::default()));
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    tree.add_child(root, Box::new(Label::new("Ordinary Label")), None, 0);
+    let mut harness = RetainedSceneTestHarness::new();
+    let snapshot =
+        CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(w, h), 1.0).unwrap();
+    let mut frame = |renderer: &mut WgpuRenderer, tree: &mut WidgetTree| {
+        let retained = harness.frame_with_custom_render_target(
+            tree,
+            root,
+            Constraints::tight(rect.size()),
+            &Theme::default(),
+            renderer.text_engine_mut(),
+            &IconRegistry::new(&[]),
+            snapshot,
+        );
+        let mut image = SceneBuilder::new();
+        image.push_image(
+            RectF::new(8.0, 28.0, 52.0, 32.0),
+            texture_id,
+            RectF::new(0.0, 0.0, 1.0, 1.0),
+            Color::WHITE,
+            LAYER_CONTENT,
+            None,
+        );
+        let mut overlay = SceneBuilder::new();
+        overlay.push_rect(
+            RectF::new(24.0, 36.0, 10.0, 10.0),
+            Color::WHITE,
+            LAYER_OVERLAY,
+            None,
+        );
+        let mut scene = SceneGraph::new();
+        scene.root = retained.scene_root;
+        scene.root.push(SceneNode::Clip(ClipNode {
+            rect: RectF::new(12.0, 30.0, 46.0, 26.0),
+            rounded: Some(RoundedCorners::uniform(6.0)),
+            children: image.build().root,
+            z_index: LAYER_CONTENT,
+            key: None,
+        }));
+        scene.root.extend(overlay.build().root);
+        renderer.advance_frame();
+        let frame = renderer.frame_counter();
+        let mut occurrences = harness
+            .custom_render_presentation_bindings_mut()
+            .begin_materialization_for_test(frame);
+        let draw_plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
+            &std::collections::HashMap::from([(surface, scene)]),
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            &mut occurrences,
+            |_| 1.0,
+            frame,
+        );
+        renderer
+            .compile_sdf_frame_with_presentation_bindings(
+                SdfFramePlan::new(draw_plan, Default::default()),
+                None,
+                occurrences.freeze(),
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let plain = frame(&mut renderer, &mut tree);
+    let data = plain.plan().surface_compiled_data(surface).unwrap();
+    let text = data.text_realization().outcome().clone();
+    assert!(text.is_complete());
+    assert!(plain.companion_work().next().is_none());
+    let commands = data.draw_commands.clone();
+    let pixels = read_compiled_surface_pixels(&renderer, plain.plan(), surface, w, h);
+    assert_eq!(
+        pixels[(40 * w + 28) as usize],
+        [255; 4],
+        "ordinary overlay draws above Image"
+    );
+    assert_eq!(
+        pixels[(42 * w + 40) as usize],
+        [255, 0, 0, 255],
+        "ordinary Image draws inside clip"
+    );
+    assert_ne!(
+        pixels[(30 * w + 12) as usize],
+        [255, 0, 0, 255],
+        "rounded clip masks the corner"
+    );
+
+    let context = Arc::new(Context3D::new(gpu).unwrap());
+    let source = context
+        .admit_render_snapshot(RenderSnapshotDescriptor::new(
+            StructuralRevision::new(1),
+            Vec::new(),
+        ))
+        .unwrap();
+    let model = context
+        .admit_model_state(
+            &source,
+            ModelStateDescriptor::new(ModelRevision::new(1), Vec::new()),
+        )
+        .unwrap();
+    let viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        hal374_flat_view(),
+        source,
+        model,
+        SampleCount3D::FOUR,
+    )
+    .unwrap();
+    let inactive = tree.add_child(root, Box::new(viewport), None, 1);
+    tree.set_flex(inactive, FlexParams::fixed(0.0));
+    let before = custom_render_audit::snapshot();
+    let after = frame(&mut renderer, &mut tree);
+    assert_eq!(custom_render_audit::snapshot(), before);
+    assert_eq!(context.target_charges_for_test(), (0, 0));
+    assert_eq!(
+        tree_viewport(&tree, inactive)
+            .status_for(surface)
+            .unwrap()
+            .state(),
+        Viewport3DLifecycleState::Inactive
+    );
+    assert!(after.companion_work().next().is_none());
+    let data = after.plan().surface_compiled_data(surface).unwrap();
+    assert_eq!(data.text_realization().outcome(), &text);
+    assert_eq!(data.draw_commands, commands);
+    assert_eq!(
+        after.plan().render_graph_topology.execution_order().len(),
+        2
+    );
+    assert_eq!(
+        read_compiled_surface_pixels(&renderer, after.plan(), surface, w, h),
+        pixels
+    );
+}
+
+#[test]
 fn hal375_canonical_depth_sample_usage_n1_n4() {
     let (renderer, _, _) = setup(PolicyLimits3D::conservative()).expect("actual Metal renderer");
     let gpu = renderer.gpu_resources();
@@ -765,11 +946,21 @@ fn hal374_flat_view() -> ViewDescriptor3 {
 #[test]
 fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
     use crate::core::math::Point;
-    use crate::core::scene::{Color, TextNode};
-    use crate::renderer::compiled_draw_plan::SurfaceDrawCommand;
+    use crate::core::scene::{ClipNode, Color, TextNode};
     use crate::renderer::sdf_frame_custody::SdfFramePlan;
     use crate::three_d::PbrSpatialHudAnchor3D;
     use std::num::NonZeroU64;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Occurrence {
+        Current,
+        Missing,
+        Duplicate,
+        Clipped,
+        WrongScale,
+        RetiredRegistration,
+        SmallAtlas,
+    }
 
     for (samples, scale, mask, expected) in [
         (1, 1.0, (1.0, 0.0, 1.0), [1, 1, 0, 0, 0]),
@@ -837,7 +1028,8 @@ fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
         let mut harness = RetainedSceneTestHarness::new();
         let theme = Theme::default();
         let icons = IconRegistry::new(&[]);
-        let mut render = |renderer: &mut WgpuRenderer, tree: &mut WidgetTree| {
+        let mut render = |renderer: &mut WgpuRenderer, tree: &mut WidgetTree, occurrence| {
+            tree.mark_paint_dirty(root);
             let frame = harness.frame_with_custom_render_target(
                 tree,
                 root,
@@ -850,66 +1042,142 @@ fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
             renderer.drain_pending_image_registrations();
             let mut data = SceneGraph::new();
             data.root = frame.scene_root;
+            match occurrence {
+                Occurrence::Missing => data.root.clear(),
+                Occurrence::Duplicate => data.root.extend(data.root.clone()),
+                Occurrence::Clipped => {
+                    let children = std::mem::take(&mut data.root);
+                    data.root.push(SceneNode::Clip(ClipNode {
+                        rect: RectF::new(-20.0, -20.0, 10.0, 10.0),
+                        rounded: None,
+                        children,
+                        z_index: LAYER_CONTENT,
+                        key: None,
+                    }));
+                }
+                Occurrence::RetiredRegistration => {
+                    let id = tree_viewport(tree, root)
+                        .custom_render_admission()
+                        .unwrap()
+                        .presentation_id();
+                    let prepared = harness
+                        .custom_render_presentation_bindings()
+                        .prepared_companion_for_test(id, surface)
+                        .unwrap();
+                    // A new ordinary registration of the very same sampled
+                    // view still cannot satisfy the old pin's generation.
+                    renderer.register_image_from_view(
+                        prepared.texture_id,
+                        prepared.front.view().clone(),
+                    );
+                }
+                Occurrence::Current | Occurrence::WrongScale | Occurrence::SmallAtlas => {}
+            }
             data.root.push(SceneNode::Text(TextNode {
                 binding: None,
                 position: Point::new(20.0, 24.0),
-                text: "Ordinary text".into(),
+                text: if occurrence == Occurrence::SmallAtlas {
+                    "A"
+                } else {
+                    "Ordinary text"
+                }
+                .into(),
                 font_size: 13.0,
                 color: Color::WHITE,
                 z_index: LAYER_CONTENT + 3,
                 backgrounds: Vec::new(),
                 key: None,
             }));
-            let bindings = harness.custom_render_presentation_bindings();
+            renderer.advance_frame();
+            let frame_counter = renderer.frame_counter();
+            let mut occurrences = harness
+                .custom_render_presentation_bindings_mut()
+                .begin_materialization_for_test(frame_counter);
             let plan = DrawPlanBuilder::new().build_multi_with_presentation_bindings(
                 &std::collections::HashMap::from([(surface, data)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                bindings,
-                |_| scale,
-                0,
+                &mut occurrences,
+                |_| {
+                    if occurrence == Occurrence::WrongScale {
+                        scale * 0.5
+                    } else {
+                        scale
+                    }
+                },
+                frame_counter,
             );
-            renderer.advance_frame();
             renderer
-                .compile_sdf_frame_with_spatial_hud(
+                .compile_sdf_frame_with_presentation_bindings(
                     SdfFramePlan::new(plan, Default::default()),
                     None,
-                    Some(bindings),
+                    occurrences.freeze(),
                 )
                 .unwrap()
                 .unwrap()
         };
-        let compiled = render(&mut renderer, &mut tree);
+        let compiled = render(&mut renderer, &mut tree, Occurrence::Current);
         let data = &compiled.plan().surface_data[&surface];
         assert!(data.text_realization().outcome().is_complete());
         assert!(
-            data.spatial_hud_refusals.is_empty(),
+            compiled.companion_refusals_for_test().is_empty(),
             "{:?}",
-            data.spatial_hud_refusals
+            compiled.companion_refusals_for_test()
         );
-        let commands: Vec<_> = data
-            .draw_commands
+        let mut key = data
+            .frame_batches
+            .batches
             .iter()
-            .filter_map(|cmd| match cmd {
-                SurfaceDrawCommand::SpatialHud { leader, work, .. } => Some((*leader, work)),
-                _ => None,
-            })
-            .collect();
+            .find(|batch| batch.key.pipeline == PipelineId::Image)
+            .unwrap()
+            .key
+            .clone();
+        key.z_layer += 1;
+        let leader = key.effective_order();
+        key.z_layer += 1;
         assert_eq!(
-            commands.len(),
-            2,
-            "HUD must reach the existing surface schedule"
+            compiled.companion_draw_order_for_test(surface),
+            [(true, leader), (false, key.effective_order())]
         );
-        assert!(commands[0].0 && !commands[1].0);
-        let decorated = read_compiled_surface_pixels(&renderer, compiled.plan(), surface, w, h);
+        let decorated = read_surface_pixels(&renderer, w, h, |view| {
+            renderer.encode_sdf_target_for_test(&compiled, surface, view)
+        });
+        let [(work_surface, work)] = compiled
+            .companion_work()
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        assert_eq!(work_surface, surface);
         assert_eq!(
-            commands[0].1.read_visibility_for_test(&gpu),
+            work.read_visibility_for_test(&gpu),
             expected,
             "N{samples} at scale {scale}, Mask {mask:?}"
         );
         let canonical =
             hal374_half_pixels(tree_viewport(&tree, root).hdr_front_for_test(surface), &gpu);
         drop(compiled);
+        if mask == (1.0, 0.0, 1.0) {
+            for (case, expected_vertices, refused) in [
+                (Occurrence::Missing, 0, false),
+                (Occurrence::Duplicate, 8, false),
+                (Occurrence::Clipped, 4, true),
+                (Occurrence::WrongScale, 4, true),
+            ] {
+                let output = render(&mut renderer, &mut tree, case);
+                assert!(output.companion_work().next().is_none(), "{case:?}");
+                assert!(output.companion_draw_order_for_test(surface).is_empty());
+                assert_eq!(
+                    output.companion_refusals_for_test().len(),
+                    usize::from(refused)
+                );
+                let data = output.plan().surface_compiled_data(surface).unwrap();
+                assert!(data.text_realization().outcome().is_complete(), "{case:?}");
+                assert_eq!(
+                    data.frame_batches.total_image_vertices, expected_vertices,
+                    "{case:?}"
+                );
+            }
+        }
         assert!(
             tree.node_mut(root)
                 .unwrap()
@@ -921,7 +1189,7 @@ fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
                 .unwrap()
         );
         tree.mark_paint_dirty(root);
-        let plain = render(&mut renderer, &mut tree);
+        let plain = render(&mut renderer, &mut tree, Occurrence::Current);
         assert!(
             plain
                 .plan()
@@ -930,12 +1198,7 @@ fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
                 .outcome()
                 .is_complete()
         );
-        assert!(
-            plain.plan().surface_data[&surface]
-                .draw_commands
-                .iter()
-                .all(|command| !matches!(command, SurfaceDrawCommand::SpatialHud { .. }))
-        );
+        assert!(plain.companion_work().next().is_none());
         assert_eq!(
             hal374_half_pixels(tree_viewport(&tree, root).hdr_front_for_test(surface), &gpu),
             canonical
@@ -1009,12 +1272,74 @@ fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
                 assert!(tree.node_mut(root).unwrap().widget.as_any_mut().downcast_mut::<Viewport3D>()
                     .unwrap().request_pbr_spatial_hud(Some(candidate)).unwrap());
                 tree.mark_layout_dirty(root);
-                let composed = render(&mut renderer, &mut tree);
+                let composed = render(&mut renderer, &mut tree, Occurrence::Current);
                 let output = &composed.plan().surface_data[&surface];
-                assert_eq!(output.spatial_hud_refusals.len(), usize::from(!allowed));
-                assert_eq!(output.text_realization().outcome(), plain.plan().surface_data[&surface].text_realization().outcome());
-                assert_eq!(read_compiled_surface_pixels(&renderer, composed.plan(), surface, w, h) != original, allowed);
+                assert_eq!(
+                    composed.companion_refusals_for_test().len(),
+                    usize::from(!allowed)
+                );
+                assert_eq!(
+                    output.text_realization().outcome(),
+                    plain.plan().surface_data[&surface]
+                        .text_realization()
+                        .outcome()
+                );
+                assert_eq!(
+                    read_surface_pixels(&renderer, w, h, |view| {
+                        renderer.encode_sdf_target_for_test(&composed, surface, view)
+                    }) != original,
+                    allowed
+                );
             }
+            let (original_atlas, _) = renderer.text_atlas_size_for_test();
+            // The HAL360 eviction control also uses a fixed 64px atlas.
+            renderer.set_text_atlas_limits_for_test(64, 64);
+            let candidate = context
+                .admit_pbr_spatial_hud(
+                    &scene,
+                    &[PbrSpatialHudAnchor3D {
+                        text: Arc::from("BCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"),
+                        ..anchors[0].clone()
+                    }],
+                )
+                .unwrap();
+            let mut plain_pixels = None;
+            for request in [None, Some(candidate)] {
+                let optional = request.is_some();
+                tree.node_mut(root)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<Viewport3D>()
+                    .unwrap()
+                    .request_pbr_spatial_hud(request)
+                    .unwrap();
+                tree.mark_layout_dirty(root);
+                let output = render(&mut renderer, &mut tree, Occurrence::SmallAtlas);
+                let required = output.plan().text_realization(surface).unwrap().outcome();
+                assert!(required.is_complete(), "{required:?}");
+                assert!(output.companion_work().next().is_none());
+                let pixels = read_compiled_surface_pixels(&renderer, output.plan(), surface, w, h);
+                if optional {
+                    assert!(matches!(
+                        output.companion_refusals_for_test(),
+                        [(
+                            _,
+                            crate::three_d::PbrSourceError3D::Source {
+                                cause: "optional HUD glyph working set exceeds atlas capacity",
+                                ..
+                            }
+                        )]
+                    ));
+                    assert_eq!(plain_pixels.as_ref().unwrap(), &pixels);
+                } else {
+                    plain_pixels = Some(pixels);
+                }
+            }
+            renderer.set_text_atlas_limits_for_test(
+                original_atlas,
+                gpu.device.limits().max_texture_dimension_2d,
+            );
         }
         if mask == (1.0, 0.0, 1.0) {
             let mut changed_anchors = anchors[..2].to_vec();
@@ -1049,17 +1374,15 @@ fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
             );
             assert!(vp.request_pbr_spatial_hud(Some(changed_hud)).unwrap());
             tree.mark_layout_dirty(root);
-            let moved = render(&mut renderer, &mut tree);
-            let moved_pixels = read_compiled_surface_pixels(&renderer, moved.plan(), surface, w, h);
+            let moved = render(&mut renderer, &mut tree, Occurrence::Current);
+            let moved_pixels = read_surface_pixels(&renderer, w, h, |view| {
+                renderer.encode_sdf_target_for_test(&moved, surface, view)
+            });
             assert_ne!(decorated, moved_pixels);
-            let visible = moved.plan().surface_data[&surface]
-                .draw_commands
-                .iter()
-                .find_map(|command| match command {
-                    SurfaceDrawCommand::SpatialHud {
-                        leader: true, work, ..
-                    } => Some(work.read_visibility_for_test(&gpu)),
-                    _ => None,
+            let visible = moved
+                .companion_work()
+                .find_map(|(target, work)| {
+                    (target == surface).then(|| work.read_visibility_for_test(&gpu))
                 })
                 .unwrap();
             assert_eq!(
@@ -1067,6 +1390,12 @@ fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
                 [1, 1, 0, 0, 0, 0],
                 "same immutable source with perspective and all rejection planes"
             );
+            let stale = render(&mut renderer, &mut tree, Occurrence::RetiredRegistration);
+            assert!(stale.companion_work().next().is_none());
+            assert_eq!(stale.companion_refusals_for_test().len(), 1);
+            let ordinary = stale.plan().surface_compiled_data(surface).unwrap();
+            assert!(ordinary.text_realization().outcome().is_complete());
+            assert_eq!(ordinary.frame_batches.total_image_vertices, 4);
         }
         eprintln!(
             "HAL375 actual Mask N{samples} DPR {scale} {mask:?}: flags {expected:?}; {} changed surface pixels; canonical FP16 unchanged",
@@ -1143,7 +1472,7 @@ fn hal375_attachment_refusal_keeps_original_and_rejects_foreign_source() {
         assert!(
             harness
                 .custom_render_presentation_bindings()
-                .spatial_hud(
+                .prepared_companion_for_test(
                     viewport
                         .custom_render_admission()
                         .unwrap()
@@ -1204,28 +1533,36 @@ fn hal375_depth_lease_survives_resize_and_device_withdrawal() {
         let theme = Theme::default();
         let icons = IconRegistry::new(&[]);
         let mut harness = RetainedSceneTestHarness::new();
-        let mut prepare =
-            |renderer: &mut WgpuRenderer, tree: &mut WidgetTree, w: u32, h: u32, scale: f32| {
-                harness.frame_with_custom_render_target(
-                    tree,
-                    root,
-                    Constraints::tight(Size::new(w as f32 / scale, h as f32 / scale)),
-                    &theme,
-                    renderer.text_engine_mut(),
-                    &icons,
-                    CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(w, h), scale)
-                        .unwrap(),
-                );
-                renderer.drain_pending_image_registrations();
-                harness
-                    .custom_render_presentation_bindings()
-                    .spatial_hud(id, surface)
-                    .cloned()
+        let mut prepare = |renderer: &mut WgpuRenderer,
+                           tree: &mut WidgetTree,
+                           w: u32,
+                           h: u32,
+                           scale: f32,
+                           active: bool| {
+            let size = if active {
+                Size::new(w as f32 / scale, h as f32 / scale)
+            } else {
+                Size::new(0.0, 0.0)
             };
-        let old = prepare(&mut renderer, &mut tree, 128, 96, 1.0).unwrap();
+            harness.frame_with_custom_render_target(
+                tree,
+                root,
+                Constraints::tight(size),
+                &theme,
+                renderer.text_engine_mut(),
+                &icons,
+                CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(w, h), scale).unwrap(),
+            );
+            renderer.drain_pending_image_registrations();
+            harness
+                .custom_render_presentation_bindings()
+                .prepared_companion_for_test(id, surface)
+                .cloned()
+        };
+        let old = prepare(&mut renderer, &mut tree, 128, 96, 1.0, true).unwrap();
         assert_eq!(old.depth.extent, (128, 96));
         assert!(old.front.registered().unwrap().is_some());
-        let current = prepare(&mut renderer, &mut tree, 1200, 900, 1.5).unwrap();
+        let current = prepare(&mut renderer, &mut tree, 1200, 900, 1.5, true).unwrap();
         assert_eq!(current.depth.extent, (1200, 900));
         assert_ne!(current.request, old.request);
         assert!(!Arc::ptr_eq(&old.depth, &current.depth));
@@ -1244,10 +1581,21 @@ fn hal375_depth_lease_survives_resize_and_device_withdrawal() {
         renderer.drain_pending_image_registrations();
         gpu.device.poll(wgpu::PollType::Wait).unwrap();
         assert_eq!(context.target_charges_for_test(), (p, current_bytes));
+        let program = Arc::downgrade(&current.program);
         drop(current);
+        assert!(prepare(&mut renderer, &mut tree, 1200, 900, 1.5, false).is_none());
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        renderer.drain_pending_image_registrations();
+        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        assert!(
+            program.upgrade().is_none(),
+            "inactive target retains no HUD program"
+        );
+        assert_eq!(context.target_charges_for_test(), (0, 0));
+        assert!(prepare(&mut renderer, &mut tree, 1200, 900, 1.5, true).is_some());
         gpu.device.destroy();
         let _ = gpu.device.poll(wgpu::PollType::Wait);
-        assert!(prepare(&mut renderer, &mut tree, 1200, 900, 1.5).is_none());
+        assert!(prepare(&mut renderer, &mut tree, 1200, 900, 1.5, true).is_none());
         assert_eq!(
             tree_viewport(&tree, root)
                 .status_for(surface)
@@ -2492,7 +2840,7 @@ fn hal381_compile_presence(
         &scenes,
         compositor.snapshot_multi(),
         &mut MeshCache::new(),
-        &bindings,
+        &mut bindings.begin_materialization_for_test(0),
         |_| 1.0,
         0,
     );
@@ -2555,6 +2903,17 @@ fn read_compiled_surface_pixels(
     w: u32,
     h: u32,
 ) -> Vec<[u8; 4]> {
+    read_surface_pixels(renderer, w, h, |view| {
+        renderer.encode_compiled_target_for_test(compiled, surface, view)
+    })
+}
+
+fn read_surface_pixels(
+    renderer: &WgpuRenderer,
+    w: u32,
+    h: u32,
+    encode: impl FnOnce(&wgpu::TextureView) -> Option<wgpu::CommandBuffer>,
+) -> Vec<[u8; 4]> {
     let gpu = renderer.gpu_resources();
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("HAL381 production UI endpoint readback"),
@@ -2570,13 +2929,7 @@ fn read_compiled_surface_pixels(
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let render = renderer
-        .encode_compiled_target_for_test(
-            compiled,
-            surface,
-            &output.create_view(&Default::default()),
-        )
-        .unwrap();
+    let render = encode(&output.create_view(&Default::default())).unwrap();
     let pitch = (w * 4).div_ceil(256) * 256;
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("HAL381 rounded-edge output bytes"),
@@ -5606,7 +5959,7 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -7649,7 +8002,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             &std::collections::HashMap::from([(surface, scene)]),
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            &bindings,
+            &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
         );
@@ -7980,7 +8333,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -8991,7 +9344,7 @@ fn r028_actual_eight_de_g_v2_production_profiles_n1_n4_and_ordinary_white_image(
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -10321,7 +10674,7 @@ fn r026_actual_eight_profiles_n1_n4_production_pbr_fp16_and_ordinary_image() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -11407,7 +11760,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -11619,7 +11972,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -11827,7 +12180,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -12055,7 +12408,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -12622,7 +12975,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -12833,7 +13186,7 @@ fn material_writer_unlinked_truthful_source_family_fp16_image_n1_n4() {
             &std::collections::HashMap::from([(surface, scene)]),
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            &bindings,
+            &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
         );
@@ -12941,7 +13294,7 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
             &std::collections::HashMap::from([(surface, image_scene(admission.presentation_id()))]),
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            &bindings,
+            &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
         );
@@ -13019,7 +13372,7 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
         &std::collections::HashMap::from([(surface, image_scene(admission.presentation_id()))]),
         compositor.snapshot_multi(),
         &mut MeshCache::new(),
-        &CustomRenderPresentationBindings::default(),
+        &mut CustomRenderPresentationBindings::default().begin_materialization_for_test(0),
         |_| 1.0,
         0,
     );
@@ -16201,7 +16554,7 @@ fn r025_actual_production_direct_partial_n4_fp16_to_ordinary_white_image() {
             &scenes,
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            &bindings,
+            &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
         );
@@ -16676,7 +17029,7 @@ fn r024_production_entry_to_hdr_and_ordinary_target_bound_image() {
                 &scenes,
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -17161,7 +17514,7 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -17388,7 +17741,7 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
                 &std::collections::HashMap::from([(surface, scene)]),
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -18937,7 +19290,7 @@ fn r027_actual_n1_n4_tone_fp16_and_target_bound_image_composition() {
             &scenes,
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            &bindings,
+            &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
         );
@@ -19701,7 +20054,7 @@ fn retained_viewport_inside_rounded_panel_composes_visible_pixels_at_sample_one_
         &surface_scenes,
         compositor.snapshot_multi(),
         &mut MeshCache::new(),
-        &bindings,
+        &mut bindings.begin_materialization_for_test(0),
         |_| 1.0,
         0,
     );
@@ -20155,7 +20508,7 @@ fn viewport_target_bindings_resolve_per_surface_and_serials_order_actual_attempt
         &surface_scenes,
         compositor.snapshot_multi(),
         &mut MeshCache::new(),
-        &bindings,
+        &mut bindings.begin_materialization_for_test(0),
         |_| 1.0,
         0,
     );
@@ -20218,7 +20571,7 @@ fn viewport_target_bindings_resolve_per_surface_and_serials_order_actual_attempt
         &surface_scenes,
         compositor.snapshot_multi(),
         &mut MeshCache::new(),
-        &bindings,
+        &mut bindings.begin_materialization_for_test(1),
         |_| 1.0,
         1,
     );
@@ -20255,7 +20608,7 @@ fn viewport_target_bindings_resolve_per_surface_and_serials_order_actual_attempt
         &surface_scenes,
         compositor.snapshot_multi(),
         &mut MeshCache::new(),
-        &bindings,
+        &mut bindings.begin_materialization_for_test(2),
         |_| 1.0,
         2,
     );

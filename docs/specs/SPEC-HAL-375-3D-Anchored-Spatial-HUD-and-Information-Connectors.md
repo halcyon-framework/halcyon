@@ -1,9 +1,9 @@
 # SPEC-HAL-375: 3D-Anchored Spatial HUD and Information Connectors
 
 **Author:** JC; product direction recorded by PRIMARY Daedalus on 2026-11-05.
-**Status:** Adopted / Active / Binding [S1 first passive PBR HUD profile in §9 only].
-**Historical authority of §§1–8:** DRAFT / INACTIVE / NOT BINDING. Product intent and the source candidate are preserved for provenance. §9 is the operative selection.
-**Implementation:** the specific capability described here is NOT established as implemented. Reused primitives retain only their own verified scope.
+**Status:** Adopted / Active / Binding [scoped §9 first passive PBR HUD and §10 sole-binding companion S1].
+**Historical authority of §§1–8:** DRAFT / INACTIVE / NOT BINDING. Product intent and the source candidate are preserved for provenance.
+**Implementation:** §10 S2 source, Metal and native frame evidence are recorded in §10.4.
 **Owner:** existing HAL 3D projection plus retained 2D text/layout/compositor/input; semantic content and real world anchors supplied by consumer.
 **Governing foundation:** SPEC-HAL-002 Constitution and SPEC-HAL-002A amendment law; canonical Work Doctrine, adopted SPEC-HAL-309. HAL021, HAL048/050/066, HAL081C, HAL150, HAL226, Draft HAL316, HAL343, HAL354/355/357/359/360.
 **Constitutional amendment:** none selected.
@@ -181,3 +181,177 @@ Independent architectural review adopts this profile under JC's express technica
 **Currentness and limits.** Use §8.5's source/request/mount/Context/view/origin/target/N/extent/crop/scale/depth/front/compiled-generation association. Only a complete matching registered current front permits HUD. Stale or failed presentation withdraws HUD, with original current or compatible last-good PBR carrying its own provenance. Reserve actual aligned CPU/GPU data, depth resources, glyph/atlas demand and in-flight overlap against the existing view and aggregate policies. Share one canonical depth payload for the current scene and charge any older retained physical allocation until release. None and unchanged/inactive states have no extra font, depth, visibility or frame demand. Unsupported combinations and capacity refusal affect only HUD. Queue ordering and actual leases protect all reads and writes.
 
 **Verification.** Execute §8.6's one coherent source, GPU and native vertical, with actual N1/N4 sample tests, Mask/discard, source-distinct occurrences, strict ties, blocked anchor/box/leader, ordinary text parity, finite costs and a registered submitted/presented_called AppFrame. Physical scanout and JC review require separate observation. No broader cards, HAL316, input, animation, source semantics or consumer integration is admitted.
+
+## 10. Sole-binding presentation companion for the passive PBR HUD
+
+**Status:** Adopted / Active / Binding [scoped §10 S1]. Independent architectural review examined and adopted this exact first-companion profile under JC's technical delegation in `HAL375-ZERO-VIEW-SOLE-BINDING-COMPANION-S1-ADOPTION-AND-S2-EXECUTION-03`. The reviewed `HAL375-ZERO-VIEW-SOLE-BINDING-COMPANION-S1-NORMATIVE-CLOSURE-02` beforeimage is SHA256 `1fce0c4ce477d655888b9078e7b34954506eba41cb5ae6590854b8847f567a01` on source basis `909c10850b5b131992fb77f257d1b2b824319915`. Section 9 retains its binding status. The baseline HUD transport conflicts with HAL355 §§5.3 and 15. This adoption authorizes one scoped S2 correction. GPU and native S2 conformance require actual execution.
+
+### 10.1 Adopted clauses and compatibility
+
+**HAL266A §3.4, sole publication.**
+
+> An admitted HAL375 viewport may include one opaque immutable frame-scoped presentation companion in its sole existing per-target Image publication. The outcome associates it with the same `CustomRenderAdmission` identity, `SurfaceId`, texture and current front generation, and exact renderer-owned target snapshot. The companion carries qualified data and resource custody only. Its ingress and handler are sealed to the engine for HAL375 §9. The participant receives no renderer, atlas, DrawPlan, RenderGraph, compositor, execution, or semantic authority. No additional Image, participant, surface, public extension API, or binding key is admitted.
+
+**HAL266A §6, INV-266A-006, two-phase resolution.**
+
+> Paint continues to emit the ordinary target-bound Image. The binding and prepared payload are immutable during Paint. After Paint, the renderer-owned DrawPlan materializer may record one occurrence receipt in that same binding record when the ordinary Image is actually inserted. The receipt identifies the exact inserted primitive in the current surface and build, including its final effective order, inherited clip and scale. The materializer writes occurrence evidence only. It never changes the binding, resource, placement, or target authority. An absent Image supplies no receipt. A second inserted occurrence for the same binding makes it ambiguous for the rest of the build. Freeze all receipts before Compile. Compile may use a unique receipt only while its exact Image survives ordinary Compile and registration checks for the current target.
+
+**HAL266A §6, INV-266A-007A, isolation and expiry.**
+
+> The engine authenticates the existing `(presentation identity, SurfaceId)` key and keeps the optional companion and occurrence receipt in the same frame-local record as the one Image binding. Invalid, inactive, absent, ambiguous, or stale companion evidence is ineligible for optional output. Ordinary Image eligibility retains its own contract. Compile receives read-only records. Release the frame records when Compile consumes them or the frame is abandoned. Only admitted queue-safe execution custody may outlive that frame's Compile. Ordinary non-companion publication and the existing `Copy` Image binding retain their meaning.
+
+**HAL295A INV-004/006, renderer compatibility clarification.**
+
+> A HAL266A companion for HAL375 is private data within the sole existing binding. The producer's sole scene contribution remains the registered, target-bound Image. Only the renderer may admit the complete HAL375 §9 text, backgrounds, leaders, and visibility into the normal surface schedule. INV-004/006 retain their prohibitions on producer access to placement, lowering, DrawPlan, and graph authority.
+
+**HAL355 §17.4, cross-reference.**
+
+> HAL375 §9's private visibility and ordered optional presentation use the sole-binding companion and frozen occurrence receipt under HAL266A §3.4 and INV-006/007A. Sections 5.3 and 15 apply unchanged, including through generic custom-render preparation. Inactive viewports and applications without 3D do no HUD work. The normal Image, canonical N1/N4 depth and front, and compatible last-good retain their existing owners.
+
+**HAL375 §9, technical concordance.**
+
+> The qualified viewport delivers its source, front and depth lease only through the sole HAL266A binding. The renderer must prove the exact current surviving Image before optional glyph demand. Protect all ordinary HAL360 text first, then admit the complete optional group through the same atlas. Compile owns the final HAL359 schedule on the same surface. Missing or refused HUD leaves the ordinary Image, text, and surface outcome under their existing laws. Section 9's source, occlusion, clipping, order, budget, and retirement rules apply unchanged.
+
+### 10.2 Types and owner stages
+
+`CustomRenderParticipant::prepare_custom_render` keeps its exact signature. The public `CustomRenderPresentationBinding` keeps its current fields, getters, and `Copy` semantics. The declarations below specify the interface and record shapes.
+
+```text
+pub struct CustomRenderPreparationOutcome {
+    pub front_publication_changed: bool,
+    publication: Option<CustomRenderPublication>,
+}
+
+pub trait CustomRenderParticipant {
+    fn prepare_custom_render(
+        &mut self,
+        metrics: &CustomRenderTargetMetrics,
+    ) -> CustomRenderPreparationOutcome;
+}
+
+pub(crate) struct CustomRenderPublication {
+    binding: CustomRenderPresentationBinding,
+    companion: Option<Box<CompanionRecord>>,
+}
+
+type PresentationKey = (CustomRenderPresentationId, SurfaceId);
+
+struct CompanionRecord {
+    prepared: Arc<PreparedHud3D>,
+    metrics: CustomRenderTargetMetrics,
+    occurrence: ImageOccurrence,
+    next_recorded: Option<PresentationKey>,
+}
+
+enum ImageOccurrence {
+    Unseen,
+    Unique(ImageOccurrenceReceipt),
+    Ambiguous,
+}
+
+struct ImageOccurrenceReceipt {
+    order_key: u32,
+    batch_key: DrawBatchKey,
+    clip: ClipState,
+    rect: RectF,
+    scale_factor: f32,
+}
+
+pub(crate) struct CustomRenderPresentationBindings {
+    entries: HashMap<PresentationKey, CustomRenderPublication>,
+    recorded_head: Option<PresentationKey>,
+}
+```
+
+Keep the public `new`, `front_publication_changed`, and `with_presentation_binding` constructors. The ordinary getter becomes `pub const fn presentation_binding(&self) -> Option<CustomRenderPresentationBinding>` so it can return the copied binding without consuming the owned outcome. The outcome can no longer implement `Copy`. Its ordinary constructors, method-call form, and flag retain their existing meaning. Keep its ordinary `Default`, `Debug`, `Clone`, and equality behavior. The engine uses `pub(crate) fn into_publication(self) -> Option<CustomRenderPublication>` to move the single record. Ordinary callers have no companion constructor. The engine-only constructor below accepts only the viewport-qualified payload and fresh target metrics. The companion keeps the current preparation attempt in those metrics even if the viewport reuses an immutable `PreparedHud3D` from an earlier attempt with matching content. An old cached payload is not evidence of current frame publication.
+
+```text
+CustomRenderPreparationOutcome::with_spatial_hud_companion(
+    self, prepared: Arc<PreparedHud3D>, metrics: CustomRenderTargetMetrics,
+) -> CustomRenderPreparationOutcome
+```
+
+**Prepare.** Move `prepare_spatial_hud_publication` into the end of `Viewport3D::prepare_custom_render`, after it has chosen its actual Image binding and before it returns. Keep the existing request/source/view/Context/mount/target/depth/front qualification and publication-change bit. Only the matching canonical Image may carry the payload. An ineligible, inactive, or absent request carries no companion. WidgetTree takes the generic outcome, verifies its admission ID and publishes its one record. It does not downcast to `Viewport3D`. Plot keeps its own callback and registered Image unchanged. [Outcome and table](../../src/renderer/custom_render_prepare.rs) at lines 37–206. [Copy binding and UI-local pin](../../src/renderer/custom_render_pass.rs) at lines 158–184 and 336–365. [Tree preparation](../../src/core/widget_tree.rs) at lines 1393–1454. [Viewport preparation](../../src/three_d/viewport.rs) at lines 1409–1538 and 4593–4805. [Plot](../../src/plot/mod.rs) at lines 2393–2435 and 4448–4465.
+
+**Materialize and freeze.** A `PresentationFrame<'frame>` owns the existing table's exclusive borrow from preparation through teardown. Paint has no recording access. The materializer takes the guard into an `ImageOccurrenceRecorder<'frame>`, which can temporarily lend `ResolvedTargetImage<'_>` for one existing target-bound lookup. Freezing moves the guard into `FrozenPresentationBindings<'frame>`, which exposes only shared reads. The guard clears the frame records once on teardown, including paths that skip or fail Compile. Capacity of the existing table can be reused. No frame-local payload survives because its Image was omitted or ambiguous. No interior mutability or second table is needed.
+
+```text
+CustomRenderPresentationBindings::begin_frame(&mut self) -> PresentationFrame<'_>
+
+PresentationFrame::publish_for_target(
+    &mut self, surface_id: SurfaceId, expected: CustomRenderPresentationId,
+    publication: CustomRenderPublication,
+) -> Result<(), CustomRenderPreparationError>
+
+PresentationFrame<'frame>::begin_materialization(
+    self, build_frame: u64, attempt: Option<AppFrameAttemptId>,
+) -> ImageOccurrenceRecorder<'frame>
+
+ImageOccurrenceRecorder::resolve_target_bound(
+    &mut self, id: CustomRenderPresentationId, surface_id: SurfaceId,
+) -> Option<ResolvedTargetImage<'_>>
+
+ResolvedTargetImage::binding(&self) -> CustomRenderPresentationBinding
+ResolvedTargetImage::record_inserted(self, scale_factor: f32, primitive: &FlatPrimitive)
+ImageOccurrenceRecorder<'frame>::freeze(self) -> FrozenPresentationBindings<'frame>
+
+Batcher::flatten_scene_for_surface(
+    &mut self, nodes: &[SceneNode], mesh_cache: &mut MeshCache, scale_factor: f32,
+    current_frame: u64, surface_id: SurfaceId, recorder: &mut ImageOccurrenceRecorder<'_>,
+)
+
+DrawPlanBuilder<MultiSurfaceContract>::build_multi_with_presentation_bindings<F>(
+    &mut self, surface_scenes: &HashMap<SurfaceId, SceneGraph>,
+    surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>, mesh_cache: &mut MeshCache,
+    recorder: &mut ImageOccurrenceRecorder<'_>, scale_factor_for_surface: F, current_frame: u64,
+) -> DrawPlan<MultiSurfaceContract> where F: Fn(SurfaceId) -> f32
+```
+
+Only `ImageTextureSource::TargetBound(id)` takes the existing target-binding lookup. The one scoped lookup lends the record and copies its ordinary binding for normal insertion. Call `record_inserted` only with the actual inserted Image and after the existing control-subtree order stamp. Batcher passes the borrowed recorder to its existing traversal and stores no companion or receipt. The first receipt prepends that same record to the table's active receipt chain. A second receipt changes the state to `Ambiguous` without another link. Freeze reverses only those links once to recover materialization order. Without a companion there is no receipt, link, heap allocation, or follow-up traversal. Registered or admitted non-target-bound Images take their ordinary paths. [Image insertion and order stamp](../../src/renderer/batcher.rs) at lines 1421–1444, 1981–2024, 2080–2128 and 2300–2312. [DrawPlan builder](../../src/renderer/draw_plan_builder.rs) at lines 103–195.
+
+**Compile ingress.** App passes the frozen view after its existing registration drain and materialization. It has no HAL375 predicate or type. The existing two-argument `compile_sdf_frame` remains the ordinary adapter without companion inputs. The native binding path uses the following crate-private adapter. An empty receipt chain enters the same ordinary compiler with no HUD pass, per-surface probe or allocation.
+
+```text
+WgpuRenderer::compile_sdf_frame(
+    &mut self, frame: SdfFramePlan, surfaces: Option<&HashSet<SurfaceId>>,
+) -> Result<Option<SdfCompiledFrame>, wgpu::SurfaceError>
+
+WgpuRenderer::compile_sdf_frame_with_presentation_bindings(
+    &mut self, frame: SdfFramePlan, surfaces: Option<&HashSet<SurfaceId>>,
+    bindings: FrozenPresentationBindings<'_>,
+) -> Result<Option<SdfCompiledFrame>, wgpu::SurfaceError>
+```
+
+The frozen borrow belongs to that build and renderer preparation. The canonical App attempt must also match when present. A noncanonical test without an App attempt still requires the same single build and renderer preparation. The current `HdrFrontPin` carries `PhantomData<Rc<()>>`. The `Arc<PreparedHud3D>` therefore remains on the UI phase path and is not `Send` or `Sync`. Compile borrows it there. A successful compiled group carries `SpatialHudWork` and its queue-safe `HdrFrontReadLease`, depth, program and storage. Neither the UI pin nor the frame table enters a graph executor, queue callback, or worker. [App and Compile adapters](../../src/core/app.rs) at lines 19113–19161 and [renderer](../../src/renderer/wgpu_renderer.rs) at lines 6694–6733. [Work and retirement](../../src/renderer/wgpu_renderer/spatial_hud.rs) at lines 443–567 and 643–647.
+
+### 10.3 Image survival, Compile and Execute
+
+1. Admit and protect all ordinary surface working sets first. Then visit only unique frozen companion receipts in materialization order, restricted to current output targets with complete ordinary demand. Locate the exact `FlatPrimitive.order_key` in its surface. Require one match and the recorded Image key, effective order, full inherited `ClipState`, rect and scale. Recheck frame, source, current target, and `HdrFrontPin::registered()` against the actual registry identity and front generation. Compare the actual sampled view to the pin. An absent, ambiguous, filtered, or mismatched occurrence refuses HUD before optional glyph demand.
+2. Prove the ordinary batch containing that occurrence. `build_batches` and Image vertex/index lowering use the same sorted primitives and count each Image as four vertices and six indices. Recover the occurrence's surface-local ranges from that order with checked arithmetic. Require containment in the exact ordinary Image batch with the matching key and clip. Apply the same registration and custody predicate to this batch before HUD glyph admission and in the final ordinary Image filter. Extract the existing predicate once as `WgpuRenderer::image_batch_is_executable(&self, batch: &DrawBatch, surface_id: SurfaceId, sdf_custody: Option<&SdfSceneCustody>) -> bool`. Preserve the ordinary diagnostics and failure branch. Texture ID alone cannot identify the primitive or batch. The final retained batch and its rebased ranges must still match after ordinary revalidation. An intervening revocation or failure withdraws the whole group before visibility work or schedule admission. Atlas-driven bind-group rebuild preserves the existing Image registration identity. [Batch ranges](../../src/renderer/batcher.rs) at lines 475–491 and 2394–2517. [Image rebind, lowering and final filter](../../src/renderer/wgpu_renderer.rs) at lines 3040–3062, 3857–3875 and 7459–7527.
+3. The private renderer handler uses the existing HUD text admission and final-atlas lowering. Protect ordinary glyphs before any HUD attempt. Lower both ordinary and admitted optional glyphs only after working-set admission ends. A failed optional group supplies no leader, background, text, visibility dispatch or draw. For a successful group Compile merges its leader and label commands at the Image's effective order with Z+1 and Z+2. Preserve contiguous text-native backgrounds and inherited clipping. The exact §9 group remains below the overlay boundary. The private active surface schedule can represent unchanged ranges of ordinary `SurfaceDrawCommand`s between the sealed HUD draws. Compile fixes that single order and the ranges. Execute consumes it without a second sort or plan discovery. [HAL359 §5](SPEC-HAL-359-Cross-Pipeline-Z-Order-Execution.md) and [HAL360 §§3–4](SPEC-HAL-360-Complete-Text-Realization.md). [Current HUD admission and lowering](../../src/renderer/wgpu_renderer/spatial_hud.rs) at lines 44–152.
+4. Use existing renderer-owned graph nodes for the active target. The sealed visibility executor uses the current charged depth and writes the existing indirect visibility results before the active main pass. Represent that dependency with the existing `RenderPassNode` and `PassExecutor` seam. The main pass uses the merged order on the same output attachment. The overlay path remains ordinary. Keep the active schedule and work in the renderer-private `SdfCompiledFrame` and `SdfRenderOutput` custody path. Populate custody directly from admitted groups and carry only the encoded target's work through actual submit and existing Queue retirement. The ordinary plan, graph and command dispatcher have no HUD variant, pass, or discovery scan. No producer sees an encoder or executor. [Pass interface](../../src/renderer/render_graph/pass.rs) at lines 17–58 and 107–129. [Current submit boundary](../../src/renderer/wgpu_renderer.rs) at lines 3308–3350. HAL295A §5's prohibition on unrepresented passes remains in force.
+5. Remove the separate HUD binding table, common Batcher and DrawPlan vectors, App HUD compile route, ordinary per-surface HUD maps and scans, and the two common command-list scans for visibility and output custody. Qualify HUD compute/indirect and depth support only on an active qualifying viewport. The eager HUD-specific predicate at `wgpu_renderer.rs:2237` and its copied flags must leave the ordinary renderer and resource path. Use the same already selected adapter handle, retained with the existing renderer-owned GPU handles, for the active query. This needs no new adapter or Device request, feature, or service. Budget companion records and active-only execution storage under existing limits. No admitted HUD means no HUD atlas or execution work. An otherwise valid viewport can already have charged canonical sampled depth at Prepare before a later optional Compile refusal. Such a refusal admits no visibility or draws and cannot erase a live charge. On inactive retirement the viewport releases HUD-only retained program and depth ownership, with admitted in-flight resources protected through Queue completion.
+
+### 10.4 S2 conformance gate
+
+- Check the ordinary library with default features disabled and check existing targets for API compatibility. Run native Label/overlay with generic Plot, first without a Context and then with a Context and never-active viewport. Verify ordinary Image/clip/order, Complete text, bit outputs, and unchanged submissions. Count companion allocations and extra preparation, Compile, glyph, and GPU work. Require zero HUD activity in both controls. Also retire a formerly active viewport and verify release after Queue completion. Preserve prior HAL372, HAL374 and HAL381 paths.
+- Extend the existing `hal375_registered_mask_depth_gates_real_surface_text_n1_n4` owner with two source-distinct occurrences sharing a mesh, actual Mask/discard, N1 and all four N4 samples, box and leader occlusion and exact depth ties. Prove the actual surviving primitive, registered generation, target, order and clip. Refuse missing or filtered Image, two occurrences of one binding, stale generation, mismatch of source/target/window/resize, and unavailable optional text or storage with ordinary text and Image parity. Verify the same-surface immutable order, no orphan work, and submit and retirement custody. [GPU test owner](../../src/tests/three_d_viewport.rs) at line 766.
+- Execute the existing native `App::run` owner in both sample modes. Require the `hal375_native` receipt, exact current registered front, actual surface output, `submitted` and `presented_called`. Physical scanout remains a separate observation. [Native harness](../../tests/app_frame_realization_native.rs) at lines 2745–2775 and 3355–3385.
+
+```sh
+cargo check --offline --lib --no-default-features
+cargo check --offline --all-targets
+cargo test --offline --lib hal375_
+cargo test --offline -q --features test-harness --test app_frame_realization_native -- --run-spatial-hud-native --samples-one
+cargo test --offline -q --features test-harness --test app_frame_realization_native -- --run-spatial-hud-native
+cargo test --offline -q --features test-harness --test app_frame_realization_native -- --run-spatial-hud-zero-view-native
+cargo test --offline -q --features test-harness --test app_frame_realization_native -- --run-spatial-hud-zero-view-native --inactive-context
+cargo test --offline -q --release --features test-harness --test app_frame_realization_native -- --run-spatial-hud-native --samples-one
+cargo test --offline -q --release --features test-harness --test app_frame_realization_native -- --run-spatial-hud-native
+```
+
+**S2 source and execution record.** The owned outcome shares the immutable prepared payload and its charge through an Arc. The renderer boxes the mutable occurrence receipt only in the single authenticated table row. The fallible private `attach_spatial_hud_companion` preserves the Image when a companion charge is refused. The frame guard lends the table during preparation and owns its teardown. One `validate_image_batch` predicate is shared by the active HUD admission and the ordinary final Image filter. Its typed rejection preserves the existing HAL381-specific withdrawal and the ordinary Image diagnostic.
+
+The no-default-features library and all-target checks passed. On Metal with the existing Device feature set, `hal375_` passed 6/6. N1 and N4 verified Mask/discard, depth ties and whole-pair occlusion with the canonical FP16 pixels unchanged. Missing, duplicate, clipped and stale Image evidence, and optional atlas exhaustion, admitted no HUD commands. The 2D GPU control preserved the rounded-clip pixels, ordinary text, draw order and base topology with an inactive viewport. The native Plot/Label/overlay controls each produced one registered Image batch, one overlay command and two base graph nodes with Complete ordinary text and no HUD work.
+
+The actual native N1 and N4 runs passed in Debug and Release. They observed the same registered PBR Image with two visible HUD pairs and one occluded pair, then the same Image after HUD removal. Both frames were submitted and called present. Focused HAL372, HAL374, HAL381, HAL359 strict order and HAL360 complete-text checks passed. The separate `control_subtree_order` filter reproduced its two known `TextRealization::Unavailable` failures. Physical scanout and JC visual acceptance remain separate.

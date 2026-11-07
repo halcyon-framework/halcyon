@@ -194,11 +194,45 @@ impl SdfFramePlan {
 pub(crate) struct SdfCompiledFrame {
     pub(super) plan: MultiTargetDrawPlan,
     pub(super) custody: SdfSceneCustody,
+    pub(super) companions: Option<super::wgpu_renderer::spatial_hud::CompiledHudFrame>,
 }
 
 impl SdfCompiledFrame {
     pub(crate) fn plan(&self) -> &MultiTargetDrawPlan {
         &self.plan
+    }
+
+    #[cfg(any(test, feature = "test-harness"))]
+    pub(crate) fn companion_work(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            SurfaceId,
+            &Arc<super::wgpu_renderer::spatial_hud::SpatialHudWork>,
+        ),
+    > {
+        self.companions
+            .iter()
+            .flat_map(|companions| companions.work())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn companion_refusals_for_test(
+        &self,
+    ) -> &[(SurfaceId, crate::three_d::PbrSourceError3D)] {
+        self.companions
+            .as_ref()
+            .map_or(&[], |companions| companions.refusals())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn companion_draw_order_for_test(
+        &self,
+        surface: SurfaceId,
+    ) -> &[(bool, crate::core::paint::EffectivePaintOrder)] {
+        self.companions
+            .as_ref()
+            .map_or(&[], |companions| companions.draw_order_for_test(surface))
     }
 
     #[cfg(test)]
@@ -224,7 +258,8 @@ impl SdfCompiledFrame {
 pub(crate) struct SdfRenderOutput {
     // Separate HAL381 custody, not SDF admission or a different frame owner.
     pub(super) presence: Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>,
-    pub(super) spatial_hud: Vec<Arc<crate::renderer::wgpu_renderer::spatial_hud::SpatialHudWork>>,
+    pub(super) companion:
+        Option<crate::renderer::wgpu_renderer::spatial_hud::PresentationCompanionUse>,
     pub(super) output: MultiTargetRenderOutput,
     pub(super) custody: Vec<SdfImageCpuUse>,
 }

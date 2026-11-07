@@ -30,7 +30,7 @@ use crate::compositor::{
 };
 use crate::core::scene::SceneGraph;
 use crate::renderer::batcher::Batcher;
-use crate::renderer::custom_render_prepare::CustomRenderPresentationBindings;
+use crate::renderer::custom_render_prepare::ImageOccurrenceRecorder;
 use crate::renderer::draw_plan::{DrawPlan, SurfaceSceneData};
 use crate::renderer::mesh_cache::MeshCache;
 use std::collections::HashMap;
@@ -105,7 +105,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         surface_scenes: &HashMap<SurfaceId, SceneGraph>,
         surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
         mesh_cache: &mut MeshCache,
-        presentation_bindings: &CustomRenderPresentationBindings,
+        recorder: &mut ImageOccurrenceRecorder<'_>,
         scale_factor_for_surface: F,
         current_frame: u64,
     ) -> DrawPlan<MultiSurfaceContract>
@@ -116,7 +116,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
             surface_scenes,
             surface_stack,
             mesh_cache,
-            Some(presentation_bindings),
+            Some(recorder),
             scale_factor_for_surface,
             current_frame,
         )
@@ -127,7 +127,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         surface_scenes: &HashMap<SurfaceId, SceneGraph>,
         surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
         mesh_cache: &mut MeshCache,
-        presentation_bindings: Option<&CustomRenderPresentationBindings>,
+        mut recorder: Option<&mut ImageOccurrenceRecorder<'_>>,
         scale_factor_for_surface: F,
         current_frame: u64,
     ) -> DrawPlan<MultiSurfaceContract>
@@ -167,14 +167,14 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                 let scale_factor = scale_factor_for_surface(surface_id);
                 // Process this surface's scene
                 self.batcher.begin_frame(scene_key);
-                if let Some(bindings) = presentation_bindings {
+                if let Some(recorder) = recorder.as_deref_mut() {
                     self.batcher.flatten_scene_for_surface(
                         &scene.root,
                         mesh_cache,
                         scale_factor,
                         current_frame,
                         surface_id,
-                        bindings,
+                        recorder,
                     );
                 } else {
                     self.batcher.flatten_scene(
@@ -192,7 +192,6 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                     surface_id,
                     SurfaceSceneData {
                         primitives,
-                        spatial_hud_images: self.batcher.spatial_hud_images.clone(),
                         path_draws: frame_batches.paths.clone(),
                         path_clips: frame_batches.path_clips.clone(),
                         batches: frame_batches.batches.clone(),
@@ -208,7 +207,6 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                 surface_data.insert(
                     surface_id,
                     SurfaceSceneData {
-                        spatial_hud_images: Vec::new(),
                         primitives: Vec::new(),
                         path_draws: Vec::new(),
                         path_clips: Vec::new(),
@@ -341,7 +339,7 @@ mod tests {
                 &surface_scenes,
                 compositor.snapshot_multi(),
                 &mut MeshCache::new(),
-                &bindings,
+                &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
             );
@@ -361,7 +359,7 @@ mod tests {
             &surface_scenes,
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            &bindings,
+            &mut bindings.begin_materialization_for_test(1),
             |_| 1.0,
             1,
         );
@@ -373,7 +371,7 @@ mod tests {
             &surface_scenes,
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            &bindings,
+            &mut bindings.begin_materialization_for_test(2),
             |_| 1.0,
             2,
         );
@@ -406,14 +404,14 @@ mod tests {
             |_| 1.0,
             0,
         );
-        let bindings = CustomRenderPresentationBindings::default();
+        let mut bindings = CustomRenderPresentationBindings::default();
         preparation_audit::reset();
         let mut bound_builder = DrawPlanBuilder::new();
         let bound = bound_builder.build_multi_with_presentation_bindings(
             &surface_scenes,
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            &bindings,
+            &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
         );

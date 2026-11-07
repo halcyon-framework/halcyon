@@ -43,6 +43,8 @@ pub struct AppSurfaceRealization {
     presented_called: bool,
     #[cfg(feature = "test-harness")]
     visible_spatial_hud_pairs: Option<u32>,
+    #[cfg(feature = "test-harness")]
+    ordinary_draw_counts: (usize, usize, usize),
 }
 
 impl AppSurfaceRealization {
@@ -73,6 +75,12 @@ impl AppSurfaceRealization {
     #[cfg(feature = "test-harness")]
     pub fn visible_spatial_hud_pairs_for_test_harness(&self) -> Option<u32> {
         self.visible_spatial_hud_pairs
+    }
+
+    /// Test-only counts of registered Image batches, overlay commands and base graph nodes.
+    #[cfg(feature = "test-harness")]
+    pub fn ordinary_draw_counts_for_test_harness(&self) -> (usize, usize, usize) {
+        self.ordinary_draw_counts
     }
 }
 
@@ -198,6 +206,8 @@ impl AppFrameRecorder {
                         presented_called: false,
                         #[cfg(feature = "test-harness")]
                         visible_spatial_hud_pairs: None,
+                        #[cfg(feature = "test-harness")]
+                        ordinary_draw_counts: (0, 0, 0),
                     })
                     .collect(),
             },
@@ -210,18 +220,35 @@ impl AppFrameRecorder {
             surface.text_realization = compiled.text_realization(surface.surface_id).copied();
             #[cfg(feature = "test-harness")]
             if let Some(data) = compiled.surface_compiled_data(surface.surface_id) {
-                for command in &data.draw_commands {
-                    if let crate::renderer::compiled_draw_plan::SurfaceDrawCommand::SpatialHud {
-                        leader: true,
-                        work,
-                        ..
-                    } = command
-                    {
-                        self.spatial_hud.push((surface.surface_id, work.clone()));
-                    }
-                }
+                surface.ordinary_draw_counts = (
+                    data.frame_batches
+                        .batches
+                        .iter()
+                        .filter(|batch| {
+                            batch.key.pipeline == crate::renderer::batcher::PipelineId::Image
+                        })
+                        .count(),
+                    data.draw_commands
+                        .iter()
+                        .filter(|command| command.z_index() >= crate::core::paint::LAYER_OVERLAY)
+                        .count(),
+                    compiled.render_graph_topology.execution_order().len(),
+                );
             }
         }
+    }
+
+    pub(crate) fn compiled_frame(
+        &mut self,
+        frame: &crate::renderer::sdf_frame_custody::SdfCompiledFrame,
+    ) {
+        self.compiled(frame.plan());
+        #[cfg(feature = "test-harness")]
+        self.spatial_hud.extend(
+            frame
+                .companion_work()
+                .map(|(surface, work)| (surface, work.clone())),
+        );
     }
 
     #[cfg(feature = "test-harness")]
@@ -229,6 +256,9 @@ impl AppFrameRecorder {
         &mut self,
         renderer: &crate::renderer::wgpu_renderer::WgpuRenderer,
     ) {
+        if self.spatial_hud.is_empty() {
+            return;
+        }
         let gpu = renderer.gpu_resources();
         for (id, work) in self.spatial_hud.drain(..) {
             let surface = self

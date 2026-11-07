@@ -5,7 +5,7 @@
 
 pub mod main_pass;
 pub mod overlay_pass;
-mod pipeline_dispatch;
+pub(crate) mod pipeline_dispatch;
 
 pub use main_pass::MainPassExecutor;
 pub use overlay_pass::OverlayPassExecutor;

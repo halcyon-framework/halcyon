@@ -3,6 +3,7 @@
 //! or --run-r027-mrt4-native [--samples-one] (PBR modes require test-harness).
 //! --run-idle-wake-native requires test-harness and observes a wake-only N4->N1 update.
 //! --run-spatial-hud-native [--samples-one] observes HAL375 on the submitted frame.
+//! --run-spatial-hud-zero-view-native [--inactive-context] observes the ordinary Plot/Label path.
 //! Each mode uses canonical App::run.
 //! The normal test suite builds it without opening OS windows.
 
@@ -2798,6 +2799,204 @@ mod spatial_hud_native {
             "HAL375 native proof exited before its observed terminal frame"
         );
     }
+
+    struct OverlayMark(WidgetInternalId);
+
+    impl WidgetDowncast for OverlayMark {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for OverlayMark {
+        fn id(&self) -> WidgetInternalId {
+            self.0
+        }
+
+        fn layout(
+            &mut self,
+            _: &mut LayoutContext,
+            limits: Constraints,
+            _: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(limits.constrain(Size::new(24.0, 18.0)))
+        }
+
+        fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+            cx.scene.push_rect(
+                rect,
+                Color::WHITE,
+                halcyon::core::paint::LAYER_OVERLAY,
+                None,
+            );
+        }
+    }
+
+    struct ZeroViewScreen {
+        host: ScreenHost,
+        observer: AppFrameObserver,
+        inactive_context: bool,
+        viewport: Option<TreeWidgetId>,
+        inspection_sent: bool,
+        done: Arc<AtomicBool>,
+    }
+
+    impl Screen for ZeroViewScreen {
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            use halcyon::core::layout::FlexParams;
+            use halcyon::plot::{BarPoint, BarSeries, Plot, ViewState};
+            use halcyon::prelude::{Flex, Label};
+
+            let gpu = cx.app.gpu_resources().unwrap().clone();
+            assert!(gpu.device.features().is_empty());
+            let root = cx.mount_child(Box::new(Flex::column()));
+            cx.tree.add_child(
+                root,
+                Box::new(Label::new("Ordinary Plot and overlay")),
+                None,
+                0,
+            );
+            let mut bars = BarSeries::new();
+            bars.set_points(vec![
+                BarPoint {
+                    x: 1.0,
+                    y: 2.0,
+                    color: None,
+                },
+                BarPoint {
+                    x: 2.0,
+                    y: 3.0,
+                    color: None,
+                },
+            ]);
+            let plot = Plot::new()
+                .with_gpu_resources(gpu.clone())
+                .with_view_state(ViewState::new(0.0, 3.0, 0.0, 4.0))
+                .add_series(Box::new(bars));
+            let plot = cx.tree.add_child(root, Box::new(plot), None, 1);
+            cx.tree.set_flex(plot, FlexParams::flexible(1.0));
+            cx.tree.add_child(
+                root,
+                Box::new(OverlayMark(WidgetInternalId::new())),
+                None,
+                2,
+            );
+            if self.inactive_context {
+                let context = Arc::new(Context3D::new(gpu).unwrap());
+                let snapshot = context
+                    .admit_render_snapshot(RenderSnapshotDescriptor::new(
+                        StructuralRevision::new(1),
+                        Vec::new(),
+                    ))
+                    .unwrap();
+                let model = context
+                    .admit_model_state(
+                        &snapshot,
+                        ModelStateDescriptor::new(ModelRevision::new(1), Vec::new()),
+                    )
+                    .unwrap();
+                let view = ViewDescriptor3::new(
+                    RigidPose3::new(
+                        WorldPoint3::try_new(0.0, 0.0, 3.0).unwrap(),
+                        Orientation3::identity(),
+                    ),
+                    OrthographicProjection::try_new(3.0, 0.1, 10.0)
+                        .unwrap()
+                        .into(),
+                );
+                let viewport = Viewport3D::new(
+                    context,
+                    Viewport3DViewRevision::new(1),
+                    view,
+                    snapshot,
+                    model,
+                    SampleCount3D::FOUR,
+                )
+                .unwrap();
+                let child = cx.tree.add_child(root, Box::new(viewport), None, 3);
+                cx.tree.set_flex(child, FlexParams::fixed(0.0));
+                self.viewport = Some(cx.tree.node(child).unwrap().id());
+            }
+            &mut self.host
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            if self.done.load(Ordering::Acquire) {
+                return;
+            }
+            let Some(receipt) = self.observer.latest() else {
+                if !std::mem::replace(&mut self.inspection_sent, true) {
+                    cx.app.ui_waker().unwrap().wake().unwrap();
+                }
+                return;
+            };
+            let output = &receipt.surfaces()[0];
+            if !(output.output_produced() && output.submitted() && output.presented_called()) {
+                return;
+            }
+            assert!(output.text_realization().unwrap().outcome().is_complete());
+            assert_eq!(output.visible_spatial_hud_pairs_for_test_harness(), None);
+            let counts = output.ordinary_draw_counts_for_test_harness();
+            if counts.0 == 0 {
+                // Plot publishes its ordinary GPU front through its existing update.
+                return;
+            }
+            assert_eq!(counts, (1, 1, 2));
+            if let Some(viewport) = self.viewport {
+                let tree = cx.tree.as_deref().unwrap();
+                let node = tree.find_by_id(viewport).unwrap();
+                let viewport = tree
+                    .node(node)
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .downcast_ref::<Viewport3D>()
+                    .unwrap();
+                let target = viewport.current_prepared_target().unwrap();
+                assert_eq!(
+                    target.metrics().unwrap().activity,
+                    CustomRenderActivity::Inactive
+                );
+                assert_eq!(target.surface_id(), output.surface_id());
+                assert_eq!(
+                    viewport.status_for(target.surface_id()).unwrap().state(),
+                    Viewport3DLifecycleState::Inactive
+                );
+            }
+            println!(
+                "hal375_zero_view_native PASS inactive_context={} images={} overlays={} base_passes={} ordinary Complete, submitted/presented_called, HUD absent",
+                self.inactive_context, counts.0, counts.1, counts.2
+            );
+            self.done.store(true, Ordering::Release);
+            cx.request_exit();
+        }
+    }
+
+    pub(super) fn run_zero_view(inactive_context: bool) {
+        let (config, observer) = AppConfig::new("HAL375 ordinary 2D absence proof")
+            .with_size(800.0, 600.0)
+            .with_frame_realization_observer();
+        let done = Arc::new(AtomicBool::new(false));
+        App::new(config).run(ZeroViewScreen {
+            host: ScreenHost::new(),
+            observer,
+            inactive_context,
+            viewport: None,
+            inspection_sent: false,
+            done: done.clone(),
+        });
+        assert!(
+            done.load(Ordering::Acquire),
+            "ordinary Plot/Label frame not observed"
+        );
+    }
 }
 
 #[cfg(all(target_os = "macos", feature = "test-harness"))]
@@ -3353,6 +3552,9 @@ fn main() {
         .any(|arg| arg == "--run-selection-outline-native");
     let idle_wake = args.iter().any(|arg| arg == "--run-idle-wake-native");
     let spatial_hud = args.iter().any(|arg| arg == "--run-spatial-hud-native");
+    let zero_view = args
+        .iter()
+        .any(|arg| arg == "--run-spatial-hud-zero-view-native");
     let scale_proof = args.iter().any(|arg| arg == "--run-ui-scale-native");
     let native = scale_proof || args.iter().any(|arg| arg == "--run-native");
     assert!(
@@ -3366,6 +3568,7 @@ fn main() {
             outline,
             idle_wake,
             spatial_hud,
+            zero_view,
         ]
         .into_iter()
         .filter(|v| *v)
@@ -3373,6 +3576,13 @@ fn main() {
             <= 1,
         "choose one native proof mode per process"
     );
+    if zero_view {
+        #[cfg(feature = "test-harness")]
+        spatial_hud_native::run_zero_view(args.iter().any(|arg| arg == "--inactive-context"));
+        #[cfg(not(feature = "test-harness"))]
+        panic!("native zero-view observation requires the existing test-harness feature");
+        return;
+    }
     if spatial_hud {
         #[cfg(feature = "test-harness")]
         spatial_hud_native::run(if args.iter().any(|a| a == "--samples-one") {

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Spatial HUD frame custody (HAL375)** — Admit optional labels and leaders from the exact surviving Image in one per-target publication. Ordinary 2D keeps its existing render schedule. `CustomRenderPreparationOutcome` is now owned and non-`Copy`. Its Image binding remains `Copy`.
+
 - **Passive PBR spatial HUD (HAL375)** — Admit source-bound labels and leaders in a viewport and gate each pair against its matching canonical N1/N4 depth. Keep ordinary text admission and surface draw order authoritative when the optional HUD is unavailable.
 
 - **Spectral loading presence and duration (HAL381)** — Derive a luminous contour and mottled translucent fill from qualified proxy coverage. The native demo exposes an explicit 80–3000 ms materialization duration with a 160 ms default and the existing registered-front readiness gate.

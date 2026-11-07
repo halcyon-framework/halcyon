@@ -328,14 +328,11 @@ fn qualify_depth_device(
     let features =
         wgpu::TextureFormat::Depth32Float.guaranteed_format_features(gpu.device.features());
     let usages = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-    if !gpu.spatial_hud_indirect
-        || !matches!(samples, 1 | 4)
+    if !matches!(samples, 1 | 4)
         || !features.allowed_usages.contains(usages)
         || !features.flags.sample_count_supported(samples)
     {
-        return Err(refused(
-            "Device lacks canonical depth sampling or gated indirect draws",
-        ));
+        return Err(refused("Device lacks canonical depth sampling"));
     }
     Ok(())
 }
@@ -554,8 +551,11 @@ pub(crate) struct HudProgram3D {
 impl HudProgram3D {
     pub(super) fn new(context: &Context3D, samples: u32) -> PbrSourceResult3D<Self> {
         let gpu = context.gpu_resources()?;
-        if !matches!(samples, 1 | 4) {
-            return Err(refused("unsupported depth sample count"));
+        qualify_depth_device(&gpu, samples)?;
+        if !gpu.adapter.get_downlevel_capabilities().flags.contains(
+            wgpu::DownlevelFlags::COMPUTE_SHADERS | wgpu::DownlevelFlags::INDIRECT_EXECUTION,
+        ) {
+            return Err(refused("Device lacks gated indirect HUD draws"));
         }
         let raster = context.raster_gpu()?;
         let mut pipeline_charge =

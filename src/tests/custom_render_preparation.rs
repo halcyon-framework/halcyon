@@ -545,7 +545,7 @@ fn presentation_bindings_validate_admission_uniqueness_and_frame_scope() {
     ));
 
     let allocated_capacity = bindings.capacity();
-    bindings.begin_frame();
+    bindings.reset_for_test();
     assert_eq!(bindings.len(), 0);
     assert_eq!(bindings.capacity(), allocated_capacity);
     assert_eq!(bindings.resolve(expected.presentation_id(), surface), None);

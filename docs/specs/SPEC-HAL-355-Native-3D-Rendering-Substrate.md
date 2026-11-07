@@ -1939,6 +1939,8 @@ Charge `P*(16*N+8)` EXTRA minimum plus actual CPU geometry/selection/view work, 
 
 Under JC's technical delegation and retained veto the supervising technical reviewer adopts [HAL375 §9](SPEC-HAL-375-3D-Anchored-Spatial-HUD-and-Information-Connectors.md#9-adopted-first-passive-pbr-hud-profile--2026-11-07-s1). Sections 9–11 and 13 permit only its exact target-local canonical sampled-depth usage, private visibility lease and ordered optional passive label/leader output. Depth, source and registered front are one matching current association. The viewport's existing target/preparation, canonical Image and compatible last-good keep their ownership. Charge the actual HUD resources and concurrent generations under existing limits. R027 §6.6, HAL370 §8.3 and the named HAL359/360/HAL150 clauses delimit the private extension. No other target, shader, UI or product authority follows.
 
+**[HAL375 §10](SPEC-HAL-375-3D-Anchored-Spatial-HUD-and-Information-Connectors.md#10-sole-binding-presentation-companion-for-the-passive-pbr-hud), sole-binding companion [S1]:** HAL375 §9's private visibility and ordered optional presentation use the sole-binding companion and frozen occurrence receipt under HAL266A §3.4 and INV-006/007A. Sections 5.3 and 15 apply unchanged, including through generic custom-render preparation. Inactive viewports and applications without 3D do no HUD work. The normal Image, canonical N1/N4 depth and front, and compatible last-good retain their existing owners.
+
 ## 18. Consistency and Reduction Audit
 
 | Existing authority | Result |

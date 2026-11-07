@@ -171,6 +171,8 @@ state is required, the owning widget samples SPEC-HAL-021 during the earlier
 Widget update phase and publishes a complete immutable value/revision that
 preparation consumes as an already-authorized input.
 
+**HAL375 §10 sole-binding companion [S1]:** An admitted HAL375 viewport may include one opaque immutable frame-scoped presentation companion in its sole existing per-target Image publication. The outcome associates it with the same `CustomRenderAdmission` identity, `SurfaceId`, texture and current front generation, and exact renderer-owned target snapshot. The companion carries qualified data and resource custody only. Its ingress and handler are sealed to the engine for HAL375 §9. The participant receives no renderer, atlas, DrawPlan, RenderGraph, compositor, execution, or semantic authority. No additional Image, participant, surface, public extension API, or binding key is admitted.
+
 **Scoped optional Button SDF requirements — 2026-10-25:**
 
 Section 4's scoped material commit belongs to the engine/resource publication
@@ -596,6 +598,8 @@ The ordinary absent-binding omission does not authorize successful dependent out
 Paint performs no device query, DPR conversion, GPU allocation, resize, buffer
 write, encoding, submission, registration, or lifecycle mutation.
 
+**HAL375 §10 sole-binding companion [S1]:** Paint continues to emit the ordinary target-bound Image. The binding and prepared payload are immutable during Paint. After Paint, the renderer-owned DrawPlan materializer may record one occurrence receipt in that same binding record when the ordinary Image is actually inserted. The receipt identifies the exact inserted primitive in the current surface and build, including its final effective order, inherited clip and scale. The materializer writes occurrence evidence only. It never changes the binding, resource, placement, or target authority. An absent Image supplies no receipt. A second inserted occurrence for the same binding makes it ambiguous for the rest of the build. Freeze all receipts before Compile. Compile may use a unique receipt only while its exact Image survives ordinary Compile and registration checks for the current target.
+
 **363/364 scoped amendment:** Ordinary absent-target omission remains unchanged. For a required
 SPEC-HAL-363/364 contribution, missing current or historical binding instead
 follows SPEC-HAL-364 B-9.8/B-9.9 complete settlement/unavailability; it cannot
@@ -622,6 +626,8 @@ A preparation outcome may publish at most one binding from its node's
 callback's renderer-owned `SurfaceId`. The engine verifies that admission
 identity and owns and reuses the exact `(identity, SurfaceId)` binding table. A
 binding for one `SurfaceId` can never satisfy another.
+
+**HAL375 §10 sole-binding companion [S1]:** The engine authenticates the existing `(presentation identity, SurfaceId)` key and keeps the optional companion and occurrence receipt in the same frame-local record as the one Image binding. Invalid, inactive, absent, ambiguous, or stale companion evidence is ineligible for optional output. Ordinary Image eligibility retains its own contract. Compile receives read-only records. Release the frame records when Compile consumes them or the frame is abandoned. Only admitted queue-safe execution custody may outlive that frame's Compile. Ordinary non-companion publication and the existing `Copy` Image binding retain their meaning.
 
 **363/364 scoped amendment:** The current per-target presentation table continues to contain
 at most one current binding per admitted participant and SurfaceId.

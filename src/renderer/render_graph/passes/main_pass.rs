@@ -3,7 +3,9 @@
 //! Renders all main-scope content to the swapchain in the immutable
 //! cross-pipeline Z order compiled under SPEC-HAL-359.
 
-use crate::renderer::render_graph::executor::{PassContext, PassDrawScope};
+use crate::renderer::render_graph::executor::{
+    FrameConstants, FrameDrawData, PassContext, PassDrawScope, PipelineBuffers, RenderResources,
+};
 use crate::renderer::render_graph::pass::{PassExecutionError, PassExecutor};
 use crate::renderer::render_graph::passes::pipeline_dispatch::encode_draw_commands_for_scope;
 use crate::renderer::render_graph::resources::AttachmentHandle;
@@ -34,10 +36,17 @@ impl MainPassExecutor {
     pub fn new(output_attachment: AttachmentHandle) -> Self {
         Self { output_attachment }
     }
-}
-
-impl PassExecutor for MainPassExecutor {
-    fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError> {
+    pub(crate) fn encode_with<'a>(
+        &self,
+        ctx: &'a mut PassContext<'_>,
+        draw: impl FnOnce(
+            &mut wgpu::RenderPass<'a>,
+            FrameConstants,
+            FrameDrawData<'a>,
+            RenderResources<'a>,
+            PipelineBuffers<'a>,
+        ),
+    ) -> Result<(), PassExecutionError> {
         let output_view = ctx
             .resources
             .get_attachment(self.output_attachment)
@@ -68,16 +77,33 @@ impl PassExecutor for MainPassExecutor {
             });
 
             render_pass.set_scissor_rect(0, 0, constants.physical_width, constants.physical_height);
-            encode_draw_commands_for_scope(
+            draw(
                 &mut render_pass,
                 constants,
                 draw_data,
                 render_resources,
                 buffers,
-                PassDrawScope::MainUnderlay,
             );
         }
 
         Ok(())
+    }
+}
+
+impl PassExecutor for MainPassExecutor {
+    fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError> {
+        self.encode_with(
+            ctx,
+            |pass, constants, draw_data, render_resources, buffers| {
+                encode_draw_commands_for_scope(
+                    pass,
+                    constants,
+                    draw_data,
+                    render_resources,
+                    buffers,
+                    PassDrawScope::MainUnderlay,
+                );
+            },
+        )
     }
 }

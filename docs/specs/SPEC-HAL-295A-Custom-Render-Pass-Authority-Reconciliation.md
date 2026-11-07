@@ -355,6 +355,8 @@ The producer cannot inspect or mutate the target-bound presentation table,
 `DrawPlan`, surface selection, or Image lowering. Its only additional output is
 the participant-local binding returned from the authorized per-target callback.
 
+**HAL375 §10 sole-binding companion [S1]:** A HAL266A companion for HAL375 is private data within the sole existing binding. The producer's sole scene contribution remains the registered, target-bound Image. Only the renderer may admit the complete HAL375 §9 text, backgrounds, leaders, and visibility into the normal surface schedule. INV-004/006 retain their prohibitions on producer access to placement, lowering, DrawPlan, and graph authority.
+
 **363/364 scoped amendment:** For INV-295A-004/006 the producer still contributes only its ordinary
 current Image publication. Private historical binding/certification is an
 engine/resource-owner capability; it grants no producer placement, mask, order,

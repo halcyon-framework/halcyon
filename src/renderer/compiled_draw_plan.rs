@@ -59,12 +59,6 @@ pub(crate) enum SurfaceDrawCommand {
         quad_start: u32,
         quad_count: u32,
     },
-    SpatialHud {
-        order: EffectivePaintOrder,
-        z_index: u32,
-        leader: bool,
-        work: std::sync::Arc<crate::renderer::wgpu_renderer::spatial_hud::SpatialHudWork>,
-    },
 }
 
 impl SurfaceDrawCommand {
@@ -72,8 +66,7 @@ impl SurfaceDrawCommand {
         match self {
             Self::Batch { z_index, .. }
             | Self::Path { z_index, .. }
-            | Self::Text { z_index, .. }
-            | Self::SpatialHud { z_index, .. } => *z_index,
+            | Self::Text { z_index, .. } => *z_index,
         }
     }
 
@@ -82,20 +75,12 @@ impl SurfaceDrawCommand {
             Self::Batch { .. } => 0,
             Self::Path { .. } => 1,
             Self::Text { .. } => 2,
-            Self::SpatialHud { leader, .. } => {
-                if *leader {
-                    1
-                } else {
-                    2
-                }
-            }
         }
     }
 
     pub(crate) fn order(&self) -> &EffectivePaintOrder {
         match self {
-            Self::Batch { order, .. } | Self::Path { order, .. } | Self::Text { order, .. }
-            | Self::SpatialHud { order, .. } => {
+            Self::Batch { order, .. } | Self::Path { order, .. } | Self::Text { order, .. } => {
                 order
             }
         }
@@ -224,7 +209,6 @@ impl<P: Contract> CompiledDrawPlan<P> {
 /// (no cross-surface dependency).
 #[derive(Debug, Clone)]
 pub struct SurfaceCompiledData {
-    pub(crate) spatial_hud_refusals: Vec<crate::three_d::PbrSourceError3D>,
     pub(crate) text_realization: crate::renderer::text_realization::SurfaceTextRealization,
     /// Frame batches for this surface only.
     pub(crate) frame_batches: FrameBatches,

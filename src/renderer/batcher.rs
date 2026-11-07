@@ -52,7 +52,7 @@ use crate::core::paint::{
 use crate::core::scene::{
     Color, ImageTextureSource, LuminousContourNode, SceneNode, TextBackgroundSpan, ZIndex,
 };
-use crate::renderer::custom_render_prepare::CustomRenderPresentationBindings;
+use crate::renderer::custom_render_prepare::ImageOccurrenceRecorder;
 use crate::renderer::mesh_cache::{MeshCache, MeshCacheKey, PixelSnapMode};
 use crate::renderer::path::{
     Path, PathDebugMode, PathDraw, PathMesh, StrokeCap, StrokeJoin, StrokeParams,
@@ -821,10 +821,6 @@ impl FrameBatches {
 /// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
-    pub(crate) spatial_hud_images: Vec<(
-        crate::renderer::custom_render_pass::CustomRenderPresentationId,
-        u32,
-    )>,
     control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
     /// Flattened primitives collected during scene traversal
     primitives: Vec<FlatPrimitive>,
@@ -877,7 +873,6 @@ impl Batcher {
     /// Only `DrawPlanBuilder` within the renderer crate should create batchers.
     pub(crate) fn new() -> Self {
         Self {
-            spatial_hud_images: Vec::new(),
             control_subtree_order: None,
             primitives: Vec::new(),
             clip_stack: Vec::new(),
@@ -930,7 +925,6 @@ impl Batcher {
     pub(super) fn begin_frame(&mut self, scene_key: SceneKey) {
         self.control_subtree_order = None;
         self.primitives.clear();
-        self.spatial_hud_images.clear();
         self.clip_stack.clear();
         self.current_clip_state = ClipState::none();
         // SPEC-HAL-086 Stage 7: Clear scroll offset state
@@ -1973,8 +1967,9 @@ impl Batcher {
         scale_factor: f32,
         current_frame: u64,
     ) {
+        let mut target = None;
         for node in nodes {
-            self.flatten_node(node, mesh_cache, scale_factor, current_frame, None);
+            self.flatten_node(node, mesh_cache, scale_factor, current_frame, &mut target);
         }
     }
 
@@ -1985,11 +1980,11 @@ impl Batcher {
         scale_factor: f32,
         current_frame: u64,
         surface_id: SurfaceId,
-        presentation_bindings: &CustomRenderPresentationBindings,
+        recorder: &mut ImageOccurrenceRecorder<'_>,
     ) {
-        let target = Some((surface_id, presentation_bindings));
+        let mut target = Some((surface_id, recorder));
         for node in nodes {
-            self.flatten_node(node, mesh_cache, scale_factor, current_frame, target);
+            self.flatten_node(node, mesh_cache, scale_factor, current_frame, &mut target);
         }
     }
 
@@ -1999,7 +1994,7 @@ impl Batcher {
         mesh_cache: &mut MeshCache,
         scale_factor: f32,
         current_frame: u64,
-        target: Option<(SurfaceId, &CustomRenderPresentationBindings)>,
+        target: &mut Option<(SurfaceId, &mut ImageOccurrenceRecorder<'_>)>,
     ) {
         let first_primitive = self.primitives.len();
         let first_path = self.path_draws.len();
@@ -2077,57 +2072,50 @@ impl Batcher {
                     text_node.binding.clone(),
                 );
             }
-            SceneNode::Image(image_node) => {
-                let terminal = match (image_node.texture_source, target) {
-                    (ImageTextureSource::TargetBound(id), Some((surface, bindings))) => {
-                        bindings.canonical_over_neutral(id, surface)
-                    }
-                    _ => false,
-                };
-                let texture_id = match image_node.texture_source {
-                    ImageTextureSource::Registered(texture_id) => Some(texture_id),
-                    ImageTextureSource::Admitted(identity) => {
-                        self.add_admitted_image(
-                            image_node.rect,
-                            identity,
-                            image_node.uv_rect,
-                            image_node.tint,
-                            image_node.z_index,
-                        );
-                        None
-                    }
-                    ImageTextureSource::TargetBound(presentation_id) => {
-                        target.and_then(|(surface_id, bindings)| {
-                            bindings.resolve(presentation_id, surface_id)
-                        })
-                    }
-                };
-                if let Some(texture_id) = texture_id {
-                    let image_index = self.primitives.len();
+            SceneNode::Image(image_node) => match image_node.texture_source {
+                ImageTextureSource::Registered(texture_id) => self.add_image(
+                    image_node.rect,
+                    texture_id,
+                    image_node.uv_rect,
+                    image_node.tint,
+                    image_node.z_index,
+                ),
+                ImageTextureSource::Admitted(identity) => self.add_admitted_image(
+                    image_node.rect,
+                    identity,
+                    image_node.uv_rect,
+                    image_node.tint,
+                    image_node.z_index,
+                ),
+                ImageTextureSource::TargetBound(id) => {
+                    let Some((surface, recorder)) = target.as_mut() else {
+                        return;
+                    };
+                    let Some(resolved) = recorder.resolve_target_bound(id, *surface) else {
+                        return;
+                    };
+                    let binding = resolved.binding();
                     self.add_image(
                         image_node.rect,
-                        texture_id,
+                        binding.texture_id(),
                         image_node.uv_rect,
                         image_node.tint,
                         image_node.z_index,
                     );
-                    if self.primitives.len() > image_index && !terminal {
-                        if let (ImageTextureSource::TargetBound(id), Some((surface, bindings))) =
-                            (image_node.texture_source, target)
-                        {
-                            if bindings.spatial_hud(id, surface).is_some() {
-                                self.spatial_hud_images
-                                    .push((id, self.primitives[image_index].order_key));
-                            }
-                        }
-                    }
-                    if terminal {
-                        if let Some(primitive) = self.primitives.last_mut() {
+                    if let Some(primitive) = self.primitives.get_mut(first_primitive) {
+                        if binding.canonical_over_neutral() {
                             primitive.key.pipeline = PipelineId::CanonicalOverNeutral;
                         }
+                        primitive.key.control_subtree_order = Self::subtree_order_at_z(
+                            primitive.key.z_layer,
+                            &self.control_subtree_order,
+                        );
+                        resolved.record_inserted(scale_factor, primitive);
                     }
+                    // The receipt uses the same final order as the other leaf primitives.
+                    return;
                 }
-            }
+            },
             SceneNode::Clip(clip_node) => {
                 // SPEC-R-020 Stage 3: Pass rounded corners to push_clip
                 self.push_clip(clip_node.rect, clip_node.rounded);
@@ -2299,17 +2287,23 @@ impl Batcher {
         }
         if !is_container {
             for primitive in &mut self.primitives[first_primitive..] {
-                primitive.key.control_subtree_order = (primitive.key.z_layer
-                    < crate::core::paint::LAYER_OVERLAY)
-                    .then(|| self.control_subtree_order.clone())
-                    .flatten();
+                primitive.key.control_subtree_order =
+                    Self::subtree_order_at_z(primitive.key.z_layer, &self.control_subtree_order);
             }
             for path in &mut self.path_draws[first_path..] {
-                path.control_subtree_order = (path.z_index < crate::core::paint::LAYER_OVERLAY)
-                    .then(|| self.control_subtree_order.clone())
-                    .flatten();
+                path.control_subtree_order =
+                    Self::subtree_order_at_z(path.z_index, &self.control_subtree_order);
             }
         }
+    }
+
+    fn subtree_order_at_z(
+        z_index: u32,
+        order: &Option<Arc<[ControlSubtreeMember]>>,
+    ) -> Option<Arc<[ControlSubtreeMember]>> {
+        (z_index < crate::core::paint::LAYER_OVERLAY)
+            .then(|| order.clone())
+            .flatten()
     }
 
     /// SPEC-R-004 Stage 17: Emit debug overlay primitives for path visualization.

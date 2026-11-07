@@ -175,10 +175,6 @@ impl GradientVertex {
 /// - Surface-owned data never crosses into another surface's plan
 #[derive(Debug, Clone)]
 pub struct SurfaceSceneData {
-    pub(crate) spatial_hud_images: Vec<(
-        crate::renderer::custom_render_pass::CustomRenderPresentationId,
-        u32,
-    )>,
     /// Flattened primitives from this surface's scene.
     pub(crate) primitives: Vec<FlatPrimitive>,
     /// Path draws for this surface.

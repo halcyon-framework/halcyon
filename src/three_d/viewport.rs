@@ -1406,29 +1406,58 @@ impl Viewport3D {
         }
     }
 
-    pub(crate) fn prepare_spatial_hud_publication(
+    fn prepare_spatial_hud_publication(
         &mut self,
         metrics: &CustomRenderTargetMetrics,
-        texture_id: Option<u64>,
-    ) -> (Option<Arc<super::spatial_hud::PreparedHud3D>>, bool) {
+        outcome: &mut CustomRenderPreparationOutcome,
+    ) {
+        let texture_id = outcome
+            .presentation_binding()
+            .filter(|binding| !binding.canonical_over_neutral())
+            .map(|binding| binding.texture_id());
         let previous = self
             .targets
             .get(&metrics.surface_id)
             .and_then(|target| target.spatial_hud.clone());
         let prepared = texture_id.and_then(|id| self.qualified_spatial_hud(metrics, id));
         let Some(target) = self.targets.get_mut(&metrics.surface_id) else {
-            return (None, false);
+            return;
         };
-        let published = prepared.is_some();
+        let mut published = false;
+        if let Some(prepared) = &prepared {
+            match outcome.attach_spatial_hud_companion(Arc::clone(prepared), *metrics) {
+                Ok(()) => published = true,
+                Err(error) => target.spatial_hud_failure = Some(error),
+            }
+        }
         let was_published = std::mem::replace(&mut target.spatial_hud_published, published);
         if !published {
             target.spatial_hud = None;
         }
-        let changed = was_published != published
-            || prepared
+        outcome.front_publication_changed |= was_published != published
+            || published
+                && prepared
+                    .as_ref()
+                    .is_some_and(|new| previous.as_ref().is_none_or(|old| !Arc::ptr_eq(old, new)));
+
+        // Submitted work has its own Queue-retired program lease. This cache
+        // must not keep a program once the last sampled target is retired.
+        if self.spatial_hud_program.is_some()
+            && target
+                .hdr
                 .as_ref()
-                .is_some_and(|new| previous.as_ref().is_none_or(|old| !Arc::ptr_eq(old, new)));
-        (prepared, changed)
+                .and_then(|hdr| hdr.hud_depth())
+                .is_none()
+            && !self.targets.values().any(|target| {
+                target
+                    .hdr
+                    .as_ref()
+                    .and_then(|hdr| hdr.hud_depth())
+                    .is_some()
+            })
+        {
+            self.spatial_hud_program = None;
+        }
     }
 
     fn qualified_spatial_hud(
@@ -4607,7 +4636,7 @@ impl CustomRenderParticipant for Viewport3D {
             .pbr_coarse_timing
             .as_ref()
             .map(|_| std::time::Instant::now());
-        let result = (|| {
+        let mut result = (|| {
             #[cfg(feature = "render-audit")]
             cadence_audit::record_custom_preparation();
             self.current_prepared_surface = Some(metrics.surface_id);
@@ -4801,6 +4830,7 @@ impl CustomRenderParticipant for Viewport3D {
                     })
             });
         }
+        self.prepare_spatial_hud_publication(metrics, &mut result);
         result
     }
 }
