@@ -1597,3 +1597,146 @@ wire gates. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
 · [R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
 · [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
 · [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
+
+### 8.11 Sealed predecessor envelope source
+
+**Proposed / Inactive / Non-binding.** JC retains product authority. This section supplies the planning source
+for §8.10. Sections 1–5 and all existing legacy signatures, proofs and
+refusal semantics remain governing.
+[R024 immutable source law](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#715-immutable-mode-source-and-certificate-association)
+· [HAL370 independent revisions](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#42-independent-revision-laws)
+
+**Additive source seal.** The existing geometry checker and sealer keep
+one immutable fixed-scalar summary in the certified wrapper after
+complete independent validation. Bind it to the actual immutable source,
+original identity and capture, origin and mapped status, interpretation
+and proof revisions, checked roster and proof backing, and owner-recorded
+allocation identities and requested Layout charges. Record original and
+render vertex counts O and V, original and render element counts Eo and
+Er, raw signed corner count K, triangle count T, checked-frame count F,
+proof length L, index kinds and widths, immutable metadata byte length,
+finite verification-work upper receipt and requested Layout charge
+summaries. The existing Context registrar associates the sealed source
+with its actual resource provenance at registration. Per-triangle
+certificate identities and revisions stay in the fixed roster Arc,
+and exact proofs in the flat proof-byte Arc. The seal uses the one
+existing checker and Context owner. Caller and producer claims
+require independent HAL checks before sealing.
+[Current certified wrapper and seal](../../src/three_d/geometry.rs#L1637-L1649)
+· [Legacy cost and inventory](../../src/three_d/geometry_cpu.rs#L60-L126)
+· [Current registrar](../../src/three_d/pbr.rs#L860-L876)
+
+**Planning snapshot and envelope.** Before additive CPU preparation,
+the caller may obtain a planning-only immutable scalar snapshot on UI
+from the actual owning Context lease for an expected predecessor.
+Use the sealed source summary and the live Context issuer/family,
+kind, slot and generation associated with that lease. The snapshot
+may go stale and supplies no admission credential. Only inert
+qualification and scalar facts pass to preparation. The lease, live
+Context, Device, registry, Queue and GPU stay with their owners.
+This proposal selects no public ABI.
+[Inert issuer](../../src/three_d/context.rs#L438-L455)
+· [Controlled key](../../src/three_d/context.rs#L4472-L4491)
+· [Live source lease](../../src/three_d/pbr.rs#L879-L890)
+· [Registry lookup](../../src/three_d/context.rs#L5121-L5131)
+
+Preparation requires explicit checked finite CPU and exact-work ceilings
+and the caller's checked predecessor comparison envelope. For Some,
+bind the expected actual issuer/family/kind/slot/generation, logical
+original source identity and additive representation. Independently bound
+prior and next O/V/Eo/Er/K/T/F/L, index kind and width, fixed provenance
+metadata extent and owner-recorded Layout charge. Require a versioned
+maximum comparison work and poll bound, including both sources' actual
+spans under their checked limits. Price candidate scans and verification
+within the independent work ceiling. The next T supplies no bound on
+the prior. For None, explicitly seal absence and charge zero
+predecessor comparison work. Keep the effective mesh/Device limits
+snapshot of §8.7 separate from predecessor facts.
+[Effective limits](../../src/three_d/context.rs#L1838-L1840)
+· [HAL355 budget law](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#13-finite-budgets-and-device-limits)
+
+**Live gate.** At BEGIN, match actual predecessor presence to the
+envelope. For Some, acquire a fresh actual lease for the expected
+key. Check live family/kind/slot/generation, logical
+source/node/mesh/primitive, additive representation, sealed scalar
+counts, metadata and charges against the envelope. Use O(1) scalar
+and fixed inventory checks and recheck current Device and policy
+limits. Reject stale, withdrawn, foreign,
+over-budget, mismatched or unsealed prior sources before cloning
+predecessor CPU referents or dispatching successor work. Some never
+degrades to None. Pending retains the actual lease and escrow. The CPU
+job holds immutable source Arcs and the existing inert binding.
+FINISH rechecks live Context and Device, exact ticket and predecessor
+generation, cancellation and applicable limits. Without a lawful prior
+seal or checked envelope, non-None additive succession remains
+unsupported.
+[Current BEGIN and FINISH](../../src/three_d/geometry_cpu.rs#L347-L442)
+· [Pending escrow](../../src/three_d/context.rs#L1951-L1989)
+
+**Comparison span.** For each independently checked version i, use
+the following conservative single-pass field span with checked arithmetic.
+
+```text
+S_i = 36*O_i + J(Eo_i) + 16*K_i + 52*V_i + J(Er_i) + 4*V_i
+      + 56*T_i + L_i + 40*F_i + M_i
+```
+
+For each index stream J(E) is 0, 2E or 4E for Unindexed, U16 or U32.
+M_i separately bounds its immutable metadata extent. L_i obeys
+§8.9's proof lengths and actual byte caps. The 36-byte original
+field span includes the maximum UV/color data. The roster's
+56 bytes and each frame's 40 field bytes are logical widths. Count
+option presence, kinds, fixed scalar work, repeated reads, comparisons,
+copies, decoding and polls separately under versioned coefficients and
+checked bounds. This span alone supplies no complete work bound.
+The retained render source uses typed vertices. A bounded comparison
+must account for exact packed values without assuming a contiguous
+Vertex52 backing or invoking an unpolled full pack.
+[Typed and packed render source](../../src/three_d/geometry.rs#L246-L277)
+· [Current full pack](../../src/three_d/geometry.rs#L484-L503)
+· [Original fields](../../src/three_d/geometry.rs#L569-L582)
+· [Checked-frame fields](../../src/three_d/geometry.rs#L667-L674)
+
+Maintain §8.10's maximum of 256 actual compared/copied bytes between
+cancellation checks, including charged reads, decodes and scalars at
+their actual widths. Retain cursor and mid-field state, and price and
+check polls and exact copies. Opaque unbounded equality or copy cannot
+satisfy the bound. This is separate from Mode B's 256 counted limb
+operations. Legacy comparison and cancellation retain current semantics.
+[Current worker cancellation](../../src/three_d/geometry_cpu.rs#L328-L343)
+
+**Charge and authority.** Use only the owner-recorded logical requested
+allocation Layout including Arc header, element capacity, alignment,
+padding and explicit custody wrappers. The metric excludes allocator-private
+memory and RSS. The proof backing and roster are the only two new
+retained flat proof allocations. Keep existing source arrays and
+checked frames charged without a per-triangle proof graph. Distinguish
+input I_j, additional peak P_j, additional retained A_j and caller
+baseline B plus earlier retained R. B includes already charged input.
+Enforce checked `A_j <= P_j`, `I_j+P_j <= M` and `B+R+P_j <= M`.
+Success adds only A_j to R. Context independently reserves
+escrow for actual old, candidate, pending, in-flight and retiring
+overlap through last use. Deduplicate only proven backing aliases in
+the same charge scope.
+
+Keep §8.10's matrix. Legacy→legacy uses the existing contract. Both
+cross-format predecessor routes refuse. Additive→additive requires
+complete independent source, certificate and interpretation lineage.
+A standalone None requires full proof and Context admission.
+Capture-only succession and unproved ordinal reappearance remain
+unsupported under §8.10. TANGENT absence requires independent
+source evidence. Material, snapshot, structural and complete
+extension owners stay separate. Preserve R025 original
+faces and casters, R028's complete `1/510` domain, and R027 last-good,
+front and Queue custody.
+[R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
+· [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
+· [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
+
+**Open gates.** Versioned numerical work coefficients, visits and poll
+counts, actual requested Layout records and full peak/escrow phases,
+exact B cancellation proof and algorithm revisions still require
+independent selection and proof. This section establishes no work-fit
+receipt. Qualified Mikk pack provenance, Fabiana schema2 and coordinated
+R024/HAL370/HAL380 S1 remain open. The proposal grants no implementation
+or admission. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
