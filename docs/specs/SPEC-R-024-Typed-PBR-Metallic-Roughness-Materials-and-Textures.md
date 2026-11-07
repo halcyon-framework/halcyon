@@ -1007,17 +1007,18 @@ Fabiana’s existing prepared encoder and summary match that enum
 exhaustively. The new input
 would retain one certificate per original triangle, either an existing
 frame record or the explicitly selected class's typed eligibility and
-packed-frame proof. Bind original identity, source digest, all input and
-callback corners, producer and interpretation versions, derivation and
-checked render-corner output. Verify source identity, digest correspondence
-and complete input/callback coverage against the authenticated original
-capture. The digest alone does not establish callback truth. Use the
-existing independent HAL geometry checker and Context owner. Associate
-each raw zero with its exact zero-callback certificate before skipping
-its unit-direction check. Require all §18.4 exclusion proofs on a
-nonzero-class record before checking its derived frame. Both classes
-validate the packed geometric frame independently of Mode C's singularity
-branch. Counts and original/render mapping checks remain complete.
+packed-frame proof. For the mapped classes, bind original identity, source
+digest, all input and callback corners, producer and interpretation
+versions, derivation and checked render-corner output. Verify source
+identity, digest correspondence and complete input/callback coverage against
+the authenticated original capture. The digest alone does not establish
+callback truth. Use the existing independent HAL geometry checker and
+Context owner. Associate each raw zero with its exact zero-callback
+certificate before skipping its unit-direction check. Require all §18.4
+exclusion proofs on a nonzero-class record before checking its derived
+frame. Both classes validate the packed geometric frame independently of
+Mode C's singularity branch. Counts and original/render mapping checks
+remain complete.
 [Public frame alternatives](../../src/three_d/material_api.rs#L370)
 [Complete count check](../../src/three_d/geometry.rs#L1070)
 [Original/render correspondence](../../src/three_d/geometry.rs#L1809)
@@ -1088,8 +1089,18 @@ for A/B/C. This proposal selects no runtime fallback.
 
 ### 18.5 Invariants, refusal and future proof
 
-- **Original custody.** Retain original GLB bytes and complete original
-  attributes, indices and tangent capture under the source identity.
+- **Original custody.** Retain original GLB bytes, complete original
+  attributes and indices under the source identity. Retain every signed
+  callback result actually generated on a present-mapped source, including
+  the exact raw bits. Preserve any actual authored tangent. The separately
+  qualified branch with a genuinely absent normal role, no authored
+  TANGENT and no Mikk invocation or capture has an empty original signed
+  tangent stream.
+  Under the proposed private origin in [HAL380 §6](SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md#6-dual-class-complete-cpu-source-ingress-clarification),
+  every original triangle keeps §7.1.4's normal-only proof through the old
+  normal cone or certified packed unit-d projections at least `1/16`.
+  The finite PBR52 tangent/sign field remains unused structural padding
+  under §8.4.3 and supplies no original tangent evidence.
   Forbid fabrication of a tangent, triangle deletion, material or normal
   role substitution, an asset-name allowlist and automatic frame selection
   following refusal. The interpretation and certificate have their own

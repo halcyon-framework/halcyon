@@ -77,14 +77,10 @@ ADOPTED / ACTIVE / BINDING S1 for this narrow measured HAL-only geometry certifi
 
 ## 6. Dual-class complete CPU source ingress clarification
 
-**Proposed / Inactive / Non-binding.** PRIMARY Daedalus
-selected this proposal for review in
-`HAL380-DUAL-GEOMETRIC-MIKK-ADDITIVE-CPU-INGRESS-S1-INACTIVE-CLARIFICATION-01`.
-It coordinates [R024 §18](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#18-proposed-s1--two-source-qualified-geometric-rendering-classes)
-and [HAL370 §14](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-admission-of-two-derived-source-frames).
-Sections 1–5 govern as written. This appendix grants neither admission nor
-implementation authority. JC retains constitutional and product authority and
-final veto.
+**Proposed / Inactive / Non-binding.** This candidate includes the primitive-wide origin clarification and coordinates [R024 §18](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#18-proposed-s1--two-source-qualified-geometric-rendering-classes) and [HAL370 §14](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-admission-of-two-derived-source-frames).
+Sections 1–5 govern as written. This appendix grants neither admission nor implementation authority. The maintainer retains constitutional and product authority and final veto.
+
+The numbered prepared-source records used below are local notation for an inactive producer-format candidate. They are not current Halcyon public API types. Their required source, capture, byte-association and mathematical checks are stated in this appendix; independent producer qualification and format adoption remain separate open prerequisites.
 
 ### 6.1 Pre-Flight
 
@@ -193,6 +189,31 @@ no eligibility.
 · [Smooth candidate](../../src/three_d/geometry.rs#L1844-L1859)
 · [Existing C singularity check](../../src/three_d/geometry.rs#L1896-L1905)
 
+**Primitive-wide no-tangent origin.** Only the additive complete geometry
+CPU input may carry private `NotRequiredNoNormalRole` for a whole primitive.
+Require an unmapped geometry capture, producer-verified authored TANGENT
+absence from the exact original GLB/glTF, genuine absence of the original
+material normal role, no Mikk invocation or generated capture, and an
+empty original signed tangent stream.
+Bind those facts to the original source identity and revision, material
+assignment, primitive and occurrences, preserving all original attributes
+and order. At material association the existing HAL snapshot/material
+owner independently verifies the actual normal role against the retained
+current lease. A mapping flag or empty bytes alone establish neither
+absence fact. Refuse this origin if an authored tangent exists or a present
+normal role is invalid. Preserve the actual source in either case.
+
+Every original triangle retains the existing R024 §7.1.4 normal-only
+proof through the old normal cone or certified packed unit-d projections
+at least `1/16`. This origin excludes mapped A/B/C, Z and N evidence. Keep
+the finite, unused PBR52 tangent/sign field under R024 §8.4.3. It supplies
+neither an original signed tangent nor Mikk provenance. The same HAL
+checker, sealed worker and Context registrar own admission.
+[Original stream counts](../../src/three_d/geometry.rs#L1070-L1097)
+· [Normal-only proof](../../src/three_d/geometry.rs#L2047-L2069)
+· [Material role check](../../src/three_d/geometry.rs#L381-L403)
+· [Snapshot leases](../../src/three_d/snapshot.rs#L219-L238)
+
 ### 6.4 Shared derived frame and original source
 
 Both classes shall independently prove positive exact original face area,
@@ -256,6 +277,21 @@ Finish shall recheck the one-use ticket, live Context, Device, predecessor
 and cancellation before registration. No Context, Device, Queue or
 controlled GPU lease crosses into worker proof.
 
+For `NotRequiredNoNormalRole`, seal the origin and absence evidence with
+the exact original source identity and revision, interpretation and
+certificate generations and complete ordered original triangle and corner
+roster. Verify origin transitions and absence evidence independently in
+the existing successor check, including when differing origins skip the
+legacy tangent-bit comparison. Refuse stale or mismatched evidence and
+same-generation changes to origin or proof. Forbid old-front relabeling,
+source substitution and automatic promotion from a legacy DefaultMikk
+label with an empty stream. Charge evidence, copies and bounded worker
+verification in the additive preflight and fixed-cardinality Context
+inventory. Preserve exact legacy normal-only input, conversion and charge
+semantics. The absence-origin checks add no exact-rational Z/N work.
+[Current successor gate](../../src/three_d/geometry.rs#L1681-L1739)
+· [Legacy conversion](../../src/three_d/material_api.rs#L473-L507)
+
 Retain the full R025 original face and caster sequence, R028's entire
 original normal-domain proof and `1/510` bound, and current R027 radiance,
 FP16 Image, front and Queue requirements. The existing PBR52 and D-only
@@ -289,12 +325,14 @@ Independent S1 review and express adoption must coordinate R024
 §§7.1.1–7.1.2/§18, HAL370 §4.1/§14 and this HAL380 clarification of §§2 and
 2.1. Fabiana must separately qualify its provenance and adopt
 the closed prepared-source recipe and wire format for this source. The
-current encoder and prepared formats have their existing scope. Only
-after the respective S1 gates may separate HAL and Fabiana S2 units be
-authorized. Actual original-source and CPU checks, N1/N4 GPU and native
-execution, independent S3 review and JC physical appearance acceptance
-remain distinct gates. Source and prepared Inspector receipts must
-disclose derived shading and possible faceting.
+current encoder and prepared formats have their existing scope. Historical
+callback authentication, the exact-rational cost and implementation
+decisions under §7, and Fabiana wire and producer qualification remain
+independently unresolved. Separate HAL and Fabiana S2 units require
+their respective S1 gates. Actual original-source and CPU checks,
+N1/N4 GPU and native execution, independent S3 review and JC physical
+appearance acceptance remain distinct gates. Source and prepared Inspector
+receipts must disclose derived shading and possible faceting.
 
 **KOMPLEMENT 902.779.61 remains NOT ADMITTED.** The reported partition is
 1,492 A/B, 3 Z and 5 N candidates across 1,500 original triangles and

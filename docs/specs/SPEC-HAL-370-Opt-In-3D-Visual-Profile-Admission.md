@@ -603,6 +603,22 @@ affected structural and complete source association under §4.2.
 [Geometry verification](../../src/three_d/geometry.rs#L1742)
 [HAL380](SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md)
 
+**Primitive-wide genuine absence.** Under the proposed additive HAL380
+input, bind the private `NotRequiredNoNormalRole` origin and producer
+absence evidence to the exact original source identity and revision,
+material assignment, primitive and occurrences, interpretation and
+certificate generations and full original triangle roster. The producer
+verifies authored TANGENT absence and records that the original capture
+used no Mikk invocation or generated output. The original signed tangent
+stream is empty. The existing HAL snapshot/material owner
+independently checks genuine normal-role absence against the retained
+current material lease for each association. An invalid present normal
+role, a mapping flag or empty bytes cannot establish absence. Keep the
+existing normal-only proof and inert PBR52 field. Retain all actual
+mapped signed results under their unchanged source requirements.
+[Additive origin](SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md#63-callback-evidence-and-class-eligibility)
+[Leased material association](../../src/three_d/snapshot.rs#L219-L238)
+
 PBR52, D-only 52+12 face expansion, Material64, all groups and the
 Device/Queue ABI keep their existing meaning. R025 receives the same
 nondegenerate original geometric faces in the same order, with the same
@@ -623,6 +639,8 @@ Bind the unchanged original GLB and SourceBinding to the typed derived recipe. P
 Preserve original lineage and account for each class in the prepared summary. Existing recipes retain their exact meaning. This proposal assigns no wire discriminant or parser permission.
 Ordinary prepared opening would consume the qualified immutable recipe and existing HAL checks without Mikk regeneration or implicit producer authority. Private wire records are withheld.
 
+Fabiana’s proposed original no-normal-role source claim remains Proposed / Inactive. Prepared use requires independent Fabiana wire adoption and producer provenance, followed by the same HAL origin and material-association checks. The proposed wire encoding is withheld.
+
 **Preserved invariants.** Every selected triangle has the exact original
 source and verified packed interpretation. All archive, derived,
 certificate, staging and live/retiring charges belong to the existing
@@ -635,8 +653,9 @@ normal-role removal, another renderer or new Device capability.
 the reported 1,492/3/5 candidate partition of the complete original
 roster and its evidence gaps. The gates are separate.
 
-1. **S1.** Independently review and adopt the exact coordinated R024 and
-   HAL370 text before treating either interpretation as binding.
+1. **S1.** Independently review and adopt the exact coordinated R024,
+   HAL370 and HAL380 §6 text before treating either mapped interpretation
+   or the primitive-wide origin as binding.
 2. **S2.** Separately authorize the HAL checker, producer-side proof
    generation and render packing in their respective owner scopes.
    Verify complete source, host, Device and resource checks.
