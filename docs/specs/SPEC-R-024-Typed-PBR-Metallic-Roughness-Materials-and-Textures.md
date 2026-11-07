@@ -890,12 +890,15 @@ External references are primary-source terminology/math/layout evidence ONLY: [K
 
 Current disposition: selected proposed architecture and exact ideal proof complete for independent review; producer/code/parent/backend/native conformance NOT established. No self-acceptance or R-025 successor.
 
-## 18. Proposed S1 — source-qualified canonical-Mikk-zero geometric rendering frame
+## 18. Proposed S1 — two source-qualified geometric rendering classes
 
-**Proposed / Inactive / Non-binding.** On 2026-11-07 PRIMARY Daedalus
-selected this exact profile for drafting
-under `HAL-R024-CANONICAL-MIKK-ZERO-DECLARED-GEOMETRIC-SOURCE-FRAME-S1-DRAFT-01`.
-This appendix and [HAL370 §14](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-canonical-mikk-zero-derived-source-admission)
+**Proposed / Inactive / Non-binding.** On 2026-11-07 the delegated architectural reviewer
+selected the zero-callback class
+for drafting under
+`HAL-R024-CANONICAL-MIKK-ZERO-DECLARED-GEOMETRIC-SOURCE-FRAME-S1-DRAFT-01`.
+`HAL-R024-DUAL-GEOMETRIC-SOURCE-CLASSES-S1-DRAFT-02` adds the separately
+declared nonzero class in §18.4 for review.
+This appendix and [HAL370 §14](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-admission-of-two-derived-source-frames)
 await independent coordinated adoption. JC retains product authority and final
 veto. Existing binding text governs. S2, S3 and S4 require separate authority
 and evidence.
@@ -917,7 +920,12 @@ neither a unit tangent nor that witness.
 [Original tangent gate](../../src/three_d/geometry.rs#L1775)
 [Mode C witness gate](../../src/three_d/geometry.rs#L1884)
 
-### 18.2 Proposed immutable source admission
+Five additional 902.779.61 triangles are reported to have nonzero canonical
+outputs outside A/B/C. They remain outside the zero-callback class. Full
+original admission cannot follow from qualifying the zero-callback class
+alone. See the candidate roster and evidence boundary in §18.5.
+
+### 18.2 Proposed zero-callback source class
 
 `PbrDefaultMikkZeroGeometricFrameV1` would be an explicit per-triangle
 producer-authored rendering interpretation for a present normal role and
@@ -948,18 +956,21 @@ Retain the complete `PbrOriginalGeometry3D.signed_tangents` count. Never
 normalize an admitted exact-zero raw record or replace it with the rendered
 tangent. This limited exception would apply only to the exact zero corners
 covered by the independently checked certificate for this interpretation.
-All other original and packed validations still apply. Triangles with
-nonzero canonical outputs continue to use their independently qualified
-existing A/B/C frames. A present invalid authored TANGENT, missing or
-malformed callback, nonfinite component, invalid sign, unqualified source
-identity, nonzero-only input claimed as this interpretation, degenerate
-geometry or singular UV refuses. All original triangles remain in order
-with their original winding, indices and material lineage.
+All other original and packed validations still apply. For triangles with
+nonzero canonical outputs, the current A/B/C routes apply. The distinct
+proposed class in §18.4 has its own declaration and proof. Refuse a
+present invalid authored TANGENT, missing or malformed callback,
+nonfinite component, invalid sign, unqualified source identity,
+nonzero-only input claimed as this interpretation, degenerate geometry
+or singular UV. All original triangles remain in order with their
+original winding, indices and material lineage.
 
-### 18.3 Derived frame and compatibility
+### 18.3 Shared derived frame and CPU evidence
 
-Use §7.1.3's exact local-source construction and outward checks for the
-geometric frame, including its bitangent orientation test.
+Both proposed classes use §7.1.3's exact local-source construction and
+outward checks for the geometric frame, including its bitangent
+orientation test. The three positions and UVs are the ordered original
+local binary32 values interpreted as exact reals.
 
 ```text
 e1 = p1 - p0, e2 = p2 - p0
@@ -984,28 +995,98 @@ unresolved enclosures and mismatched positions, UVs, colors, packed
 directions or signs. Retain the original smooth normals and raw Mikk bits
 separately. Seam expansion may duplicate render vertices with exact
 original corner associations. The source and Inspector receipt must
-disclose the derived frame and potential faceting. Visual equivalence to
-authored smooth shading remains unproved.
+disclose the selected class, the derived frame and possible faceting or
+changed normal-map appearance. Visual equivalence to authored smooth
+shading remains unproved.
 
-The proposed dedicated typed certificate belongs in an additive CPU input
-for this interpretation. Keep the existing public descriptor, source
-literals and exhaustive `PbrFrameCertificate3D` alternatives intact.
+The proposed per-triangle certificates belong in an additive CPU input
+with distinct variants for the zero and nonzero classes. Keep
+`PbrGeometryDescriptor3D`, existing source literals and the exhaustive
+`PbrFrameCertificate3D` alternatives intact.
 Fabiana’s existing prepared encoder and summary match that enum
 exhaustively. The new input
-would retain one typed certificate per original triangle and distinguish
-existing frame records from this profile's raw-zero and packed-frame proof.
-It must bind the exact raw corner records, derivation/version and checked
-render-corner output. Preserve the same independent HAL geometry checker
-and Context owner for both paths. The checker must associate each raw zero
-with its exact typed proof before skipping its unit-direction check, and
-must validate the derived frame without Mode C's smooth singularity branch.
-Current count and original/render mapping checks remain complete.
+would retain one certificate per original triangle, either an existing
+frame record or the explicitly selected class's typed eligibility and
+packed-frame proof. Bind original identity, source digest, all input and
+callback corners, producer and interpretation versions, derivation and
+checked render-corner output. Verify source identity, digest correspondence
+and complete input/callback coverage against the authenticated original
+capture. The digest alone does not establish callback truth. Use the
+existing independent HAL geometry checker and Context owner. Associate
+each raw zero with its exact zero-callback certificate before skipping
+its unit-direction check. Require all §18.4 exclusion proofs on a
+nonzero-class record before checking its derived frame. Both classes
+validate the packed geometric frame independently of Mode C's singularity
+branch. Counts and original/render mapping checks remain complete.
 [Public frame alternatives](../../src/three_d/material_api.rs#L370)
 [Complete count check](../../src/three_d/geometry.rs#L1070)
 [Original/render correspondence](../../src/three_d/geometry.rs#L1809)
 [Packed lower bound check](../../src/three_d/geometry.rs#L2029)
 
-### 18.4 Invariants, refusal and future proof
+### 18.4 Proposed nonzero canonical Mikk class outside A/B/C
+
+`PbrDefaultMikkNonzeroOutOfDomainGeometricFrameV1` would be an explicit
+producer-selected source shading interpretation for an original mapped
+triangle with positive exact area, nonzero original UV determinant, and
+genuine glTF TANGENT absence. Require the same authenticated complete
+pinned default-Mikk input and callback provenance as §18.2. All three
+original xyz vectors must be finite and nonzero, each with exact w of
+`-1` or `+1`. Preserve the original smooth NORMAL and every signed Mikk
+bit, independently of the derived frame. Require all three proofs below
+for the same triangle. Bind the raw vectors and the actual normalized
+and packed smooth candidates to the same source and checked §7.1.1
+normalization/packing revision. The packed smooth candidate used in
+these proofs is the source's smooth interpretation before derivation.
+
+1. **Outside Mode A.** For at least one required original unit normal
+   or tangent cone comparison from §7.1.2, prove a strict outward upper
+   bound below `3/4` on the dot with its corresponding qualified
+   original `N_face` or `T_uv`. An unresolved lower bound or an
+   unsuccessful attempt to prove sufficiency does not establish exclusion.
+2. **Outside Mode B.** For the actual packed smooth triples, form all
+   nine exact cross products `c_ij = N_i × T_j`, including the off-diagonal
+   pairs. Supply exact rational weights for the full set, with
+   `w_ij >= 0` and `sum(w_ij) = 1`. Record the complete positive support
+   and every zero weight. Let `q = sum(w_ij * c_ij)` and `d² = q·q`.
+   Verify all nine exact KKT inequalities `q·(c_ij - q) >= 0` and
+   equality at each positive support weight. The inequalities extend
+   to the whole convex hull and certify q as its closest point to zero.
+   Require the strict exact upper certificate `d² < 1/256`. For every
+   unit b, `min_ij(b·c_ij) <= b·q <= sqrt(d²) < 1/16`. Thus no unit
+   separator meets Mode B on that exact packed smooth candidate.
+3. **Outside Mode C.** Prove strict homogeneous separation through
+   the origin for the normal and both signed tangent hull families.
+   Check this separately on the original nonzero directions and on
+   the actual normalized and packed smooth triples. Positive exact
+   normalization preserves the original generated cones. For each
+   domain, let `N_i` and `T_j` denote that domain's three normal and
+   three tangent vectors. For each `s` in `{+1,-1}`, bind a finite
+   nonzero separator `a_s` with a strictly positive outward lower
+   bound for every `a_s·N_i` and every `-a_s·(s*T_j)`. These bounds
+   cover all three vertices of each hull and hold on their convex
+   combinations and preserve sign on positive multiples. The two
+   signed tests exclude common nonzero rays for parallel and
+   antiparallel directions in both domains. The choice of `s` is
+   independent of the original tangent.w handedness. Affine
+   separation of unscaled hull points alone does not prove exclusion.
+
+Apply the same exact original POSITION/UV F/U/H derivation and
+bit-identical packed Fp/Up/H and nine-pair `1/16` proof from §18.3.
+The output retains every original triangle, position, UV, color, index,
+winding, material and R025 face/caster association. This class changes
+the rendered frame and requires the same explicit source and Inspector
+disclosure. A missing, unresolved or mismatched proof refuses. A failed
+heuristic search, partial support enumeration, rounded residual,
+asset-name or triangle-index allowlist, and automatic fallback carry
+no eligibility.
+
+Binding §7.1.2's three-mode rule and “no fourth guessed frame” require a
+narrow express later amendment, coordinated with HAL370 §4.1, to admit
+these named producer-authored classes. A/B/C alone cannot authorize
+them. Keep the prohibition on guessed frames and all current rules
+for A/B/C. This proposal selects no runtime fallback.
+
+### 18.5 Invariants, refusal and future proof
 
 - **Original custody.** Retain original GLB bytes and complete original
   attributes, indices and tangent capture under the source identity.
@@ -1021,30 +1102,51 @@ Current count and original/render mapping checks remain complete.
   view-driven producer work.
 - **Bounded publication.** Check counts, certificate bytes/work, retained
   original and render copies, seam expansion, source/mapping/producer and
-  Context generations, actual Device/target and current radiance. Charge
-  all old/current/pending/in-flight ownership. Refuse invalid or exhausted
-  candidates before writes. Publish a complete successor under §§9–10
+  Context generations, actual Device/target and current radiance. Bound
+  exact rational work and temporary proof storage under the existing
+  policy. Charge all old/current/pending/in-flight ownership. Refuse
+  invalid or exhausted candidates before writes. Publish a complete successor under §§9–10
   and R027, with the exact compatible old front on refusal and normal
   incompatible withdrawal and Queue-safe retirement. Forbid partial
   publication, source relabeling and a silent fallback.
 
-The first proposed positive fixture is the exact original 902.779.61,
-one primitive with 1,500 nondegenerate original triangles and 4,500 corner
-occurrences. Independently check its complete 18,195,799-cell R028 proof
-and reported lower bound `0.00271744349 > 1/510`. Reproduce the original
-refusal and the raw triangle 151 corner 0 bits. Verify every original
-input, finished output and certified derived triangle, including the
-other retained A/B/C triangles. Exercise independent nondegenerate
-geometry and both UV orientations, all-zero positions, other zero-area
-geometry and zero-UV negatives, missing, forged, authored, nonfinite,
-invalid-sign and nonzero-only callback cases, altered corner mapping
-and packed frame, and invalid source, capacity or stale Context. Keep
-the valid original Poly Haven sofa and desk and original Vera controls.
+**KOMPLEMENT 902.779.61 is NOT ADMITTED.** The reported original has one
+primitive with 1,500 triangles and 4,500 original indexed corner
+occurrences. The candidate partition is 1,492 A/B, three zero-callback
+candidates and five nonzero-class candidates. The following values are
+reported approximations to exact Mode B squared optima.
 
-After separate engineering authority, require actual N1/N4 source-qualified
-PBR and Direct/Mask, seam, cull and off-camera shadow controls, registered
-current FP16 Image, refusal with an original compatible front and Queue
-retirement. Prove the prepared Inspector route only after the independent
-Fabiana recipe adoption in HAL370 §14. This appendix records supplied
-source observations and prospective proof obligations. No source
-execution, GPU/native acceptance or S2 grant follows.
+| Original triangle | Original indices | Reported d² |
+|---:|---|---:|
+| 254 | `[264,263,312]` | 0.00169490832043718 |
+| 255 | `[312,313,264]` | 0.00198687356044944 |
+| 256 | `[314,312,263]` | 0.00168159873947262 |
+| 258 | `[268,264,313]` | 0.00065754309713464 |
+| 259 | `[313,315,268]` | 0.00115651161857412 |
+
+These numbers are below `1/256 = 0.00390625`. The reported five
+derived-frame nine-pair minima are about 0.99999998 or higher, with
+`H = -1` matching the reported Mikk sign. The reported complete R028
+proof has 18,195,799 cells and lower bound `0.0027174434928823456 > 1/510`.
+These are supplied evidence, not independently reproduced.
+The exact rational receipts are unavailable in the current Halcyon
+workspace. The decimal table cannot establish support, KKT, A/C exclusion
+or actual packed-frame proof. Verify the original rational receipts
+against the authenticated source and exact packed bits before claiming
+any of the five exclusions. These triangle IDs are proof locators.
+
+After separate authority, reproduce the original refusal and triangle 151
+corner 0 bits, verify all source inputs and outputs and the full
+partition, and cover independent nondegenerate geometry and both UV
+orientations. Include zero/nonzero cross-class mismatch, all-zero
+positions, zero area and UV, missing, forged, authored, nonfinite and
+invalid-sign callbacks, failed or incomplete A/B/C exclusions, wrong
+corner mapping or packed frame, stale Context and capacity refusal.
+Include a B bound at equality and a missing off-diagonal KKT inequality.
+For C, cover parallel and antiparallel counterexamples in either domain.
+Prove actual N1/N4 source/CPU/GPU and registered FP16 Image with
+Direct/Mask, seams, culling, complete off-camera shadows, compatible
+old front and Queue retirement. Keep the valid original Poly Haven
+sofa and desk and original Vera controls. Record native test results
+separately and gate prepared Inspector work and JC appearance review
+under [HAL370 §14](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-admission-of-two-derived-source-frames).

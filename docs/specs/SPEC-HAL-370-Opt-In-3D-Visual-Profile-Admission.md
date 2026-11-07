@@ -549,37 +549,53 @@ Current result is the exact coordinated source-domain Revision02 integrated as S
 
 **HAL-370 remains Adopted / Binding [S1]; expanded inputs are NOT implemented/qualified by this adoption; old private S2 acceptance is scope-limited; S3/S4 CLOSED. JC retains veto.**
 
-## 14. Proposed S1 — coordinated canonical-Mikk-zero derived source admission
+## 14. Proposed S1 — coordinated admission of two derived source frames
 
-**Proposed / Inactive / Non-binding.** PRIMARY Daedalus
-selected this draft on 2026-11-07 in
+**Proposed / Inactive / Non-binding.** Independent architectural review selected the zero-callback draft
+on 2026-11-07 in
 `HAL-R024-CANONICAL-MIKK-ZERO-DECLARED-GEOMETRIC-SOURCE-FRAME-S1-DRAFT-01`.
-[R024 §18](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#18-proposed-s1--source-qualified-canonical-mikk-zero-geometric-rendering-frame)
+`HAL-R024-DUAL-GEOMETRIC-SOURCE-CLASSES-S1-DRAFT-02` adds a second
+separately declared class for review.
+[R024 §18](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#18-proposed-s1--two-source-qualified-geometric-rendering-classes)
 and this appendix require an independent coordinated adoption. Existing
 authority, JC's veto, and the separate S2, S3 and S4 gates remain in force.
 
 ### 14.1 Proposed qualification of §4.1
 
-Within the existing unlinked opt-in writer, only the explicitly selected
-`PbrDefaultMikkZeroGeometricFrameV1` source interpretation would qualify
-the A/B/C-only and nonzero-original-tangent statements in §4.1. Apply that
-qualification only to complete certified original mapped triangles with
-positive exact area and nonzero original UV Jacobian, genuine source
-TANGENT absence and authenticated complete pinned default Mikk results
-containing an exact-zero xyz at an associated corner. Keep every original
-attribute, index, triangle, raw signed callback and immutable source
-identity. Qualify the actual constant packed Fp/Up/H on the same original
-corners under R024 §18. The renderer consumes already verified derived
-directions. No new shader flag, tangent repair, frame fallback or relaxed
-validity for other source classes is selected.
+Within the existing unlinked opt-in writer, the two named producer
+declarations would qualify §4.1 and require express later coordination
+with R024 §7.1.2's binding A/B/C and “no fourth guessed frame” rule.
+Their inputs are complete original mapped triangles with exact positive
+area, nonzero original UV determinant, genuine TANGENT absence and
+authenticated complete pinned default-Mikk results.
+
+- `PbrDefaultMikkZeroGeometricFrameV1` requires an exact-zero xyz vector
+  at a verified original corner. Retain the raw signed bits and apply
+  the §4.1 nonzero-tangent exception only to the proven zero.
+- `PbrDefaultMikkNonzeroOutOfDomainGeometricFrameV1` requires three
+  finite nonzero signed original vectors and all R024 §18.4 proofs.
+  Require strict exclusion from the sufficient A cone, exact full
+  support weights and all nine KKT inequalities with `d² < 1/256`
+  for B, and positive outward separation from both signed tangent
+  hulls in both original and actual packed smooth domains for C.
+
+Keep every original attribute, index, triangle, raw signed callback
+and immutable source identity. Qualify the same original POSITION/UV
+geometric F/U/H, actual bit-identical packed frame and all nine
+outward `1/16` bounds for both classes. The renderer consumes already
+verified directions. The proposal preserves A/B/C, the prohibition on
+guessed frames, and explicit producer selection and disclosure of
+derived shading. Shader flags, repair, automatic fallback and relaxed
+validity for other source classes are forbidden.
 
 The typed addition is CPU source evidence at the existing geometry owner.
-It must distinguish the zero-output proof and derived frame from all
-original data and existing A/B/C or genuine-absence certificates without
-changing the existing public descriptor or frame enum. Independently
-verify complete source/corner counts, origin and callback coverage,
-derivation and actual packed bytes before admission. Use the HAL380
-bounded CPU verification and Context registration boundary, with the
+Require distinct per-triangle variants for zero versus nonzero exclusion,
+with the original data and existing A/B/C or genuine-absence records
+separate. Preserve the existing exhaustive public frame enum and geometry
+descriptor and the current Fabiana encoder. Independently verify
+source identity/digest association, complete counts and callback coverage,
+eligibility, derivation and actual packed bytes before admission. Use the
+HAL380 bounded CPU verification and Context registration boundary, with the
 existing owner, cancellation and complete immutable successor checks.
 The original digest, producer, interpretation, certificate and geometry
 generation remain distinct. A changed interpretation advances the
@@ -603,8 +619,8 @@ linked-writer exclusion, target/front law and zero-view behavior apply.
 ### 14.2 Prepared source and future gates
 
 Fabiana would need to adopt its prepared-recipe extension independently before ordinary prepared inspection.
-Bind the unchanged original GLB and SourceBinding to the typed derived recipe. Preserve exact render/corner association, all original records including raw zeros, and pinned callback provenance. Keep the distinct typed per-triangle evidence.
-Preserve original lineage and account for the distinct frame in the prepared summary. Existing recipes retain their exact meaning. This proposal assigns no wire discriminant or parser permission.
+Bind the unchanged original GLB and SourceBinding to the typed derived recipe. Preserve exact render/corner association, all original records including raw zeros, and pinned callback provenance for the mapped classes. Keep the distinct typed per-triangle evidence.
+Preserve original lineage and account for each class in the prepared summary. Existing recipes retain their exact meaning. This proposal assigns no wire discriminant or parser permission.
 Ordinary prepared opening would consume the qualified immutable recipe and existing HAL checks without Mikk regeneration or implicit producer authority. Private wire records are withheld.
 
 **Preserved invariants.** Every selected triangle has the exact original
@@ -615,12 +631,27 @@ last-good on typed refusal and incompatible withdrawal. Forbid stale
 source or frame substitution, partial front publication, source repair,
 normal-role removal, another renderer or new Device capability.
 
-**Proof remains open.** Separately qualify the exact original source and
-its complete triangle roster, signed callback capture and R028 proof,
-then the complete host/Device/resource checks and actual N1/N4
-Direct/Mask/culling/coverage and registered FP16 Image. Retain valid
-original assets and existing ordinary controls. Verify prepared and
-native inspection with original-versus-derived disclosure only after
-the respective owner adoption and execution. Physical JC review
-and visual equivalence remain separate. This appendix grants no work
-beyond the documentary proposal.
+**KOMPLEMENT 902.779.61 remains NOT ADMITTED.** R024 §18.5 records
+the reported 1,492/3/5 candidate partition of the complete original
+roster and its evidence gaps. The gates are separate.
+
+1. **S1.** Independently review and adopt the exact coordinated R024 and
+   HAL370 text before treating either interpretation as binding.
+2. **S2.** Separately authorize the HAL checker, producer-side proof
+   generation and render packing in their respective owner scopes.
+   Verify complete source, host, Device and resource checks.
+3. **S3.** Independently qualify the supported source and backend scope
+   from real source, CPU and N1/N4 GPU evidence, including Direct,
+   Mask, culling, coverage, registered FP16 Image and lifetime controls.
+   Keep valid original Poly Haven sofa and desk and ordinary Vera
+   controls. Record actual native tests separately under §7's native
+   gate, including the exact source, target, frame and registration.
+4. **Prepared Inspector.** Independent Fabiana producer/wire adoption and separate
+   engineering and same-source proof are required for the prepared
+   route. Disclose the original versus derived shading.
+5. **S4 and JC.** Apply the existing native and quality gates and obtain
+   JC's separate appearance acceptance. Source proof or native test
+   execution alone cannot establish the appearance result.
+
+All gates for these proposed classes remain unmet. This appendix records
+a proposal for review.
