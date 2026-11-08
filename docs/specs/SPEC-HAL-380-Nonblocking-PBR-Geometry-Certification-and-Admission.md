@@ -2345,3 +2345,153 @@ HAL380 binding adoption and asset verification remain separate. The
 final-Context escrow source conformance is closed in §4. This appendix
 executes no tests and grants no S2 or native admission.
 **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
+
+### 8.16 Mode B numeric work and cancellation ceiling
+
+**Proposed / Inactive / Non-binding.** JC retains final authority.
+The bound covers one N triangle's exact B proof on the specified future
+verifier revision. The installed geometry verifier is Legacy under §§1–5.
+Implementation, physical CPU timing, an executable-work receipt and whole-request
+acceptance require separate evidence.
+
+**Arithmetic and custody.** Follow §§7.2–7.4 and §8.3. Bind the nine ordered
+nonnegative weights to the checked packed smooth source and require exact sum
+one. Compare all nine KKT sides `D·T_i ≥ S`, with equality on positive support.
+Require `S < D²·2^588`, giving strict `d² < 1/256`. Nine narrow GCDs verify
+the weights. Require zero remainders on the nine E_i divisions and, for
+positive S, use one wide GCD and two further zero-remainder divisions.
+Canonical length and byte equality to the computed reduced pair prove stored
+d² reducedness without a tenth narrow GCD. Zero S uses canonical `0/1`.
+Ten R43 pairs have 40 prefix bytes and at most 10,240 operand bytes. Computed
+quotients may reach 9,355 and 9,291 bytes. Check their lengths first and compare
+each matching operand's at most 512 bytes by extraction from its computed limbs.
+
+Use one active B proof. The named arena in §7.4 holds 16,024 u64 magnitude
+limbs (128,192 bytes), including the four guarded slots. Carry the running
+weight sum beside E_i quotient and remainder. Keep S and Δ while reusing
+two slots for the wide GCD copies. Keep the restored factor separately, then
+reuse those slots for one quotient and remainder at a time. Signs, cursors,
+headers, alignment, requested Layout and other live buffers are separate.
+The witness uses bounded in-place passes without extra full-width copies,
+a bigint library, replay, a quotient encoding buffer or per-triangle proof Arcs.
+[Work ceilings and reduction](#73-verified-work-ceilings-and-stored-distance-reduction)
+· [Arena lifetimes](#74-arena-lifetime-and-bounded-class-work)
+· [R43 grammar](#89-canonical-two-arc-private-proof-grammar)
+
+**Counted direct passes.** Each explicit typed u64/u128 load, store,
+arithmetic, bit, shift, multiply, carry, relation, branch, cursor, index or
+guard operation costs one abstract unit. A checked read/write costs at most
+five, including the bounds relation and branch, stride and address arithmetic,
+and the access. Padded reads cost at most eight and loop advance costs at most
+three, including its continuation test and branch. Per position, clear costs
+at most eight, copy 16, trim 10, one-bit shift 18, equal-length descending
+compare 17, padded compare 23 and a direct add or borrow/subtract pass 34.
+
+The schoolbook MAC shares the checked result address across its read and
+write. Indexing, factor reads, result access, arithmetic and loop control
+take at most `1+10+6+10+3=30` units. Its u128 product plus old digit and
+carry is at most `2^128−1`. Clear each product result before reuse and count
+its final scan and row carry. For opposite signs, compare magnitudes before
+subtracting in place and trimming, within `(17+34+10)w` plus fixed guards.
+Widths are those verified for each call.
+Compare the signed KKT sides directly. Each restoring round shifts R, compares
+it to the divisor in descending order through the low limb when needed,
+conditionally subtracts, updates the quotient bit and trims. Each GCD round
+checks parity, zero and length, then halves one or both even values or orders,
+subtracts and halves the larger odd value. Each nonterminal round decreases the
+combined bit length. Charge the shared-factor counter and trim in the round
+and restore the common power of two once at the end. A shift, padded compare,
+subtract and trim cost at most `(18+23+34+10)w`. The two-shift GCD path costs
+at most `2(18+10)w`. Both round witnesses fit `85w+128`, including fixed
+controls. The former division rate `16w+8` fails on the full-width narrow
+shift, compare and subtract path.
+
+| Lane | Selected envelope | Units |
+| --- | --- | ---: |
+| 138 schoolbook products | 32 × 5,163,588 MACs + 16 × (55,565 init + 55,565 scan + 46,206 row carries) + 512 × 138 | 167,822,848 |
+| 93 signed add/sub calls | 64 × 40,779 positions + 512 × 93 | 2,657,472 |
+| 11 ordered comparisons | 24 × 12,277 positions + 256 × 11 | 297,464 |
+| Restoring division | `D(w)=128w+1024`, 331,776 rounds at 65 limbs and 149,164 at 1,162 | 25,438,915,584 |
+| Binary GCD | `G(w)=192w+1024`, 73,728 rounds at 64 limbs and 149,164 at 1,170 | 34,642,412,032 |
+| **Arithmetic subtotal** | | **60,252,105,400** |
+
+**B-only setup and terminal work.** Count the bounded loop bodies and their
+fixed guards as follows. Clears and copies cover the actual selected reuse
+passes. The wide shift rows include output word/bit addressing, at most two
+padded reads, writes and trim. Terminal matching extracts computed bytes
+directly and counts each stored byte read and comparison.
+
+| Work | Counted span and fixed charges | Units |
+| --- | --- | ---: |
+| R43 framing, checked spans and canonicality | 10 pairs × (2 × 64 + 32) | 1,600 |
+| Nine weight decodes | 9,216 bytes × 16 + 1,152 words × 24 | 175,104 |
+| 18 binary32 lifts | 18 × 64, with at most two writes per lifted coordinate | 1,152 |
+| Named slot metadata | 82 × 32 + 32 | 2,656 |
+| Arena, quotient/remainder, sum and T clears | 8 × (16,024 + 10,425 + 577 + 9 × 594) + 16 × 33 | 259,504 |
+| D seed/copy-back and narrow/wide GCD copies | 16 × (2,880 + 3,492) + 32 × 29 | 102,880 |
+| Quotient trim and exact zero remainder | 10 × (7,516 + 2,909) + 32 × 22 | 104,954 |
+| Numerator and reduced result bit lengths | 13 × (64 × 4 + 32) | 3,744 |
+| Threshold, Δ and common-factor shifts | 3 × (1,162 × 48 + 64) | 167,520 |
+| Stored quotient equality | 1,024 bytes × 24 + 2 × 32 | 24,640 |
+| Narrow terminal GCD checks | 9 × 24 | 216 |
+| Outer entry/dispatch | 263 arithmetic calls × 64 | 16,832 |
+| B record allowance and exit scalars | 3 × 32 | 96 |
+| **Tail subtotal** | | **860,898** |
+
+The 10,425 division clear positions are 9 × (576 + 65), (1,170 + 1,162)
+and (1,162 + 1,162). The terminal checks visit 7,516 quotient positions and
+2,909 remainder positions. Each E_i is trimmed before applying its 512-limb
+multiplication bound. Lift exactly the 18 packed components into the named
+slots. The 27 cross numerators are the 54 products and 27 differences
+already charged in the arithmetic lanes. Keep other width, sign, length and
+cursor checks in their priced loops and scalar groups.
+
+**Cancellation and total.** The core is `C = 60,252,966,298`. One carried
+counter counts every core operation, including scalar decode and byte
+comparison, and costs at most five units per tick (load, decrement, store,
+test, branch). Check after each completed 256 core operations and force checks
+at B entry, after each of ten pair records, and at the common normal or early
+exit. Reset only at a check. Carry the count across adjacent passes and inside
+each MAC. Hold the cursor, operands, carry, borrow, quotient/remainder and GCD
+state through the check without replay. Counting all core operations also bounds
+each interval to 256 actual limb primitives.
+
+The tick charge is at most 301,264,831,490. Full chunks and up to 12
+forced checks give at most `floor(C/256)+12 = 235,363,161` polls.
+Price each at up to 16 units for invocation, Acquire load, test, branch,
+return and reset. Polls cost at most 3,765,810,576 units. Charge counter
+and poll overhead separately from the core counter.
+
+```text
+W_B <= C + 5C + 16*(floor(C/256)+12) = 365,283,608,364
+```
+
+This bound fits `floor(u64::MAX / 365,283,608,364) = 50,499,786` isolated
+B proofs. A future verifier revision must substantiate these exact pass,
+state and charge bounds or reopen the paper proof.
+[Work and cancellation](#84-work-and-cancellation-bounds)
+· [Polling ledger](#812-exact-work-ledger-stored-d²-reducedness-and-polling)
+· [Worker cancellation owner](../../src/three_d/geometry_cpu.rs#L41-L47)
+· [Legacy prepare checkpoint](../../src/three_d/geometry_cpu.rs#L248-L267)
+
+**Request boundary and open gates.** Before scanning the roster, bound
+`t*max(W_L,W_Z,W_N)` plus source, binding, successor and other cancellation
+work. After complete verified association, use the checked class partition.
+Apply checked u64 arithmetic and the explicit nonzero caller
+`maximum_exact_verification_work` at both gates. Overflow or excess yields
+typed refusal before dependent costly proof. Charge B's counter and polls
+once inside W_N, leaving W_cancel for other lanes. The isolated B bound gives
+no numerical outer default or Device limit.
+
+`W_N = W_frame + W_A + W_C + W_B` and full request work remain open.
+F/U/H, A, C, normal-role and Z/Legacy proof, typed render and source binding,
+both predecessor versions, owner-proved Layout and peak/escrow receipts,
+qualified producer capture, Fabiana schema2 and coordinated adoption need
+separate closure. This proposal follows R025 original casters, R028's full
+`1/510` normal domain and R027 last-good and Queue custody. All backend
+claims require the same exact semantics with independent conformance evidence.
+Binding §§3–4 retain closed final-Context source conformance. All Z/N
+appendices remain inactive. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
+[Preflight ceilings](#87-pre-prepare-source-limits-and-charged-layouts)
+· [Build profile and conformance](#815-verified-std-profile-for-owner-requested-arc-layout)
+· [HAL355 backend status](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#142-authority-implementation-and-backend-status)
