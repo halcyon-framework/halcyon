@@ -6,6 +6,8 @@ use super::material_api::{
     self as api, PbrGeometry3D, PbrGeometryDescriptor3D, PbrSourceError3D, PbrSourceResult3D,
 };
 use super::{Context3D, Context3DError, GeometryIndices, PolicyBudget3D};
+#[cfg(test)]
+use std::sync::Weak;
 use std::{
     fmt,
     marker::PhantomData,
@@ -326,6 +328,25 @@ impl Drop for PbrGeometryCpuPending3D {
     }
 }
 impl PbrGeometryCpuSuccessorJob3D {
+    #[cfg(test)]
+    pub(crate) fn escrow_witness_for_test(
+        &self,
+    ) -> (
+        Weak<()>,
+        Weak<[g::PbrVertexSource3D]>,
+        Option<Weak<[g::PbrVertexSource3D]>>,
+        Option<(u32, u64)>,
+    ) {
+        (
+            Arc::downgrade(&self.binding._ticket),
+            Arc::downgrade(&self.verified.source().vertices),
+            self.previous
+                .as_ref()
+                .map(|source| Arc::downgrade(&source.vertices)),
+            self.binding.previous,
+        )
+    }
+
     pub fn verify(self, cancel: Arc<AtomicBool>) -> PbrSourceResult3D<PbrGeometryCpuResult3D> {
         let mut checkpoint = || {
             check(&self.binding.cancel)?;

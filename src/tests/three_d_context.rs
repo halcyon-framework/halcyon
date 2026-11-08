@@ -3329,6 +3329,276 @@ fn hal380_run(
     context.finish_pbr_geometry_cpu_admission(pending, result, previous)
 }
 
+mod hal380_escrow {
+    use super::*;
+    use crate::three_d::{PbrGeometry3D, PbrGeometryCpuPrepared3D, PbrSourceError3D};
+    use std::sync::{Weak, atomic::AtomicBool};
+
+    enum WorkerState {
+        Job,
+        Result,
+    }
+
+    enum ContextLifetime {
+        Live,
+        Final,
+    }
+
+    fn cancel_token() -> Arc<AtomicBool> {
+        Arc::new(AtomicBool::new(false))
+    }
+
+    fn prepare() -> PbrGeometryCpuPrepared3D {
+        let input = hal380_descriptor(0);
+        let cost = PbrGeometryCpuPrepared3D::cost_for_input(&input).unwrap();
+        let limit = cost
+            .input_cpu_bytes()
+            .checked_add(cost.additional_peak_cpu_bytes())
+            .unwrap();
+        let visits = crate::three_d::cpu_geometry_visits_for_test();
+        let prepared = PbrGeometryCpuPrepared3D::prepare(input, limit, cancel_token()).unwrap();
+        assert_eq!(prepared.cpu_cost(), cost);
+        assert_eq!(
+            crate::three_d::cpu_geometry_visits_for_test(),
+            [visits[0] + 1, visits[1] + 1, visits[2]]
+        );
+        prepared
+    }
+
+    fn admit(context: &Context3D, previous: Option<&PbrGeometry3D>) -> PbrGeometry3D {
+        let (job, pending) = context
+            .begin_pbr_geometry_cpu_admission(prepare(), previous)
+            .unwrap();
+        let result = job.verify(cancel_token()).unwrap();
+        let geometry = context
+            .finish_pbr_geometry_cpu_admission(pending, result, previous)
+            .unwrap();
+        let lease = context.lease_pbr_geometry(&geometry.0).unwrap();
+        assert_eq!(lease.data.source.certified_frames().unwrap().len(), 1);
+        geometry
+    }
+
+    fn exercise(with_predecessor: bool, worker: WorkerState, lifetime: ContextLifetime) {
+        let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+        let previous = with_predecessor.then(|| admit(&context, None));
+        let (core, record, accounting) = context
+            .geometry_cpu_escrow_witness_for_test(previous.as_ref())
+            .unwrap();
+        let original_usage = context.resource_usage().unwrap();
+        assert_eq!(
+            original_usage.retained_generations,
+            u32::from(with_predecessor)
+        );
+        assert_eq!(
+            record.as_ref().map(Weak::strong_count),
+            with_predecessor.then_some(1)
+        );
+        let (slots, bytes, release_revision) = accounting().unwrap();
+        assert_eq!((slots, bytes), (0, 0));
+
+        let (job, pending) = context
+            .begin_pbr_geometry_cpu_admission(prepare(), previous.as_ref())
+            .unwrap();
+        let (ticket, candidate, prior, bound_predecessor) = job.escrow_witness_for_test();
+        assert_eq!(
+            bound_predecessor,
+            previous.as_ref().map(PbrGeometry3D::resource_generation)
+        );
+        assert_eq!(core.strong_count(), 2);
+        assert_eq!(candidate.strong_count(), 1);
+        assert_eq!(ticket.strong_count(), 1);
+        assert_eq!(
+            prior.as_ref().map(Weak::strong_count),
+            with_predecessor.then_some(2)
+        );
+        assert_eq!(
+            record.as_ref().map(Weak::strong_count),
+            with_predecessor.then_some(2)
+        );
+        let candidate_vertex = candidate.upgrade().unwrap()[0].clone();
+        let prior_vertex = prior
+            .as_ref()
+            .map(|source| source.upgrade().unwrap()[0].clone());
+        let charged = accounting().unwrap();
+        assert_eq!((charged.0, charged.2), (1, release_revision));
+        assert!(charged.1 > 0);
+        let released = (0, 0, release_revision + 1);
+
+        let verified = matches!(worker, WorkerState::Result);
+        let (job, result) = match worker {
+            WorkerState::Job => (Some(job), None),
+            WorkerState::Result => (None, Some(job.verify(cancel_token()).unwrap())),
+        };
+        assert_eq!(
+            prior.as_ref().map(Weak::strong_count),
+            with_predecessor.then_some(if verified { 1 } else { 2 })
+        );
+
+        // Dropping Pending consumes the matching token. FINISH has no entry for a bare Result.
+        match lifetime {
+            ContextLifetime::Live => {
+                drop(pending);
+                assert_eq!(core.strong_count(), 1);
+                assert_eq!(context.resource_usage().unwrap(), original_usage);
+                assert_eq!(accounting(), Some(charged));
+                assert_eq!(ticket.strong_count(), 1);
+                assert_eq!(candidate.strong_count(), 1);
+                assert_eq!(
+                    record.as_ref().map(Weak::strong_count),
+                    with_predecessor.then_some(2)
+                );
+                if let Some(previous) = &previous {
+                    assert!(context.lease_pbr_geometry(&previous.0).is_ok());
+                }
+
+                drop(job);
+                drop(result);
+                assert!(ticket.upgrade().is_none());
+                assert!(candidate.upgrade().is_none());
+                assert_eq!(
+                    prior.as_ref().map(Weak::strong_count),
+                    with_predecessor.then_some(1)
+                );
+                assert_eq!(accounting(), Some(charged));
+                assert_eq!(context.resource_usage().unwrap(), original_usage);
+                assert_eq!(accounting(), Some(released));
+                assert_eq!(
+                    record.as_ref().map(Weak::strong_count),
+                    with_predecessor.then_some(1)
+                );
+                assert_eq!(context.resource_usage().unwrap(), original_usage);
+                assert_eq!(accounting(), Some(released));
+            }
+            ContextLifetime::Final => {
+                let sibling = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+                assert!(!context.same_resource_family(&sibling));
+                let (_sibling_job, _sibling_pending) = sibling
+                    .begin_pbr_geometry_cpu_admission(prepare(), None)
+                    .unwrap();
+                let (_, _, sibling_accounting) =
+                    sibling.geometry_cpu_escrow_witness_for_test(None).unwrap();
+                let sibling_usage = sibling.resource_usage().unwrap();
+                let sibling_charge = sibling_accounting().unwrap();
+                assert_eq!(sibling_charge.0, 1);
+                assert!(sibling_charge.1 > 0);
+
+                // This real reservation owns only the accounting, so the terminal debit is readable.
+                let model_reservation = context.reserve_model_state().unwrap();
+                drop(context);
+                assert_eq!(core.strong_count(), 1);
+                assert_eq!(accounting(), Some(charged));
+                drop(pending);
+                assert!(core.upgrade().is_none());
+                assert_eq!(accounting(), Some(released));
+                assert_eq!(ticket.strong_count(), 1);
+                assert_eq!(candidate.strong_count(), 1);
+                assert_eq!(candidate.upgrade().unwrap()[0], candidate_vertex);
+                assert_eq!(
+                    record.as_ref().map(Weak::strong_count),
+                    with_predecessor.then_some(0)
+                );
+                if let Some(prior) = &prior {
+                    if verified {
+                        assert!(prior.upgrade().is_none());
+                    } else {
+                        assert_eq!(prior.strong_count(), 1);
+                        assert_eq!(prior.upgrade().unwrap()[0], prior_vertex.unwrap());
+                    }
+                }
+
+                assert_eq!(sibling.resource_usage().unwrap(), sibling_usage);
+                assert_eq!(sibling_accounting(), Some(sibling_charge));
+                drop(job);
+                drop(result);
+                assert!(ticket.upgrade().is_none());
+                assert!(candidate.upgrade().is_none());
+                if let Some(prior) = &prior {
+                    assert!(prior.upgrade().is_none());
+                }
+                assert_eq!(accounting(), Some(released));
+                assert_eq!(sibling.resource_usage().unwrap(), sibling_usage);
+                assert_eq!(sibling_accounting(), Some(sibling_charge));
+                drop(model_reservation);
+                assert!(accounting().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn live_none_job() {
+        exercise(false, WorkerState::Job, ContextLifetime::Live);
+    }
+
+    #[test]
+    fn live_some_job() {
+        exercise(true, WorkerState::Job, ContextLifetime::Live);
+    }
+
+    #[test]
+    fn live_none_result() {
+        exercise(false, WorkerState::Result, ContextLifetime::Live);
+    }
+
+    #[test]
+    fn live_some_result() {
+        exercise(true, WorkerState::Result, ContextLifetime::Live);
+    }
+
+    #[test]
+    fn final_none_job() {
+        exercise(false, WorkerState::Job, ContextLifetime::Final);
+    }
+
+    #[test]
+    fn final_some_job() {
+        exercise(true, WorkerState::Job, ContextLifetime::Final);
+    }
+
+    #[test]
+    fn final_none_result() {
+        exercise(false, WorkerState::Result, ContextLifetime::Final);
+    }
+
+    #[test]
+    fn final_some_result() {
+        exercise(true, WorkerState::Result, ContextLifetime::Final);
+    }
+
+    #[test]
+    fn foreign_finish_refuses_a_matching_pair_and_preserves_current_sources() {
+        let origin = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+        let foreign = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+        let previous = admit(&origin, None);
+        let foreign_previous = admit(&foreign, None);
+        assert_eq!(
+            previous.resource_generation(),
+            foreign_previous.resource_generation()
+        );
+        let origin_usage = origin.resource_usage().unwrap();
+        let foreign_usage = foreign.resource_usage().unwrap();
+        let (job, pending) = origin
+            .begin_pbr_geometry_cpu_admission(prepare(), Some(&previous))
+            .unwrap();
+        let result = job.verify(cancel_token()).unwrap();
+        assert_eq!(
+            foreign
+                .finish_pbr_geometry_cpu_admission(pending, result, Some(&previous))
+                .unwrap_err(),
+            PbrSourceError3D::Association("geometry CPU pending/result/predecessor mismatch")
+        );
+        assert_eq!(origin.resource_usage().unwrap(), origin_usage);
+        assert_eq!(foreign.resource_usage().unwrap(), foreign_usage);
+        assert!(origin.lease_pbr_geometry(&previous.0).is_ok());
+        assert!(foreign.lease_pbr_geometry(&foreign_previous.0).is_ok());
+
+        let next = admit(&origin, Some(&previous));
+        let (slot, generation) = previous.resource_generation();
+        assert_eq!(next.resource_generation(), (slot, generation + 1));
+        assert!(origin.lease_pbr_geometry(&previous.0).is_err());
+        assert_eq!(foreign.resource_usage().unwrap(), foreign_usage);
+    }
+}
+
 #[test]
 fn hal380_public_cpu_geometry_differential_frames_indices_and_refusals() {
     use crate::three_d::*;

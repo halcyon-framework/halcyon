@@ -3128,6 +3128,38 @@ impl Context3D {
     }
 
     #[cfg(test)]
+    pub(crate) fn geometry_cpu_escrow_witness_for_test(
+        &self,
+        previous: Option<&super::PbrGeometry3D>,
+    ) -> Result<
+        (
+            Weak<impl Sized + use<>>,
+            Option<Weak<impl Sized + use<>>>,
+            impl Fn() -> Option<(u32, u64, u64)> + use<>,
+        ),
+        ControlledResourceError3D,
+    > {
+        let record = previous
+            .map(|handle| {
+                self.lease_controlled_source(&handle.0.0, ControlledResourceKind3D::PbrGeometry)
+                    .map(|lease| Arc::downgrade(&lease.record))
+            })
+            .transpose()?;
+        let accounting = Arc::downgrade(&self.core.dynamic_state_accounting);
+        // Observe the counters without keeping the accounting alive or collecting retirements.
+        let read = move || {
+            let accounting = accounting.upgrade()?;
+            let state = accounting.state.lock().unwrap();
+            Some((
+                state.dynamic_storage_slots,
+                state.retained_cpu_bytes,
+                accounting.storage_release_revision.load(Ordering::Acquire),
+            ))
+        };
+        Ok((Arc::downgrade(&self.core), record, read))
+    }
+
+    #[cfg(test)]
     pub(crate) fn new_cpu_only_for_test(
         policy: PolicyLimits3D,
         generation_ceiling: u64,
