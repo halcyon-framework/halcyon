@@ -1938,3 +1938,155 @@ inactive proposal grants no S2 or admission.
 [R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
 · [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
 · [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
+
+### 8.13 Proposed / Inactive / Non-binding — requested Layout and peak/escrow phase obligations
+
+**Proposed / Inactive / Non-binding.** JC retains final authority and veto.
+Binding §§1–5, including §3's last-worker-release requirement, continue
+to govern. This section records a live source conflict and grants no
+implementation or change to legacy admission, costs or refusals.
+
+**Current legacy ledger.** The seven input Arc positions use logical
+payload sizes and `HEADER`. The five additional peak phases are
+`a=o+oa`, `b=oa+t+ta`, `c=oa+ta+p+r`, `d=oa+ta+r+ra` and
+`e=oa+ta+ra+f+fa+cwrap`. Here `o/oa`, `t/ta`, `r/ra` and `f/fa`
+are the original-vertex, private certificate, typed render and checked-frame
+Vec/Arc charges respectively. `p` is the intermediate packed Vertex52 Vec
+charge and `cwrap` is the certified wrapper charge. The peak adds fixed
+overhead to the largest phase. The retained model counts
+`oa+ta+ra+fa+cwrap` plus fixed overhead. Existing conversion moves the
+original and render indices, raw signed tangent and corner map backings.
+It generates private vertices, certificates and frames. These are source
+observations and modeled bounds. They establish neither the allocation
+requests of the existing Arc/Vec conversions nor allocator residency.
+[Legacy cost and preparation](../../src/three_d/geometry_cpu.rs#L19-L270)
+· [Input conversion](../../src/three_d/material_api.rs#L473-L559)
+· [Typed render and frame sealing](../../src/three_d/geometry.rs#L1567-L1650)
+
+**Fixed inventory and requested Layout.** Use the §8.5 named inventory of
+nine caller and eleven sealed positions, with at most eight and ten occupied
+respectively. The caller positions cover original vertices and indices, raw
+signed corner tangents, render vertices and indices, the render-to-original
+map, one flat proof byte Arc and one fixed-record roster Arc. The sealed
+positions cover the corresponding retained backings with checked typed
+render vertices, plus the checked-frame Arc and certified wrapper. The
+legacy certificate-array position is vacant in each additive inventory.
+Charge live copies and lifecycle allocations outside these positions at
+their actual phases. Keep the seal with the existing certified wrapper.
+
+At the existing allocation owner, verify each stable backing identity and
+record requested element count and capacity, element alignment, known Arc
+header and padding, and a checked conservative requested Layout footprint.
+The logical charge excludes allocator-private overhead, fragmentation and
+process RSS. Arc pointer/length, `size_of_val`, the 56-byte canonical roster
+value and the 128,192-byte magnitude payload alone cannot supply a backing
+Layout. For a foreign input without owner-proven Layout, require an
+independently proved conservative charge and reservation before dependent
+allocation, or refuse the additive source. Before a `Vec` to `Arc` slice
+conversion or `Arc::new`, reserve for any overlapping old and new backings
+using verified upper footprints where exact requests are unavailable.
+An unknown footprint without a proved upper bound refuses. No allocator
+layout, hook, platform introspection or global accounting owner is selected.
+[Legacy fixed inventory](../../src/three_d/geometry.rs#L770-L800)
+· [HAL355 finite budgets](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#13-finite-budgets-and-device-limits)
+
+**Preparation phase live sets.** The following are additive charge
+obligations for the existing CPU preparation owner. Count every earlier
+allocation still live in a later phase, including independent copies.
+
+| Phase | Backings and scratch to account for while live |
+|---|---|
+| Input and original conversion | Caller input includes original/render vertices and indices, raw signed tangents, the corner map, and any supplied proof and roster backings. Charge HAL-owned decoding, original copies and original Vec/Arc overlap as additional. Upstream producer source and scratch still held belong to caller baseline `B`. |
+| Proof/roster conversion and parse | Charge any fresh flat backings, their builders or freeze copies, and temporary R43 endian decode, proof framing and source-association state. Reuse of an already charged input backing requires actual alias evidence. No second certificate array or per-triangle retained Arc. |
+| Render construction | Charge the live packed Vertex52 intermediate and typed render Vec together when both are needed. Include requested capacities and any index or corner-map copies. |
+| Typed render freeze | Charge the typed Vec and checked render Arc together during any overlapping freeze. A retained typed render Arc supplies no retained Vertex52 buffer. |
+| Source and frame verification | Account for the live immutable source/proof backings, the checked-frame Vec, and the one active Mode B arena together. Price the arena's 128,192-byte payload and separate sign, carry and cursor storage. Include live interval enclosures, C witness decoding, normalization, proof-bit association, source scans and checkpoint state. |
+| Frame Arc and wrapper seal | Account for the checked-frame Vec/Arc transition, the certified wrapper and its fixed summary, and every earlier backing still live. |
+| Prepared retention | Count the live source, proof, roster, checked render and frame backings, wrapper and retained lifecycle charges. Include this phase in the peak. Released scratch and conversion buffers carry no retained charge. |
+
+[Checked-frame builder](../../src/three_d/geometry.rs#L1805-L1810)
+· [Frame and interval helpers](../../src/three_d/geometry.rs#L803-L1028)
+
+For primitive `j`, `C_p` is the checked sum of unique additional requested
+Layout charges and verified conservative conversion reservations live in
+phase `p`. Exclude caller-charged input and proven aliases. Count fixed
+lifecycle overhead `H_j` once, outside `C_p`. If wrapper lifetimes differ by
+phase, place those charges in the applicable `C_p` live sets instead of
+adding them again as fixed overhead. Set `P_j = H_j + max_p C_p`, including
+the retained phase, and check `A_j <= P_j`. `A_j` is the exact additional
+retained charge, including retained lifecycle data and excluding moved or
+already charged shared input. Enforce both `I_j + P_j <= M` and
+`B + R + P_j <= M` with checked sums before dependent allocation. `I_j` is
+unique immutable input charge and `B` already includes that input. The
+preflight and successful sealed receipts must agree for the same actual
+input identities and charge formula. Only success adds `A_j` to `R`.
+Failure adds no success debit. Actual held references stay charged until
+last use under their governing scope.
+
+**Independent Context escrow.** BEGIN and FINISH use the live Device and
+mesh limits, the pending quota, the §8.11 predecessor seal and the one-use
+result checks. Check the predecessor under the live lease and reserve the
+pending charge before capturing its CPU referents for the worker. Price
+actual reachable source backings and the ticket,
+Binding, Pending custody and boxed charge, including the predecessor lease
+and escrow Vec when present. Also price the controlled source wrapper,
+registry record Arc, slot and retired-vector capacity growth, and the
+registration overlap with old, current, candidate, pending, in-flight and
+retiring ownership. Cloning an Arc retains the existing backing. Distinct
+wrappers and grown allocations have their own charges. Deduplicate only
+actual identical backing already charged in the same accounting scope.
+The caller receipt supplies no Context quota. Keep the existing reservation,
+registry and Queue custody boundaries. O(1) in source size excludes
+vertex, triangle and proof scans on UI. Fixed lifecycle allocations and
+registry work remain chargeable.
+[BEGIN and FINISH](../../src/three_d/geometry_cpu.rs#L347-L442)
+· [Context pending charge and escrow](../../src/three_d/context.rs#L1951-L1989)
+· [PBR source wrapper and predecessor lease](../../src/three_d/pbr.rs#L860-L890)
+· [Registry registration and retirement](../../src/three_d/context.rs#L4743-L4850)
+
+**Refusal and cancellation.** Preflight the checked budgets before dependent
+allocation and charge attempted capacities, copies and temporaries in their
+live phases. Existing fallible Vec reservations return typed errors. A policy
+byte bound does not prove successful Vec-to-Arc or Arc allocation, and the
+current infallible allocation sites do not supply a typed failure path. The
+additive capacity and refusal proof remains open at those sites. Worker
+failure, cancellation, stale predecessor, Device loss and registration
+refusal permit no partial source publication. Keep any compatible last-good
+front under its original tuple and withdraw an incompatible front under R027.
+While Context remains live, a retired pending charge retains its predecessor
+escrow while the worker ticket has a strong reference. Keep immutable lease
+generations, R025's complete original faces and casters, and R028's full
+`1/510` normal-domain proof.
+[R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
+· [R028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md)
+· [R027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
+
+**BLOCKER — last Context teardown under binding §3.** `Pending::drop`
+retires its charge into `Context3DCore::normal_cpu_retirements`. The CPU
+job keeps immutable source Arcs and `Binding._ticket`. Its issuer
+`ContextId` retains only an identity Arc. If the last `Context3DCore` drops
+while that job still holds the ticket, `NormalCpuRetirements3D::drop`
+unconditionally drains the retired nodes, including those with live
+tickets. Dropping their dynamic storage leases reduces the charged counters
+and releases predecessor escrow while worker source Arcs may still live.
+Those Arcs keep their data valid. The source path violates the literal
+unconditional last-worker-release escrow requirement in §3, lines 59–60.
+The loss of the Context quota owner at teardown supplies no exception to
+that requirement. It needs a separate owner-approved binding-law resolution
+and source conformance evidence. This appendix selects no remedy and leaves
+the no-Context/Device/GPU/registry/lease worker boundary and nonblocking UI
+cancellation intact, including the prohibition on waiting or joining in
+UI Drop.
+[Binding §3](#3-bounded-cpu-residency-cancellation-and-failure-closed-s1)
+· [Binding, worker and Pending drop](../../src/three_d/geometry_cpu.rs#L278-L326)
+· [Inert issuer](../../src/three_d/context.rs#L438-L455)
+· [Collection, teardown and counter release](../../src/three_d/context.rs#L893-L953)
+· [Context core ownership](../../src/three_d/context.rs#L1690-L1719)
+
+**Open gates.** Establish owner-recorded requested Layout provenance and
+overhead, numeric upper reservations, closed phase maxima and Context
+escrow charges against the real allocation sites. Separately close the
+binding teardown conflict, versioned CPU work and poll coefficients, Mode B
+checkpoint proof, algorithm revision, qualified controlled Mikk capture,
+Fabiana schema2 and coordinated HAL adoption. This section grants no S1
+adoption, S2 or source admission. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
