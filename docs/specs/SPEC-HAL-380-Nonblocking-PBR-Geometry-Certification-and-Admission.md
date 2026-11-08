@@ -2294,36 +2294,52 @@ authority, and this model adds no per-record Arc or global owner.
 · [Geometry descriptor](../../src/three_d/material_api.rs#L398-L410)
 
 **Supported-profile gate.** The manifest contains macOS, iOS, Windows,
-Unix and wasm target conditions. The repository root has neither a
-`rust-toolchain.toml` nor a `rust-toolchain` file. The inspected Mac
-profile is implementation evidence for that profile only. Binding Z/N
-for the normally supported product requires comparable
-request-layout proof and reproducible build control for each supported
-target, toolchain and std allocator combination. An unproved profile
-blocks adoption. It supplies no authority for Mac-only admission, an
-assumed pin, hidden cfg/env switches, degradation or runtime fallback.
+Unix and wasm target conditions. Those conditions alone establish no 3D
+backend support. The repository root has neither a `rust-toolchain.toml`
+nor a `rust-toolchain` file. The installed Mac std inspection establishes
+allocation evidence for that build only. Metal conformance requires
+separate execution evidence.
 [Manifest target conditions](../../Cargo.toml#L33-L59)
 
-**Refusal and allocator failure.** Checked capacity and overflow refusal
-remain typed before dependent allocation. Fallible `Vec::try_reserve_exact`
-can return an allocator-reported failure. Infallible `Arc::new`, Vec-to-Arc
-freeze, `Box::new` and growing registry pushes give no guaranteed typed
-recovery on physical OOM. A checked quota receipt establishes a policy
-bound. Allocation success requires the actual allocator attempt. `Arc::try_new`
-and `Box::try_new` remain unstable on 1.99.1, and the current Arc freeze
-has no stable fallible form. Before adoption, resolve whether existing
-HAL355 and HAL380 permit a fatal process boundary for actual allocator
-failure or require an owner-correct fallible storage contract. This
-candidate selects no allocator, unsafe path or change to typed capacity
-refusal. Std anchors are `library/alloc/src/sync.rs:598–608`, `2184–2193`,
-`library/alloc/src/boxed.rs:377–380` and `library/alloc/src/alloc.rs:606–624`.
-[HAL355 finite budgets](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#13-finite-budgets-and-device-limits)
-· [Binding CPU admission](#2-selected-public-and-internal-cpu-contract-closed-s1)
+HAL355 §14.2 allows S1 architectural adoption before execution evidence
+exists for unclaimed backends. Implementation and backend conformance
+are separate statuses. An additive Z/N conformance or support claim for
+a specific backend and build requires independently reproduced
+owner-requested Layout bounds for its target, toolchain, std and allocator,
+plus independent evidence of controlled source and refusal, complete
+proof, work and cancellation, allocation receipts and backend conformance.
+Every claimed backend must pass the same semantics under HAL355 §14.1,
+without backend variants, hidden cfg/env/user switches, degradation or
+runtime fallback. Unproved profiles remain unverified for Z/N execution.
+Browser runtime remains provisional and outside current runtime support
+under HAL355 §14.3.
+[HAL355 architecture and backend status](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#142-authority-implementation-and-backend-status)
+· [Same native semantics](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#141-native-baseline)
+· [Browser status](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#143-browser-status)
 
-**Open S1 gates.** Establish supported build/toolchain/target/std allocator
-profiles, source-owner Layout provenance and allocation/refusal semantics.
-Close exact wrapper, arithmetic, interval, decode, cursor, registry growth
-and numeric phase receipts, versioned work coefficients and polling.
+**Refusal and allocator failure.** HAL380 §2 requires typed capacity,
+budget and overflow refusal before dependent allocation, consistent with
+HAL355 §13.1's checked policy limits. `Vec::try_reserve_exact` can return an
+allocator-reported failure. Infallible `Arc::new`, `Arc::from(Vec)`,
+`Box::new` and growing registry pushes provide no stable recoverable
+typed result on physical CPU OOM. A checked quota receipt establishes a
+policy bound and reserves no heap. `Arc::try_new` and `Box::try_new` remain
+unstable on 1.99.1, and the current Arc freeze has no stable fallible form.
+HAL355 §7.4 governs the baseline Device/Queue lifetime, including
+possible terminal Context after unrecoverable failure. Physical CPU OOM
+handling is a separate owner decision and remains open. This candidate
+selects no CPU process-fatal policy, custom allocator or unsafe path.
+Std anchors are `library/alloc/src/sync.rs:598–608`, `2184–2193`,
+`library/alloc/src/boxed.rs:377–380` and `library/alloc/src/alloc.rs:606–624`.
+[HAL355 finite budgets](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#131-normative-budget-law)
+· [Binding CPU admission](#2-selected-public-and-internal-cpu-contract-closed-s1)
+· [HAL355 Device lifetime](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#74-baseline-device-lifetime)
+
+**Open gates.** Architectural review still covers source-owner Layout
+provenance, allocation and refusal semantics, the exact wrapper, arithmetic,
+interval, decode, cursor and registry growth charges, numeric phase costs,
+and versioned work coefficients and polling. Reproducible build-profile
+receipts and backend evidence are separate conformance gates for each claim.
 Qualified original Mikk capture, Fabiana schema2, coordinated R024/HAL370/
 HAL380 binding adoption and asset verification remain separate. The
 final-Context escrow source conformance is closed in §4. This appendix
