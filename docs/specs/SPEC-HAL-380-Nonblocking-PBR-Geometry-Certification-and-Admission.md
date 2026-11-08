@@ -2090,3 +2090,120 @@ binding teardown conflict, versioned CPU work and poll coefficients, Mode B
 checkpoint proof, algorithm revision, qualified controlled Mikk capture,
 Fabiana schema2 and coordinated HAL adoption. This section grants no S1
 adoption, S2 or source admission. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
+
+### 8.14 Final Context escrow lifetime amendment candidate
+
+**Proposed / Inactive / Non-binding.** The candidate addresses
+only HAL380's terminal Context accounting. Binding §§1–5 govern as written.
+This appendix grants neither adoption nor implementation authority.
+
+**Source basis.** BEGIN reserves CPU charge with either predecessor case.
+For `Some`, Pending also holds a controlled predecessor lease in its escrow
+and Job gets a plain immutable prior source clone. Job and Result retain
+candidate data and a Binding with inert `ContextId` and a strong ticket.
+Pending holds the Context core through its Context handle. When Pending
+drops, the live Context collector retains the retired node while the ticket
+has a strong owner. If Pending's Context is the final core owner, core
+destruction drains that list regardless of ticket count. The retired node's
+Context charge and its optional predecessor lease can end while Job or
+Result still holds CPU source Arcs. Those Arcs keep their storage valid.
+This is the static accounting conflict recorded in §8.13. Binding §3,
+lines 59–60, and the §4 gate at line 69 have no such exception today.
+[Binding §3](#3-bounded-cpu-residency-cancellation-and-failure-closed-s1)
+· [Binding §4](#4-conformance-and-acceptance-closed-s1)
+· [BEGIN and CPU handoff](../../src/three_d/geometry_cpu.rs#L278-L395)
+· [Inert ContextId](../../src/three_d/context.rs#L438-L455)
+· [Live collection and final drop](../../src/three_d/context.rs#L893-L954)
+· [Core ownership](../../src/three_d/context.rs#L1690-L1719)
+· [Predecessor lease](../../src/three_d/pbr.rs#L879-L890)
+
+**Proposed §3 live-Context rule.** Throughout the life of a Context core,
+the HAL380 reservation and any predecessor escrow MUST cover worker custody
+until the worker's last immutable source references and strong ticket are
+released. While the core survives, the existing collector may reclaim a
+retired charge after that release. Pending drop, cancellation, predecessor
+revocation, unmount, Device loss and drop of any nonfinal Context handle
+provide no early debit or free-capacity assertion. Keep the UI handoff O(1)
+in source size, the existing finite Context admission and ticket collection,
+and nonblocking UI cancellation and teardown without wait or join.
+
+**Proposed §3 terminal exception.** Only destruction of a `Context3DCore`
+on release of its last strong owner ends its entire finite accounting and
+admission domain. At that boundary, the Context-owned retired HAL380 CPU
+reservation and its optional predecessor escrow lease MAY end even if an
+inert Job or Result still owns immutable CPU Arcs. Classify that drop as
+the end of Context accounting. Each source backing remains owned until its
+actual last strong Arc releases it. A surviving worker buffer is still
+live physical storage.
+No quota becomes available to a live sibling Context. No old key or result
+may admit, reattach, publish or reuse resources in the terminated domain,
+and a new Context may not accept its stale identity. FINISH still requires
+the live matching Context, Pending, ticket and predecessor checks.
+
+The Context registrar keeps resource authority. The worker may hold only
+the existing immutable CPU data and inert proof binding. Context, Device,
+Queue, GPU resources, registry, controlled lease and Context quota stay
+outside worker ownership. This exception would end only the retired HAL380
+escrow lease. Independently held generation leases still protect their
+actual users and submitted work follows existing Queue-safe retirement.
+Compatible last-good fronts retain their exact original provenance.
+The exception supplies no cache eviction, earlier front release, new
+publication path, owner, registry, worker or scheduler.
+[HAL355 ownership](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#4-ownership-matrix)
+· [HAL355 explicit Context](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#52-explicit-context-ownership-and-injection)
+· [HAL355 lease law](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#73-leases-and-retirement)
+· [HAL355 finite budgets](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#13-finite-budgets-and-device-limits)
+· [R027 Queue and front law](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md)
+· [FINISH association checks](../../src/three_d/geometry_cpu.rs#L398-L442)
+
+**Independent caller budget.** An independently active non-Context caller
+or task budget MUST keep its surviving worker buffers charged through
+actual final Arc release under that budget. The consumer must prove its
+accounting owner, covered allocations and lifetime through shutdown.
+HAL373 §7's normal-certificate shutdown rule is a separate precedent.
+It supplies no HAL380 caller-budget proof. A CPU maximum argument or
+receipt alone proves no such custody. Without that evidence, process-global
+CPU high-water after final Context teardown remains unproven. Ending a
+Context quota supplies no bound on bytes still live in the process.
+[HAL373 shutdown custody](SPEC-HAL-373-Frame-Bounded-PBR-Normal-Certificate-Admission.md)
+
+**Proposed §4 conformance gate.** Preserve the other §4 requirements.
+For escrow expiry, distinguish live-Context last-worker release from the
+final-core-only accounting boundary in the proposed §3 exception. Before
+claiming conformance to an adopted amendment, require finite causal proof
+of both branches. Exercise `None` and `Some` with an outstanding Job and
+with an outstanding Result in each branch.
+
+1. BEGIN must reserve the actual charge and, for `Some`, retain the current
+   predecessor lease. Show the worker has immutable candidate and optional
+   prior CPU custody with the ticket and inert issuer. In the successful
+   Result case, account for the prior CPU clone released by verify and the
+   retained candidate and ticket.
+2. Keep a separate live Context clone, drop Pending and exercise the existing
+   collector with a strong worker ticket. Prove that slots, CPU charge and
+   any predecessor escrow survive. After actual worker source and ticket
+   release, show the existing collector reclaims that charge once.
+3. In the terminal case prove every other Context clone is gone and actual
+   final-core destruction occurs with the Job or Result still live. Verify
+   retirement-node destruction, the counter debit and the optional predecessor
+   escrow release. Verify worker-held source backing, including the `Some`
+   Job's prior CPU source, remains valid until its own actual Arc releases.
+   Distinguish releasing one Arc from freeing the backing.
+4. Prove no late Result can finish without live matching Pending, Context
+   and identity. Show final teardown reopens no admission and transfers no
+   capacity or authority. Establish no UI wait or join and no change to
+   actual generation, Queue or front custody and compatible last-good truth.
+5. When a surviving caller budget is claimed, independently verify its
+   owner and charges through the last relevant Arc release, including the
+   terminal Context interval. State separately any unproven process bound.
+
+**Adoption and separate gates.** An explicit owner-approved amendment must
+reconcile the last-worker-release sentences in binding §3, the acceptance
+gate in §4 and any affected dependent clauses. The literal conflict stays
+open pending that decision or a separately approved compliant custody
+mechanism. Runtime conformance requires separate evidence. This proposal
+executes no tests and changes no Constitution text. The inactive Z/N
+requested-Layout, peak and escrow receipts, numeric verification work and
+priced cancellation, qualified Fabiana source capture and schema2, and
+coordinated R024/HAL370/HAL380 S1 and S2 remain separate gates.
+**KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
