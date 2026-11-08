@@ -2207,3 +2207,125 @@ requested-Layout, peak and escrow receipts, numeric verification work and
 priced cancellation, qualified Fabiana source capture and schema2, and
 coordinated R024/HAL370/HAL380 S1 and S2 remain separate gates.
 **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
+
+### 8.15 Verified std profile for owner-requested Arc Layout
+
+**Proposed / Inactive / Non-binding.** JC retains authority and veto. This candidate applies
+only to the proposed additive Z/N receipt. Binding §§1–5 and Legacy cost
+and API semantics continue to govern. This appendix grants no adoption,
+implementation or admission.
+
+**Verified installed profile.** The inspected witness is rustc 1.99.1,
+stdlib `58cf8f9c35b355199727627d07ae34a4e2846d67`,
+`aarch64-apple-darwin`, 64-bit, with the default `Global` route. The charge
+bounds owner-requested logical allocation Layout with checked arithmetic.
+Allocator buckets, `malloc_usable_size`, physical allocation success and
+process RSS are outside this metric. Use the verified target's typed size,
+alignment and stride. For a fresh Vec owner request of c elements,
+`V_T(c) = Layout::array::<T>(c)?.size()`, with zero charge only for proven
+no-backing cases such as an empty or zero-sized-element Vec.
+
+In this std, the private Arc header Layout H consists of two pointer-width
+atomic words, size 16 and alignment 8. The slice request is
+`A_T(n) = H.extend(Layout::array::<T>(n)?)?.0.pad_to_align().size()`.
+For a sized wrapper use the actual value Layout in the same verified
+composition. `A_u8(1) = 24` bytes. A one-byte payload plus the legacy
+`HEADER` totals 17 bytes and misses the tail padding. `Arc::new` uses the
+private `ArcInner` wrapper. `Arc::from(Vec)` allocates a distinct slice
+backing, moves the elements, then releases the Vec backing. A nonzero
+`try_reserve_exact(c)` on a fresh non-ZST Vec uses the inspected checked
+`grow_exact` request. The public Vec guarantee supplies sufficient
+capacity, and ordinary pushes within that capacity do not grow. The Arc
+request proof comes from this std implementation. It is neither a stable cross-version
+layout guarantee nor public ABI. Independently prove the actual sized
+and slice constructor requests in every proposed profile.
+Inspected std anchors are `library/alloc/src/sync.rs:387–445`,
+`2353–2359`, `4072–4095`, `library/alloc/src/raw_vec/mod.rs:544–561`,
+`769–801`, and `library/alloc/src/vec/mod.rs:371–395`, `1531–1547`.
+
+**Pre-allocation charge.** Preserve the seven §8.13 phase live sets.
+Reserve each concurrent owner request before dependent allocation,
+including `V_T(c) + A_T(n)` during Vec-to-Arc freeze and old plus new
+requested backings at growth or shrink that can move storage. Verify fresh
+reserve and caller builder counts from their creation path. Capacity
+observed afterward supplies no retroactive reservation. Price input and
+original conversion, the single proof-byte and fixed-roster backings and
+their conversion, packed and typed render builders, typed Arc freeze,
+frame verification, frame freeze and certified wrapper, and prepared
+retention. Use the roster's actual Rust Layout rather than its logical
+56-byte encoding. Include the checked-frame builder alongside one active
+128,192-byte Mode B magnitude payload and its sign, length, carry, cursor,
+interval, decode and other owner-proved scratch where live.
+[Source builders](../../src/three_d/material_api.rs#L458-L559)
+· [Render and frame freeze](../../src/three_d/geometry.rs#L1567-L1650)
+· [Checked-frame builder](../../src/three_d/geometry.rs#L1805-L1810)
+
+Count proven aliases once within each accounting scope. Moved input stays
+in `I_j` and the already charged caller baseline `B`. Generated copies
+carry their own charge. Each `C_p` sums additional live requests and proved
+reservations. Keep `P_j = H_j + max_p C_p` with the retained phase included
+and each fixed lifecycle charge counted once. Check
+`A_j <= P_j`, `I_j + P_j <= M` and `B + R + P_j <= M`. Preflight and
+success use the same checked immutable identities and receipt. Context
+independently reserves reachable candidate and prior allocations and their
+Pending, in-flight, retiring, registration and Queue overlap. Price actual
+BEGIN ticket, Binding, boxed charge and optional escrow Vec, FINISH data
+and controlled-record Arcs, and registry capacity growth at their owner.
+Phase-specific allocations stay in the phases where they can be live.
+No complete numeric receipt or physical memory bound follows here.
+[BEGIN custody](../../src/three_d/geometry_cpu.rs#L373-L414)
+· [Pending charge](../../src/three_d/context.rs#L1951-L1963)
+· [Registration wrapper](../../src/three_d/pbr.rs#L849-L876)
+· [Registry capacity](../../src/three_d/context.rs#L4849-L4872)
+
+**Foreign live inputs.** The current public descriptor carries no
+owner-recorded allocation request. The inspected Global Arc deallocation
+Layout can bound a valid live heap backing only when type, allocator and
+build profile are independently established. It supplies no creator Vec
+capacity, historical overlap or already-live caller scratch evidence.
+Std `library/alloc/src/sync.rs:3544–3556` and
+`library/alloc/src/alloc.rs:311–321` are the profile witness. A source-owner
+receipt also needs independent authentication and a matching actual
+backing identity. Refuse additive dependent allocation when the required
+foreign provenance or bound is unknown. Keep the §8.5 fixed inventory and
+the two flat proof backings. Untrusted producer claims supply no HAL
+authority, and this model adds no per-record Arc or global owner.
+[Original descriptor](../../src/three_d/material_api.rs#L299-L307)
+· [Geometry descriptor](../../src/three_d/material_api.rs#L398-L410)
+
+**Supported-profile gate.** The manifest contains macOS, iOS, Windows,
+Unix and wasm target conditions. The repository root has neither a
+`rust-toolchain.toml` nor a `rust-toolchain` file. The inspected Mac
+profile is implementation evidence for that profile only. Binding Z/N
+for the normally supported product requires comparable
+request-layout proof and reproducible build control for each supported
+target, toolchain and std allocator combination. An unproved profile
+blocks adoption. It supplies no authority for Mac-only admission, an
+assumed pin, hidden cfg/env switches, degradation or runtime fallback.
+[Manifest target conditions](../../Cargo.toml#L33-L59)
+
+**Refusal and allocator failure.** Checked capacity and overflow refusal
+remain typed before dependent allocation. Fallible `Vec::try_reserve_exact`
+can return an allocator-reported failure. Infallible `Arc::new`, Vec-to-Arc
+freeze, `Box::new` and growing registry pushes give no guaranteed typed
+recovery on physical OOM. A checked quota receipt establishes a policy
+bound. Allocation success requires the actual allocator attempt. `Arc::try_new`
+and `Box::try_new` remain unstable on 1.99.1, and the current Arc freeze
+has no stable fallible form. Before adoption, resolve whether existing
+HAL355 and HAL380 permit a fatal process boundary for actual allocator
+failure or require an owner-correct fallible storage contract. This
+candidate selects no allocator, unsafe path or change to typed capacity
+refusal. Std anchors are `library/alloc/src/sync.rs:598–608`, `2184–2193`,
+`library/alloc/src/boxed.rs:377–380` and `library/alloc/src/alloc.rs:606–624`.
+[HAL355 finite budgets](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#13-finite-budgets-and-device-limits)
+· [Binding CPU admission](#2-selected-public-and-internal-cpu-contract-closed-s1)
+
+**Open S1 gates.** Establish supported build/toolchain/target/std allocator
+profiles, source-owner Layout provenance and allocation/refusal semantics.
+Close exact wrapper, arithmetic, interval, decode, cursor, registry growth
+and numeric phase receipts, versioned work coefficients and polling.
+Qualified original Mikk capture, Fabiana schema2, coordinated R024/HAL370/
+HAL380 binding adoption and asset verification remain separate. The
+final-Context escrow source conformance is closed in §4. This appendix
+executes no tests and grants no S2 or native admission.
+**KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
