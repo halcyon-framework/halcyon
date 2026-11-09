@@ -18,7 +18,7 @@
 - Continuation: immediately authorize one narrowly complete S2 HAL source/CPU custody implementation task and independently verify before claiming user-visible performance. Fabiana's existing worker consumer is a later distinct task; do not edit Fabiana from HAL.
 - Mandatory authority: current common Work Doctrine, full consumer AGENTS/PRE-FLIGHT/ENGINEERING/PROJECT-ENTRY, complete HAL002/002A, HAL309, HAL355/357/370, adopted R024 source/certificate clauses, HAL373's already proven producer/CPU/UI separation and actual source implementations.
 - Governing decision: this S1 extends only HAL Context's geometry CPU verification/admission path, leaving the existing synchronous API byte/semantic compatible. Parent normal and material profile and source certificate requirements remain mandatory.
-- Current source and measured reality: real Fabiana native original-source selection at Context3D::admit_pbr_geometry gave one-run N1/N4 source-certification and total UI latency samples. These attributable observations do not establish a universal bound. Exact timings and source-asset identities are withheld. Current material_api.rs:416-515 converts original and render CPU inputs; geometry.rs:1442-1518 try_new_certified allocates/validates all actual source and check_certified_input; pbr.rs:767-850 register_pbr_geometry invokes geometry.rs:1531-1544 validate_certified_registration, repeating the full expensive mathematical check before Context resource registration.
+- Current source and measured reality: The original Fabiana native consumer recorded attributable one-run N1/N4 source-certification and total UI latency samples. Consumer asset identities and timings are withheld. These samples never supplied a universal performance bound. At the inspected HAL source, material_api.rs:416-515 converts original and render CPU inputs. geometry.rs:1442-1518 try_new_certified allocates and validates the actual source through check_certified_input. pbr.rs:767-850 register_pbr_geometry invokes geometry.rs:1531-1544 validate_certified_registration, repeating the full mathematical check before Context resource registration.
 - Scope and existing owners: src/three_d/{material_api.rs,geometry.rs,pbr.rs,context.rs,mod.rs} and real nearest internal source/test owners only. No change to HDR shaders, R025/R028 GPU math, unrelated HAL372 effects, current R024/R028/HAL370/proposal foreign document edits, Fabiana source, original assets or artifact formats.
 - Reuse decision: reuse exact existing g::PbrGeometrySource3D::try_new_certified/check_certified_input/validate_certified_successor, typed PbrGeometryDescriptor3D and Context3D register_controlled_source machinery. HAL373 normal_cpu and HAL372 object_reveal demonstrate CPU-only sealed and caller-worker patterns, but DO NOT give their specialized normal/reveal jobs ownership of geometry.
 - Named invariants: INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED, INV-380-LAST-GOOD.
@@ -96,7 +96,7 @@ The numbered prepared-source records used below are local notation for an inacti
 - **Named invariants** — INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED and INV-380-LAST-GOOD.
 - **Forbidden behavior** — Fabricated legacy proof, fallback class selection, proof bypass, unbounded proof work, a second verifier or registrar, and partial publication.
 - **Existing mechanisms inspected and reuse decision** — Reuse the private certified input, checker, HAL380 sealed handoff and controlled Context registry.
-- **Relevant external or dependent boundaries** — The qualified source producer owns Mikk capture in the controlled pack transaction. Fabiana prepared input and wire changes require separate adoption by their source-producer owner.
+- **Relevant external or dependent boundaries** — The qualified source producer owns Mikk capture in the controlled pack transaction. Fabiana prepared input and wire changes require separate producer and format-owner authority.
 - **Test ownership and placement** — N/A for this document unit. Existing HAL geometry, admission and rendering owners retain later proof responsibility.
 - **Exact runnable verification commands and expected proof** — `git diff --check` for whitespace, `git diff --name-only` for one owned path and `git diff --unified=0 -- docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md` for an append-only diff. Verify exact prefix bytes, status, link targets and source anchors against the live readback.
 - **Output or artifact completeness boundary** — One self-contained inactive appendix. Qualified producer and completed-capture evidence and bounded proof accounting still require exact owner decisions before adoption.
@@ -137,6 +137,30 @@ and existing `prepare` and `cost_for_input` signatures and behavior remain
 unchanged. The proposal selects no new public API name, field layout or ABI.
 [Shared verification entry](../../src/three_d/geometry.rs#L1558-L1573)
 · [Context registrar](../../src/three_d/pbr.rs#L784-L790)
+
+For qualified evidence the Legacy descriptor cannot express, this inactive
+proposal selects one HAL-owned additive-only CPU preparation entry family
+on `PbrGeometryCpuPrepared3D`, reachable from the separate Fabiana crate
+with the checker and registry private. A pure bounded cost view and its
+matching worker preparation interpret the same complete immutable input,
+caller ceilings, effective Context snapshot and checked receipt rules
+under §8.7. The qualified source owner supplies the single §8.9 capture
+and exact O/Eo/K backings across rebinding, with their actual index kind,
+bits and Options, the full original/render/corner association, the closed
+ordered roster and flat proof backing, and interpretation/certificate
+revisions. Prepared input comes from Fabiana’s qualified pack or
+checked reopen. Source-only input requires equivalent controlled source facts.
+The cost view plans from scalars, identities and checked lengths only.
+The worker checks byte, item and work bounds before untrusted roster scans
+or dependent allocations, then validates roster, source transfer and class
+proofs with bounded cancellation in the same checker. Missing or mismatched
+qualification gives typed refusal. Only full success seals the existing
+result with the matching checked receipt for the existing successor and
+sole registrar. UI BEGIN/FINISH stay O(1) in source size. API spelling,
+type construction and visibility, field layout and ABI, actual invocation,
+independent Fabiana prepared-reopen qualification and wire adoption, common FP/Legacy parity,
+checkpoints and §8.17 soundness, and full work, Layout, peak and successor
+receipts remain open.
 
 ### 6.3 Callback evidence and class eligibility
 
@@ -347,12 +371,12 @@ fronts and retire submitted work at the existing Queue-safe boundary.
 Independent S1 review and express adoption must coordinate R024
 §§7.1.1–7.1.2/§18, HAL370 §4.1/§14 and this HAL380 clarification of §§2 and
 2.1. Fabiana must separately qualify its provenance and adopt
-the closed prepared-source recipe and wire format for this source. The
-current encoder and prepared formats have their existing scope. The exact
-rational cost and implementation decisions under §7 remain proposed.
-The canonical R41 digest preimages, R11/R3/R34 symbol and generation
-bindings, wire adoption and actual producer qualification remain separate
-Fabiana S1 gates. Separate HAL and Fabiana S2 units require
+the prepared recipe and wire for this source. The current encoder and
+formats retain their existing scope. The exact rational cost and
+implementation decisions under §7 remain proposed. Canonical input and
+output digest preimages, symbol and generation bindings, wire adoption
+and actual producer qualification remain separate Fabiana S1 gates.
+Separate HAL and Fabiana S2 units require
 their respective S1 gates. Actual original-source and CPU checks,
 N1/N4 GPU and native execution, independent S3 review and JC physical
 appearance acceptance remain distinct gates. Source and prepared Inspector
@@ -696,7 +720,7 @@ admission, binding adoption or S2 authority.
 - **Named invariants** — INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED and INV-380-LAST-GOOD.
 - **Forbidden behavior** — Fake legacy proof, rounded exact predicates, uncharged work or storage, stale source relabel, alternate registrar, feature gate, source-name whitelist and partial publication.
 - **Existing mechanisms inspected and reuse decision** — Reuse the geometry checker, sealed worker and Context registrar. The proposed exact arithmetic is private to that owner.
-- **Relevant external or dependent boundaries** — R41 preimages and producer schema2 remain inactive drafts. Fabiana retains provenance and prepared-wire ownership.
+- **Relevant external or dependent boundaries** — The prepared record’s digest preimages and wire format remain inactive drafts. Fabiana retains producer and prepared-wire authority.
 - **Test ownership and placement** — N/A for this document unit. Existing geometry and admission owners retain future conformance responsibility.
 - **Exact runnable verification commands and expected proof** — `git diff --check` for whitespace, `git diff --name-only` for the sole path and `git diff --unified=0 -- docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md` for the append span. Verify exact prefix, links, source anchors and status on readback.
 - **Output or artifact completeness boundary** — One inactive candidate with explicit arithmetic, work and allocation conditions and the remaining decisions before adoption.
@@ -978,8 +1002,9 @@ Use the qualified producer's controlled pack transaction in §6.3 for
 actual capture provenance. The prepared reader verifies structural
 source and stream association. HAL independently checks the complete
 mathematical and material proofs. The selected boundary adds no
-signature or historical attestation infrastructure. The candidate's canonical R41 preimages are Fabiana producer-format design inputs. They
-carry no binding authority or qualified producer receipt.
+signature or historical attestation infrastructure. The canonical digest
+preimages were supplied in a separate inactive Fabiana draft. They carry
+no binding authority or qualified producer receipt.
 [Capture authority](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#182-proposed-zero-callback-source-class)
 · [Prepared gates](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#142-prepared-source-and-future-gates)
 
@@ -1117,11 +1142,11 @@ under the binding contracts.
 [R024 §18.4](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#184-proposed-nonzero-canonical-mikk-class-outside-abc)
 · [HAL370 §14.2](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#142-prepared-source-and-future-gates)
 
-**Records.** Per N triangle, R40 tag 6 carries `A(R44/schema2)` with exactly
-four unique domain/sign pairs in order: original/+T, original/−T,
-actual-packed-smooth/+T, actual-packed-smooth/−T. R44 tags 1–4 carry domain
-`u8` (0 original, 1 normalized/packed smooth), sign `u8` (0 +T, 1 −T),
-separator seed `f64[3]`, and six outward lower values `f64[6]`, respectively.
+**Records.** Each N triangle has exactly four unique domain/sign pairs in
+order: original/+T, original/−T, actual-packed-smooth/+T,
+actual-packed-smooth/−T. Each carries a domain `u8` (0 original, 1
+normalized/packed smooth), sign `u8` (0 +T, 1 −T), separator seed `f64[3]`
+and six outward lower values `f64[6]`. External wire framing is withheld.
 Require a finite seed with at least one nonzero component and six finite,
 strictly positive lower values in every record. Interpret the seed as its
 exact binary64 vector at its supplied magnitude. Use the record sign
@@ -1131,16 +1156,48 @@ Fabiana’s separate prepared proof design supplies the external framing.
 **Source domains.** For original triangle `t` and corner `k`, take raw
 NORMAL binary32 from the checked original vertex index and raw pinned Mikk
 xyz from signed callback slot `3*t+k`. Preserve their ordered source bits,
-including signed zeros. Apply the original-domain test directly to these
-raw triples. N refuses zero raw direction vectors and invalid signed `w`
-under its separate class checks. Reconstruct the actual normalized and
-packed smooth binary32 triples for the second domain under pinned R024
-§7.1.1 and HAL's checked normalization and packing rules before F/U/H
-substitution. Bind both domains to the same original corner order, source,
-certificate and packing revision. Verify the actual ordered packed bits,
-including signed zero, separately from `packed_direction`'s numerical
-round-trip. Reuse the checked source interpretation with A/B where the
-checks use the same values. A retains its original unit-direction test.
+including signed zeros and original `w`. Require finite nonzero raw
+directions and `w` exactly ±1. The original R44 domain uses the raw xyz
+and its record sign is independent of `w`. Revision 1 applies only to
+qualified mapped DefaultMikk N with genuine authored TANGENT absence.
+Bind the original and material identity, ordered complete pinned capture
+for prepared input, certificate and packing revision.
+
+The producer's checked N declaration of `B/C_proof_revision = 1` in
+§8.9 selects one canonical recipe. For each of the six raw triples, run `frame_points`
+on exact widened finite f32, then `frame_unit` with its magnitude-safe
+scaling, outward enclosure and strictly positive lower length bound.
+For each component, compute `((lo + hi) * 0.5) as f32` with ordinary
+binary64 arithmetic and binary32 narrowing in that order. Require the
+packed triple to be finite and nonzero. Run `packed_direction` with the
+unit enclosure and packed triple to verify both endpoint-to-f32 checks
+and account for the directed packing error. These bits are the canonical
+N smooth words before F/U/H substitution.
+
+The zero-numerator branch of `FrameInterval::div` maps an exact raw zero
+component of either sign to packed +0. For any other component narrowed to zero,
+retain the sign defined by the revision's arithmetic. The numerical
+round-trip equates the two zero signs and supplies no bit proof.
+Authenticate the original words and the declaration independently, then
+reconstruct the expected words by this exact recipe. A self-comparison
+supplies no provenance. This revision adds no persisted smooth field.
+Any future separately supplied expected words require a bitwise match.
+
+Verify both proofs on one private stack-local six-triple bundle, with
+one reconstruction for the nine B crosses and the packed R44 domain.
+The raw R44 domain uses the original bits. A retains its original UNIT
+test against the original face or UV tangent. R42 qualifies the derived
+render separately after the exclusions. Legacy retains its declared
+packing and Fabiana’s exact narrowing behavior. Changed
+interpretation, packing revision or proof content follows the exact
+nonwrapping source and certificate successor rules.
+
+Require the common fixed FP profile for rounding, narrowing and exact
+bit/refusal conformance on each claimed build. The shared leaf still
+uses opaque `powi`. The future source-defined `2^-915` guard and endpoint
+`x*x`, Legacy parity and owner checkpoints remain open. The paper fees
+stay conditional. Physical CPU OOM, §8.17, full work and Layout/Context
+receipts, Mikk qualification and Fabiana schema 2 remain open.
 [Original corner and smooth packing owner](../../src/three_d/geometry.rs#L1809-L1859)
 · [Packing check](../../src/three_d/geometry.rs#L1012-L1027)
 
@@ -1214,17 +1271,81 @@ Fabiana’s proposed prepared evidence remains a separate source-owner design.
 (`source` and `revision` as u64, `node`, `mesh` and `primitive` as u32),
 original vertices, indices and raw signed tangents, and render vertices,
 indices and corner map. Bind the qualified source and callback association,
-source digest where supplied, actual source material/role, mapped flag,
-primitive-wide tangent origin, and producer algorithm, version, capture
-and interpretation/proof revisions. Keep separate
+source digest (mandatory for mapped DefaultMikk Z/N, otherwise where supplied),
+actual source material/role, mapped flag, primitive-wide tangent origin,
+and producer algorithm, version, capture and interpretation/proof revisions.
+Keep separate
 `maximum_certificate_bytes`, `maximum_verification_items`,
 `maximum_exact_verification_work` and `maximum_cpu_bytes` ceilings, and
 §8.7's effective Context limits snapshot. The existing material and
 snapshot owner checks the role against the actual lease. The worker
 receives immutable data and scalar bounds without a live Context or lease.
 
-Producer/consumer qualification rebinds file-local R9/R34/R41 symbols to
-the actual HAL identities before preparation. Convert qualified prepared
+For mapped DefaultMikk Z/N, require a controlled source owner to qualify the
+frozen root and closure, original occurrence and accessors, genuine authored
+TANGENT absence, present source normal role, and pinned successful Mikk
+invocation with every final signed corner in order. For prepared ingress,
+Fabiana independently recomputes the applicable digests and checks
+original occurrence and capture before handing over its checked streams.
+Source-only ingress supplies equivalent checked facts and exact immutable
+streams from its controlled producer transaction, without a synthetic
+prepared wire record.
+The source owner establishes digest correspondence. A self-consistent HAC
+rewrite can reproduce the digests and completion claim, so historical
+qualification depends on the controlled transaction.
+
+Obtain one HAL-private additive source-capture input reference only from
+the qualified source owner's checked handoff. It pairs the exact immutable
+original backing references checked under the same root with one fixed,
+inert primitive-wide expectation record. Bind the SourceBinding, canonical
+original-input and signed-output H32 values, original source
+identity/revision, occurrence, node, mesh, primitive, material/normal role,
+POSITION, NORMAL, UV0 and index accessor identities, actual index kind,
+checked O/Eo/K and ordered index/corner coverage, producer identity,
+generator algorithm and revision, version, package SHA-256, adapter/settings
+revisions, capture generation, completion and primitive tangent origin.
+This selects semantic facts with the same two flat proof/roster allocations
+and original source streams. Private field layout and ingress implementation
+remain open.
+
+The input-side SourceBinding and two capture digests are the values carried
+by that qualified reference. The same HAL checker establishes correspondence
+by matching actual source, producer, certificate, material and corner
+metadata and the O/Eo/K streams to the owner-verified expectation. In one
+lossless ordered item handoff, verify the actual O fields, index kind/order
+and all K raw signed f32 vec4s against those exact source-owner operands. For
+a copied item, check destination bits and Option presence against its source
+before releasing the witness, including signed zero and raw w. For an Arc
+backing retained by move or share, verify its identity and immutable scope.
+This binds the source owner's digest proof to the actual source. Duplicate
+unchecked digest values supply no qualification. Check original/render and
+ordered-corner association independently. Source parsing, hashing and Mikk
+invocation stay with the source owner. Live material/normal lease, Context,
+Device and generation checks stay with their existing owners. Missing facts
+or backings, unqualified backings, mismatches and unsupported origins give
+typed refusal without class relabel or Legacy fallback.
+
+For the frozen Fabiana POSITION/NORMAL/TEXCOORD_0 source profile, the source
+owner independently checks original `COLOR_0` absence in the primitive
+attribute set and requires original color `None` at qualified pack and
+prepared reopen. Refuse `Some`, including `Some([255; 4])`. The prepared
+source-binding record omits original color and the white render default
+aliases these states. HAL requires the same qualified `None` on each
+original item in the ordered O handoff. For source-only input outside
+this profile, require independently qualified Option presence and
+exact bytes when present. Preserve that state and refuse unproved color.
+The prepared-reopen color check remains an open Fabiana owner gate.
+
+Work remains open. If another independently checking owner later supplies
+a separate digest receipt for the same fact, compare it byte-exactly. Charge its
+32 checked byte items at up to 144 abstract units each, including their
+polls. Apply the same conditional ceiling per extra fixed scalar comparison.
+Audit the actual reference fields and backing checks, O/Eo/K transfers,
+original color checks, prefix writes and seal/allocation inventory before
+closing W_scan/W_bind. Reuse only proven identical visits.
+
+Producer/consumer qualification rebinds file-local source symbols to the
+actual HAL identities before preparation. Convert qualified prepared
 or source-only evidence losslessly into the HAL-owned proof backing,
 preserving source, certificate, version and proof meaning. The same HAL
 checker validates the original association and mathematical proof.
@@ -1316,6 +1437,112 @@ require qualified mapped DefaultMikk, genuine original TANGENT absence
 and complete pinned signed-corner capture. N requires all original
 tangent xyz vectors to be nonzero.
 
+**R42 V1.** Require `derivation_revision = 1` and `pack_proof_revision = 1`.
+Any other value in either field yields typed refusal. Derivation 1 follows
+[R024 §18.3](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#183-shared-derived-frame-and-cpu-evidence)
+on ordered original local binary32 POSITION/UV. Use the existing shared
+`derived_source_frame_c` enclosure schedule. It runs `derived_source_frame`
+with the area, determinant, projected-tangent and bitangent-orientation
+checks, then refines U with three exact dyadic difference expansions
+and `frame_unit` after orientation by H. Reuse this numerical helper without
+requiring or fabricating Legacy Mode C singularity evidence. Preserve
+separate original NORMAL, signed Mikk, authored TANGENT absence,
+POSITION/UV/color/index/corner association and current normal-role lease
+checks.
+[Shared geometric derivation](../../src/three_d/geometry.rs#L1421-L1545)
+
+Pack-proof 1 is the 169-byte direct proof of R024 §18.3. Check both
+interval endpoints against the actual finite binary32 Fp and Up using
+the shared `packed_direction` f32 round-trip. Separately require the R42 triples and
+all three mapped render corners to match in actual bits, including
+signed zero. The round-trip's numerical equality supplies no canonical
+zero sign. H is the exact original UV determinant sign, and all three
+render tangent.w values must equal it. Treat `unit_witness_seed` as an
+exact finite binary64 vector s with at least one nonzero component,
+preserving the stored bits. Enclose the mathematical unit
+`b = s/sqrt(s·s)` with `frame_witness`, which uses the shared
+magnitude-safe `frame_unit` check. Refuse an absent, invalid or unresolved
+witness.
+R44 homogeneous seeds retain §8.8's unnormalized meaning. For every
+row-major pair, including off-diagonals, evaluate the outward projection
+on the actual packed corners and require a finite supplied lower with
+`1/16 <= packed_nine_lower[i,j] <= outward_lo(b · (Fp_i × Up_j))`.
+[Witness and packing helpers](../../src/three_d/geometry.rs#L983-L1027)
+
+Require finite strictly positive `packed_MF` and `packed_MU` with
+`packed_MF >= frame_length(frame_points(Fp)).hi` and
+`packed_MU >= frame_length(frame_points(Up)).hi` for the actual checked
+triples. These bounds are independent of ideal unit lengths and Legacy's
+`normal_max` and `tangent_max`. `epsilon_bounds[0]` bounds `||Fp - F||₂` and
+`epsilon_bounds[1]` bounds `||Up - U||₂`, where F and U are the exact
+original-derived directions. Each epsilon must be finite and nonnegative.
+Use the individual `packed_direction` error uppers
+`frame_length(frame_sub(frame_points(actual), expected)).hi` on
+`(Fp, F enclosure)` for slot 0 and `(Up, U enclosure)` for slot 1.
+Require each stored epsilon to be at least its own outward upper,
+including equality. Keep signed-zero bits in the receipt and compare
+bounds numerically. Stored zero refuses when its checked upper is positive.
+Legacy's aggregate `maximum_pack_error` cannot supply either attribution.
+Any invalid, stale or understated receipt yields typed refusal even
+when the nine direct checks pass. The separate error receipts do not
+add a perturbation threshold or replace any direct check.
+
+The R42 V1 local paper ceiling is conditional on the specified future
+graph. Its core charge is 714,912 abstract units per Z or N triangle.
+Charge 311,648 for base and three dyadic F/U/H paths, 88,512 for six
+packing/epsilon checks, 24,768 for the unit witness, 21,952 for two
+packed norm receipts, and 220,032 for nine direct projections. Charge
+24,832 for the checked 169-byte decode, 4,096 for framing and identity,
+7,680 for six ordered corner binds, 10,752 for revision, receipt and H
+guards, and 640 for fixed results.
+
+The complete top-level [FrameInterval methods](../../src/three_d/geometry.rs#L803-L952)
+include nested calls and fixed iterator folds in their charges.
+Use point 32, checked 128, neg 64, add 512, sub 576, mul, div, square
+and sqrt 2,048 each, and maximum_abs 128. The earlier 240-unit atomic
+candidate fails on a finite inexact point product that takes at least
+241 source primitives. The bound requires a future common source leaf
+with the exact 2⁻⁹¹⁵ guard (binary64 bits `0x06c0000000000000`) and one
+self-multiply per nonnegative square endpoint. The five current
+`powi` sites (866, 897, 935, 911 and 915) have that lowering in the
+inspected macOS ARM64 Rust 1.99.1 Dev and Release builds. A common
+source revision still requires authorization and independent Legacy
+bit and refusal parity on each claimed build profile.
+
+The future CPU preparation owner checks before and after each of at
+most 498 top-level leaf invocations (137 point, 12 checked, 3 neg,
+64 add, 71 sub, 125 mul, 26 div, 36 square, 12 sqrt and 12 maximum_abs).
+Price 996 leaf polls and nine outer polls for entry, the decoded record,
+three original corners, three render corners and common exit. The 701
+short checks cover 169 decode bytes, 29 guards, 11 base scalar groups,
+27 refiner groups, 188 point/vector wrapper boundaries, 93 finite scans,
+36 packing zero/endpoint groups, 147 dyadic component/item groups and
+one result group. The 1,706 polls at up to 16 units each add 27,296.
+Thus `W_R42_V1_paper <= 714,912 + 27,296 = 742,208` abstract units.
+Use bounded per-item checks for this non-B graph without a scalar
+operation counter or 256-scalar cadence. The separate 256-limb Mode B
+and 256-byte successor rules in §§8.4 and 8.12 still apply. No source-sized
+opaque Vec-to-Arc freeze is eligible.
+
+Charge R42 once per qualified Z or N triangle. Price shared source scans,
+the raw Z gate and N's A and C/R44 checks separately. Charge the isolated
+[Mode B bound](#816-mode-b-numeric-work-and-cancellation-ceiling) of
+365,283,608,364 including its polls once for N. Before the roster scan,
+bound `t * max(W_legacy, W_Z, W_N)` with source and predecessor envelope
+work. After roster and association checks, price the verified partition.
+Use checked u64 arithmetic and the caller's `maximum_exact_verification_work`
+with typed refusal on overflow or excess. The successful receipt must
+match the checked preflight charge for that partition.
+
+The current Legacy checker has no R42 path. This local paper bound
+requires the exact visit and checkpoint graph and reopens on any extra
+visit, changed leaf, poll or replay. Worker checkpoint plumbing, full
+W_frame, W_Z, W_N and request work, source and normal-role provenance,
+qualified Mikk capture, Fabiana schema 2, requested Layout, phase peaks,
+Context escrow, §8.17 soundness and coordinated adoption remain open.
+This proposal grants no implementation or native admission. KOMPLEMENT
+902.779.61 remains NOT ADMITTED.
+
 For Z, the following mask is nonzero and uses only the low three bits.
 Bit k equals the presence of exact raw zero xyz at the corresponding
 original indexed corner, including either signed zero. Check original
@@ -1327,12 +1554,90 @@ without manufacturing a legacy frame or singularity witness.
 · [Raw gate](../../src/three_d/geometry.rs#L1775-L1781)
 · [Smooth candidate](../../src/three_d/geometry.rs#L1844-L1859)
 
+**Proposed / Inactive / Non-binding — Z pre-unit work.** Before the
+untrusted roster scan, check `E_o = E_r = 3t`, mapped `K = E_o`, and
+the byte and work ceilings, including `t * max(W_L, W_Z, W_N)` and the
+shared source, binding and successor upper bounds. Then check the
+complete one-to-one ordered roster, class, source/certificate identity
+and ordinal, offsets, lengths, proof backing and source/corner mapping.
+Require qualified mapped DefaultMikk, genuine authored TANGENT absence,
+the actual normal role and the complete pinned original capture. The
+worker uses independently qualified source association, with live role
+and lease checks at the existing owner. A class or digest alone cannot
+qualify the capture. [R024 §18.2](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#182-proposed-zero-callback-source-class)
+
+Before K normalization, a bounded pass on the checked roster authenticates
+each Z mask. Read the single checked payload byte at offset 169 and
+require a nonzero mask with `(mask & 0xf8) == 0`. Read all three original
+vec4s at slots `3*t+k`. For each xyz word, let its magnitude bits be
+`bits & 0x7fffffff` and require them below `0x7f800000`. Set observed bit
+k exactly when all three magnitudes are zero. Either zero sign qualifies
+and a subnormal is nonzero. Require observed mask equality and exact raw
+w bits `0x3f800000` or `0xbf800000` independently of H. Preserve all four
+raw words. Only a verified set bit skips the two tangent normalization
+gates. Both gates reread the bound byte under the same immutable source,
+roster and proof bindings after this pass succeeds. All original normals
+and unmasked tangents retain their full checks. Mismatch yields typed
+refusal. The pass adds no retained mask backing or replacement tangent.
+
+The pre-mask and K passes each use two fixed row items and two pass
+boundary items. At 128 units per item plus a 16-unit poll this is a
+conditional `576*(t+1)` shared traversal charge, assigned once in the
+common scan/binding ledger. Move the six raw w load and guard items per
+Z into the pre-mask visit, charged with their polls in `W_scan`.
+For each entered nonzero K direction, `W_scan` separately prices
+`P+UNIT = 24,768`, six 128-unit slot/view/load/outcome items and 61
+polls (44 leaf checks at 22 top-level leaves, six wrapper edges, five
+finite/unit guards and six item checks), for at most 26,512 units.
+A masked zero incurs no unit traversal. The normal and role scans retain
+full coverage. These items supply only part of the shared scan and
+binding prices.
+
+The Z-only mask lane has 29 pre-mask items (two span checks, byte,
+shape, base, initialization, seven per corner, equality and outcome)
+and 12 gate-use items (two span checks, a byte and three bit decisions
+per use). At 128 each, its core is 5,248. The 41 item polls and six
+entry/exit polls add 752 units, for at most 6,000.
+
+The verified nonzero mask leaves at most two unmasked tangents. Check
+those and all three original normals in the later smooth loop. The
+earlier K scan retains no interval cache. Each
+direction uses `P+UNIT+PD = 39,520` including full interval normalization
+and `packed_direction`, with midpoint f32 narrowing priced in the
+fixed items. At most five traversals plus 50 additional 128-unit items
+(nine per direction for raw access, midpoint and outcome, plus five
+setup/cursor/exit) give core 204,000. At most 175 top-level leaves
+give 350 leaf polls. Add 70 wrapper checks, 70 finite/unit/zero/endpoint
+checks and 50 item checks. The 540 polls add 8,640, for at most 212,640.
+Entry/exit already belong to the mask-use lane. R42 separately charges
+its three original and three render corner associations, original
+F/U/H and all nine cross checks.
+
+Thus `W_Z_extra <= 209,248 + 16*587 = 218,640` abstract units on paper
+for this finite graph. It excludes R42 and shared source work. Refusal
+visits a bounded prefix and exit. Additional visits or polls reopen
+the bound. Non-B item checks require no scalar runtime counter and are
+independent of the 256-limb B and 256-byte successor limits. This
+candidate requires the common bounded FP leaf, Legacy parity and owner
+checkpoints. Opaque source-sized freezes are ineligible and §8.17
+remains open. Full Z and request work, source qualification and
+physical CPU OOM semantics remain open. KOMPLEMENT 902.779.61 remains
+NOT ADMITTED.
+[Current worker control](../../src/three_d/geometry_cpu.rs#L253-L267)
+
 **N fields after the compact frame.**
 
 1. `A_family:u8` (0 normal, 1 tangent), `A_corner:u8` (0–2),
    `A_strict_upper:f64` outward-verified on its original direction and
-   strictly below `3/4`, then nonzero `B/C_proof_revision:u64`. These
-   fields total 18 bytes.
+   strictly below `3/4`, then `B/C_proof_revision:u64`. These fields total
+   18 bytes. The only proposed N value is `1`. An unsupported value,
+   including zero, or mismatched source declaration yields typed refusal
+   without fallback or repair. Revision 1 selects the canonical packing
+   and four homogeneous R44 records in
+   [§8.8](#88-exact-r44-witnesses-for-n-mode-c-exclusion) and the exact B
+   checker of §8.3 and [§8.16](#816-mode-b-numeric-work-and-cancellation-ceiling),
+   including all KKT checks and strict `d² < 1/256`. R42's
+   `derivation_revision = 1` and `pack_proof_revision = 1` are independent.
 2. Exactly ten rational pairs, the nine full B weights in row-major
    `(i,j)` order and then the stored reduced d². Each is
    `length_num:u16LE`, `length_den:u16LE`, then exactly those numerator
@@ -1352,9 +1657,9 @@ Consume exactly those fields and refuse any oversize, malformed or
 unconsumed data. The structural minimum is `169+18+10*(4+2)+296=543`.
 The maximum is `169+18+10*(4+2*512)+296=10,763` bytes. The private stored
 d² pair has the same 512-byte operand limit as the weights. The computed
-quotient bounds in §8.3 remain arithmetic bounds. Fabiana’s separate
-11,681-byte full-record upper bound includes its own framing and association.
-It is independent of the HAL-private proof backing.
+quotient bounds in §8.3 remain arithmetic bounds. Fabiana’s separate producer
+bound includes its own framing and association. It is independent of
+the HAL-private proof backing. Private prepared-wire details are withheld.
 
 **Preflight and consumers.** Before the roster scan, check the actual
 outer source counts, backing lengths and caller input and worst-case
@@ -1498,20 +1803,54 @@ slice. Offset movement alone leaves the proof unchanged. A repeated
 per-primitive certificate ID is lawful when bound to each exact ordinal.
 A certificate identity mismatch at a matched ordinal refuses.
 
-For relevant equal original and interpretation generations, compare the
-exact packed render vertex bytes, render index kind/count/order/values
-and render-to-original corner map. An unchanged certificate generation
-cannot name changed class, source, mode, interpretation, proof or packed
-frame. A changed class or proof at a matching triangle requires the true
-advanced nonwrapping certificate revision, appropriate interpretation,
-structural and full extension successors, and fresh independent HAL
-mathematical certification. Changes to packing or mapping likewise require
-the corresponding interpretation, certificate, structural and full extension
-successors and source checks. Numerically identical render output cannot
-stand in for the same declared meaning.
+**Whole render.** For two additive seals with the same qualified original
+identity/revision, exact O/Eo/K and source/capture continuity, triangle count
+and ordered original topology, require whole-render equality when every
+matched row retains its interpretation revision and none has a separately
+lawful packing/mapping successor. Use checked original comparisons and the
+actual qualified row and owner revisions to establish this scope. Compare V
+cardinality and ordered projected PBR52 bits, Er kind/count/order/values
+including Unindexed, and map cardinality/order/values. Refuse differences.
+A certificate revision advance alone gives no exception.
 
-Changed topology or cardinality requires a genuine increased original
-source revision and complete recertification by original ordinal. Verify
+**Mixed render.** With the original unchanged and a lawful row successor
+outside the whole-render guard, scope equality to each matched row j with
+unchanged interpretation. Check all three elements `e = 3*j+k` and resolve
+oi from Eo[e].
+Require exact Er kind and raw ri at each e (implicit ri=e for Unindexed),
+exact map[ri]=oi and original-corner association, and bit-identical
+corresponding projected PBR52 values. Equal certificate generation also
+requires the class, source and proof checks above. An advanced certificate
+needs fresh independent proof and keeps this render check at unchanged
+interpretation. Treat raw ri renumbering or map reassignment as changed
+render-corner expansion even if resolved oi and packed bits coincide. A
+global Er kind change affects every matched row. Permit changed raw kind,
+ri, map or packed values only with lawful interpretation and certificate
+advances on every affected row, exact qualified oi/e association, complete
+independent proof of its declared interpretation and the applicable
+structural and full-extension successors.
+
+An unchanged certificate generation cannot name changed class, source,
+mode, interpretation, proof or packed frame. A changed class or proof at
+a matching triangle requires the true advanced nonwrapping certificate
+revision, appropriate interpretation, structural and full extension
+successors, and fresh independent HAL mathematical certification.
+Numerically identical render output cannot stand in for the same declared
+meaning. Source, capture and role keep their independent owner checks.
+
+**Original and derived changes.** A change confined to V cardinality, seam
+duplication or split, Er representation or V-to-O mapping can keep the
+original revision only with exact original continuity and the affected
+rows' successors and proof above. A split may assign new ri to changed rows
+while preserving every retained row's exact raw mapping and packed corners.
+Refuse a change to shared V that changes a retained corner. Require complete
+V, Er and map extent and source checks under §8.7 and §8.9, including
+`Eo = Er = 3T`. Added or unused V supplies no row successor or original
+change authority.
+
+Changed original topology, cardinality, O/Eo/K, original index kind or
+original source/capture content requires a genuinely higher original source
+revision and complete recertification by original ordinal. Verify
 complete rosters and original/render correspondence, including added or
 removed ordinals. A prefix zip cannot qualify the change. Refuse
 resurrection of an old ordinal under its unchanged certificate revision.
@@ -1520,6 +1859,50 @@ earlier. Its absence proves neither novelty nor its earlier revision.
 Refuse an addition or return whose required generation continuity cannot
 be established under the existing owner. Exact evidence for that case
 remains an independent S1 gate. No historical registry is selected.
+
+At a lawful higher original revision, matched source-bound certificates
+require eligible source/certificate successors and full recertification.
+For independently HAL-sealed versions with the same logical source, node,
+mesh and primitive, a genuine nonwrapping higher original revision can
+change derived packed bits at unchanged interpretation. Require a lawful
+nonwrapping certificate advance for every affected matched ordinal and
+refuse an unchanged source-bound certificate. Independently check the
+revised root, occurrence, accessors, original O fields and Options, Eo kind
+and ordered values, exact raw K bits and capture, and ordered corners.
+Require fresh complete class proof and the original lineage and ordinal
+coverage above. At unchanged interpretation, prove the same shading meaning,
+class, algorithms, configuration, deterministic derivation and packing
+profile, and interpretation and proof version meanings. The revision label
+alone supplies no proof. A packed value or mapping change must derive from
+the changed qualified original inputs under that same rule, including any
+independently qualified same-rule seam expansion. Refuse a mapping change
+without that provenance and derivation proof. A changed interpretation rule,
+algorithm, packing profile or class requires lawful interpretation and
+certificate advances. Require the actual owning geometry, material,
+structural and full-extension successors and requalify affected R-025,
+R-028 and R-027 dependencies. The whole and mixed render checks above
+continue to govern equal original revisions.
+
+Capture-only changes without lawful original
+succession still refuse. Keep the per-ordinal checks on the worker and
+price each repeated V/Er/map visit and bounded cancellation separately.
+For Additive-to-Additive succession, rely on each seal's independently
+verified F under its actual admitted §8.11 profile. Bitwise equality,
+`f64::PartialEq`, numeric ordering and per-element F equality supply
+no successor predicate. A separately qualified HAL profile can produce
+different conservative bounds for identical producer evidence without
+itself requiring a new original or certificate revision. Equal F values
+supply no source or revision evidence. Apply the source, proof,
+interpretation, packed-corner and owning-generation checks above.
+Preserve §4 same-candidate source/frame and refusal conformance and
+synchronous Legacy `f64::PartialEq`, including signed-zero behavior.
+BEGIN and FINISH stay O(1) in source size. Keep `40F` as the retained
+logical span and charge actual fixed profile, identity and size checks.
+Omit automatic per-ordinal F value visits from `W_successor(Some)`.
+Any later F value comparison requires separate authority and proved
+256-byte two-token accounting. The prior
+worksheet remains provisional arithmetic. Exact item/256-byte/two-token
+accounting and complete successor work remain open.
 [Packed render data](../../src/three_d/geometry.rs#L484-L503)
 · [Current corner proof](../../src/three_d/geometry.rs#L1782-L1859)
 · [Legacy certificate zip](../../src/three_d/geometry.rs#L1722-L1738)
@@ -1625,6 +2008,215 @@ require independent HAL checks before sealing.
 [Current certified wrapper and seal](../../src/three_d/geometry.rs#L1637-L1649)
 · [Legacy cost and inventory](../../src/three_d/geometry_cpu.rs#L60-L126)
 · [Current registrar](../../src/three_d/pbr.rs#L860-L876)
+
+The existing HAL CPU preparation worker derives and independently checks
+each conservative five-field f64 `F[j]` against the exact qualified
+original, corner correspondence, packed output and class-specific
+producer proof. Retain one result per original ordinal (`F = T`) in the
+immutable checked-frame Arc. Bind the collection in the same fixed-scalar
+seal to the immutable HAL-owned numerical derivation-profile identity
+that actually generated it. The identity denotes the checker recipe and
+aggregation, outward rounding and error semantics, applicable build/FP
+profile and numerical revision. Producer, R42 pack-proof and row
+interpretation revisions carry their own meanings. Require independent
+qualification of the source numerics, common FP leaf and exact Legacy
+bit/refusal parity for each claimed profile. A caller label or revision
+increment supplies no qualification. The worker gives typed refusal for
+missing or invalid profile identity, invalid bounds, wrong count or
+association, or weakened or unproved result semantics. Price derivation,
+validation and bounded writes at preparation and charge retained Layout
+and peak/escrow separately. Exact Z/N five-field aggregation, private
+profile representation and width, M visits and bounded work remain open.
+
+The initial inactive FP envelope is limited to the installed macOS
+`aarch64-apple-darwin` Rust/std 1.99.1 at
+`58cf8f9c35b355199727627d07ae34a4e2846d67`, with distinct actual Dev
+`opt-level=1` and Release profiles. Before adoption record each build
+invocation, rustc/LLVM versions and lowering, target flags, hardware and
+CPU features, and runtime FP mode. Verify nearest ties-to-even, gradual
+underflow without FTZ/DAZ, signed zeros, correct f64 division and sqrt,
+genuinely fused `mul_add`, and separate TwoSum and outward operations.
+Preserve an oracle from the unchanged Legacy leaf before any candidate
+source edit. In a separately authorized stage, compare it with the
+candidate on each claimed profile. Require exact endpoint bits including
+signed zero, point or widened result, typed refusal, exact affected source
+and certificate outcomes, and checked-frame bits for A/B/C/NormalOnly
+across existing public and worker paths, including RED originals. This
+comparison must pass before sharing the candidate leaf. Then prove §4
+same-candidate synchronous/CPU conformance separately.
+The candidate uses exact `g = 2^-915` (bits `0x06c0000000000000`) for the
+three guards and one `x*x` at each nonnegative nonpoint square endpoint
+with the existing branch order, finite checks and directed bounds.
+Distinguish `g*1` and `g/1` at the guard, and sqrt at `g`, `2^-916` and
+`2^-914`. With `a = 1+2^-52` and `x = 1+2^-51`, check the multiply
+and sqrt residual `a²-x = 2^-104` and the fused residual `-2^-54` for
+rounded `1/3` times three against one. Below the guard, with
+`m = 2^-1022`, distinguish the residuals of `(m*a)*a`, `m/a` and
+`sqrt(m*x)` with exact magnitude `2^-1126`. Include subnormal and
+round-to-zero squares at `2^-536` and `2^-538` at both endpoint sites,
+zero crossing, `±0` sqrt, finite point and widened results, and overflow
+or nonfinite refusals. Independently check future Z/N R42 F tuples with
+positive normal quotients and predecessors. The existing mode/index,
+corruption, successor and C round-cell fixtures retain their coverage.
+The added discriminators are future qualification cases.
+Price bounded leaves from the verified compiler/std expansion or finite
+source schedule for division, sqrt, fused multiply-add and fixed iterator
+work. Keep the 1,706 paper R42 polls, Mode B limb cadence, successor byte
+cadence and six F preparation checks separate. This envelope supplies no
+new fee or performance claim. An unverified profile or parity failure gives
+typed Z/N refusal under the shared checker. The private F profile carrier,
+shared FP change, Fabiana/Inspector and native admission, and full request
+work remain open.
+[Legacy differential fixtures](../../src/tests/three_d_context.rs#L3603-L3743)
+· [C round-cell fixture](../../src/tests/three_d_geometry.rs#L146-L235)
+
+For each independently qualified mapped Z or N original triangle `j`, this
+inactive recipe carries five row-local scalars from the same R42 V1 checks
+into the HAL result item. `C` is the minimum of all nine independently
+computed outward lowers of `b · (Fp_i × Up_k)` for the checked unit witness
+and actual packed corners. `MF_checked = frame_length(frame_points(Fp)).hi`
+and `MU_checked = frame_length(frame_points(Up)).hi` are the actual norm
+uppers. Bit-identical Fp and Up across the three mapped corners justify
+one norm upper per direction.
+`eF_checked` and `eU_checked` are the separate computed `packed_direction`
+error uppers against the reconstructed ideal F and U. Check each stored
+floor, norm upper and epsilon as required by §8.9. Use the computed
+endpoints in the five-field result for the same ordinal and HAL profile.
+
+```text
+normal_lower                 = round_down(C / MU_checked)
+tangent_lower                = round_down(C / MF_checked)
+cross_lower                  = C
+local_g_lower                = round_down(C / MF_checked)
+maximum_direction_pack_error = max(eF_checked, eU_checked)
+```
+
+The nine projections and independent convex weights give `|n × t| >= C`.
+The norm uppers give `|n| >= C/MU_checked`, `|t| >= C/MF_checked` and
+`|g| = |n × t|/|n| >= C/MF_checked` for local Gram–Schmidt over actual
+packed values. Require finite `C >= 1/16`, finite positive norm uppers and
+finite nonnegative computed errors. The finite f32 component range and
+checked norm graph give norm uppers below `2^132`. Each exact quotient
+exceeds `2^-136` and is at most its corresponding true packed norm, below
+`2^129`. Follow each of the three correctly rounded scalar f64 divisions
+with its positive bit predecessor. The rounded quotients and predecessors
+are positive normal, so the zero branch is unreachable. The `1/16` gate
+applies only to the projections. Computed error uppers can be +0 or positive.
+Preserve original and packed signed-zero bits, exact UV-derived H and the
+mapped corner checks. This calculation needs no raw K-zero normalization.
+Refuse nonfinite, invalid or unproved operands, results or source proof
+with a typed error before sealing.
+
+R42 derivation and pack-proof revisions, N canonical packing, producer
+receipts and certificate revisions retain meanings separate from the HAL
+numerical profile. The mapped Legacy field meanings alone establish no
+bit equivalence. Exact operation order, qualified FP semantics and §4
+same-candidate conformance remain independent gates. §8.10 governs
+successor checks without an F-value predicate.
+[Mapped field calculation](../../src/three_d/geometry.rs#L2008-L2046)
+· [Directed rounding](../../src/three_d/geometry.rs#L199-L208)
+
+Price the actual bounded endpoint handoff, min/max, three scalar divisions
+and predecessors, result, slot and prefix writes, and required polls
+before accepting a work increment. This recipe adds no FrameInterval
+evaluation or retained array. Claim reuse or execution deduplication only
+with an independently proved schedule and charge. The 640 fixed-result
+units and one result-group poll establish no charge for an unshown write
+or computation. The 742,208-unit R42 paper bound retains its stated scope.
+The exact bounded result-item and poll census and complete work remain open.
+
+The inactive non-B result schedule accumulates `C` from all nine computed
+lowers and carries `C`, `MF_checked`, `MU_checked`, `eF_checked` and
+`eU_checked` in local scalar state bound to the same source, original
+ordinal, certificate/proof, packed corners and HAL profile. After the R42
+checks, checkpoint before assembly. In order, evaluate `C/MU_checked`,
+`C/MF_checked` and `C/MF_checked` again. Each separate group computes its
+scalar quotient and `round_down` predecessor, validates both as finite and
+positive, then checkpoints. Revalidate the carried bounds and association,
+take the two-error max and assemble the exact typed five-field value.
+Require checked ordinal conversion and bounds, `j == i` and `i < n`.
+Compute checked `next = i + 1` and require `next <= n` before slot access.
+The fifth checkpoint immediately precedes safe unique `Arc::get_mut` and
+checked writable slot acquisition under §8.17. Failed guards or access
+refuse before writing. Complete exactly one typed `MaybeUninit::write`,
+then assign `i = next` without an intervening checkpoint. The sixth
+checkpoint follows both operations. On refusal or cancellation, drop the
+unsealed Arc and return a typed error without publication or panic.
+After all source-admitted `n` ordinals, require `i == n` and one successful
+final check immediately before the proposed once-only same-Arc seal. Count it
+separately from the last row unless the actual trace proves one identical
+check with no intervening work requiring a separate check. Each of the
+six row events and one collection-end event checks the one existing
+preparation token once. Successor two-token and byte checks and Mode B
+limb checks retain their separate scopes. Audit actual min/max visits,
+quotients, predecessors, guards, value assembly, unique access, write,
+prefix and callback paths, including extra bounded checks. Prices remain
+open. The 640 fixed-result units and 1,706 R42 checks retain their charges.
+Credit an overlap only with a proved matching visit, boundary and token
+coverage. The schedule supplies no incremental fee or seal authority.
+[Preparation checkpoint](../../src/three_d/geometry_cpu.rs#L248-L267)
+· [Successor checkpoint](../../src/three_d/geometry_cpu.rs#L350-L358)
+
+For an inactive Z/N row bound to the same original, R42 proof and roster,
+actual corner bits and HAL profile, initialize local f64 `C` to `+∞`.
+Visit all nine pairs `(i,k)` in row-major order from `(0,0)` to `(2,2)`.
+Take `c_ik` from the same computed outward `FrameInterval` lower used for
+its R42 floor check. Require both values finite, exact row and corner
+association and `1/16 <= stored_floor <= c_ik` before updating
+`C = min(C,c_ik)` with that endpoint exactly once before advancing.
+Preserve the existing pair checks and polls. In that row capture
+`MF_checked` and `MU_checked` from the computed norm `.hi` endpoints at
+their claim comparisons,
+using the verified bit-identical Fp and Up across the three mapped
+corners. Capture `eF_checked` and `eU_checked` from the separately computed
+`packed_direction` error uppers for the verified F and U enclosures when
+checking their claims. After all nine pairs and norm/error checks pass,
+require finite `C >= 1/16`, finite positive norm uppers and finite
+nonnegative errors tied to the checked ordinal and certificate. Pass
+only the five f64 scalars with that checked association into the
+existing six-event result and slot path. Any failed check, missing or
+mismatched endpoint gives typed refusal without publishing a partial F.
+Reuse the computed endpoints directly, without another FrameInterval
+evaluation or retained array. Price the initialization, nine endpoint
+transfers and min updates, four norm/error handoffs, actual association
+checks, moves, guards and callbacks once. The R42 evaluations and 1,706
+polls retain their charges. The 640 fixed-result units and one result
+poll give no automatic credit. Assume zero overlap until actual source
+and an admitted HAL/std profile establish the same visit and single-token
+boundary. The incremental charge and preflight receipt remain open.
+
+For §8.9 qualified original capture, the additive seal's occurrence key
+is the source-owner-verified tuple of canonical SourceBinding root H32,
+original node, mesh and primitive as u32, material as u64, four u64 original
+accessor identities in POSITION/NORMAL/TEXCOORD_0/index order, and the actual
+original index kind as u16. R12 kind 1 is U16 with componentType 5123 and
+kind 2 is U32 with componentType 5125. The owner verifies these facts from
+the frozen root and primitive. The 86 logical value bytes exclude framing
+and other metadata and select no wire encoding, Rust layout or work charge.
+At handoff and seal verify each version's explicit source/capture association
+to its rebound HAL logical original identity and revision under the actual
+owner. Keep this runtime binding distinct from the root digest, file-local
+symbols and names, backing addresses and live Context key. BEGIN checks only
+sealed fixed scalars and the live predecessor under its lease. In the worker
+visit root/source association, occurrence fields and actual index kind in
+that order, then the separate source-input and signed-output H32 facts,
+provenance and generations. Count each actual visit once, including rereads.
+At equal effective original revision, require exact key and runtime binding
+equality plus §8.10's exact O/Eo/K bit and Option checks and producer/capture
+and role continuity. Refuse any mismatch. The input and signed-output H32s
+stay attached to the actual original streams, whose exact bits, including
+signed zero and raw w, remain required. The prepared source-binding record
+omits color. Independently verified COLOR_0 absence for the frozen Fabiana profile
+and HAL’s exact original `None` check at the O handoff stay separate from the key. A lawful
+higher nonwrapping original revision requires independently qualified candidate
+occurrence and source under §8.10's same-logical-original requirement and
+applicable source, certificate, structural and full-extension successors.
+A key change requires those owners' authority. Capture-only succession and
+unproved ordinal reappearance remain refusals. Remaining M fields, widths
+and visits, mixed-generation render/frame visits, exact 256-byte and
+two-token checkpoint accounting, and complete successor work remain open.
+The earlier work worksheet remains provisional arithmetic. Fabiana
+source checks and the existing ingress, Layout and escrow gates remain open.
 
 **Planning snapshot and envelope.** Before additive CPU preparation,
 the caller may obtain a planning-only immutable scalar snapshot on UI
@@ -1816,8 +2408,8 @@ bytes. A matching computed reduced pair proves reducedness of stored
 d². The phrase “exact reducedness by gcd” in §8.9 applies to the nine
 weight checks and the computed S/Δ reduction. The stored pair uses
 the equality proof in §8.3. A second stored-pair GCD is outside the
-schedule and could add 8,192 narrow rounds. The separate FAB021 R43
-wire requirement for canonical reduced d² retains its meaning.
+schedule and could add 8,192 narrow rounds. The separate Fabiana wire
+requirement for canonical reduced d² retains its meaning.
 
 **Symbolic work ledger.** Use checked sums of priced primitive visits.
 Let s price one limb shift visit, c compare, a add/subtract with
@@ -2495,3 +3087,118 @@ appendices remain inactive. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
 [Preflight ceilings](#87-pre-prepare-source-limits-and-charged-layouts)
 · [Build profile and conformance](#815-verified-std-profile-for-owner-requested-arc-layout)
 · [HAL355 backend status](SPEC-HAL-355-Native-3D-Rendering-Substrate.md#142-authority-implementation-and-backend-status)
+
+### 8.17 Private single-Arc checked initialization candidate
+
+**Proposed / Inactive / Non-binding.** JC retains final product authority and veto. §8.15 retains its historical
+no-unsafe selection. This subsequent candidate records a private unsafe
+boundary for future review in principle. It grants no binding S1 adoption,
+S2, or authority to write or execute unsafe code. Binding §§1–5 and the
+accepted §4 final-Context conformance retain their scope.
+
+The existing HAL CPU preparation and certificate owner would build each new
+additive HAL-owned immutable array directly in one
+`Arc<[MaybeUninit<T>]>` allocated by `Arc::<[T]>::new_uninit_slice(n)` for
+the checked length. The current per-item checkpoints precede the four
+Legacy Vec freezes, and installed std copies each Vec
+into a distinct Arc allocation without a checkpoint. The direct
+exact-length `Arc::from_iter` path needs every item. Fallible collection
+through `Result` can use a Vec and the same bulk freeze. The selected
+additive owner uses neither freeze nor unwind as normal cancellation.
+The Legacy converter, reader, checked frames, public APIs and refusal
+semantics remain unchanged. Both paths retain the shared numerical verifier.
+[Original and certificate freezes](../../src/three_d/material_api.rs#L458-L543)
+· [Typed render and checked frames](../../src/three_d/geometry.rs#L1581-L1649)
+· [Worker checkpoint](../../src/three_d/geometry_cpu.rs#L248-L267)
+
+Before dependent allocation, HAL verifies exact cardinality and source
+ownership, checks length and Layout arithmetic, and proves the effective
+caller byte and work quotas against the phase live sets. The creating HAL
+owner verifies the request for the actual target/std allocator profile,
+including element stride, alignment, Arc header and padding. Producer data
+and external receipts confer no HAL allocation authority. The installed
+Rust 1.99.1 macOS 64-bit Global witness in §8.15 is conditional. Each
+conformance claim needs independent profile evidence. Capacity, budget and
+overflow refusals stay typed. `Arc::new_uninit_slice` offers no stable
+recoverable physical-OOM result. CPU physical-OOM policy remains open.
+[Requested Layout and profile](#815-verified-std-profile-for-owner-requested-arc-layout)
+
+Keep one strong owner with no `Weak` handles or escaped references during
+initialization. Use safe `Arc::get_mut` and `MaybeUninit::write` on the next
+checked slot. Run bounded work and cancellation checks and validate each
+complete typed value before its write. Advance the initialized prefix
+`i` only after the write finishes. Preserve exact source and certificate
+field bits, including signed zero, and exact element order. Retain all
+source age, generation and predecessor checks. Never read an unwritten
+slot or publish a partial array. Require `i == n` and a final successful
+cancellation check before the one privately audited `Arc::assume_init` site seals the same
+backing once, without a copy or allocation. No type punning, unchecked
+pointer arithmetic, additional unsafe construction primitive, public unsafe
+interface, allocator hook, global owner, per-item Arc, second retained proof
+graph, new scheduler or UI mutation is selected.
+
+Cancellation or source refusal drops the unsealed Arc and returns the
+existing typed error. An unwind out of initialization also drops unsealed
+storage and yields no successful output. This cleanup is eligible only for
+concrete element types with a compile-time check of `!needs_drop::<T>()`,
+including transitive fields. Current `PbrOriginalVertex3D`,
+`PbrVertexSource3D` and `PbrCheckedFrame3D` have inline value fields and no
+element destructors.
+`PbrTriangleCertificate3D` has the same no-destructor property and belongs
+only to Legacy. No Legacy certificate array is created for additive Z/N.
+A destructor-bearing type requires a separately designed and authorized
+initialized-prefix guard. No panic-as-cancellation or `catch_unwind` fallback.
+[Original element](../../src/three_d/geometry.rs#L568-L574)
+· [Typed render element](../../src/three_d/geometry.rs#L245-L252)
+· [Certificate and frame elements](../../src/three_d/geometry.rs#L644-L674)
+
+Installed Rust source anchors are `library/alloc/src/sync.rs:1285–1291`,
+`1565–1599`, `2184–2193`, `2303–2345`, `2646–2683`, `4072–4095`
+and `4162–4243`, `library/core/src/mem/maybe_uninit.rs:214–244`,
+`388–394` and `571–577`, and `library/core/src/iter/adapters/mod.rs:144–205`.
+The stable allocation, unique access and write APIs leave the typed seal
+unsafe. The seal transfers the Arc pointer and allocator in the inspected
+stdlib. The wrapper and shared geometry certificate are published only
+after their existing full checks.
+
+Charge the one new Arc backing per HAL-generated role instead of a
+nonexistent Vec/freeze overlap for that role. Under §8.13 charge all still-live
+input Arcs, packed intermediates, other roles, partial-init state, local
+scratch and fixed wrappers in their actual phases. The flat proof bytes
+and fixed roster each keep their own single Arc. Use the roster's actual
+Rust element stride for Layout, with 56 bytes the canonical encoded record.
+Preflight and success bind the same owner-verified input identities and
+requested Layout formula. Record each new backing's identity at allocation
+and preserve it through seal and receipt. Enforce `A_j <= P_j`,
+`I_j + P_j <= M` and `B + R + P_j <= M`. Pending, predecessor and
+registration escrow remain independent Context charges. Legacy receipts
+remain unchanged.
+[Proof and roster](#89-canonical-two-arc-private-proof-grammar)
+· [Phase and escrow charges](#813-proposed--inactive--non-binding--requested-layout-and-peakescrow-phase-obligations)
+
+The existing worker owns bounded per-item and long scalar proof/copy
+checkpoints and their priced visits. No opaque source-sized copy, hidden
+conversion pass or uncharged temporary may follow the last poll.
+B's 256 counted limb operations and the successor's 256 compared/copied
+bytes remain separate limits. Fixed wrappers have separate fixed charges.
+The caller cancellation token retains its existing ownership and clone
+behavior. [Polling ledger](#812-exact-work-ledger-stored-d²-reducedness-and-polling)
+
+Before any future conformance claim, prove accepted and refused Legacy
+A/B/C/NormalOnly parity through the shared kernel and exact N/Z signed-zero
+and canonical frame results. Cover U16, U32, unindexed, zero-length
+and overflow cases, and cancellation at zero, one, mid-array, `n - 1`
+and `n` completed writes and before sealing. Prove unique ownership and
+cleanup on source refusal or unwind, with no partial publication,
+uninitialized reads, double-free or retained extra backings. Verify
+one-use source/predecessor association and matching preflight, success
+and Context escrow receipts.
+Any separate caller charge through final Arc release or beyond that
+release needs independent owner and lifetime evidence. Block on any
+unproved soundness or profile obligation.
+
+F/U/H, A, C, Z, source role and whole-request work, peak/escrow receipts,
+qualified producer capture, Fabiana schema2, independent build-profile
+conformance and coordinated adoption remain open. R025 original casters,
+R028 full `1/510` normal proof, and R027 last-good and Queue custody
+remain in force. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**

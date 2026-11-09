@@ -1020,6 +1020,24 @@ disclose the selected class, the derived frame and possible faceting or
 changed normal-map appearance. Visual equivalence to authored smooth
 shading remains unproved.
 
+For both classes, use §7.1.3's direct packed proof. Define b as the
+mathematical normalization `s/sqrt(s·s)` of a finite nonzero binary64
+seed s, with a certified outward enclosure under §7.1.5. The direct
+witness may be chosen independently of the ideal perturbation witness
+`bC = F × U`. Keep bit-identical Fp and Up and exact H at all three
+render corners. Check every finite supplied lower against
+`1/16 <= claimed <= lower_outward(b · (Fp_i × Up_j))`. Require separate
+finite positive norm upper bounds `M_F >= |Fp|` and `M_U >= |Up|` on the
+actual packed triples, and finite nonnegative Euclidean error upper
+bounds `epsilon_F >= ||Fp - F||₂` and `epsilon_U >= ||Up - U||₂` relative to
+the exact original-derived F and U. Each supplied upper must reach its
+own independently verified outward upper endpoint. The errors are
+separately verified source facts. The perturbation expression
+`1-epsilon_F-epsilon_U-epsilon_F*epsilon_U` remains an alternative proof
+under §7.1.3. It adds no threshold to the direct route and cannot replace
+any of its nine checks. An understated or unresolved bound yields typed
+refusal even when the nine direct projections pass.
+
 The proposed per-triangle certificates belong in an additive CPU input
 with distinct variants for the zero and nonzero classes. Keep
 `PbrGeometryDescriptor3D`, existing source literals and the exhaustive
@@ -1063,6 +1081,16 @@ for the same triangle. Bind the raw vectors and the actual normalized
 and packed smooth candidates to the same source and checked §7.1.1
 normalization/packing revision. The packed smooth candidate used in
 these proofs is the source's smooth interpretation before derivation.
+
+A producer-declared N B/C proof revision selects one deterministic
+canonical packing of the mathematical unit directions from the original
+indexed NORMAL and ordered captured Mikk xyz. Bind the declaration to
+the qualified source and certificate and independently reconstruct the
+six pre-derived packed triples. Retain all raw bits, including signed
+zeros and original w, separately. B and the packed C domain use only
+the declared triples. N renders the derived frame and needs no separate
+persisted smooth stream. Legacy retains its own declared packed bits.
+Refuse an unsupported or mismatched interpretation without fallback.
 
 1. **Outside Mode A.** For at least one required original unit normal
    or tangent cone comparison from §7.1.2, prove a strict outward upper
