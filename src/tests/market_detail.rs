@@ -1,7 +1,14 @@
+use crate::core::app::RetainedSceneTestHarness;
+use crate::core::icon::IconRegistry;
+use crate::core::layout::Constraints;
+use crate::core::math::Size;
 use crate::core::paint::Color;
+use crate::core::scene::SceneNode;
 use crate::core::theme::Theme;
 use crate::core::widget::{UpdateContext, Widget};
+use crate::core::widget_tree::WidgetTree;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
+use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::plot::grid::format_value_for_interval;
 use crate::plot::market_detail::MarketDetailReferenceLine;
 use crate::plot::render_pool::{CompletedRenderPublication, render_job_is_coherent_for_test};
@@ -638,10 +645,65 @@ fn plot_render_jobs_require_matching_series_and_overlay_generations() {
     assert!(!render_job_is_coherent_for_test(4, 9, 5, 9, true));
 }
 
+fn observe_aligned_reference_repaint(
+    link: &MarketDetailLink,
+    line_color: Color,
+    initial_y: f32,
+) -> impl FnOnce(f32) {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(AlignedOrderBook::new(link.clone())), None, 0);
+    let owner = tree.node(root).unwrap().id;
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(240.0, 200.0));
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    let scene_line_color: crate::core::scene::Color = line_color.into();
+    let line_y = move |nodes: &[SceneNode]| {
+        let mut lines = nodes.iter().filter_map(|node| match node {
+            SceneNode::Rect(line) if line.color == scene_line_color => Some(line.rect),
+            _ => None,
+        });
+        let line = lines.next().expect("published ladder reference line");
+        assert!(lines.next().is_none());
+        line.y + line.height * 0.5
+    };
+
+    let initial = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(initial.scene_built);
+    let initial_fragment = harness.local_fragment(owner).unwrap();
+    assert_eq!(line_y(&initial_fragment), initial_y);
+    assert!(!tree.any_widget_needs_update());
+
+    move |published_y| {
+        assert!(tree.any_widget_needs_update());
+        assert!(!tree.any_widget_needs_animation());
+
+        let updated = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(updated.scene_built && updated.visual_changed);
+        let updated_fragment = harness.local_fragment(owner).unwrap();
+        assert_eq!(line_y(&updated_fragment), published_y);
+        assert!(!tree.any_widget_needs_update());
+
+        let idle = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(!idle.scene_built && !idle.visual_changed && !idle.needs_next_frame);
+        assert!(Arc::ptr_eq(
+            &updated_fragment,
+            &harness.local_fragment(owner).unwrap(),
+        ));
+    }
+}
+
 #[test]
 fn completed_plot_frame_publishes_reference_and_price_transform_together() {
     let link = MarketDetailLink::new(99.0, 102.0);
-    let ladder = AlignedOrderBook::new(link.clone());
+    let color = Color::from_hex(0x0B6EFD);
+    link.set_reference_line(Some(MarketDetailReferenceLine {
+        price: 101.25,
+        color,
+        line_style: PriceLevelLine::Solid,
+    }));
+    let assert_repaint = observe_aligned_reference_repaint(&link, color, 50.0);
     let source_axis = link.price_axis();
     source_axis
         .lock()
@@ -657,7 +719,7 @@ fn completed_plot_frame_publishes_reference_and_price_transform_together() {
             link.clone(),
             Some(MarketDetailReferenceLine {
                 price: 100.0,
-                color: Color::from_hex(0x0B6EFD),
+                color,
                 line_style: PriceLevelLine::Solid,
             }),
         )),
@@ -673,8 +735,8 @@ fn completed_plot_frame_publishes_reference_and_price_transform_together() {
             .map(|view| (view.y_min, view.y_max)),
         Some((90.0, 110.0))
     );
-    assert_eq!(ladder.reference_line_y_for_test(200.0), Some(100.0));
-    assert!(ladder.needs_animation());
+    assert_eq!(link.reference_line().unwrap().price, 100.0);
+    assert_repaint(100.0);
 }
 
 #[test]
@@ -716,24 +778,26 @@ fn aligned_rows_use_the_presented_plot_transform_even_when_the_book_updated_firs
 
 #[test]
 fn aligned_book_repaints_when_completed_reference_publication_changes() {
-    let link = MarketDetailLink::new(99.0, 102.0);
+    let link = MarketDetailLink::new(99.0, 103.0);
+    let color = Color::from_hex(0x0B6EFD);
     let mut plot = Plot::new()
+        .with_view_state(ViewState::new(0.0, 100.0, 99.0, 103.0))
         .with_market_detail_link(link.clone())
         .with_market_detail_reference_level(10)
         .with_price_level(PriceLevel {
             id: 10,
             y: 100.0,
+            color,
+            line_style: PriceLevelLine::Solid,
             ..PriceLevel::default()
         });
-    let mut ladder = AlignedOrderBook::new(link);
-    assert!(!ladder.needs_animation());
+    let assert_repaint = observe_aligned_reference_repaint(&link, color, 150.0);
 
     plot.update_price_level(10, |level| level.y = 101.0);
-    assert!(ladder.needs_animation());
-
-    let mut update = UpdateContext::new(None);
-    ladder.update(0.0, &mut update);
-    assert!(!ladder.needs_animation());
+    assert_eq!(plot.price_level_display_y_for_test(10), Some(101.0));
+    assert_eq!(link.price_range(), (99.0, 103.0));
+    assert_eq!(link.reference_line().unwrap().price, 101.0);
+    assert_repaint(100.0);
 }
 
 #[test]
