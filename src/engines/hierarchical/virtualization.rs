@@ -42,6 +42,15 @@ pub(crate) struct HierarchicalBlockVirtualization {
     last_height_version: u64,
     /// Last seen topology stamp for staleness detection.
     last_topology_stamp: u64,
+    last_fixed_window: Option<FixedWindow>,
+}
+
+#[derive(Debug)]
+struct FixedWindow {
+    viewport: (f64, f64),
+    height: f32,
+    row_count: usize,
+    range: (usize, usize, f64),
 }
 
 impl HierarchicalBlockVirtualization {
@@ -51,6 +60,7 @@ impl HierarchicalBlockVirtualization {
             last_row_count: 0,
             last_height_version: 0,
             last_topology_stamp: 0,
+            last_fixed_window: None,
         }
     }
 
@@ -147,7 +157,24 @@ impl VirtualizationStrategy for HierarchicalBlockVirtualization {
         }
 
         if let Some(h) = row_heights.fixed_height() {
-            self.compute_fixed_height(viewport_top, viewport_bottom, h, row_count)
+            let viewport = (viewport_top, viewport_bottom);
+            // Scroll sync and a subsequent layout can ask about the same
+            // window. Only the numeric range is cached here, never its rows.
+            if let Some(window) = &self.last_fixed_window
+                && window.viewport == viewport
+                && window.height == h
+                && window.row_count == row_count
+            {
+                return window.range;
+            }
+            let range = self.compute_fixed_height(viewport_top, viewport_bottom, h, row_count);
+            self.last_fixed_window = Some(FixedWindow {
+                viewport,
+                height: h,
+                row_count,
+                range,
+            });
+            range
         } else {
             self.ensure_prefix_sums(row_heights, sorted_indices, topology_stamp);
             self.compute_variable_height(viewport_top, viewport_bottom, row_count)

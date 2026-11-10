@@ -124,6 +124,7 @@ pub struct HierarchicalTabularSubstrate {
 
     // --- Revision counter (combined change detection) ---
     revision_counter: u64,
+    fixed_window_source: Option<std::sync::Arc<()>>,
 
     /// SPEC-HAL-313 §3.2: Row expansion state.
     ///
@@ -131,6 +132,15 @@ pub struct HierarchicalTabularSubstrate {
     /// Distinct from tree expansion (expand/collapse of node children).
     /// Row expansion shows/hides a detail widget subtree for a row.
     row_expansion: RowExpansion,
+}
+
+/// Evidence from a completed fixed-height layout. The source marker distinguishes
+/// replacement substrates even when a public shared handle and revision match.
+pub(crate) struct FixedWindowStamp {
+    source: std::sync::Arc<()>,
+    revision: u64,
+    geometry_epoch: u64,
+    topology_version: u64,
 }
 
 /// SPEC-HAL-337 §2: the only ownership form for the topology substrate.
@@ -161,6 +171,7 @@ impl HierarchicalTabularSubstrate {
             viewport_height: 0.0,
             evaluation_epoch: 0,
             revision_counter: 0,
+            fixed_window_source: None,
             row_expansion: RowExpansion::default(),
         }
     }
@@ -526,6 +537,56 @@ impl HierarchicalTabularSubstrate {
     pub fn scroll_to(&mut self, offset: f64) {
         self.scroll_y = offset;
         self.revision_counter += 1;
+    }
+
+    pub(crate) fn fixed_window_stamp(&mut self) -> Option<FixedWindowStamp> {
+        let height = self.row_heights.fixed_height()?;
+        if !height.is_finite() || height <= 0.0 || self.topology.is_topology_dirty() {
+            return None;
+        }
+        Some(FixedWindowStamp {
+            source: self
+                .fixed_window_source
+                .get_or_insert_with(|| std::sync::Arc::new(()))
+                .clone(),
+            revision: self.revision_counter,
+            geometry_epoch: self.evaluation_epoch,
+            topology_version: self.topology.topology_version(),
+        })
+    }
+
+    /// Reuse an existing realization only when this substrate's own window
+    /// calculation yields the same range with unchanged layout inputs.
+    pub(crate) fn scroll_within_fixed_window(
+        &mut self,
+        offset: f64,
+        realized: std::ops::Range<usize>,
+        stamp: &mut FixedWindowStamp,
+    ) -> bool {
+        if stamp.revision != self.revision_counter
+            || stamp.geometry_epoch != self.evaluation_epoch
+            || stamp.topology_version != self.topology.topology_version()
+            || self.topology.is_topology_dirty()
+            || !self
+                .fixed_window_source
+                .as_ref()
+                .is_some_and(|source| std::sync::Arc::ptr_eq(source, &stamp.source))
+        {
+            return false;
+        }
+        let (first, last, _) = self.virtualization.compute_visible_range(
+            offset,
+            offset + self.viewport_height as f64,
+            &self.row_heights,
+            self.topology.sorted_indices(),
+            self.topology.topology_version(),
+        );
+        if (first..last) != realized {
+            return false;
+        }
+        self.scroll_to(offset);
+        stamp.revision = self.revision_counter;
+        true
     }
 
     /// Query viewport height.

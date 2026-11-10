@@ -281,6 +281,7 @@ impl TreeView {
                 body_widget_id: None,
                 requested_scroll_y: None,
                 scale_factor: 1.0,
+                layout_configuration: 0,
                 row_widget_factory: None,
                 cell_source: None,
                 topology_intents: Vec::new(),
@@ -313,6 +314,8 @@ impl TreeView {
     /// Set footer height (0 = no footer).
     pub fn set_footer_height(&mut self, h: f32) {
         self.footer_height = h;
+        let mut core = self.core.borrow_mut();
+        core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
     /// Show or omit the owner-rendered header band.
@@ -322,6 +325,8 @@ impl TreeView {
     /// the TreeView's top edge.
     pub fn set_header_visible(&mut self, visible: bool) {
         self.header_height = if visible { DEFAULT_HEADER_HEIGHT } else { 0.0 };
+        let mut core = self.core.borrow_mut();
+        core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
     /// Read whether the owner-rendered header band is present.
@@ -399,15 +404,16 @@ impl TreeView {
     /// This column receives indentation, disclosure triangles, guide lines,
     /// and node labels. Other columns render as standard cells.
     pub fn set_tree_column(&mut self, column_id: ColumnId) {
-        self.core.borrow_mut().tree_column_id = Some(column_id);
+        let mut core = self.core.borrow_mut();
+        core.tree_column_id = Some(column_id);
+        core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
     /// Set a column title (rendered in the header).
     pub fn set_column_title(&mut self, column_id: ColumnId, title: impl Into<String>) {
-        self.core
-            .borrow_mut()
-            .column_titles
-            .insert(column_id, title.into());
+        let mut core = self.core.borrow_mut();
+        core.column_titles.insert(column_id, title.into());
+        core.layout_configuration = core.layout_configuration.saturating_add(1);
     }
 
     /// Set row height.

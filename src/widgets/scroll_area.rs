@@ -1904,20 +1904,32 @@ impl Widget for ScrollArea {
         } else {
             None
         };
+        let content_owned_layout = is_final_pass && self.content_owns_vertical_translation;
         let mut settled_before_realization = false;
-        let result = if retained_horizontal_offset.is_some() || retained_vertical_offset.is_some() {
-            cx.layout_child_full_with_scroll_settlement(content, content_constraints, |extent| {
-                settled_before_realization = true;
-                self.finalize_scroll_geometry(
-                    container_size,
-                    extent,
-                    &mut domain_viewport,
-                    retained_horizontal_offset,
-                    retained_vertical_offset,
+        let mut layout_content = |cx: &mut LayoutContext| {
+            if retained_horizontal_offset.is_some() || retained_vertical_offset.is_some() {
+                cx.layout_child_full_with_scroll_settlement(
+                    content,
+                    content_constraints,
+                    |extent| {
+                        settled_before_realization = true;
+                        self.finalize_scroll_geometry(
+                            container_size,
+                            extent,
+                            &mut domain_viewport,
+                            retained_horizontal_offset,
+                            retained_vertical_offset,
+                        )
+                    },
                 )
-            })
+            } else {
+                cx.layout_child_full(content, content_constraints)
+            }
+        };
+        let result = if content_owned_layout {
+            cx.with_content_owned_vertical_translation(content, layout_content)
         } else {
-            cx.layout_child_full(content, content_constraints)
+            layout_content(cx)
         };
 
         // SPEC-HAL-131A: Use content_size for scroll extent (supports virtualization)

@@ -45,12 +45,25 @@ pub(super) struct TreeActivationFixture {
 
 impl TreeActivationFixture {
     pub(super) fn new(policy: crate::core::event::UiInteractionPolicy, callback: bool) -> Self {
+        Self::with_view(
+            policy,
+            callback,
+            make_tree_view(build_simple_tree()),
+            ScrollArea::new_unwired(),
+        )
+    }
+
+    fn with_view(
+        policy: crate::core::event::UiInteractionPolicy,
+        callback: bool,
+        mut view: TreeView,
+        scroll_area: ScrollArea,
+    ) -> Self {
         use crate::core::app::app_root_overlay_input_tests::RecordingInputScreen;
         use crate::core::app::{AppConfig, AppContext, AppRoot, RetainedSceneTestHarness};
         use crate::widgets::{screen_host::ScreenHost, text_field::TextField};
         use std::{cell::RefCell, rc::Rc};
         let pending = Rc::new(RefCell::new(Vec::new()));
-        let mut view = make_tree_view(build_simple_tree());
         view.set_header_visible(false);
         if callback {
             let output = Rc::clone(&pending);
@@ -67,7 +80,7 @@ impl TreeActivationFixture {
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
         let tree_node = tree.add_child(root, Box::new(view), None, 0);
         tree.set_flex(tree_node, FlexParams::fixed(120.0));
-        let scroll = tree.add_child(tree_node, Box::new(ScrollArea::new_unwired()), None, 0);
+        let scroll = tree.add_child(tree_node, Box::new(scroll_area), None, 0);
         let body = tree.add_child(scroll, Box::new(body), None, 0);
         tree.node_mut(scroll)
             .unwrap()
@@ -1022,6 +1035,140 @@ fn tree_view_hover_invalidates_paint_without_layout() {
     ));
     projection(&f, Some(row.row_id), true);
     paint(&mut f, Some(row.row_id));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn treeview_retained_scroll_reuses_realized_window() {
+    use crate::core::event::{KeyCode, Modifiers, UiInteractionPolicy};
+    use crate::core::math::Point;
+    use crate::core::rect_authority::UpdateAuthorityGuard;
+    use crate::core::scene::{Color, SceneNode};
+    use crate::widgets::tree_view::TreeViewBody;
+    use std::sync::Arc;
+
+    let view = make_tree_view(
+        (0..30)
+            .map(|id| NodeMeta {
+                node_id: id,
+                parent_index: None,
+                depth: 0,
+                has_children: false,
+                label: format!("Row {id}"),
+            })
+            .collect(),
+    );
+    let mut f = TreeActivationFixture::with_view(
+        UiInteractionPolicy::NavigationAndCapture,
+        true,
+        view,
+        ScrollArea::new_unwired()
+            .enable_vertical_scrollbar(true)
+            .enable_horizontal_scrollbar(true)
+            .with_content_owned_vertical_translation(),
+    );
+    let scroll = f.tree.parent(f.body).unwrap();
+    let owner = f.owner(f.body);
+    let row_ids = |f: &TreeActivationFixture| {
+        f.tree
+            .node(f.body)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<TreeViewBody>()
+            .unwrap()
+            .test_visible_projection_probe_entries()
+            .into_iter()
+            .map(|row| row.node_id)
+            .collect::<Vec<_>>()
+    };
+    let scroll_to = |f: &mut TreeActivationFixture, target: f32| {
+        f.tree
+            .node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .scroll_to_y(target);
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            f.tree.update_scroll_animations(1.0 / 60.0);
+        }
+        f.frame();
+    };
+
+    // The existing smooth path advances in fractions of a pixel and reverses
+    // while the exact same HTS window remains visible.
+    let rows = row_ids(&f);
+    let mut previous = f.retained.local_fragment(owner).unwrap();
+    let mut layout_frames = 0;
+    let mut extra_hts_revisions = 0;
+    let mut repaints = 0;
+    for (target, expected) in [(5.0, 1.25), (5.0, 2.1875), (0.0, 1.640625)] {
+        let epoch = f.tree.node(f.body).unwrap().layout_epoch;
+        let revision = f.view().revision();
+        scroll_to(&mut f, target);
+        assert_eq!(f.view().hts().scroll_offset(), expected);
+        assert_eq!(row_ids(&f), rows);
+        let next = f.retained.local_fragment(owner).unwrap();
+        layout_frames += usize::from(f.tree.node(f.body).unwrap().layout_epoch != epoch);
+        extra_hts_revisions += f.view().revision() - revision - 1;
+        repaints += usize::from(!Arc::ptr_eq(&previous, &next));
+        previous = next;
+    }
+    assert_eq!(
+        (layout_frames, extra_hts_revisions, repaints),
+        (0, 0, 3),
+        "three same-window frames: frames with layout, HTS realization passes, body paints"
+    );
+
+    // Paint and the real pointer route agree on the displayed identity.
+    let p = f.row_point(2);
+    f.move_to(p);
+    f.frame();
+    let hover = Color::from(Theme::dark().colors.list.row_hover);
+    let painted = f.retained.local_fragment(owner).unwrap();
+    assert!(painted.iter().any(|node| match node {
+        SceneNode::Rect(rect) => rect.color == hover && rect.rect.contains(p),
+        _ => false,
+    }));
+    f.click(2);
+    f.key(KeyCode::Enter, true, false, Modifiers::default());
+    assert_eq!(&*f.pending.borrow(), &[2, 2]);
+    let viewport = f.tree.get_viewport(f.body).unwrap();
+    f.move_to(Point::new(p.x, viewport.y + viewport.height + 1.0));
+    f.frame();
+    assert!(
+        f.retained
+            .local_fragment(owner)
+            .unwrap()
+            .iter()
+            .all(|node| !matches!(node, SceneNode::Rect(rect) if rect.color == hover))
+    );
+
+    // Crossing an exact row boundary, and then changing/clamping the viewport,
+    // still goes through ordinary realization.
+    let epoch = f.tree.node(f.body).unwrap().layout_epoch;
+    let revision = f.view().revision();
+    scroll_to(&mut f, 140.0);
+    assert_ne!(f.tree.node(f.body).unwrap().layout_epoch, epoch);
+    assert!(f.view().revision() - revision >= 2);
+    assert_eq!(row_ids(&f)[0], 1);
+    f.tree.set_flex(f.tree_node, FlexParams::fixed(96.0));
+    f.frame();
+    assert!(row_ids(&f).len() < rows.len());
+    f.tree
+        .node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .jump_to_y(f32::MAX);
+    f.frame();
+    assert_eq!(row_ids(&f).last(), Some(&29));
+    assert!(f.view().hts().scroll_offset() < f32::MAX as f64);
 }
 
 #[test]

@@ -83,6 +83,7 @@ pub struct LayoutContext<'a> {
     pub theme: &'a Theme,
     /// SPEC-HAL-190: Current node being laid out, for authority lookup.
     current_node: Option<crate::core::widget_tree::NodeId>,
+    content_owned_vertical_translation: Option<crate::core::widget_tree::NodeId>,
     control_parts_request: Option<ControlPartsRequest>,
     control_parts_reply: Option<ControlPartsRequirements>,
     /// SPEC-HAL-031: Signal store for reactive subscriptions.
@@ -100,6 +101,7 @@ impl<'a> LayoutContext<'a> {
             text_engine,
             theme,
             current_node: None,
+            content_owned_vertical_translation: None,
             control_parts_request: None,
             control_parts_reply: None,
             signals: None,
@@ -117,6 +119,7 @@ impl<'a> LayoutContext<'a> {
             text_engine,
             theme,
             current_node: None,
+            content_owned_vertical_translation: None,
             control_parts_request: None,
             control_parts_reply: None,
             signals: Some(signals),
@@ -136,6 +139,23 @@ impl<'a> LayoutContext<'a> {
     /// Used by TreeViewBody for checkbox child reconciliation during layout.
     pub(crate) fn current_node(&self) -> Option<crate::core::widget_tree::NodeId> {
         self.current_node
+    }
+
+    /// Carry the ScrollArea's existing translation mode to its immediate
+    /// content for this layout invocation only.
+    pub(crate) fn with_content_owned_vertical_translation(
+        &mut self,
+        content: crate::core::widget_tree::NodeId,
+        layout: impl FnOnce(&mut Self) -> LayoutResult,
+    ) -> LayoutResult {
+        let previous = self.content_owned_vertical_translation.replace(content);
+        let result = layout(self);
+        self.content_owned_vertical_translation = previous;
+        result
+    }
+
+    pub(crate) fn content_owns_vertical_translation(&self) -> bool {
+        self.current_node.is_some() && self.current_node == self.content_owned_vertical_translation
     }
 
     /// Publish pure desired-role data; the next ordinary deferred owner cut

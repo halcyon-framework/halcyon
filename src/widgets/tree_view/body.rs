@@ -35,11 +35,13 @@ use crate::core::ordered_selection::{
     OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
 };
 use crate::core::paint::LAYER_CONTENT;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, Widget,
+};
 use crate::core::widget_tree::WidgetKey;
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::{CellSource, EditExitReason};
-use crate::engines::hierarchical::VisibleRow;
+use crate::engines::hierarchical::{FixedWindowStamp, VisibleRow};
 use crate::engines::row_topology::TopologyEngine;
 
 use super::tree_view::SEPARATOR_HIT_HALF_WIDTH;
@@ -174,6 +176,8 @@ pub(crate) struct TreeViewCore {
     pub(super) requested_scroll_y: Option<f32>,
     /// Cached scale factor for geometry resolution.
     pub(crate) scale_factor: f32,
+    /// Owner configuration changes that a scroll-only refresh cannot apply.
+    pub(super) layout_configuration: u64,
     /// SPEC-HAL-313 §3.5: Pending row widget factory.
     /// Set by TreeView::set_row_widget_factory(). Will be taken by TreeViewBody
     /// when HTS variable-height support enables body integration.
@@ -243,6 +247,7 @@ pub struct TreeViewBody {
     core: Rc<RefCell<TreeViewCore>>,
     /// Cached visible rows from last layout.
     visible_rows: Vec<VisibleRow>,
+    fixed_window: Option<(u64, FixedWindowStamp)>,
     /// Topology version of the body-owned hit geometry; viewport refresh is not
     /// source replacement (the broader HTS revision also counts every layout).
     visible_topology_revision: u64,
@@ -270,6 +275,7 @@ impl TreeViewBody {
             id: WidgetInternalId::new(),
             core,
             visible_rows: Vec::new(),
+            fixed_window: None,
             visible_topology_revision: 0,
             first_sorted: 0,
             viewport_height: 0.0,
@@ -596,6 +602,7 @@ impl Widget for TreeViewBody {
     ) -> LayoutResult {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
+        self.fixed_window = None;
 
         let core = self.core.borrow_mut();
         core.cms.hts_mut().set_viewport_height(available_height);
@@ -792,6 +799,27 @@ impl Widget for TreeViewBody {
         // ScrollArea uses content_size for scroll domain (scrollbar sizing, max_scroll).
         let size = Size::new(available_width, available_height);
         let content_size = Size::new(content_width, content_height);
+        if cx.content_owns_vertical_translation()
+            && available_width.is_finite()
+            && available_width > 0.0
+            && available_height.is_finite()
+            && available_height > 0.0
+            && !self.visible_rows.is_empty()
+            && self.disclosure_nodes.is_empty()
+            && cx.tree.children(self_node_id).is_empty()
+        {
+            let core = self.core.borrow();
+            if core.cell_source.is_none()
+                && core.cms.edit_session().is_none()
+                && core.layout_configuration != u64::MAX
+            {
+                self.fixed_window = core
+                    .cms
+                    .hts_mut()
+                    .fixed_window_stamp()
+                    .map(|stamp| (core.layout_configuration, stamp));
+            }
+        }
         LayoutResult::new(size, content_size)
     }
 
@@ -1408,17 +1436,44 @@ impl Widget for TreeViewBody {
     /// ScrollArea is detected as scroll anchor automatically (widget_tree.rs:322-323).
     /// TreeViewBody receives sync_scroll as a ScrollArea descendant.
     ///
-    /// Returns true if offset changed (caller marks layout dirty).
+    /// Reports a change so the existing scroll-sync dispatcher can invalidate
+    /// layout or paint as required.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
-        let core = self.core.borrow_mut();
-        let prev = core.cms.hts().scroll_offset();
+        let core = self.core.borrow();
+        let mut hts = core.cms.hts_mut();
+        let prev = hts.scroll_offset();
         // SPEC-PM-017: the f32 inbound offset is a rung-3 limitation
         // (ScrollArea core is still f32); widen at the boundary.
         if (scroll_y as f64 - prev).abs() < 0.01 {
             return false;
         }
-        core.cms.hts_mut().scroll_to(scroll_y as f64);
+        let reused = scroll_y.is_finite()
+            && core.cell_source.is_none()
+            && core.cms.edit_session().is_none()
+            && core.topology_intents.is_empty()
+            && self
+                .fixed_window
+                .as_mut()
+                .is_some_and(|(configuration, stamp)| {
+                    if *configuration != core.layout_configuration {
+                        return false;
+                    }
+                    let realized = self.first_sorted..self.first_sorted + self.visible_rows.len();
+                    hts.scroll_within_fixed_window(scroll_y as f64, realized, stamp)
+                });
+        if !reused {
+            self.fixed_window = None;
+            hts.scroll_to(scroll_y as f64);
+        }
         true
+    }
+
+    fn scroll_sync_invalidation(&self) -> ScrollSyncInvalidation {
+        if self.fixed_window.is_some() {
+            ScrollSyncInvalidation::Paint
+        } else {
+            ScrollSyncInvalidation::Layout
+        }
     }
 
     /// INV-RESIZE-ARM-FORWARDING: Report separator X positions to ScrollArea
@@ -1455,6 +1510,7 @@ impl Widget for TreeViewBody {
     }
 
     fn on_unmount(&mut self) {
+        self.fixed_window = None;
         self.core.borrow_mut().activation_press = None;
     }
 

@@ -45,6 +45,13 @@ fn deep_scroll_window_is_f64_exact() {
     let phase = window.first_y - hts.scroll_offset();
     assert_eq!(phase, -4.0);
     assert!(phase <= 0.0 && phase > -24.0);
+
+    let mut stamp = hts.fixed_window_stamp().unwrap();
+    let realized = window.first_sorted..window.first_sorted + window.rows.len();
+    assert!(hts.scroll_within_fixed_window(scroll + 0.25, realized.clone(), &mut stamp));
+    assert_eq!(window.first_y - hts.scroll_offset(), -4.25);
+    assert!(!hts.scroll_within_fixed_window(window.first_y + 24.0, realized, &mut stamp));
+    assert_eq!(hts.scroll_offset(), scroll + 0.25);
 }
 
 /// SPEC-PM-009 discharge: the first index has one source — the engine.
@@ -59,4 +66,19 @@ fn first_sorted_is_single_source() {
     assert_eq!(total, 800_000);
     assert_eq!(first, hts.visible_window().first_sorted);
     assert_eq!(rows.first().expect("non-empty window").row_index, first);
+}
+
+#[test]
+fn fixed_scroll_window_rejects_another_substrate_at_the_same_revision() {
+    let mut old = deep_flat_hts(30);
+    let window = old.visible_window();
+    let mut stamp = old.fixed_window_stamp().unwrap();
+    let realized = window.first_sorted..window.first_sorted + window.rows.len();
+
+    let mut replacement = deep_flat_hts(30);
+    replacement.visible_window();
+    assert_eq!(old.revision(), replacement.revision());
+    assert!(replacement.fixed_window_stamp().is_some());
+    assert!(!replacement.scroll_within_fixed_window(1.25, realized, &mut stamp));
+    assert_eq!(replacement.scroll_offset(), 0.0);
 }
