@@ -209,15 +209,21 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         color = color * mask;
     }
 
-    // Anti-banding dither: add ±0.5/255 noise to break quantization steps
-    // Uses integer hash of screen pixel position — fully deterministic across frames
+    // Anti-banding dither: decorrelated screen-pixel noise bounded in display space.
+    // Stops and blending stay linear-premultiplied; the local inverse transfer
+    // slope avoids amplifying an encoded half-step into visible near-black grain.
     let pixel = vec2<u32>(u32(input.position.x), u32(input.position.y));
-    var h = pixel.x * 73856093u ^ pixel.y * 19349663u;
-    h = (h >> 16u) ^ h;
-    let dither_noise = f32(h & 255u) / 255.0;
-    let dither = (dither_noise - 0.5) / 255.0;
-    // Multiply by alpha to preserve premultiplied invariant
-    color = vec4(color.rgb + vec3(dither) * color.a, color.a);
+    var h = pixel.x * 0x9e3779b9u + pixel.y * 0x85ebca6bu;
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    let centered_noise = f32(h & 65535u) / 65535.0 - 0.5;
+    let alpha = color.a;
+    let straight_rgb = clamp(color.rgb / max(alpha, 1e-6), vec3(0.0), vec3(1.0));
+    let inverse_srgb_slope_approx = clamp(
+        vec3(0.0774) + 2.19 * straight_rgb, vec3(0.0774), vec3(2.2674));
+    let delta_linear = vec3(centered_noise / 255.0) * inverse_srgb_slope_approx * alpha;
+    color = vec4(clamp(color.rgb + delta_linear, vec3(0.0), vec3(alpha)), alpha);
 
     return color * rounded_clip_coverage(input.position);
 }
