@@ -148,7 +148,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let zoned = (
         input.params3.x > 0.0 ||
         input.params3.y > 0.0 ||
-        input.params3.z > 0.0
+        input.params3.z > 0.0 ||
+        (input.shape_type == SHAPE_LUMINOUS_CONTOUR && input.params3.w > 0.0)
     );
     var front_gain = 0.0;
     if (input.shape_type == SHAPE_LUMINOUS_CONTOUR) {
@@ -200,8 +201,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         inner = inner_aura_intensity * pow(t, 2.0) * aura_edge;
     }
     let aura = max(inner, outer);
-    let core_alpha = input.color.a * core;
-    let aura_alpha = input.color.a * (1.0 - core) * aura;
+    var effective_source_alpha = input.color.a;
+    if input.shape_type == SHAPE_LUMINOUS_CONTOUR && input.params3.w > 0.0 {
+        effective_source_alpha = input.color.a + (1.0 - input.color.a) * input.params3.w * front_gain;
+    }
+    let core_alpha = effective_source_alpha * core;
+    let aura_alpha = effective_source_alpha * (1.0 - core) * aura;
     let alpha = core_alpha + aura_alpha;
     if (alpha <= 0.0) {
         discard;

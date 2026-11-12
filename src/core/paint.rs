@@ -447,6 +447,7 @@ pub struct LuminousContourAppearance {
     halo_radius: f32,
     halo_intensity: f32,
     halo_falloff: f32,
+    front_opacity_boost: f32,
 }
 
 impl LuminousContourAppearance {
@@ -494,7 +495,24 @@ impl LuminousContourAppearance {
             halo_radius,
             halo_intensity,
             halo_falloff,
+            front_opacity_boost: 0.0,
         })
+    }
+
+    /// Opt into localized source-alpha uplift at static contour fronts (HAL358 §12).
+    /// Zero preserves the original appearance; the source color is unchanged.
+    pub fn with_front_opacity_boost(self, boost: f32) -> Result<Self, LuminousContourError> {
+        if !boost.is_finite() || !(0.0..=1.0).contains(&boost) {
+            return Err(LuminousContourError::InvalidFrontOpacityBoost);
+        }
+        Ok(Self {
+            front_opacity_boost: if boost == 0.0 { 0.0 } else { boost },
+            ..self
+        })
+    }
+
+    pub const fn front_opacity_boost(self) -> f32 {
+        self.front_opacity_boost
     }
 
     pub const fn core_luminance_lift(self) -> f32 {
@@ -621,6 +639,7 @@ pub enum LuminousContourError {
     InvalidHaloRadius,
     InvalidHaloIntensity,
     InvalidHaloFalloff,
+    InvalidFrontOpacityBoost,
     InvalidFrontDistance,
     InvalidFrontHalfExtent,
     InvalidFrontIntensity,
@@ -649,6 +668,7 @@ impl fmt::Display for LuminousContourError {
             Self::InvalidHaloRadius => "halo radius must be finite and in 0..=8 logical pixels",
             Self::InvalidHaloIntensity => "halo intensity must be finite and in 0..=0.25",
             Self::InvalidHaloFalloff => "halo falloff must be finite and in 2..=8",
+            Self::InvalidFrontOpacityBoost => "front opacity boost must be finite and in 0..=1",
             Self::InvalidFrontDistance => "front distance must be finite and non-negative",
             Self::InvalidFrontHalfExtent => {
                 "front half extent must be finite and in 2..=32 logical pixels"
@@ -1680,6 +1700,7 @@ mod luminous_contour_tests {
         assert_eq!(compatible.core_luminance_lift(), 0.0);
         assert_eq!(compatible.inner_aura_radius(), 0.0);
         assert_eq!(compatible.inner_aura_intensity(), 0.0);
+        assert_eq!(compatible.front_opacity_boost().to_bits(), 0.0f32.to_bits());
         assert!(LuminousContourAppearance::try_new(8.0, 0.25, 8.0).is_ok());
         assert_eq!(
             LuminousContourAppearance::try_new(-0.1, 0.2, 2.0),
@@ -1754,6 +1775,38 @@ mod luminous_contour_tests {
         assert_eq!(
             LuminousContourFronts::try_from_slice(&nine),
             Err(LuminousContourError::TooManyFronts)
+        );
+    }
+
+    #[test]
+    fn luminous_contour_front_opacity_boost_is_checked_and_immutable() {
+        for original in [
+            LuminousContourAppearance::try_new(4.0, 0.1, 2.0).unwrap(),
+            LuminousContourAppearance::try_new_zoned(0.4, 1.5, 0.6, 5.0, 0.1, 4.0)
+                .unwrap(),
+        ] {
+            assert_eq!(original.front_opacity_boost().to_bits(), 0.0f32.to_bits());
+            for zero in [0.0, -0.0] {
+                let unchanged = original.with_front_opacity_boost(zero).unwrap();
+                assert_eq!(unchanged, original);
+                assert_eq!(unchanged.front_opacity_boost().to_bits(), 0.0f32.to_bits());
+            }
+            for invalid in [-0.01, 1.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                assert_eq!(
+                    original.with_front_opacity_boost(invalid),
+                    Err(LuminousContourError::InvalidFrontOpacityBoost)
+                );
+                assert_eq!(original.front_opacity_boost().to_bits(), 0.0f32.to_bits());
+            }
+            for boost in [0.0, 0.5, 1.0] {
+                let boosted = original.with_front_opacity_boost(boost).unwrap();
+                assert_eq!(boosted.front_opacity_boost(), boost);
+                assert_eq!(boosted.with_front_opacity_boost(0.0).unwrap(), original);
+            }
+        }
+        assert_eq!(
+            LuminousContourError::InvalidFrontOpacityBoost.to_string(),
+            "front opacity boost must be finite and in 0..=1"
         );
     }
 

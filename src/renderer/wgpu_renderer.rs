@@ -4788,7 +4788,7 @@ impl WgpuRenderer {
             appearance.core_luminance_lift(),
             appearance.inner_aura_radius(),
             appearance.inner_aura_intensity(),
-            0.0,
+            appearance.front_opacity_boost(),
         ];
         let contour_gains = [region.start_gain, region.end_gain];
         let positions = [
@@ -4927,7 +4927,7 @@ impl WgpuRenderer {
                     fronts,
                     total_length,
                     scroll_offset,
-                } if color.a >= 0.001 => {
+                } if color.a >= 0.001 || appearance.front_opacity_boost() > 0.0 => {
                     let base_color = [color.r, color.g, color.b, color.a];
                     visit_luminous_contour_regions(points, *total_length, fronts, |region| {
                         Self::push_luminous_contour_region(
@@ -8704,7 +8704,7 @@ mod tests {
                 LuminousContourFront::try_new(20.0, 4.0, 0.8).unwrap()
             ])
             .unwrap();
-        let primitive = FlatPrimitive {
+        let mut primitive = FlatPrimitive {
             key: DrawBatchKey::shape(0, ShapeType::LuminousContour as u8, 0),
             data: PrimitiveData::LuminousContour {
                 points: Arc::from([Point::new(10.0, 20.0), Point::new(30.0, 20.0)]),
@@ -8720,7 +8720,7 @@ mod tests {
         };
 
         let (vertices, indices) =
-            WgpuRenderer::build_shape_buffers_from_surface_primitives(&[primitive]);
+            WgpuRenderer::build_shape_buffers_from_surface_primitives(std::slice::from_ref(&primitive));
 
         assert_eq!(vertices.len(), 36);
         assert_eq!(indices.len(), 54);
@@ -8735,6 +8735,29 @@ mod tests {
         assert_eq!(vertices[16].color, [0.1, 0.2, 0.4, 1.0]);
         assert_eq!(vertices[16].shape_type, ShapeType::LuminousContour as u32);
         assert_eq!(vertices[32].params2, [1.0, 0.0, 0.0, 0.0]);
+
+        if let PrimitiveData::LuminousContour { appearance, .. } = &mut primitive.data {
+            *appearance = appearance.with_front_opacity_boost(0.0).unwrap();
+        }
+        let (zero_vertices, zero_indices) =
+            WgpuRenderer::build_shape_buffers_from_surface_primitives(std::slice::from_ref(&primitive));
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&vertices),
+            bytemuck::cast_slice::<_, u8>(&zero_vertices)
+        );
+        assert_eq!(indices, zero_indices);
+
+        if let PrimitiveData::LuminousContour { appearance, .. } = &mut primitive.data {
+            *appearance = appearance.with_front_opacity_boost(0.75).unwrap();
+        }
+        let (boosted, boosted_indices) =
+            WgpuRenderer::build_shape_buffers_from_surface_primitives(std::slice::from_ref(&primitive));
+        assert_eq!(indices, boosted_indices);
+        for (original, mut actual) in vertices.iter().zip(boosted) {
+            assert_eq!(actual.params3[3], 0.75);
+            actual.params3[3] = 0.0;
+            assert_eq!(bytemuck::bytes_of(original), bytemuck::bytes_of(&actual));
+        }
     }
 
     #[test]
@@ -8745,6 +8768,384 @@ mod tests {
             rebased,
             vec![70_000, 70_001, 70_002, 70_002, 70_003, 70_000]
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn luminous_contour_front_opacity_metal_readback() {
+        use crate::core::math::Point;
+        use crate::core::paint::{
+            LuminousContourAppearance, LuminousContourFront, LuminousContourFronts,
+        };
+        use crate::core::scene::{SceneBuilder, SceneNode};
+        use crate::renderer::batcher::{Batcher, ClipState, DrawBatchKey, FlatPrimitive};
+        use wgpu::util::DeviceExt;
+
+        // One bounded readback through the real Shape pipeline and CPU contour lowering.
+        fn render(
+            renderer: &WgpuRenderer,
+            pipeline: &wgpu::RenderPipeline,
+            primitives: &[FlatPrimitive],
+            scale: u32,
+        ) -> Vec<[u8; 4]> {
+            let (width, height) = (64 * scale, 16 * scale);
+            let globals = Globals {
+                view_proj: [
+                    [2.0 / 64.0, 0.0, 0.0, 0.0],
+                    [0.0, -2.0 / 16.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [-1.0, 1.0, 0.0, 1.0],
+                ],
+                surface_size: [width as f32, height as f32],
+                time_seconds: 0.0,
+                flags: 0,
+            };
+            let buffer = |bytes: &[u8], usage| {
+                renderer
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("HAL358 front opacity proof"),
+                        contents: bytes,
+                        usage,
+                    })
+            };
+            let uniform = buffer(bytemuck::bytes_of(&globals), wgpu::BufferUsages::UNIFORM);
+            let group = renderer
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &renderer.rect_globals_layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    }],
+                });
+            let (vertices, indices) =
+                WgpuRenderer::build_shape_buffers_from_surface_primitives(primitives);
+            let vertices = buffer(bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX);
+            let indices_buffer = buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX);
+            let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("HAL358 front opacity proof"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let readback = renderer.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(width * height * 4),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let view = texture.create_view(&Default::default());
+            let mut encoder = renderer.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("HAL358 front opacity proof"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &group, &[0]);
+                pass.set_scissor_rect(2 * scale, 0, width - 4 * scale, height);
+                if !indices.is_empty() {
+                    pass.set_vertex_buffer(0, vertices.slice(..));
+                    pass.set_index_buffer(indices_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..indices.len() as u32, 0, 0..1);
+                }
+            }
+            encoder.copy_texture_to_buffer(
+                texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: Some(height),
+                    },
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            renderer.queue.submit([encoder.finish()]);
+            let (send, receive) = std::sync::mpsc::sync_channel(1);
+            readback
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    send.send(result).unwrap();
+                });
+            renderer.device.poll(wgpu::PollType::Wait).unwrap();
+            receive.recv().unwrap().unwrap();
+            let mapped = readback.slice(..).get_mapped_range();
+            let pixels = mapped
+                .chunks_exact(4)
+                .map(|p| p.try_into().unwrap())
+                .collect();
+            drop(mapped);
+            readback.unmap();
+            pixels
+        }
+
+        let renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("real Metal adapter");
+        let adapter = renderer.adapter.get_info();
+        assert_eq!(adapter.backend, wgpu::Backend::Metal);
+        println!("HAL358 adapter: {} {:?}", adapter.name, adapter.backend);
+        let shape = ShapePipeline::new(
+            &renderer.device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            &renderer.rect_globals_layout,
+        );
+        let current = shape.pipeline().unwrap();
+        // The reference removes only §12's explicit opt-in from the canonical module.
+        let source = include_str!("shaders/shape.wgsl");
+        let old_source = source
+            .replace("input.params3.z > 0.0 ||\n        (input.shape_type == SHAPE_LUMINOUS_CONTOUR && input.params3.w > 0.0)", "input.params3.z > 0.0")
+            .replace("    var effective_source_alpha = input.color.a;\n    if input.shape_type == SHAPE_LUMINOUS_CONTOUR && input.params3.w > 0.0 {\n        effective_source_alpha = input.color.a + (1.0 - input.color.a) * input.params3.w * front_gain;\n    }\n", "")
+            .replace("effective_source_alpha *", "input.color.a *");
+        assert_ne!(old_source, source);
+        let old_shader = renderer
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("HAL358 pre-§12 reference"),
+                source: wgpu::ShaderSource::Wgsl(old_source.into()),
+            });
+        let old = renderer
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("HAL358 pre-§12 reference"),
+                layout: shape.layout(),
+                vertex: wgpu::VertexState {
+                    module: &old_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[ShapeVertex::desc()],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &old_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        blend: Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent::OVER,
+                            alpha: wgpu::BlendComponent::OVER,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            });
+        let front = LuminousContourFront::try_new(27.5, 12.0, 1.0).unwrap();
+        let make = |appearance, alpha, fronts| {
+            let mut builder = SceneBuilder::new();
+            builder
+                .push_luminous_contour(
+                    Arc::from([Point::new(4.0, 8.5), Point::new(60.0, 8.5)]),
+                    2.0,
+                    Color::from_linear(0.25, 0.06, 0.015, alpha),
+                    appearance,
+                    fronts,
+                    0,
+                    None,
+                )
+                .unwrap();
+            let scene = builder.build();
+            let SceneNode::LuminousContour(node) = &scene.root[0] else {
+                panic!("expected admitted luminous contour");
+            };
+            let mut batcher = Batcher::new();
+            batcher.add_luminous_contour(node);
+            batcher
+        };
+        for scale in [1, 2] {
+            let width = 64 * scale as usize;
+            let pixel = |x: usize, y: usize| y * scale as usize * width + x * scale as usize;
+            for appearance in [
+                LuminousContourAppearance::try_new_zoned(0.2, 1.0, 0.4, 3.0, 0.1, 2.0).unwrap(),
+                LuminousContourAppearance::try_new(3.0, 0.1, 2.0).unwrap(),
+                LuminousContourAppearance::try_new_zoned(0.2, 0.0, 0.0, 3.0, 0.1, 2.0).unwrap(),
+            ] {
+                for alpha in [0.12, 1.0, 0.0] {
+                    let fronts = LuminousContourFronts::try_from_slice(&[front]).unwrap();
+                    let base_primitive = make(appearance, alpha, fronts);
+                    let base = render(&renderer, current, base_primitive.primitives(), scale);
+                    assert_eq!(
+                        base,
+                        render(&renderer, &old, base_primitive.primitives(), scale),
+                        "boost=0 changed legacy pixels"
+                    );
+                    let boosted_appearance = appearance.with_front_opacity_boost(0.8).unwrap();
+                    let boosted_primitives = make(boosted_appearance, alpha, fronts);
+                    let boosted = render(&renderer, current, boosted_primitives.primitives(), scale);
+                    let overlapping = LuminousContourFronts::try_from_slice(&[front, front]).unwrap();
+                    assert_eq!(
+                        boosted,
+                        render(
+                            &renderer,
+                            current,
+                            make(boosted_appearance, alpha, overlapping).primitives(),
+                            scale
+                        ),
+                        "overlap must use max gain"
+                    );
+                    for (index, value) in boosted.iter().enumerate() {
+                        assert!(
+                            value[..3].iter().all(|&channel| channel <= value[3]),
+                            "non-premultiplied {value:?}"
+                        );
+                        if index % width < 2 * scale as usize
+                            || index % width >= width - 2 * scale as usize
+                        {
+                            assert_eq!(*value, [0; 4], "scissor leak");
+                        }
+                    }
+                    assert_eq!(
+                        base[pixel(8, 8)],
+                        boosted[pixel(8, 8)],
+                        "gain=0 changed source alpha"
+                    );
+                    if alpha == 0.0 {
+                        assert!(
+                            base_primitive.primitives().is_empty(),
+                            "legacy zero alpha must stay culled"
+                        );
+                        assert_eq!(
+                            boosted_primitives.primitives().len(),
+                            1,
+                            "positive boost must pass Batcher"
+                        );
+                        assert!(base.iter().all(|pixel| *pixel == [0; 4]));
+                        assert_eq!(boosted[pixel(8, 8)], [0; 4]);
+                        assert!(
+                            boosted[pixel(31, 8)][3].abs_diff(204) <= 1,
+                            "peak gain must realize alpha .8"
+                        );
+                        for (index, &value) in boosted.iter().enumerate() {
+                            let x = index % width;
+                            if x < 18 * scale as usize || x >= 45 * scale as usize {
+                                assert_eq!(
+                                    value, [0; 4],
+                                    "zero-alpha source must remain transparent outside front"
+                                );
+                            }
+                        }
+                        if appearance.inner_aura_radius() == 1.0 {
+                            println!(
+                                "HAL358 {scale}x zero-alpha: legacy culled, peak={:?}, gain0={:?}",
+                                boosted[pixel(31, 8)],
+                                boosted[pixel(8, 8)]
+                            );
+                            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                                "target/hal358-front-opacity-s1a-zero-alpha-{scale}x.ppm"
+                            ));
+                            let mut image =
+                                format!("P6\n{} {}\n255\n", 64 * scale, 32 * scale).into_bytes();
+                            for p in base.iter().chain(&boosted) {
+                                image.extend_from_slice(&p[..3]);
+                            }
+                            std::fs::write(&path, image).unwrap();
+                            println!(
+                                "HAL358 zero-alpha raw linear RGB readback: {}",
+                                path.display()
+                            );
+                        }
+                    }
+                    if alpha < 1.0 {
+                        assert!(
+                            boosted[pixel(31, 8)][3] > base[pixel(31, 8)][3],
+                            "scale={scale} source_alpha={alpha} appearance={appearance:?}: base={:?} boosted={:?}",
+                            base[pixel(31, 8)],
+                            boosted[pixel(31, 8)]
+                        );
+                        assert!(
+                            boosted[pixel(31, 10)][3] > base[pixel(31, 10)][3],
+                            "aura must use boosted alpha too"
+                        );
+                    } else if appearance.core_luminance_lift() > 0.0 {
+                        assert_eq!(base, boosted, "opaque zoned source must remain unchanged");
+                    }
+                    if scale == 1 && alpha == 0.12 && appearance.inner_aura_radius() == 1.0 {
+                        println!(
+                            "HAL358 1x core alpha: base={} front={}; gain0={:?}; aura alpha {} -> {}",
+                            base[pixel(31, 8)][3],
+                            boosted[pixel(31, 8)][3],
+                            boosted[pixel(8, 8)],
+                            base[pixel(31, 10)][3],
+                            boosted[pixel(31, 10)][3]
+                        );
+                        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("target/hal358-front-opacity-s1a-positive.ppm");
+                        let mut image = b"P6\n64 32\n255\n".to_vec();
+                        for p in base.iter().chain(&boosted) {
+                            image.extend_from_slice(&p[..3]);
+                        }
+                        std::fs::write(&path, image).unwrap();
+                        println!(
+                            "HAL358 raw linear RGB readback (base above, boosted below): {}",
+                            path.display()
+                        );
+                    }
+                }
+            }
+            let ordinary = [
+                FlatPrimitive {
+                    key: DrawBatchKey::shape(0, ShapeType::Line as u8, 0),
+                    data: PrimitiveData::Line {
+                        a: Point::new(4.0, 5.0),
+                        b: Point::new(60.0, 5.0),
+                        width: 2.0,
+                        color: Color::WHITE,
+                    },
+                    clip_state: ClipState::none(),
+                    order_key: 0,
+                },
+                FlatPrimitive {
+                    key: DrawBatchKey::shape(0, ShapeType::Polyline as u8, 0),
+                    data: PrimitiveData::Polyline {
+                        points: vec![
+                            Point::new(4.0, 10.0),
+                            Point::new(32.0, 13.0),
+                            Point::new(60.0, 10.0),
+                        ],
+                        width: 1.0,
+                        color: Color::WHITE,
+                    },
+                    clip_state: ClipState::none(),
+                    order_key: 1,
+                },
+            ];
+            assert_eq!(
+                render(&renderer, current, &ordinary, scale),
+                render(&renderer, &old, &ordinary, scale),
+                "ordinary strokes changed"
+            );
+            println!(
+                "HAL358 {scale}x legacy, localized front, alpha, max-overlap, zero-inner-aura and ordinary-stroke controls passed"
+            );
+        }
     }
 }
 

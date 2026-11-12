@@ -1586,7 +1586,7 @@ impl Batcher {
 
     /// SPEC-HAL-358: Route an explicit luminous contour through ShapePipeline.
     pub fn add_luminous_contour(&mut self, node: &LuminousContourNode) {
-        if node.color().a < 0.001 {
+        if node.color().a < 0.001 && node.appearance().front_opacity_boost() == 0.0 {
             return;
         }
         let clip_state = self.clip_state();
@@ -3055,6 +3055,54 @@ mod tests {
         assert!(Arc::ptr_eq(&points, lowered_points));
         assert_eq!(*scroll_offset, (3.0, 5.0));
         assert_eq!(primitive_vertex_index_count(&primitive.data), (40, 60));
+    }
+
+    #[test]
+    fn luminous_contour_front_opacity_preserves_legacy_alpha_eligibility() {
+        for alpha in [0.0, 0.0005, 0.001, 1.0] {
+            for boost in [0.0, 0.8] {
+                let appearance = LuminousContourAppearance::try_new(3.0, 0.1, 2.0)
+                    .unwrap()
+                    .with_front_opacity_boost(boost)
+                    .unwrap();
+                let mut builder = crate::core::scene::SceneBuilder::new();
+                builder
+                    .push_luminous_contour(
+                        Arc::from([Point::new(0.0, 0.0), Point::new(32.0, 0.0)]),
+                        2.0,
+                        Color::from_linear(0.25, 0.06, 0.015, alpha),
+                        appearance,
+                        LuminousContourFronts::try_from_slice(&[
+                            crate::core::paint::LuminousContourFront::try_new(16.0, 4.0, 1.0).unwrap(),
+                        ])
+                        .unwrap(),
+                        4,
+                        None,
+                    )
+                    .unwrap();
+                let scene = builder.build();
+                let mut batcher = Batcher::new();
+                batcher.begin_frame(SceneKey::BASE);
+                batcher.flatten_scene(&scene.root, &mut MeshCache::new(), 1.0, 0);
+                assert_eq!(
+                    batcher.primitives().len(),
+                    usize::from(alpha >= 0.001 || boost > 0.0)
+                );
+                assert!(batcher.path_draws().is_empty());
+                if let Some(primitive) = batcher.primitives().first() {
+                    let PrimitiveData::LuminousContour {
+                        color, appearance, ..
+                    } = &primitive.data
+                    else {
+                        panic!("expected one ordinary luminous-contour primitive");
+                    };
+                    assert_eq!(color.a, alpha);
+                    assert_eq!(appearance.front_opacity_boost(), boost);
+                    assert_eq!(primitive.key.pipeline, PipelineId::Shape);
+                    assert_eq!(primitive.key.z_layer, 4);
+                }
+            }
+        }
     }
 
     #[test]

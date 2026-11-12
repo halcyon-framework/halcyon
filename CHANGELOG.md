@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Localized luminous-contour opacity (HAL358)** — Add validated opt-in front-opacity boost to the existing ShapePipeline LuminousContour material. Admit zero-source-alpha contours only when the authored boost is positive, with matched Batcher and GPU-lowering guards. Preserve all legacy zero-boost output, ordinary stroke behavior, clipping and draw order. Verify the original Metal zero-alpha RED-to-GREEN at 1×/2× without a second draw or a new shader pipeline.
+
 - **TextField P6 end-edit timing (HAL101)** — Set qualified single-character end-append/end-Backspace reveal/conceal and its mask-only caret-boundary sibling to 55 ms Once/EaseOut. Preserve immediate logical edits, 65 ms navigation and adaptive range timing.
 
 - **Quiet dark gradients (HAL085A/PM026)** — Bound deterministic gradient dither in display-space units before converting the perturbation to premultiplied linear RGB. Remove the amplified repeating near-black grain while preserving gradient stops, alpha and rounded clipping.

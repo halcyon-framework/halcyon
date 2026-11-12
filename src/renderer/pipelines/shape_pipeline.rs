@@ -38,7 +38,7 @@ pub struct ShapeVertex {
     pub params1: [f32; 4],
     /// Luminous contours: start/end ownership-plane normals. Ordinary shapes use zero.
     pub params2: [f32; 4],
-    /// Luminous contours: `[core_lift, inner_radius, inner_intensity, 0]`.
+    /// Luminous contours: `[core_lift, inner_radius, inner_intensity, front_opacity_boost]`.
     pub params3: [f32; 4],
     /// Luminous contours: front gain at the analytic region start/end.
     pub contour_gains: [f32; 2],
@@ -330,12 +330,12 @@ mod tests {
             [1.0, 2.0, 5.0, 6.0],
             [0.5, 3.0, 0.08, 4.0],
             [1.0, 0.0, 0.0, 1.0],
-            [0.4, 1.5, 0.6, 0.0],
+            [0.4, 1.5, 0.6, 0.75],
             [0.25, 0.75],
         );
 
         assert_eq!(vertex.params2, [1.0, 0.0, 0.0, 1.0]);
-        assert_eq!(vertex.params3, [0.4, 1.5, 0.6, 0.0]);
+        assert_eq!(vertex.params3, [0.4, 1.5, 0.6, 0.75]);
         assert_eq!(vertex.contour_gains, [0.25, 0.75]);
         assert_eq!(vertex.shape_type, ShapeType::LuminousContour as u32);
     }
