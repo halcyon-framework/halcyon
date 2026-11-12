@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TextField P6 end-edit timing (HAL101)** — Set qualified single-character end-append/end-Backspace reveal/conceal and its mask-only caret-boundary sibling to 55 ms Once/EaseOut. Preserve immediate logical edits, 65 ms navigation and adaptive range timing.
+
 - **Quiet dark gradients (HAL085A/PM026)** — Bound deterministic gradient dither in display-space units before converting the perturbation to premultiplied linear RGB. Remove the amplified repeating near-black grain while preserving gradient stops, alpha and rounded clipping.
 
 - **Spatial HUD frame custody (HAL375)** — Admit optional labels and leaders from the exact surviving Image in one per-target publication. Ordinary 2D keeps its existing render schedule. `CustomRenderPreparationOutcome` is now owned and non-`Copy`. Its Image binding remains `Copy`.

@@ -969,7 +969,7 @@ impl TextField {
                         cx.cancel_animation(handle);
                     }
                     if let Ok(Some(handle)) =
-                        cx.try_start_animation(Animation::new(from, target, 0.060, Easing::EaseOut))
+                        cx.try_start_animation(Animation::new(from, target, 0.055, Easing::EaseOut))
                     {
                         self.smooth_caret.handle = Some(handle);
                         boundary.pending = false;
@@ -1728,7 +1728,7 @@ impl TextField {
                     let duration = if boundary.range.is_some() {
                         Self::range_duration(from, target)
                     } else {
-                        Some(0.060)
+                        Some(0.055)
                     };
                     if let Some(duration) = duration {
                         if let Ok(Some(handle)) = cx.try_start_animation(Animation::new(
@@ -5157,7 +5157,7 @@ mod smooth_caret_tests {
         f.insert("d");
         assert_eq!(f.field().text(), "abcd", "logical insertion is immediate");
         f.tick(0.010);
-        let first = f.field().smooth_caret.handle.expect("60 ms Timeline leg");
+        let first = f.field().smooth_caret.handle.expect("55 ms Timeline leg");
         assert_eq!(f.field().smooth_caret.projection.unwrap().x, origin);
         let (source, edge, caret) = presentation(&f);
         assert_eq!(source, "abcd");
@@ -5168,11 +5168,16 @@ mod smooth_caret_tests {
         assert_eq!(f.field().smooth_caret.handle, Some(first));
         let (_, edge, caret) = presentation(&f);
         assert_eq!(edge, caret);
-        // Use the nominal 60 ms deadline; adding an f32 duration to an f64
-        // start can round the subsequent elapsed subtraction just below it.
-        f.tick(0.070);
+        // Convert the stored f32 duration; one f64 ULP avoids subtracting
+        // the start back to an elapsed value just below the 55 ms deadline.
+        let deadline = (0.010 + f64::from(0.055_f32)).next_up();
+        f.tick(deadline - 0.001);
+        assert_eq!(f.field().smooth_caret.handle, Some(first));
+        assert!(f.field().smooth_caret.boundary.is_some());
+        f.tick(deadline);
         assert!(f.field().smooth_caret.handle.is_none());
         assert!(f.field().smooth_caret.boundary.is_none());
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, f.canonical_x());
 
         f.key(KeyCode::Backspace, Modifiers::default());
         assert_eq!(f.field().text(), "abc", "logical deletion is immediate");
@@ -5201,9 +5206,16 @@ mod smooth_caret_tests {
         let (source, edge, caret) = presentation(&f);
         assert_eq!(source, "abcd");
         assert_eq!(edge, caret);
-        f.tick(0.140);
+        let deadline = (0.080 + f64::from(0.055_f32)).next_up();
+        let retargeted = f.field().smooth_caret.handle;
+        assert!(retargeted.is_some());
+        f.tick(deadline - 0.001);
+        assert_eq!(f.field().smooth_caret.handle, retargeted);
+        assert!(f.field().smooth_caret.boundary.is_some());
+        f.tick(deadline);
         assert!(f.field().smooth_caret.boundary.is_none());
         assert!(f.field().smooth_caret.handle.is_none());
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, f.canonical_x());
         assert_eq!(f.painted_x(), f.canonical_x());
 
         f.insert("é");
@@ -5222,7 +5234,7 @@ mod smooth_caret_tests {
 
     #[test]
     fn text_field_default_motion_smoke() {
-        caret_boundary_range_smoke(); // includes the unchanged P6 60 ms proof
+        caret_boundary_range_smoke(); // includes the P6 55 ms deadline proof
         smooth_caret_selection_ime_configuration_and_capture_boundaries_cancel();
         assert!(TextField::default().smooth_caret_prototype_enabled());
 
@@ -6149,9 +6161,17 @@ mod smooth_caret_tests {
         let x = f.field().smooth_caret.projection.unwrap().x;
         assert!(x > origin && x < f.canonical_x());
         check(&f, true);
-        f.tick(0.071);
+        let deadline = (0.010 + f64::from(0.055_f32)).next_up();
+        let reveal = f.field().smooth_caret.handle;
+        assert!(reveal.is_some());
+        f.tick(deadline - 0.001);
+        assert_eq!(f.field().smooth_caret.handle, reveal);
+        assert!(f.field().smooth_caret.mask_boundary.is_some());
+        check(&f, true);
+        f.tick(deadline);
         assert!(f.field().smooth_caret.handle.is_none());
         assert!(f.field().smooth_caret.mask_boundary.is_none());
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, f.canonical_x());
         check(&f, false);
 
         f.key(KeyCode::Backspace, Modifiers::default());
@@ -6168,8 +6188,16 @@ mod smooth_caret_tests {
         assert_eq!((boundary.old_count, boundary.new_count), (4, 1));
         assert_ne!(f.field().smooth_caret.handle.unwrap(), first);
         check(&f, true);
-        f.tick(0.171);
+        let deadline = (0.110 + f64::from(0.055_f32)).next_up();
+        let conceal = f.field().smooth_caret.handle;
+        f.tick(deadline - 0.001);
+        assert_eq!(f.field().smooth_caret.handle, conceal);
+        assert!(f.field().smooth_caret.mask_boundary.is_some());
+        check(&f, true);
+        f.tick(deadline);
         assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.mask_boundary.is_none());
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, f.canonical_x());
 
         f.key(KeyCode::Home, Modifiers::default());
         assert_eq!(f.field().state.cursor.pos, 0);
