@@ -1041,6 +1041,178 @@ fn ui_typography_geometry_overflow_setter_updates_clean_tree() {
 }
 
 #[test]
+fn local_ambient_glow_actual_retained_clip_change_idle_and_unmount() {
+    use crate::compositor::{Compositor, SceneKey};
+    use crate::core::math::Point;
+    use crate::core::paint::{LocalAmbientGlowAppearance, LocalGlowLobe, RoundedCorners};
+    use crate::core::scene::{SceneGraph, SceneNode};
+    use crate::core::scene_identity::SceneNodeKey;
+    use crate::renderer::draw_plan_builder::{DrawPlanBuildError, DrawPlanBuilder};
+    use crate::renderer::mesh_cache::MeshCache;
+    use std::collections::HashMap;
+
+    struct Glow {
+        id: WidgetInternalId,
+        paints: Rc<Cell<u32>>,
+        appearance: LocalAmbientGlowAppearance,
+        key: SceneNodeKey,
+    }
+    impl WidgetDowncast for Glow {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    impl Widget for Glow {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+        fn hit_testable(&self) -> bool {
+            false
+        }
+        fn layout(&mut self, _: &mut LayoutContext, c: Constraints, _: &[NodeId]) -> LayoutResult {
+            LayoutResult::fit(c.constrain(Size::new(40.0, 30.0)))
+        }
+        fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+            self.paints.set(self.paints.get() + 1);
+            cx.scene
+                .push_local_ambient_glow(rect, self.appearance, 1, Some(self.key))
+                .unwrap();
+        }
+    }
+    let size = Size::new(120.0, 100.0);
+    let bounds = RectF::new(0.0, 0.0, size.width, size.height);
+    let mut host = ControlOrderLayout::new(
+        size,
+        vec![RectF::new(20.0, 20.0, 40.0, 30.0)],
+        Rc::new(Cell::new(0)),
+        Rc::new(Cell::new(0)),
+    );
+    host.geometry_clip = Some(GeometryClipState {
+        bounds,
+        rounded: None,
+        pending: None,
+        updates: 0,
+    });
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(host), None, 0);
+    let paints = Rc::new(Cell::new(0));
+    let key = SceneNodeKey::new(388);
+    let appearance = LocalAmbientGlowAppearance::try_new(&[LocalGlowLobe::try_new(
+        Point::new(0.5, 1.0),
+        Point::new(20.0, 15.0),
+        Point::new(1.0, 0.0),
+        Color::WHITE,
+        0.8,
+    )
+    .unwrap()])
+    .unwrap();
+    let child = tree.add_child(
+        root,
+        Box::new(Glow {
+            id: WidgetInternalId::new(),
+            paints: paints.clone(),
+            appearance,
+            key,
+        }),
+        None,
+        0,
+    );
+    let owner = tree.widget_id_for_node(child).unwrap();
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let theme = Theme::default();
+    let icons = IconRegistry::new(&[]);
+    let constraints = Constraints::tight(size);
+    let mut compositor = Compositor::new(bounds);
+    let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
+    let mut builder = DrawPlanBuilder::new();
+    let mut mesh = MeshCache::new();
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    let local = harness.local_fragment(owner).unwrap();
+    assert!(matches!(local.as_ref(), [SceneNode::LocalAmbientGlow(_)]));
+    let build = |builder: &mut DrawPlanBuilder, mesh: &mut MeshCache, nodes: Vec<SceneNode>| {
+        let mut scene = SceneGraph::new();
+        scene.root = nodes;
+        builder.build_multi(
+            &HashMap::from([(surface, scene)]),
+            compositor.snapshot_multi(),
+            mesh,
+            |_| 1.0,
+            0,
+        )
+    };
+    assert!(build(&mut builder, &mut mesh, first.scene_root).is_ok());
+    for (rounded, refused) in [
+        (Some(RoundedCorners::uniform(12.0)), true),
+        (Some(RoundedCorners::uniform(0.0)), false),
+        (None, false),
+    ] {
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            geometry_layout(&mut tree, root)
+                .geometry_clip
+                .as_mut()
+                .unwrap()
+                .rounded = rounded;
+            tree.mark_layout_dirty(root);
+        }
+        let frame = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert_eq!(
+            paints.get(),
+            1,
+            "clip-only composition must reuse leaf Paint"
+        );
+        assert!(Arc::ptr_eq(&local, &harness.local_fragment(owner).unwrap()));
+        let result = build(&mut builder, &mut mesh, frame.scene_root);
+        if refused {
+            assert!(
+                matches!(result, Err(DrawPlanBuildError::UnsupportedLocalAmbientGlowClip { surface_id, node_key, rounded_clip_depth: 1 }) if surface_id == surface && node_key == Some(key))
+            );
+        } else {
+            assert_eq!(
+                result
+                    .unwrap()
+                    .surface_scene(surface)
+                    .unwrap()
+                    .primitives
+                    .len(),
+                1
+            );
+        }
+    }
+    tree.rebuild_hit_test_grid(bounds);
+    assert!(
+        tree.hit_test(40.0, 55.0).is_none(),
+        "halo creates no input owner"
+    );
+    assert!(
+        !harness
+            .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+            .scene_built
+    );
+    assert_eq!(paints.get(), 1, "static glow adds no idle Paint");
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        tree.remove_node(child);
+        geometry_layout(&mut tree, root).slots.clear();
+        tree.mark_layout_dirty(root);
+    }
+    let removed = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(harness.local_fragment(owner).is_none());
+    assert!(
+        build(&mut builder, &mut mesh, removed.scene_root)
+            .unwrap()
+            .surface_scene(surface)
+            .unwrap()
+            .primitives
+            .is_empty()
+    );
+}
+
+#[test]
 fn ui_typography_geometry_inherited_viewport_and_clip_update_first_successor() {
     use crate::core::widget_tree::OverflowMode;
     let mut tree = WidgetTree::new();
@@ -7005,13 +7177,15 @@ fn image_admission_button_retains_generation_and_invalidates_only_its_consumers(
     let mut scene = crate::core::scene::SceneGraph::new();
     scene.root = after.scene_root.clone();
     let scenes = std::collections::HashMap::from([(surface, scene)]);
-    let plan = crate::renderer::DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut crate::renderer::mesh_cache::MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = crate::renderer::DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut crate::renderer::mesh_cache::MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     assert!(
         renderer.compile_multi(&plan).unwrap().is_some(),
         "actual Button scene must reach the admitted renderer path"
@@ -7260,13 +7434,15 @@ fn nine_patch_button_admission_replacement_and_retained_generation_lifetime() {
     let mut scene = crate::core::scene::SceneGraph::new();
     scene.root = after.scene_root.clone();
     let scenes = std::collections::HashMap::from([(surface, scene)]);
-    let plan = crate::renderer::DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut crate::renderer::mesh_cache::MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = crate::renderer::DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut crate::renderer::mesh_cache::MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     assert!(renderer.compile_multi(&plan).unwrap().is_some());
     assert_eq!(binding.availability(), Ok(()));
     assert!(!f.frame().scene_built);

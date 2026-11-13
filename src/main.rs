@@ -264,7 +264,7 @@ fn main() {
                                     .iter()
                                     .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
                                     .collect();
-                                let draw_plan = draw_plan_builder.build_multi(
+                                let draw_plan = match draw_plan_builder.build_multi(
                                     &surface_scenes,
                                     frame.surface_stack.clone(),
                                     renderer.mesh_cache(),
@@ -275,7 +275,13 @@ fn main() {
                                             .unwrap_or(1.0)
                                     },
                                     fc,
-                                );
+                                ) {
+                                    Ok(plan) => plan,
+                                    Err(error) => {
+                                        tracing::error!(%error, "DrawPlan Build refused");
+                                        return;
+                                    }
+                                };
                                 // SPEC-HAL-084: Compile phase (multi-target) — GPU buffer uploads
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {

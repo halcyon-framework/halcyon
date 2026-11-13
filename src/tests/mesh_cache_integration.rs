@@ -38,7 +38,9 @@ fn test_mesh_cache_hit_on_repeated_build() {
         let snapshot = compositor.snapshot_multi();
 
         let mut dpb = DrawPlanBuilder::new();
-        let _ = dpb.build_multi(&surface_scenes, snapshot, &mut cache, |_| 2.0, 1);
+        let _ = dpb
+            .build_multi(&surface_scenes, snapshot, &mut cache, |_| 2.0, 1)
+            .expect("scene must satisfy DrawPlan Build admission");
     }
     assert_eq!(
         cache.len(),
@@ -57,7 +59,9 @@ fn test_mesh_cache_hit_on_repeated_build() {
         let snapshot = compositor.snapshot_multi();
 
         let mut dpb = DrawPlanBuilder::new();
-        let _ = dpb.build_multi(&surface_scenes, snapshot, &mut cache, |_| 2.0, 2);
+        let _ = dpb
+            .build_multi(&surface_scenes, snapshot, &mut cache, |_| 2.0, 2)
+            .expect("scene must satisfy DrawPlan Build admission");
     }
     assert_eq!(
         cache.len(),

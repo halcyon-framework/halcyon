@@ -465,7 +465,7 @@ fn main() {
                                         .unwrap_or(1.0)
                                 },
                                 fc,
-                            );
+                            ).expect("scene must satisfy DrawPlan Build admission");
 
                             // Render via compile_multi/render_multi
                             match renderer.compile_multi(&draw_plan) {

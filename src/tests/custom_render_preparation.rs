@@ -1100,13 +1100,15 @@ mod plot_resize_pending {
             scene.root = frame.scene_root;
             let scenes = HashMap::from([(self.surface, scene)]);
             let counter = self.renderer.frame_counter();
-            let plan = DrawPlanBuilder::new().build_multi(
-                &scenes,
-                self.compositor.snapshot_multi(),
-                self.renderer.mesh_cache(),
-                |_| 1.0,
-                counter,
-            );
+            let plan = DrawPlanBuilder::new()
+                .build_multi(
+                    &scenes,
+                    self.compositor.snapshot_multi(),
+                    self.renderer.mesh_cache(),
+                    |_| 1.0,
+                    counter,
+                )
+                .expect("scene must satisfy DrawPlan Build admission");
             let compiled = self.renderer.compile_multi(&plan).unwrap().unwrap();
             let binding = self
                 .renderer
@@ -2689,13 +2691,15 @@ mod plot_resize_pending {
             }
             drain_requested_images_for_reused_scene(&mut f.renderer);
             let counter = f.renderer.frame_counter();
-            let plan = DrawPlanBuilder::new().build_multi(
-                &scenes,
-                f.compositor.snapshot_multi(),
-                f.renderer.mesh_cache(),
-                |_| 1.0,
-                counter,
-            );
+            let plan = DrawPlanBuilder::new()
+                .build_multi(
+                    &scenes,
+                    f.compositor.snapshot_multi(),
+                    f.renderer.mesh_cache(),
+                    |_| 1.0,
+                    counter,
+                )
+                .expect("scene must satisfy DrawPlan Build admission");
             let compiled = f
                 .renderer
                 .compile_multi_for_surfaces(&plan, &scenes.keys().copied().collect())

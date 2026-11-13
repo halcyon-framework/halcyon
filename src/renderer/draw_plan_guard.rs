@@ -69,13 +69,15 @@ mod tests {
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        let plan = builder.build_multi(
-            &surface_scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        );
+        let plan = builder
+            .build_multi(
+                &surface_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
 
         // SPEC-HAL-163: Exhaustive destructuring - compile fails if fields added/removed
         let DrawPlan {
@@ -156,8 +158,9 @@ mod tests {
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        let plan =
-            builder.build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), |_| 1.0, 0);
+        let plan = builder
+            .build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), |_| 1.0, 0)
+            .expect("scene must satisfy DrawPlan Build admission");
         // SPEC-HAL-081B: surface_stack is mandatory (not Option), verify it has data
         assert!(!plan.surface_stack.is_empty());
     }
@@ -250,13 +253,15 @@ mod tests {
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        let plan: DrawPlan<MultiSurfaceContract> = builder.build_multi(
-            &surface_scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        );
+        let plan: DrawPlan<MultiSurfaceContract> = builder
+            .build_multi(
+                &surface_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
 
         // DrawPlan can be passed to compile phase (by value)
         takes_draw_plan(plan);
@@ -284,13 +289,15 @@ mod tests {
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        let plan = builder.build_multi(
-            &surface_scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        );
+        let plan = builder
+            .build_multi(
+                &surface_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
 
         // SPEC-HAL-163: Access per-surface data to verify CPU types
         // Fields are now in surface_data per surface, not on DrawPlan directly

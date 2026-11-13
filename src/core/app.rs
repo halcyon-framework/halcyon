@@ -3968,7 +3968,7 @@ pub fn run_single_frame(
         .iter()
         .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
         .collect();
-    let draw_plan = draw_plan_builder.build_multi(
+    let draw_plan = match draw_plan_builder.build_multi(
         &surface_scenes,
         surface_stack,
         renderer.mesh_cache(),
@@ -3979,7 +3979,13 @@ pub fn run_single_frame(
                 .unwrap_or(1.0)
         },
         frame_counter,
-    );
+    ) {
+        Ok(plan) => plan,
+        Err(error) => {
+            tracing::error!(%error, "DrawPlan Build refused");
+            return;
+        }
+    };
     // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
     match renderer.compile_multi(&draw_plan) {
         Ok(Some(compiled)) => {
@@ -4618,6 +4624,7 @@ impl MainAffordanceEligibility {
                 SceneNode::Line(n) => n.z_index,
                 SceneNode::Polyline(n) => n.z_index,
                 SceneNode::LuminousContour(n) => n.z_index(),
+                SceneNode::LocalAmbientGlow(n) => n.z_index(),
                 SceneNode::Path(n) => n.z_index,
                 SceneNode::Shadow(n) => n.z_index,
                 SceneNode::GradientRect(n) => n.z_index,
@@ -19408,7 +19415,7 @@ impl App {
                                 .iter()
                                 .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
                                 .collect();
-                        let draw_plan = draw_plan_builder
+                        let draw_plan = match draw_plan_builder
                             .build_multi_with_presentation_bindings(
                             &surface_scenes,
                             surface_stack,
@@ -19421,7 +19428,13 @@ impl App {
                                     .unwrap_or(1.0)
                             },
                             fc,
-                        );
+                        ) {
+                            Ok(plan) => plan,
+                            Err(error) => {
+                                tracing::error!(%error, "DrawPlan Build refused");
+                                return;
+                            }
+                        };
                         if primary_output_ready {
                         recycled_primary_scene = surface_scenes
                             .remove(&base_surface_id)

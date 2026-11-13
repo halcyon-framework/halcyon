@@ -4919,6 +4919,47 @@ impl WgpuRenderer {
                         );
                     }
                 }
+                PrimitiveData::LocalAmbientGlow {
+                    rect,
+                    bounds,
+                    appearance,
+                } => {
+                    let mut centers = [[0.0; 4]; 2];
+                    let mut colors = [[0.0; 4]; 2];
+                    let mut rotations = [0.0; 4];
+                    let mut intensities = [0.0; 2];
+                    for (index, lobe) in appearance.lobes().iter().copied().enumerate() {
+                        let uv = lobe.center_uv();
+                        let radii = lobe.radii();
+                        let color = lobe.color();
+                        let rotation = lobe.rotation_cos_sin();
+                        centers[index] = [
+                            rect.x + rect.width * uv.x,
+                            rect.y + rect.height * uv.y,
+                            radii.x,
+                            radii.y,
+                        ];
+                        colors[index] = [color.r, color.g, color.b, color.a];
+                        rotations[index * 2] = rotation.x;
+                        rotations[index * 2 + 1] = rotation.y;
+                        intensities[index] = lobe.intensity();
+                    }
+                    let first = vertices.len();
+                    Self::push_shape_quad(
+                        &mut vertices,
+                        &mut indices,
+                        *bounds,
+                        colors[0],
+                        centers[0],
+                        centers[1],
+                        ShapeType::LocalAmbientGlow,
+                    );
+                    for vertex in &mut vertices[first..] {
+                        vertex.params2 = colors[1];
+                        vertex.params3 = rotations;
+                        vertex.contour_gains = intensities;
+                    }
+                }
                 PrimitiveData::LuminousContour {
                     points,
                     core_width,
@@ -7815,6 +7856,7 @@ impl WgpuRenderer {
                 PrimitiveData::Line { .. } => {}
                 PrimitiveData::Polyline { .. } => {}
                 PrimitiveData::LuminousContour { .. } => {}
+                PrimitiveData::LocalAmbientGlow { .. } => {}
                 PrimitiveData::Shadow { .. } => {} // SPEC-R-013-v2: separate shadow buffers
                 PrimitiveData::GradientRect { .. } => {} // SPEC-R-012-v2: separate gradient buffers
                 PrimitiveData::ColorPickerSv { .. } => {} // SPEC-HAL-272: separate SV buffers
@@ -8297,6 +8339,56 @@ impl WgpuRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_ambient_glow_vertex_abi_and_rotated_quad() {
+        use crate::core::math::Point;
+        use crate::core::paint::{Color, LocalAmbientGlowAppearance, LocalGlowLobe};
+        let lobe = LocalGlowLobe::try_new(
+            Point::new(0.25, 0.75),
+            Point::new(20.0, 10.0),
+            Point::new(0.8, 0.6),
+            Color::from_linear(0.8, 0.2, 0.1, 0.6),
+            0.7,
+        )
+        .unwrap();
+        let appearance = LocalAmbientGlowAppearance::try_new(&[lobe]).unwrap();
+        let rect = RectF::new(10.0, 20.0, 80.0, 40.0);
+        let bounds = appearance.bounds(rect).unwrap().unwrap();
+        let primitive = crate::renderer::batcher::FlatPrimitive {
+            key: crate::renderer::batcher::DrawBatchKey::shape(
+                0,
+                ShapeType::LocalAmbientGlow as u8,
+                1,
+            ),
+            data: PrimitiveData::LocalAmbientGlow {
+                rect,
+                bounds,
+                appearance,
+            },
+            clip_state: crate::renderer::batcher::ClipState::none(),
+            order_key: 0,
+        };
+        let (vertices, indices) =
+            WgpuRenderer::build_shape_buffers_from_surface_primitives(&[primitive]);
+        assert_eq!(std::mem::size_of::<ShapeVertex>(), 112);
+        assert_eq!(ShapeVertex::ATTRIBUTES.len(), 9);
+        assert_eq!(indices, [0, 1, 2, 2, 3, 0]);
+        assert_eq!(vertices.len(), 4);
+        let hx = (16.0_f32 * 16.0 + 6.0 * 6.0).sqrt();
+        let hy = (12.0_f32 * 12.0 + 8.0 * 8.0).sqrt();
+        assert_eq!(bounds, RectF::new(30.0 - hx, 50.0 - hy, 2.0 * hx, 2.0 * hy));
+        for v in vertices {
+            assert_eq!(v.shape_type, 5);
+            assert_eq!(v.position, v.local_pos);
+            assert_eq!(v.params0, [30.0, 50.0, 20.0, 10.0]);
+            assert_eq!(v.params1, [0.0; 4]);
+            assert_eq!(v.params2, [0.0; 4]);
+            assert_eq!(v.params3, [0.8, 0.6, 0.0, 0.0]);
+            assert_eq!(v.contour_gains, [0.7, 0.0]);
+            assert_eq!(v.color, [0.8, 0.2, 0.1, 0.6]);
+            assert_eq!(&bytemuck::bytes_of(&v)[108..112], &[0, 0, 0, 0]);
+        }
+    }
 
     #[test]
     fn sdf_protected_image_registrar_rejects_unauthenticated_mutations() {

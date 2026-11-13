@@ -414,13 +414,15 @@ fn retained_coverage_replacement(
         };
         let mut scene = SceneGraph::new();
         scene.root = frame;
-        let plan = DrawPlanBuilder::new().build_multi(
-            &HashMap::from([(surface, scene)]),
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            phase,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &HashMap::from([(surface, scene)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                phase,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = renderer
             .compile_multi(&plan)
             .unwrap()
@@ -696,13 +698,15 @@ fn button_4e_sdf_prototype_renders_rest() {
         }
         scene.end_clip();
         let scenes = HashMap::from([(surface, scene.build())]);
-        let plan = DrawPlanBuilder::new().build_multi(
-            &scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| scale as f32,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale as f32,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = renderer
             .compile_multi(&plan)
             .unwrap()
@@ -918,13 +922,15 @@ fn button_4e_sdf_generation_custody_waits_for_sampling_completion() {
             SceneNode::Image(image)
                 if image.texture_source == ImageTextureSource::Admitted(identity)
         )));
-        let plan = DrawPlanBuilder::new().build_multi(
-            &scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
         drop(plan);
         drop(scenes);

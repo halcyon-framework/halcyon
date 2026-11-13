@@ -39,6 +39,7 @@ const SHAPE_ELLIPSE: u32 = 1u;
 const SHAPE_LINE: u32 = 2u;
 const SHAPE_POLYLINE: u32 = 3u;
 const SHAPE_LUMINOUS_CONTOUR: u32 = 4u;
+const SHAPE_LOCAL_AMBIENT_GLOW: u32 = 5u;
 
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
@@ -132,8 +133,27 @@ fn luminous_contour_front_gain(input: VertexOutput) -> f32 {
     return mix(input.contour_gains.x, input.contour_gains.y, eased_t);
 }
 
+// HAL-388: inactive lobes return before any absent-radius division.
+fn local_glow_weight(p: vec2<f32>, ellipse: vec4<f32>, rotation: vec2<f32>, alpha: f32, intensity: f32) -> f32 {
+    if (alpha <= 0.0 || intensity <= 0.0) { return 0.0; }
+    let d = p - ellipse.xy;
+    let rotated = vec2<f32>(d.x * rotation.x + d.y * rotation.y, -d.x * rotation.y + d.y * rotation.x);
+    let q = length(rotated / ellipse.zw);
+    let u = clamp(1.0 - q, 0.0, 1.0);
+    return alpha * intensity * u * u * (3.0 - 2.0 * u);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    if (input.shape_type == SHAPE_LOCAL_AMBIENT_GLOW) {
+        let w0 = local_glow_weight(input.world_pos, input.params0, input.params3.xy, input.color.a, input.contour_gains.x);
+        let w1 = local_glow_weight(input.world_pos, input.params1, input.params3.zw, input.params2.a, input.contour_gains.y);
+        let sum = w0 + w1;
+        if (sum == 0.0) { return vec4<f32>(0.0); }
+        let alpha = 1.0 - (1.0 - w0) * (1.0 - w1);
+        let color = (w0 * input.color.rgb + w1 * input.params2.rgb) / sum;
+        return vec4<f32>(color * alpha, alpha);
+    }
     if (
         input.shape_type == SHAPE_LUMINOUS_CONTOUR &&
         !luminous_contour_owns_fragment(input)

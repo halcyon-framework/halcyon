@@ -53,6 +53,130 @@ const IMAGE_ID: u64 = 359_001;
 
 #[cfg(target_os = "macos")]
 #[test]
+fn local_ambient_glow_gpu_reference_clip_z_and_1x_2x() {
+    use crate::core::paint::{
+        Color as PaintColor, LocalAmbientGlowAppearance, LocalGlowLobe,
+        local_ambient_glow_reference,
+    };
+    let a = LocalGlowLobe::try_new(
+        Point::new(0.3, 0.5),
+        Point::new(40.0, 30.0),
+        Point::new(0.8, 0.6),
+        PaintColor::from_linear(0.8, 0.15, 0.03, 0.6),
+        0.8,
+    )
+    .unwrap();
+    let b = LocalGlowLobe::try_new(
+        Point::new(0.7, 0.6),
+        Point::new(44.0, 26.0),
+        Point::new(0.6, -0.8),
+        PaintColor::from_linear(0.04, 0.3, 0.9, 0.75),
+        0.9,
+    )
+    .unwrap();
+    let cases = [
+        LocalAmbientGlowAppearance::try_new(&[]).unwrap(),
+        LocalAmbientGlowAppearance::try_new(&[a]).unwrap(),
+        LocalAmbientGlowAppearance::try_new(&[a, b]).unwrap(),
+        LocalAmbientGlowAppearance::try_new(&[b, a]).unwrap(),
+    ];
+    let rect = RectF::new(8.0, 8.0, 90.0, 70.0);
+    let moved = RectF::new(1.0, -1.0, 90.0, 70.0);
+    let directory = std::path::Path::new("target/evidence/hal388-s1a-20261113/gpu");
+    std::fs::create_dir_all(directory).unwrap();
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, id) = setup_with_size_and_scale(160, 120, scale)
+            .expect("HAL388 requires real Metal readback");
+        let gpu = renderer.gpu_resources();
+        let info = gpu.adapter.get_info();
+        assert_eq!(info.backend, wgpu::Backend::Metal);
+        println!(
+            "HAL388 actual GPU {:?} {} scale={scale} format={:?}",
+            info.backend, info.name, gpu.format
+        );
+        let srgb = gpu.format.is_srgb();
+        let mut outputs = Vec::new();
+        for (index, appearance) in cases.iter().copied().enumerate() {
+            let mut scene = SceneBuilder::new();
+            scene.begin_clip(RectF::new(20.0, 20.0, 100.0, 70.0), None);
+            scene.begin_scroll((7.0, 9.0));
+            scene
+                .push_local_ambient_glow(rect, appearance, 10, None)
+                .unwrap();
+            scene.end_scroll();
+            scene.end_clip();
+            let mut scene = scene.build();
+            scene.clear_color = Color::TRANSPARENT;
+            let rgba = render_scene_at_scale(&mut renderer, &compositor, id, scene, scale);
+            let width = (160.0 * scale) as usize;
+            let height = (120.0 * scale) as usize;
+            for y in 0..height {
+                for x in 0..width {
+                    let p = Point::new((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                    let expected = if p.x >= 20.0 && p.x < 120.0 && p.y >= 20.0 && p.y < 90.0 {
+                        local_ambient_glow_reference(appearance, moved, p)
+                    } else {
+                        [0.0; 4]
+                    };
+                    let pixel = &rgba[(y * width + x) * 4..][..4];
+                    for channel in 0..4 {
+                        let linear = expected[channel];
+                        let encoded = if srgb && channel < 3 {
+                            if linear <= 0.0031308 {
+                                linear * 12.92
+                            } else {
+                                1.055 * linear.powf(1.0 / 2.4) - 0.055
+                            }
+                        } else {
+                            linear
+                        };
+                        assert!(
+                            (f32::from(pixel[channel]) - encoded * 255.0).abs() <= 2.0,
+                            "scale={scale} case={index} ({x},{y}) channel={channel} actual={pixel:?} reference={expected:?}"
+                        );
+                    }
+                    if expected == [0.0; 4] {
+                        assert_eq!(pixel, [0, 0, 0, 0]);
+                    }
+                }
+            }
+            std::fs::write(directory.join(format!("glow-{scale}x-{index}.rgba")), &rgba).unwrap();
+            outputs.push(rgba);
+        }
+        assert_eq!(
+            outputs[2], outputs[3],
+            "two-lobe order must be commutative on actual GPU"
+        );
+        let mut scene = SceneBuilder::new();
+        let face = RectF::new(45.0, 35.0, 40.0, 28.0);
+        scene.push_rect(face, Color::from_hex(0x121822), 20, None);
+        scene
+            .push_local_ambient_glow(rect, cases[2], 10, None)
+            .unwrap();
+        let mut scene = scene.build();
+        scene.clear_color = Color::TRANSPARENT;
+        let pixels = render_scene_at_scale(&mut renderer, &compositor, id, scene, scale);
+        let center =
+            (((48.0 * scale) as usize) * (160.0 * scale) as usize + (60.0 * scale) as usize) * 4;
+        let expected = if srgb {
+            [0x12, 0x18, 0x22, 255]
+        } else {
+            let c = Color::from_hex(0x121822);
+            [
+                (c.r * 255.0).round() as u8,
+                (c.g * 255.0).round() as u8,
+                (c.b * 255.0).round() as u8,
+                255,
+            ]
+        };
+        for (actual, expected) in pixels[center..center + 4].iter().zip(expected) {
+            assert!((i16::from(*actual) - i16::from(expected)).abs() <= 1);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn ui_typography_gpu_realizes_two_faces_at_logical_scales() {
     use super::retained_value_updates::{
         UiTypographyFixture, ui_typography_font_assets, ui_typography_texts,
@@ -102,13 +226,15 @@ fn ui_typography_gpu_realizes_two_faces_at_logical_scales() {
             assert_eq!(bold_binding.face().weight(), FontWeight::Bold);
             let mut scenes = HashMap::new();
             scenes.insert(surface, control_order_scene(&frame));
-            let plan = DrawPlanBuilder::new().build_multi(
-                &scenes,
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |_| scale,
-                0,
-            );
+            let plan = DrawPlanBuilder::new()
+                .build_multi(
+                    &scenes,
+                    compositor.snapshot_multi(),
+                    &mut MeshCache::new(),
+                    |_| scale,
+                    0,
+                )
+                .expect("scene must satisfy DrawPlan Build admission");
             let compiled = renderer
                 .compile_multi(&plan)
                 .unwrap()
@@ -168,13 +294,15 @@ fn ui_typography_gpu_realizes_two_faces_at_logical_scales() {
             );
             let mut fresh_scenes = HashMap::new();
             fresh_scenes.insert(surface, control_order_scene(&fresh));
-            let fresh_plan = DrawPlanBuilder::new().build_multi(
-                &fresh_scenes,
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |_| scale,
-                1,
-            );
+            let fresh_plan = DrawPlanBuilder::new()
+                .build_multi(
+                    &fresh_scenes,
+                    compositor.snapshot_multi(),
+                    &mut MeshCache::new(),
+                    |_| scale,
+                    1,
+                )
+                .expect("scene must satisfy DrawPlan Build admission");
             let fresh_compiled = renderer.compile_multi(&fresh_plan).unwrap().unwrap();
             assert_eq!(
                 pixels,
@@ -229,13 +357,15 @@ fn render_control_order_frame(
     binding: Option<&crate::renderer::image_binding::ImageBinding>,
 ) -> Vec<u8> {
     let scenes = HashMap::from([(surface, control_order_scene(frame))]);
-    let plan = DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     let source = &plan.surface_data[&surface];
     assert!(source.primitives.iter().any(|primitive| matches!(&primitive.data,
         crate::renderer::batcher::PrimitiveData::Text { backgrounds, .. } if !backgrounds.is_empty())));
@@ -502,13 +632,15 @@ fn render_workspace_preview_scene(
 ) -> Vec<u8> {
     use crate::core::paint::LAYER_MAIN_AFFORDANCE;
     let scenes = HashMap::from([(surface, scene)]);
-    let plan = DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     let source = &plan.surface_data[&surface];
     let images: Vec<_> = source
         .primitives
@@ -820,13 +952,15 @@ fn render_scene_at_scale(
 ) -> Vec<u8> {
     let mut scenes = HashMap::new();
     scenes.insert(surface_id, scene);
-    let plan = DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut MeshCache::new(),
-        |_| scale_factor,
-        0,
-    );
+    let plan = DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| scale_factor,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     let compiled = renderer
         .compile_multi(&plan)
         .expect("compile SPEC-HAL-359 scene")
@@ -966,13 +1100,15 @@ fn compile_text_realization_scenes(
     compositor: &Compositor,
     scenes: HashMap<SurfaceId, SceneGraph>,
 ) -> crate::renderer::MultiTargetDrawPlan {
-    let plan = DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     renderer.compile_multi(&plan).unwrap().unwrap()
 }
 
@@ -1192,13 +1328,15 @@ fn ui_scale_inactive_and_deferred_primary_preserve_secondary_compile() {
         "resize retires prior preparation"
     );
     assert!(renderer.target_has_active_extent(primary));
-    let plan = DrawPlanBuilder::new().build_multi(
-        &scenes(),
-        compositor.snapshot_multi(),
-        &mut MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = DrawPlanBuilder::new()
+        .build_multi(
+            &scenes(),
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     let deferred = renderer
         .compile_multi_for_surfaces(&plan, &std::collections::HashSet::from([secondary]))
         .unwrap()
@@ -1782,13 +1920,15 @@ fn gradient_multi_surface_preserves_parameters_and_geometry() {
         let first_control = render_scene(&mut renderer, &compositor, first, first_scene.clone());
         let second_control = render_scene(&mut renderer, &compositor, second, second_scene.clone());
         let scenes = HashMap::from([(first, first_scene), (second, second_scene)]);
-        let plan = DrawPlanBuilder::new().build_multi(
-            &scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
         for (surface, expected) in [(first, first_control), (second, second_control)] {
             let actual = read_compiled_surface(&renderer, &compiled, surface).unwrap();
@@ -1837,13 +1977,15 @@ fn gradient_multi_surface_parameter_capacity_refuses_without_aliasing_and_recove
     let within_capacity = scene(512);
     let excess = scene(513);
     let scenes = HashMap::from([(first, within_capacity), (second, excess)]);
-    let plan = DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     assert!(
         matches!(
             renderer.compile_multi(&plan),
@@ -3809,13 +3951,15 @@ fn time_picker_default_gpu_evidence() {
                         }
                         let mut scene = control_order_scene(&frame);
                         scene.clear_color = theme.colors.surfaces.base0.into();
-                        let plan = DrawPlanBuilder::new().build_multi(
-                            &HashMap::from([(surface, scene)]),
-                            compositor.snapshot_multi(),
-                            &mut MeshCache::new(),
-                            |_| scale,
-                            0,
-                        );
+                        let plan = DrawPlanBuilder::new()
+                            .build_multi(
+                                &HashMap::from([(surface, scene)]),
+                                compositor.snapshot_multi(),
+                                &mut MeshCache::new(),
+                                |_| scale,
+                                0,
+                            )
+                            .expect("scene must satisfy DrawPlan Build admission");
                         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
                         assert!(
                             compiled
@@ -4225,13 +4369,15 @@ fn tag_input_default_gpu_evidence() {
                     }
                     let mut scene = control_order_scene(&frame);
                     scene.clear_color = theme.colors.surfaces.base0.into();
-                    let plan = DrawPlanBuilder::new().build_multi(
-                        &HashMap::from([(surface, scene)]),
-                        compositor.snapshot_multi(),
-                        &mut MeshCache::new(),
-                        |_| scale,
-                        0,
-                    );
+                    let plan = DrawPlanBuilder::new()
+                        .build_multi(
+                            &HashMap::from([(surface, scene)]),
+                            compositor.snapshot_multi(),
+                            &mut MeshCache::new(),
+                            |_| scale,
+                            0,
+                        )
+                        .expect("scene must satisfy DrawPlan Build admission");
                     let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
                     assert!(
                         compiled
@@ -4752,13 +4898,15 @@ fn text_area_default_gpu_evidence() {
                     }
                     let mut scene = control_order_scene(&frame);
                     scene.clear_color = theme.colors.surfaces.base0.into();
-                    let plan = DrawPlanBuilder::new().build_multi(
-                        &HashMap::from([(surface, scene)]),
-                        compositor.snapshot_multi(),
-                        &mut MeshCache::new(),
-                        |_| scale,
-                        0,
-                    );
+                    let plan = DrawPlanBuilder::new()
+                        .build_multi(
+                            &HashMap::from([(surface, scene)]),
+                            compositor.snapshot_multi(),
+                            &mut MeshCache::new(),
+                            |_| scale,
+                            0,
+                        )
+                        .expect("scene must satisfy DrawPlan Build admission");
                     let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
                     assert!(
                         compiled
@@ -5052,13 +5200,15 @@ fn text_area_frame_gpu_evidence() {
                     }
                     let mut scene = control_order_scene(&frame);
                     scene.clear_color = theme.colors.surfaces.base0.into();
-                    let plan = DrawPlanBuilder::new().build_multi(
-                        &HashMap::from([(surface, scene)]),
-                        compositor.snapshot_multi(),
-                        &mut MeshCache::new(),
-                        |_| scale,
-                        0,
-                    );
+                    let plan = DrawPlanBuilder::new()
+                        .build_multi(
+                            &HashMap::from([(surface, scene)]),
+                            compositor.snapshot_multi(),
+                            &mut MeshCache::new(),
+                            |_| scale,
+                            0,
+                        )
+                        .expect("scene must satisfy DrawPlan Build admission");
                     let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
                     assert!(
                         compiled

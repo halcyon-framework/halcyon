@@ -283,13 +283,15 @@ fn build_draw_plan(
     surface_scenes.insert(surface_id, scene);
 
     let mut draw_plan_builder = DrawPlanBuilder::new();
-    let draw_plan = draw_plan_builder.build_multi(
-        &surface_scenes,
-        compositor.snapshot_multi(),
-        &mut MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let draw_plan = draw_plan_builder
+        .build_multi(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
 
     (surface_id, draw_plan)
 }

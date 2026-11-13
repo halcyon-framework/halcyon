@@ -117,6 +117,9 @@ mod tests {
     impl NoForbiddenScene for LineNode {}
     impl NoForbiddenScene for PolylineNode {}
     impl NoForbiddenScene for LuminousContourNode {}
+    impl NoForbiddenScene for crate::core::scene::LocalAmbientGlowNode {}
+    impl NoForbiddenScene for crate::core::paint::LocalAmbientGlowAppearance {}
+    impl NoForbiddenScene for crate::core::paint::LocalGlowLobe {}
     impl NoForbiddenScene for LuminousContourAppearance {}
     impl NoForbiddenScene for LuminousContourFronts {}
     impl NoForbiddenScene for PathNode {}

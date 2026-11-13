@@ -17,6 +17,7 @@ pub enum ShapeType {
     Line = 2,
     Polyline = 3,
     LuminousContour = 4,
+    LocalAmbientGlow = 5,
 }
 
 /// Vertex format for analytic SDF shape rendering.
@@ -24,6 +25,9 @@ pub enum ShapeType {
 /// `position` is the quad vertex position in logical coordinates. Shape
 /// evaluation also occurs in logical coordinates so the shader can share the
 /// renderer's normal globals/view-projection contract.
+/// HAL-388 type 5 reuses this ABI: color/params2 hold the two straight colors,
+/// params0/1 their centers and radii, params3 their cos/sin pairs, and
+/// contour_gains their intensities. Absent lobe lanes and padding stay zero.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct ShapeVertex {

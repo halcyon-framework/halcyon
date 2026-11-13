@@ -196,13 +196,15 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
         }
 
         fn compiled(&mut self) -> SdfCompiledFrame {
-            let plan = DrawPlanBuilder::new().build_multi(
-                &self.scenes,
-                self.compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |_| self.scale,
-                0,
-            );
+            let plan = DrawPlanBuilder::new()
+                .build_multi(
+                    &self.scenes,
+                    self.compositor.snapshot_multi(),
+                    &mut MeshCache::new(),
+                    |_| self.scale,
+                    0,
+                )
+                .expect("scene must satisfy DrawPlan Build admission");
             self.renderer
                 .compile_sdf_frame(
                     SdfFramePlan::new(plan, self.harness.cache.sdf_scene_custody.clone()),

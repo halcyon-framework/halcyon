@@ -278,13 +278,15 @@ impl ReferenceETrial {
             !self.last_material_pending,
             "Pending attempt has no current output"
         );
-        let plan = DrawPlanBuilder::new().build_multi(
-            &self.scenes,
-            self.compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| self.scale,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &self.scenes,
+                self.compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| self.scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = self
             .renderer
             .compile_sdf_frame(
@@ -767,13 +769,15 @@ fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
 
         // A different authored basis cannot borrow either cell of this pair.
         // An actual unsubmitted compiled plan keeps its old generation alive.
-        let old_plan = DrawPlanBuilder::new().build_multi(
-            &trial.scenes,
-            trial.compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| scale,
-            0,
-        );
+        let old_plan = DrawPlanBuilder::new()
+            .build_multi(
+                &trial.scenes,
+                trial.compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let old_compiled = trial
             .renderer
             .compile_sdf_frame(
@@ -1144,13 +1148,15 @@ fn canonical_button_sdf_v3_press_release_publication_trace() {
                     "a warm press cannot wait for another admission"
                 );
             }
-            let plan = DrawPlanBuilder::new().build_multi(
-                &trial.scenes,
-                trial.compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                |_| trial.scale,
-                0,
-            );
+            let plan = DrawPlanBuilder::new()
+                .build_multi(
+                    &trial.scenes,
+                    trial.compositor.snapshot_multi(),
+                    &mut MeshCache::new(),
+                    |_| trial.scale,
+                    0,
+                )
+                .expect("scene must satisfy DrawPlan Build admission");
             let compiled = trial
                 .renderer
                 .compile_sdf_frame(
@@ -2082,13 +2088,15 @@ fn canonical_button_sdf_v3_resize_resource_trace() {
             .as_ref()
             .map_or(0, |staging| staging.retained_generation_count());
         assert!(retained_generations <= 2);
-        let plan = DrawPlanBuilder::new().build_multi(
-            &trial.scenes,
-            trial.compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| trial.scale,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &trial.scenes,
+                trial.compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| trial.scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = trial
             .renderer
             .compile_sdf_frame(
@@ -2294,13 +2302,15 @@ fn canonical_button_sdf_v3_resize_resource_trace() {
             false,
             &mut rows
         ));
-        let held_plan = DrawPlanBuilder::new().build_multi(
-            &trial.scenes,
-            trial.compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| scale,
-            0,
-        );
+        let held_plan = DrawPlanBuilder::new()
+            .build_multi(
+                &trial.scenes,
+                trial.compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let mut held = Some(
             trial
                 .renderer
@@ -2492,13 +2502,15 @@ fn canonical_button_sdf_v3_resize_resource_trace() {
             ));
         }
         drop(held);
-        let old_plan = DrawPlanBuilder::new().build_multi(
-            &trial.scenes,
-            trial.compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| scale,
-            0,
-        );
+        let old_plan = DrawPlanBuilder::new()
+            .build_multi(
+                &trial.scenes,
+                trial.compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let old_compiled = trial
             .renderer
             .compile_sdf_frame(
@@ -3203,13 +3215,15 @@ fn canonical_button_sdf_scrollport_resize_trace() {
                     .has_reference(&frozen.key, image.binding.identity())
             );
         }
-        let plan = DrawPlanBuilder::new().build_multi(
-            &trial.scenes,
-            trial.compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| trial.scale,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &trial.scenes,
+                trial.compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| trial.scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = trial
             .renderer
             .compile_sdf_frame(
@@ -3742,13 +3756,15 @@ fn canonical_button_sdf_natural_tooltip_row_resize() {
             !trial.last_material_pending,
             "Pending attempt has no current output"
         );
-        let plan = DrawPlanBuilder::new().build_multi(
-            &trial.scenes,
-            trial.compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| trial.scale,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &trial.scenes,
+                trial.compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| trial.scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = trial
             .renderer
             .compile_sdf_frame(
@@ -4747,13 +4763,15 @@ fn canonical_button_sdf_explicit_material_cost_trace() {
             !trial.last_material_pending,
             "Pending attempt has no current output"
         );
-        let plan = DrawPlanBuilder::new().build_multi(
-            &trial.scenes,
-            trial.compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| trial.scale,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &trial.scenes,
+                trial.compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| trial.scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = trial
             .renderer
             .compile_sdf_frame(
@@ -5380,13 +5398,15 @@ fn canonical_button_sdf_active_size_pending_preserves_generation_custody() {
 
     fn compiled(trial: &mut ReferenceETrial) -> SdfCompiledFrame {
         assert!(!trial.last_material_pending);
-        let plan = DrawPlanBuilder::new().build_multi(
-            &trial.scenes,
-            trial.compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| trial.scale,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &trial.scenes,
+                trial.compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| trial.scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         trial
             .renderer
             .compile_sdf_frame(

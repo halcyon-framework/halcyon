@@ -265,13 +265,15 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
         );
         cache.assert_snapshot_stable();
         let scenes = HashMap::from([(surface, scene)]);
-        let plan = builder.build_multi(
-            &scenes,
-            compositor.snapshot_multi(),
-            &mut meshes,
-            |_| 1.0,
-            renderer.frame_counter(),
-        );
+        let plan = builder
+            .build_multi(
+                &scenes,
+                compositor.snapshot_multi(),
+                &mut meshes,
+                |_| 1.0,
+                renderer.frame_counter(),
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         device.push_error_scope(wgpu::ErrorFilter::Validation);
         let compiled = renderer
             .compile_multi(&plan)

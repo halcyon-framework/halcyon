@@ -384,13 +384,15 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
         let scene = second
             .scene
             .expect("Frame B replaces owner with admitted Image");
-        let plan = DrawPlanBuilder::new().build_multi(
-            &HashMap::from([(surface, scene)]),
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| scale,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &HashMap::from([(surface, scene)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let frame_plan = SdfFramePlan::new(plan, harness.cache.sdf_scene_custody.clone());
         let cancelled = renderer
             .compile_sdf_frame(frame_plan.clone(), None)
@@ -501,13 +503,15 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
             "held compiled cancellation blocks retirement after old E removal"
         );
         drop(cancelled);
-        let after_plan = DrawPlanBuilder::new().build_multi(
-            &HashMap::from([(surface, withdrawn.scene.expect("withdrawal removes old E"))]),
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| scale,
-            1,
-        );
+        let after_plan = DrawPlanBuilder::new()
+            .build_multi(
+                &HashMap::from([(surface, withdrawn.scene.expect("withdrawal removes old E"))]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale,
+                1,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let after_compiled = renderer.compile_multi(&after_plan).unwrap().unwrap();
         let command = renderer
             .encode_compiled_target_for_test(
@@ -851,13 +855,15 @@ fn canonical_button_default_gpu_evidence() {
                     }
                     let mut scene = SceneGraph::new();
                     scene.root = frame.scene_root;
-                    let plan = DrawPlanBuilder::new().build_multi(
-                        &HashMap::from([(surface, scene)]),
-                        compositor.snapshot_multi(),
-                        &mut MeshCache::new(),
-                        |_| scale,
-                        0,
-                    );
+                    let plan = DrawPlanBuilder::new()
+                        .build_multi(
+                            &HashMap::from([(surface, scene)]),
+                            compositor.snapshot_multi(),
+                            &mut MeshCache::new(),
+                            |_| scale,
+                            0,
+                        )
+                        .expect("scene must satisfy DrawPlan Build admission");
                     let compiled = renderer
                         .compile_multi(&plan)
                         .unwrap()

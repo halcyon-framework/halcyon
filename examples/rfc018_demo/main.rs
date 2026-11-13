@@ -237,18 +237,20 @@ fn main() {
                                     .iter()
                                     .map(|surface| (surface.id, renderer.scale_factor(surface.id)))
                                     .collect();
-                                let draw_plan = draw_plan_builder.build_multi(
-                                    &surface_scenes,
-                                    frame.surface_stack.clone(),
-                                    renderer.mesh_cache(),
-                                    |surface_id| {
-                                        surface_scale_factors
-                                            .get(&surface_id)
-                                            .copied()
-                                            .unwrap_or(1.0)
-                                    },
-                                    fc,
-                                );
+                                let draw_plan = draw_plan_builder
+                                    .build_multi(
+                                        &surface_scenes,
+                                        frame.surface_stack.clone(),
+                                        renderer.mesh_cache(),
+                                        |surface_id| {
+                                            surface_scale_factors
+                                                .get(&surface_id)
+                                                .copied()
+                                                .unwrap_or(1.0)
+                                        },
+                                        fc,
+                                    )
+                                    .expect("scene must satisfy DrawPlan Build admission");
                                 // SPEC-HAL-084: Compile phase (multi-target)
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {

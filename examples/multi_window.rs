@@ -243,18 +243,20 @@ fn main() {
                                 .iter()
                                 .map(|surface| (surface.id, renderer.scale_factor(surface.id)))
                                 .collect();
-                            let draw_plan = draw_plan_builder.build_multi(
-                                &surface_scenes,
-                                snapshot,
-                                renderer.mesh_cache(),
-                                |surface_id| {
-                                    surface_scale_factors
-                                        .get(&surface_id)
-                                        .copied()
-                                        .unwrap_or(1.0)
-                                },
-                                fc,
-                            );
+                            let draw_plan = draw_plan_builder
+                                .build_multi(
+                                    &surface_scenes,
+                                    snapshot,
+                                    renderer.mesh_cache(),
+                                    |surface_id| {
+                                        surface_scale_factors
+                                            .get(&surface_id)
+                                            .copied()
+                                            .unwrap_or(1.0)
+                                    },
+                                    fc,
+                                )
+                                .expect("scene must satisfy DrawPlan Build admission");
 
                             // Render via compile_multi/render_multi
                             match renderer.compile_multi(&draw_plan) {

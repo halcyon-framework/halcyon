@@ -538,6 +538,11 @@ pub struct FlatPrimitive {
 /// Primitive vertex/index data
 #[derive(Debug, Clone)]
 pub enum PrimitiveData {
+    LocalAmbientGlow {
+        rect: RectF,
+        bounds: RectF,
+        appearance: crate::core::paint::LocalAmbientGlowAppearance,
+    },
     /// Rectangle: 4 vertices, 6 indices
     Rect { rect: RectF, color: Color },
     /// Border rectangle: fill + stroke with optional rounded corners.
@@ -809,6 +814,12 @@ impl FrameBatches {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LocalAmbientGlowClipRefusal {
+    pub node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+    pub rounded_clip_depth: usize,
+}
+
 /// Batcher: accumulates primitives and produces optimized draw batches
 ///
 /// SPEC-R-001: The batcher maintains a unified clip stack that tracks the effective
@@ -821,6 +832,7 @@ impl FrameBatches {
 /// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
+    local_ambient_glow_refusal: Option<LocalAmbientGlowClipRefusal>,
     control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
     /// Flattened primitives collected during scene traversal
     primitives: Vec<FlatPrimitive>,
@@ -874,6 +886,7 @@ impl Batcher {
     pub(crate) fn new() -> Self {
         Self {
             control_subtree_order: None,
+            local_ambient_glow_refusal: None,
             primitives: Vec::new(),
             clip_stack: Vec::new(),
             current_clip_state: ClipState::none(),
@@ -923,6 +936,7 @@ impl Batcher {
     /// (within the renderer module) can drive the batcher lifecycle.
     /// External code must go through the compositor → DrawPlanBuilder path.
     pub(super) fn begin_frame(&mut self, scene_key: SceneKey) {
+        self.local_ambient_glow_refusal = None;
         self.control_subtree_order = None;
         self.primitives.clear();
         self.clip_stack.clear();
@@ -1612,6 +1626,47 @@ impl Batcher {
         });
     }
 
+    /// Final composed-clip refusal, scoped to this surface's current flatten.
+    pub(super) fn local_ambient_glow_refusal(&self) -> Option<LocalAmbientGlowClipRefusal> {
+        self.local_ambient_glow_refusal
+    }
+
+    fn add_local_ambient_glow(&mut self, node: &crate::core::scene::LocalAmbientGlowNode) {
+        if !node.appearance().is_visible() {
+            return;
+        }
+        if let Some(index) = self.clip_stack.iter().position(|entry| {
+            entry
+                .rounded
+                .is_some_and(|r| r.tl > 0.0 || r.tr > 0.0 || r.bl > 0.0 || r.br > 0.0)
+        }) {
+            self.local_ambient_glow_refusal
+                .get_or_insert(LocalAmbientGlowClipRefusal {
+                    node_key: node.key(),
+                    rounded_clip_depth: index + 1,
+                });
+            return;
+        }
+        let clip_state = self.clip_state();
+        let order_key = self.next_order_key();
+        let rect = self.apply_scroll_to_rect(node.rect());
+        let bounds = self.apply_scroll_to_rect(node.bounds());
+        self.primitives.push(FlatPrimitive {
+            key: DrawBatchKey::shape(
+                clip_state.hash,
+                ShapeType::LocalAmbientGlow as u8,
+                node.z_index(),
+            ),
+            data: PrimitiveData::LocalAmbientGlow {
+                rect,
+                bounds,
+                appearance: node.appearance(),
+            },
+            clip_state,
+            order_key,
+        });
+    }
+
     /// Add a generic shape primitive (placeholder for future expansion)
     ///
     /// TODO (Stage 2+): This method will be expanded as more shape types are added
@@ -2175,6 +2230,7 @@ impl Batcher {
                 );
             }
             SceneNode::LuminousContour(node) => self.add_luminous_contour(node),
+            SceneNode::LocalAmbientGlow(node) => self.add_local_ambient_glow(node),
             // SPEC-R-004 Stage 12/15/16/17/18 + SPEC-HAL-264: Path primitive processing
             SceneNode::Path(path_node) => {
                 // SPEC-R-004 Stage 15: Convert Color to [f32; 4]
@@ -2666,6 +2722,7 @@ impl BatchBuilder {
 /// Calculate vertex and index count for a primitive
 pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
     match data {
+        PrimitiveData::LocalAmbientGlow { .. } => (4, 6),
         PrimitiveData::Rect { .. } => (4, 6), // Quad: 4 vertices, 2 triangles
         PrimitiveData::BorderRect { border_width, .. } => {
             // BorderRect renders as: 1 fill rect + 4 border rects (if border_width > 0)

@@ -36,6 +36,22 @@ use crate::renderer::mesh_cache::MeshCache;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
+/// HAL-388: final composed-scene admission, before any GPU Compile/acquisition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DrawPlanBuildError {
+    UnsupportedLocalAmbientGlowClip {
+        surface_id: SurfaceId,
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+        rounded_clip_depth: usize,
+    },
+}
+impl std::fmt::Display for DrawPlanBuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "DrawPlan Build refused: {self:?}")
+    }
+}
+impl std::error::Error for DrawPlanBuildError {}
+
 /// SPEC-HAL-084: Build phase entry point.
 ///
 /// Owns the Batcher and produces DrawPlan from SceneGraph.
@@ -86,7 +102,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         mesh_cache: &mut MeshCache,
         scale_factor_for_surface: F,
         current_frame: u64,
-    ) -> DrawPlan<MultiSurfaceContract>
+    ) -> Result<DrawPlan<MultiSurfaceContract>, DrawPlanBuildError>
     where
         F: Fn(SurfaceId) -> f32,
     {
@@ -108,7 +124,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         recorder: &mut ImageOccurrenceRecorder<'_>,
         scale_factor_for_surface: F,
         current_frame: u64,
-    ) -> DrawPlan<MultiSurfaceContract>
+    ) -> Result<DrawPlan<MultiSurfaceContract>, DrawPlanBuildError>
     where
         F: Fn(SurfaceId) -> f32,
     {
@@ -130,7 +146,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         mut recorder: Option<&mut ImageOccurrenceRecorder<'_>>,
         scale_factor_for_surface: F,
         current_frame: u64,
-    ) -> DrawPlan<MultiSurfaceContract>
+    ) -> Result<DrawPlan<MultiSurfaceContract>, DrawPlanBuildError>
     where
         F: Fn(SurfaceId) -> f32,
     {
@@ -184,6 +200,13 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         current_frame,
                     );
                 }
+                if let Some(refusal) = self.batcher.local_ambient_glow_refusal() {
+                    return Err(DrawPlanBuildError::UnsupportedLocalAmbientGlowClip {
+                        surface_id,
+                        node_key: refusal.node_key,
+                        rounded_clip_depth: refusal.rounded_clip_depth,
+                    });
+                }
                 let frame_batches = self.batcher.build_batches();
 
                 let primitives = self.batcher.primitives().to_vec();
@@ -221,10 +244,10 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
             }
         }
 
-        DrawPlan {
+        Ok(DrawPlan {
             surface_data,
             surface_stack,
-        }
+        })
     }
 }
 
@@ -237,6 +260,123 @@ impl<P: Contract> Default for DrawPlanBuilder<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_ambient_glow_retained_clip_only_build_refusal_and_recovery() {
+        use crate::core::math::Point;
+        use crate::core::paint::{Color as PaintColor, LocalAmbientGlowAppearance, LocalGlowLobe};
+        use crate::core::scene::{RoundedCorners, SceneNode};
+        use crate::core::scene_identity::SceneNodeKey;
+        use std::sync::Arc;
+        let key = Some(SceneNodeKey::new(388));
+        let appearance = LocalAmbientGlowAppearance::try_new(&[LocalGlowLobe::try_new(
+            Point::new(0.5, 0.5),
+            Point::new(20.0, 15.0),
+            Point::new(1.0, 0.0),
+            PaintColor::WHITE,
+            0.8,
+        )
+        .unwrap()])
+        .unwrap();
+        let mut leaf = SceneBuilder::new();
+        leaf.push_local_ambient_glow(RectF::new(20.0, 20.0, 40.0, 30.0), appearance, 1, key)
+            .unwrap();
+        let local: Arc<[SceneNode]> = Arc::from(leaf.build().root);
+        let original = local.clone();
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let mut build = DrawPlanBuilder::new();
+        let mut cache = MeshCache::new();
+        for (radius, expected_depth) in [(0.0, None), (12.0, Some(1)), (0.0, None)] {
+            let mut parent = SceneBuilder::new();
+            parent.begin_clip(
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                Some(RoundedCorners::uniform(radius)),
+            );
+            parent.begin_clip(RectF::new(5.0, 5.0, 80.0, 80.0), None);
+            parent.push_retained_fragment(local.clone());
+            parent.end_clip();
+            parent.end_clip();
+            let scenes = HashMap::from([(id, parent.build())]);
+            let result =
+                build.build_multi(&scenes, compositor.snapshot_multi(), &mut cache, |_| 1.0, 0);
+            match expected_depth {
+                Some(depth) => assert!(
+                    matches!(result,Err(DrawPlanBuildError::UnsupportedLocalAmbientGlowClip { surface_id,node_key,rounded_clip_depth }) if surface_id==id && node_key==key && rounded_clip_depth==depth)
+                ),
+                None => assert_eq!(
+                    result.unwrap().surface_scene(id).unwrap().primitives.len(),
+                    1
+                ),
+            }
+            assert!(
+                Arc::ptr_eq(&local, &original),
+                "leaf local paint was retained, not rebuilt"
+            );
+        }
+        let mut parent = SceneBuilder::new();
+        parent.begin_clip(RectF::new(0.0, 0.0, 100.0, 100.0), None);
+        parent.begin_clip(
+            RectF::new(5.0, 5.0, 80.0, 80.0),
+            Some(RoundedCorners::uniform(4.0)),
+        );
+        parent.push_retained_fragment(local);
+        parent.end_clip();
+        parent.end_clip();
+        assert!(matches!(
+            build.build_multi(
+                &HashMap::from([(id, parent.build())]),
+                compositor.snapshot_multi(),
+                &mut cache,
+                |_| 1.0,
+                0
+            ),
+            Err(DrawPlanBuildError::UnsupportedLocalAmbientGlowClip {
+                rounded_clip_depth: 2,
+                ..
+            })
+        ));
+        for appearance in [
+            LocalAmbientGlowAppearance::try_new(&[]).unwrap(),
+            LocalAmbientGlowAppearance::try_new(&[LocalGlowLobe::try_new(
+                Point::new(0.5, 0.5),
+                Point::new(20.0, 15.0),
+                Point::new(1.0, 0.0),
+                PaintColor::WHITE,
+                0.0,
+            )
+            .unwrap()])
+            .unwrap(),
+            LocalAmbientGlowAppearance::try_new(&[LocalGlowLobe::try_new(
+                Point::new(0.5, 0.5),
+                Point::new(20.0, 15.0),
+                Point::new(1.0, 0.0),
+                PaintColor::TRANSPARENT,
+                1.0,
+            )
+            .unwrap()])
+            .unwrap(),
+        ] {
+            let mut parent = SceneBuilder::new();
+            parent.begin_clip(
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                Some(RoundedCorners::uniform(12.0)),
+            );
+            parent
+                .push_local_ambient_glow(RectF::new(20.0, 20.0, 40.0, 30.0), appearance, 1, key)
+                .unwrap();
+            parent.end_clip();
+            let scenes = HashMap::from([(id, parent.build())]);
+            assert!(
+                build
+                    .build_multi(&scenes, compositor.snapshot_multi(), &mut cache, |_| 1.0, 0)
+                    .unwrap()
+                    .surface_scene(id)
+                    .unwrap()
+                    .primitives
+                    .is_empty()
+            );
+        }
+    }
     use crate::compositor::{Compositor, SceneKey};
     use crate::core::math::RectF;
     use crate::core::scene::{Color, SceneBuilder};
@@ -290,16 +430,18 @@ mod tests {
 
         let seen = RefCell::new(Vec::new());
         let mut builder = DrawPlanBuilder::new();
-        let _ = builder.build_multi(
-            &surface_scenes,
-            snapshot,
-            &mut MeshCache::new(),
-            |surface_id| {
-                seen.borrow_mut().push(surface_id);
-                1.0
-            },
-            0,
-        );
+        let _ = builder
+            .build_multi(
+                &surface_scenes,
+                snapshot,
+                &mut MeshCache::new(),
+                |surface_id| {
+                    seen.borrow_mut().push(surface_id);
+                    1.0
+                },
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
 
         let seen = seen.into_inner();
         assert!(seen.contains(&base_id));
@@ -335,14 +477,16 @@ mod tests {
                     )
                     .unwrap();
             }
-            let plan = builder.build_multi_with_presentation_bindings(
-                &surface_scenes,
-                compositor.snapshot_multi(),
-                &mut MeshCache::new(),
-                &mut bindings.begin_materialization_for_test(0),
-                |_| 1.0,
-                0,
-            );
+            let plan = builder
+                .build_multi_with_presentation_bindings(
+                    &surface_scenes,
+                    compositor.snapshot_multi(),
+                    &mut MeshCache::new(),
+                    &mut bindings.begin_materialization_for_test(0),
+                    |_| 1.0,
+                    0,
+                )
+                .expect("scene must satisfy DrawPlan Build admission");
             assert_eq!(image_texture_id(&plan, surface_a), Some(10_001));
             assert_eq!(image_texture_id(&plan, surface_b), Some(20_002));
         }
@@ -355,26 +499,30 @@ mod tests {
                 admission.presentation_binding(30_003),
             )
             .unwrap();
-        let plan = builder.build_multi_with_presentation_bindings(
-            &surface_scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            &mut bindings.begin_materialization_for_test(1),
-            |_| 1.0,
-            1,
-        );
+        let plan = builder
+            .build_multi_with_presentation_bindings(
+                &surface_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &mut bindings.begin_materialization_for_test(1),
+                |_| 1.0,
+                1,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         assert_eq!(image_texture_id(&plan, surface_a), Some(30_003));
         assert_eq!(image_texture_id(&plan, surface_b), None);
 
         bindings.begin_frame();
-        let plan = builder.build_multi_with_presentation_bindings(
-            &surface_scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            &mut bindings.begin_materialization_for_test(2),
-            |_| 1.0,
-            2,
-        );
+        let plan = builder
+            .build_multi_with_presentation_bindings(
+                &surface_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &mut bindings.begin_materialization_for_test(2),
+                |_| 1.0,
+                2,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         assert_eq!(image_texture_id(&plan, surface_a), None);
         assert_eq!(image_texture_id(&plan, surface_b), None);
     }
@@ -397,24 +545,28 @@ mod tests {
         surface_scenes.insert(surface, scene.build());
 
         let mut direct_builder = DrawPlanBuilder::new();
-        let direct = direct_builder.build_multi(
-            &surface_scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        );
+        let direct = direct_builder
+            .build_multi(
+                &surface_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let mut bindings = CustomRenderPresentationBindings::default();
         preparation_audit::reset();
         let mut bound_builder = DrawPlanBuilder::new();
-        let bound = bound_builder.build_multi_with_presentation_bindings(
-            &surface_scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            &mut bindings.begin_materialization_for_test(0),
-            |_| 1.0,
-            0,
-        );
+        let bound = bound_builder
+            .build_multi_with_presentation_bindings(
+                &surface_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &mut bindings.begin_materialization_for_test(0),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         assert_eq!(preparation_audit::presentation_lookups(), 0);
         assert_eq!(image_texture_id(&direct, surface), Some(77_007));
         assert_eq!(image_texture_id(&bound, surface), Some(77_007));

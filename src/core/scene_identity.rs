@@ -80,4 +80,6 @@ pub enum SceneNodeKind {
     RetainedFragment = 20,
     /// SPEC-HAL-358: Explicit luminous line/polyline contour.
     LuminousContour = 21,
+    /// HAL-388: finite local ambient glow.
+    LocalAmbientGlow = 22,
 }

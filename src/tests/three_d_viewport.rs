@@ -465,7 +465,7 @@ fn hal375_zero_view_keeps_ordinary_clipped_pixels_and_schedule() {
             &mut occurrences,
             |_| 1.0,
             frame,
-        );
+        ).expect("scene must satisfy DrawPlan Build admission");
         renderer
             .compile_sdf_frame_with_presentation_bindings(
                 SdfFramePlan::new(draw_plan, Default::default()),
@@ -1430,7 +1430,7 @@ fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
                     }
                 },
                 frame_counter,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer
                 .compile_sdf_frame_with_presentation_bindings(
                     SdfFramePlan::new(plan, Default::default()),
@@ -3167,7 +3167,7 @@ fn hal381_compile_presence(
         &mut bindings.begin_materialization_for_test(0),
         |_| 1.0,
         0,
-    );
+    ).expect("scene must satisfy DrawPlan Build admission");
     let image_batches = plan
         .surface_scene(metrics.surface_id)
         .unwrap()
@@ -6286,7 +6286,7 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -8329,7 +8329,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
-        );
+        ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
         let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -8660,7 +8660,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -9671,7 +9671,7 @@ fn r028_actual_eight_de_g_v2_production_profiles_n1_n4_and_ordinary_white_image(
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -11001,7 +11001,7 @@ fn r026_actual_eight_profiles_n1_n4_production_pbr_fp16_and_ordinary_image() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -12087,7 +12087,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -12299,7 +12299,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -12507,7 +12507,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -12735,7 +12735,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -13302,7 +13302,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -13513,7 +13513,7 @@ fn material_writer_unlinked_truthful_source_family_fp16_image_n1_n4() {
             &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
-        );
+        ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
         let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -13621,7 +13621,7 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
             &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
-        );
+        ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
         render_compiled_surface_center_pixel(renderer, &compiled, surface)
@@ -13699,7 +13699,7 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
         &mut CustomRenderPresentationBindings::default().begin_materialization_for_test(0),
         |_| 1.0,
         0,
-    );
+    ).expect("scene must satisfy DrawPlan Build admission");
     assert!(draw_plan_image_texture(&plan, surface).is_none());
     let failure = viewport.material_failure_for_test(surface).cloned();
     let unchanged_before = custom_render_audit::snapshot();
@@ -17280,7 +17280,7 @@ fn r025_actual_production_direct_partial_n4_fp16_to_ordinary_white_image() {
             &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
-        );
+        ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
         let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -17755,7 +17755,7 @@ fn r024_production_entry_to_hdr_and_ordinary_target_bound_image() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -18240,7 +18240,7 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -18467,7 +18467,7 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
                 &mut bindings.begin_materialization_for_test(0),
                 |_| 1.0,
                 0,
-            );
+            ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
             let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -20016,7 +20016,7 @@ fn r027_actual_n1_n4_tone_fp16_and_target_bound_image_composition() {
             &mut bindings.begin_materialization_for_test(0),
             |_| 1.0,
             0,
-        );
+        ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
         let pixel = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
@@ -20780,7 +20780,7 @@ fn retained_viewport_inside_rounded_panel_composes_visible_pixels_at_sample_one_
         &mut bindings.begin_materialization_for_test(0),
         |_| 1.0,
         0,
-    );
+    ).expect("scene must satisfy DrawPlan Build admission");
     for surface_id in [surface_one, surface_four] {
         let surface = plan.surface_scene(surface_id).unwrap();
         assert!(
@@ -21234,7 +21234,7 @@ fn viewport_target_bindings_resolve_per_surface_and_serials_order_actual_attempt
         &mut bindings.begin_materialization_for_test(0),
         |_| 1.0,
         0,
-    );
+    ).expect("scene must satisfy DrawPlan Build admission");
     assert_eq!(
         draw_plan_image_texture(&plan, surface_a),
         viewport.target_texture_id_for_test(surface_a)
@@ -21297,7 +21297,7 @@ fn viewport_target_bindings_resolve_per_surface_and_serials_order_actual_attempt
         &mut bindings.begin_materialization_for_test(1),
         |_| 1.0,
         1,
-    );
+    ).expect("scene must satisfy DrawPlan Build admission");
     assert_eq!(
         draw_plan_image_texture(&plan, surface_a),
         viewport.target_texture_id_for_test(surface_a)
@@ -21334,7 +21334,7 @@ fn viewport_target_bindings_resolve_per_surface_and_serials_order_actual_attempt
         &mut bindings.begin_materialization_for_test(2),
         |_| 1.0,
         2,
-    );
+    ).expect("scene must satisfy DrawPlan Build admission");
     assert_eq!(
         draw_plan_image_texture(&plan, surface_a),
         viewport.target_texture_id_for_test(surface_a)

@@ -72,13 +72,15 @@ mod tests {
         // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        plan_builder.build_multi(
-            &surface_scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        )
+        plan_builder
+            .build_multi(
+                &surface_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission")
     }
 
     fn make_path(scene_key: SceneKey) -> PathDraw {

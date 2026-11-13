@@ -375,13 +375,15 @@ fn export_compact_input_scene(
     scene.clear_color = theme.colors.surfaces.base0.into();
     let mut scenes = HashMap::new();
     scenes.insert(surface, scene);
-    let plan = crate::renderer::DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut crate::renderer::mesh_cache::MeshCache::new(),
-        |_| scale,
-        0,
-    );
+    let plan = crate::renderer::DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut crate::renderer::mesh_cache::MeshCache::new(),
+            |_| scale,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     renderer.advance_frame();
     let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
     assert!(!matches!(

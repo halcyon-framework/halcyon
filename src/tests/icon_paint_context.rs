@@ -338,6 +338,23 @@ impl PaintSink for IconTrackingSink {
 }
 
 #[test]
+fn local_ambient_glow_unsupported_sink_refuses_without_emission() {
+    use crate::core::paint::{LocalAmbientGlowAppearance, LocalAmbientGlowError};
+    let mut sink = IconTrackingSink::new();
+    assert_eq!(
+        sink.push_local_ambient_glow(
+            RectF::new(0.0, 0.0, 10.0, 10.0),
+            LocalAmbientGlowAppearance::try_new(&[]).unwrap(),
+            0,
+            None,
+        ),
+        Err(LocalAmbientGlowError::UnsupportedPaintSink)
+    );
+    assert_eq!(sink.take_line_count(), 0);
+    assert!(sink.take_rounded_rects().is_empty());
+}
+
+#[test]
 #[should_panic(expected = "this PaintSink does not support target-bound Image identities")]
 fn legacy_paint_sink_target_bound_default_is_fail_closed() {
     let mut sink = IconTrackingSink::new();

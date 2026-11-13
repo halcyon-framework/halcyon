@@ -702,13 +702,15 @@ mod tests {
             );
         }
         let scenes = HashMap::from([(surface, scene.build())]);
-        let plan = DrawPlanBuilder::new().build_multi(
-            &scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
         drop(plan);
         drop(scenes);
@@ -884,13 +886,15 @@ mod active_replacement_writer_tests {
             None,
         );
         let scenes = HashMap::from([(surface, scene.build())]);
-        let draw = DrawPlanBuilder::new().build_multi(
-            &scenes,
-            compositor.snapshot_multi(),
-            &mut MeshCache::new(),
-            |_| 1.0,
-            0,
-        );
+        let draw = DrawPlanBuilder::new()
+            .build_multi(
+                &scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .expect("scene must satisfy DrawPlan Build admission");
         let mut first_custody = SdfSceneCustody::default();
         first_custody.retain_reference(SdfImageReference::new(key.clone(), first_cpu));
         let mut late_custody = SdfSceneCustody::default();

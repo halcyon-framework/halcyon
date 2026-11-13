@@ -1260,19 +1260,377 @@ pub enum SurfaceFill<Source = u64> {
 }
 
 // ============================================================================
-// PAINT SINK TRAIT
+// LOCAL AMBIENT GLOW (HAL-388)
 // ============================================================================
 
+/// HAL-388: a checked, static elliptical glow lobe in owner-local UV space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocalGlowLobe {
+    center_uv: Point,
+    radii: Point,
+    rotation_cos_sin: Point,
+    color: Color,
+    intensity: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalAmbientGlowError {
+    TooManyLobes,
+    NonFiniteInput,
+    CenterOutOfRange,
+    RadiusOutOfRange,
+    NonUnitRotation,
+    ColorOutOfRange,
+    IntensityOutOfRange,
+    InvalidRect,
+    UnsupportedPaintSink,
+}
+
+impl fmt::Display for LocalAmbientGlowError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HAL-388 local ambient glow: {self:?}")
+    }
+}
+impl std::error::Error for LocalAmbientGlowError {}
+
+impl LocalGlowLobe {
+    pub fn try_new(
+        center_uv: Point,
+        radii: Point,
+        rotation_cos_sin: Point,
+        color: Color,
+        intensity: f32,
+    ) -> Result<Self, LocalAmbientGlowError> {
+        let values = [
+            center_uv.x,
+            center_uv.y,
+            radii.x,
+            radii.y,
+            rotation_cos_sin.x,
+            rotation_cos_sin.y,
+            color.r,
+            color.g,
+            color.b,
+            color.a,
+            intensity,
+        ];
+        if !values.into_iter().all(f32::is_finite) {
+            return Err(LocalAmbientGlowError::NonFiniteInput);
+        }
+        if ![center_uv.x, center_uv.y]
+            .into_iter()
+            .all(|v| (0.0..=1.0).contains(&v))
+        {
+            return Err(LocalAmbientGlowError::CenterOutOfRange);
+        }
+        if ![radii.x, radii.y]
+            .into_iter()
+            .all(|v| (0.5..=48.0).contains(&v))
+        {
+            return Err(LocalAmbientGlowError::RadiusOutOfRange);
+        }
+        let norm =
+            rotation_cos_sin.x * rotation_cos_sin.x + rotation_cos_sin.y * rotation_cos_sin.y;
+        if !(0.9999..=1.0001).contains(&norm) {
+            return Err(LocalAmbientGlowError::NonUnitRotation);
+        }
+        if ![color.r, color.g, color.b, color.a]
+            .into_iter()
+            .all(|v| (0.0..=1.0).contains(&v))
+        {
+            return Err(LocalAmbientGlowError::ColorOutOfRange);
+        }
+        if !(0.0..=1.0).contains(&intensity) {
+            return Err(LocalAmbientGlowError::IntensityOutOfRange);
+        }
+        Ok(Self {
+            center_uv,
+            radii,
+            rotation_cos_sin,
+            color,
+            intensity,
+        })
+    }
+    pub const fn center_uv(self) -> Point {
+        self.center_uv
+    }
+    pub const fn radii(self) -> Point {
+        self.radii
+    }
+    pub const fn rotation_cos_sin(self) -> Point {
+        self.rotation_cos_sin
+    }
+    pub const fn color(self) -> Color {
+        self.color
+    }
+    pub const fn intensity(self) -> f32 {
+        self.intensity
+    }
+    pub(crate) fn visible(self) -> bool {
+        self.color.a > 0.0 && self.intensity > 0.0
+    }
+}
+
+/// HAL-388: zero, one or two inline-owned lobes, independent of any widget skin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocalAmbientGlowAppearance {
+    lobes: [LocalGlowLobe; 2],
+    count: u8,
+}
+
+impl LocalAmbientGlowAppearance {
+    pub fn try_new(lobes: &[LocalGlowLobe]) -> Result<Self, LocalAmbientGlowError> {
+        if lobes.len() > 2 {
+            return Err(LocalAmbientGlowError::TooManyLobes);
+        }
+        let empty = LocalGlowLobe {
+            center_uv: Point::new(0.0, 0.0),
+            radii: Point::new(1.0, 1.0),
+            rotation_cos_sin: Point::new(1.0, 0.0),
+            color: Color::TRANSPARENT,
+            intensity: 0.0,
+        };
+        let mut result = Self {
+            lobes: [empty; 2],
+            count: lobes.len() as u8,
+        };
+        for (index, lobe) in lobes.iter().copied().enumerate() {
+            result.lobes[index] = LocalGlowLobe::try_new(
+                lobe.center_uv,
+                lobe.radii,
+                lobe.rotation_cos_sin,
+                lobe.color,
+                lobe.intensity,
+            )?;
+        }
+        Ok(result)
+    }
+    pub fn lobes(&self) -> &[LocalGlowLobe] {
+        &self.lobes[..usize::from(self.count)]
+    }
+    pub fn is_visible(self) -> bool {
+        self.lobes().iter().any(|l| l.visible())
+    }
+
+    /// Validates the owner rect and derives only paint coverage, never layout.
+    pub(crate) fn bounds(self, rect: RectF) -> Result<Option<RectF>, LocalAmbientGlowError> {
+        let coordinates = [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height];
+        if !coordinates
+            .into_iter()
+            .all(|v| v.is_finite() && v.abs() <= 1_048_576.0)
+        {
+            return Err(LocalAmbientGlowError::InvalidRect);
+        }
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return Ok(None);
+        }
+        let mut bounds: Option<RectF> = None;
+        for lobe in self.lobes().iter().copied().filter(|l| l.visible()) {
+            let center = Point::new(
+                rect.x + rect.width * lobe.center_uv.x,
+                rect.y + rect.height * lobe.center_uv.y,
+            );
+            let c = lobe.rotation_cos_sin.x;
+            let s = lobe.rotation_cos_sin.y;
+            let hx = ((lobe.radii.x * c).powi(2) + (lobe.radii.y * s).powi(2)).sqrt();
+            let hy = ((lobe.radii.x * s).powi(2) + (lobe.radii.y * c).powi(2)).sqrt();
+            let next = RectF::new(center.x - hx, center.y - hy, 2.0 * hx, 2.0 * hy);
+            bounds = Some(match bounds {
+                None => next,
+                Some(old) => {
+                    let x = old.x.min(next.x);
+                    let y = old.y.min(next.y);
+                    RectF::new(
+                        x,
+                        y,
+                        (old.x + old.width).max(next.x + next.width) - x,
+                        (old.y + old.height).max(next.y + next.height) - y,
+                    )
+                }
+            });
+        }
+        Ok(bounds)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn local_ambient_glow_reference(
+    appearance: LocalAmbientGlowAppearance,
+    rect: RectF,
+    p: Point,
+) -> [f32; 4] {
+    let mut sum = 0.0;
+    let mut remaining = 1.0;
+    let mut rgb = [0.0; 3];
+    for lobe in appearance.lobes().iter().copied().filter(|l| l.visible()) {
+        let dx = p.x - (rect.x + rect.width * lobe.center_uv.x);
+        let dy = p.y - (rect.y + rect.height * lobe.center_uv.y);
+        let x = (dx * lobe.rotation_cos_sin.x + dy * lobe.rotation_cos_sin.y) / lobe.radii.x;
+        let y = (-dx * lobe.rotation_cos_sin.y + dy * lobe.rotation_cos_sin.x) / lobe.radii.y;
+        let u = (1.0 - (x * x + y * y).sqrt()).clamp(0.0, 1.0);
+        let w = lobe.color.a * lobe.intensity * u * u * (3.0 - 2.0 * u);
+        sum += w;
+        remaining *= 1.0 - w;
+        for (channel, value) in rgb
+            .iter_mut()
+            .zip([lobe.color.r, lobe.color.g, lobe.color.b])
+        {
+            *channel += w * value;
+        }
+    }
+    if sum == 0.0 {
+        return [0.0; 4];
+    }
+    let a = 1.0 - remaining;
+    [rgb[0] / sum * a, rgb[1] / sum * a, rgb[2] / sum * a, a]
+}
+
+#[cfg(test)]
+mod local_ambient_glow_tests {
+    use super::*;
+    fn lobe() -> LocalGlowLobe {
+        LocalGlowLobe::try_new(
+            Point::new(0.5, 0.5),
+            Point::new(10.0, 10.0),
+            Point::new(1.0, 0.0),
+            Color::WHITE,
+            0.5,
+        )
+        .unwrap()
+    }
+    #[test]
+    fn local_ambient_glow_checked_values_and_zero() {
+        let a = lobe();
+        assert_eq!(
+            LocalAmbientGlowAppearance::try_new(&[a; 3]),
+            Err(LocalAmbientGlowError::TooManyLobes)
+        );
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(
+                LocalGlowLobe::try_new(
+                    Point::new(invalid, 0.0),
+                    a.radii,
+                    a.rotation_cos_sin,
+                    a.color,
+                    0.5
+                ),
+                Err(LocalAmbientGlowError::NonFiniteInput)
+            );
+        }
+        for value in [-0.01, 1.01] {
+            assert_eq!(
+                LocalGlowLobe::try_new(
+                    Point::new(value, 0.0),
+                    a.radii,
+                    a.rotation_cos_sin,
+                    a.color,
+                    0.5
+                ),
+                Err(LocalAmbientGlowError::CenterOutOfRange)
+            );
+            assert_eq!(
+                LocalGlowLobe::try_new(a.center_uv, a.radii, a.rotation_cos_sin, a.color, value),
+                Err(LocalAmbientGlowError::IntensityOutOfRange)
+            );
+            assert_eq!(
+                LocalGlowLobe::try_new(
+                    a.center_uv,
+                    a.radii,
+                    a.rotation_cos_sin,
+                    Color::from_linear(value, 0.0, 0.0, 1.0),
+                    0.5
+                ),
+                Err(LocalAmbientGlowError::ColorOutOfRange)
+            );
+        }
+        for radius in [0.0, 0.49, 48.01] {
+            assert_eq!(
+                LocalGlowLobe::try_new(
+                    a.center_uv,
+                    Point::new(radius, 1.0),
+                    a.rotation_cos_sin,
+                    a.color,
+                    0.5
+                ),
+                Err(LocalAmbientGlowError::RadiusOutOfRange)
+            );
+        }
+        assert_eq!(
+            LocalGlowLobe::try_new(a.center_uv, a.radii, Point::new(0.0, 0.0), a.color, 0.5),
+            Err(LocalAmbientGlowError::NonUnitRotation)
+        );
+        let empty = LocalAmbientGlowAppearance::try_new(&[]).unwrap();
+        assert!(!empty.is_visible());
+        assert_eq!(empty.bounds(RectF::new(0.0, 0.0, 10.0, 10.0)), Ok(None));
+        assert_eq!(
+            empty.bounds(RectF::new(f32::NAN, 0.0, 1.0, 1.0)),
+            Err(LocalAmbientGlowError::InvalidRect)
+        );
+        assert_eq!(
+            LocalAmbientGlowAppearance::try_new(&[a])
+                .unwrap()
+                .bounds(RectF::new(0.0, 0.0, 0.0, 2.0)),
+            Ok(None)
+        );
+    }
+    #[test]
+    fn local_ambient_glow_reference_compact_commutative_premultiplied() {
+        let a = lobe();
+        let rect = RectF::new(0.0, 0.0, 20.0, 20.0);
+        let one = LocalAmbientGlowAppearance::try_new(&[a]).unwrap();
+        assert_eq!(
+            local_ambient_glow_reference(one, rect, Point::new(10.0, 10.0)),
+            [0.5; 4]
+        );
+        assert_eq!(
+            local_ambient_glow_reference(one, rect, Point::new(20.0, 10.0)),
+            [0.0; 4]
+        );
+        assert_eq!(
+            local_ambient_glow_reference(one, rect, Point::new(30.0, 10.0)),
+            [0.0; 4]
+        );
+        let b = LocalGlowLobe::try_new(
+            a.center_uv,
+            a.radii,
+            a.rotation_cos_sin,
+            Color::from_linear(0.0, 0.0, 1.0, 1.0),
+            0.75,
+        )
+        .unwrap();
+        let ab = LocalAmbientGlowAppearance::try_new(&[a, b]).unwrap();
+        let ba = LocalAmbientGlowAppearance::try_new(&[b, a]).unwrap();
+        let center = local_ambient_glow_reference(ab, rect, Point::new(10.0, 10.0));
+        assert_eq!(center[3], 0.875);
+        for y in -5..26 {
+            for x in -5..26 {
+                let p = Point::new(x as f32, y as f32);
+                let v = local_ambient_glow_reference(ab, rect, p);
+                assert_eq!(v, local_ambient_glow_reference(ba, rect, p));
+                assert!(
+                    v.into_iter()
+                        .all(|c| c.is_finite() && (0.0..=1.0).contains(&c))
+                );
+                assert!(v[..3].iter().all(|c| *c <= v[3]));
+            }
+        }
+    }
+}
+
 /// Scene-agnostic interface for widget painting operations.
-///
-/// Widgets call these methods through `PaintContext.sink`. The actual
-/// implementation lives in `core::scene` (SceneBuilder implements PaintSink).
-///
-/// This trait exists to break the dependency cycle:
-/// - Widgets need to paint → they use PaintSink
-/// - SceneBuilder implements PaintSink → it can receive widget paint calls
-/// - Widgets never import SceneBuilder directly
+/// Widgets emit paint without depending directly on SceneBuilder.
+/// SceneBuilder implements this sink; unsupported sinks refuse glow explicitly.
 pub trait PaintSink {
+    /// Local emission only. Final inherited-clip admission belongs to CPU Build.
+    fn push_local_ambient_glow(
+        &mut self,
+        _rect: RectF,
+        _appearance: LocalAmbientGlowAppearance,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) -> Result<(), LocalAmbientGlowError> {
+        Err(LocalAmbientGlowError::UnsupportedPaintSink)
+    }
     /// Engine traversal only: wrap a member without changing its local primitives.
     #[doc(hidden)]
     fn begin_control_subtree_member(&mut self, _member: ControlSubtreeMember) {

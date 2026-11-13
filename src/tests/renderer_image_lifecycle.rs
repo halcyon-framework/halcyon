@@ -53,13 +53,15 @@ fn image_and_text_plan(renderer: &mut WgpuRenderer) -> (SurfaceId, DrawPlan<Mult
 
     let mut scenes = HashMap::new();
     scenes.insert(surface_id, builder.build());
-    let plan = DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     (surface_id, plan)
 }
 

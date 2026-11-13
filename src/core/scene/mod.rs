@@ -491,6 +491,7 @@ pub enum SceneNode {
     Polyline(PolylineNode),
     /// SPEC-HAL-358: Explicit luminous line/polyline contour.
     LuminousContour(LuminousContourNode),
+    LocalAmbientGlow(LocalAmbientGlowNode),
     // SPEC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
     /// Arbitrary vector path (filled)
     Path(PathNode),
@@ -537,6 +538,7 @@ impl SceneNode {
             SceneNode::Line(n) => n.key,
             SceneNode::Polyline(n) => n.key,
             SceneNode::LuminousContour(n) => n.key,
+            SceneNode::LocalAmbientGlow(n) => n.key,
             SceneNode::Path(n) => n.key,
             SceneNode::ScrollbarV(n) => n.key,
             SceneNode::ScrollbarH(n) => n.key,
@@ -567,6 +569,7 @@ impl SceneNode {
             SceneNode::Line(_) => SceneNodeKind::Line,
             SceneNode::Polyline(_) => SceneNodeKind::Polyline,
             SceneNode::LuminousContour(_) => SceneNodeKind::LuminousContour,
+            SceneNode::LocalAmbientGlow(_) => SceneNodeKind::LocalAmbientGlow,
             SceneNode::Path(_) => SceneNodeKind::Path,
             SceneNode::ScrollbarV(_) => SceneNodeKind::ScrollbarV,
             SceneNode::ScrollbarH(_) => SceneNodeKind::ScrollbarH,
@@ -1079,6 +1082,33 @@ impl PolylineNode {
     pub fn with_z_index(mut self, z_index: ZIndex) -> Self {
         self.z_index = z_index;
         self
+    }
+}
+
+/// HAL-388: checked immutable local ambient glow render data.
+#[derive(Debug, Clone)]
+pub struct LocalAmbientGlowNode {
+    rect: RectF,
+    bounds: RectF,
+    appearance: paint::LocalAmbientGlowAppearance,
+    z_index: ZIndex,
+    key: Option<SceneNodeKey>,
+}
+impl LocalAmbientGlowNode {
+    pub const fn rect(&self) -> RectF {
+        self.rect
+    }
+    pub const fn bounds(&self) -> RectF {
+        self.bounds
+    }
+    pub const fn appearance(&self) -> paint::LocalAmbientGlowAppearance {
+        self.appearance
+    }
+    pub const fn z_index(&self) -> ZIndex {
+        self.z_index
+    }
+    pub const fn key(&self) -> Option<SceneNodeKey> {
+        self.key
     }
 }
 
@@ -2119,6 +2149,30 @@ impl SceneBuilder {
         }));
     }
 
+    /// HAL-388: local optics admission; final inherited clips are checked at Build.
+    pub fn push_local_ambient_glow(
+        &mut self,
+        rect: RectF,
+        appearance: paint::LocalAmbientGlowAppearance,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), paint::LocalAmbientGlowError> {
+        let Some(bounds) = appearance.bounds(rect)? else {
+            return Ok(());
+        };
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+        self.nodes
+            .push(SceneNode::LocalAmbientGlow(LocalAmbientGlowNode {
+                rect,
+                bounds,
+                appearance,
+                z_index,
+                key,
+            }));
+        Ok(())
+    }
+
     /// SPEC-HAL-358: Validate and push one luminous line/polyline contour.
     pub fn push_luminous_contour(
         &mut self,
@@ -2706,6 +2760,15 @@ impl Default for SceneBuilder {
 // ============================================================================
 
 impl PaintSink for SceneBuilder {
+    fn push_local_ambient_glow(
+        &mut self,
+        rect: RectF,
+        appearance: paint::LocalAmbientGlowAppearance,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), paint::LocalAmbientGlowError> {
+        SceneBuilder::push_local_ambient_glow(self, rect, appearance, z_index, key)
+    }
     fn begin_control_subtree_member(&mut self, member: paint::ControlSubtreeMember) {
         self.control_subtree_stack.push((member, self.nodes.len()));
     }

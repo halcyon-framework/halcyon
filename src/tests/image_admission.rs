@@ -89,13 +89,15 @@ fn admitted_image_plan(
     );
     let mut scenes = std::collections::HashMap::new();
     scenes.insert(surface, builder.build());
-    let plan = crate::renderer::DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut crate::renderer::mesh_cache::MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = crate::renderer::DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut crate::renderer::mesh_cache::MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     (surface, plan)
 }
 
@@ -245,13 +247,15 @@ fn image_admission_scene_and_batch_identity_preserve_the_exact_generation() {
     );
     let mut scenes = std::collections::HashMap::new();
     scenes.insert(surface, scene);
-    let plan = crate::renderer::DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut crate::renderer::mesh_cache::MeshCache::new(),
-        |_| 1.0,
-        0,
-    );
+    let plan = crate::renderer::DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut crate::renderer::mesh_cache::MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission");
     let images: Vec<_> = plan.surface_data[&surface]
         .batches
         .iter()

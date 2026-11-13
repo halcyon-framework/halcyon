@@ -167,13 +167,16 @@ impl ApplicationHandler for ImageDemoApp {
                 surface_scenes.insert(state.surface_id, scene);
                 let fc = state.renderer.frame_counter();
                 let surface_scale_factor = state.renderer.scale_factor(state.surface_id);
-                let draw_plan = state.draw_plan_builder.build_multi(
-                    &surface_scenes,
-                    surface_stack,
-                    state.renderer.mesh_cache(),
-                    |_| surface_scale_factor,
-                    fc,
-                );
+                let draw_plan = state
+                    .draw_plan_builder
+                    .build_multi(
+                        &surface_scenes,
+                        surface_stack,
+                        state.renderer.mesh_cache(),
+                        |_| surface_scale_factor,
+                        fc,
+                    )
+                    .expect("scene must satisfy DrawPlan Build admission");
 
                 match state.renderer.compile_multi(&draw_plan) {
                     Ok(Some(compiled)) => {

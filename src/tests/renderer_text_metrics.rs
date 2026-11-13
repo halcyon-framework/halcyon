@@ -108,13 +108,15 @@ fn draw_plan(renderer: &mut WgpuRenderer) -> DrawPlan<MultiSurfaceContract> {
 
     let mut scenes = HashMap::new();
     scenes.insert(surface_id, text_scene());
-    DrawPlanBuilder::new().build_multi(
-        &scenes,
-        compositor.snapshot_multi(),
-        &mut MeshCache::new(),
-        |_| 1.0,
-        0,
-    )
+    DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .expect("scene must satisfy DrawPlan Build admission")
 }
 
 #[test]
