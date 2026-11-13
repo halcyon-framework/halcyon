@@ -189,7 +189,8 @@ fn heading_fragment(nodes: &[SceneNode]) -> Option<&Arc<[SceneNode]>> {
 }
 fn evidence(name: &str, pixels: &[u8], width: u32, height: u32) {
     use sha2::{Digest, Sha256};
-    let dir = std::env::temp_dir().join(format!("hal390-markdown-view-{}", std::process::id()));
+    let dir = std::path::PathBuf::from("target/evidence/hal390")
+        .join(format!("metal-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{name}.rgba")), pixels).unwrap();
     let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
