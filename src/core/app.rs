@@ -12,6 +12,7 @@ use crate::core::frame_projection_binding_registry::{
 };
 use crate::core::frame_realization::{
     AppFrameAttempts, AppFrameCompileOutcome, AppFrameObserver, AppFrameRecorder,
+    RequiredTextFaultGuard,
 };
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
@@ -16873,6 +16874,7 @@ impl App {
             }
         }
         let mut frame_attempts = AppFrameAttempts::new();
+        let mut required_text_faults = RequiredTextFaultGuard::default();
         let mut app_root = AppRoot::new(app_context, screen_host);
 
         // SPEC-HAL-333 Rev 4 Class G (INV-G1/G2): macOS projects to the native
@@ -18362,6 +18364,7 @@ impl App {
                                         err
                                     );
                                     compositor.destroy_surface(surface_id);
+                                    required_text_faults.retire(surface_id);
                                 }
                             }
                         }
@@ -19040,6 +19043,9 @@ impl App {
                         };
                         let mut startup_primary_output = None;
                         let mut startup_plot_images = Vec::new();
+                        required_text_faults.retain_live_surfaces(|surface| {
+                            compositor.surface_visibility(surface).is_some()
+                        });
                         let attempt_id = frame_attempts.next();
                         let mut frame_recorder = app_root.context.frame_realization_observer()
                             .map(|_| AppFrameRecorder::new(
@@ -19464,6 +19470,7 @@ impl App {
                         };
                         match compiled {
                             Ok(Some(compiled)) => {
+                                required_text_faults.compiled(attempt_id, compiled.plan());
                                 let plot_images: Vec<_> = if primary_output_ready {
                                     scene_outcome.plot_evidence.iter().filter_map(|plot| {
                                         let front = plot.front.as_ref()?;
@@ -19494,6 +19501,7 @@ impl App {
                                 let submit_start = Instant::now();
                                 for output in outputs {
                                     let surface_id = output.surface_id();
+                                    required_text_faults.assert_output_allowed(attempt_id, surface_id);
                                     if surface_id == base_surface_id {
                                         let mut coherent = true;
                                         for (front, binding) in &plot_images {
@@ -19523,10 +19531,12 @@ impl App {
                                         startup_plot_images = plot_images.clone();
                                         continue;
                                     }
+                                    required_text_faults.assert_output_allowed(attempt_id, surface_id);
                                     if let Err(error) = renderer.submit_sdf_output(output) {
                                         tracing::error!(?error, ?surface_id, "SDF submission rejected; target not presented");
                                         continue;
                                     }
+                                    required_text_faults.submitted_and_presented(attempt_id, surface_id);
                                     if surface_id == base_surface_id {
                                         for (front, binding) in &plot_images {
                                             if let Some(binding) = binding {
@@ -19578,14 +19588,18 @@ impl App {
                         }
 
                         drop(_frame_critical_section);
-                        if !primary_visible && startup_ready && primary_output_ready {
+                        if !primary_visible && startup_ready && primary_output_ready
+                            && !required_text_faults.refused(attempt_id, base_surface_id)
+                        {
                             let output = startup_primary_output.expect(
                                 "SPEC-HAL-018 §16: ready startup frame produced no primary output",
                             );
                             crate::platform::window::prepare_startup_visibility(window.as_ref());
+                            required_text_faults.assert_output_allowed(attempt_id, base_surface_id);
                             renderer
                                 .submit_sdf_output_startup(output, || window.set_visible(true))
                                 .expect("SPEC-HAL-018 §16: startup Image custody validation failed");
+                            required_text_faults.submitted_and_presented(attempt_id, base_surface_id);
                             for (front, binding) in startup_plot_images {
                                 if let Some(binding) = binding {
                                     front.record_submitted(binding);
@@ -19603,6 +19617,7 @@ impl App {
                             }
                             renderer.advance_frame();
                         }
+                        required_text_faults.emit_diagnostics();
                         if should_present {
                             ticker.mark_rendered(frame_time.now);
 
@@ -19905,6 +19920,7 @@ impl App {
                                     lifecycle.begin_window_teardown(child.window_id);
                                     lifecycle.finalize_window_teardown(child.window_id);
                                     compositor.destroy_surface(child.surface_id);
+                                    required_text_faults.retire(child.surface_id);
                                     let _ = renderer.unregister_render_target(child.surface_id);
                                     window.request_redraw();
                                 }

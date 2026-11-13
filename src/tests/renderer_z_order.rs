@@ -1485,6 +1485,7 @@ fn add_text_realization_surface(
 
 #[test]
 fn complete_text_realization_distinguishes_no_ink_missing_and_empty_surfaces() {
+    use crate::core::frame_realization::{AppFrameAttempts, RequiredTextFaultGuard};
     use crate::renderer::{
         TextRealizationFailureReason as Reason, TextRealizationOutcome as Outcome,
     };
@@ -1499,6 +1500,18 @@ fn complete_text_realization_distinguishes_no_ink_missing_and_empty_surfaces() {
             (bad, text_realization_scene("A\u{10ffff}")),
         ]),
     );
+    // Genuine failed Compile is reported without constructing an optional recorder/observer.
+    let attempt = AppFrameAttempts::new().next();
+    let mut faults = RequiredTextFaultGuard::default();
+    faults.compiled(attempt, &compiled);
+    faults.assert_output_allowed(attempt, good);
+    faults.assert_output_allowed(attempt, empty);
+    let mut diagnostic = Vec::new();
+    faults.write_diagnostics(&mut diagnostic).unwrap();
+    let diagnostic = String::from_utf8(diagnostic).unwrap();
+    assert_eq!(diagnostic.lines().count(), 1);
+    assert!(diagnostic.contains("event=first"));
+    assert!(diagnostic.contains("reason=MissingGlyph"));
     let result = compiled.text_realization(good).unwrap();
     assert_eq!(result.surface_id(), good);
     assert_eq!(result.frame_epoch(), renderer.frame_epoch());

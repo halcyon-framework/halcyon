@@ -1,7 +1,10 @@
 //! Immutable observation of canonical application render attempts (SPEC-HAL-361).
 
 use crate::compositor::SurfaceId;
+use crate::renderer::{FrameEpoch, TextRealizationFailure, TextRealizationOutcome};
 use crate::renderer::{MultiTargetDrawPlan, SurfaceTextRealization};
+use std::collections::HashMap;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -145,6 +148,143 @@ impl AppFrameObserver {
         );
         let snapshot = Arc::new(receipt);
         *self.latest.lock().expect("frame observer lock poisoned") = Some(snapshot);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TextFaultNotice {
+    First,
+    Changed,
+    Recovered(AppFrameAttemptId, FrameEpoch),
+}
+
+struct RequiredTextFault {
+    first_attempt: AppFrameAttemptId,
+    first_epoch: FrameEpoch,
+    failed_attempt: AppFrameAttemptId,
+    failed_epoch: FrameEpoch,
+    failure: TextRealizationFailure,
+    complete: Option<(AppFrameAttemptId, FrameEpoch)>,
+    notice: Option<TextFaultNotice>,
+}
+
+/// SPEC-HAL-361 §6: bounded ordinary-path refusal state, independent of observation.
+/// Entries exist only for unresolved failures; no text or rendering resources survive here.
+#[derive(Default)]
+pub(crate) struct RequiredTextFaultGuard {
+    faults: HashMap<SurfaceId, RequiredTextFault>,
+}
+
+impl RequiredTextFaultGuard {
+    pub(crate) fn compiled(&mut self, attempt: AppFrameAttemptId, plan: &MultiTargetDrawPlan) {
+        for target in plan.targets() {
+            if let Some(text) = plan.text_realization(target.surface_id) {
+                self.prepared(attempt, *text);
+            }
+        }
+    }
+
+    fn prepared(&mut self, attempt: AppFrameAttemptId, text: SurfaceTextRealization) {
+        match *text.outcome() {
+            TextRealizationOutcome::Unavailable(failure) => {
+                // INV-361-TEXT-FAULT-EXPLICIT: first allocation follows an actual refusal.
+                let fault = self
+                    .faults
+                    .entry(text.surface_id())
+                    .or_insert(RequiredTextFault {
+                        first_attempt: attempt,
+                        first_epoch: text.frame_epoch(),
+                        failed_attempt: attempt,
+                        failed_epoch: text.frame_epoch(),
+                        failure,
+                        complete: None,
+                        notice: Some(TextFaultNotice::First),
+                    });
+                if fault.failure != failure {
+                    fault.failure = failure;
+                    fault.notice = Some(TextFaultNotice::Changed);
+                }
+                fault.failed_attempt = attempt;
+                fault.failed_epoch = text.frame_epoch();
+                fault.complete = None;
+            }
+            TextRealizationOutcome::Complete { .. } => {
+                if let Some(fault) = self.faults.get_mut(&text.surface_id()) {
+                    // INV-361-TEXT-FAULT-RETAINED: Compile alone is not recovery.
+                    fault.complete = Some((attempt, text.frame_epoch()));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn assert_output_allowed(&self, attempt: AppFrameAttemptId, surface: SurfaceId) {
+        assert!(
+            !self.refused(attempt, surface),
+            "INV-361-TEXT-FAULT-NO-FALSE-OUTPUT: same-Compile refused surface cannot produce or submit output"
+        );
+    }
+
+    pub(crate) fn refused(&self, attempt: AppFrameAttemptId, surface: SurfaceId) -> bool {
+        self.faults
+            .get(&surface)
+            .is_some_and(|fault| fault.failed_attempt == attempt)
+    }
+
+    pub(crate) fn submitted_and_presented(
+        &mut self,
+        attempt: AppFrameAttemptId,
+        surface: SurfaceId,
+    ) {
+        self.assert_output_allowed(attempt, surface);
+        if let Some(fault) = self.faults.get_mut(&surface) {
+            if let Some((complete_attempt, epoch)) = fault.complete.filter(|(id, _)| *id == attempt)
+            {
+                fault.notice = Some(TextFaultNotice::Recovered(complete_attempt, epoch));
+            }
+        }
+    }
+
+    pub(crate) fn retire(&mut self, surface: SurfaceId) {
+        self.faults.remove(&surface);
+    }
+
+    pub(crate) fn retain_live_surfaces(&mut self, mut is_live: impl FnMut(SurfaceId) -> bool) {
+        self.faults.retain(|surface, _| is_live(*surface));
+    }
+
+    pub(crate) fn emit_diagnostics(&mut self) {
+        if self.faults.values().any(|fault| fault.notice.is_some()) {
+            if let Err(error) = self.write_diagnostics(&mut io::stderr().lock()) {
+                tracing::error!(
+                    ?error,
+                    "INV-361-TEXT-FAULT-EXPLICIT: stderr diagnostic write failed"
+                );
+            }
+        }
+    }
+
+    pub(crate) fn write_diagnostics(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        assert!(
+            !crate::core::app::in_frame_critical_section(),
+            "INV-361-TEXT-FAULT-EXPLICIT: diagnostic must follow the frame critical section"
+        );
+        let mut result = Ok(());
+        self.faults.retain(|surface, fault| {
+            let Some(notice) = fault.notice.take() else { return true; };
+            let (event, attempt, epoch) = match notice {
+                TextFaultNotice::First => ("first", fault.failed_attempt, fault.failed_epoch),
+                TextFaultNotice::Changed => ("changed", fault.failed_attempt, fault.failed_epoch),
+                TextFaultNotice::Recovered(attempt, epoch) => ("recovered", attempt, epoch),
+            };
+            // No formatted history or per-frame buffer; even a closed stderr cannot cause retries.
+            let written = writeln!(writer,
+                "INV-361-TEXT-FAULT-EXPLICIT event={event} attempt={attempt:?} surface={surface:?} epoch={epoch:?} first_attempt={:?} first_epoch={:?} primitive={} glyph={:?} reason={:?}",
+                fault.first_attempt, fault.first_epoch, fault.failure.primitive_index,
+                fault.failure.glyph_index, fault.failure.reason);
+            if result.is_ok() { result = written; }
+            !matches!(notice, TextFaultNotice::Recovered(..))
+        });
+        result
     }
 }
 
@@ -319,6 +459,155 @@ mod tests {
     use super::*;
     use crate::core::app::{AppConfig, AppContext};
     use crate::core::theme::Theme;
+
+    fn failed_text(surface: SurfaceId, epoch: u64, primitive: usize) -> SurfaceTextRealization {
+        SurfaceTextRealization::new(
+            surface,
+            FrameEpoch(epoch),
+            TextRealizationOutcome::Unavailable(TextRealizationFailure {
+                primitive_index: primitive,
+                glyph_index: Some(0),
+                reason: crate::renderer::TextRealizationFailureReason::MissingGlyph,
+            }),
+        )
+    }
+
+    fn complete_text(surface: SurfaceId, epoch: u64) -> SurfaceTextRealization {
+        SurfaceTextRealization::new(
+            surface,
+            FrameEpoch(epoch),
+            TextRealizationOutcome::Complete {
+                primitive_count: 1,
+                glyph_count: 1,
+                no_ink_glyph_count: 0,
+            },
+        )
+    }
+
+    #[test]
+    fn frame_realization_required_fault_without_observer_retains_and_deduplicates() {
+        let context = AppContext::new(Theme::default());
+        assert!(context.frame_realization_observer().is_none());
+        let mut guard = RequiredTextFaultGuard::default();
+        let mut attempts = AppFrameAttempts::new();
+        let surface = SurfaceId::test_id(361);
+        let first = attempts.next();
+        guard.prepared(first, failed_text(surface, 7, 14));
+        let mut output = Vec::new();
+        guard.write_diagnostics(&mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap().lines().count(), 1);
+        for epoch in 8..1008 {
+            // An unchanged/deferred attempt has no compiled evidence and leaves the guard alone.
+            let _skipped = attempts.next();
+            guard.prepared(attempts.next(), failed_text(surface, epoch, 14));
+            let mut output = Vec::new();
+            guard.write_diagnostics(&mut output).unwrap();
+            assert!(output.is_empty());
+        }
+        let fault = &guard.faults[&surface];
+        assert_eq!(fault.first_attempt, first);
+        assert_eq!(fault.first_epoch, FrameEpoch(7));
+        assert_eq!(guard.faults.len(), 1);
+    }
+
+    #[test]
+    fn frame_realization_required_fault_change_and_submit_only_recovery() {
+        let mut guard = RequiredTextFaultGuard::default();
+        let mut attempts = AppFrameAttempts::new();
+        let surface = SurfaceId::test_id(361);
+        let first = attempts.next();
+        guard.prepared(first, failed_text(surface, 1, 14));
+        guard.write_diagnostics(&mut Vec::new()).unwrap();
+        let changed = attempts.next();
+        guard.prepared(changed, failed_text(surface, 2, 17));
+        let mut output = Vec::new();
+        guard.write_diagnostics(&mut output).unwrap();
+        assert!(String::from_utf8(output).unwrap().contains("event=changed"));
+        assert_eq!(guard.faults[&surface].first_attempt, first);
+        let complete = attempts.next();
+        guard.prepared(complete, complete_text(surface, 3));
+        guard.assert_output_allowed(complete, surface);
+        let mut output = Vec::new();
+        guard.write_diagnostics(&mut output).unwrap();
+        assert!(output.is_empty());
+        assert_eq!(
+            guard.faults.len(),
+            1,
+            "Complete without submit is not recovery"
+        );
+        let _skipped = attempts.next();
+        guard.write_diagnostics(&mut output).unwrap();
+        assert!(output.is_empty());
+        guard.submitted_and_presented(complete, surface);
+        guard.write_diagnostics(&mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(output.lines().count(), 1);
+        assert!(output.contains("event=recovered"));
+        assert!(output.contains("primitive=17"));
+        assert!(guard.faults.is_empty());
+    }
+
+    #[test]
+    fn frame_realization_required_fault_surfaces_and_retirement_are_independent() {
+        let mut guard = RequiredTextFaultGuard::default();
+        let attempt = AppFrameAttempts::new().next();
+        let failed = SurfaceId::test_id(361);
+        let healthy = SurfaceId::test_id(362);
+        guard.prepared(attempt, failed_text(failed, 1, 14));
+        guard.prepared(attempt, complete_text(healthy, 1));
+        assert!(guard.refused(attempt, failed));
+        assert!(!guard.refused(attempt, healthy));
+        guard.assert_output_allowed(attempt, healthy);
+        guard.submitted_and_presented(attempt, healthy);
+        assert_eq!(guard.faults.len(), 1);
+        guard.write_diagnostics(&mut Vec::new()).unwrap();
+        guard.retire(failed);
+        let mut output = Vec::new();
+        guard.write_diagnostics(&mut output).unwrap();
+        assert!(output.is_empty());
+        assert!(guard.faults.is_empty());
+        guard.prepared(attempt, failed_text(failed, 1, 14));
+        guard.retain_live_surfaces(|surface| surface == healthy);
+        assert!(
+            guard.faults.is_empty(),
+            "retirement through any compositor owner removes custody"
+        );
+    }
+
+    #[test]
+    fn frame_realization_required_fault_healthy_frames_have_no_guard_history() {
+        let mut guard = RequiredTextFaultGuard::default();
+        let mut attempts = AppFrameAttempts::new();
+        let surface = SurfaceId::test_id(361);
+        for epoch in 0..1000 {
+            let attempt = attempts.next();
+            guard.prepared(attempt, complete_text(surface, epoch));
+            guard.assert_output_allowed(attempt, surface);
+            guard.submitted_and_presented(attempt, surface);
+        }
+        assert!(guard.faults.is_empty());
+        assert_eq!(guard.faults.capacity(), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "INV-361-TEXT-FAULT-NO-FALSE-OUTPUT")]
+    fn frame_realization_required_fault_contradictory_output_panics_without_observer() {
+        let mut guard = RequiredTextFaultGuard::default();
+        let attempt = AppFrameAttempts::new().next();
+        let surface = SurfaceId::test_id(361);
+        guard.prepared(attempt, failed_text(surface, 1, 14));
+        guard.assert_output_allowed(attempt, surface);
+    }
+
+    #[test]
+    #[should_panic(expected = "INV-361-TEXT-FAULT-NO-FALSE-OUTPUT")]
+    fn frame_realization_required_fault_contradictory_submit_panics_without_observer() {
+        let mut guard = RequiredTextFaultGuard::default();
+        let attempt = AppFrameAttempts::new().next();
+        let surface = SurfaceId::test_id(361);
+        guard.prepared(attempt, failed_text(surface, 1, 14));
+        guard.submitted_and_presented(attempt, surface);
+    }
 
     #[test]
     fn frame_realization_opt_in_starts_without_a_receipt() {
