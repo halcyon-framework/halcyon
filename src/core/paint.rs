@@ -1149,6 +1149,64 @@ impl SurfaceRimLight {
     }
 }
 
+/// Checked stationary material-local texture (HAL387 §7), in reference encoded luminance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceMicrograin {
+    scale_px: f32,
+    amplitude_srgb: f32,
+    seed: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceMicrograinError {
+    NonFiniteInput,
+    ScaleOutOfRange,
+    AmplitudeOutOfRange,
+}
+
+impl std::fmt::Display for SurfaceMicrograinError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NonFiniteInput => "micrograin inputs must be finite",
+            Self::ScaleOutOfRange => "micrograin scale must be within 0.75..=3 target pixels",
+            Self::AmplitudeOutOfRange => "micrograin reference amplitude must be within 0..=2/255",
+        })
+    }
+}
+impl std::error::Error for SurfaceMicrograinError {}
+
+impl SurfaceMicrograin {
+    pub fn try_new(
+        scale_px: f32,
+        amplitude_srgb: f32,
+        seed: u32,
+    ) -> Result<Self, SurfaceMicrograinError> {
+        if !scale_px.is_finite() || !amplitude_srgb.is_finite() {
+            return Err(SurfaceMicrograinError::NonFiniteInput);
+        }
+        if !(0.75..=3.0).contains(&scale_px) {
+            return Err(SurfaceMicrograinError::ScaleOutOfRange);
+        }
+        if !(0.0..=2.0 / 255.0).contains(&amplitude_srgb) {
+            return Err(SurfaceMicrograinError::AmplitudeOutOfRange);
+        }
+        Ok(Self {
+            scale_px,
+            amplitude_srgb,
+            seed,
+        })
+    }
+    pub const fn scale_px(self) -> f32 {
+        self.scale_px
+    }
+    pub const fn amplitude_srgb(self) -> f32 {
+        self.amplitude_srgb
+    }
+    pub const fn seed(self) -> u32 {
+        self.seed
+    }
+}
+
 /// HAL386 section8. Geometry, target, inherited clip and scheduling are not material state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceAnalytic {
@@ -1156,6 +1214,7 @@ pub struct SurfaceAnalytic {
     lights: [AnalyticSurfaceLight; 2],
     parameters: SmokedGlassParameters,
     rim: Option<SurfaceRimLight>,
+    micrograin: Option<SurfaceMicrograin>,
 }
 impl SurfaceAnalytic {
     pub fn try_smoked_glass(
@@ -1213,6 +1272,7 @@ impl SurfaceAnalytic {
             lights,
             parameters,
             rim,
+            micrograin: None,
         })
     }
     pub fn base(&self) -> &SurfaceGradient {
@@ -1226,6 +1286,15 @@ impl SurfaceAnalytic {
     }
     pub const fn rim(&self) -> Option<SurfaceRimLight> {
         self.rim
+    }
+
+    /// HAL387 §7.2: zero amplitude has the same retained identity as absence.
+    pub fn with_micrograin(mut self, grain: Option<SurfaceMicrograin>) -> Self {
+        self.micrograin = grain.filter(|grain| grain.amplitude_srgb() > 0.0);
+        self
+    }
+    pub const fn micrograin(&self) -> Option<SurfaceMicrograin> {
+        self.micrograin
     }
 
     pub(crate) fn validate_geometry(
@@ -1899,6 +1968,43 @@ mod local_ambient_glow_tests {
 pub(crate) mod analytic_surface_tests {
     use super::*;
     use crate::core::math::Point;
+    #[test]
+    fn analytic_surface_micrograin_checked_value_and_zero_identity() {
+        use SurfaceMicrograinError::*;
+        for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(SurfaceMicrograin::try_new(x, 0.0, 0), Err(NonFiniteInput));
+            assert_eq!(SurfaceMicrograin::try_new(1.0, x, 0), Err(NonFiniteInput));
+        }
+        for x in [-0.0, 0.749, 3.001] {
+            assert_eq!(SurfaceMicrograin::try_new(x, 0.0, 0), Err(ScaleOutOfRange));
+        }
+        for x in [-0.001, 2.0 / 255.0 + 0.00001] {
+            assert_eq!(
+                SurfaceMicrograin::try_new(1.0, x, 0),
+                Err(AmplitudeOutOfRange)
+            );
+        }
+        let material = fixture(0.5, 0.2, 0.6);
+        for scale in [0.75, 3.0] {
+            for amplitude in [0.0, -0.0] {
+                let zero = SurfaceMicrograin::try_new(scale, amplitude, u32::MAX).unwrap();
+                assert_eq!(material.clone().with_micrograin(Some(zero)), material);
+                assert_eq!(material.micrograin(), None);
+            }
+        }
+        let grain = SurfaceMicrograin::try_new(0.75, 2.0 / 255.0, u32::MAX).unwrap();
+        assert_eq!(
+            (grain.scale_px(), grain.amplitude_srgb(), grain.seed()),
+            (0.75, 2.0 / 255.0, u32::MAX)
+        );
+        let textured = material.clone().with_micrograin(Some(grain));
+        assert_eq!(textured.micrograin(), Some(grain));
+        assert_eq!(textured.parameters(), material.parameters());
+        assert_eq!(textured.lights(), material.lights());
+        assert_eq!(textured.rim(), material.rim());
+        assert_eq!(textured.with_micrograin(None), material);
+    }
+
     pub(crate) fn fixture(opacity: f32, rim: f32, direction_x: f32) -> SurfaceAnalytic {
         let base = SurfaceGradient::new(GradientDef {
             kind: GradientKind::Linear,

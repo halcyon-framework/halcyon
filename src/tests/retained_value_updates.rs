@@ -1228,6 +1228,177 @@ fn analytic_surface_actual_retained_clip_change_material_idle_and_unmount() {
 }
 
 #[test]
+fn analytic_surface_micrograin_retained_identity_motion_idle_and_unmount() {
+    use crate::core::paint::{
+        RoundedCorners, SurfaceAnalytic, SurfaceMicrograin, analytic_surface_tests::fixture,
+    };
+    use crate::core::scene::SceneNode;
+    struct Face {
+        id: WidgetInternalId,
+        material: SurfaceAnalytic,
+        paints: Rc<Cell<u32>>,
+    }
+    impl WidgetDowncast for Face {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    impl Widget for Face {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+        fn hit_testable(&self) -> bool {
+            false
+        }
+        fn layout(&mut self, _: &mut LayoutContext, c: Constraints, _: &[NodeId]) -> LayoutResult {
+            LayoutResult::fit(c.constrain(Size::new(40.0, 30.0)))
+        }
+        fn paint(&self, cx: &mut PaintContext, r: RectF, _: &[NodeId]) {
+            self.paints.set(self.paints.get() + 1);
+            cx.scene
+                .push_analytic_surface(r, RoundedCorners::uniform(8.0), &self.material, 1, None)
+                .unwrap();
+        }
+    }
+    let size = Size::new(180.0, 120.0);
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(ControlOrderLayout::new(
+            size,
+            vec![
+                RectF::new(10.0, 10.0, 40.0, 30.0),
+                RectF::new(65.0, 10.0, 100.0, 30.0),
+            ],
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+        )),
+        None,
+        0,
+    );
+    let original = fixture(1.0, 0.2, 0.6);
+    let paints = Rc::new(Cell::new(0));
+    let child = tree.add_child(
+        root,
+        Box::new(Face {
+            id: WidgetInternalId::new(),
+            material: original.clone(),
+            paints: paints.clone(),
+        }),
+        None,
+        0,
+    );
+    let caption = tree.add_child(
+        root,
+        Box::new(crate::widgets::label::Label::new("Sharp text")),
+        None,
+        0,
+    );
+    let owner = tree.widget_id_for_node(child).unwrap();
+    let caption_owner = tree.widget_id_for_node(caption).unwrap();
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let theme = Theme::default();
+    let icons = IconRegistry::new(&[]);
+    let constraints = Constraints::tight(size);
+    harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    let caption_fragment = harness.local_fragment(caption_owner).unwrap();
+    let first = harness.local_fragment(owner).unwrap();
+    let zero = original.clone().with_micrograin(Some(
+        SurfaceMicrograin::try_new(3.0, 0.0, u32::MAX).unwrap(),
+    ));
+    assert_eq!(
+        zero, original,
+        "zero is not a material change requiring invalidation"
+    );
+    assert!(
+        !harness
+            .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+            .scene_built
+    );
+    assert!(Arc::ptr_eq(&first, &harness.local_fragment(owner).unwrap()));
+    let changes = [
+        Some((0.75, 2.0 / 255.0, 387)),
+        Some((1.5, 2.0 / 255.0, 387)),
+        Some((1.5, 1.0 / 255.0, 387)),
+        Some((1.5, 1.0 / 255.0, 305419896)),
+        None,
+    ];
+    for (i, value) in changes.into_iter().enumerate() {
+        let material = original.clone().with_micrograin(
+            value.map(|(s, a, seed)| SurfaceMicrograin::try_new(s, a, seed).unwrap()),
+        );
+        let before = harness.local_fragment(owner).unwrap();
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            let face = tree
+                .node_mut(child)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Face>()
+                .unwrap();
+            assert_ne!(face.material, material);
+            face.material = material.clone();
+            tree.mark_paint_dirty(child);
+        }
+        assert!(
+            harness
+                .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+                .scene_built
+        );
+        let after = harness.local_fragment(owner).unwrap();
+        assert!(!Arc::ptr_eq(&before, &after));
+        let [SceneNode::AnalyticSurface(node)] = after.as_ref() else {
+            panic!("ordinary retained analytic node")
+        };
+        assert_eq!(node.material(), &material);
+        assert_eq!(paints.get(), i as u32 + 2);
+        assert!(
+            Arc::ptr_eq(
+                &caption_fragment,
+                &harness.local_fragment(caption_owner).unwrap()
+            ),
+            "grain changes only the face fragment, not sharp foreground text"
+        );
+        assert!(
+            !harness
+                .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+                .scene_built
+        );
+    }
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        geometry_layout(&mut tree, root).slots[0] = RectF::new(13.375, 12.625, 49.0, 35.0);
+        tree.mark_layout_dirty(root);
+    }
+    assert!(
+        harness
+            .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+            .scene_built
+    );
+    assert!(Arc::ptr_eq(
+        &caption_fragment,
+        &harness.local_fragment(caption_owner).unwrap()
+    ));
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        tree.remove_node(child);
+        geometry_layout(&mut tree, root).slots.remove(0);
+        tree.mark_layout_dirty(root);
+    }
+    harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(harness.local_fragment(owner).is_none());
+    assert!(
+        !harness
+            .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+            .scene_built
+    );
+}
+
+#[test]
 fn local_ambient_glow_actual_retained_clip_change_idle_and_unmount() {
     use crate::compositor::{Compositor, SceneKey};
     use crate::core::math::Point;

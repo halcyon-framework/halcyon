@@ -1,4 +1,4 @@
-//! HAL386/389 direct face: exact HAL085A 384-byte ABI and renderer-owned lazy resources.
+//! HAL386/389 face and HAL387 texture: HAL085A 416-byte ABI, unchanged 384-byte prefix.
 use crate::core::math::RectF;
 use crate::core::paint::{RoundedCorners, SurfaceAnalytic};
 use crate::renderer::draw_plan::GradientVertex;
@@ -20,6 +20,8 @@ pub(crate) struct AnalyticSurfaceParams {
     pub lights: [[[f32; 4]; 4]; 2],
     pub clip_control: [u32; 4],
     pub clip: RoundedClipUniform,
+    pub micrograin: [f32; 4],
+    pub micrograin_seed: [u32; 4],
 }
 impl AnalyticSurfaceParams {
     pub(crate) fn new(
@@ -68,6 +70,10 @@ impl AnalyticSurfaceParams {
             value.clip_control[0] = 1;
             value.clip = RoundedClipUniform::new([r.x, r.y, r.width, r.height], radii, aa);
         }
+        if let Some(grain) = material.micrograin() {
+            value.micrograin = [grain.scale_px(), grain.amplitude_srgb(), 0.0, 0.0];
+            value.micrograin_seed = [grain.seed(), 0, 0, 0];
+        }
         value
     }
 }
@@ -89,7 +95,7 @@ impl AnalyticSurfacePipeline {
         let limits = device.limits();
         let alignment = u64::from(limits.min_uniform_buffer_offset_alignment).max(1);
         let stride = 512u64.div_ceil(alignment) * alignment;
-        if limits.max_uniform_buffer_binding_size < 384
+        if limits.max_uniform_buffer_binding_size < 416
             || stride * CAPACITY as u64 > limits.max_buffer_size
             || stride * CAPACITY as u64 > u64::from(u32::MAX)
         {
@@ -103,7 +109,7 @@ impl AnalyticSurfacePipeline {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
-                    min_binding_size: std::num::NonZeroU64::new(384),
+                    min_binding_size: std::num::NonZeroU64::new(416),
                 },
                 count: None,
             }],
@@ -170,7 +176,7 @@ impl AnalyticSurfacePipeline {
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: &params,
                     offset: 0,
-                    size: std::num::NonZeroU64::new(384),
+                    size: std::num::NonZeroU64::new(416),
                 }),
             }],
         });
@@ -193,7 +199,7 @@ pub(crate) mod tests {
 
     #[test]
     fn analytic_surface_uniform_abi_is_exact_and_reserved_lanes_zero() {
-        assert_eq!(std::mem::size_of::<AnalyticSurfaceParams>(), 384);
+        assert_eq!(std::mem::size_of::<AnalyticSurfaceParams>(), 416);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, gradient), 16);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, base), 32);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, rim), 80);
@@ -207,6 +213,11 @@ pub(crate) mod tests {
             288
         );
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, clip), 304);
+        assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, micrograin), 384);
+        assert_eq!(
+            std::mem::offset_of!(AnalyticSurfaceParams, micrograin_seed),
+            400
+        );
         let p = AnalyticSurfaceParams::new(
             RectF::new(1.0, 2.0, 80.0, 60.0),
             RoundedCorners::uniform(12.0),
@@ -217,6 +228,8 @@ pub(crate) mod tests {
         assert_eq!(p.shape[3], 0.0);
         assert_eq!(p.limits, [0.25, 0.5, 0.0, 0.0]);
         assert_eq!(p.clip_control, [0; 4]);
+        assert_eq!(p.micrograin, [0.0; 4]);
+        assert_eq!(p.micrograin_seed, [0; 4]);
         assert!(bytemuck::bytes_of(&p.clip).iter().all(|b| *b == 0));
         for l in p.lights {
             assert_eq!(l[1][3], 0.0);
@@ -258,6 +271,17 @@ pub(crate) mod tests {
         c: RoundedCorners,
         p: Point,
         aa: f64,
+    ) -> [f64; 4] {
+        reference_at_scale(m, rect, c, p, aa, 1.0)
+    }
+
+    pub(crate) fn reference_at_scale(
+        m: &SurfaceAnalytic,
+        rect: RectF,
+        c: RoundedCorners,
+        p: Point,
+        aa: f64,
+        scale: f64,
     ) -> [f64; 4] {
         let f = m.parameters();
         let base = m.base().definition();
@@ -356,6 +380,16 @@ pub(crate) mod tests {
         };
         let gamut = s.into_iter().fold(1.0_f64, f64::max);
         s = s.map(|v| v / gamut);
+        if let Some(grain) = m.micrograin() {
+            s = micrograin_color(
+                s,
+                grain,
+                [
+                    f64::from(p.x - rect.x) * scale,
+                    f64::from(p.y - rect.y) * scale,
+                ],
+            );
+        }
         if let Some(rim) = m.rim() {
             let w = edge * f64::from(rim.strength() * rim.color().a) * gate.clamp(0.0, 1.0);
             if w > 0.0 {
@@ -368,6 +402,256 @@ pub(crate) mod tests {
         let t = ((d + aa) / (2.0 * aa)).clamp(0.0, 1.0);
         let alpha = f64::from(f.opacity) * (1.0 - t * t * (3.0 - 2.0 * t));
         [s[0] * alpha, s[1] * alpha, s[2] * alpha, alpha]
+    }
+
+    pub(crate) fn encode(x: f64) -> f64 {
+        if x <= 0.0031308 {
+            12.92 * x
+        } else {
+            1.055 * x.powf(1.0 / 2.4) - 0.055
+        }
+    }
+    pub(crate) fn decode(x: f64) -> f64 {
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    pub(crate) fn luminance(c: [f64; 3]) -> f64 {
+        c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722
+    }
+
+    /// Independent integral: integrate each linear half of the triangle by
+    /// trapezoid area, rather than copying the shader's piecewise CDF.
+    fn triangle_integral(lo: f64, hi: f64) -> f64 {
+        [(-1.0_f64, 0.0_f64), (0.0, 1.0)]
+            .into_iter()
+            .map(|(a, b)| {
+                let left = lo.max(a);
+                let right = hi.min(b);
+                if right <= left {
+                    0.0
+                } else {
+                    let triangle = |x: f64| 1.0 - x.abs();
+                    (right - left) * (triangle(left) + triangle(right)) * 0.5
+                }
+            })
+            .sum()
+    }
+    pub(crate) fn micrograin_field(
+        local: [f64; 2],
+        grain: crate::core::paint::SurfaceMicrograin,
+    ) -> f64 {
+        let scale = f64::from(grain.scale_px());
+        let q = local.map(|v| v / scale);
+        let base = q.map(|v| v.floor() as i32);
+        let fraction = [q[0] - q[0].floor(), q[1] - q[1].floor()];
+        let weights = fraction.map(|f| {
+            [-1, 0, 1, 2].map(|j| {
+                scale
+                    * triangle_integral(
+                        f - 0.5 / scale - f64::from(j),
+                        f + 0.5 / scale - f64::from(j),
+                    )
+            })
+        });
+        let mut total = 0.0;
+        for j in 0..4 {
+            for k in 0..4 {
+                let x = (base[0] + j as i32 - 1) as u32;
+                let y = (base[1] + k as i32 - 1) as u32;
+                let mut h = x.wrapping_mul(0x9e3779b9) ^ y.wrapping_mul(0x85ebca6b) ^ grain.seed();
+                h = (h ^ (h >> 16)).wrapping_mul(0x7feb352d);
+                h = (h ^ (h >> 15)).wrapping_mul(0x846ca68b);
+                h ^= h >> 16;
+                let value = f64::from(h >> 8) * (2.0 / 16777215.0) - 1.0;
+                total += weights[0][j] * weights[1][k] * value;
+            }
+        }
+        let norm = weights[0].iter().sum::<f64>() * weights[1].iter().sum::<f64>();
+        assert!(norm.is_finite() && norm > 0.0);
+        (total / norm).clamp(-1.0, 1.0)
+    }
+    pub(crate) fn micrograin_color(
+        s: [f64; 3],
+        grain: crate::core::paint::SurfaceMicrograin,
+        local: [f64; 2],
+    ) -> [f64; 3] {
+        let maximum = s.into_iter().fold(0.0_f64, f64::max);
+        let y = luminance(s);
+        if grain.amplitude_srgb() == 0.0 || maximum == 0.0 || y <= 0.0 {
+            return s;
+        }
+        let noise = micrograin_field(local, grain);
+        let y2 = decode((encode(y) + noise * f64::from(grain.amplitude_srgb())).clamp(0.0, 1.0));
+        let n = s.map(|v| v / maximum);
+        let q = n.map(|v| v * (y2 / luminance(n)));
+        let gamut = q.into_iter().fold(1.0_f64, f64::max);
+        q.map(|v| v / gamut)
+    }
+
+    // Shared by CPU and real GPU spatial controls; the field is not demeaned
+    // before checking the required finite-crop mean.
+    pub(crate) fn spatial_statistics(field: &[f64], side: usize) -> [f64; 8] {
+        assert_eq!(field.len(), side * side);
+        let mean = field.iter().sum::<f64>() / field.len() as f64;
+        let variance = field.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / field.len() as f64;
+        let sd = variance.sqrt();
+        let rows: Vec<f64> = field
+            .chunks_exact(side)
+            .map(|r| r.iter().sum::<f64>() / side as f64)
+            .collect();
+        let cols: Vec<f64> = (0..side)
+            .map(|x| (0..side).map(|y| field[y * side + x]).sum::<f64>() / side as f64)
+            .collect();
+        let ratio = |values: &[f64]| {
+            (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / side as f64).sqrt() / sd
+        };
+        let corr = |lag: usize, vertical: bool| {
+            let mut sum = 0.0;
+            for y in 0..side {
+                for x in 0..side {
+                    if (if vertical { y } else { x }) + lag < side {
+                        let other = if vertical {
+                            (y + lag) * side + x
+                        } else {
+                            y * side + x + lag
+                        };
+                        sum += (field[y * side + x] - mean) * (field[other] - mean);
+                    }
+                }
+            }
+            sum / (side * (side - lag)) as f64 / variance
+        };
+        [
+            mean,
+            sd,
+            ratio(&rows),
+            ratio(&cols),
+            corr(16, false),
+            corr(16, true),
+            corr(32, false),
+            corr(32, true),
+        ]
+    }
+    pub(crate) fn assert_spatial_statistics(stats: [f64; 8]) {
+        assert!(stats[0].abs() <= 0.02, "mean {stats:?}");
+        assert!(stats[1] > 0.0 && stats.iter().all(|v| v.is_finite()));
+        assert!(stats[2] <= 0.15 && stats[3] <= 0.15, "axes {stats:?}");
+        assert!(
+            stats[4..].iter().all(|v| v.abs() <= 0.05),
+            "correlation {stats:?}"
+        );
+    }
+
+    #[test]
+    fn analytic_surface_micrograin_prefix_tail_and_zero_equivalence() {
+        use crate::core::paint::SurfaceMicrograin;
+        let m = fixture(0.5, 0.2, 0.6);
+        let rect = RectF::new(0.0, 0.0, 100.0, 60.0);
+        let params = |m: &SurfaceAnalytic| {
+            AnalyticSurfaceParams::new(rect, RoundedCorners::uniform(12.0), m, None, 1.0)
+        };
+        let old = params(&m);
+        let grain = SurfaceMicrograin::try_new(1.5, 2.0 / 255.0, 387).unwrap();
+        let textured = params(&m.clone().with_micrograin(Some(grain)));
+        assert_eq!(
+            &bytemuck::bytes_of(&old)[..384],
+            &bytemuck::bytes_of(&textured)[..384]
+        );
+        assert_eq!(textured.micrograin, [1.5, 2.0 / 255.0, 0.0, 0.0]);
+        assert_eq!(textured.micrograin_seed, [387, 0, 0, 0]);
+        let zero = params(&m.with_micrograin(Some(
+            SurfaceMicrograin::try_new(3.0, 0.0, u32::MAX).unwrap(),
+        )));
+        assert_eq!(bytemuck::bytes_of(&zero), bytemuck::bytes_of(&old));
+    }
+
+    #[test]
+    fn analytic_surface_micrograin_reference_finite_hue_and_budget() {
+        use crate::core::paint::SurfaceMicrograin;
+        let grain = SurfaceMicrograin::try_new(0.75, 2.0 / 255.0, 387).unwrap();
+        let mut state = 0x12345678u32;
+        let mut next = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            f64::from(state) / f64::from(u32::MAX)
+        };
+        for i in 0..100_008 {
+            let s = match i {
+                0 => [0.0; 3],
+                1 => [1.0e-40; 3],
+                2 => [1.0; 3],
+                3 => [1.0, 0.0, 0.0],
+                4 => [0.0, 1.0, 0.0],
+                5 => [0.0, 0.0, 1.0],
+                6 => [0.003; 3],
+                7 => [0.9, 0.2, 0.03],
+                _ => [next(), next(), next()],
+            };
+            let q = micrograin_color(s, grain, [next() * 1024.0 - 512.0, next() * 1024.0 - 512.0]);
+            assert!(q.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+            assert!(
+                (encode(luminance(q)) - encode(luminance(s))).abs()
+                    <= f64::from(grain.amplitude_srgb()) + 1e-12
+            );
+            let a = s.into_iter().fold(0.0_f64, f64::max);
+            let b = q.into_iter().fold(0.0_f64, f64::max);
+            if a > 0.0 && b > 0.0 {
+                for channel in 0..3 {
+                    assert!((s[channel] / a - q[channel] / b).abs() < 1e-12);
+                }
+            }
+            if a == 0.0 {
+                assert_eq!(q, s);
+            }
+        }
+        for opacity in [0.0, 0.5, 1.0] {
+            let m = fixture(opacity, 0.2, 0.6);
+            let rect = RectF::new(-3.25, 2.75, 100.0, 60.0);
+            let c = RoundedCorners::uniform(12.0);
+            for p in [
+                Point::new(-2.75, 30.0),
+                Point::new(40.0, 32.0),
+                Point::new(96.0, 30.0),
+            ] {
+                let old = reference(&m, rect, c, p, 1.0);
+                let new = reference_at_scale(
+                    &m.clone().with_micrograin(Some(grain)),
+                    rect,
+                    c,
+                    p,
+                    1.0,
+                    2.0,
+                );
+                assert_eq!(old[3], new[3]);
+                assert!(new[..3].iter().all(|v| *v >= 0.0 && *v <= new[3]));
+            }
+        }
+    }
+
+    #[test]
+    fn analytic_surface_micrograin_footprint_stationarity_and_spatial_controls() {
+        use crate::core::paint::SurfaceMicrograin;
+        for seed in [387, 305419896] {
+            for scale in [0.75, 1.5, 3.0] {
+                let g = SurfaceMicrograin::try_new(scale, 2.0 / 255.0, seed).unwrap();
+                let field: Vec<f64> = (0..512 * 512)
+                    .map(|i| micrograin_field([(i % 512) as f64 + 0.5, (i / 512) as f64 + 0.5], g))
+                    .collect();
+                let stats = spatial_statistics(&field, 512);
+                println!(
+                    "HAL387 CPU seed={seed} scale={scale} [mean,sd,row,col,corrX16,corrY16,corrX32,corrY32]={stats:?}"
+                );
+                assert_spatial_statistics(stats);
+                for local in [[-0.5, -0.5], [0.5, 0.5], [1048576.25, -1048576.75]] {
+                    let n = micrograin_field(local, g);
+                    assert_eq!(n, micrograin_field(local, g));
+                    assert!((-1.0..=1.0).contains(&n));
+                    assert!((n - micrograin_field([local[0] + 1e-6, local[1]], g)).abs() < 1e-5);
+                }
+            }
+        }
     }
     #[test]
     fn reflective_rim_light_zero_preserves_lit_face_and_direction_changes_edge() {

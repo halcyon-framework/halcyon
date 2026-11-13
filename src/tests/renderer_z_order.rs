@@ -53,6 +53,439 @@ const IMAGE_ID: u64 = 359_001;
 
 #[cfg(target_os = "macos")]
 #[test]
+fn analytic_surface_micrograin_metal_colour_clip_motion_text_1x_2x() {
+    use crate::core::paint::{
+        RoundedCorners, SurfaceAnalytic, SurfaceGradient, SurfaceMicrograin,
+        analytic_surface_tests::fixture,
+    };
+    use crate::core::text_engine::TextEngine;
+    use crate::renderer::pipelines::analytic_surface::tests::{
+        decode, distance, encode, reference_at_scale,
+    };
+    let directory =
+        std::path::PathBuf::from(format!("target/evidence/hal387/gpu-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let rect = RectF::new(18.0, 14.0, 112.0, 80.0);
+    let corners = RoundedCorners {
+        tl: 18.0,
+        tr: 6.0,
+        bl: 12.0,
+        br: 0.0,
+    };
+    let grain = SurfaceMicrograin::try_new(1.5, 2.0 / 255.0, 387).unwrap();
+    for scale in [1.0_f32, 2.0] {
+        let (mut renderer, compositor, id) =
+            setup_with_size_and_scale(160, 120, scale).expect("HAL387 requires actual Metal");
+        let info = renderer.gpu_resources().adapter.get_info();
+        assert_eq!(info.backend, wgpu::Backend::Metal);
+        assert_eq!(
+            renderer.gpu_resources().format,
+            wgpu::TextureFormat::Bgra8UnormSrgb
+        );
+        println!(
+            "HAL387 colour Metal={} format=Bgra8UnormSrgb DPR={scale} logical=160x120",
+            info.name
+        );
+        let width = (160.0 * scale) as usize;
+        let height = (120.0 * scale) as usize;
+        let base = fixture(1.0, 0.2, 0.6);
+        let mut cases = vec![
+            base.clone(),
+            base.clone().with_micrograin(Some(
+                SurfaceMicrograin::try_new(3.0, 0.0, u32::MAX).unwrap(),
+            )),
+        ];
+        for opacity in [0.0, 0.5, 1.0] {
+            cases.push(fixture(opacity, 0.2, 0.6).with_micrograin(Some(grain)));
+        }
+        cases.push(fixture(1.0, 0.0, 0.6).with_micrograin(Some(grain)));
+        cases.push(fixture(1.0, 0.2, -0.6).with_micrograin(Some(grain)));
+        for rgb in [
+            [0.0; 3],
+            [1.0e-40; 3],
+            [1.0; 3],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ] {
+            let mut def = base.base().definition().clone();
+            for stop in &mut def.stops {
+                stop.color = crate::core::paint::Color::from_linear(rgb[0], rgb[1], rgb[2], 1.0);
+            }
+            cases.push(
+                SurfaceAnalytic::try_smoked_glass(
+                    SurfaceGradient::new(def).unwrap(),
+                    base.lights(),
+                    base.parameters(),
+                    base.rim(),
+                )
+                .unwrap()
+                .with_micrograin(Some(grain)),
+            );
+        }
+        let mut outputs = Vec::new();
+        for (case, m) in cases.iter().enumerate() {
+            let mut scene = SceneBuilder::new();
+            scene
+                .push_analytic_surface(rect, corners, m, 10, None)
+                .unwrap();
+            let mut scene = scene.build();
+            scene.clear_color = Color::TRANSPARENT;
+            let pixels = render_scene_at_scale(&mut renderer, &compositor, id, scene, scale);
+            // WGSL f32 may flush subnormal operands/results to zero. The f64
+            // oracle otherwise preserves a tiny positive S and adds grain that
+            // the target correctly bypasses for computed Y == 0. Admit either
+            // complete f32 result for this explicit subnormal input, keeping the
+            // same two-code tolerance and the actual authored material intact.
+            let flushed = (case == 8).then(|| cases[7].clone());
+            for y in 0..height {
+                for x in 0..width {
+                    let p = Point::new((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                    let actual = &pixels[(y * width + x) * 4..][..4];
+                    let lane = |dx: usize, dy: usize| {
+                        distance(
+                            rect,
+                            corners,
+                            Point::new(
+                                (((x / 2) * 2 + dx) as f32 + 0.5) / scale,
+                                (((y / 2) * 2 + dy) as f32 + 0.5) / scale,
+                            ),
+                        )
+                        .0
+                    };
+                    let fine = (lane(1, y % 2) - lane(0, y % 2)).abs()
+                        + (lane(x % 2, 1) - lane(x % 2, 0)).abs();
+                    let coarse = (lane(1, 0) - lane(0, 0)).abs() + (lane(0, 1) - lane(0, 0)).abs();
+                    let error = |material: &SurfaceAnalytic, derivative: f64| {
+                        reference_at_scale(
+                            material,
+                            rect,
+                            corners,
+                            p,
+                            derivative.max(0.5 / f64::from(scale)),
+                            f64::from(scale),
+                        )
+                        .into_iter()
+                        .enumerate()
+                        .map(|(c, v)| {
+                            (f64::from(actual[c]) - 255.0 * if c < 3 { encode(v) } else { v }).abs()
+                        })
+                        .fold(0.0_f64, f64::max)
+                    };
+                    let ordinary_error = error(m, fine).min(error(m, coarse));
+                    let allowed_error = flushed.as_ref().map_or(ordinary_error, |material| {
+                        ordinary_error
+                            .min(error(material, fine))
+                            .min(error(material, coarse))
+                    });
+                    assert!(
+                        allowed_error <= 2.0,
+                        "HAL387 scale={scale} case={case} pixel({x},{y}) actual={actual:?}"
+                    );
+                    for c in &actual[..3] {
+                        assert!(
+                            decode(f64::from(*c) / 255.0) <= f64::from(actual[3]) / 255.0 + 0.01
+                        );
+                    }
+                }
+            }
+            std::fs::write(
+                directory.join(format!("colour-{scale}x-{case}.rgba")),
+                &pixels,
+            )
+            .unwrap();
+            outputs.push(pixels);
+        }
+        assert!(
+            outputs[0] == outputs[1],
+            "absent/zero produces exactly the same raster"
+        );
+        assert!(outputs[0] != outputs[4], "permitted grain is present");
+        assert!(
+            outputs[0]
+                .chunks_exact(4)
+                .zip(outputs[4].chunks_exact(4))
+                .all(|(a, b)| a[3] == b[3]),
+            "grain never changes alpha or own AA"
+        );
+        assert!(outputs[4] != outputs[5], "rim remains independent");
+        assert!(outputs[4] != outputs[6], "light reversal remains independent");
+
+        let m = base.with_micrograin(Some(grain));
+        let render = |renderer: &mut WgpuRenderer, r: RectF, text: bool, clip: bool| {
+            let mut scene = SceneBuilder::new();
+            if clip {
+                scene.begin_clip(
+                    RectF::new(12.0, 10.0, 120.0, 90.0),
+                    Some(crate::core::scene::RoundedCorners::uniform(44.0)),
+                );
+                scene.begin_clip(RectF::new(14.0, 12.0, 100.0, 84.0), None);
+            }
+            scene
+                .push_analytic_surface(r, corners, &m, 10, None)
+                .unwrap();
+            if text {
+                let engine = renderer.text_engine_mut();
+                engine.set_scale(scale);
+                let run = engine.shape("Sharp text", 16.0);
+                engine.draw(
+                    &run,
+                    30.0,
+                    45.0,
+                    crate::core::paint::Color::WHITE,
+                    20,
+                    &mut scene,
+                );
+            }
+            if clip {
+                scene.end_clip();
+                scene.end_clip();
+            }
+            let mut scene = scene.build();
+            scene.clear_color = Color::TRANSPARENT;
+            render_scene_at_scale(renderer, &compositor, id, scene, scale)
+        };
+        let first = render(&mut renderer, rect, false, false);
+        assert!(
+            first == render(&mut renderer, rect, false, false),
+            "repeat is bitwise stationary"
+        );
+        let mut scroll = SceneBuilder::new();
+        scroll.begin_scroll((3.0 / scale, 2.0 / scale));
+        scroll
+            .push_analytic_surface(rect, corners, &m, 10, None)
+            .unwrap();
+        scroll.end_scroll();
+        let mut scroll = scroll.build();
+        scroll.clear_color = Color::TRANSPARENT;
+        let scrolled = render_scene_at_scale(&mut renderer, &compositor, id, scroll, scale);
+        let moved = render(
+            &mut renderer,
+            RectF::new(
+                rect.x + 3.0 / scale,
+                rect.y + 2.0 / scale,
+                rect.width,
+                rect.height,
+            ),
+            false,
+            false,
+        );
+        for y in (32.0 * scale) as usize..(75.0 * scale) as usize {
+            for x in (38.0 * scale) as usize..(115.0 * scale) as usize {
+                assert_eq!(
+                    &first[(y * width + x) * 4..][..4],
+                    &moved[((y + 2) * width + x + 3) * 4..][..4],
+                    "integer physical motion carries material texture"
+                );
+                assert_eq!(
+                    &first[(y * width + x) * 4..][..4],
+                    &scrolled[((y - 2) * width + x - 3) * 4..][..4],
+                    "scroll projects the material origin once"
+                );
+            }
+        }
+        // Fractional translation must resample rather than copy screen noise.
+        let fractional_rect = RectF::new(
+            rect.x + 0.375 / scale,
+            rect.y + 0.625 / scale,
+            rect.width + 9.0,
+            rect.height,
+        );
+        let fractional = render(&mut renderer, fractional_rect, false, false);
+        for y in (35.0 * scale) as usize..(75.0 * scale) as usize {
+            for x in (40.0 * scale) as usize..(110.0 * scale) as usize {
+                let p = Point::new((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                let expected = reference_at_scale(
+                    &m,
+                    fractional_rect,
+                    corners,
+                    p,
+                    0.5 / f64::from(scale),
+                    f64::from(scale),
+                );
+                for c in 0..4 {
+                    assert!(
+                        (f64::from(fractional[(y * width + x) * 4 + c])
+                            - 255.0
+                                * if c < 3 {
+                                    encode(expected[c])
+                                } else {
+                                    expected[c]
+                                })
+                        .abs()
+                            <= 2.0
+                    );
+                }
+            }
+        }
+        let clipped = render(&mut renderer, rect, false, true);
+        for y in 0..height {
+            for x in 0..width {
+                let p = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                if p.0 < 14.0 || p.0 >= 114.0 || p.1 < 12.0 || p.1 >= 96.0 {
+                    assert_eq!(&clipped[(y * width + x) * 4..][..4], [0, 0, 0, 0]);
+                }
+            }
+        }
+        assert!(
+            clipped
+                .chunks_exact(4)
+                .zip(first.chunks_exact(4))
+                .any(|(a, b)| a[3] < b[3]),
+            "rounded ancestor remains effective below rectangular top clip"
+        );
+        let mask_point = ((20.0 * scale) as usize * width + (26.0 * scale) as usize) * 4 + 3;
+        assert!(
+            u16::from(clipped[mask_point]) + 100 < u16::from(first[mask_point]),
+            "original rounded ancestor is not replaced by the inner rectangle"
+        );
+        let text_pixels = render(&mut renderer, rect, true, false);
+        let mut text_only = SceneBuilder::new();
+        let engine = renderer.text_engine_mut();
+        engine.set_scale(scale);
+        let run = engine.shape("Sharp text", 16.0);
+        engine.draw(
+            &run,
+            30.0,
+            45.0,
+            crate::core::paint::Color::WHITE,
+            20,
+            &mut text_only,
+        );
+        let mut text_only = text_only.build();
+        text_only.clear_color = Color::TRANSPARENT;
+        let text_only = render_scene_at_scale(&mut renderer, &compositor, id, text_only, scale);
+        let mut sharp = 0;
+        for (glyph, result) in text_only.chunks_exact(4).zip(text_pixels.chunks_exact(4)) {
+            if glyph == [255, 255, 255, 255] {
+                assert_eq!(result, glyph, "opaque foreground glyph cores remain sharp");
+                sharp += 1;
+            }
+        }
+        assert!(sharp > 10, "actual foreground glyph cores were realized");
+        std::fs::write(
+            directory.join(format!("text-clip-{scale}x.rgba")),
+            text_pixels,
+        )
+        .unwrap();
+        println!(
+            "HAL387 colour/motion/clip/text evidence {} DPR={scale} opaque_glyph_pixels={sharp}",
+            directory.display()
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn analytic_surface_micrograin_metal_spatial_fields_1x_2x() {
+    use crate::core::paint::{
+        RoundedCorners, SurfaceAnalytic, SurfaceGradient, SurfaceMicrograin,
+        analytic_surface_tests::fixture,
+    };
+    use crate::renderer::pipelines::analytic_surface::tests::{
+        assert_spatial_statistics, decode, micrograin_field, spatial_statistics,
+    };
+    let directory =
+        std::path::PathBuf::from(format!("target/evidence/hal387/gpu-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut receipts = Vec::new();
+    let mut previous = HashMap::new();
+    for dpr in [1.0_f32, 2.0] {
+        let (mut renderer, compositor, id) =
+            setup_with_size_and_scale((520.0 / dpr) as u32, (520.0 / dpr) as u32, dpr)
+                .expect("HAL387 requires actual Metal");
+        let info = renderer.gpu_resources().adapter.get_info();
+        assert_eq!(info.backend, wgpu::Backend::Metal);
+        assert_eq!(
+            renderer.gpu_resources().format,
+            wgpu::TextureFormat::Bgra8UnormSrgb
+        );
+        let original = fixture(1.0, 0.0, 0.6);
+        let mut def = original.base().definition().clone();
+        for stop in &mut def.stops {
+            let c = decode(0.5) as f32;
+            stop.color = crate::core::paint::Color::from_linear(c, c, c, 1.0);
+        }
+        let mut p = original.parameters();
+        p.ambient_strength = 0.0;
+        p.diffuse_strength = 0.0;
+        p.specular_strength = 0.0;
+        p.bevel_width = 0.0;
+        p.bevel_slope = 0.0;
+        let smooth = SurfaceAnalytic::try_smoked_glass(
+            SurfaceGradient::new(def).unwrap(),
+            original.lights(),
+            p,
+            None,
+        )
+        .unwrap();
+        for seed in [387, 305419896] {
+            for scale in [0.75, 1.5, 3.0] {
+                let grain = SurfaceMicrograin::try_new(scale, 2.0 / 255.0, seed).unwrap();
+                let mut scene = SceneBuilder::new();
+                scene
+                    .push_analytic_surface(
+                        RectF::new(0.0, 0.0, 520.0 / dpr, 520.0 / dpr),
+                        RoundedCorners::uniform(0.0),
+                        &smooth.clone().with_micrograin(Some(grain)),
+                        10,
+                        None,
+                    )
+                    .unwrap();
+                let pixels =
+                    render_scene_at_scale(&mut renderer, &compositor, id, scene.build(), dpr);
+                let mut field = Vec::with_capacity(512 * 512);
+                let mut crop = Vec::with_capacity(512 * 512 * 3);
+                for y in 4..516 {
+                    for x in 4..516 {
+                        let rgba = &pixels[(y * 520 + x) * 4..][..4];
+                        assert_eq!(rgba[3], 255);
+                        assert_eq!(rgba[0], rgba[1]);
+                        assert_eq!(rgba[1], rgba[2]);
+                        let n = micrograin_field([x as f64 + 0.5, y as f64 + 0.5], grain);
+                        let expected = 127.5 + n * f64::from(grain.amplitude_srgb()) * 255.0;
+                        assert!(
+                            (f64::from(rgba[0]) - expected).abs() <= 1.0,
+                            "GPU footprint seed={seed} scale={scale} ({x},{y})"
+                        );
+                        field.push((f64::from(rgba[0]) - 127.5) / 2.0);
+                        crop.extend_from_slice(&rgba[..3]);
+                    }
+                }
+                let stats = spatial_statistics(&field, 512);
+                assert_spatial_statistics(stats);
+                let name = format!("field-{dpr}x-seed{seed}-scale{scale}");
+                let mut ppm = b"P6\n512 512\n255\n".to_vec();
+                ppm.extend_from_slice(&crop);
+                std::fs::write(directory.join(format!("{name}.ppm")), ppm).unwrap();
+                std::fs::write(directory.join(format!("{name}.rgba")), &pixels).unwrap();
+                if dpr == 1.0 {
+                    previous.insert((seed, (scale * 100.0) as u32), crop);
+                } else {
+                    assert_eq!(
+                        previous[&(seed, (scale * 100.0) as u32)],
+                        crop,
+                        "same physical local grid at DPR1/2; no UV stretch"
+                    );
+                }
+                println!(
+                    "HAL387 GPU Metal={} format=Bgra8UnormSrgb DPR={dpr} seed={seed} scale={scale} stats={stats:?}",
+                    info.name
+                );
+                receipts.push(serde_json::json!({"adapter":info.name,"backend":"Metal","format":"Bgra8UnormSrgb","dpr":dpr,"physical":[520,520],"crop":[4,4,512,512],"seed":seed,"scale":scale,"stats":stats}));
+            }
+        }
+    }
+    std::fs::write(
+        directory.join("spatial.json"),
+        serde_json::to_vec_pretty(&receipts).unwrap(),
+    )
+    .unwrap();
+    println!("HAL387 GPU spatial evidence {}", directory.display());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn analytic_surface_metal_reference_rim_alpha_clip_z_1x_2x() {
     use crate::core::paint::{
         AnalyticSurfaceLight, RoundedCorners as Corners, SurfaceAnalytic, SurfaceGradient,
@@ -1323,10 +1756,9 @@ fn render_scene_at_scale(
     if let crate::renderer::TextRealizationOutcome::Unavailable(failure) =
         compiled.text_realization(surface_id).unwrap().outcome()
     {
-        panic!(
-            "expected complete SPEC-HAL-359 surface: {failure:?}; primitive: {:?}",
-            plan.surface_data[&surface_id].primitives[failure.primitive_index].data
-        );
+        // A primitive's Debug data may contain complete font backing bytes.
+        // Keep this owner failure bounded; its typed indices identify the cut.
+        panic!("expected complete SPEC-HAL-359 surface: {failure:?}");
     }
     read_compiled_surface(renderer, &compiled, surface_id).expect("complete SPEC-HAL-359 surface")
 }

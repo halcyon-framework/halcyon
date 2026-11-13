@@ -7788,8 +7788,8 @@ impl WgpuRenderer {
             );
             let mut bytes = vec![0u8; stride * all_analytic_params.len()];
             for (slot, value) in all_analytic_params.iter().enumerate() {
-                bytes[slot * stride..slot * stride + 384]
-                    .copy_from_slice(bytemuck::bytes_of(value));
+                let record = bytemuck::bytes_of(value);
+                bytes[slot * stride..slot * stride + record.len()].copy_from_slice(record);
             }
             self.stage_buffer_upload(params, 0, &bytes);
             self.stage_buffer_upload(vertices, 0, bytemuck::cast_slice(&all_analytic_vertices));
