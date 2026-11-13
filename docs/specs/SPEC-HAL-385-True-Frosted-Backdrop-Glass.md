@@ -28,8 +28,6 @@ A translucent rectangle, dark gradient or frozen screenshot cannot reproduce rea
 
 **INV-385-006 CROSS-SURFACE REFUSAL:** Another compositor SurfaceId, independent overlay/modal surface, other OS window or previously presented swapchain is not a supported backdrop source. Visual overlap cannot authorize a cross-surface read. A separately adopted compositor source/lifetime extension would be required; retired R-007/R-008 and inactive HAL-363/364 do not provide it. If the prefix cannot be built faithfully, the request is typed-unavailable, never visually substituted.
 
-**INV-385-006 LOCAL SCOPE:** No requested glass samples from another compositor surface without independent lawful source admission. A visually overlapping OS window is not automatically an image source. No inactive HAL-363/364 mechanism or retired composition graph is activated by this candidate.
-
 ## 4. Coordinates, color, resource bounds
 
 **INV-385-007 BOUNDED FILTER:** R=ceil(3*sigma*DPR) is the authoritative physical kernel support; the initial admissible physical limit is R<=192 with a separately validated finite per-target region/attachment memory budget. Thus sigma=24 at 2x has R=144 and MUST pass the radius gate. A larger physical support, out-of-budget region or invalid scale fails explicitly; never clip the kernel, reduce sigma, enlarge hit/layout bounds or sample beyond the owned source. Fetch from the legal current-prefix region and renormalize weights at legal source boundaries; inherited visual clipping is applied to final m, not mistakenly to the source's frequency content.
