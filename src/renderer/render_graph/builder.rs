@@ -11,7 +11,7 @@ use super::topology::RenderGraphTopology;
 use std::collections::{HashMap, HashSet};
 
 /// Errors that can occur during graph construction.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GraphError {
     /// Dependency cycle detected.
     CycleDetected { path: Vec<&'static str> },

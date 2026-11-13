@@ -43,6 +43,11 @@ use std::collections::HashMap;
 /// lowered each primitive family into its pipeline-specific GPU buffers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SurfaceDrawCommand {
+    FrostedGlass {
+        order: EffectivePaintOrder,
+        z_index:u32,
+        ordinal:u64,
+    },
     Batch {
         order: EffectivePaintOrder,
         z_index: u32,
@@ -65,6 +70,7 @@ impl SurfaceDrawCommand {
     pub(crate) const fn z_index(&self) -> u32 {
         match self {
             Self::Batch { z_index, .. }
+            | Self::FrostedGlass {z_index,..}
             | Self::Path { z_index, .. }
             | Self::Text { z_index, .. } => *z_index,
         }
@@ -73,6 +79,7 @@ impl SurfaceDrawCommand {
     pub(crate) const fn tie_rank(&self) -> u8 {
         match self {
             Self::Batch { .. } => 0,
+            Self::FrostedGlass {..} => 0,
             Self::Path { .. } => 1,
             Self::Text { .. } => 2,
         }
@@ -80,7 +87,8 @@ impl SurfaceDrawCommand {
 
     pub(crate) fn order(&self) -> &EffectivePaintOrder {
         match self {
-            Self::Batch { order, .. } | Self::Path { order, .. } | Self::Text { order, .. } => {
+            Self::Batch { order, .. } | Self::Path { order, .. } | Self::Text { order, .. }
+            | Self::FrostedGlass {order,..} => {
                 order
             }
         }
@@ -274,11 +282,11 @@ impl SurfaceCompiledData {
 /// let compiled = renderer.compile_multi(&draw_plan)?;
 /// let outputs = renderer.render_multi(compiled);
 /// for output in outputs {
-///     queue.submit([output.command_buffer]);
-///     output.surface_output.present();
+///     renderer.submit_and_present(output);
 /// }
 /// ```
 pub struct MultiTargetDrawPlan {
+    pub(crate) frosted_surfaces:HashMap<SurfaceId,crate::renderer::frosted_glass::FrostedSurfacePlan>,
     pub(crate) presence: HashMap<SurfaceId, Vec<crate::renderer::wgpu_renderer::PresenceFrameUse>>,
     pub(crate) preparation: std::sync::Arc<()>,
     pub(crate) preparation_epoch: crate::renderer::FrameEpoch,
@@ -378,11 +386,58 @@ impl MultiTargetDrawPlan {
 /// SPEC-HAL-081B: Render output for a single target in multi-surface rendering.
 ///
 /// One of these is produced per target during render_multi().
+///
+/// HAL385 §9 deliberately seals the original command. Explicit raw submission
+/// uses consuming `into_raw_parts`, quarantining any transient frost backing.
+///
+/// ```compile_fail,E0609
+/// use halcyon::renderer::MultiTargetRenderOutput;
+/// fn frosted_glass_cannot_replace_managed_raw(output: &mut MultiTargetRenderOutput) {
+///     let _borrow = &mut output.command_buffer;
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use halcyon::renderer::MultiTargetRenderOutput;
+/// fn frosted_glass_command_owner_is_private(output: &mut MultiTargetRenderOutput) {
+///     let _borrow = &mut output.commands;
+/// }
+/// ```
+///
+/// ```
+/// use halcyon::{compositor::SurfaceId, renderer::MultiTargetRenderOutput};
+/// let _: fn(SurfaceId,wgpu::CommandBuffer,wgpu::SurfaceTexture)->MultiTargetRenderOutput = MultiTargetRenderOutput::new;
+/// let _: fn(MultiTargetRenderOutput)->(SurfaceId,wgpu::CommandBuffer,wgpu::SurfaceTexture) = MultiTargetRenderOutput::into_raw_parts;
+/// let _: fn(MultiTargetRenderOutput) = MultiTargetRenderOutput::cancel_unsubmitted;
+/// ```
 pub struct MultiTargetRenderOutput {
+    commands: crate::renderer::frosted_glass::EncodedTargetCommands,
     /// The SurfaceId this output is for.
     pub surface_id: SurfaceId,
-    /// The command buffer ready for submission.
-    pub command_buffer: wgpu::CommandBuffer,
     /// The surface texture to present.
     pub surface_output: wgpu::SurfaceTexture,
+}
+impl MultiTargetRenderOutput {
+    /// Ordinary output without transient frosting custody (HAL385 §8.8).
+    pub fn new(surface_id:SurfaceId, command_buffer:wgpu::CommandBuffer,
+        surface_output:wgpu::SurfaceTexture)->Self {
+        Self{surface_id,commands:crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(command_buffer),surface_output}
+    }
+    pub(crate) fn from_encoded(surface_id:SurfaceId,commands:crate::renderer::frosted_glass::EncodedTargetCommands,surface_output:wgpu::SurfaceTexture)->Self {
+        Self {surface_id,commands,surface_output}
+    }
+    pub(crate) fn into_submission_parts(self)->(crate::renderer::frosted_glass::EncodedTargetCommands,wgpu::SurfaceTexture) {
+        (self.commands,self.surface_output)
+    }
+    /// Explicitly dispose of a still-owned unsubmitted command before releasing
+    /// its frost backing. Consuming raw export relinquishes that authority.
+    pub fn cancel_unsubmitted(self) {
+        drop(self.commands);
+        drop(self.surface_output);
+    }
+    /// Consuming raw export preserves custom submission capability but cannot
+    /// certify completion or reattach the original frost use to a replacement.
+    pub fn into_raw_parts(self)->(SurfaceId,wgpu::CommandBuffer,wgpu::SurfaceTexture) {
+        (self.surface_id,self.commands.into_raw(),self.surface_output)
+    }
 }

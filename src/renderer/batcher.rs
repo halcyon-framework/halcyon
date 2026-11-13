@@ -279,6 +279,7 @@ pub enum PipelineId {
     /// Image ingress selects this pipeline.
     CanonicalOverNeutral = 12,
     AnalyticSurface = 13,
+    FrostedGlass = 14,
 }
 
 /// Key that determines batch compatibility
@@ -541,6 +542,15 @@ pub struct FlatPrimitive {
 /// Primitive vertex/index data
 #[derive(Debug, Clone)]
 pub enum PrimitiveData {
+    /// HAL385: an order barrier, not ordinary geometry or an Image binding.
+    FrostedGlass {
+        rect: RectF,
+        corners: crate::core::paint::RoundedCorners,
+        appearance: crate::core::paint::FrostedGlassAppearance,
+        ancestor: Option<(RectF,[f32;4])>,
+        ordinal: u64,
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+    },
     /// HAL386: one ordinal per actual occurrence, never an Image identity/hash.
     AnalyticSurface {
         rect: RectF,
@@ -858,6 +868,8 @@ pub(super) enum AnalyticSurfaceRefusal {
 /// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
+    frosted_glass_refusal: Option<(Option<crate::core::scene_identity::SceneNodeKey>,crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)>,
+    frosted_glass_count: usize,
     analytic_surface_refusal: Option<AnalyticSurfaceRefusal>,
     analytic_surface_count: usize,
     local_ambient_glow_refusal: Option<LocalAmbientGlowClipRefusal>,
@@ -913,6 +925,8 @@ impl Batcher {
     /// Only `DrawPlanBuilder` within the renderer crate should create batchers.
     pub(crate) fn new() -> Self {
         Self {
+            frosted_glass_refusal: None,
+            frosted_glass_count: 0,
             control_subtree_order: None,
             analytic_surface_refusal: None,
             analytic_surface_count: 0,
@@ -966,6 +980,8 @@ impl Batcher {
     /// (within the renderer module) can drive the batcher lifecycle.
     /// External code must go through the compositor → DrawPlanBuilder path.
     pub(super) fn begin_frame(&mut self, scene_key: SceneKey) {
+        self.frosted_glass_refusal=None;
+        self.frosted_glass_count=0;
         self.analytic_surface_refusal = None;
         self.analytic_surface_count = 0;
         self.local_ambient_glow_refusal = None;
@@ -1811,6 +1827,63 @@ impl Batcher {
         });
     }
 
+    fn add_frosted_glass(&mut self, node:&crate::core::scene::FrostedGlassNode) {
+        use crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal as Refusal;
+        let rect=self.apply_scroll_to_rect(node.rect());
+        let key=node.key();
+        if node.appearance().validate_geometry(rect,node.corners()).is_err() {
+            self.frosted_glass_refusal.get_or_insert((key,Refusal::InvalidGeometry));
+            return;
+        }
+        let mut ancestor=None;
+        for (i,entry) in self.clip_stack.iter().enumerate() {
+            let raw=entry.source_rect;
+            let radii=entry.rounded.map(|r|[r.tl,r.tr,r.bl,r.br]).unwrap_or([0.0;4]);
+            let positive=radii.iter().any(|v|*v>0.0);
+            if ![raw.x,raw.y,raw.width,raw.height,raw.x+raw.width,raw.y+raw.height]
+                .into_iter().all(|v|v.is_finite() && v.abs()<=1_048_576.0)
+                || radii.iter().any(|v|!v.is_finite() || *v<0.0)
+                || (positive && (raw.width<=0.0 || raw.height<=0.0
+                    || radii.iter().any(|v|*v>raw.width.min(raw.height)*0.5))) {
+                self.frosted_glass_refusal.get_or_insert((key,Refusal::InvalidClip{depth:i+1}));
+                return;
+            }
+            if positive {
+                if ancestor.is_some() {
+                    self.frosted_glass_refusal.get_or_insert((key,Refusal::UnsupportedClip{depth:i+1}));
+                    return;
+                }
+                ancestor=Some((raw,radii));
+            }
+        }
+        if self.current_clip().is_some_and(|r|r.width<=0.0 || r.height<=0.0) {return;}
+        self.frosted_glass_count=self.frosted_glass_count.saturating_add(1).min(17);
+        if self.frosted_glass_count>16 {return;}
+        let ordinal=self.frosted_glass_count as u64;
+        let clip_state=self.clip_state();
+        let order_key=self.next_order_key();
+        self.primitives.push(FlatPrimitive {
+            key:DrawBatchKey::new(PipelineId::FrostedGlass,clip_state.hash,Some(ordinal),node.z_index()),
+            data:PrimitiveData::FrostedGlass {rect,corners:node.corners(),appearance:node.appearance().clone(),ancestor,ordinal,node_key:key},
+            clip_state,order_key,
+        });
+    }
+
+    pub(crate) fn frosted_glass_admission(&self)->Result<usize,(Option<crate::core::scene_identity::SceneNodeKey>,crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)> {
+        use crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal;
+        if let Some(ref error)=self.frosted_glass_refusal {return Err(error.clone());}
+        // INV-385-ORDER: no same-effective-order item can move across a marker.
+        for (index,p) in self.primitives.iter().enumerate() {
+            let PrimitiveData::FrostedGlass{node_key,..}=&p.data else {continue};
+            let order=p.key.effective_order();
+            if self.primitives.iter().enumerate().any(|(i,other)|i!=index && other.key.effective_order()==order)
+                || self.path_draws.iter().any(|path|!path.mesh.vertices.is_empty() && !path.mesh.indices.is_empty() && path.effective_order()==order) {
+                return Err((*node_key,FrostedGlassBuildRefusal::AmbiguousOrder));
+            }
+        }
+        Ok(self.frosted_glass_count)
+    }
+
     /// Add a generic shape primitive (placeholder for future expansion)
     ///
     /// TODO (Stage 2+): This method will be expanded as more shape types are added
@@ -2376,6 +2449,7 @@ impl Batcher {
             SceneNode::LuminousContour(node) => self.add_luminous_contour(node),
             SceneNode::LocalAmbientGlow(node) => self.add_local_ambient_glow(node),
             SceneNode::AnalyticSurface(node) => self.add_analytic_surface(node, scale_factor),
+            SceneNode::FrostedGlass(node) => self.add_frosted_glass(node),
             // SPEC-R-004 Stage 12/15/16/17/18 + SPEC-HAL-264: Path primitive processing
             SceneNode::Path(path_node) => {
                 // SPEC-R-004 Stage 15: Convert Color to [f32; 4]
@@ -2855,7 +2929,7 @@ impl BatchBuilder {
     }
 
     fn finalize(self, id: DrawBatchId) -> Option<DrawBatch> {
-        if self.vertex_count == 0 {
+        if self.vertex_count == 0 && self.key.pipeline != PipelineId::FrostedGlass {
             return None;
         }
 
@@ -2874,6 +2948,7 @@ impl BatchBuilder {
 /// Calculate vertex and index count for a primitive
 pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
     match data {
+        PrimitiveData::FrostedGlass {..} => (0,0),
         PrimitiveData::LocalAmbientGlow { .. } => (4, 6),
         PrimitiveData::AnalyticSurface { .. } => (4, 6),
         PrimitiveData::Rect { .. } => (4, 6), // Quad: 4 vertices, 2 triangles

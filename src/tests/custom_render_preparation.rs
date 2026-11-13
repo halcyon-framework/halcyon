@@ -1123,7 +1123,7 @@ mod plot_resize_pending {
                 .renderer
                 .encode_compiled_target_for_test(&compiled, self.surface, &self.view)
                 .expect("headless surface executed");
-            self.renderer.gpu_resources().queue.submit([command]);
+            self.renderer.submit_compiled_target_for_test(command);
             front.record_submitted(binding);
             self.renderer.advance_frame();
             binding
@@ -2718,10 +2718,9 @@ mod plot_resize_pending {
                 .renderer
                 .encode_compiled_target_for_test(&compiled, self.surface, &self.view)
                 .expect("independent target executed");
-            f.renderer
-                .gpu_resources()
-                .queue
-                .submit(affected.into_iter().chain([peer]));
+            for commands in affected.into_iter().chain([peer]) {
+                f.renderer.submit_compiled_target_for_test(commands);
+            }
             f.renderer.advance_frame();
             eprintln!(
                 "{stage}: affected output={affected_eligible}, independent {:?} submitted",

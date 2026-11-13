@@ -443,7 +443,8 @@ fn export_compact_input_scene(
             depth_or_array_layers: 1,
         },
     );
-    gpu.queue.submit([render, copy.finish()]);
+    renderer.submit_compiled_target_for_test(render);
+    gpu.queue.submit([copy.finish()]);
     let (sender, receiver) = std::sync::mpsc::channel();
     buffer
         .slice(..)

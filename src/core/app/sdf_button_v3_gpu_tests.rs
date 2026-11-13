@@ -2170,7 +2170,7 @@ fn canonical_button_sdf_v3_resize_resource_trace() {
                 .renderer
                 .encode_compiled_target_for_test(compiled.plan(), trial.surface, &view)
                 .unwrap();
-            gpu.queue.submit([command]);
+            trial.renderer.submit_compiled_target_for_test(command);
             let done = Arc::new(AtomicBool::new(false));
             let signal = done.clone();
             gpu.queue
@@ -3280,7 +3280,7 @@ fn canonical_button_sdf_scrollport_resize_trace() {
                 .renderer
                 .encode_compiled_target_for_test(compiled.plan(), trial.surface, &view)
                 .unwrap();
-            gpu.queue.submit([command]);
+            trial.renderer.submit_compiled_target_for_test(command);
             let done = Arc::new(AtomicBool::new(false));
             let signal = done.clone();
             gpu.queue
@@ -3867,7 +3867,7 @@ fn canonical_button_sdf_natural_tooltip_row_resize() {
                 .renderer
                 .encode_compiled_target_for_test(compiled.plan(), trial.surface, &view)
                 .unwrap();
-            gpu.queue.submit([command]);
+            trial.renderer.submit_compiled_target_for_test(command);
             let done = Arc::new(AtomicBool::new(false));
             let signal = done.clone();
             gpu.queue
@@ -4827,7 +4827,7 @@ fn canonical_button_sdf_explicit_material_cost_trace() {
                 .renderer
                 .encode_compiled_target_for_test(compiled.plan(), trial.surface, &view)
                 .unwrap();
-            gpu.queue.submit([command]);
+            trial.renderer.submit_compiled_target_for_test(command);
             if capture.is_some() {
                 let done = Arc::new(AtomicBool::new(false));
                 let signal = done.clone();

@@ -520,7 +520,7 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
                 &output.create_view(&Default::default()),
             )
             .unwrap();
-        gpu.queue.submit([command]);
+        renderer.submit_compiled_target_for_test(command);
         let after = read_pixels(&gpu, &output, width, height);
         let mut cleared = 0;
         let peer_rect = tree.get_absolute_paint_rect(peer).unwrap();
@@ -882,7 +882,7 @@ fn canonical_button_default_gpu_evidence() {
                             &output.create_view(&Default::default()),
                         )
                         .expect("actual ordinary Button output");
-                    gpu.queue.submit([command]);
+                    renderer.submit_compiled_target_for_test(command);
                     let pixels = read_pixels(&gpu, &output, width, height);
                     let filename = format!("{theme_name}-{density_name}-{scale}x-{state}.ppm");
                     write_ppm(&directory.join(&filename), width, height, &pixels);

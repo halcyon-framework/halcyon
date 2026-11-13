@@ -84,4 +84,5 @@ pub enum SceneNodeKind {
     LocalAmbientGlow = 22,
     /// HAL386/389: checked direct analytic face.
     AnalyticSurface = 23,
+    FrostedGlass = 24,
 }

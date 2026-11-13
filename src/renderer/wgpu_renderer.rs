@@ -150,10 +150,15 @@ pub(crate) fn build_surface_draw_commands(
         .batches
         .iter()
         .enumerate()
-        .map(|(batch_index, batch)| SurfaceDrawCommand::Batch {
-            order: batch.key.effective_order(),
-            z_index: batch.key.z_layer,
-            batch_index,
+        .map(|(batch_index, batch)| {
+            if batch.key.pipeline==PipelineId::FrostedGlass {
+                SurfaceDrawCommand::FrostedGlass {order:batch.key.effective_order(),
+                    z_index:batch.key.z_layer,ordinal:batch.key.texture_id.expect("HAL385 marker ordinal")}
+            } else {SurfaceDrawCommand::Batch {
+                order: batch.key.effective_order(),
+                z_index: batch.key.z_layer,
+                batch_index,
+            }}
         });
     let path_commands = frame_batches
         .paths
@@ -1330,6 +1335,7 @@ pub struct WgpuRenderer {
     // SPEC-R-012-v2: Gradient pipeline
     gradient_pipeline: wgpu::RenderPipeline,
     analytic_surface: Option<crate::renderer::pipelines::analytic_surface::AnalyticSurfacePipeline>,
+    frosted_glass:crate::renderer::frosted_glass::FrostPool,
     gradient_params_buffer: wgpu::Buffer,
     gradient_params_bind_group: wgpu::BindGroup,
     gradient_vertex_buffer: Option<wgpu::Buffer>,
@@ -2186,6 +2192,7 @@ impl WgpuRenderer {
             shadow_index_capacity: 0,
             gradient_pipeline,
             analytic_surface: None,
+            frosted_glass:Default::default(),
             gradient_params_buffer,
             gradient_params_bind_group,
             gradient_vertex_buffer: None,
@@ -3245,6 +3252,8 @@ impl WgpuRenderer {
         self.frame_epoch = self.frame_epoch.next();
 
         self.poll_staging_recycles();
+        // HAL385: reuse the existing nonblocking completion maintenance.
+        self.frosted_glass.maintain();
 
         // SPEC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
         // Removes metadata entries whose destruction epoch has matured.
@@ -3275,8 +3284,9 @@ impl WgpuRenderer {
     /// Submits the command buffer to the GPU queue and presents the surface texture.
     /// This replaces direct queue access — the renderer owns all GPU handle interactions.
     pub fn submit_and_present(&self, output: MultiTargetRenderOutput) {
-        self.submit_and_present_with_sdf_custody(output, Vec::new())
-            .expect("empty SDF custody cannot fail submission validation");
+        if let Err(error)=self.submit_and_present_with_sdf_custody(output, Vec::new()) {
+            tracing::error!(?error,"HAL385 output submission refused");
+        }
     }
 
     /// Only the admitted runtime frame owner may supply sampled-generation guards.
@@ -3293,8 +3303,9 @@ impl WgpuRenderer {
         output: MultiTargetRenderOutput,
         reveal: impl FnOnce(),
     ) {
-        self.submit_and_present_startup_with_sdf_custody(output, Vec::new(), reveal)
-            .expect("empty SDF custody cannot fail submission validation");
+        if let Err(error)=self.submit_and_present_startup_with_sdf_custody(output, Vec::new(), reveal) {
+            tracing::error!(?error,"HAL385 startup output submission refused");
+        }
     }
 
     fn submit_and_present_startup_with_sdf_custody(
@@ -3353,8 +3364,9 @@ impl WgpuRenderer {
         companion: Option<spatial_hud::PresentationCompanionUse>,
         before_present: impl FnOnce(),
     ) -> Result<(), SdfImageCustodyError> {
+        let (commands,surface_output)=output.into_submission_parts();
         let submitted =
-            self.submit_frame_command_with_receipt(output.command_buffer, custody, || {
+            self.submit_frame_command_with_receipt(commands, custody, || {
                 if let Some(companion) = companion {
                     companion.retire_submitted(&self.queue);
                 }
@@ -3368,7 +3380,7 @@ impl WgpuRenderer {
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_submission();
         before_present();
-        output.surface_output.present();
+        surface_output.present();
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_presentation();
         Ok(())
@@ -3378,7 +3390,7 @@ impl WgpuRenderer {
     /// Frame owners supply only the exact generations sampled by that command.
     pub(super) fn submit_frame_command_with_sdf_custody(
         &self,
-        command: wgpu::CommandBuffer,
+        command: crate::renderer::frosted_glass::EncodedTargetCommands,
         custody: Vec<SdfImageCpuUse>,
     ) -> Result<Vec<SdfImageSamplingCompletion>, SdfImageCustodyError> {
         self.submit_frame_command_with_receipt(command, custody, || {})
@@ -3386,10 +3398,11 @@ impl WgpuRenderer {
 
     fn submit_frame_command_with_receipt(
         &self,
-        command: wgpu::CommandBuffer,
+        command: crate::renderer::frosted_glass::EncodedTargetCommands,
         mut custody: Vec<SdfImageCpuUse>,
         submitted: impl FnOnce(),
     ) -> Result<Vec<SdfImageSamplingCompletion>, SdfImageCustodyError> {
+        command.validate_submission(&self.queue)?;
         for usage in &custody {
             usage.validate_submission(&self.queue)?;
         }
@@ -3397,7 +3410,7 @@ impl WgpuRenderer {
         for usage in &mut custody {
             usage.begin_submission();
         }
-        self.queue.submit(std::iter::once(command));
+        command.submit(&self.queue)?;
         submitted();
         for usage in custody {
             // An error drops remaining handoffs as Uncertified, never as
@@ -6662,7 +6675,9 @@ impl WgpuRenderer {
         &mut self,
         surface_id: crate::compositor::SurfaceId,
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
-        self.multi_targets.unregister(surface_id).map(|_| ())
+        self.multi_targets.unregister(surface_id)?;
+        self.frosted_glass.retire_surface(surface_id);
+        Ok(())
     }
 
     /// SPEC-HAL-081B: Resize a registered render target.
@@ -6771,7 +6786,7 @@ impl WgpuRenderer {
     pub fn compile_multi(
         &mut self,
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
-    ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
+    ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, crate::renderer::RendererCompileError>
     {
         Ok(self
             .compile_multi_admitted(draw_plan, None, None, |_, _, _| ())?
@@ -6784,7 +6799,7 @@ impl WgpuRenderer {
         &mut self,
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
         surfaces: &std::collections::HashSet<crate::compositor::SurfaceId>,
-    ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
+    ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, crate::renderer::RendererCompileError>
     {
         Ok(self
             .compile_multi_admitted(draw_plan, Some(surfaces), None, |_, _, _| ())?
@@ -6795,7 +6810,7 @@ impl WgpuRenderer {
         &mut self,
         frame: SdfFramePlan,
         surfaces: Option<&std::collections::HashSet<SurfaceId>>,
-    ) -> Result<Option<SdfCompiledFrame>, wgpu::SurfaceError> {
+    ) -> Result<Option<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         let SdfFramePlan { plan, mut custody } = frame;
         let Some((compiled, ())) = self.compile_multi_admitted(
             &plan,
@@ -6819,7 +6834,7 @@ impl WgpuRenderer {
         frame: SdfFramePlan,
         surfaces: Option<&std::collections::HashSet<SurfaceId>>,
         bindings: crate::renderer::custom_render_prepare::FrozenPresentationBindings<'_>,
-    ) -> Result<Option<SdfCompiledFrame>, wgpu::SurfaceError> {
+    ) -> Result<Option<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         if !bindings.has_recorded_companions() {
             return self.compile_sdf_frame(frame, surfaces);
         }
@@ -6901,7 +6916,7 @@ impl WgpuRenderer {
         ) -> C,
     ) -> Result<
         Option<(crate::renderer::compiled_draw_plan::MultiTargetDrawPlan, C)>,
-        wgpu::SurfaceError,
+        crate::renderer::RendererCompileError,
     > {
         use crate::compositor::Contracted;
         use crate::renderer::compiled_draw_plan::{MultiTargetDrawPlan, SurfaceCompiledData};
@@ -6913,6 +6928,7 @@ impl WgpuRenderer {
         use std::collections::HashMap;
 
         // SPEC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
+        self.frosted_glass.begin_preparation();
         // The renderer is execution-only; "should we render" decisions belong
         // in the App layer where InteractionDomains / focus events live.
 
@@ -6929,6 +6945,14 @@ impl WgpuRenderer {
             })
             .collect();
         let required_slots = output_surfaces.len();
+        for surface in &output_surfaces {
+            if draw_plan.surface_data.get(&surface.id).is_some_and(|scene|scene.primitives.iter()
+                .any(|p|matches!(p.data,PrimitiveData::FrostedGlass{..})))
+                && !self.multi_targets.contains(surface.id) {
+                return Err(crate::renderer::frosted_glass::error(surface.id,None,
+                    crate::renderer::FrostedGlassCompileRefusal::TargetUnavailable));
+            }
+        }
         self.ensure_globals_slab_capacity(required_slots);
         // SPEC-HAL-081B / INV-PATH-CLIPS: size each per-target clip slot to the
         // frame's largest clip count (1 fullscreen + that target's path clips) so
@@ -6978,7 +7002,7 @@ impl WgpuRenderer {
                                 capacity = MAX_GRADIENT_PARAMS_PER_FRAME,
                                 "Gradient parameter capacity exceeded before GPU preparation"
                             );
-                            return Err(wgpu::SurfaceError::OutOfMemory);
+                            return Err(wgpu::SurfaceError::OutOfMemory.into());
                         }
                         gradient_params.entry(hash).or_insert(uniform);
                         hashes.push(hash);
@@ -7286,7 +7310,7 @@ impl WgpuRenderer {
                             continue;
                         };
                         if all_analytic_params.len() == CAPACITY {
-                            return Err(wgpu::SurfaceError::OutOfMemory);
+                            return Err(wgpu::SurfaceError::OutOfMemory.into());
                         }
                         let slot = all_analytic_params.len() as u32;
                         let previous =
@@ -7658,12 +7682,20 @@ impl WgpuRenderer {
             let Some(surface_compiled) = surface_data.get_mut(&target.surface_id) else {
                 continue;
             };
+            let last_frost=draw_plan.surface_data.get(&target.surface_id).and_then(|scene|scene.primitives.iter()
+                .filter(|p|matches!(p.data,PrimitiveData::FrostedGlass{..}))
+                .map(|p|p.key.effective_order()).max());
+            let mut incomplete_prefix=false;
             surface_compiled.frame_batches.batches.retain(|batch| {
                 if !matches!(batch.key.pipeline,PipelineId::Image|PipelineId::CanonicalOverNeutral) {
                     return true;
                 }
 
                 let texture_id = batch.key.texture_id;
+                if last_frost.as_ref().is_some_and(|last|batch.key.effective_order()<*last)
+                    && self.validate_image_batch(batch,target.surface_id,sdf_custody).is_err() {
+                    incomplete_prefix=true;return false;
+                }
                 match self.validate_image_batch(batch, target.surface_id, sdf_custody) {
                     Ok(()) => return true,
                     Err(ImageBatchRefusal::PresenceChanged) => {
@@ -7690,6 +7722,10 @@ impl WgpuRenderer {
                     false
                 }
             });
+            if incomplete_prefix {
+                return Err(crate::renderer::frosted_glass::error(target.surface_id,None,
+                    crate::renderer::FrostedGlassCompileRefusal::IncompletePrefix));
+            }
             surface_compiled.frame_batches.overlay_start_batch_idx = surface_compiled
                 .frame_batches
                 .batches
@@ -7704,6 +7740,55 @@ impl WgpuRenderer {
             let text_commands = std::mem::take(&mut surface_compiled.draw_commands);
             surface_compiled.draw_commands =
                 build_surface_draw_commands(&surface_compiled.frame_batches, text_commands);
+        }
+
+        // HAL385: first close every CPU topology and the complete-plan budget;
+        // no frost physical allocation precedes admission of all target plans.
+        let mut frosted_surfaces=HashMap::new();
+        let mut frost_bytes=0u64;
+        for target in &target_descriptors {
+            let Some(scene)=draw_plan.surface_data.get(&target.surface_id) else {continue};
+            if !scene.primitives.iter().any(|p|matches!(p.data,PrimitiveData::FrostedGlass{..})) {continue;}
+            use crate::renderer::frosted_glass::{self,FrostedGlassCompileRefusal as Refusal};
+            let surface=surface_data.get_mut(&target.surface_id).unwrap();
+            if !surface.text_realization().is_prepared_for_output() {
+                return Err(frosted_glass::error(target.surface_id,None,Refusal::IncompletePrefix));
+            }
+            if !frosted_glass::parameters::supported_format(self.surface_format) {
+                return Err(frosted_glass::error(target.surface_id,None,Refusal::UnsupportedFormat));
+            }
+            let features=self.adapter.get_texture_format_features(self.surface_format);
+            let half=self.adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
+            if !features.allowed_usages.contains(wgpu::TextureUsages::COPY_SRC|wgpu::TextureUsages::COPY_DST|wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::RENDER_ATTACHMENT)
+                || !half.allowed_usages.contains(wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::RENDER_ATTACHMENT) {
+                return Err(frosted_glass::error(target.surface_id,None,Refusal::UnsupportedFormat));
+            }
+            let clear=surface.clear_color;
+            if ![clear.r,clear.g,clear.b,clear.a].into_iter().all(|v|v.is_finite() && v>=0.0 && v<=1.0)
+                || [clear.r,clear.g,clear.b].into_iter().any(|v|v>clear.a) {
+                return Err(frosted_glass::error(target.surface_id,None,Refusal::NonPremultipliedClear));
+            }
+            let mut occurrences=Vec::new();
+            for p in &scene.primitives {
+                let node_key=match &p.data {PrimitiveData::FrostedGlass{node_key,..}=>*node_key,_=>None};
+                if let Some(o)=frosted_glass::parameters::occurrence(p,target,self.rounded_clip_aa_radius)
+                    .map_err(|reason|frosted_glass::error(target.surface_id,node_key,reason))? {occurrences.push(o);}
+            }
+            surface.draw_commands.retain(|c|match c {
+                SurfaceDrawCommand::FrostedGlass{ordinal,..}=>occurrences.iter().any(|o|o.ordinal==*ordinal),_=>true});
+            if occurrences.is_empty() {continue;}
+            let plan=frosted_glass::FrostedSurfacePlan::new(draw_plan,&surface.draw_commands,occurrences,target.physical_size,self.surface_format)
+                .map_err(|reason|frosted_glass::error(target.surface_id,None,reason))?;
+            frost_bytes=frost_bytes.checked_add(plan.bytes).unwrap_or(u64::MAX);
+            if frost_bytes>frosted_glass::PLAN_BUDGET {
+                return Err(frosted_glass::error(target.surface_id,plan.occurrences.first().and_then(|o|o.node_key),Refusal::ResourceBudget{required_bytes:frost_bytes,limit_bytes:frosted_glass::PLAN_BUDGET}));
+            }
+            frosted_surfaces.insert(target.surface_id,plan);
+        }
+        for target in &target_descriptors {
+            if let Some(plan)=frosted_surfaces.get(&target.surface_id) {
+                self.frosted_glass.prepare(&self.device,&self.queue,&self.rect_globals_layout,target.surface_id,plan)?;
+            }
         }
 
         // ========================================================================
@@ -7879,6 +7964,7 @@ impl WgpuRenderer {
         let presence = self.loading_presence_frame_uses(&surface_data);
         Ok(Some((
             MultiTargetDrawPlan {
+                frosted_surfaces,
                 presence,
                 preparation,
                 preparation_epoch: self.frame_epoch,
@@ -7958,6 +8044,7 @@ impl WgpuRenderer {
                 PrimitiveData::Shadow { .. } => {} // SPEC-R-013-v2: separate shadow buffers
                 PrimitiveData::GradientRect { .. } => {} // SPEC-R-012-v2: separate gradient buffers
                 PrimitiveData::AnalyticSurface { .. } => {} // HAL386: dedicated bounded buffers
+                PrimitiveData::FrostedGlass {..} => {} // HAL385: graph barrier, no ordinary vertices
                 PrimitiveData::ColorPickerSv { .. } => {} // SPEC-HAL-272: separate SV buffers
                 PrimitiveData::RadialGauge { .. } => {} // SPEC-HAL-278: separate radial gauge buffers
                 PrimitiveData::SdfRect { .. } => {}     // SPEC-R-022: separate SDF rect buffers
@@ -8069,7 +8156,7 @@ impl WgpuRenderer {
         compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
         descriptor: &crate::renderer::render_target::TargetDescriptor,
         view: &wgpu::TextureView,
-    ) -> Option<wgpu::CommandBuffer> {
+    ) -> Option<crate::renderer::frosted_glass::EncodedTargetCommands> {
         self.encode_compiled_target_with_graph(
             compiled,
             descriptor,
@@ -8086,7 +8173,7 @@ impl WgpuRenderer {
         view: &wgpu::TextureView,
         topology: &crate::renderer::render_graph::RenderGraphTopology,
         output: crate::renderer::render_graph::AttachmentHandle,
-    ) -> Option<wgpu::CommandBuffer> {
+    ) -> Option<crate::renderer::frosted_glass::EncodedTargetCommands> {
         use crate::core::scene::Color;
         use crate::renderer::render_graph::{
             FrameConstants, FrameDrawData, PipelineBuffers, RenderGraph, RenderResources,
@@ -8112,6 +8199,8 @@ impl WgpuRenderer {
             .find(|surface| surface.id == surface_id)
             .map(|surface| surface.scene_key)
             .unwrap_or(0);
+        let (topology,output)=compiled.frosted_surfaces.get(&surface_id)
+            .map(|p|(&p.topology,p.output)).unwrap_or((topology,output));
         let mut attachments = HashMap::new();
         attachments.insert(output, view.clone());
         let constants = FrameConstants {
@@ -8131,7 +8220,10 @@ impl WgpuRenderer {
                 a: surface_compiled.clear_color.a as f32,
             },
         };
-        let graph = RenderGraph::compile(topology, constants, attachments);
+        let mut graph = RenderGraph::compile(topology, constants, attachments);
+        let frost_use=if compiled.frosted_surfaces.contains_key(&surface_id) {
+            Some(self.frosted_glass.bind(surface_id,&mut graph.bound_resources)?)
+        } else {None};
         let image_bind_groups: HashMap<u64, &wgpu::BindGroup> = self
             .image_textures
             .iter()
@@ -8212,9 +8304,15 @@ impl WgpuRenderer {
             text_index_buffer: self.text_index_buffer.as_ref(),
         };
 
-        RenderGraph::execute(&graph, &mut encoder, draw_data, render_resources, buffers)
-            .expect("SPEC-HAL-084: RenderGraph execution failed");
-        Some(encoder.finish())
+        if let Err(error)=RenderGraph::execute(&graph, &mut encoder, draw_data, render_resources, buffers) {
+            // The still-unsubmitted encoder has been disposed; its exact use
+            // can now be released through the same command-owning boundary.
+            // An unwinding executor instead leaves its use conservatively
+            // Unconfirmed, never free or falsely completed.
+            crate::renderer::frosted_glass::EncodedTargetCommands::cancel_encoding(encoder,frost_use);
+            panic!("SPEC-HAL-084: RenderGraph execution failed: {error:?}");
+        }
+        Some(crate::renderer::frosted_glass::EncodedTargetCommands::finish(encoder,frost_use,self.queue.clone()))
     }
 
     #[cfg(test)]
@@ -8223,9 +8321,24 @@ impl WgpuRenderer {
         compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
         surface_id: SurfaceId,
         view: &wgpu::TextureView,
-    ) -> Option<wgpu::CommandBuffer> {
+    ) -> Option<crate::renderer::frosted_glass::EncodedTargetCommands> {
         let descriptor = compiled.get_target(surface_id)?;
         self.encode_compiled_target(compiled, descriptor, view)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn submit_compiled_target_for_test(&self,command:crate::renderer::frosted_glass::EncodedTargetCommands) {
+        self.submit_frame_command_with_receipt(command,Vec::new(),|| {}).expect("owned test submission custody");
+    }
+
+    #[cfg(test)]
+    pub(crate) fn frosted_pool_for_test(&mut self)->(u64,u64) {
+        self.frosted_glass.maintain();
+        (self.frosted_glass.allocations,self.frosted_glass.resident_bytes())
+    }
+    #[cfg(test)]
+    pub(crate) fn frosted_pool_states_for_test(&self)->[usize;8] {
+        self.frosted_glass.state_counts()
     }
 
     /// SPEC-HAL-081B: Render multi-target draw plan.
@@ -8245,7 +8358,7 @@ impl WgpuRenderer {
         compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
     ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
         // HAL381 sampled generations require the canonical consuming native
-        // output wrapper. The legacy public output has no lifetime field.
+        // output wrapper. Ordinary outputs do not carry HAL381 presence uses.
         if !compiled.presence.is_empty() {
             tracing::error!("HAL381 output requires canonical frame custody");
             return Vec::new();
@@ -8261,7 +8374,7 @@ impl WgpuRenderer {
             &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
             &crate::renderer::render_target::TargetDescriptor,
             &wgpu::TextureView,
-        ) -> Option<wgpu::CommandBuffer>,
+        ) -> Option<crate::renderer::frosted_glass::EncodedTargetCommands>,
     ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
         use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
 
@@ -8347,15 +8460,11 @@ impl WgpuRenderer {
             let view = surface_output
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            let Some(command_buffer) = encode(self, &compiled, descriptor, &view) else {
+            let Some(commands) = encode(self, &compiled, descriptor, &view) else {
                 continue;
             };
 
-            outputs.push(MultiTargetRenderOutput {
-                surface_id,
-                command_buffer,
-                surface_output,
-            });
+            outputs.push(MultiTargetRenderOutput::from_encoded(surface_id,commands,surface_output));
 
             // guard drops here, releasing the target (INV-RT-007)
         }
@@ -8397,7 +8506,7 @@ impl WgpuRenderer {
             &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
             &crate::renderer::render_target::TargetDescriptor,
             &wgpu::TextureView,
-        ) -> Option<wgpu::CommandBuffer>,
+        ) -> Option<crate::renderer::frosted_glass::EncodedTargetCommands>,
         companion_for_output: impl Fn(SurfaceId) -> Option<spatial_hud::PresentationCompanionUse>,
     ) -> Result<Vec<SdfRenderOutput>, SdfFrameCustodyError> {
         let presence = plan.presence.clone();

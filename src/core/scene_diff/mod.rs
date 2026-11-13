@@ -398,6 +398,7 @@ fn extract_key(node: &SceneNode) -> Option<SceneNodeKey> {
         SceneNode::LuminousContour(n) => n.key(),
         SceneNode::LocalAmbientGlow(n) => n.key(),
         SceneNode::AnalyticSurface(n) => n.key(),
+        SceneNode::FrostedGlass(n) => n.key(),
         SceneNode::Path(n) => n.key,
         SceneNode::ScrollbarV(n) => n.key,
         SceneNode::ScrollbarH(n) => n.key,

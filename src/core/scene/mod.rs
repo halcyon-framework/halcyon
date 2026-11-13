@@ -493,6 +493,7 @@ pub enum SceneNode {
     LuminousContour(LuminousContourNode),
     LocalAmbientGlow(LocalAmbientGlowNode),
     AnalyticSurface(AnalyticSurfaceNode),
+    FrostedGlass(FrostedGlassNode),
     // SPEC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
     /// Arbitrary vector path (filled)
     Path(PathNode),
@@ -541,6 +542,7 @@ impl SceneNode {
             SceneNode::LuminousContour(n) => n.key,
             SceneNode::LocalAmbientGlow(n) => n.key,
             SceneNode::AnalyticSurface(n) => n.key,
+            SceneNode::FrostedGlass(n) => n.key,
             SceneNode::Path(n) => n.key,
             SceneNode::ScrollbarV(n) => n.key,
             SceneNode::ScrollbarH(n) => n.key,
@@ -573,6 +575,7 @@ impl SceneNode {
             SceneNode::LuminousContour(_) => SceneNodeKind::LuminousContour,
             SceneNode::LocalAmbientGlow(_) => SceneNodeKind::LocalAmbientGlow,
             SceneNode::AnalyticSurface(_) => SceneNodeKind::AnalyticSurface,
+            SceneNode::FrostedGlass(_) => SceneNodeKind::FrostedGlass,
             SceneNode::Path(_) => SceneNodeKind::Path,
             SceneNode::ScrollbarV(_) => SceneNodeKind::ScrollbarV,
             SceneNode::ScrollbarH(_) => SceneNodeKind::ScrollbarH,
@@ -1086,6 +1089,23 @@ impl PolylineNode {
         self.z_index = z_index;
         self
     }
+}
+
+/// HAL385: pure current-prefix composition marker, without a captured source.
+#[derive(Debug, Clone)]
+pub struct FrostedGlassNode {
+    rect: RectF,
+    corners: paint::RoundedCorners,
+    appearance: paint::FrostedGlassAppearance,
+    z_index: ZIndex,
+    key: Option<SceneNodeKey>,
+}
+impl FrostedGlassNode {
+    pub const fn rect(&self)->RectF {self.rect}
+    pub const fn corners(&self)->paint::RoundedCorners {self.corners}
+    pub fn appearance(&self)->&paint::FrostedGlassAppearance {&self.appearance}
+    pub const fn z_index(&self)->ZIndex {self.z_index}
+    pub const fn key(&self)->Option<SceneNodeKey> {self.key}
 }
 
 /// HAL386/389: checked material and component-owned geometry, without GPU resources.
@@ -2180,6 +2200,20 @@ impl SceneBuilder {
     }
 
     /// HAL386: final clip and target admission belongs to the composed CPU Build.
+    pub fn push_frosted_glass(&mut self, rect:RectF, corners:paint::RoundedCorners,
+        appearance:&paint::FrostedGlassAppearance, z_index:ZIndex, key:Option<SceneNodeKey>)
+        ->Result<(),paint::FrostedGlassError>
+    {
+        if !appearance.validate_geometry(rect,corners)? {return Ok(());}
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+        self.nodes.push(SceneNode::FrostedGlass(FrostedGlassNode {
+            rect,corners,appearance:appearance.clone(),z_index,key,
+        }));
+        Ok(())
+    }
+
+    /// HAL386: final clip and target admission belongs to the composed CPU Build.
     pub fn push_analytic_surface(
         &mut self,
         rect: RectF,
@@ -2815,6 +2849,10 @@ impl Default for SceneBuilder {
 // ============================================================================
 
 impl PaintSink for SceneBuilder {
+    fn push_frosted_glass(&mut self, rect:RectF, corners:paint::RoundedCorners,
+        appearance:&paint::FrostedGlassAppearance, z_index:ZIndex, key:Option<SceneNodeKey>)
+        ->Result<(),paint::FrostedGlassError>
+    { SceneBuilder::push_frosted_glass(self,rect,corners,appearance,z_index,key) }
     fn push_local_ambient_glow(
         &mut self,
         rect: RectF,

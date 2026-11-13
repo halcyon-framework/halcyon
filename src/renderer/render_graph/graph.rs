@@ -46,6 +46,7 @@ impl RenderGraph {
         attachments: HashMap<AttachmentHandle, wgpu::TextureView>,
     ) -> CompiledGraph<'a> {
         let bound_resources = BoundResources {
+            frosted:None,
             attachments,
             buffers: HashMap::new(),
         };

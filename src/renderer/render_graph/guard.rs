@@ -244,6 +244,7 @@ mod tests {
 
         // Exhaustive destructuring - compile fails if fields added/removed
         let BoundResources {
+            frosted: _,
             attachments: _,
             buffers: _,
         } = resources;

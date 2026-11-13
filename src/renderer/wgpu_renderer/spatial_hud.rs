@@ -172,7 +172,7 @@ impl CompiledHudFrame {
         compiled: &MultiTargetDrawPlan,
         descriptor: &TargetDescriptor,
         view: &wgpu::TextureView,
-    ) -> Option<wgpu::CommandBuffer> {
+    ) -> Option<crate::renderer::frosted_glass::EncodedTargetCommands> {
         if let Some(target) = self.target(descriptor.surface_id) {
             renderer.encode_compiled_target_with_graph(
                 compiled,
@@ -211,7 +211,24 @@ impl WgpuRenderer {
         frame: SdfFramePlan,
         surfaces: Option<&HashSet<SurfaceId>>,
         bindings: FrozenPresentationBindings<'_>,
-    ) -> Result<Option<SdfCompiledFrame>, wgpu::SurfaceError> {
+    ) -> Result<Option<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
+        for record in bindings.recorded(self.frame_counter()) {
+            if !surfaces.is_none_or(|ids|ids.contains(&record.surface)) {continue;}
+            let Some(size)=self.multi_targets.configured_size_px(record.surface) else {continue};
+            if !self.multi_targets.has_active_extent(record.surface) {continue;}
+            let Some(scale)=self.multi_targets.scale_factor(record.surface) else {continue};
+            let target=crate::renderer::render_target::TargetDescriptor{surface_id:record.surface,physical_size:size,
+                logical_size:(size.0 as f32/scale,size.1 as f32/scale),scale_factor:scale,globals_offset:0,path_clips_offset:0};
+            if let Some(scene)=frame.plan.surface_data.get(&record.surface) {
+                for p in &scene.primitives {
+                    if crate::renderer::frosted_glass::parameters::occurrence(p,&target,self.rounded_clip_aa_radius)
+                        .map_err(|reason|crate::renderer::frosted_glass::error(record.surface,None,reason))?.is_some() {
+                        return Err(crate::renderer::frosted_glass::error(record.surface,None,
+                            crate::renderer::FrostedGlassCompileRefusal::UnsupportedCompanionGraph));
+                    }
+                }
+            }
+        }
         let SdfFramePlan { plan, mut custody } = frame;
         let sdf_custody = (!custody.is_empty()).then_some(&custody);
         let mut companions = CompiledHudFrame::default();
@@ -554,7 +571,7 @@ impl WgpuRenderer {
         frame: &SdfCompiledFrame,
         surface: SurfaceId,
         view: &wgpu::TextureView,
-    ) -> Option<wgpu::CommandBuffer> {
+    ) -> Option<crate::renderer::frosted_glass::EncodedTargetCommands> {
         let descriptor = frame.plan.get_target(surface)?;
         match &frame.companions {
             Some(companions) => companions.encode(self, &frame.plan, descriptor, view),

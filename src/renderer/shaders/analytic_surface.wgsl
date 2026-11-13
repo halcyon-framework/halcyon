@@ -57,52 +57,7 @@ fn ancestor_coverage(position: vec4<f32>) -> f32 {
     return coverage;
 }
 fn luminance(c: vec3<f32>) -> f32 { return dot(c,vec3(0.2126,0.7152,0.0722)); }
-// HAL387 §7.3: exact box integral of the bilinear lattice reconstruction.
-fn micrograin_cdf(z: f32) -> f32 {
-    if z <= -1.0 { return 0.0; }
-    if z < 0.0 { return 0.5*(z+1.0)*(z+1.0); }
-    if z < 1.0 { return 1.0-0.5*(1.0-z)*(1.0-z); }
-    return 1.0;
-}
-fn micrograin_lattice(index: vec2<i32>, seed: u32) -> f32 {
-    var h=(bitcast<u32>(index.x)*0x9e3779b9u) ^
-        (bitcast<u32>(index.y)*0x85ebca6bu) ^ seed;
-    h=(h ^ (h >> 16u))*0x7feb352du;
-    h=(h ^ (h >> 15u))*0x846ca68bu;
-    h=h ^ (h >> 16u);
-    return f32(h >> 8u)*(2.0/16777215.0)-1.0;
-}
-fn micrograin_field(local_physical: vec2<f32>) -> f32 {
-    let s=material.micrograin.x;
-    let q=local_physical/s;
-    let whole=floor(q);
-    let base=vec2<i32>(whole);
-    let fraction=q-whole;
-    let half_width=0.5/s;
-    var wx: vec4<f32>;
-    var wy: vec4<f32>;
-    for (var j=0u; j<4u; j++) {
-        let index=f32(j)-1.0;
-        wx[j]=s*(micrograin_cdf(fraction.x+half_width-index)-micrograin_cdf(fraction.x-half_width-index));
-        wy[j]=s*(micrograin_cdf(fraction.y+half_width-index)-micrograin_cdf(fraction.y-half_width-index));
-    }
-    var sum=0.0;
-    for (var j=0u; j<4u; j++) {
-        for (var k=0u; k<4u; k++) {
-            sum+=wx[j]*wy[k]*micrograin_lattice(base+vec2<i32>(i32(j)-1,i32(k)-1),material.micrograin_seed.x);
-        }
-    }
-    let normalization=dot(wx,vec4(1.0))*dot(wy,vec4(1.0));
-    return clamp(sum/normalization,-1.0,1.0);
-}
-fn micrograin_encode(x: f32) -> f32 {
-    if x <= 0.0031308 { return 12.92*x; }
-    return 1.055*pow(x,1.0/2.4)-0.055;
-}
-fn micrograin_decode(x: f32) -> f32 {
-    if x <= 0.04045 { return x/12.92; }
-    return pow((x+0.055)/1.055,2.4);
-}
+// HAL387 arithmetic is shared by the analytic face and HAL385 tint.
 // RGB is face radiance; w is the independent directional rim gate.
 fn illuminate(light: Light, uv: vec2<f32>, normal: vec3<f32>, base: vec3<f32>) -> vec4<f32> {
     let delta=uv-light.center_radius.xy;
@@ -162,16 +117,7 @@ fn illuminate(light: Light, uv: vec2<f32>, normal: vec3<f32>, base: vec3<f32>) -
     }
     surface=surface/max(1.0,max(surface.r,max(surface.g,surface.b)));
     if material.micrograin.y > 0.0 {
-        let maximum=max(surface.r,max(surface.g,surface.b));
-        let y=luminance(surface);
-        // Bypass before the field/transfer; never divide by subnormal luminance.
-        if maximum > 0.0 && y > 0.0 {
-            let noise=micrograin_field((input.world-material.rect.xy)*scale);
-            let y2=micrograin_decode(clamp(micrograin_encode(y)+noise*material.micrograin.y,0.0,1.0));
-            let normalized=surface/maximum;
-            let perturbed=normalized*(y2/luminance(normalized));
-            surface=perturbed/max(1.0,max(perturbed.r,max(perturbed.g,perturbed.b)));
-        }
+        surface=micrograin_color(surface,(input.world-material.rect.xy)*scale,material.micrograin.xy,material.micrograin_seed.x);
     }
     let weight=edge*material.optics.z*material.rim.a*clamp(a.w+b.w,0.0,1.0);
     var color=surface;

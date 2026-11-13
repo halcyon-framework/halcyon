@@ -3236,7 +3236,7 @@ fn read_surface_pixels(
     renderer: &WgpuRenderer,
     w: u32,
     h: u32,
-    encode: impl FnOnce(&wgpu::TextureView) -> Option<wgpu::CommandBuffer>,
+    encode: impl FnOnce(&wgpu::TextureView) -> Option<crate::renderer::frosted_glass::EncodedTargetCommands>,
 ) -> Vec<[u8; 4]> {
     let gpu = renderer.gpu_resources();
     let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -3283,7 +3283,8 @@ fn read_surface_pixels(
             depth_or_array_layers: 1,
         },
     );
-    gpu.queue.submit([render, copy.finish()]);
+    renderer.submit_compiled_target_for_test(render);
+    gpu.queue.submit([copy.finish()]);
     let (send, receive) = std::sync::mpsc::channel();
     buffer
         .slice(..)
@@ -20303,7 +20304,8 @@ fn render_compiled_surface_center_pixel(
             depth_or_array_layers: 1,
         },
     );
-    gpu.queue.submit([render, copy.finish()]);
+    renderer.submit_compiled_target_for_test(render);
+    gpu.queue.submit([copy.finish()]);
 
     let done = Arc::new(AtomicBool::new(false));
     let succeeded = Arc::new(AtomicBool::new(false));

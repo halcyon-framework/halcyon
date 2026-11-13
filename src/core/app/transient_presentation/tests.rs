@@ -291,7 +291,7 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
         let commands = renderer
             .encode_compiled_target_for_test(&compiled, surface, &view)
             .expect("complete Exchange command buffer");
-        renderer.queue().submit(std::iter::once(commands));
+        renderer.submit_compiled_target_for_test(commands);
         assert!(device.poll(wgpu::PollType::Wait).is_ok());
         assert!(pollster::block_on(device.pop_error_scope()).is_none());
         renderer.advance_frame();

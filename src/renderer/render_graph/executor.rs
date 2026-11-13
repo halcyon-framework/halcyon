@@ -267,6 +267,7 @@ pub struct PipelineBuffers<'a> {
 /// Pass executors can look up bound textures/buffers by handle.
 /// They cannot create, modify, or retain these resources.
 pub struct BoundResources {
+    pub(crate) frosted: Option<crate::renderer::frosted_glass::backing::FrostedPassResources>,
     /// Bound texture views by attachment handle.
     pub(crate) attachments: HashMap<AttachmentHandle, wgpu::TextureView>,
     /// Bound buffers by buffer handle.
@@ -277,6 +278,7 @@ impl BoundResources {
     /// Create empty bound resources.
     pub fn new() -> Self {
         Self {
+            frosted:None,
             attachments: HashMap::new(),
             buffers: HashMap::new(),
         }

@@ -133,6 +133,8 @@ fn main() {
             SceneNode::Polyline(_) => "Polyline",
             SceneNode::LuminousContour(_) => "LuminousContour",
             SceneNode::LocalAmbientGlow(_) => "LocalAmbientGlow",
+            SceneNode::AnalyticSurface(_) => "AnalyticSurface",
+            SceneNode::FrostedGlass(_) => "FrostedGlass",
             SceneNode::Rect(_) => "Rect",
             SceneNode::BorderRect(_) => "BorderRect",
             SceneNode::RoundedRect(_) => "RoundedRect",

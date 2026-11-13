@@ -1863,6 +1863,330 @@ fn render_scene_at_scale(
     read_compiled_surface(renderer, &compiled, surface_id).expect("complete SPEC-HAL-359 surface")
 }
 
+#[cfg(target_os="macos")]
+#[test]
+fn frosted_glass_real_metal_current_prefix_gaussian_and_replacement_1x_2x() {
+    use crate::core::paint::{Color as PaintColor,FrostedGlassAppearance,RoundedCorners as Corners};
+    use crate::core::text_engine::TextEngine;
+    use std::sync::Arc;
+    let root=std::env::temp_dir();
+    let evidence=root.join(format!("hal385-metal-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()));
+    std::fs::create_dir_all(&evidence).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&evidence,std::fs::Permissions::from_mode(0o700)).unwrap();
+    for scale in [1.0_f32,2.0] {
+        let (mut renderer,compositor,id)=setup_with_size_and_scale(72,56,scale).expect("HAL385 actual Metal adapter required");
+        let info=renderer.gpu_resources().adapter.get_info();assert_eq!(info.backend,wgpu::Backend::Metal);
+        let mut background=SceneBuilder::new();
+        renderer.register_image_rgba8_srgb(385_001,2,2,&[255,30,100,255,30,200,240,255,10,240,60,255,220,190,10,255]);
+        background.push_rect(RectF::new(0.0,0.0,72.0,56.0),Color::from_linear(0.08,0.15,0.23,0.7),0,None);
+        for i in 0..24 {background.push_rect(RectF::new(i as f32*3.0,0.0,1.5,56.0),
+            if i%2==0 {Color::from_linear(0.8,0.2,0.05,0.75)} else {Color::from_linear(0.03,0.65,0.8,0.6)},1,None);}
+        background.push_circle(Point::new(19.0,24.0),8.0,Color::from_linear(0.4,0.8,0.2,0.8),2,None);
+        background.push_image(RectF::new(35.0,10.0,22.0,19.0),385_001,RectF::new(0.0,0.0,1.0,1.0),Color::WHITE,2,None);
+        renderer.text_engine_mut().set_scale(scale);
+        let run=renderer.text_engine_mut().shape("Lower",10.0);
+        renderer.text_engine_mut().draw(&run,9.0,17.0,PaintColor::WHITE,3,&mut background);
+        let background:Arc<[crate::core::scene::SceneNode]>=Arc::from(background.build().root);
+        let mut leaf=SceneBuilder::new();
+        let first=FrostedGlassAppearance::try_new(2.25,PaintColor::from_linear(0.1,0.2,0.3,0.6),0.72).unwrap();
+        let first_rect=RectF::new(8.5,7.5,35.0,29.0);
+        let corners=Corners{tl:8.0,tr:2.0,bl:4.0,br:0.0};
+        leaf.push_frosted_glass(first_rect,corners,&first,10,Some(crate::core::scene_identity::SceneNodeKey::new(385))).unwrap();
+        let second=FrostedGlassAppearance::try_new(0.75,PaintColor::from_linear(0.3,0.1,0.06,0.5),0.8).unwrap();
+        let second_rect=RectF::new(30.0,19.0,28.0,27.0);
+        leaf.push_frosted_glass(second_rect,Corners::uniform(3.0),&second,11,None).unwrap();
+        let local:Arc<[crate::core::scene::SceneNode]>=Arc::from(leaf.build().root);let original=local.clone();
+        let scene=|glass:bool,shift:f32| {
+            let mut s=SceneBuilder::new();s.push_retained_fragment(background.clone());
+            if shift>0.0 {s.push_rect(RectF::new(17.0,8.0,18.0,34.0),Color::from_linear(0.7,0.03,0.1,1.0),4,None);}
+            if glass {s.push_retained_fragment(local.clone());}
+            let mut scene=s.build();scene.clear_color=Color::TRANSPARENT;scene
+        };
+        let width=(72.0*scale) as usize;let height=(56.0*scale) as usize;
+        let mut last=None;
+        for shift in [0.0,1.0,0.0] {
+            let base=render_scene_at_scale(&mut renderer,&compositor,id,scene(false,shift),scale);
+            let mut expected:Vec<[f64;4]>=base.chunks_exact(4).map(|p|[
+                frost_decode(f64::from(p[0])/255.0),frost_decode(f64::from(p[1])/255.0),frost_decode(f64::from(p[2])/255.0),f64::from(p[3])/255.0]).collect();
+            frost_cpu_oracle(&mut expected,width,height,scale,first_rect,corners,&first);
+            frost_cpu_oracle(&mut expected,width,height,scale,second_rect,Corners::uniform(3.0),&second);
+            let pixels=render_scene_at_scale(&mut renderer,&compositor,id,scene(true,shift),scale);
+            let mut max_error=0i16;
+            for (actual,expected) in pixels.chunks_exact(4).zip(&expected) {
+                for channel in 0..4 {
+                    let e=if channel==3 {expected[channel]}else{frost_encode(expected[channel])};
+                    let code=(e.clamp(0.0,1.0)*255.0).round() as i16;
+                    max_error=max_error.max((i16::from(actual[channel])-code).abs());
+                }
+                let decoded=[frost_decode(actual[0] as f64/255.0),frost_decode(actual[1] as f64/255.0),frost_decode(actual[2] as f64/255.0)];
+                assert!(decoded.into_iter().all(|v|v<=actual[3] as f64/255.0+0.008),"premultiplied output including quantization");
+            }
+            assert!(max_error<=2,"HAL385 independent Gaussian/half-float/replacement oracle: DPR={scale} max_error={max_error} codes");
+            assert_ne!(pixels,base,"genuine positive blur is not an opaque tint or identity");
+            if shift==1.0 {assert_ne!(last.as_ref().unwrap(),&pixels,"unchanged local glass Arc reads the CURRENT changed prefix");}
+            else if let Some(prior)=&last {assert_eq!(prior,&pixels,"restored source reproduces deterministic output");}
+            if shift==0.0 && last.is_none() {last=Some(pixels.clone());}
+            assert!(Arc::ptr_eq(&local,&original));
+            println!("HAL385_METAL adapter={} backend={:?} DPR={scale} size={width}x{height} shift={shift} max_encoded_error={max_error} pool={:?}",info.name,info.backend,renderer.frosted_pool_for_test());
+            if shift==0.0 {
+                let name=format!("frost-{scale}x");
+                std::fs::write(evidence.join(format!("{name}.rgba")),&pixels).unwrap();
+                let mut ppm=format!("P6\n{width} {height}\n255\n").into_bytes();for p in pixels.chunks_exact(4){ppm.extend_from_slice(&p[..3]);}
+                std::fs::write(evidence.join(format!("{name}.ppm")),ppm).unwrap();
+            }
+        }
+        let warmed=renderer.frosted_pool_for_test();
+        for _ in 0..3 {let _=render_scene_at_scale(&mut renderer,&compositor,id,scene(true,0.0),scale);}
+        assert_eq!(renderer.frosted_pool_for_test(),warmed,"completed warmed workload must stabilize physical allocations and residency");
+        // An unchanged sigma-zero/transmission-one request is byte-identical.
+        let mut identity=SceneBuilder::new();identity.push_retained_fragment(background.clone());
+        identity.push_frosted_glass(first_rect,corners,&FrostedGlassAppearance::try_new(0.0,PaintColor::WHITE,1.0).unwrap(),10,None).unwrap();
+        let mut identity=identity.build();identity.clear_color=Color::TRANSPARENT;
+        assert_eq!(render_scene_at_scale(&mut renderer,&compositor,id,identity,scale),render_scene_at_scale(&mut renderer,&compositor,id,scene(false,0.0),scale));
+        let grain=crate::core::paint::SurfaceMicrograin::try_new(1.5,2.0/255.0,387).unwrap();
+        for (sigma,transmission,alpha,grain) in [(0.0,0.0,0.0,None),(0.0,0.0,0.5,None),(0.0,0.0,1.0,None),(24.0,1.0,0.0,None),(2.25,0.4,0.6,Some(grain))] {
+            let material=FrostedGlassAppearance::try_new(sigma,PaintColor::from_linear(0.07,0.2,0.12,alpha),transmission).unwrap().with_micrograin(grain);
+            let base=render_scene_at_scale(&mut renderer,&compositor,id,scene(false,0.0),scale);
+            let mut expected:Vec<_>=base.chunks_exact(4).map(|p|[frost_decode(p[0] as f64/255.0),frost_decode(p[1] as f64/255.0),frost_decode(p[2] as f64/255.0),p[3] as f64/255.0]).collect();
+            frost_cpu_oracle(&mut expected,width,height,scale,first_rect,corners,&material);
+            let mut s=SceneBuilder::new();s.push_retained_fragment(background.clone());
+            s.push_frosted_glass(first_rect,corners,&material,10,None).unwrap();
+            let mut s=s.build();s.clear_color=Color::TRANSPARENT;
+            let output=render_scene_at_scale(&mut renderer,&compositor,id,s,scale);
+            let mut worst=0;
+            for (px,e) in output.chunks_exact(4).zip(expected) {for ch in 0..4 {
+                let code=((if ch==3 {e[ch]}else{frost_encode(e[ch])}).clamp(0.0,1.0)*255.0).round() as i16;
+                worst=worst.max((px[ch] as i16-code).abs());
+            }}
+            assert!(worst<=2,"HAL385 sigma={sigma} alpha={alpha} transmission={transmission} DPR={scale} max_error={worst}");
+            println!("HAL385_METAL controls sigma={sigma} radius={} alpha={alpha} transmission={transmission} grain={} DPR={scale} max_encoded_error={worst}",(sigma*scale*3.0).ceil(),grain.is_some());
+        }
+        // Same admitted native run above the markers. The existing LCD shader's
+        // alpha is max(channel coverage), not a claim of equal RGB coverage.
+        // Bound OVER by the actual foreground reference's 8-bit quantization.
+        let mut sharp=SceneBuilder::new();
+        let run=renderer.text_engine_mut().shape("Sharp",12.0);
+        renderer.text_engine_mut().draw(&run,12.0,12.0,PaintColor::WHITE,30,&mut sharp);
+        let sharp:Arc<[crate::core::scene::SceneNode]>=Arc::from(sharp.build().root);
+        let mut text_only=SceneBuilder::new();text_only.push_retained_fragment(sharp.clone());
+        let mut text_only=text_only.build();text_only.clear_color=Color::TRANSPARENT;
+        let glyphs=render_scene_at_scale(&mut renderer,&compositor,id,text_only,scale);
+        let smooth=render_scene_at_scale(&mut renderer,&compositor,id,scene(true,0.0),scale);
+        let mut composed=SceneBuilder::new();composed.push_retained_fragment(background.clone());
+        composed.push_retained_fragment(local.clone());composed.push_retained_fragment(sharp);
+        let mut composed=composed.build();composed.clear_color=Color::TRANSPARENT;
+        let composed=render_scene_at_scale(&mut renderer,&compositor,id,composed,scale);
+        let mut cores=0;
+        for ((glyph,base),output) in glyphs.chunks_exact(4).zip(smooth.chunks_exact(4)).zip(composed.chunks_exact(4)) {
+            let alpha_lo=((f64::from(glyph[3])-0.5)/255.0).max(0.0);
+            let alpha_hi=((f64::from(glyph[3])+0.5)/255.0).min(1.0);
+            for ch in 0..3 {
+                let low=frost_decode(((f64::from(glyph[ch])-0.5)/255.0).max(0.0));
+                let high=frost_decode(((f64::from(glyph[ch])+0.5)/255.0).min(1.0));
+                let b=frost_decode(f64::from(base[ch])/255.0);
+                let lower=frost_encode((low+b*(1.0-alpha_hi)).clamp(0.0,1.0))*255.0;
+                let upper=frost_encode((high+b*(1.0-alpha_lo)).clamp(0.0,1.0))*255.0;
+                assert!(f64::from(output[ch])+1.0>=lower && f64::from(output[ch])-1.0<=upper,
+                    "sharp foreground OVER (including LCD and terminal quantization), not blurred source: glyph={glyph:?} base={base:?} output={output:?} channel={ch} interval={lower}..{upper}");
+            }
+            if glyph[3]==255 {cores+=1;}
+        }
+        assert!(cores>0,"actual native font produced sharp opaque foreground ink");
+        println!("HAL385_METAL sharp_foreground DPR={scale} opaque_core_pixels={cores}");
+    }
+    println!("HAL385_METAL evidence={}",evidence.display());
+}
+
+#[cfg(target_os="macos")]
+#[test]
+fn frosted_glass_real_metal_inherited_mask_retention_targets_and_refusals() {
+    use crate::core::paint::{Color as PaintColor,FrostedGlassAppearance,RoundedCorners as Corners};
+    use crate::renderer::{RendererCompileError,FrostedGlassCompileRefusal};
+    use crate::renderer::draw_plan_builder::{DrawPlanBuildError,FrostedGlassBuildRefusal};
+    use std::sync::Arc;
+    for scale in [1.0_f32,2.0] {
+        let (mut renderer,mut compositor,id)=setup_with_size_and_scale(72,56,scale).expect("actual Metal required");
+        let material=FrostedGlassAppearance::try_new(1.5,PaintColor::from_linear(0.75,0.12,0.05,1.0),0.0).unwrap();
+        let mut leaf=SceneBuilder::new();leaf.push_frosted_glass(RectF::new(0.0,0.0,72.0,56.0),Corners::uniform(0.0),&material,10,None).unwrap();
+        let local:Arc<[crate::core::scene::SceneNode]>=Arc::from(leaf.build().root);let original=local.clone();
+        let make=|color:Color,outer:f32,inner:f32| {
+            let mut b=SceneBuilder::new();b.push_rect(RectF::new(0.0,0.0,72.0,56.0),color,0,None);
+            b.begin_clip(RectF::new(4.0,4.0,64.0,48.0),Some(crate::core::scene::RoundedCorners::uniform(outer)));
+            b.begin_clip(RectF::new(8.0,5.0,55.0,46.0),Some(crate::core::scene::RoundedCorners::uniform(inner)));
+            b.push_retained_fragment(local.clone());b.end_clip();b.end_clip();b.build()
+        };
+        let source=Color::from_linear(0.1,0.6,0.25,1.0);
+        let mut reference=None;
+        let mut builder=DrawPlanBuilder::new();let mut cache=MeshCache::new();
+        for (outer,inner) in [(12.0,0.0),(12.0,4.0),(0.0,0.0),(12.0,0.0)] {
+            let result=builder.build_multi(&HashMap::from([(id,make(source,outer,inner))]),compositor.snapshot_multi(),&mut cache,|_|scale,0);
+            if inner>0.0 {
+                assert!(matches!(result,Err(DrawPlanBuildError::FrostedGlass{reason:FrostedGlassBuildRefusal::UnsupportedClip{depth:2},..})));continue;
+            }
+            let compiled=renderer.compile_multi(&result.unwrap()).unwrap().unwrap();
+            let pixels=read_compiled_surface(&renderer,&compiled,id).unwrap();
+            let width=(72.0*scale) as usize;let height=(56.0*scale) as usize;
+            let mut worst=0;
+            for y in 0..height {for x in 0..width {
+                let px=(x as f64+0.5)/scale as f64;let py=(y as f64+0.5)/scale as f64;
+                let mut m=0.0;
+                if px>=8.0 && px<63.0 && py>=5.0 && py<51.0 {
+                    m=1.0;
+                    if outer>0.0 {
+                        let local=(px-4.0,py-4.0);let r=outer as f64;
+                        let center=if local.0<r && local.1<r {Some((r,r))}
+                            else if local.0>64.0-r && local.1<r {Some((64.0-r,r))}
+                            else if local.0<r && local.1>48.0-r {Some((r,48.0-r))}
+                            else if local.0>64.0-r && local.1>48.0-r {Some((64.0-r,48.0-r))}else{None};
+                        if let Some(center)=center {let u=((local.0-center.0).hypot(local.1-center.1)-r).clamp(0.0,1.0);m=1.0-u*u*(3.0-2.0*u);}
+                    }
+                }
+                let tint=material.tint();let a=[source.r as f64,source.g as f64,source.b as f64];let b=[tint.r as f64,tint.g as f64,tint.b as f64];
+                for ch in 0..3 {
+                    // Source really resides in the 8-bit target before capture.
+                    let base=frost_decode((frost_encode(a[ch])*255.0).round()/255.0);
+                    let expected=(frost_encode((1.0-m)*base+m*b[ch])*255.0).round() as i16;
+                    worst=worst.max((i16::from(pixels[(y*width+x)*4+ch])-expected).abs());
+                }
+                assert_eq!(pixels[(y*width+x)*4+3],255);
+            }}
+            assert!(worst<=2,"original rounded parent survives inner rectangular intersection, once: DPR={scale} outer={outer} error={worst}");
+            if outer>0.0 {if let Some(ref old)=reference {assert_eq!(old,&pixels);}else{reference=Some(pixels);}}
+            assert!(Arc::ptr_eq(&local,&original));
+            println!("HAL385_MASK DPR={scale} outer={outer} inner={inner} max_encoded_error={worst}");
+        }
+        let second=compositor.create_surface(1,RectF::new(0.0,0.0,72.0,56.0),SceneKey::BASE);
+        renderer.register_headless_render_target(second,((72.0*scale) as u32,(56.0*scale) as u32),scale).unwrap();
+        let blue=Color::from_linear(0.03,0.1,0.8,1.0);
+        let plan=builder.build_multi(&HashMap::from([(id,make(source,12.0,0.0)),(second,make(blue,12.0,0.0))]),compositor.snapshot_multi(),&mut cache,|_|scale,0).unwrap();
+        let compiled=renderer.compile_multi(&plan).unwrap().unwrap();
+        let first_pixels=read_compiled_surface(&renderer,&compiled,id).unwrap();
+        let second_pixels=read_compiled_surface(&renderer,&compiled,second).unwrap();
+        assert_ne!(first_pixels,second_pixels,"same ordinal on two surfaces has isolated backing and prefix");
+        let allocations=renderer.frosted_pool_for_test().0;
+        let large=compositor.create_surface(2,RectF::new(0.0,0.0,8192.0,8192.0),SceneKey::BASE);
+        renderer.register_headless_render_target(large,(8192,8192),1.0).unwrap();
+        let plan=builder.build_multi(&HashMap::from([(large,make(source,12.0,0.0))]),compositor.snapshot_multi(),&mut cache,|_|1.0,0).unwrap();
+        assert!(matches!(renderer.compile_multi(&plan),Err(RendererCompileError::FrostedGlass{reason:FrostedGlassCompileRefusal::ResourceBudget{limit_bytes:268435456,..},..})),"budget refusal precedes backing allocation");
+        assert_eq!(renderer.frosted_pool_for_test().0,allocations);
+        renderer.unregister_render_target(large).unwrap();
+        compositor.destroy_surface(large);
+        renderer.register_image_rgba8_srgb(385_099,1,1,&[255,255,255,255]);
+        let mut missing=SceneBuilder::new();missing.push_image(RectF::new(0.0,0.0,72.0,56.0),385_099,RectF::new(0.0,0.0,1.0,1.0),Color::WHITE,0,None);
+        missing.push_retained_fragment(local.clone());
+        let plan=builder.build_multi(&HashMap::from([(id,missing.build())]),compositor.snapshot_multi(),&mut cache,|_|scale,0).unwrap();
+        renderer.unregister_image(385_099);
+        assert!(matches!(renderer.compile_multi(&plan),Err(RendererCompileError::FrostedGlass{reason:FrostedGlassCompileRefusal::IncompletePrefix,..})),"withdrawn lower Image cannot become a silently incomplete blurred prefix");
+    }
+}
+
+#[cfg(target_os="macos")]
+#[test]
+fn frosted_glass_raw_command_replacement_retains_unconfirmed_backing() {
+    use crate::core::paint::{FrostedGlassAppearance,RoundedCorners as Corners,Color as PaintColor};
+    let (mut renderer,compositor,id)=setup_with_size_and_scale(40,32,1.0).expect("actual Metal required");
+    let mut scene=SceneBuilder::new();
+    scene.push_frosted_glass(RectF::new(1.0,1.0,30.0,24.0),Corners::uniform(2.0),
+        &FrostedGlassAppearance::try_new(1.0,PaintColor::WHITE,0.8).unwrap(),10,None).unwrap();
+    let plan=DrawPlanBuilder::new().build_multi(&HashMap::from([(id,scene.build())]),compositor.snapshot_multi(),
+        &mut MeshCache::new(),|_|1.0,0).unwrap();
+    let compiled=renderer.compile_multi(&plan).unwrap().unwrap();
+    let gpu=renderer.gpu_resources();
+    let target=gpu.device.create_texture(&wgpu::TextureDescriptor{label:Some("HAL385 command provenance negative"),
+        size:wgpu::Extent3d{width:40,height:32,depth_or_array_layers:1},mip_level_count:1,sample_count:1,
+        dimension:wgpu::TextureDimension::D2,format:gpu.format,usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[]});
+    let original=renderer.encode_compiled_target_for_test(&compiled,id,&target.create_view(&Default::default())).unwrap();
+    let before=renderer.frosted_pool_for_test();
+    // The original public-field mem::replace attack is now a compile-fail
+    // boundary. Complete unrelated B through the same sealed submission owner
+    // while keeping A, then exercise the explicit consuming raw-export threat.
+    let replacement=gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("HAL385 replacement empty command")}).finish();
+    renderer.submit_compiled_target_for_test(crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(replacement));
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    let successor=renderer.compile_multi(&plan).unwrap().unwrap();
+    let after=renderer.frosted_pool_for_test();
+    println!("HAL385_COMMAND_PROVENANCE original_still_owned=true original_submitted=false replacement_completed=true before={before:?} after={after:?}");
+    assert!(after.0>before.0,"INV-385-CUSTODY: completion of a replaced empty command must not release/reuse the original still-owned unsubmitted command's backing");
+    assert_eq!(renderer.frosted_pool_states_for_test()[2],1,"A remains encoded and held");
+    let cancelled=gpu.device.create_command_encoder(&Default::default()).finish();
+    drop(crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(cancelled));
+    assert_eq!(renderer.frosted_pool_states_for_test()[2],1,"cancelling unrelated B cannot cancel A");
+    let raw_original=original.into_raw();
+    assert_eq!(renderer.frosted_pool_states_for_test()[6],1,"raw export quarantines before extraction");
+    let reconstructed=gpu.device.create_command_encoder(&Default::default()).finish();
+    renderer.submit_compiled_target_for_test(crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(reconstructed));
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    assert_eq!(renderer.frosted_pool_states_for_test()[6],1);
+    // Even rewrapping and genuinely submitting original raw A has no reusable
+    // custody authority. Its exported entry remains charged, never reattached.
+    renderer.submit_compiled_target_for_test(crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(raw_original));
+    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    assert_eq!(renderer.frosted_pool_states_for_test()[6],1,"late actual raw completion cannot reauthenticate an exported lease");
+    let final_plan=renderer.compile_multi(&plan).unwrap().unwrap();
+    assert_eq!(renderer.frosted_pool_for_test(),after);
+    assert_eq!(renderer.frosted_pool_states_for_test()[6],1);
+    let exported_then_dropped=renderer.encode_compiled_target_for_test(&final_plan,id,&target.create_view(&Default::default())).unwrap().into_raw();
+    drop(exported_then_dropped);
+    assert_eq!(renderer.frosted_pool_states_for_test()[6],2,"dropping a second raw export cannot recover its authority either");
+    let protected=renderer.compile_multi(&plan).unwrap().unwrap();
+    let charged=renderer.frosted_pool_for_test();
+    assert!(charged.0>after.0 && charged.1>after.1,"both actual exported backings stay charged and unavailable");
+    println!("HAL385_SEALED_EXPORT late_raw_submit_reauthenticates=false raw_drop_reclaims=false original_unconfirmed=2 before={before:?} held_after_unrelated={after:?} after_two_exports={charged:?}");
+    drop(protected);drop(final_plan);drop(successor);
+}
+
+fn frost_decode(v:f64)->f64 {if v<=0.04045 {v/12.92}else{((v+0.055)/1.055).powf(2.4)}}
+fn frost_encode(v:f64)->f64 {if v<=0.0031308 {12.92*v}else{1.055*v.powf(1.0/2.4)-0.055}}
+fn frost_half(v:f64)->f64 {
+    if v==0.0 {return v;}
+    let step=2.0_f64.powf(v.abs().log2().floor().max(-14.0)-10.0);
+    (v/step).round_ties_even()*step
+}
+fn frost_cpu_oracle(pixels:&mut [[f64;4]],width:usize,height:usize,scale:f32,
+    rect:RectF,c:crate::core::paint::RoundedCorners,a:&crate::core::paint::FrostedGlassAppearance) {
+    let d=f64::from(scale);let sigma=f64::from(a.sigma_logical())*d;let radius=(sigma*3.0).ceil() as i32;
+    let left=(f64::from(rect.x)*d-2.0).floor().max(0.0) as usize;
+    let top=(f64::from(rect.y)*d-2.0).floor().max(0.0) as usize;
+    let right=(f64::from(rect.x+rect.width)*d+2.0).ceil().min(width as f64) as usize;
+    let bottom=(f64::from(rect.y+rect.height)*d+2.0).ceil().min(height as f64) as usize;
+    let weights:Vec<_>=(0..=radius).map(|k|if k==0 {1.0}else{((-0.5*(k as f64/sigma).powi(2)).exp() as f32) as f64}).collect();
+    let original=pixels.to_vec();let mut horizontal=vec![[0.0;4];pixels.len()];
+    for y in 0..height {for x in left..right {
+        let mut total=0.0;let mut color=[0.0;4];
+        for k in -radius..=radius {let q=x as i32+k;if q<0 || q>=width as i32 {continue;}let w=weights[k.unsigned_abs() as usize];total+=w;for ch in 0..4{color[ch]+=original[y*width+q as usize][ch]*w;}}
+        horizontal[y*width+x]=color.map(|v|frost_half(v/total));
+    }}
+    let distance=|x:usize,y:usize| {
+        let qx=(x as f64+0.5)/d-f64::from(rect.x+rect.width*0.5);
+        let qy=(y as f64+0.5)/d-f64::from(rect.y+rect.height*0.5);
+        let r=f64::from(if qx<0.0 {if qy<0.0 {c.tl}else{c.bl}}else if qy<0.0{c.tr}else{c.br});
+        let vx=qx.abs()-f64::from(rect.width)*0.5+r;let vy=qy.abs()-f64::from(rect.height)*0.5+r;
+        vx.max(0.0).hypot(vy.max(0.0))+vx.max(vy).min(0.0)-r
+    };
+    let tint=a.tint();
+    for y in top..bottom {for x in left..right {
+        let mut rgb=[tint.r as f64,tint.g as f64,tint.b as f64];
+        if tint.a>0.0 && a.transmission()<1.0 {if let Some(grain)=a.micrograin() {
+            rgb=crate::renderer::pipelines::analytic_surface::tests::micrograin_color(rgb,grain,
+                [x as f64+0.5-f64::from(rect.x)*d,y as f64+0.5-f64::from(rect.y)*d]);
+        }}
+        let p=[rgb[0]*tint.a as f64,rgb[1]*tint.a as f64,rgb[2]*tint.a as f64,tint.a as f64];
+        let mut color=[0.0;4];let mut total=0.0;
+        for k in -radius..=radius {let q=y as i32+k;if q<0 || q>=height as i32{continue;}let w=weights[k.unsigned_abs() as usize];total+=w;for ch in 0..4{color[ch]+=horizontal[q as usize*width+x][ch]*w;}}
+        let filtered=color.map(|v|frost_half(v/total));
+        let ddx=(distance(x|1,y)-distance(x&!1,y)).abs();let ddy=(distance(x,y|1)-distance(x,y&!1)).abs();
+        let aa=(ddx+ddy).max(0.5/d);let u=((distance(x,y)+aa)/(2.0*aa)).clamp(0.0,1.0);let m=1.0-u*u*(3.0-2.0*u);
+        for ch in 0..4 {
+            let g=a.transmission() as f64*filtered[ch]+(1.0-a.transmission() as f64)*p[ch];
+            let value=(1.0-m)*original[y*width+x][ch]+m*g;
+            let encoded=if ch==3{value}else{frost_encode(value)};
+            let quantized=(encoded.clamp(0.0,1.0)*255.0).round()/255.0;
+            pixels[y*width+x][ch]=if ch==3 {quantized}else{frost_decode(quantized)};
+        }
+    }}
+}
+
 pub(super) fn read_compiled_surface(
     renderer: &WgpuRenderer,
     compiled: &crate::renderer::MultiTargetDrawPlan,
@@ -1928,7 +2252,8 @@ pub(super) fn read_compiled_surface(
             depth_or_array_layers: 1,
         },
     );
-    gpu.queue.submit([render, copy.finish()]);
+    renderer.submit_compiled_target_for_test(render);
+    gpu.queue.submit([copy.finish()]);
 
     let done = Arc::new(AtomicBool::new(false));
     let succeeded = Arc::new(AtomicBool::new(false));
@@ -3029,7 +3354,7 @@ fn gradient_multi_surface_parameter_capacity_refuses_without_aliasing_and_recove
     assert!(
         matches!(
             renderer.compile_multi(&plan),
-            Err(wgpu::SurfaceError::OutOfMemory)
+            Err(crate::renderer::RendererCompileError::Surface(wgpu::SurfaceError::OutOfMemory))
         ),
         "the bounded Gradient table must refuse instead of substituting another uniform"
     );

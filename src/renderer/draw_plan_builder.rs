@@ -38,7 +38,21 @@ use std::marker::PhantomData;
 
 /// HAL-388: final composed-scene admission, before any GPU Compile/acquisition.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrostedGlassBuildRefusal {
+    InvalidClip {depth:usize},
+    UnsupportedClip {depth:usize},
+    InvalidGeometry,
+    AmbiguousOrder,
+    OccurrenceLimit {limit:usize,requested:usize},
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DrawPlanBuildError {
+    FrostedGlass {
+        surface_id:SurfaceId,
+        node_key:Option<crate::core::scene_identity::SceneNodeKey>,
+        reason:FrostedGlassBuildRefusal,
+    },
     UnsupportedAnalyticSurfaceClip {
         surface_id: SurfaceId,
         node_key: Option<crate::core::scene_identity::SceneNodeKey>,
@@ -171,6 +185,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
     {
         let mut surface_data = HashMap::new();
         let mut analytic_count = 0usize;
+        let mut frost_count=0usize;
 
         // SPEC-HAL-163: Process each surface's scene independently
         // INV-SCENE-001: Each surface has exactly one SceneGraph
@@ -259,6 +274,12 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         limit: 512,
                         requested: analytic_count,
                     });
+                }
+                frost_count+=self.batcher.frosted_glass_admission().map_err(|(node_key,reason)|
+                    DrawPlanBuildError::FrostedGlass {surface_id,node_key,reason})?;
+                if frost_count>16 {
+                    return Err(DrawPlanBuildError::FrostedGlass {surface_id,node_key:None,
+                        reason:FrostedGlassBuildRefusal::OccurrenceLimit{limit:16,requested:frost_count}});
                 }
                 let frame_batches = self.batcher.build_batches();
 

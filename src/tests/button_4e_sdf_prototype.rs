@@ -434,7 +434,7 @@ fn retained_coverage_replacement(
                 &output.create_view(&Default::default()),
             )
             .expect("retained Image scene encodes");
-        gpu.queue.submit([command]);
+        renderer.submit_compiled_target_for_test(command);
         let path = directory.join(if phase == 0 {
             "4e-retained-before-1x.ppm"
         } else {
@@ -737,7 +737,7 @@ fn button_4e_sdf_prototype_renders_rest() {
             producer.destroy(&mut renderer);
             panic!("production Image composition unavailable: {text_outcome:?}");
         };
-        gpu.queue.submit([command]);
+        renderer.submit_compiled_target_for_test(command);
         let path = directory.join(format!(
             "4e-{}{}-{scale}x.ppm",
             if canonical_pair { "canonical-" } else { "" },
@@ -834,7 +834,7 @@ fn button_4e_sdf_generation_custody_waits_for_sampling_completion() {
             drop(compiled);
             let done = Arc::new(AtomicBool::new(false));
             cpu.0.submitted.borrow_mut().push(done.clone());
-            gpu.queue.submit([command]);
+            renderer.submit_compiled_target_for_test(command);
             let callback = done.clone();
             gpu.queue.on_submitted_work_done(move || {
                 callback.store(true, Ordering::Release);

@@ -130,7 +130,7 @@ fn encode_surface(renderer: &WgpuRenderer, compiled: &MultiTargetDrawPlan, surfa
             &output.create_view(&wgpu::TextureViewDescriptor::default()),
         )
         .expect("compiled image lifecycle surface");
-    gpu.queue.submit(std::iter::once(command));
+    renderer.submit_compiled_target_for_test(command);
     let _ = gpu.device.poll(wgpu::PollType::Wait);
 }
 

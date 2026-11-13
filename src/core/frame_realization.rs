@@ -33,7 +33,7 @@ pub enum AppFrameCompileOutcome {
     SceneUnchanged,
     LayoutDeferred,
     NoTargets,
-    Failed(wgpu::SurfaceError),
+    Failed(crate::renderer::RendererCompileError),
 }
 
 /// Mechanical preparation and output facts for one exact surface.
@@ -710,7 +710,7 @@ mod tests {
             AppFrameCompileOutcome::SceneUnchanged,
             AppFrameCompileOutcome::LayoutDeferred,
             AppFrameCompileOutcome::NoTargets,
-            AppFrameCompileOutcome::Failed(wgpu::SurfaceError::Timeout),
+            AppFrameCompileOutcome::Failed(wgpu::SurfaceError::Timeout.into()),
         ] {
             let mut recorder =
                 AppFrameRecorder::new(attempts.next(), [SurfaceId::test_id(361)].into_iter());

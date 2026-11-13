@@ -2251,10 +2251,85 @@ pub(crate) mod analytic_surface_tests {
     }
 }
 
+/// HAL385 §8.1: immutable optical data. It owns no source image or GPU handle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrostedGlassAppearance {
+    sigma_logical: f32,
+    tint: Color,
+    transmission: f32,
+    micrograin: Option<SurfaceMicrograin>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrostedGlassError {
+    NonFiniteInput,
+    InvalidSigma,
+    InvalidTint,
+    InvalidTransmission,
+    InvalidGeometry,
+    UnsupportedPaintSink,
+}
+impl std::fmt::Display for FrostedGlassError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "HAL385 Frosted Glass refused: {self:?}")
+    }
+}
+impl std::error::Error for FrostedGlassError {}
+impl FrostedGlassAppearance {
+    pub fn try_new(sigma_logical: f32, tint: Color, transmission: f32)
+        -> Result<Self, FrostedGlassError>
+    {
+        if ![sigma_logical,tint.r,tint.g,tint.b,tint.a,transmission]
+            .into_iter().all(f32::is_finite) {
+            return Err(FrostedGlassError::NonFiniteInput);
+        }
+        if !(0.0..=24.0).contains(&sigma_logical) { return Err(FrostedGlassError::InvalidSigma); }
+        if ![tint.r,tint.g,tint.b,tint.a].into_iter().all(|v|(0.0..=1.0).contains(&v)) {
+            return Err(FrostedGlassError::InvalidTint);
+        }
+        if !(0.0..=1.0).contains(&transmission) { return Err(FrostedGlassError::InvalidTransmission); }
+        Ok(Self {sigma_logical,tint,transmission,micrograin:None})
+    }
+    pub const fn sigma_logical(&self)->f32 { self.sigma_logical }
+    pub const fn tint(&self)->Color { self.tint }
+    pub const fn transmission(&self)->f32 { self.transmission }
+    pub const fn micrograin(&self)->Option<SurfaceMicrograin> { self.micrograin }
+    pub fn with_micrograin(mut self, grain:Option<SurfaceMicrograin>)->Self {
+        self.micrograin=grain.filter(|g|g.amplitude_srgb()>0.0); self
+    }
+    pub(crate) fn validate_geometry(&self, rect:RectF, c:RoundedCorners)
+        ->Result<bool,FrostedGlassError>
+    {
+        let fields=[rect.x,rect.y,rect.width,rect.height,rect.x+rect.width,rect.y+rect.height];
+        if !fields.into_iter().all(|v|v.is_finite() && v.abs()<=1_048_576.0)
+            || ![c.tl,c.tr,c.bl,c.br].into_iter().all(|v|v.is_finite() && v>=0.0) {
+            return Err(FrostedGlassError::InvalidGeometry);
+        }
+        if rect.width<=0.0 || rect.height<=0.0 { return Ok(false); }
+        if rect.width<1.0 || rect.height<1.0 || [c.tl,c.tr,c.bl,c.br]
+            .into_iter().any(|v|v>rect.width.min(rect.height)*0.5) {
+            return Err(FrostedGlassError::InvalidGeometry);
+        }
+        Ok(!(self.sigma_logical==0.0 && self.transmission==1.0))
+    }
+}
+
 /// Scene-agnostic interface for widget painting operations.
 /// Widgets emit paint without depending directly on SceneBuilder.
 /// SceneBuilder implements this sink; unsupported sinks refuse glow explicitly.
 pub trait PaintSink {
+    /// HAL385 §8: a current-prefix request, not a captured image. Build qualifies
+    /// inherited clips/order; Compile qualifies the actual target and backing.
+    fn push_frosted_glass(
+        &mut self,
+        _rect: RectF,
+        _corners: RoundedCorners,
+        _appearance: &FrostedGlassAppearance,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) -> Result<(), FrostedGlassError> {
+        Err(FrostedGlassError::UnsupportedPaintSink)
+    }
     /// HAL386: local geometry admission only; CPU Build qualifies final inherited clips.
     fn push_analytic_surface(
         &mut self,

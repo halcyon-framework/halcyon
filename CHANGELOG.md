@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Current-backdrop Frosted Glass and sealed command custody (HAL385)** — Add checked same-surface Gaussian filtering/replacement, explicit graph barriers and typed Build/Compile refusal, with a finite native comparison. Seal the original command together with its transient backing until exact disposal or authenticated queue completion. Replace mutable `MultiTargetRenderOutput.command_buffer` access with consuming `into_raw_parts`; exported backing stays quarantined. Preserve normal no-frost rendering and independent text/SDF/HUD custody.
+
 - **Native Markdown reader (HAL390)** — Add bounded, cancelable immutable source-bearing documents and one read-only native view with registered styled text, exact reading/source/code copy, native tables and genuine code/table overflow through the existing ScrollArea. Keep links, images, HTML and task markers passive; provide a public native reader example.
 
 - **Registered text coverage and visible missing-cluster containment (HAL048/049/360/361)** — Resolve complete source clusters against exact registered Unicode coverage and preserve their face bindings through TextBlock layout, selection and paint. Render verified uncovered clusters as explicit geometric markers with a typed Degraded result, preserving same-surface progress and the required-text fault guard; structural, raster and resource failures remain refused.

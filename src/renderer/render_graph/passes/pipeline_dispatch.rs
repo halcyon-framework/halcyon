@@ -339,6 +339,7 @@ fn encode_batch<'a>(
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+        PipelineId::FrostedGlass => panic!("INV-385-ORDER: frosting is a graph barrier, not an ordinary batch"),
         _ => {}
     }
 }
@@ -352,9 +353,20 @@ pub(crate) fn encode_draw_commands_for_scope<'a>(
     buffers: PipelineBuffers<'a>,
     scope: PassDrawScope,
 ) {
+    encode_draw_commands_range_for_scope(pass,constants,draw_data,render_resources,buffers,
+        scope,0..draw_data.draw_commands.len());
+}
+
+/// HAL385: path/text coalescing is bounded by the immutable segment range.
+pub(crate) fn encode_draw_commands_range_for_scope<'a>(
+    pass:&mut wgpu::RenderPass<'a>, constants:FrameConstants,
+    draw_data:FrameDrawData<'a>, render_resources:RenderResources<'a>,
+    buffers:PipelineBuffers<'a>, scope:PassDrawScope, range:std::ops::Range<usize>,
+) {
     let mut state = PipelineDispatchState::default();
-    let mut command_index = 0usize;
-    while command_index < draw_data.draw_commands.len() {
+    let mut command_index = range.start;
+    let end=range.end.min(draw_data.draw_commands.len());
+    while command_index < end {
         let command = &draw_data.draw_commands[command_index];
         if !scope.contains_z(command.z_index()) {
             command_index += 1;
@@ -362,6 +374,9 @@ pub(crate) fn encode_draw_commands_for_scope<'a>(
         }
 
         match command {
+            SurfaceDrawCommand::FrostedGlass {..} => {
+                panic!("INV-385-ORDER: a composition marker reached an ordinary segment")
+            }
             SurfaceDrawCommand::Batch {
                 z_index,
                 batch_index,
@@ -395,7 +410,7 @@ pub(crate) fn encode_draw_commands_for_scope<'a>(
                     z_index,
                     path_index,
                     ..
-                }) = draw_data.draw_commands.get(command_index)
+                }) = draw_data.draw_commands.get(command_index).filter(|_|command_index<end)
                 {
                     if !scope.contains_z(*z_index) || *path_index != range_end {
                         break;
@@ -430,7 +445,7 @@ pub(crate) fn encode_draw_commands_for_scope<'a>(
                     quad_start,
                     quad_count,
                     ..
-                }) = draw_data.draw_commands.get(command_index)
+                }) = draw_data.draw_commands.get(command_index).filter(|_|command_index<end)
                 {
                     if !scope.contains_z(*z_index) || *quad_start != range_end {
                         break;

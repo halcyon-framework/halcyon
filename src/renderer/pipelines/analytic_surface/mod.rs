@@ -117,7 +117,7 @@ impl AnalyticSurfacePipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("HAL386 analytic surface"),
             source: wgpu::ShaderSource::Wgsl(
-                include_str!("../../shaders/analytic_surface.wgsl").into(),
+                format!("{}\n{}",include_str!("../../shaders/micrograin.wgsl"),include_str!("../../shaders/analytic_surface.wgsl")).into(),
             ),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
