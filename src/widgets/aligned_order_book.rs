@@ -244,6 +244,10 @@ impl AlignedOrderBook {
         self.link.presented_snapshot()
     }
 
+    pub(crate) fn observes_market_projection(&self, link: &MarketDetailLink) -> bool {
+        std::sync::Arc::ptr_eq(&self.link.price_axis(), &link.price_axis())
+    }
+
     fn effective_projection_config(&self) -> MarketDetailConfig {
         let mut config = self.projection_config;
         if self.row_layout == AlignedOrderBookRowLayout::ReadableAnchored {

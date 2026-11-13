@@ -5258,6 +5258,14 @@ impl WgpuRenderer {
                 .is_some_and(|queue| queue.has_items.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    pub(crate) fn has_pending_image_unregistrations(&self) -> bool {
+        !self
+            .pending_unregistrations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_empty()
+    }
+
     #[cfg(test)]
     pub(crate) fn pending_image_rgba8_registrations_for_test(&self) -> Option<usize> {
         self.pending_rgba8_registrations.get().and_then(|queue| {
@@ -5587,7 +5595,23 @@ impl WgpuRenderer {
             let result = self.admit_image(texture_id);
             delivered |= entry.admission.sender.send(result).is_ok();
         }
-        for request in requests {
+        for mut request in requests {
+            if let Some((entry, current)) = request.plot_front.take() {
+                if !current.load(std::sync::atomic::Ordering::Acquire) {
+                    delivered |= request
+                        .sender
+                        .send(Err(
+                            super::image_binding::ImageAdmissionError::RequestCancelled,
+                        ))
+                        .is_ok();
+                    continue;
+                }
+                if entry.nearest {
+                    self.register_image_from_view_nearest(entry.texture_id, entry.view);
+                } else {
+                    self.register_image_from_view(entry.texture_id, entry.view);
+                }
+            }
             let result = if request.expected_view.as_ref().is_some_and(|expected| {
                 self.image_textures
                     .get(&request.texture_id)
@@ -6798,6 +6822,27 @@ impl WgpuRenderer {
             return Err(ImageBatchRefusal::Unavailable);
         }
         Ok(())
+    }
+
+    pub(crate) fn compiled_plot_image(
+        &self,
+        compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
+        surface: SurfaceId,
+        texture_id: u64,
+    ) -> Option<crate::renderer::image_binding::ImageBindingIdentity> {
+        use crate::renderer::batcher::PipelineId;
+        use crate::renderer::compiled_draw_plan::SurfaceDrawCommand;
+        let entry = self.image_textures.get(&texture_id)?;
+        let data = compiled.surface_data.get(&surface)?;
+        data.draw_commands.iter().any(|draw| {
+            let SurfaceDrawCommand::Batch { batch_index, .. } = draw else { return false };
+            data.frame_batches.batches.get(*batch_index).is_some_and(|batch| {
+                batch.key.pipeline == PipelineId::Image
+                    && batch.key.texture_id == Some(texture_id)
+                    && batch.index_range.count > 0
+                    && self.validate_image_batch(batch, surface, None).is_ok()
+            })
+        }).then(|| crate::renderer::image_binding::ImageBindingIdentity::new(texture_id, entry.generation))
     }
 
     fn compile_multi_admitted<C>(

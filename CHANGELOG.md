@@ -10,6 +10,10 @@ All notable changes to the Halcyon UI framework.
 
 - **Quiet dark gradients (HAL085A/PM026)** — Bound deterministic gradient dither in display-space units before converting the perturbation to premultiplied linear RGB. Remove the amplified repeating near-black grain while preserving gradient stops, alpha and rounded clipping.
 
+- **Sealed ScrollArea content removal (HAL154/PM025)** — Reject direct removal of wired content before tree mutation when its sealed ScrollArea survives.
+
+- **Resolver-qualified anchor guard (HAL131A/PM024)** — Validate the live ScrollArea-to-content relationship before post-layout scroll requests. Apply the existing positive-geometry debug guard only to content exposing a real anchor resolver; valid nonresolver content at zero or positive extent retains direct scrolling. Missing content and wrong-parent wiring fail structurally. Preserve HAL352 and ordinary layout/input phases; a native 21-resize replay returned successfully while the historical failing pair and physical scanout remain unqualified.
+
 - **Spatial HUD frame custody (HAL375)** — Admit optional labels and leaders from the exact surviving Image in one per-target publication. Ordinary 2D keeps its existing render schedule. `CustomRenderPreparationOutcome` is now owned and non-`Copy`. Its Image binding remains `Copy`.
 
 - **Passive PBR spatial HUD (HAL375)** — Admit source-bound labels and leaders in a viewport and gate each pair against its matching canonical N1/N4 depth. Keep ordinary text admission and surface draw order authoritative when the optional HUD is unavailable.

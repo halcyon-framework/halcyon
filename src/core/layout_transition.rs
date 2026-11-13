@@ -39,10 +39,10 @@
 //
 // ============================================================================
 
-use crate::core::animation::{Animation, AnimationStartError, Easing, TransitionHandle};
+use crate::core::animation::{Animation, AnimationSample, AnimationStartError, Easing, TimelineIssuerToken, TransitionHandle};
 use crate::core::math::RectF;
 use crate::core::transition::TransitionLayer;
-use crate::core::widget_tree::WidgetTree;
+use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 
 use std::cell::Cell;
@@ -1753,6 +1753,18 @@ pub struct LayoutTransitionStore {
     previous: HashMap<TreeWidgetId, RectF>,
     /// Stage 1: IDs recorded more than once this frame (excluded from eligibility)
     duplicate_current: HashSet<TreeWidgetId>,
+    // Evidence, never another geometry history or a nonempty-map heuristic.
+    coverage: Option<(WidgetMountToken, u64)>,
+    current_complete: Option<CompletedLayout>,
+    previous_complete: Option<CompletedLayout>,
+    completed_generation: u64,
+}
+
+#[derive(Clone)]
+struct CompletedLayout {
+    root: WidgetMountToken,
+    structure: u64,
+    generation: u64,
 }
 
 impl Default for LayoutTransitionStore {
@@ -1767,6 +1779,10 @@ impl LayoutTransitionStore {
             current: HashMap::new(),
             previous: HashMap::new(),
             duplicate_current: HashSet::new(),
+            coverage: None,
+            current_complete: None,
+            previous_complete: None,
+            completed_generation: 0,
         }
     }
 
@@ -1775,6 +1791,8 @@ impl LayoutTransitionStore {
     /// Called once per frame before layout. Previous becomes current's old data.
     /// LT-INV-12: Reuses buffer capacity (no allocation if capacity sufficient).
     pub fn begin_frame(&mut self) {
+        self.previous_complete = self.current_complete.take();
+        self.coverage = None;
         std::mem::swap(&mut self.previous, &mut self.current);
         self.current.clear();
         self.duplicate_current.clear();
@@ -1788,7 +1806,15 @@ impl LayoutTransitionStore {
     /// duplicate and excluded from eligibility. No panic, no log - deterministic drop.
     #[inline]
     pub fn record(&mut self, id: TreeWidgetId, rect: RectF) {
-        if self.current.insert(id, rect).is_some() {
+        self.coverage = None;
+        // Native hit geometry is recomputed before its buffer swap. Identical
+        // writes preserve the exact completed map; a changed/new value does not.
+        // Numeric equality also refuses NaN and agrees with the collector.
+        let previous = self.current.insert(id, rect);
+        if previous != Some(rect) {
+            self.current_complete = None;
+        }
+        if previous.is_some() {
             // Duplicate ID this frame - mark for exclusion from eligibility
             self.duplicate_current.insert(id);
         }
@@ -1813,6 +1839,36 @@ impl LayoutTransitionStore {
     /// Returns None if the widget hasn't been recorded yet this frame.
     pub fn get_current(&self, id: TreeWidgetId) -> Option<RectF> {
         self.current.get(&id).copied()
+    }
+
+    pub(crate) fn record_complete_traversal(&mut self, root: WidgetMountToken, structure: u64) {
+        self.coverage = Some((root, structure));
+    }
+
+    pub(crate) fn invalidate_layout_completion(&mut self) {
+        self.current_complete = None;
+    }
+
+    /// Only the successful App final-layout gate may publish this witness.
+    pub(crate) fn complete_layout(&mut self, root: WidgetMountToken, structure: u64) -> bool {
+        let traversed = self.coverage.as_ref().is_some_and(|(r, s)| *r == root && *s == structure);
+        if !traversed {
+            let reusable = self.current.is_empty() && self.previous_complete.as_ref()
+                .is_some_and(|p| p.root == root && p.structure == structure);
+            if !reusable {
+                return false;
+            }
+            // A clean root performs no traversal. Transfer the already authenticated
+            // complete buffer, not a clone or an empty-map claim of absence.
+            std::mem::swap(&mut self.current, &mut self.previous);
+            self.previous_complete = None;
+        }
+        self.completed_generation = self.completed_generation.checked_add(1)
+            .expect("HAL078 completed layout generation exhausted");
+        self.current_complete = Some(CompletedLayout {
+            root, structure, generation: self.completed_generation,
+        });
+        true
     }
 
     /// SPEC-HAL-078 Stage 1: Collect widgets eligible for layout transition.
@@ -1940,7 +1996,51 @@ pub struct LayoutTransitionState {
 /// LT-INV-22: Timeline is the only time authority (handles reference Timeline).
 pub struct ActiveLayoutTransitions {
     /// Active transitions keyed by widget ID (one per widget, per LT-INV-24)
-    active: HashMap<TreeWidgetId, LayoutTransitionState>,
+    active: HashMap<TreeWidgetId, ActiveLayoutTransition>,
+}
+
+struct MountedTransitionOrigin {
+    mount: WidgetMountToken,
+    root: WidgetMountToken,
+    issuer: TimelineIssuerToken,
+}
+
+struct ActiveLayoutTransition {
+    state: LayoutTransitionState,
+    origin: Option<MountedTransitionOrigin>,
+}
+
+impl std::ops::Deref for ActiveLayoutTransition {
+    type Target = LayoutTransitionState;
+    fn deref(&self) -> &Self::Target { &self.state }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for ActiveLayoutTransition {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.state }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MountedTransitionRefusal {
+    IncompleteLayout,
+    ForeignTree,
+    ForeignIssuer,
+    MissingMount,
+    NonFiniteEndpoint,
+    EndpointMismatch,
+    TypeMismatch,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum MountedTransitionBindError {
+    #[error("HAL078 mounted provenance refused: {0:?}")]
+    Provenance(MountedTransitionRefusal),
+    #[error("HAL078 mounted animation admission refused: {0}")]
+    Start(AnimationStartError),
+}
+
+fn finite_rect(rect: RectF) -> bool {
+    [rect.x, rect.y, rect.width, rect.height].iter().all(|v| v.is_finite())
 }
 
 impl Default for ActiveLayoutTransitions {
@@ -2011,13 +2111,126 @@ impl ActiveLayoutTransitions {
                 to: candidate.to,
             };
 
-            self.active.insert(candidate.id, state);
+            self.active.insert(candidate.id, ActiveLayoutTransition { state, origin: None });
         }
 
         match first_error {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+
+    /// Existing App Stage2 birth, retaining the original concrete and issuer proof.
+    /// Legacy public binding never gains this provenance retroactively.
+    pub(crate) fn bind_candidates_mounted(
+        &mut self,
+        candidates: &[LayoutTransitionCandidate],
+        transition_layer: &mut TransitionLayer,
+        tree: &WidgetTree,
+    ) -> Result<(), MountedTransitionBindError> {
+        if candidates.is_empty() { return Ok(()); }
+        let completed = tree.layout_transition_store().current_complete.as_ref()
+            .ok_or(MountedTransitionBindError::Provenance(MountedTransitionRefusal::IncompleteLayout))?;
+        if completed.structure != tree.structure_generation() {
+            return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::IncompleteLayout));
+        }
+        let issuer = transition_layer.timeline().issuer();
+        let root = tree.find_by_id(completed.root.owner())
+            .ok_or(MountedTransitionBindError::Provenance(MountedTransitionRefusal::MissingMount))?;
+        for candidate in candidates {
+            let mount = tree.concrete_mount(candidate.id)
+                .ok_or(MountedTransitionBindError::Provenance(MountedTransitionRefusal::MissingMount))?;
+            if !tree.owns_mount_tree(&completed.root) || !completed.root.is_live() {
+                return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignTree));
+            }
+            if !tree.find_by_id(candidate.id).is_some_and(|node| tree.is_descendant_or_same(node, root)) {
+                return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignTree));
+            }
+            if self.active.get(&candidate.id).and_then(|e| e.origin.as_ref())
+                .is_some_and(|o| o.issuer != issuer)
+            {
+                return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::ForeignIssuer));
+            }
+            if !finite_rect(candidate.from) || !finite_rect(candidate.to)
+            {
+                return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::NonFiniteEndpoint));
+            }
+            if tree.layout_transition_store().get_current(candidate.id) != Some(candidate.to)
+                || tree.layout_transition_store().get_previous(candidate.id) != Some(candidate.from)
+                || !tree.find_by_id(candidate.id).is_some_and(|id| {
+                    tree.node(id).is_some_and(|node| !node.dirty_layout)
+                        && tree.get_absolute_paint_rect(id) == Some(candidate.to)
+                })
+            {
+                return Err(MountedTransitionBindError::Provenance(MountedTransitionRefusal::EndpointMismatch));
+            }
+            self.bind_candidates(std::slice::from_ref(candidate), transition_layer)
+                .map_err(MountedTransitionBindError::Start)?;
+            self.active.get_mut(&candidate.id).expect("successful HAL078 birth").origin =
+                Some(MountedTransitionOrigin { mount, root: completed.root.clone(), issuer: issuer.clone() });
+        }
+        Ok(())
+    }
+
+    /// B: explicit cancellation only within the existing shared Widget Update.
+    /// Unknown/partial evidence and a foreign issuer keep original custody intact.
+    pub(crate) fn retire_stale_mounted(
+        &mut self,
+        tree: &WidgetTree,
+        root: NodeId,
+        transition_layer: &mut TransitionLayer,
+    ) -> Result<usize, MountedTransitionRefusal> {
+        crate::core::rect_authority::assert_update_mutation_authorized("HAL078 mounted retirement");
+        if self.active.is_empty() { return Ok(0); }
+        if self.active.values().all(|entry| entry.origin.is_none()) { return Ok(0); }
+        let store = tree.layout_transition_store();
+        let previous = store.previous_complete.as_ref()
+            .ok_or(MountedTransitionRefusal::IncompleteLayout)?;
+        let current_root = tree.node(root).and_then(|n| tree.concrete_mount(n.id))
+            .ok_or(MountedTransitionRefusal::MissingMount)?;
+        if previous.root != current_root || !current_root.is_live() || !tree.owns_mount_tree(&previous.root) {
+            return Err(MountedTransitionRefusal::ForeignTree);
+        }
+        let issuer = transition_layer.timeline().issuer();
+        let mut first_error = None;
+        let mut retired = 0;
+        self.active.retain(|id, entry| {
+            let Some(origin) = &entry.origin else { return true };
+            let refusal = if origin.issuer != issuer {
+                Some(MountedTransitionRefusal::ForeignIssuer)
+            } else if !tree.owns_mount_tree(&origin.mount) || origin.root != previous.root {
+                Some(MountedTransitionRefusal::ForeignTree)
+            } else if !finite_rect(entry.to) || store.get_previous(*id).is_some_and(|r| !finite_rect(r)) {
+                Some(MountedTransitionRefusal::NonFiniteEndpoint)
+            } else { None };
+            if let Some(error) = refusal {
+                first_error.get_or_insert(error);
+                return true;
+            }
+            let mount_matches = origin.mount.is_live() && tree.concrete_mount(*id).as_ref() == Some(&origin.mount);
+            if mount_matches && store.get_previous(*id) == Some(entry.to) { return true; }
+            let disposition = match transition_layer.timeline().sample::<f32>(entry.handle) {
+                AnimationSample::Active(value) if value.is_finite() => {
+                    transition_layer.cancel_animation(entry.handle);
+                    "Cancelled"
+                }
+                AnimationSample::Completed(value) if value.is_finite() => "Completed",
+                AnimationSample::Cancelled => "AlreadyCancelled",
+                AnimationSample::Missing => "Missing",
+                _ => {
+                    first_error.get_or_insert(MountedTransitionRefusal::TypeMismatch);
+                    return true;
+                }
+            };
+            tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+                event = "retirement", phase = "widget_update", owner = id.0, handle = entry.handle.id.0,
+                disposition, issuer_match = true, previous_generation = previous.generation,
+                cancelled_visible = matches!(transition_layer.timeline().sample::<f32>(entry.handle), AnimationSample::Cancelled),
+                "HAL078 legal Widget Update retirement");
+            retired += 1;
+            false
+        });
+        first_error.map_or(Ok(retired), Err)
     }
 
     /// SPEC-HAL-078 Stage 2: Clean up completed transitions.
@@ -2029,7 +2242,10 @@ impl ActiveLayoutTransitions {
     pub fn cleanup_completed(&mut self, transition_layer: &TransitionLayer) {
         let timeline = transition_layer.timeline();
         self.active
-            .retain(|_id, state| timeline.is_active(state.handle));
+            .retain(|_id, state| {
+                state.origin.as_ref().is_some_and(|o| o.issuer != timeline.issuer())
+                    || timeline.is_active(state.handle)
+            });
     }
 
     /// Check if there are any active layout transitions.
@@ -2051,6 +2267,9 @@ impl ActiveLayoutTransitions {
         crate::core::rect_authority::assert_update_mutation_authorized("presentation arbitration");
         self.active.retain(|id, transition| {
             if owners.contains(id) {
+                if transition.origin.as_ref().is_some_and(|o| o.issuer != transition_layer.timeline().issuer()) {
+                    return true;
+                }
                 transition_layer.cancel_animation(transition.handle);
                 false
             } else {
@@ -2062,14 +2281,14 @@ impl ActiveLayoutTransitions {
     /// Get a specific transition state by widget ID (for Stage 3+ paint).
     #[allow(dead_code)]
     pub fn get(&self, id: TreeWidgetId) -> Option<&LayoutTransitionState> {
-        self.active.get(&id)
+        self.active.get(&id).map(|entry| &entry.state)
     }
 
     /// SPEC-HAL-145: Iterate over all active transitions.
     ///
     /// Used by the transition interpolation phase to pre-compute visual rects.
     pub fn iter(&self) -> impl Iterator<Item = (&TreeWidgetId, &LayoutTransitionState)> {
-        self.active.iter()
+        self.active.iter().map(|(id, entry)| (id, &entry.state))
     }
 }
 
@@ -2135,9 +2354,777 @@ pub fn compute_interpolated_visual_rects(
     result
 }
 
+/// App-only projection after its successful final Layout/deferred gate.
+/// HAL-147 INV-ANIM-ENDPOINT-AUTH: validity precedes progress sampling.
+/// Clean-layout reuse may omit this frame's store entry; live completed tree
+/// geometry is still mandatory. This never changes Timeline or active custody.
+pub(crate) fn compute_current_layout_interpolated_visual_rects(
+    active: &ActiveLayoutTransitions,
+    timeline: &crate::core::animation::Timeline,
+    tree: &WidgetTree,
+) -> InterpolatedVisualRects {
+    #[cfg(debug_assertions)]
+    crate::core::rect_authority::assert_rect_interpolation_authorized(
+        "compute_current_layout_interpolated_visual_rects",
+    );
+    let finite = |rect: RectF| {
+        [rect.x, rect.y, rect.width, rect.height].iter().all(|v| v.is_finite())
+    };
+    let mut result = HashMap::new();
+    for (owner, entry) in &active.active {
+        if entry.origin.as_ref().is_some_and(|origin| {
+            origin.issuer != timeline.issuer() || !origin.mount.is_live() || !origin.root.is_live()
+                || tree.concrete_mount(*owner).as_ref() != Some(&origin.mount)
+        }) {
+            continue;
+        }
+        let state = &entry.state;
+        let Some(node_id) = tree.find_by_id(*owner) else { continue };
+        let Some(node) = tree.node(node_id).filter(|node| !node.dirty_layout) else { continue };
+        let Some(current) = tree.get_absolute_paint_rect(node_id) else { continue };
+        if node.id != *owner || current != state.to || !finite(current)
+            || !finite(state.from) || !finite(state.to)
+            || tree.layout_transition_store().get_current(*owner)
+                .is_some_and(|recorded| recorded != current || !finite(recorded))
+        {
+            continue;
+        }
+        // Endpoint qualification precedes any progress read.
+        if let Some(t) = timeline.get::<f32>(state.handle) {
+            if t.is_finite() && (0.0..1.0).contains(&t) {
+                result.insert(*owner, lerp_rect(state.from, state.to, t));
+            }
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct MountedRetirementFixture {
+        tree: WidgetTree,
+        root: NodeId,
+        child: NodeId,
+        owner: TreeWidgetId,
+        layer: TransitionLayer,
+        active: ActiveLayoutTransitions,
+        text: crate::platform::font_manager_text_engine::FontManagerTextEngine,
+    }
+
+    impl MountedRetirementFixture {
+        fn new() -> Self {
+            use crate::core::layout::FlexParams;
+            use crate::widgets::{fixed_spacer::FixedSpacer, flex::Flex};
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::row()), None, 0);
+            let child = tree.add_child(root, Box::new(FixedSpacer::new(20.0, 32.0)), None, 0);
+            tree.set_flex(child, FlexParams::fixed(20.0));
+            let owner = tree.node(child).unwrap().id;
+            let mut f = Self { tree, root, child, owner, layer: TransitionLayer::new(),
+                active: ActiveLayoutTransitions::new(),
+                text: crate::platform::font_manager_text_engine::FontManagerTextEngine::new() };
+            f.begin(0.0);
+            f.layout();
+            let from = f.tree.get_absolute_paint_rect(child).unwrap();
+            f.tree.set_flex(child, FlexParams::fixed(40.0));
+            f.begin(0.001);
+            f.layout();
+            let to = f.tree.get_absolute_paint_rect(child).unwrap();
+            assert_ne!(from, to);
+            f.active.bind_candidates_mounted(&[LayoutTransitionCandidate { id: owner, from, to }], &mut f.layer, &f.tree).unwrap();
+            f
+        }
+
+        fn begin(&mut self, time: f64) {
+            self.layer.advance(time);
+            self.tree.begin_layout_transition_frame();
+            crate::core::app::test_begin_frame_layout_tracking();
+        }
+
+        fn layout(&mut self) {
+            {
+                let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+                crate::core::app::layout_tree(&mut self.tree, self.root,
+                    crate::core::layout::Constraints::tight(crate::core::math::Size::new(100.0, 80.0)),
+                    &crate::core::theme::Theme::default(), &mut self.text, None);
+            }
+            assert!(self.tree.complete_layout_transition_layout(self.root));
+        }
+
+        fn retire(&mut self) -> Result<usize, MountedTransitionRefusal> {
+            let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
+            self.active.retire_stale_mounted(&self.tree, self.root, &mut self.layer)
+        }
+
+        fn handle(&self) -> TransitionHandle { self.active.get(self.owner).unwrap().handle }
+
+        fn changed(&mut self) {
+            self.begin(0.02);
+            assert_eq!(self.retire(), Ok(0));
+            self.tree.set_flex(self.child, crate::core::layout::FlexParams::fixed(60.0));
+            self.layout();
+            let _transition = crate::core::rect_authority::TransitionAuthorityGuard::enter();
+            assert!(!compute_current_layout_interpolated_visual_rects(&self.active, self.layer.timeline(), &self.tree).contains_key(&self.owner));
+        }
+    }
+
+    #[test]
+    fn mounted_retirement_active_round_trip_and_stable_clean_reuse() {
+        let mut f = MountedRetirementFixture::new();
+        let handle = f.handle();
+        f.begin(0.01);
+        let sample = f.layer.timeline().sample::<f32>(handle);
+        assert_eq!(f.retire(), Ok(0));
+        assert_eq!(f.handle(), handle);
+        assert_eq!(f.layer.timeline().sample::<f32>(handle), sample);
+        assert!(f.tree.layout_transition_store().current.is_empty());
+        f.layout(); // O(1) transfer of the complete previous buffer on clean reuse.
+        assert!(f.tree.layout_transition_store().get_current(f.owner).is_some());
+        f.changed();
+        f.begin(0.04);
+        assert_eq!(f.retire(), Ok(1));
+        assert_eq!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Cancelled);
+        assert!(f.active.get(f.owner).is_none());
+        f.tree.set_flex(f.child, crate::core::layout::FlexParams::fixed(40.0));
+        f.layout();
+        {
+            let _transition = crate::core::rect_authority::TransitionAuthorityGuard::enter();
+            assert!(!compute_current_layout_interpolated_visual_rects(&f.active, f.layer.timeline(), &f.tree).contains_key(&f.owner));
+        }
+        f.begin(0.05);
+        assert_eq!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Missing);
+        assert_eq!(f.retire(), Ok(0));
+    }
+
+    #[test]
+    fn mounted_retirement_native_pre_swap_idempotent_geometry_preserves_completion() {
+        let mut f = MountedRetirementFixture::new();
+        let handle = f.handle();
+        f.changed();
+        let generation = f.tree.layout_transition_store().current_complete.as_ref().unwrap().generation;
+        {
+            let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+            crate::core::app::compute_absolute_paint_rects(&mut f.tree, f.root, crate::core::math::Point::zero());
+        }
+        assert_eq!(f.tree.layout_transition_store().current_complete.as_ref().unwrap().generation, generation);
+        f.begin(0.04);
+        assert_eq!(f.retire(), Ok(1));
+        assert_eq!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Cancelled);
+
+        let mut changed = MountedRetirementFixture::new();
+        changed.tree.record_layout_transition(changed.owner, RectF::new(7.0, 0.0, 40.0, 32.0));
+        assert!(changed.tree.layout_transition_store().current_complete.is_none());
+        changed.begin(0.02);
+        assert_eq!(changed.retire(), Err(MountedTransitionRefusal::IncompleteLayout));
+    }
+
+    #[test]
+    fn mounted_retirement_refuses_same_address_foreign_issuer_without_losing_custody() {
+        let mut f = MountedRetirementFixture::new();
+        let handle = f.handle();
+        let original_mount = f.tree.concrete_mount(f.owner).unwrap();
+        f.changed();
+        f.begin(0.04);
+        let mut foreign = TransitionLayer::new();
+        foreign.advance(0.04);
+        let other = foreign.animation_context().start(Animation::new(0.0f32, 1.0, 0.3, Easing::EaseOut)).unwrap();
+        assert_eq!(other, handle);
+        let address = f.layer.timeline() as *const crate::core::animation::Timeline;
+        let original = std::mem::replace(&mut f.layer, foreign);
+        assert_eq!(address, f.layer.timeline() as *const crate::core::animation::Timeline);
+        assert!(original.timeline().issuer() != f.layer.timeline().issuer());
+        assert_eq!(f.tree.concrete_mount(f.owner), Some(original_mount));
+        assert_eq!(f.retire(), Err(MountedTransitionRefusal::ForeignIssuer));
+        assert_eq!(f.handle(), handle);
+        f.active.cleanup_completed(&f.layer);
+        assert_eq!(f.handle(), handle);
+        assert!(matches!(original.timeline().sample::<f32>(handle), AnimationSample::Active(_)));
+        assert_eq!(f.layer.timeline().sample::<f32>(other), AnimationSample::Active(0.0));
+        f.layer = original;
+        assert_eq!(f.retire(), Ok(1));
+        assert_eq!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Cancelled);
+    }
+
+    #[test]
+    fn mounted_retirement_preserves_truthful_terminal_windows_and_type_refusal() {
+        for terminal in ["Completed", "Cancelled", "Missing", "TypeMismatch"] {
+            let mut f = MountedRetirementFixture::new();
+            let handle = f.handle();
+            f.changed();
+            f.begin(if terminal == "Completed" || terminal == "Missing" { 0.4 } else { 0.04 });
+            if terminal == "Missing" {
+                f.layout();
+                f.begin(0.41); // next admitted frame, after the Completed observation window.
+            }
+            if terminal == "Cancelled" {
+                let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
+                f.layer.cancel_animation(handle);
+            }
+            if terminal == "TypeMismatch" {
+                let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
+                let point = f.layer.animation_context().start(Animation::new(
+                    crate::core::math::Point::zero(), crate::core::math::Point::new(1.0, 1.0), 0.3, Easing::EaseOut)).unwrap();
+                drop(_update);
+                // Corrupt private evidence only for the negative; public state is a copy.
+                f.active.active.get_mut(&f.owner).unwrap().state.handle = point;
+                assert_eq!(f.retire(), Err(MountedTransitionRefusal::TypeMismatch));
+                assert_eq!(f.handle(), point);
+                assert!(matches!(f.layer.timeline().sample::<crate::core::math::Point>(point), AnimationSample::Active(_)));
+                continue;
+            }
+            let before = f.layer.timeline().sample::<f32>(handle);
+            assert_eq!(f.retire(), Ok(1));
+            assert_eq!(f.layer.timeline().sample::<f32>(handle), before);
+            assert_eq!(before, match terminal {
+                "Completed" => AnimationSample::Completed(1.0),
+                "Cancelled" => AnimationSample::Cancelled,
+                _ => AnimationSample::Missing,
+            });
+            f.layer.advance(0.5);
+            assert_eq!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Missing);
+        }
+    }
+
+    #[test]
+    fn mounted_retirement_refuses_partial_deferred_root_and_foreign_tree() {
+        let mut f = MountedRetirementFixture::new();
+        let handle = f.handle();
+        f.changed();
+        f.begin(0.04);
+        // A real frame has begun but never reached the successful final-layout gate.
+        // A partial write must not masquerade as a complete absent-owner snapshot.
+        {
+            let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+            f.tree.record_layout_transition(f.owner, RectF::zero());
+        }
+        f.begin(0.05);
+        assert_eq!(f.retire(), Err(MountedTransitionRefusal::IncompleteLayout));
+        assert_eq!(f.handle(), handle);
+        let mut foreign = MountedRetirementFixture::new();
+        foreign.begin(0.05);
+        let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
+        assert_eq!(f.active.retire_stale_mounted(&foreign.tree, foreign.root, &mut f.layer),
+            Err(MountedTransitionRefusal::ForeignTree));
+        assert!(matches!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Active(_)));
+    }
+
+    #[test]
+    fn mounted_retirement_exact_mount_and_slot_reuse_do_not_inherit_origin() {
+        for recycle in [false, true] {
+            let mut f = MountedRetirementFixture::new();
+            let handle = f.handle();
+            let mount = f.tree.concrete_mount(f.owner).unwrap();
+            let child = if recycle {
+                f.tree.remove_node(f.child);
+                let next = f.tree.add_child(f.root, Box::new(crate::widgets::fixed_spacer::FixedSpacer::new(40.0, 32.0)), None, 0);
+                assert_eq!(next, f.child);
+                assert_ne!(f.tree.node(next).unwrap().id, f.owner);
+                next
+            } else {
+                f.tree.replace_widget_only(f.child, Box::new(crate::widgets::fixed_spacer::FixedSpacer::new(40.0, 32.0)));
+                assert_eq!(f.tree.node(f.child).unwrap().id, f.owner);
+                assert!(f.tree.concrete_mount(f.owner).as_ref() != Some(&mount));
+                f.child
+            };
+            assert!(!mount.is_live());
+            f.begin(0.02);
+            assert_eq!(f.retire(), Ok(1));
+            assert_eq!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Cancelled);
+            assert!(f.tree.node(child).is_some());
+        }
+    }
+
+    #[test]
+    fn mounted_retirement_root_replacement_cannot_reuse_a_completed_root_witness() {
+        let mut f = MountedRetirementFixture::new();
+        let handle = f.handle();
+        let root_owner = f.tree.node(f.root).unwrap().id;
+        let root_mount = f.tree.concrete_mount(root_owner).unwrap();
+        f.tree.replace_widget_only(f.root, Box::new(crate::widgets::flex::Flex::row()));
+        assert!(!root_mount.is_live());
+        f.begin(0.02);
+        assert_eq!(f.retire(), Err(MountedTransitionRefusal::ForeignTree));
+        f.layout();
+        {
+            let _transition = crate::core::rect_authority::TransitionAuthorityGuard::enter();
+            assert!(!compute_current_layout_interpolated_visual_rects(&f.active, f.layer.timeline(), &f.tree).contains_key(&f.owner));
+        }
+        f.begin(0.04);
+        assert_eq!(f.retire(), Err(MountedTransitionRefusal::ForeignTree));
+        assert_eq!(f.handle(), handle);
+        assert!(matches!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Active(_)));
+        f.layer.advance(0.4);
+        f.active.cleanup_completed(&f.layer);
+        assert!(f.active.get(f.owner).is_none());
+        assert_eq!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Completed(1.0));
+    }
+
+    #[test]
+    fn mounted_retirement_legacy_copy_and_numeric_finiteness_do_not_grant_proof() {
+        let mut f = MountedRetirementFixture::new();
+        let handle = f.handle();
+        f.begin(0.02);
+        f.active.active.get_mut(&f.owner).unwrap().state.to.x = -0.0;
+        assert_eq!(f.retire(), Ok(0));
+        assert_eq!(f.handle(), handle);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            f.active.active.get_mut(&f.owner).unwrap().state.to.width = bad;
+            assert_eq!(f.retire(), Err(MountedTransitionRefusal::NonFiniteEndpoint));
+            assert!(matches!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Active(_)));
+        }
+        let mut legacy = ActiveLayoutTransitions::new();
+        let candidate = LayoutTransitionCandidate { id: f.owner,
+            from: RectF::new(0.0, 0.0, 20.0, 32.0), to: RectF::new(0.0, 0.0, 40.0, 32.0) };
+        legacy.bind_candidates(&[candidate], &mut f.layer).unwrap();
+        let legacy_handle = legacy.get(f.owner).unwrap().handle;
+        let mut public_copy = *legacy.get(f.owner).unwrap();
+        public_copy.handle = handle;
+        assert_eq!(legacy.get(f.owner).unwrap().handle, legacy_handle);
+        let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
+        assert_eq!(legacy.retire_stale_mounted(&f.tree, f.root, &mut f.layer), Ok(0));
+        assert!(legacy.get(f.owner).is_some());
+        assert!(matches!(f.layer.timeline().sample::<f32>(handle), AnimationSample::Active(_)));
+        assert_eq!(public_copy.handle, handle);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn disabled_oem_reflow_visual_rect_characterization() {
+        use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
+        use crate::core::layout::{Alignment, Constraints, EdgeInsets, FlexParams};
+        use crate::core::math::Size;
+        use crate::core::rect_authority::TransitionAuthorityGuard;
+        use crate::core::theme::Theme;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::widgets::{button::Button, flex::Flex};
+
+        // Source characterization, not native output or visual-quality acceptance.
+        // The cold compact -> wide step is the existing Inspector Update pattern;
+        // all subsequent canonical widths use the admitted three-pane formula.
+        for sizes in [
+            vec![
+                Size::new(1600.0, 900.0),
+                Size::new(1504.0, 864.0),
+                Size::new(1600.0, 900.0),
+            ],
+            vec![
+                Size::new(1600.0, 900.0),
+                Size::new(1024.0, 680.0),
+                Size::new(800.0, 560.0),
+                Size::new(1600.0, 900.0),
+            ],
+        ] {
+            for (prime_button_handle, mounted) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut tree = WidgetTree::new();
+                let stretch_column = || Flex::column().with_align_items(Alignment::Stretch);
+                let root = tree.create_root(Box::new(stretch_column()), None, 0);
+                let header = tree.add_child(root, Box::new(Flex::row()), None, 0);
+                tree.set_flex(header, FlexParams::fixed(36.0));
+                let panes = tree.add_child(
+                    root,
+                    Box::new(
+                        Flex::row()
+                            .with_align_items(Alignment::Stretch)
+                            .with_padding(EdgeInsets::all(8.0))
+                            .with_spacing(8.0),
+                    ),
+                    None,
+                    0,
+                );
+                tree.set_flex(panes, FlexParams::flexible(1.0));
+                let footer = tree.add_child(root, Box::new(Flex::row()), None, 0);
+                tree.set_flex(footer, FlexParams::fixed(26.0));
+                let filters = tree.add_child(panes, Box::new(stretch_column()), None, 0);
+                let results = tree.add_child(panes, Box::new(stretch_column()), None, 0);
+                tree.set_flex(results, FlexParams::flexible(1.0));
+                let inspector = tree.add_child(
+                    panes,
+                    Box::new(stretch_column().with_padding(EdgeInsets::all(1.0))),
+                    None,
+                    0,
+                );
+                let inner = tree.add_child(
+                    inspector,
+                    Box::new(
+                        stretch_column()
+                            .with_padding(EdgeInsets::all(7.0))
+                            .with_spacing(4.0),
+                    ),
+                    None,
+                    0,
+                );
+                tree.set_flex(inner, FlexParams::flexible(1.0));
+                for height in [48.0, 24.0] {
+                    let band = tree.add_child(inner, Box::new(Flex::row()), None, 0);
+                    tree.set_flex(band, FlexParams::fixed(height));
+                }
+                let grid = tree.add_child(inner, Box::new(stretch_column()), None, 0);
+                let rows: Vec<_> = (0..9)
+                    .map(|_| tree.add_child(grid, Box::new(Flex::row()), None, 0))
+                    .collect();
+                let button = tree.add_child(
+                    inner,
+                    Box::new(Button::with_text("OEM").with_enabled(false)),
+                    None,
+                    0,
+                );
+                tree.set_flex(button, FlexParams::fixed(32.0));
+                let button_id = tree.node(button).unwrap().id;
+                let inspector_id = tree.node(inspector).unwrap().id;
+                let root_id = tree.node(root).unwrap().id;
+                let mut text = FontManagerTextEngine::new();
+                let mut layer = TransitionLayer::new();
+                let mut active = ActiveLayoutTransitions::new();
+
+                let mut layout = |tree: &mut WidgetTree, size: Size, row_height: f32| {
+                    let t = ((size.width - 1024.0) / 576.0).clamp(0.0, 1.0);
+                    tree.set_flex(filters, FlexParams::fixed(176.0 + 104.0 * t));
+                    tree.set_flex(inspector, FlexParams::fixed(248.0 + 172.0 * t));
+                    tree.set_flex(grid, FlexParams::fixed(9.0 * row_height));
+                    for &row in &rows {
+                        tree.set_flex(row, FlexParams::fixed(row_height));
+                    }
+                    test_begin_frame_layout_tracking();
+                    {
+                        let _layout = LayoutAuthorityGuard::enter();
+                        layout_tree(
+                            tree,
+                            root,
+                            Constraints::tight(size),
+                            &Theme::default(),
+                            &mut text,
+                            None,
+                        );
+                    }
+                    assert!(tree.complete_layout_transition_layout(root));
+                    let frame = tree.get_absolute_paint_rect(inspector).unwrap();
+                    let content = RectF::new(
+                        frame.x + 8.0,
+                        frame.y + 8.0,
+                        frame.width - 16.0,
+                        frame.height - 16.0,
+                    );
+                    let canonical = tree.get_absolute_paint_rect(button).unwrap();
+                    assert!((canonical.x - content.x).abs() < 0.002);
+                    assert!((canonical.width - content.width).abs() < 0.002);
+                    assert_eq!(canonical.height, 32.0);
+                    assert!(canonical.y >= content.y);
+                    assert!(canonical.y + canonical.height <= content.y + content.height);
+                    assert_eq!(tree.node(button).unwrap().id, button_id);
+                    assert!(tree.node(inspector).unwrap().widget.clip_bounds().is_none());
+                    assert!(tree.node(inner).unwrap().widget.clip_bounds().is_none());
+                    assert!(
+                        !tree
+                            .node(button)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<Button>()
+                            .unwrap()
+                            .is_enabled()
+                    );
+                    (frame, content, canonical)
+                };
+                let resolve = |tree: &WidgetTree| {
+                    let mut candidates = Vec::new();
+                    tree.collect_layout_transition_candidates(&mut candidates);
+                    let ctx = AuthorizationContext::minimal(tree.layout_transition_store());
+                    let mut flags = HashMap::new();
+                    tree.compute_conflict_flags(&mut flags);
+                    let button_flags = &flags[&button_id];
+                    assert!(!button_flags.inside_scroll_container);
+                    assert!(!button_flags.is_virtualized);
+                    assert!(!button_flags.is_overlay_participant);
+                    assert!(!button_flags.has_anchor_compensation);
+                    for candidate in &candidates {
+                        assert_eq!(
+                            authorize_candidate(candidate, &ctx),
+                            AuthorizationDecision::Allowed
+                        );
+                    }
+                    resolve_layout_transition_candidates(candidates, &ctx, tree, &flags, 1)
+                };
+
+                layer.advance(0.0);
+                tree.begin_layout_transition_frame();
+                layout(
+                    &mut tree,
+                    sizes[0],
+                    if prime_button_handle { 16.0 } else { 24.0 },
+                );
+                assert!(resolve(&tree).candidates().is_empty());
+                if prime_button_handle {
+                    layer.advance(0.001);
+                    tree.begin_layout_transition_frame();
+                    layout(&mut tree, sizes[0], 24.0);
+                    let resolved = resolve(&tree);
+                    assert!(resolved.candidates().iter().any(|c| c.id == button_id));
+                    assert!(!resolved.candidates().iter().any(|c| c.id == inspector_id));
+                    if mounted {
+                        active.bind_candidates_mounted(resolved.candidates(), &mut layer, &tree).unwrap();
+                    } else {
+                        active.bind_candidates(resolved.candidates(), &mut layer).unwrap();
+                    }
+                    let prior = active.get(button_id).unwrap();
+                    assert_eq!(prior.from, RectF::new(1180.0, 280.0, 404.0, 32.0));
+                    assert_eq!(prior.to, RectF::new(1180.0, 352.0, 404.0, 32.0));
+                }
+                let original_button_handle = active.get(button_id).map(|state| state.handle);
+                let mut escaped_frames = 0;
+                let mut legacy_escaped_frames = 0;
+                for (step, &size) in sizes.iter().enumerate().skip(1) {
+                    layer.advance(0.001 + step as f64 * 0.02);
+                    active.cleanup_completed(&layer);
+                    tree.begin_layout_transition_frame();
+                    if mounted {
+                        let _update = crate::core::rect_authority::UpdateAuthorityGuard::enter();
+                        active.retire_stale_mounted(&tree, root, &mut layer).unwrap();
+                        if prime_button_handle && step == 2 {
+                            assert_eq!(layer.timeline().sample::<f32>(original_button_handle.unwrap()), AnimationSample::Cancelled);
+                        }
+                        if prime_button_handle && step > 2 {
+                            assert_eq!(layer.timeline().sample::<f32>(original_button_handle.unwrap()), AnimationSample::Missing);
+                        }
+                    }
+                    let row_height = if size.width == 1600.0 { 24.0 } else { 16.0 };
+                    let (frame, content, canonical) = layout(&mut tree, size, row_height);
+                    let resolved = resolve(&tree);
+                    assert!(resolved.candidates().iter().any(|c| c.id == root_id));
+                    assert!(!resolved.candidates().iter().any(|c| c.id == button_id));
+                    assert!(resolved.denial_records().iter().any(|denial| matches!(
+                        denial,
+                        UnifiedDenialRecord::Conflict {
+                            widget_id,
+                            reason: ConflictDenialReason::ParentTransitioning,
+                        } if *widget_id == button_id
+                    )));
+                    let safe: Vec<_> = resolved
+                        .candidates()
+                        .iter()
+                        .copied()
+                        .filter(|c| {
+                            !tree
+                                .node(tree.find_by_id(c.id).unwrap())
+                                .unwrap()
+                                .dirty_layout
+                        })
+                        .collect();
+                    if mounted {
+                        active.bind_candidates_mounted(&safe, &mut layer, &tree).unwrap();
+                    } else {
+                        active.bind_candidates(&safe, &mut layer).unwrap();
+                    }
+                    let (visual, legacy) = {
+                        let _transition = TransitionAuthorityGuard::enter();
+                        (
+                            compute_current_layout_interpolated_visual_rects(&active, layer.timeline(), &tree),
+                            compute_interpolated_visual_rects(&active, layer.timeline()),
+                        )
+                    };
+                    let button_visual = visual.get(&button_id).copied().unwrap_or(canonical);
+                    if prime_button_handle && size.width < 1600.0 {
+                        assert!(visual.get(&button_id).is_none(), "stale endpoint reached the visual map");
+                    }
+                    let parent_visual = visual.get(&inspector_id).copied().unwrap_or(frame);
+                    assert_eq!(parent_visual, frame);
+                    assert_eq!(
+                        active.get(button_id).map(|s| s.handle),
+                        original_button_handle.filter(|_| !mounted || step == 1)
+                    );
+                    let right_escape =
+                        button_visual.x + button_visual.width - (frame.x + frame.width);
+                    let left_escape = frame.x - button_visual.x;
+                    let escaped = left_escape > 0.002 || right_escape > 0.002;
+                    assert!(!escaped);
+                    escaped_frames += usize::from(escaped);
+                    if prime_button_handle && (!mounted || step == 1) {
+                        let state = active.get(button_id).unwrap();
+                        let t = layer.timeline().get::<f32>(state.handle).unwrap();
+                        assert!(t > 0.0 && t < 1.0);
+                        let old_visual = legacy[&button_id];
+                        assert_eq!(old_visual, lerp_rect(state.from, state.to, t));
+                        assert_eq!(old_visual.x, 1180.0);
+                        assert_eq!(old_visual.width, 404.0);
+                        if size.width < 1600.0 {
+                            assert_ne!(state.to, canonical);
+                            assert_eq!(button_visual, canonical);
+                            legacy_escaped_frames += 1;
+                        } else {
+                            // A is pure: without separately qualified B retirement,
+                            // an unchanged live handle can project on a round trip.
+                            assert_eq!(button_visual, old_visual);
+                        }
+                    } else {
+                        assert_eq!(button_visual, canonical);
+                        assert!(visual.get(&button_id).is_none());
+                    }
+                    eprintln!(
+                        "OEM_REFLOW source_only prime={prime_button_handle} target={size:?} \
+                         inspector={frame:?} content={content:?} canonical={canonical:?} \
+                         visual={button_visual:?} parent_visual={parent_visual:?} \
+                         handle={original_button_handle:?} right_escape={right_escape}"
+                    );
+                }
+                assert_eq!(
+                    legacy_escaped_frames,
+                    if prime_button_handle {
+                        if mounted { 1 } else { sizes.len() - 2 }
+                    } else {
+                        0
+                    }
+                );
+                assert_eq!(escaped_frames, 0);
+                layer.advance(1.0);
+                active.cleanup_completed(&layer);
+                assert!(!active.has_active());
+            }
+        }
+    }
+
+    #[test]
+    fn current_projection_preserves_clean_reuse_and_refuses_invalid_endpoints() {
+        use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
+        use crate::core::layout::Constraints;
+        use crate::core::math::Size;
+        use crate::core::rect_authority::{LayoutAuthorityGuard, TransitionAuthorityGuard};
+        use crate::core::theme::Theme;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::widgets::fixed_spacer::FixedSpacer;
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(FixedSpacer::new(20.0, 32.0)), None, 0);
+        let owner = tree.node(root).unwrap().id;
+        let mut text = FontManagerTextEngine::new();
+        let mut layout = |tree: &mut WidgetTree| {
+            tree.begin_layout_transition_frame();
+            test_begin_frame_layout_tracking();
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(tree, root, Constraints::loose(Size::new(100.0, 100.0)), &Theme::default(), &mut text, None);
+        };
+        layout(&mut tree);
+        let from = tree.get_absolute_paint_rect(root).unwrap();
+        tree.replace_widget_only(root, Box::new(FixedSpacer::new(40.0, 32.0)));
+        layout(&mut tree);
+        let to = tree.get_absolute_paint_rect(root).unwrap();
+        let mut layer = TransitionLayer::new();
+        layer.advance(0.0);
+        let mut active = ActiveLayoutTransitions::new();
+        active.bind_candidates(&[LayoutTransitionCandidate { id: owner, from, to }], &mut layer).unwrap();
+        let handle = active.get(owner).unwrap().handle;
+        layer.advance(0.1);
+        let project = |tree: &WidgetTree, active: &ActiveLayoutTransitions| {
+            let _transition = TransitionAuthorityGuard::enter();
+            compute_current_layout_interpolated_visual_rects(active, layer.timeline(), tree)
+        };
+        let stable = project(&tree, &active);
+        assert!(stable.contains_key(&owner));
+        layout(&mut tree);
+        assert_eq!(project(&tree, &active), stable, "clean reuse must retain the same progress");
+        assert_eq!(active.get(owner).unwrap().handle, handle);
+
+        active.active.get_mut(&owner).unwrap().to.x = -0.0;
+        assert_eq!(project(&tree, &active), stable, "signed zero uses numeric RectF equality");
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            active.active.get_mut(&owner).unwrap().to.width = invalid;
+            assert!(project(&tree, &active).is_empty());
+        }
+        active.active.get_mut(&owner).unwrap().to = to;
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            tree.record_layout_transition(owner, RectF::new(0.0, 0.0, 99.0, 32.0));
+        }
+        assert!(project(&tree, &active).is_empty(), "incoherent current store must refuse");
+        layout(&mut tree);
+        assert_eq!(project(&tree, &active), stable);
+        tree.remove_node(root);
+        assert!(project(&tree, &active).is_empty());
+        assert!(matches!(layer.timeline().sample::<f32>(handle), crate::core::animation::AnimationSample::Active(_)),
+            "pure exclusion must not cancel or mutate Timeline");
+    }
+
+    #[test]
+    fn retirement_provenance_mount_and_numeric_sample_do_not_identify_timeline() {
+        use crate::core::animation::{AnimationSample, Timeline};
+        use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
+        use crate::core::layout::Constraints;
+        use crate::core::math::Size;
+        use crate::core::rect_authority::{LayoutAuthorityGuard, UpdateAuthorityGuard};
+        use crate::core::theme::Theme;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::widgets::fixed_spacer::FixedSpacer;
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(FixedSpacer::new(20.0, 32.0)), None, 0);
+        let owner = tree.node(root).unwrap().id;
+        let mut text = FontManagerTextEngine::new();
+        let mut layout = |tree: &mut WidgetTree| {
+            tree.begin_layout_transition_frame();
+            test_begin_frame_layout_tracking();
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(
+                tree,
+                root,
+                Constraints::loose(Size::new(100.0, 100.0)),
+                &Theme::default(),
+                &mut text,
+                None,
+            );
+        };
+        layout(&mut tree);
+        let from = tree.get_absolute_paint_rect(root).unwrap();
+        tree.replace_widget_only(root, Box::new(FixedSpacer::new(40.0, 32.0)));
+        layout(&mut tree);
+        let to = tree.get_absolute_paint_rect(root).unwrap();
+        let mount = tree.concrete_mount(owner).unwrap();
+        let candidates = [LayoutTransitionCandidate { id: owner, from, to }];
+        let mut original = TransitionLayer::new();
+        let mut foreign = TransitionLayer::new();
+        original.advance(0.0);
+        foreign.advance(0.0);
+        let mut original_registry = ActiveLayoutTransitions::new();
+        let mut foreign_registry = ActiveLayoutTransitions::new();
+        original_registry
+            .bind_candidates(&candidates, &mut original)
+            .unwrap();
+        foreign_registry
+            .bind_candidates(&candidates, &mut foreign)
+            .unwrap();
+        let handle = original_registry.get(owner).unwrap().handle;
+        assert_eq!(handle, foreign_registry.get(owner).unwrap().handle);
+        assert_eq!(
+            original.timeline().sample::<f32>(handle),
+            AnimationSample::Active(0.0)
+        );
+        assert_eq!(
+            foreign.timeline().sample::<f32>(handle),
+            AnimationSample::Active(0.0)
+        );
+        assert!(mount.is_live());
+        assert_eq!(tree.concrete_mount(owner), Some(mount.clone()));
+
+        // Even a stored address would not authenticate replacement of this value.
+        let address = original.timeline() as *const Timeline;
+        let original_custodian = std::mem::replace(&mut original, foreign);
+        assert_eq!(address, original.timeline() as *const Timeline);
+        assert_eq!(tree.concrete_mount(owner), Some(mount));
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            original.cancel_animation(handle);
+        }
+        // Negative evidence only: the raw primitive cancelled the FOREIGN entry.
+        // This is not a successful implementation of mounted B retirement.
+        assert_eq!(
+            original.timeline().sample::<f32>(handle),
+            AnimationSample::Cancelled
+        );
+        assert_eq!(
+            original_custodian.timeline().sample::<f32>(handle),
+            AnimationSample::Active(0.0)
+        );
+        eprintln!("B_ORIGIN_GAP owner={owner:?} handle={handle:?}: unchanged live mount and identical numeric/sample evidence; same-address replacement cancelled foreign entry, original remains Active");
+    }
 
     #[test]
     fn test_store_basic_recording() {
@@ -2400,6 +3387,25 @@ mod tests {
         ));
         assert!(!active.has_active());
         assert!(!transition_layer.timeline().is_active(first_handle));
+
+        // The mounted path must not leave an origin attached to a failed start.
+        let mut mounted = MountedRetirementFixture::new();
+        let before = *mounted.active.get(mounted.owner).unwrap();
+        let capacity = mounted.layer.timeline().capacity();
+        let remaining = capacity - mounted.layer.timeline().retained_entry_count();
+        {
+            let mut context = mounted.layer.animation_context();
+            for _ in 0..remaining {
+                context.start(Animation::new(0.0f32, 1.0, 1.0, Easing::Linear)).unwrap();
+            }
+        }
+        let error = mounted.active.bind_candidates_mounted(&[LayoutTransitionCandidate {
+            id: before.id, from: before.from, to: before.to,
+        }], &mut mounted.layer, &mounted.tree).unwrap_err();
+        assert!(matches!(error, MountedTransitionBindError::Start(AnimationStartError::CapacityExhausted { capacity: n }) if n == capacity));
+        assert!(!mounted.active.has_active());
+        assert_eq!(mounted.layer.timeline().retained_entry_count(), capacity);
+        assert_eq!(mounted.layer.timeline().sample::<f32>(before.handle), AnimationSample::Cancelled);
     }
 
     #[test]

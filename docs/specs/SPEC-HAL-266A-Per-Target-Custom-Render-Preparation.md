@@ -473,6 +473,122 @@ Strict late Compile generation/availability checks remain. Qualification cannot
 activate selection, perform a second Update, sample Timeline or mutate semantic,
 input, layout or other-widget state.
 
+**Plot active size replacement Pending.**
+
+This rule applies only to the existing Plot CustomRenderParticipant in the canonical
+App retained WidgetTree target. The first eligible replacement SHALL be caused by a
+changed nonzero physical render extent from final logical Plot sizing, as in a
+SplitPane resize. The exact concrete Plot mount SHALL remain live on the same
+renderer-owned SurfaceId, with active nonempty composition coverage. A genuine
+authenticated registered Plot front for that mount and surface SHALL have been
+included in an earlier successful target submission and still have been eligible
+immediately before this replacement invalidated it. An accepted
+exact current async Plot producer job or its exact front registration SHALL remain
+outstanding at the cutoff. A historical successful front is evidence of prior
+eligibility only. A cold or first front, an unchanged-extent relayout without an
+eligible replacement, and an ordinary same-key data update do not start this gate.
+The size predicate is derived from existing final target metrics and needs no
+SplitPane input flag.
+
+For a still-active replacement, the qualified continuity of the same mount and
+surface SHALL survive subsequent eligible resizes until release or terminal
+settlement. Keep one current replacement identity and the minimum prior-presentation
+eligibility fact for that mount and surface. Supersession SHALL replace the current
+request and withdraw the obsolete evidence. A changed render input during that
+replacement also requires a fresh current request. The request identity SHALL distinguish
+the actual replacement and submission from all unresolved predecessors, even when
+the target sizes repeat A → B → A. Bind the exact current target resource key,
+engine snapshot and coverage, producer and series generations, and immutable render
+inputs including ViewState and the optional market-reference association. Extent
+equality, an equal texture ID and a stale or repeated generation cannot prove
+identity. Revalidate unchanged requests without reallocation, resubmission or
+duplicate registration. An ordinary same-key update with a valid coherent registered
+front remains presentable through the existing path.
+
+After final layout and before immutable retained Paint, the Plot participant SHALL
+return private typed active-resize-pending evidence in its existing
+CustomRenderPreparationOutcome only for the qualified outstanding request. The
+indexed WidgetTree preparation owner SHALL authenticate the concrete Plot node,
+admission identity, live concrete mount and tree lifetime, SurfaceId and current
+canonical attempt and metrics. It SHALL pass only this authenticated target
+disposition to the existing scene-build/App owner. Invalid evidence cannot defer
+output. The participant receives no output, renderer or other-widget authority. The
+evidence is sealed to Plot and supplies no public constructor, general participant
+readiness flag or additional binding.
+
+At the existing pre-Paint cutoff, the App owner SHALL defer fresh dependent Paint
+and scene commitment for the affected SurfaceId while any such Plot remains Pending.
+Build, Compile, Execute, submit and present SHALL exclude that surface for the
+attempt. An image-less scene with axes, tags or siblings, an empty replacement
+output, and resubmission of a retained scene are all ineligible. Prior actual OS
+scanout may remain visible. It supplies no Image, binding or current output claim.
+Independent surfaces proceed through their normal paths. Ordinary input, Update,
+final layout, async Pool work, registrar service and existing wake continue on their
+existing cadence. Pending itself schedules no extra pass, polling, blocking wait,
+sleep, scheduler, worker or GPU producer.
+
+The existing Pool and CustomRenderPass own producer execution, the same baseline
+Device and Queue, and submit then swap under HAL-295A INV-008. The Plot publication
+owner SHALL consume the completion in ordinary Update and stage the immutable
+view/reference result with the exact request. Preparation SHALL queue the actual
+produced front view for the existing renderer registrar and obtain exact-view
+admission evidence through the existing
+Image admission owner. Service that request via the existing requested-registration
+drain when the attempt has no output to compile, or the existing drain for an
+independent eligible output. A queued request remains Pending. The real registrar
+result uses the existing wake and is eligible at the next ordinary attempt's
+pre-Paint cutoff. The registrar and admission owner SHALL verify the exact view
+and registration generation. The owners SHALL check request currency at completion
+handoff, registration enqueue and drain, and the pre-Paint cutoff. A superseded
+queued registration SHALL NOT replace a current entry under a reused texture ID.
+The participant SHALL NOT infer registration from submission, swap or texture ID
+alone.
+
+Release Pending only when the current request's writes have been successfully
+submitted on the baseline Queue, its exact swapped front is authenticated and
+registered and remains available for that attempt, and its target, series,
+ViewState, Y range and optional exact MarketDetailLink/reference all match the
+same immutable producer result. At the cutoff, the existing Plot presentation and
+scene owners SHALL commit the paint-facing Image and associated rendered view and
+market presentation together. Until then neither a staged result nor a superseded
+result may publish the successor view/reference. The market presentation projection
+is existing output metadata. Requested view, series and link inputs stay with their
+ordinary owners and phases. No Update or Layout runs again for the commitment.
+
+The next eligible scene SHALL contain the complete Plot and its labels from the
+same qualified snapshot, including the matching view and price/reference projection.
+Use the existing ordinary paint invalidation for any changed local Image identity,
+visibility, geometry or price/reference projection and its affected retained
+dependencies. For a stable scene-visible Image with changed registered content,
+use INV-013's materialization and presentation signal. A valid unchanged fragment
+can be reused. Force-scene alone cannot reuse a fragment naming a withdrawn Image
+or carrying an obsolete projection. Paint only reads its committed projection and
+emits ordinary Image and text. The existing renderer generation checks still apply.
+Actual loss discovered after cutoff SHALL preserve the frozen snapshot and use
+the existing strict failure/cancellation path without reporting a complete
+successful target output. It SHALL settle at the next authorized owner boundary.
+
+Plot removal, unmount, concrete replacement, inactive or zero coverage, SurfaceId
+switch, and actual source, producer, device, capacity or publication failure SHALL
+end this gate for the exact affected owner. Withdrawal and failure discard its
+eligibility, prevent publication of stale completions and invalidate any retained
+reference to the retired front before ordinary output resumes. Preserve the
+existing typed refusal or unavailability cause and ordinary omission on terminal
+failure. Producer acceptance and terminal outcomes SHALL be accounted for on the
+existing owner handoff, including rejected enqueue, non-producing job and
+registration rejection. Mere lack of a reply is neither readiness nor a fabricated
+failure. A superseded result cannot cancel a newer request. A new mount or surface
+must establish its own ordinary first front.
+
+The gate owns no extra texture or sampling lease. Existing resource owners SHALL
+cancel obsolete unpublished work where terminal no-submit is known and keep
+submitted or uncertain work in its actual custody. Unregister before final drop
+and preserve already-admitted uses and their Queue ordering. No withdrawn Image
+is eligible for new use. Bound pending state and admission requests to the current
+replacement, without per-resize histories, additional texture pools or a bypass of
+existing capacity or retirement requirements. The coupled Button SDF rule remains
+separate and retains its exact scope.
+
 ## 5. Renderer-Owned Pixel-Coverage Conversion
 
 Live renderer behavior is narrower than the original draft assumed:
@@ -593,7 +709,7 @@ per-surface `DrawPlan` materialization, the engine resolves a target-bound
 identity through the immutable preparation bindings for the same target
 snapshot; an absent binding omits that Image. Resolution performs no GPU or
 lifecycle mutation and lowers to the unchanged ordinary Image primitive.
-The ordinary absent-binding omission does not authorize successful dependent output for the scoped active-size replacement Pending case in section 4. That case defers only the affected target's dependent commitment/Paint/output. Genuine Unavailable and every contribution outside that exact gate retain their existing rules. No proposed SPEC-HAL-363/364 provision or new Image capability is activated.
+The ordinary absent-binding omission does not authorize successful dependent output for section 4's coupled Button SDF active-size replacement Pending or its scoped Plot active size replacement Pending. Each gate defers only the affected target's dependent commitment/Paint/output. Genuine Unavailable and every contribution outside these exact gates retain their existing rules. No proposed SPEC-HAL-363/364 provision or new Image capability is activated.
 
 Paint performs no device query, DPR conversion, GPU allocation, resize, buffer
 write, encoding, submission, registration, or lifecycle mutation.
@@ -665,7 +781,7 @@ affected target-dependent resource or visibility decision. Rebuild and
 publication must complete before paint exposes a front for incompatible render
 metrics.
 
-If no valid front exists, ordinary optional paint omits the Image or uses a separately authorized non-GPU placeholder; it must not sample a mismatched front. Only section 4's coupled active-size replacement Pending gate instead defers dependent target commitment/Paint/output. Genuine Unavailable retains its actual failure/omission law; no new placeholder is authorized.
+If no valid front exists, ordinary optional paint omits the Image or uses a separately authorized non-GPU placeholder. It must not sample a mismatched front. Only section 4's coupled Button SDF active-size replacement Pending and scoped Plot active size replacement Pending instead defer dependent target commitment/Paint/output under their respective predicates. Genuine Unavailable retains its actual failure/omission law. No new placeholder is authorized.
 
 Changed window extent, face origin or consuming viewport invalidates prior
 procedural Button target eligibility and every affected placement/visibility
@@ -1095,3 +1211,14 @@ Proposed SPEC-HAL-363/364 provisions remain inactive.
 This scope is only the existing canonical already-admitted Rest/Pressed pair's active F-size replacement after its initial resource and first-target-output lifecycle: fresh current-C/G/full-K admission before Paint, temporary target-local replacement Pending, and independently authenticated producer-write/CPU/sampling custody. Initial optional A/B activation, HAL-018 section 16 startup, existing source/profile/state/scale and public API/caller limits, genuine failure and every unrelated rule remain unchanged. Universal default replacement remains on hold; no inactive universal-default or HAL-363/364 provision is adopted.
 
 Contract adoption does not establish source conformance or native visual/performance acceptance. The new post-adoption obligations gate implementation acceptance and execution claims; prior proof/history retains its original status. Source-bound before/after hashes, exact literal preview and independent review belong to this adoption's receipt. Implementation requires separate governing-owner authorization.
+
+## Plot active size replacement Pending adoption - 2026-11-10
+
+**Status** Adopted / Binding, scoped technical amendment. Supervising Primary Daedalus
+adopted the exact §3.1 and §3.2 text of the
+[Plot active resize Pending proposal](../proposals/halcyon-plot-active-resize-pending-s1-2026-11-10.md)
+in HAL-PLOT-ACTIVE-RESIZE-PENDING-S1-ADOPTION-AND-S2-EXECUTION-01. The historical
+proposal SHA-256 is `a3a3c6f10190e36b2c8f5ef342000ca5e29fcf59ff6a519d8ce24a960cb79e00`.
+The adoption covers only Plot active same-SurfaceId physical size replacement.
+The coupled Button exception retains its existing scope. JC retains final product
+and constitutional authority. Adoption supplies no source or native proof.

@@ -246,6 +246,7 @@ impl ImageBindingRequest {
                 sender,
                 expected_view: None,
                 _retained: None,
+                plot_front: None,
             },
         )
     }
@@ -296,6 +297,10 @@ pub(crate) struct PendingImageAdmission {
     // A pending exact-view request itself owns a physical view. Keep its real
     // storage charge alive even if the caller cancels before renderer drain.
     _retained: Option<Arc<dyn Send + Sync>>,
+    pub(crate) plot_front: Option<(
+        super::wgpu_renderer::PendingImageRegistration,
+        Arc<AtomicBool>,
+    )>,
 }
 
 impl ImageAdmissionMailbox {
@@ -329,6 +334,24 @@ impl ImageAdmissionMailbox {
         let (request, mut admission) = ImageBindingRequest::pending(texture_id);
         admission.expected_view = expected_view;
         admission._retained = retained;
+        self.enqueue(admission);
+        request
+    }
+
+    /// Only the Plot pass owner can supply the submitted view and its live request.
+    pub(crate) fn request_plot_front(
+        &self,
+        registration: super::wgpu_renderer::PendingImageRegistration,
+        current: Arc<AtomicBool>,
+    ) -> ImageBindingRequest {
+        let (request, mut admission) = ImageBindingRequest::pending(registration.texture_id);
+        admission.expected_view = Some(registration.view.clone());
+        admission.plot_front = Some((registration, current));
+        self.enqueue(admission);
+        request
+    }
+
+    fn enqueue(&self, admission: PendingImageAdmission) {
         let mut pending = self
             .state
             .pending
@@ -337,6 +360,13 @@ impl ImageAdmissionMailbox {
         if !pending.closed {
             let items = pending.items.get_or_insert_with(Vec::new);
             let newly_pending = items.is_empty();
+            if admission.plot_front.is_some() {
+                items.retain(|item| {
+                    item.plot_front.as_ref().is_none_or(|(_, current)| {
+                        current.load(Ordering::Acquire)
+                    })
+                });
+            }
             items.push(admission);
             self.state.has_items.store(true, Ordering::Release);
             drop(pending);
@@ -344,7 +374,6 @@ impl ImageAdmissionMailbox {
                 self.notify();
             }
         }
-        request
     }
 
     pub(crate) fn close(&self) {

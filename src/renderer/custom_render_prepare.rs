@@ -44,6 +44,7 @@ pub struct CustomRenderTargetMetrics {
 pub struct CustomRenderPreparationOutcome {
     pub front_publication_changed: bool,
     publication: Option<CustomRenderPublication>,
+    pub(crate) plot_evidence: Vec<crate::plot::PlotPreparationEvidence>,
 }
 
 impl std::fmt::Debug for CustomRenderPreparationOutcome {
@@ -60,6 +61,7 @@ impl CustomRenderPreparationOutcome {
         Self {
             front_publication_changed,
             publication: None,
+            plot_evidence: Vec::new(),
         }
     }
 
@@ -77,6 +79,7 @@ impl CustomRenderPreparationOutcome {
                 binding: presentation_binding,
                 companion: None,
             }),
+            plot_evidence: Vec::new(),
         }
     }
 

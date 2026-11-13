@@ -334,6 +334,10 @@ impl ScrollArea {
         self.content.get()
     }
 
+    pub(crate) fn sealed_wired_content(&self) -> Option<NodeId> {
+        (self.is_sealed() && self.content.is_set()).then(|| self.content())
+    }
+
     /// SPEC-HAL-352: Current effective vertical offset used by the active
     /// translation owner. Tail slack is local and never changes true extent.
     pub(crate) fn effective_visual_scroll_y(&self) -> f32 {

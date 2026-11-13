@@ -74,7 +74,11 @@ use crate::core::math::{RectF, Size};
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
-use crate::core::widget_tree::NodeId;
+use crate::core::widget_tree::{NodeId, WidgetMountToken};
+use crate::core::frame_realization::AppFrameAttemptId;
+use crate::renderer::image_binding::{ImageBinding, ImageBindingIdentity, ImageBindingRequest};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
 use crate::model::spatial::{
     SpatialOverlayAnchor, SpatialOverlayPlan, resolve_spatial_overlay_rect,
 };
@@ -392,6 +396,8 @@ struct SeriesDragState {
 #[derive(Clone, PartialEq)]
 struct RenderSubmissionKey {
     state_generation: u64,
+    series_data_generation: u64,
+    market_reference: Option<MarketDetailReferenceLine>,
     view_state: ViewState,
     x_axis_kind: AxisKind,
     y_axis_kind: AxisKind,
@@ -418,6 +424,131 @@ struct PlotTargetState {
     physical_composition_coverage: PhysicalRect,
     texture_id: u64,
     active: bool,
+}
+
+/// A receipt candidate for the actual Plot image in one compiled target.
+#[derive(Clone)]
+pub(crate) struct PlotFrontWitness(Arc<PlotFrontWitnessState>);
+
+struct PlotFrontWitnessState {
+    texture_id: u64,
+    current: Arc<AtomicBool>,
+    required: Option<ImageBinding>,
+    submitted: AtomicU64,
+}
+
+impl PartialEq for PlotFrontWitness {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for PlotFrontWitness {}
+
+impl PlotFrontWitness {
+    fn new(texture_id: u64, current: Arc<AtomicBool>, required: Option<ImageBinding>) -> Self {
+        Self(Arc::new(PlotFrontWitnessState {
+            texture_id,
+            current,
+            required,
+            submitted: AtomicU64::new(0),
+        }))
+    }
+
+    pub(crate) fn texture_id(&self) -> u64 {
+        self.0.texture_id
+    }
+
+    pub(crate) fn required_binding(&self) -> Option<&ImageBinding> {
+        (self.0.submitted.load(Ordering::Acquire) == 0)
+            .then_some(self.0.required.as_ref())
+            .flatten()
+    }
+
+    pub(crate) fn record_submitted(&self, identity: ImageBindingIdentity) {
+        if self.0.current.load(Ordering::Acquire) && identity.texture_id() == self.0.texture_id {
+            self.0
+                .submitted
+                .store(identity.generation().get(), Ordering::Release);
+        }
+    }
+
+    pub(crate) fn withdraw(&self) {
+        self.0.current.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PlotPreparationEvidence {
+    mount: WidgetMountToken,
+    attempt: AppFrameAttemptId,
+    admission: crate::renderer::custom_render_pass::CustomRenderPresentationId,
+    target: Option<PlotTargetState>,
+    pending_generation: Option<u64>,
+    pub(crate) front: Option<PlotFrontWitness>,
+    pub(crate) local_paint_changed: bool,
+    pub(crate) market_projection_changed: bool,
+}
+
+impl PlotPreparationEvidence {
+    pub(crate) fn authenticates(
+        &self,
+        mount: &WidgetMountToken,
+        admission: crate::renderer::custom_render_pass::CustomRenderPresentationId,
+        metrics: &CustomRenderTargetMetrics,
+    ) -> bool {
+        if &self.mount != mount
+            || !mount.is_live()
+            || self.admission != admission
+            || Some(self.attempt) != metrics.app_frame_attempt
+        {
+            return false;
+        }
+        let Some(target) = self.target else {
+            return self.pending_generation.is_none() && self.front.is_none();
+        };
+        let key = target.resource_key;
+        key.surface_id == metrics.surface_id
+            && key.scale_factor_bits == metrics.scale_factor.to_bits()
+            && key.target_physical_extent == metrics.target_physical_extent
+            && matches!(metrics.activity, CustomRenderActivity::Active {
+                physical_render_extent, physical_composition_coverage,
+            } if physical_render_extent == key.physical_render_extent
+                && physical_composition_coverage == target.physical_composition_coverage
+                && target.active)
+    }
+
+    pub(crate) fn pending_surface(&self) -> Option<crate::compositor::SurfaceId> {
+        self.pending_generation?;
+        self.target.map(|target| target.resource_key.surface_id)
+    }
+}
+
+struct PlotCanonicalFront {
+    witness: PlotFrontWitness,
+    render_generation: u64,
+    admission: Option<ImageBindingRequest>,
+    binding: Option<ImageBinding>,
+}
+
+impl PlotCanonicalFront {
+    fn has_submitted_binding(&self) -> bool {
+        self.binding.as_ref().is_some_and(|binding| {
+            self.witness.0.current.load(Ordering::Acquire)
+                && binding.availability().is_ok()
+                && self.witness.0.submitted.load(Ordering::Acquire)
+                    == binding.identity().generation().get()
+        })
+    }
+}
+
+struct PlotResizePending {
+    target: PlotTargetState,
+    current: Arc<AtomicBool>,
+    completed: Option<mpsc::Receiver<Result<render_pool::CompletedRenderPublication, render_pool::ResizeRenderFailure>>>,
+    completed_ready: Arc<AtomicBool>,
+    publication: Option<render_pool::CompletedRenderPublication>,
+    admission: Option<ImageBindingRequest>,
+    failure: Option<render_pool::ResizeRenderFailure>,
 }
 
 /// SPEC-HAL-296: Coordinate-authority rendering surface.
@@ -508,8 +639,15 @@ pub struct Plot {
     target_state: Option<PlotTargetState>,
     /// Texture identity currently safe for Image emission.
     presented_texture_id: Option<u64>,
-    /// Worker publication consumed by update and awaiting GPU front registration.
-    completed_publication_generation: Option<u64>,
+    mounted_plot: Option<WidgetMountToken>,
+    canonical_front: Option<PlotCanonicalFront>,
+    resize_slot: Option<Arc<render_pool::ResizeRenderSlot>>,
+    resize_pending: Option<PlotResizePending>,
+    series_data_generation: u64,
+    deferred_series_data: std::collections::BTreeMap<usize, SeriesData>,
+    retire_when_available: bool,
+    /// Worker publication consumed by Update and awaiting the target cutoff.
+    completed_publication: Option<render_pool::CompletedRenderPublication>,
     /// Generation counter — bumped on any state change.
     render_generation: u64,
     /// Monotonic worker-job generation, advanced only for distinct submissions.
@@ -521,9 +659,8 @@ pub struct Plot {
     /// Texture dimensions (needed on main thread for transforms).
     texture_width: u32,
     texture_height: u32,
-    /// ViewState that the worker last rendered. Used by paint_axis_labels
-    /// to keep labels in sync with the texture content.
-    rendered_view_state: Arc<Mutex<Option<ViewState>>>,
+    /// Immutable labels committed with the last published front.
+    presented_labels: Option<Arc<render_pool::PresentedPlotLabels>>,
     /// Completed worker frame waiting for UI-thread texture/link presentation.
     completed_render: Arc<Mutex<Option<render_pool::CompletedRenderPublication>>>,
 
@@ -668,14 +805,21 @@ impl Plot {
             renderer: None,
             target_state: None,
             presented_texture_id: None,
-            completed_publication_generation: None,
+            mounted_plot: None,
+            canonical_front: None,
+            resize_slot: None,
+            resize_pending: None,
+            series_data_generation: 0,
+            deferred_series_data: Default::default(),
+            retire_when_available: false,
+            completed_publication: None,
             render_generation: 0,
             submission_generation: 0,
             last_submission: None,
             hit_entries: Vec::new(),
             texture_width: 0,
             texture_height: 0,
-            rendered_view_state: Arc::new(Mutex::new(None)),
+            presented_labels: None,
             completed_render: Arc::new(Mutex::new(None)),
             texture_id: id.raw(),
             gpu_initialized: false,
@@ -802,8 +946,9 @@ impl Plot {
 
     /// Select or clear the PriceLevel extended through the aligned market-detail surface.
     pub fn set_market_detail_reference_level(&mut self, level_id: Option<u64>) {
+        let changed = self.market_detail_reference_level != level_id;
         self.market_detail_reference_level = level_id;
-        if self.sync_market_detail_reference_display() {
+        if self.sync_market_detail_reference_display() || changed {
             self.render_generation = self.render_generation.wrapping_add(1);
         }
         self.sync_market_detail_reference_line();
@@ -827,9 +972,13 @@ impl Plot {
         true
     }
 
-    fn market_detail_reference_line(&self) -> Option<MarketDetailReferenceLine> {
+    fn market_detail_price_level(&self) -> Option<&PriceLevel> {
         self.market_detail_reference_level
             .and_then(|id| self.price_levels.iter().find(|level| level.id == id))
+    }
+
+    fn market_detail_reference_line(&self) -> Option<MarketDetailReferenceLine> {
+        self.market_detail_price_level()
             .map(|level| MarketDetailReferenceLine {
                 price: level.display_y,
                 color: self.resolve_default_color(
@@ -1049,6 +1198,30 @@ impl Plot {
     #[cfg(test)]
     pub(crate) fn presented_texture_id_for_test(&self) -> Option<u64> {
         self.presented_texture_id
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plot_worker_ready_for_test(&self) -> bool {
+        self.resize_pending.as_ref().map_or_else(
+            || self.completed_render.try_lock().is_ok_and(|ready| ready.is_some()),
+            |pending| pending.completed_ready.load(Ordering::Acquire),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plot_pending_signals_for_test(&self) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+        let pending = self.resize_pending.as_ref().expect("accepted replacement");
+        (pending.current.clone(), pending.completed_ready.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plot_submission_generation_for_test(&self) -> u64 {
+        self.submission_generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_render_pool_for_test(&mut self, pool: Arc<PlotRenderPool>) {
+        self.render_pool = Some(pool);
     }
 
     #[cfg(test)]
@@ -1641,8 +1814,33 @@ impl Plot {
     /// Push new data to a series. Updates both the main-thread hit
     /// proxy and the worker's Series data.
     pub fn update_series_data(&mut self, series_index: usize, data: series::SeriesData) {
-        // 1. Update hit proxy
-        if let Some(entry) = self.hit_entries.get_mut(series_index) {
+        let renderer = self.renderer.clone();
+        let mut renderer = match renderer.as_ref().map(|renderer| renderer.try_lock()) {
+            Some(Ok(renderer)) => Some(renderer),
+            Some(Err(std::sync::TryLockError::WouldBlock)) => {
+                if series_index < self.hit_entries.len()
+                    && !matches!(data, SeriesData::BookUpdate(_))
+                {
+                    self.deferred_series_data.insert(series_index, data);
+                }
+                return;
+            }
+            Some(Err(std::sync::TryLockError::Poisoned(_))) | None => None,
+        };
+        self.deferred_series_data.remove(&series_index);
+        self.apply_series_data(series_index, data, renderer.as_deref_mut());
+        if let Some(renderer) = renderer {
+            self.series_data_generation = renderer.series_data_generation();
+        }
+    }
+
+    fn apply_series_data(
+        &mut self,
+        series_index: usize,
+        data: SeriesData,
+        renderer: Option<&mut PlotRenderer>,
+    ) {
+        let series = if let Some(entry) = self.hit_entries.get_mut(series_index) {
             entry.proxy = match &data {
                 series::SeriesData::Candles(c) => {
                     hit_proxy::HitProxy::Candle { candles: c.clone() }
@@ -1655,23 +1853,36 @@ impl Plot {
                 },
                 series::SeriesData::BookUpdate(_) => return,
             };
+            self.series_for_channel_update(renderer, series_index)
+        } else if matches!(data, SeriesData::BookUpdate(_)) {
+            // Preserve legacy handling when a BookUpdate has no hit entry.
+            renderer.and_then(|renderer| renderer.series_mut().get_mut(series_index))
+        } else {
+            return;
+        };
+
+        if let Some(series) = series {
+            series.apply_data(&data);
         }
 
-        // 2. Update renderer's series (lock briefly)
-        if let Some(ref renderer_arc) = self.renderer {
-            if let Ok(mut renderer) = renderer_arc.lock() {
-                if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                    s.apply_data(&data);
-                }
-            }
-        }
-
-        // 3. Trigger re-render
         self.render_generation += 1;
     }
 
+    fn series_for_channel_update<'a>(
+        &'a mut self,
+        renderer: Option<&'a mut PlotRenderer>,
+        series_index: usize,
+    ) -> Option<&'a mut Box<dyn Series>> {
+        // The queued update belongs to the series even before its first GPU target.
+        let series = match renderer {
+            Some(renderer) => renderer.series_mut(),
+            None => self.pending_series.as_mut_slice(),
+        };
+        series.get_mut(series_index)
+    }
+
     /// Apply a single DataUpdate from the data channel.
-    fn apply_data_update(&mut self, update: DataUpdate) {
+    fn apply_data_update(&mut self, update: DataUpdate, mut renderer: Option<&mut PlotRenderer>) {
         match update {
             DataUpdate::UpdateLastCandle {
                 series_index,
@@ -1684,12 +1895,10 @@ impl Plot {
                         }
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.update_last(Box::new(candle));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.update_last(Box::new(candle));
                 }
             }
             DataUpdate::AppendCandle {
@@ -1701,12 +1910,10 @@ impl Plot {
                         candles.push(candle.clone());
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.append_data(Box::new(candle));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.append_data(Box::new(candle));
                 }
             }
             DataUpdate::ReplaceCandles {
@@ -1718,12 +1925,10 @@ impl Plot {
                         candles: candles.clone(),
                     };
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.apply_data(&series::SeriesData::Candles(candles));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.apply_data(&series::SeriesData::Candles(candles));
                 }
             }
             DataUpdate::UpdateLastLinePoint {
@@ -1737,12 +1942,10 @@ impl Plot {
                         }
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.update_last(Box::new(point));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.update_last(Box::new(point));
                 }
             }
             DataUpdate::AppendLinePoint {
@@ -1754,12 +1957,10 @@ impl Plot {
                         points.push(point);
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.append_data(Box::new(point));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.append_data(Box::new(point));
                 }
             }
             DataUpdate::ReplaceLinePoints {
@@ -1771,12 +1972,10 @@ impl Plot {
                         points: points.clone(),
                     };
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.apply_data(&series::SeriesData::Lines(points));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.apply_data(&series::SeriesData::Lines(points));
                 }
             }
             DataUpdate::UpdateLastBarPoint {
@@ -1790,12 +1989,10 @@ impl Plot {
                         }
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.update_last(Box::new(point));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.update_last(Box::new(point));
                 }
             }
             DataUpdate::AppendBarPoint {
@@ -1807,12 +2004,10 @@ impl Plot {
                         points.push(point);
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.append_data(Box::new(point));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.append_data(Box::new(point));
                 }
             }
             DataUpdate::ReplaceBarPoints {
@@ -1824,12 +2019,10 @@ impl Plot {
                         points: points.clone(),
                     };
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.apply_data(&series::SeriesData::Bars(points));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.apply_data(&series::SeriesData::Bars(points));
                 }
             }
             DataUpdate::UpdateLastCircle {
@@ -1846,12 +2039,10 @@ impl Plot {
                         }
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.update_last(Box::new(circle));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.update_last(Box::new(circle));
                 }
             }
             DataUpdate::AppendCircle {
@@ -1866,12 +2057,10 @@ impl Plot {
                         circles.push(circle);
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.append_data(Box::new(circle));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.append_data(Box::new(circle));
                 }
             }
             DataUpdate::ReplaceCircles {
@@ -1890,12 +2079,10 @@ impl Plot {
                         default_radius,
                     };
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.apply_data(&series::SeriesData::Circles(circles));
-                        }
-                    }
+                if let Some(series) =
+                    self.series_for_channel_update(renderer.as_deref_mut(), series_index)
+                {
+                    series.apply_data(&series::SeriesData::Circles(circles));
                 }
             }
             DataUpdate::AddPriceLevel(level) => {
@@ -1989,13 +2176,11 @@ impl Plot {
                         *proxy_bids = bids.levels.clone();
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.apply_data(&series::SeriesData::BookUpdate(
-                                series::BookUpdateKind::Bids(bids),
-                            ));
-                        }
+                if let Some(renderer) = renderer.as_deref_mut() {
+                    if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                        s.apply_data(&series::SeriesData::BookUpdate(
+                            series::BookUpdateKind::Bids(bids),
+                        ));
                     }
                 }
             }
@@ -2009,13 +2194,11 @@ impl Plot {
                         *proxy_asks = asks.levels.clone();
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.apply_data(&series::SeriesData::BookUpdate(
-                                series::BookUpdateKind::Asks(asks),
-                            ));
-                        }
+                if let Some(renderer) = renderer.as_deref_mut() {
+                    if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                        s.apply_data(&series::SeriesData::BookUpdate(
+                            series::BookUpdateKind::Asks(asks),
+                        ));
                     }
                 }
             }
@@ -2035,13 +2218,11 @@ impl Plot {
                         *proxy_asks = asks.levels.clone();
                     }
                 }
-                if let Some(ref renderer_arc) = self.renderer {
-                    if let Ok(mut renderer) = renderer_arc.lock() {
-                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.apply_data(&series::SeriesData::BookUpdate(
-                                series::BookUpdateKind::Snapshot { bids, asks },
-                            ));
-                        }
+                if let Some(renderer) = renderer.as_deref_mut() {
+                    if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                        s.apply_data(&series::SeriesData::BookUpdate(
+                            series::BookUpdateKind::Snapshot { bids, asks },
+                        ));
                     }
                 }
             }
@@ -2146,7 +2327,8 @@ impl Plot {
 
         self.target_state = None;
         self.presented_texture_id = Some(self.texture_id);
-        self.completed_publication_generation = None;
+        self.presented_labels = None;
+        self.completed_publication = None;
         self.gpu_initialized = true;
         self.last_submission = None;
         self.submit_render(scale_factor);
@@ -2157,17 +2339,19 @@ impl Plot {
     }
 
     fn consume_completed_render(&mut self) -> bool {
+        if self.resize_pending.is_some() {
+            return false;
+        }
         let completed = self
             .completed_render
-            .lock()
+            .try_lock()
             .ok()
             .and_then(|mut completed| completed.take());
         let Some(completed) = completed else {
             return false;
         };
         let generation = completed.generation;
-        completed.publish(&self.rendered_view_state);
-        self.completed_publication_generation = Some(generation);
+        self.completed_publication = Some(completed);
         if generation < self.submission_generation {
             self.last_submission = None;
         }
@@ -2175,7 +2359,11 @@ impl Plot {
     }
 
     fn publish_completed_front(&mut self) -> bool {
-        let Some(generation) = self.completed_publication_generation else {
+        let Some(generation) = self
+            .completed_publication
+            .as_ref()
+            .map(|frame| frame.generation)
+        else {
             return false;
         };
         let texture_id = match self.target_state {
@@ -2186,7 +2374,7 @@ impl Plot {
         let Some(renderer) = self.renderer.as_ref() else {
             return false;
         };
-        let Ok(mut renderer) = renderer.lock() else {
+        let Ok(mut renderer) = renderer.try_lock() else {
             return false;
         };
         if renderer.last_rendered_generation() != generation {
@@ -2194,7 +2382,10 @@ impl Plot {
         }
         match renderer.present_pending_frame() {
             Ok(true) => {
-                self.completed_publication_generation = None;
+                self.completed_publication
+                    .take()
+                    .unwrap()
+                    .publish(&mut self.presented_labels);
                 self.presented_texture_id = Some(texture_id);
                 true
             }
@@ -2212,8 +2403,9 @@ impl Plot {
             Some(r) => r.clone(),
             None => return false,
         };
-        let series_generation = match renderer.lock() {
-            Ok(renderer) => renderer.series_generation(),
+        let series_generation = match renderer.try_lock() {
+            Ok(renderer) if !renderer.presentation_pending() => renderer.series_generation(),
+            Ok(_) => return false,
             Err(_) => return false,
         };
 
@@ -2223,7 +2415,28 @@ impl Plot {
             return false;
         }
 
-        let sf = scale_factor;
+        let submission = self.render_submission_key(scale_factor);
+        if self.last_submission.as_ref() == Some(&submission) {
+            return false;
+        }
+        self.last_submission = Some(submission);
+        self.submission_generation = self
+            .submission_generation
+            .checked_add(1)
+            .expect("Plot render generation exhausted");
+        let (params, market_detail_publication) = self.render_request(scale_factor);
+        pool.submit(
+            renderer,
+            params,
+            self.submission_generation,
+            series_generation,
+            self.completed_render.clone(),
+            market_detail_publication,
+        );
+        true
+    }
+
+    fn render_submission_key(&self, scale_factor: f32) -> RenderSubmissionKey {
         let probe_generation = self
             .probe
             .as_ref()
@@ -2235,25 +2448,35 @@ impl Plot {
                 ^ selection.world_x.to_bits().rotate_left(21)
                 ^ selection.world_y.to_bits().rotate_left(43)
         });
-        let submission = RenderSubmissionKey {
+        RenderSubmissionKey {
             state_generation: self.render_generation,
+            series_data_generation: self.series_data_generation,
+            market_reference: self.market_detail_reference_line(),
             view_state: self.view_state.clone(),
             x_axis_kind: self.x_axis.kind,
             y_axis_kind: self.y_axis.kind,
             texture_width: self.texture_width,
             texture_height: self.texture_height,
-            scale_factor: sf,
+            scale_factor,
             crosshair_pos: self.crosshair_pos,
             box_selection: self.box_selection,
             probe_generation,
             selection_signature,
-        };
-        if self.last_submission.as_ref() == Some(&submission) {
-            return false;
         }
-        self.last_submission = Some(submission);
-        self.submission_generation = self.submission_generation.wrapping_add(1);
+    }
 
+    fn render_request(
+        &self,
+        sf: f32,
+    ) -> (
+        RenderParams,
+        Option<(
+            MarketDetailLink,
+            Option<market_detail::MarketDetailReferenceLine>,
+        )>,
+    ) {
+        let w = self.texture_width as f32;
+        let h = self.texture_height as f32;
         let crosshair_suppressed = self.is_crosshair_suppressed();
         let synced_crosshair_px = self.compute_synced_crosshair(w, h);
 
@@ -2285,6 +2508,21 @@ impl Plot {
 
         let params = RenderParams {
             view_state: self.view_state.clone(),
+            reference_tag: self.market_detail_price_level().cloned().map(|mut level| {
+                let dimmed_color = self.resolve_default_color(
+                    level.color,
+                    crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
+                    self.color_scheme.annotation_neutral,
+                );
+                for line in &mut level.tag {
+                    line.color.get_or_insert(if line.dimmed {
+                        dimmed_color
+                    } else {
+                        self.color_scheme.annotation_text
+                    });
+                }
+                level
+            }),
             x_axis_kind: self.x_axis.kind,
             y_axis_kind: self.y_axis.kind,
             scale_factor: sf,
@@ -2308,29 +2546,285 @@ impl Plot {
             .clone()
             .map(|link| (link, self.market_detail_reference_line()));
 
-        pool.submit(
-            renderer,
-            params,
-            self.submission_generation,
-            series_generation,
-            self.completed_render.clone(),
-            market_detail_publication,
-        );
-        true
+        (params, market_detail_publication)
     }
 
     fn clear_completed_render(&mut self) {
-        if let Ok(mut completed) = self.completed_render.lock() {
+        if let Ok(mut completed) = self.completed_render.try_lock() {
             completed.take();
         }
-        self.completed_publication_generation = None;
+        self.completed_publication = None;
+    }
+
+    fn withdraw_canonical_front(&mut self) {
+        if let Some(front) = self.canonical_front.take() {
+            front.witness.withdraw();
+        }
+    }
+
+    fn cancel_resize(&mut self) {
+        if let Some(pending) = self.resize_pending.take() {
+            pending.current.store(false, Ordering::Release);
+        }
+    }
+
+    fn consume_resize_completion(&mut self) {
+        use render_pool::ResizeRenderFailure;
+        let Some(pending) = self.resize_pending.as_mut() else { return };
+        let Some(completed) = pending.completed.as_ref() else { return };
+        let result = match completed.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(ResizeRenderFailure::WorkerAbandoned),
+        };
+        pending.completed = None;
+        match result {
+            Ok(publication) => pending.publication = Some(publication),
+            Err(error) => pending.failure = Some(error),
+        }
+    }
+
+    fn publish_canonical_front(&mut self, target: PlotTargetState) -> bool {
+        let Some(generation) = self
+            .completed_publication
+            .as_ref()
+            .map(|frame| frame.generation)
+        else {
+            return false;
+        };
+        let Some(renderer) = self.renderer.as_ref() else { return false };
+        let Ok(renderer) = renderer.try_lock() else { return false };
+        if renderer.last_rendered_generation() != generation {
+            return false;
+        }
+        let current = Arc::new(AtomicBool::new(true));
+        let request = renderer.request_pending_plot_front(current.clone());
+        drop(renderer);
+        match request {
+            Ok(admission) => {
+                if let Err(error) = admission.try_resolve() {
+                    return self.refuse_resize_front(error);
+                }
+                self.withdraw_canonical_front();
+                self.canonical_front = Some(PlotCanonicalFront {
+                    witness: PlotFrontWitness::new(target.texture_id, current, None),
+                    render_generation: generation,
+                    admission: Some(admission),
+                    binding: None,
+                });
+                self.completed_publication
+                    .take()
+                    .unwrap()
+                    .publish(&mut self.presented_labels);
+                self.presented_texture_id = Some(target.texture_id);
+                true
+            }
+            Err(error) => self.refuse_resize_front(error),
+        }
+    }
+
+    fn observe_canonical_front(&mut self) -> bool {
+        let Some(front) = self.canonical_front.as_mut() else { return false };
+        if !front.witness.0.current.load(Ordering::Acquire) {
+            return self.refuse_resize_front(render_pool::ResizeRenderFailure::OutputRefused);
+        }
+        if let Some(admission) = &front.admission {
+            match admission.try_resolve() {
+                Ok(Some(binding)) => {
+                    front.binding = Some(binding);
+                    front.admission = None;
+                }
+                Ok(None) => return false,
+                Err(error) => return self.refuse_resize_front(error),
+            }
+        }
+        if let Some(error) = front
+            .binding
+            .as_ref()
+            .and_then(|binding| binding.availability().err())
+        {
+            return self.refuse_resize_front(error);
+        }
+        if let Some(renderer) = &self.renderer
+            && let Ok(mut renderer) = renderer.try_lock()
+            && renderer.last_rendered_generation() == front.render_generation
+        {
+            renderer.finish_plot_registration();
+        }
+        false
+    }
+
+    fn refuse_resize_front(&mut self, error: impl std::fmt::Debug) -> bool {
+        tracing::warn!(?error, "Plot front refused");
+        self.cancel_resize();
+        self.withdraw_canonical_front();
+        self.presented_texture_id = None;
+        self.target_state = None;
+        self.last_submission = None;
+        self.unpublish_available_front();
+        self.clear_completed_render();
+        true
+    }
+
+    fn prepare_resize_front(&mut self, target: PlotTargetState, resource_changed: bool) -> bool {
+        use render_pool::{ResizeRenderFailure, ResizeRenderJob, ResizeRenderSlot};
+        if let Some(failure) = self
+            .gpu
+            .as_ref()
+            .and_then(|gpu| gpu.observe_device_lifetime().failure())
+        {
+            return self.refuse_resize_front(ResizeRenderFailure::Device(failure));
+        }
+        let extent = target.resource_key.physical_render_extent;
+        self.texture_width = extent.width;
+        self.texture_height = extent.height;
+        let scale = f32::from_bits(target.resource_key.scale_factor_bits);
+        let submission = self.render_submission_key(scale);
+        let needs_job = self
+            .resize_pending
+            .as_ref()
+            .is_none_or(|pending| pending.target != target)
+            || resource_changed
+            || self.last_submission.as_ref() != Some(&submission);
+        self.target_state = Some(target);
+        if needs_job {
+            self.cancel_resize();
+            self.withdraw_canonical_front();
+            self.clear_completed_render();
+            self.presented_texture_id = None;
+            let (Some(pool), Some(renderer), Some(gpu)) =
+                (&self.render_pool, &self.renderer, &self.gpu)
+            else {
+                return self.refuse_resize_front(ResizeRenderFailure::PoolClosed);
+            };
+            if self
+                .resize_slot
+                .as_ref()
+                .is_some_and(|slot| slot.abandoned())
+            {
+                self.resize_slot = None;
+            }
+            let slot = self
+                .resize_slot
+                .get_or_insert_with(|| {
+                    Arc::new(ResizeRenderSlot::new(
+                        renderer.clone(),
+                        gpu.image_admission.clone(),
+                    ))
+                })
+                .clone();
+            let (params, market_detail_publication) = self.render_request(scale);
+            let (sender, receiver) = mpsc::channel();
+            let current = Arc::new(AtomicBool::new(true));
+            let completed_ready = Arc::new(AtomicBool::new(false));
+            let Some(generation) = self.submission_generation.checked_add(1) else {
+                return self.refuse_resize_front(ResizeRenderFailure::GenerationExhausted);
+            };
+            if let Err(error) = pool.submit_resize(
+                &slot,
+                ResizeRenderJob {
+                    params,
+                    width: extent.width,
+                    height: extent.height,
+                    generation,
+                    series_data_generation: self.series_data_generation,
+                    current: current.clone(),
+                    market_detail_publication,
+                    completed: sender,
+                    completed_ready: completed_ready.clone(),
+                },
+            ) {
+                return self.refuse_resize_front(error);
+            }
+            self.submission_generation = generation;
+            self.last_submission = Some(submission);
+            self.resize_pending = Some(PlotResizePending {
+                target,
+                current,
+                completed: Some(receiver),
+                completed_ready,
+                publication: None,
+                admission: None,
+                failure: None,
+            });
+            return true;
+        }
+
+        let pending = self
+            .resize_pending
+            .as_mut()
+            .expect("current Plot replacement");
+        if let Some(error) = pending.failure.take() {
+            return self.refuse_resize_front(error);
+        }
+        let Some(publication) = pending.publication.as_ref() else { return false };
+        if pending.admission.is_none() {
+            let Some(renderer) = self.renderer.as_ref() else {
+                return self.refuse_resize_front(ResizeRenderFailure::RendererPoisoned);
+            };
+            let request = match renderer.try_lock() {
+                Ok(renderer) if renderer.last_rendered_generation() == publication.generation
+                    && renderer.series_data_generation() == self.series_data_generation =>
+                    renderer.request_pending_plot_front(pending.current.clone())
+                        .map_err(ResizeRenderFailure::Pass),
+                Ok(_) => Err(ResizeRenderFailure::SourceChanged),
+                Err(std::sync::TryLockError::WouldBlock) => return false,
+                Err(std::sync::TryLockError::Poisoned(_)) => Err(ResizeRenderFailure::RendererPoisoned),
+            };
+            match request {
+                Ok(admission) => {
+                    if let Err(error) = admission.try_resolve() {
+                        return self.refuse_resize_front(error);
+                    }
+                    pending.admission = Some(admission);
+                }
+                Err(error) => return self.refuse_resize_front(error),
+            }
+            return false;
+        }
+        let binding = match pending.admission.as_ref().unwrap().try_resolve() {
+            Ok(Some(binding)) => binding,
+            Ok(None) => return false,
+            Err(error) => return self.refuse_resize_front(error),
+        };
+        if let Err(error) = binding.availability() {
+            return self.refuse_resize_front(error);
+        }
+        if binding.identity().texture_id() != target.texture_id
+            || publication.generation != self.submission_generation
+        {
+            return self.refuse_resize_front(ResizeRenderFailure::SourceChanged);
+        }
+        let mut pending = self.resize_pending.take().unwrap();
+        let publication = pending.publication.take().unwrap();
+        self.clear_completed_render();
+        publication.publish(&mut self.presented_labels);
+        self.presented_texture_id = Some(target.texture_id);
+        self.canonical_front = Some(PlotCanonicalFront {
+            witness: PlotFrontWitness::new(
+                target.texture_id,
+                pending.current,
+                Some(binding.clone()),
+            ),
+            render_generation: self.submission_generation,
+            admission: None,
+            binding: Some(binding),
+        });
+        self.retire_when_available = false;
+        self.observe_canonical_front();
+        true
     }
 
     fn install_target_resources(&mut self, key: PlotTargetResourceKey, texture_id: u64) -> bool {
         let width = key.physical_render_extent.width;
         let height = key.physical_render_extent.height;
+        let Some(gpu) = self.gpu.as_ref() else { return false };
+        let limit = gpu.device.limits().max_texture_dimension_2d;
+        if width > limit || height > limit || gpu.observe_device_lifetime().failure().is_some() {
+            return false;
+        }
         let installed = if let Some(renderer) = self.renderer.as_ref() {
-            let Ok(mut renderer) = renderer.lock() else {
+            let Ok(mut renderer) = renderer.try_lock() else {
                 return false;
             };
             let same_surface = self
@@ -2344,11 +2838,8 @@ impl Plot {
                     .is_ok()
             }
         } else {
-            let Some(gpu) = self.gpu.clone() else {
-                return false;
-            };
             let series = std::mem::take(&mut self.pending_series);
-            match PlotRenderer::new_unpublished(gpu, width, height, series, texture_id) {
+            match PlotRenderer::new_unpublished(gpu.clone(), width, height, series, texture_id) {
                 Ok(renderer) => {
                     self.renderer = Some(Arc::new(Mutex::new(renderer)));
                     true
@@ -2366,6 +2857,7 @@ impl Plot {
         self.texture_width = width;
         self.texture_height = height;
         self.gpu_initialized = true;
+        self.retire_when_available = false;
         self.presented_texture_id = None;
         self.last_submission = None;
         self.clear_completed_render();
@@ -2384,18 +2876,52 @@ impl Plot {
             target_physical_extent: metrics.target_physical_extent,
             physical_render_extent,
         };
+        let canonical = metrics.app_frame_attempt.is_some()
+            && self
+                .mounted_plot
+                .as_ref()
+                .is_some_and(WidgetMountToken::is_live);
+        if canonical && self.observe_canonical_front() {
+            return CustomRenderPreparationOutcome::front_publication_changed();
+        }
+        let mut front_publication_changed = false;
         let previous = self.target_state;
-        let resource_changed = previous.map(|state| state.resource_key) != Some(key);
+        let resource_changed = previous
+            .filter(|state| state.active)
+            .map(|state| state.resource_key)
+            != Some(key);
         let texture_id = match previous {
             Some(state) if state.resource_key.surface_id == key.surface_id => state.texture_id,
             Some(_) => WidgetInternalId::new().raw(),
             None if self.renderer.is_none() => self.texture_id,
             None => WidgetInternalId::new().raw(),
         };
-        let mut front_publication_changed = false;
+        let target = PlotTargetState {
+            resource_key: key,
+            physical_composition_coverage,
+            texture_id,
+            active: true,
+        };
+        if canonical
+            && previous.is_some_and(|prior| {
+                prior.active
+                    && prior.resource_key.surface_id == key.surface_id
+                    && (self.resize_pending.is_some()
+                        || prior.resource_key.physical_render_extent != key.physical_render_extent
+                            && self
+                                .canonical_front
+                                .as_ref()
+                                .is_some_and(PlotCanonicalFront::has_submitted_binding))
+            })
+        {
+            front_publication_changed |= self.prepare_resize_front(target, resource_changed);
+            return CustomRenderPreparationOutcome::new(front_publication_changed);
+        }
+        self.cancel_resize();
 
         if resource_changed {
-            front_publication_changed = self.presented_texture_id.is_some();
+            front_publication_changed |= self.presented_texture_id.is_some();
+            self.withdraw_canonical_front();
             if !self.install_target_resources(key, texture_id) {
                 self.target_state = None;
                 self.presented_texture_id = None;
@@ -2403,20 +2929,22 @@ impl Plot {
             }
         }
 
-        self.target_state = Some(PlotTargetState {
-            resource_key: key,
-            physical_composition_coverage,
-            texture_id,
-            active: true,
-        });
-        front_publication_changed |= self.publish_completed_front();
+        self.target_state = Some(target);
+        front_publication_changed |= if canonical {
+            self.publish_canonical_front(target)
+        } else {
+            self.publish_completed_front()
+        };
         self.submit_render(metrics.scale_factor);
         CustomRenderPreparationOutcome::new(front_publication_changed)
     }
 
     fn prepare_inactive_target(&mut self) -> CustomRenderPreparationOutcome {
+        self.cancel_resize();
+        self.withdraw_canonical_front();
         let was_active = self.target_state.is_some_and(|state| state.active)
-            || self.presented_texture_id.is_some();
+            || self.presented_texture_id.is_some()
+            || self.retire_when_available;
         if !was_active {
             return CustomRenderPreparationOutcome::default();
         }
@@ -2424,18 +2952,101 @@ impl Plot {
         if let Some(state) = self.target_state.as_mut() {
             state.active = false;
         }
-        let front_publication_changed = self.presented_texture_id.take().is_some();
-        if let Some(renderer) = self.renderer.as_ref()
-            && let Ok(mut renderer) = renderer.lock()
-        {
-            let _ = renderer.unpublish_front();
-        }
+        let was_presented = self.presented_texture_id.take().is_some();
+        let unpublished = self.unpublish_available_front();
         self.last_submission = None;
         self.clear_completed_render();
-        CustomRenderPreparationOutcome::new(front_publication_changed)
+        CustomRenderPreparationOutcome::new(was_presented || unpublished)
+    }
+
+    fn unpublish_available_front(&mut self) -> bool {
+        self.retire_when_available = false;
+        let Some(renderer) = &self.renderer else { return false };
+        match renderer.try_lock() {
+            Ok(mut renderer) => renderer.unpublish_front().is_ok(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                self.retire_when_available = true;
+                false
+            }
+            Err(std::sync::TryLockError::Poisoned(error)) => {
+                error.into_inner().destroy_deferred();
+                true
+            }
+        }
+    }
+
+    pub(crate) fn withdraw_inactive_surface(
+        &mut self,
+        surface: crate::compositor::SurfaceId,
+    ) -> bool {
+        self.target_state
+            .is_some_and(|target| target.resource_key.surface_id == surface)
+            && self.prepare_inactive_target().front_publication_changed
+    }
+
+    pub(crate) fn market_detail_link(&self) -> Option<&MarketDetailLink> {
+        self.market_detail_link.as_ref()
+    }
+
+    pub(crate) fn prepare_mounted_plot(
+        &mut self,
+        metrics: &CustomRenderTargetMetrics,
+        mount: WidgetMountToken,
+    ) -> CustomRenderPreparationOutcome {
+        let before_image = self.presented_texture_id;
+        let was_pending = self.resize_pending.is_some();
+        let can_publish = was_pending || self.completed_publication.is_some();
+        let before_labels = can_publish.then(|| self.presented_labels.clone()).flatten();
+        let before_projection = can_publish
+            .then(|| self.market_projection_generations())
+            .flatten();
+        if self.mounted_plot.as_ref() != Some(&mount) {
+            self.cancel_resize();
+            self.withdraw_canonical_front();
+            self.mounted_plot = Some(mount.clone());
+        }
+        let mut outcome = self.prepare_custom_render(metrics);
+        let Some(attempt) = metrics.app_frame_attempt else { return outcome };
+        let Some(admission) = &self.custom_render_admission else { return outcome };
+        let target = self.target_state.filter(|target| target.active);
+        let completed_resize = was_pending && self.resize_pending.is_none();
+        let labels_changed = can_publish
+            && before_labels.as_ref().map(Arc::as_ptr)
+                != self.presented_labels.as_ref().map(Arc::as_ptr);
+        outcome.plot_evidence.push(PlotPreparationEvidence {
+            mount,
+            attempt,
+            admission: admission.presentation_id(),
+            target,
+            pending_generation: self
+                .resize_pending
+                .as_ref()
+                .map(|_| self.submission_generation),
+            front: self
+                .canonical_front
+                .as_ref()
+                .map(|front| front.witness.clone()),
+            local_paint_changed: before_image != self.presented_texture_id
+                || completed_resize
+                || labels_changed && self.presented_texture_id.is_some(),
+            market_projection_changed: can_publish
+                && self.presented_texture_id.is_some()
+                && before_projection != self.market_projection_generations(),
+        });
+        outcome
+    }
+
+    fn market_projection_generations(&self) -> Option<(u64, u64)> {
+        self.market_detail_link
+            .as_ref()?
+            .presented_snapshot()
+            .map(|snapshot| (snapshot.axis_generation, snapshot.reference_generation))
     }
 
     fn render_work_outstanding(&self) -> bool {
+        if let Some(pending) = self.resize_pending.as_ref() {
+            return pending.completed.is_some() && pending.completed_ready.load(Ordering::Acquire);
+        }
         if self.target_state.is_some_and(|state| !state.active) {
             return false;
         }
@@ -3627,14 +4238,8 @@ impl Plot {
         // Use the ViewState that the worker last rendered, so labels
         // match the texture content. Fall back to current if worker
         // hasn't rendered yet.
-        let vs = self
-            .rendered_view_state
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-            .unwrap_or_else(|| self.view_state.clone());
-
-        let transform = self.transform_from_view_state(&vs, rect.width, rect.height);
+        let vs = self.rendered_view_state();
+        let transform = self.transform_from_view_state(vs, rect.width, rect.height);
 
         // Y-axis labels (right edge)
         let y_ticks =
@@ -4003,21 +4608,38 @@ impl Plot {
         }
     }
 
-    fn paint_level_tags(&self, cx: &mut PaintContext, rect: RectF) {
-        let vs = self
-            .rendered_view_state
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-            .unwrap_or_else(|| self.view_state.clone());
-        let transform = self.transform_from_view_state(&vs, rect.width, rect.height);
+    fn rendered_view_state(&self) -> &ViewState {
+        self.presented_labels
+            .as_ref()
+            .map_or(&self.view_state, |labels| &labels.view_state)
+    }
+
+    fn paint_level_tags(&self, cx: &mut PaintContext, rect: RectF, has_image: bool) {
+        let vs = self.rendered_view_state();
+        let transform = self.transform_from_view_state(vs, rect.width, rect.height);
+        let published = self.presented_labels.as_ref();
+        let reference = published
+            .filter(|_| has_image)
+            .and_then(|labels| labels.reference_tag.as_ref());
+        let retained_reference =
+            reference.filter(|tag| !self.price_levels.iter().any(|level| level.id == tag.id));
+        let levels = self.price_levels.iter().filter_map(|level| {
+            if let Some(tag) = reference.filter(|tag| tag.id == level.id) {
+                return Some(tag);
+            }
+            // The nominated market tag comes from the presented Image's snapshot.
+            if self.market_detail_reference_level == Some(level.id) {
+                return None;
+            }
+            Some(level)
+        });
 
         let font_size = 10.0;
         let line_height = 12.0;
         let padding_x = 6.0;
         let padding_y = 3.0;
 
-        for level in &self.price_levels {
+        for level in levels.chain(retained_reference) {
             if level.tag.is_empty() {
                 continue;
             }
@@ -4227,14 +4849,11 @@ impl Plot {
         // OHLCV for nearest candle (only when crosshair active)
         if let Some((cx_local, _)) = self.crosshair_pos {
             if !self.is_crosshair_suppressed() {
-                let vs = self
-                    .rendered_view_state
-                    .lock()
-                    .ok()
-                    .and_then(|guard| guard.clone())
-                    .unwrap_or_else(|| self.view_state.clone());
-
-                let transform = self.transform_from_view_state(&vs, rect.width, rect.height);
+                let transform = self.transform_from_view_state(
+                    self.rendered_view_state(),
+                    rect.width,
+                    rect.height,
+                );
                 let world_x = transform.px_to_x(cx_local);
 
                 for entry in &self.hit_entries {
@@ -4351,14 +4970,8 @@ impl Plot {
             None => return,
         };
 
-        let vs = self
-            .rendered_view_state
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-            .unwrap_or_else(|| self.view_state.clone());
-
-        let transform = self.transform_from_view_state(&vs, rect.width, rect.height);
+        let vs = self.rendered_view_state();
+        let transform = self.transform_from_view_state(vs, rect.width, rect.height);
         let font_size = config.font_size;
 
         let bg_color = self.color_scheme.crosshair_label_background;
@@ -4486,16 +5099,39 @@ impl Widget for Plot {
         self.sync_from_authorities();
         self.apply_market_detail_navigation();
 
-        // Drain data updates from channel
-        let updates: Vec<DataUpdate> = self
-            .data_rx
-            .as_ref()
-            .map(|rx| rx.try_iter().collect())
-            .unwrap_or_default();
-        if !updates.is_empty() {
-            for update in updates {
-                self.apply_data_update(update);
+        // The channel keeps custody until this Update can change both source
+        // mirrors. In particular, a worker in Series::prepare cannot stall UI.
+        let renderer = self.renderer.clone();
+        let mut renderer_guard = renderer.as_ref().map(|renderer| renderer.try_lock());
+        let can_update_series = !matches!(
+            renderer_guard,
+            Some(Err(std::sync::TryLockError::WouldBlock))
+        );
+        let mut series_changed = false;
+        if can_update_series {
+            let mut renderer = renderer_guard
+                .as_mut()
+                .and_then(|r| r.as_mut().ok())
+                .map(|r| &mut **r);
+            for (index, data) in std::mem::take(&mut self.deferred_series_data) {
+                self.apply_series_data(index, data, renderer.as_deref_mut());
+                series_changed = true;
             }
+            let updates: Vec<DataUpdate> = self
+                .data_rx
+                .as_ref()
+                .map(|rx| rx.try_iter().collect())
+                .unwrap_or_default();
+            series_changed |= !updates.is_empty();
+            for update in updates {
+                self.apply_data_update(update, renderer.as_deref_mut());
+            }
+            if let Some(renderer) = renderer {
+                self.series_data_generation = renderer.series_data_generation();
+            }
+        }
+        drop(renderer_guard);
+        if series_changed {
             let span = self.view_state.x_max - self.view_state.x_min;
             if let Some((earliest_x, latest_x)) = self.candle_x_extent() {
                 let lookahead = span * 0.33;
@@ -4539,6 +5175,7 @@ impl Widget for Plot {
         }
         self.sync_market_detail_reference_line();
 
+        self.consume_resize_completion();
         let completed_render = self.gpu_initialized && self.consume_completed_render();
         if completed_render
             || self.render_generation != previous_render_generation
@@ -4571,7 +5208,21 @@ impl Widget for Plot {
             Some(_) => None,
             None => self.presented_texture_id,
         };
-        if let Some(texture_id) = image_texture_id {
+        if let Some(binding) = image_texture_id.and_then(|texture_id| {
+            self.canonical_front
+                .as_ref()
+                .filter(|front| front.witness.texture_id() == texture_id)
+                .and_then(|front| front.witness.0.required.as_ref())
+        }) {
+            cx.scene.push_admitted_image(
+                rect,
+                binding,
+                RectF::new(0.0, 0.0, 1.0, 1.0),
+                crate::core::paint::Color::WHITE,
+                crate::core::paint::LAYER_CONTENT,
+                None,
+            );
+        } else if let Some(texture_id) = image_texture_id {
             cx.scene.push_image(
                 rect,
                 texture_id,
@@ -4586,11 +5237,19 @@ impl Widget for Plot {
             self.paint_axis_labels(cx, rect);
         }
 
-        if (!self.price_levels.is_empty() || !self.tags.is_empty() || !self.regions.is_empty())
+        let has_presented_tag = image_texture_id.is_some()
+            && self
+                .presented_labels
+                .as_ref()
+                .is_some_and(|labels| labels.reference_tag.is_some());
+        if (has_presented_tag
+            || !self.price_levels.is_empty()
+            || !self.tags.is_empty()
+            || !self.regions.is_empty())
             && rect.width > 0.0
             && rect.height > 0.0
         {
-            self.paint_level_tags(cx, rect);
+            self.paint_level_tags(cx, rect, image_texture_id.is_some());
         }
 
         // Chart info header (title + OHLCV)
@@ -5516,15 +6175,23 @@ impl Widget for Plot {
     }
 
     fn on_unmount(&mut self) {
+        self.cancel_resize();
+        self.withdraw_canonical_front();
+        self.mounted_plot = None;
+        self.resize_slot = None;
+        self.series_data_generation = 0;
+        self.retire_when_available = false;
+        self.deferred_series_data.clear();
         if let Some(renderer_arc) = self.renderer.take() {
-            match renderer_arc.lock() {
+            match renderer_arc.try_lock() {
                 Ok(mut renderer) => renderer.destroy_deferred(),
-                Err(poisoned) => poisoned.into_inner().destroy_deferred(),
+                Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner().destroy_deferred(),
+                Err(std::sync::TryLockError::WouldBlock) => {}
             }
         }
         self.target_state = None;
         self.presented_texture_id = None;
-        self.completed_publication_generation = None;
+        self.presented_labels = None;
         self.clear_completed_render();
         self.gpu_initialized = false;
     }

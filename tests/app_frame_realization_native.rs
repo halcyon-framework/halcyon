@@ -3034,6 +3034,7 @@ mod native_resize {
     struct ResizeWake {
         wake: Option<UiWakeHandle>,
         observe: bool,
+        observe_deferred_resize: bool,
     }
 
     struct ObserveResizeOutput(Arc<Mutex<ResizeWake>>);
@@ -3048,6 +3049,11 @@ mod native_resize {
             let fields = event.metadata().fields();
             if fields.field("resize_target_us").is_some() {
                 state.observe = true;
+                if state.observe_deferred_resize
+                    && let Some(wake) = &state.wake
+                {
+                    wake.wake().unwrap();
+                }
             } else if fields.field("submit_us").is_some() && state.observe {
                 // This is an observation wake, after the existing output phase.
                 // It never supplies the frame that handles a Resized event.
@@ -3063,6 +3069,229 @@ mod native_resize {
         m.target() == "halcyon::core::app"
             && (m.fields().field("resize_target_us").is_some()
                 || m.fields().field("submit_us").is_some())
+    }
+
+    struct HeldPlotSeries {
+        armed: Arc<AtomicBool>,
+        entered: Arc<AtomicBool>,
+        release: crossbeam_channel::Receiver<()>,
+        wake: UiWakeHandle,
+    }
+
+    impl halcyon::plot::series::Series for HeldPlotSeries {
+        fn init(&mut self, _: &wgpu::Device, _: &wgpu::Queue, _: wgpu::TextureFormat) {}
+
+        fn prepare(
+            &mut self,
+            _: &wgpu::Device,
+            _: &wgpu::Queue,
+            _: &halcyon::plot::Transform,
+            _: halcyon::plot::series::PhysicalRect,
+        ) {
+            if self.armed.swap(false, Ordering::AcqRel) {
+                self.entered.store(true, Ordering::Release);
+                self.wake.wake().unwrap();
+                self.release.recv_timeout(Duration::from_secs(20)).unwrap();
+            }
+        }
+
+        fn render<'a>(
+            &'a self,
+            _: &mut wgpu::RenderPass<'a>,
+            _: halcyon::plot::series::PhysicalRect,
+        ) {
+        }
+        fn z_order(&self) -> u32 {
+            0
+        }
+        fn hit_test(
+            &self,
+            _: f32,
+            _: f32,
+            _: &halcyon::plot::Transform,
+        ) -> Option<Box<dyn std::any::Any>> {
+            None
+        }
+        fn hit_proxy(&self) -> halcyon::plot::hit_proxy::HitProxy {
+            halcyon::plot::hit_proxy::HitProxy::Candle {
+                candles: Vec::new(),
+            }
+        }
+    }
+
+    struct PlotResizeProbe {
+        placeholder: Label,
+        observer: AppFrameObserver,
+        actions: AgentActionSender,
+        wake: Arc<Mutex<ResizeWake>>,
+        armed: Arc<AtomicBool>,
+        entered: Arc<AtomicBool>,
+        release: crossbeam_channel::Sender<()>,
+        receiver: crossbeam_channel::Receiver<()>,
+        plot: Option<NodeId>,
+        start: Option<(SurfaceId, (u32, u32), u64)>,
+        requested: bool,
+        deferred: Option<u64>,
+        done: Arc<AtomicBool>,
+    }
+
+    impl Screen for PlotResizeProbe {
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+
+        fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+            self.wake.lock().unwrap().wake = Some(cx.app.ui_waker().unwrap());
+            cx.request_child_window("Independent native output", 160, 100, "");
+        }
+
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            use halcyon::plot::price_level::PriceLevel;
+            use halcyon::plot::{BarPoint, BarSeries, Plot, ViewState};
+            use halcyon::widgets::split_pane::SplitPane;
+
+            let root = cx.mount_child(Box::new(SplitPane::horizontal(NodeId(0), NodeId(0))));
+            let mut series = BarSeries::new();
+            series.set_points(vec![BarPoint {
+                x: 1.0,
+                y: 3.0,
+                color: None,
+            }]);
+            let plot = Plot::new()
+                .with_gpu_resources(cx.app.gpu_resources().unwrap().clone())
+                .with_view_state(ViewState::new(0.0, 2.0, 0.0, 4.0))
+                .with_price_level(PriceLevel {
+                    id: 1,
+                    y: 2.0,
+                    ..PriceLevel::default()
+                })
+                .with_market_detail_reference_level(1)
+                .add_series(Box::new(series))
+                .add_series(Box::new(HeldPlotSeries {
+                    armed: self.armed.clone(),
+                    entered: self.entered.clone(),
+                    release: self.receiver.clone(),
+                    wake: cx.app.ui_waker().unwrap(),
+                }));
+            let leading = cx.tree.add_child(root, Box::new(plot), None, 0);
+            let trailing = cx
+                .tree
+                .add_child(root, Box::new(Label::new("Book")), None, 1);
+            let split = cx
+                .tree
+                .node_mut(root)
+                .unwrap()
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<SplitPane>()
+                .unwrap();
+            split.leading = leading;
+            split.trailing = trailing;
+            self.plot = Some(leading);
+            &mut self.placeholder
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            let Some(frame) = self.observer.latest() else { return };
+            let Some(output) = frame.surfaces().first() else { return };
+            let surface = output.surface_id();
+            let Some(child) = frame.surfaces().iter().find(|target| target.surface_id() != surface) else {
+                return;
+            };
+            let sequence = frame.attempt_id().sequence();
+            let submitted = output.submitted() && output.presented_called();
+            let Some(target) = cx.app.ui_scale_status(Some(surface)).target else { return };
+            let Some(effective) = target.effective else { return };
+            let size = effective.physical_size;
+            let Some((initial_surface, initial_size, warm)) = self.start else {
+                if submitted && child.submitted()
+                    && output.ordinary_draw_counts_for_test_harness().0 == 1
+                {
+                    self.start = Some((surface, size, sequence));
+                    self.armed.store(true, Ordering::Release);
+                    cx.tree
+                        .as_deref_mut()
+                        .unwrap()
+                        .node_mut(self.plot.unwrap())
+                        .unwrap()
+                        .widget_mut()
+                        .as_any_mut()
+                        .downcast_mut::<halcyon::plot::Plot>()
+                        .unwrap()
+                        .update_price_level(1, |level| level.y = 2.5);
+                }
+                return;
+            };
+            assert_eq!(surface, initial_surface);
+            if !self.requested && self.entered.load(Ordering::Acquire) {
+                self.requested = true;
+                self.actions
+                    .send(AgentAction::SetWindowSize {
+                        width: 680.0,
+                        height: 300.0,
+                    })
+                    .unwrap();
+                cx.app.ui_waker().unwrap().wake().unwrap();
+            }
+            if !self.requested || size == initial_size || sequence <= warm {
+                return;
+            }
+            if let Some(deferred) = self.deferred {
+                if sequence > deferred && submitted {
+                    assert_eq!(output.ordinary_draw_counts_for_test_harness().0, 1);
+                    println!(
+                        "Plot native pending PASS surface={surface:?} size={initial_size:?}->{size:?} warm={warm} withheld={deferred} submitted={sequence} child={:?}",
+                        child.surface_id(),
+                    );
+                    self.done.store(true, Ordering::Release);
+                    cx.request_exit();
+                }
+            } else {
+                assert_eq!(
+                    target.output,
+                    halcyon::core::app::UiScaleTargetOutput::Pending
+                );
+                assert!(
+                    !output.output_produced() && !output.submitted() && !output.presented_called()
+                );
+                assert!(output.text_realization().is_none());
+                assert!(child.output_produced() && child.submitted() && child.presented_called());
+                self.deferred = Some(sequence);
+                self.release.send(()).unwrap();
+            }
+        }
+    }
+
+    pub(super) fn run_plot_resize_pending() {
+        let wake = Arc::new(Mutex::new(ResizeWake {
+            observe_deferred_resize: true,
+            ..Default::default()
+        }));
+        tracing_subscriber::registry()
+            .with(ObserveResizeOutput(wake.clone()).with_filter(filter_fn(resize_trace)))
+            .init();
+        let (config, observer) = AppConfig::new("Plot native resize proof")
+            .with_size(640.0, 300.0)
+            .with_frame_realization_observer();
+        let (config, _events, actions) = config.with_agent_channel();
+        let (release, receiver) = crossbeam_channel::bounded(1);
+        let done = Arc::new(AtomicBool::new(false));
+        App::new(config).run(PlotResizeProbe {
+            placeholder: Label::new(""),
+            observer,
+            actions,
+            wake,
+            armed: Arc::new(AtomicBool::new(false)),
+            entered: Arc::new(AtomicBool::new(false)),
+            release,
+            receiver,
+            plot: None,
+            start: None,
+            requested: false,
+            deferred: None,
+            done: done.clone(),
+        });
+        assert!(done.load(Ordering::Acquire));
     }
 
     enum Content {
@@ -3522,8 +3751,415 @@ mod native_resize {
     }
 }
 
+#[cfg(all(target_os = "macos", feature = "test-harness"))]
+mod native_layout_transition_pacer {
+    use super::*;
+    use halcyon::core::agent::{AgentAction, AgentActionSender};
+    use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
+    use halcyon::prelude::{Button, FixedSpacer, Flex, Label};
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tracing_subscriber::{Layer, filter::filter_fn, prelude::*};
+
+    const TARGET: &str = "halcyon::native_layout_transition_pacer";
+    const LIMIT: usize = 512;
+    const QUIET: Duration = Duration::from_millis(300);
+
+    #[derive(Debug)]
+    struct Record(BTreeMap<String, String>);
+
+    impl Record {
+        fn is(&self, key: &str, value: &str) -> bool {
+            self.0.get(key).is_some_and(|actual| actual == value)
+        }
+        fn number(&self, key: &str) -> u64 {
+            self.0.get(key).unwrap().parse().unwrap()
+        }
+        fn progress(&self) -> f64 {
+            self.0.get("progress").unwrap().parse().unwrap()
+        }
+        fn decimal(&self, key: &str) -> f64 {
+            let value = self.0.get(key).unwrap();
+            value.strip_prefix("Some(").and_then(|v| v.strip_suffix(')'))
+                .unwrap_or(value).parse().unwrap()
+        }
+    }
+
+    impl tracing::field::Visit for Record {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(field.name().into(), format!("{value:?}"));
+        }
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().into(), value.into());
+        }
+        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+            self.0.insert(field.name().into(), value.to_string());
+        }
+        fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
+            self.0.insert(field.name().into(), value.to_string());
+        }
+        fn record_bool(&mut self, field: &tracing::field::Field, value: bool) {
+            self.0.insert(field.name().into(), value.to_string());
+        }
+    }
+
+    struct Collect {
+        sender: crossbeam_channel::Sender<Record>,
+        lost: Arc<AtomicBool>,
+    }
+
+    impl<S: tracing::Subscriber> Layer<S> for Collect {
+        fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+            let mut record = Record(BTreeMap::new());
+            event.record(&mut record);
+            if self.sender.try_send(record).is_err() {
+                self.lost.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    struct Probe {
+        placeholder: Label,
+        setup: Option<std::sync::mpsc::SyncSender<UiWakeHandle>>,
+        exit: Arc<AtomicBool>,
+        stale: bool,
+    }
+
+    impl Screen for Probe {
+        fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+            self.setup.take().unwrap().send(cx.app.ui_waker().unwrap()).unwrap();
+        }
+        fn take_rebuild_flag(&mut self) -> bool { false }
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            let root = cx.mount_child(Box::new(
+                if self.stale {
+                    Flex::column().with_align_items(Alignment::Stretch)
+                        .with_padding(EdgeInsets::all(8.0)).with_background(Color::from_hex(0x173344))
+                } else { Flex::column().with_background(Color::from_hex(0x173344)) },
+            ));
+            let host = cx.tree.parent(root).unwrap();
+            tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+                event = "fixture_mount", owner = cx.tree.node(root).unwrap().id().0,
+                host_owner = cx.tree.node(host).unwrap().id().0,
+                host_type = cx.tree.node(host).unwrap().widget().debug_type_name());
+            let spacer = cx.tree.add_child(root, Box::new(FixedSpacer::vertical(1.0)), None, 0);
+            if self.stale {
+                cx.tree.set_flex(spacer, FlexParams::fixed(144.0));
+                let button = cx.tree.add_child(root, Box::new(Button::with_text("Action").with_enabled(false)), None, 1);
+                cx.tree.set_flex(button, FlexParams::fixed(32.0));
+                tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+                    event = "stale_mount", density_owner = cx.tree.node(spacer).unwrap().id().0,
+                    button_owner = cx.tree.node(button).unwrap().id().0);
+            } else {
+                cx.tree.set_flex(spacer, FlexParams::flexible(1.0));
+                cx.tree.add_child(root, Box::new(Label::new("Ordinary native layout reflow")), None, 1);
+            }
+            &mut self.placeholder
+        }
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            if self.exit.load(Ordering::Acquire) { cx.app.request_exit(); }
+        }
+    }
+
+    fn no_competitor(record: &Record) -> bool {
+        ["widget_active", "scroll_active", "presentation_active", "tooltip_active",
+            "capture_active", "continuous_input", "material_pending", "plot_pending"]
+            .iter().all(|field| record.is(field, "false"))
+    }
+
+    fn receive_until_quiet(
+        receiver: &crossbeam_channel::Receiver<Record>, records: &mut Vec<Record>,
+        deadline: Instant, ready: impl Fn(&[Record]) -> bool,
+    ) -> Result<(), String> {
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() { return Err("native witness deadline expired".into()); }
+            let wait = QUIET.min(remaining);
+            match receiver.recv_timeout(wait) {
+                Ok(record) => {
+                    if records.len() == LIMIT { return Err("native trace record bound exhausted".into()); }
+                    records.push(record);
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) if wait == QUIET && ready(records) => return Ok(()),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+    }
+
+    fn prove(records: &[Record], baseline: u64) -> Result<String, String> {
+        let adapter = records.iter().find(|r| r.is("event", "adapter")).ok_or("missing actual renderer adapter witness")?;
+        if !adapter.is("backend", "Metal") { return Err(format!("native proof did not use Metal: {adapter:?}")); }
+        let relevant: Vec<_> = records.iter().filter(|r|
+            r.0.get("attempt_sequence").is_some_and(|v| v.parse::<u64>().unwrap() > baseline)
+            || r.0.get("last_attempt_sequence").is_some_and(|v| v.parse::<u64>().unwrap() > baseline)
+        ).collect();
+        let first = relevant.iter().find(|r| r.is("event", "member") && r.is("phase", "postbuild"))
+            .ok_or("no real post-layout HAL078 member after the single resize")?;
+        let sequence = first.number("attempt_sequence");
+        let owner = first.number("owner");
+        let handle = first.number("handle");
+        let mount = records.iter().find(|r| r.is("event", "fixture_mount")).ok_or("missing actual mounted tree identity")?;
+        if owner != mount.number("owner") && owner != mount.number("host_owner") {
+            return Err("transition owner is not the actual mounted Flex/host chain".into());
+        }
+        let frame = relevant.iter().find(|r| r.is("event", "frame") && r.number("attempt_sequence") == sequence)
+            .ok_or("missing same-attempt aggregate")?;
+        if !frame.is("prebuild_timeline", "false") || !frame.is("prebuild_demand", "false")
+            || !frame.is("timeline_active", "true") || !frame.is("animation_needed", "true")
+            || !no_competitor(frame) || !frame.is("geometry_ready", "true")
+        { return Err(format!("first late transition did not uniquely supply demand: {frame:?}")); }
+        if frame.number("physical_w") as f64 / frame.decimal("scale") != 480.0
+            || frame.number("physical_h") as f64 / frame.decimal("scale") != 240.0
+        { return Err(format!("real target did not receive the requested native resize: {frame:?}")); }
+        if first.progress() != 0.0 || !first.is("finite", "true") || !first.is("current_matches", "true") {
+            return Err(format!("invalid initial canonical endpoint witness: {first:?}"));
+        }
+        let pacer = relevant.iter().find(|r| r.is("event", "request") && r.is("cause", "pacer")
+            && r.number("last_attempt_sequence") >= sequence
+            && relevant.iter().any(|next| next.is("event", "member") && next.is("phase", "postbuild")
+                && next.number("owner") == owner && next.number("handle") == handle
+                && next.number("attempt_sequence") > r.number("last_attempt_sequence")
+                && next.progress() > 0.0 && next.progress() < 1.0))
+            .ok_or("no actual engine pacer request joined to subsequent progress")?;
+        let progressed = relevant.iter().find(|r| r.is("event", "member") && r.is("phase", "postbuild")
+            && r.number("owner") == owner && r.number("handle") == handle
+            && r.number("attempt_sequence") > pacer.number("last_attempt_sequence")
+            && r.progress() > 0.0 && r.progress() < 1.0)
+            .ok_or("same original native handle never progressed after the actual pacer request")?;
+        if !progressed.is("canonical_matches", "true") {
+            return Err(format!("native progress endpoint no longer matches live canonical geometry: {progressed:?}"));
+        }
+        for field in ["from_x", "from_y", "from_w", "from_h", "to_x", "to_y", "to_w", "to_h"] {
+            if first.0.get(field) != progressed.0.get(field) { return Err("native handle endpoints changed".into()); }
+        }
+        let completed = relevant.iter().find(|r| r.is("event", "member")
+            && r.number("owner") == owner && r.number("handle") == handle
+            && r.is("status", "Completed") && r.progress() == 1.0)
+            .ok_or("no genuine Completed terminal sample before ordinary cleanup")?;
+        if !relevant.iter().any(|r| r.is("event", "output")
+            && r.number("attempt_sequence") == progressed.number("attempt_sequence")
+            && r.is("output_produced", "true") && r.is("submitted", "true") && r.is("presented", "true")) {
+            return Err("no same-attempt native output for the pacer-driven intermediate projection".into());
+        }
+        let quiet = relevant.iter().rev().find(|r| r.is("event", "frame")).ok_or("no final frame")?;
+        if !no_competitor(quiet) || !quiet.is("animation_needed", "false")
+            || !quiet.is("timeline_active", "false") || !quiet.is("scene_built", "false")
+            || !quiet.is("visual_changed", "false")
+        { return Err(format!("native final retained frame did not settle: {quiet:?}")); }
+        let output = relevant.iter().find(|r| r.is("event", "output")
+            && r.number("attempt_sequence") == quiet.number("attempt_sequence")).ok_or("no quiet output receipt")?;
+        if ["compiled", "should_present", "output_produced", "submitted", "presented"]
+            .iter().any(|field| !output.is(field, "false")) { return Err(format!("idle output work: {output:?}")); }
+        for record in relevant.iter().filter(|r| r.is("event", "frame")) {
+            if !no_competitor(record) { return Err(format!("competing native demand: {record:?}")); }
+        }
+        Ok(format!("backend={} adapter={}; first={sequence} owner={owner} handle={handle} mounted_flex={} mounted_host={} host_type={}; target={}x{} scale={}; endpoints={:?} -> {:?}; pacer_after={} progress_attempt={} value={} submitted/presented=true; completed_after={} quiet_attempt={} no_scene/compile/output=true; records={}",
+            adapter.0["backend"], adapter.0["name"],
+            mount.number("owner"), mount.number("host_owner"), mount.0["host_type"],
+            frame.number("physical_w"), frame.number("physical_h"), frame.decimal("scale"),
+            (&first.0["from_x"], &first.0["from_y"], &first.0["from_w"], &first.0["from_h"]),
+            (&first.0["to_x"], &first.0["to_y"], &first.0["to_w"], &first.0["to_h"]),
+            pacer.number("last_attempt_sequence"), progressed.number("attempt_sequence"), progressed.progress(),
+            completed.number("attempt_sequence"), quiet.number("attempt_sequence"), records.len()))
+    }
+
+    #[cfg(debug_assertions)]
+    fn denial_trace(epoch: u64, rows: &[halcyon::core::layout_transition::UnifiedDenialRecord]) {
+        for row in rows {
+            if let halcyon::core::layout_transition::UnifiedDenialRecord::Conflict { widget_id, reason } = row {
+                tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+                    event = "denial", epoch, owner = widget_id.0, reason = ?reason);
+            }
+        }
+    }
+
+    fn receive_until_ready(
+        receiver: &crossbeam_channel::Receiver<Record>, records: &mut Vec<Record>,
+        deadline: Instant, ready: impl Fn(&[Record]) -> bool,
+    ) -> Result<(), String> {
+        while !ready(records) {
+            if records.len() == LIMIT { return Err("native trace record bound exhausted".into()); }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() { return Err("native stale-projection deadline expired".into()); }
+            records.push(receiver.recv_timeout(remaining).map_err(|e| e.to_string())?);
+        }
+        Ok(())
+    }
+
+    fn prove_stale(
+        receiver: &crossbeam_channel::Receiver<Record>, records: &mut Vec<Record>,
+        deadline: Instant, actions: &AgentActionSender, wake: &UiWakeHandle, baseline: u64,
+    ) -> Result<String, String> {
+        let mount = records.iter().find(|r| r.is("event", "stale_mount")).ok_or("missing mounted Button")?;
+        let density = mount.number("density_owner");
+        let button = mount.number("button_owner");
+        actions.send(AgentAction::ConfigureWidget { widget_id: density,
+            config: serde_json::json!({"basis":216.0,"grow":0.0,"shrink":0.0}) }).map_err(|e| e.to_string())?;
+        wake.wake().map_err(|e| format!("{e:?}"))?;
+        receive_until_ready(receiver, records, deadline, |rows| rows.iter().any(|m|
+            m.is("event", "member") && m.is("phase", "postbuild") && m.number("owner") == button
+                && m.is("status", "Active") && m.number("attempt_sequence") > baseline
+                && rows.iter().any(|o| o.is("event", "output")
+                    && o.number("attempt_sequence") == m.number("attempt_sequence") && o.is("presented", "true"))))?;
+        let primed = records.iter().find(|m| m.is("event", "member") && m.is("phase", "postbuild")
+            && m.number("owner") == button && m.number("attempt_sequence") > baseline).unwrap();
+        let handle = primed.number("handle");
+        let prime_sequence = primed.number("attempt_sequence");
+        if primed.decimal("to_y") - primed.decimal("from_y") != 72.0 {
+            return Err(format!("density did not prime actual 16-to-24 row-height geometry: {primed:?}"));
+        }
+        actions.send(AgentAction::SetWindowSize { width:480.0, height:400.0 }).map_err(|e| e.to_string())?;
+        wake.wake().map_err(|e| format!("{e:?}"))?;
+        receive_until_ready(receiver, records, deadline, |rows| rows.iter().any(|m|
+            m.is("event", "member") && m.is("phase", "postbuild") && m.number("owner") == button
+                && m.number("handle") == handle && m.number("attempt_sequence") > prime_sequence
+                && m.is("canonical_matches", "false") && m.is("paint_rect_available", "true")
+                && rows.iter().any(|o| o.is("event", "output")
+                    && o.number("attempt_sequence") == m.number("attempt_sequence") && o.is("presented", "true"))))?;
+        let member = records.iter().find(|m| m.is("event", "member") && m.is("phase", "postbuild")
+            && m.number("owner") == button && m.number("handle") == handle
+            && m.number("attempt_sequence") > prime_sequence && m.is("canonical_matches", "false")
+            && m.is("paint_rect_available", "true")).unwrap();
+        let sequence = member.number("attempt_sequence");
+        let frame = records.iter().find(|r| r.is("event", "frame") && r.number("attempt_sequence") == sequence)
+            .ok_or("missing native current-frame aggregate")?;
+        if !member.is("status", "Active") || !(0.0..1.0).contains(&member.progress()) || !member.is("projected", "false")
+            || [member.decimal("paint_x"),member.decimal("paint_y"),member.decimal("paint_w"),member.decimal("paint_h")]
+                != [8.0,224.0,464.0,32.0] || !no_competitor(frame)
+            || frame.number("physical_w") as f64 / frame.decimal("scale") != 480.0
+            || frame.number("physical_h") as f64 / frame.decimal("scale") != 400.0
+        { return Err(format!("native old interval was not purely excluded at current canonical paint: {member:?} {frame:?}")); }
+        if !frame.is("layout_epoch_known", "true") || !records.iter().any(|r|
+            r.is("event", "denial") && r.number("epoch") == frame.number("layout_epoch")
+                && r.number("owner") == button && r.is("reason", "ParentTransitioning")) {
+            return Err("missing actual same-layout-epoch ParentTransitioning denial".into());
+        }
+        let changed_progress = member.progress();
+        let changed_epoch = frame.number("layout_epoch");
+        receive_until_ready(receiver, records, deadline, |rows| rows.iter().any(|r|
+            r.is("event", "retirement") && r.number("owner") == button && r.number("handle") == handle))?;
+        let retirement_index = records.iter().position(|r| r.is("event", "retirement")
+            && r.number("owner") == button && r.number("handle") == handle).unwrap();
+        let retired = &records[retirement_index];
+        if !retired.is("phase", "widget_update") || !retired.is("issuer_match", "true")
+            || !retired.is("disposition", "Cancelled") || !retired.is("cancelled_visible", "true")
+            || retired.number("previous_generation") == 0
+        { return Err(format!("original native retirement did not authenticate legal Active->Cancelled: {retired:?}")); }
+        actions.send(AgentAction::SetWindowSize { width:640.0, height:480.0 }).map_err(|e| e.to_string())?;
+        wake.wake().map_err(|e| format!("{e:?}"))?;
+        receive_until_quiet(receiver, records, deadline, |rows| {
+            rows.iter().rev().find(|r| r.is("event", "frame")).is_some_and(|r|
+                r.number("attempt_sequence") > sequence && r.is("timeline_active", "false")
+                    && r.is("animation_needed", "false") && r.is("scene_built", "false")
+                    && r.number("physical_w") as f64 / r.decimal("scale") == 640.0
+                    && r.number("physical_h") as f64 / r.decimal("scale") == 480.0)
+        })?;
+        if records[retirement_index + 1..].iter().any(|r| r.is("event", "member")
+            && r.number("owner") == button && r.number("handle") == handle)
+        { return Err("retired original handle resurfaced on native round trip".into()); }
+        let retirement_frame = records[retirement_index + 1..].iter()
+            .find(|r| r.is("event", "frame")).ok_or("no frame for legal B retirement")?;
+        if retirement_frame.number("attempt_sequence") != sequence + 1
+            || !retirement_frame.is("geometry_ready", "true")
+        { return Err(format!("B was not the next admitted native Update: {retirement_frame:?}")); }
+        let retirement_attempt = retirement_frame.number("attempt_sequence");
+        let resumed = records[retirement_index + 1..].iter().find(|r| r.is("event", "frame")
+            && r.number("physical_w") as f64 / r.decimal("scale") == 640.0
+            && r.number("physical_h") as f64 / r.decimal("scale") == 480.0
+            && records.iter().any(|o| o.is("event", "output")
+                && o.number("attempt_sequence") == r.number("attempt_sequence") && o.is("presented", "true")))
+            .ok_or("no ordinary native return-size output")?;
+        let quiet = records.iter().rev().find(|r| r.is("event", "frame")).unwrap();
+        let output = records.iter().find(|r| r.is("event", "output")
+            && r.number("attempt_sequence") == quiet.number("attempt_sequence")).ok_or("no settled output receipt")?;
+        if !no_competitor(quiet) || ["compiled", "should_present", "output_produced", "submitted", "presented"]
+            .iter().any(|field| !output.is(field, "false"))
+        { return Err(format!("native round-trip idle did unnecessary output: {quiet:?} {output:?}")); }
+        let adapter = records.iter().find(|r| r.is("event", "adapter")).ok_or("missing native adapter")?;
+        if !adapter.is("backend", "Metal") { return Err("not a real Metal native proof".into()); }
+        Ok(format!("A+B backend=Metal adapter={} prime_attempt={prime_sequence} button={button} old_handle={handle} changed_attempt={sequence} old_status=Active progress={changed_progress} projected=false actual_paint=(8,224,464,32) ParentTransitioning_epoch={changed_epoch}; original issuer matched; retirement_attempt={retirement_attempt} next WidgetUpdate Active->Cancelled; return_attempt={} old_handle_absent=true quiet_attempt={} no_scene/compile/output=true records={}",
+            adapter.0["name"], resumed.number("attempt_sequence"), quiet.number("attempt_sequence"), records.len()))
+    }
+
+    pub(super) fn run(stale: bool) {
+        let (sender, receiver) = crossbeam_channel::bounded(LIMIT);
+        let lost = Arc::new(AtomicBool::new(false));
+        let subscriber = tracing_subscriber::registry()
+            .with(Collect { sender, lost: lost.clone() }.with_filter(filter_fn(|m| m.target() == TARGET)))
+            .with(tracing_subscriber::fmt::layer().with_ansi(false).with_filter(filter_fn(|m|
+                *m.level() <= tracing::Level::WARN || m.target() == "halcyon::renderer::wgpu_renderer")));
+        let _subscriber = tracing::subscriber::set_default(subscriber);
+        let (setup, ready) = std::sync::mpsc::sync_channel::<UiWakeHandle>(1);
+        let exit = Arc::new(AtomicBool::new(false));
+        let (config, _observer) = AppConfig::new("HAL078 passive native pacer proof")
+            .with_size(if stale { 640.0 } else { 320.0 }, if stale { 480.0 } else { 180.0 })
+            .with_frame_realization_observer();
+        let (config, _events, actions): (_, _, AgentActionSender) = config.with_agent_channel();
+        let quit = exit.clone();
+        let worker = std::thread::spawn(move || {
+            let wake = ready.recv_timeout(Duration::from_secs(20)).expect("native App startup");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut records = Vec::with_capacity(LIMIT);
+            let result = (|| {
+                receive_until_quiet(&receiver, &mut records, deadline, |rows| {
+                    let frame = rows.iter().rev().find(|r| r.is("event", "frame"));
+                    frame.is_some_and(|r| r.is("primary_visible", "true") && no_competitor(r)
+                        && r.is("timeline_active", "false") && r.is("animation_needed", "false"))
+                        && rows.iter().any(|r| r.is("event", "output") && r.is("presented", "true"))
+                })?;
+                let baseline = records.iter().rev().find(|r| r.is("event", "frame")).unwrap().number("attempt_sequence");
+                if stale {
+                    let evidence = prove_stale(&receiver, &mut records, deadline, &actions, &wake, baseline)?;
+                    if lost.load(Ordering::Acquire) { return Err("passive native trace overflow/disconnect".into()); }
+                    return Ok(evidence);
+                }
+                println!("hal078_native: startup settled at attempt {baseline}; one SetWindowSize 320x180 -> 480x240");
+                actions.send(AgentAction::SetWindowSize { width: 480.0, height: 240.0 }).map_err(|e| e.to_string())?;
+                wake.wake().map_err(|e| format!("{e:?}"))?;
+                receive_until_quiet(&receiver, &mut records, deadline, |rows|
+                    rows.iter().any(|r| r.is("event", "member") && r.is("status", "Completed"))
+                        && rows.iter().rev().find(|r| r.is("event", "frame")).is_some_and(|r|
+                            r.number("attempt_sequence") > baseline && r.is("animation_needed", "false"))
+                )?;
+                if lost.load(Ordering::Acquire) { return Err("passive native trace overflow/disconnect".into()); }
+                prove(&records, baseline)
+            })();
+            if result.is_err() { for record in &records { eprintln!("hal078_native_record {record:?}"); } }
+            // This sole closing wake is after terminal proof or declared failure.
+            quit.store(true, Ordering::Release);
+            wake.wake().expect("close owned proof window");
+            result
+        });
+        #[cfg(debug_assertions)]
+        let previous_hook = halcyon::core::layout_transition::get_denial_telemetry_hook();
+        #[cfg(debug_assertions)]
+        if stale { halcyon::core::layout_transition::set_denial_telemetry_hook(Some(denial_trace)); }
+        App::new(config).run(Probe { placeholder: Label::new(""), setup: Some(setup), exit, stale });
+        #[cfg(debug_assertions)]
+        halcyon::core::layout_transition::set_denial_telemetry_hook(previous_hook);
+        let result = worker.join().expect("native proof controller").expect("HAL078 native pacer proof");
+        println!("{}: PASS {result}; no observation wakes; AppKit/Metal submit/present calls, not physical scanout",
+            if stale { "hal078_native_stale_projection" } else { "hal078_native_pacer" });
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "native_layout_transition_pacer" || arg == "--run-layout-transition-pacer-native") {
+        #[cfg(all(target_os = "macos", feature = "test-harness"))]
+        native_layout_transition_pacer::run(false);
+        #[cfg(not(all(target_os = "macos", feature = "test-harness")))]
+        panic!("native layout-transition pacer proof requires macOS and test-harness");
+        return;
+    }
+    if args.iter().any(|arg| arg == "native_stale_layout_projection") {
+        #[cfg(all(target_os = "macos", feature = "test-harness", debug_assertions))]
+        native_layout_transition_pacer::run(true);
+        #[cfg(not(all(target_os = "macos", feature = "test-harness", debug_assertions)))]
+        panic!("native stale projection proof requires macOS/test-harness/debug denial telemetry");
+        return;
+    }
     if args.iter().any(|arg| arg == "--run-arch-floor-native") {
         #[cfg(all(target_os = "macos", feature = "test-harness"))]
         arch_floor_native::run(if args.iter().any(|arg| arg == "--samples-one") {
@@ -3539,6 +4175,11 @@ fn main() {
         .iter()
         .find_map(|arg| arg.strip_prefix("--run-resize-native="))
     {
+        #[cfg(all(target_os = "macos", feature = "test-harness"))]
+        if mode == "plot-pending" {
+            native_resize::run_plot_resize_pending();
+            return;
+        }
         #[cfg(all(target_os = "macos", feature = "test-harness"))]
         native_resize::run(
             mode,

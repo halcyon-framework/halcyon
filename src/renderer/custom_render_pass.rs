@@ -619,6 +619,19 @@ impl CustomRenderPass {
         self.queue_unregistration(Vec::new())
     }
 
+    pub(crate) fn request_plot_front_admission(
+        &self,
+        current: Arc<AtomicBool>,
+    ) -> CustomRenderPassResult<super::image_binding::ImageBindingRequest> {
+        let registration = self.front_registration()?;
+        #[cfg(test)]
+        audit::record_registration();
+        Ok(self
+            .gpu
+            .image_admission
+            .request_plot_front(registration, current))
+    }
+
     fn queue_unregistration(
         &self,
         retained_textures: Vec<wgpu::Texture>,

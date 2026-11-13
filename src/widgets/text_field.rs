@@ -92,6 +92,56 @@ impl Default for TextFieldConfig {
     }
 }
 
+/// Detached committed editor state; contains no widget, IME or input authority.
+#[derive(Clone)]
+pub struct TextFieldEditHandoff {
+    text: String,
+    cursor: TextCursor,
+    selection: Selection,
+}
+
+impl std::fmt::Debug for TextFieldEditHandoff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TextFieldEditHandoff { .. }")
+    }
+}
+
+impl TextFieldEditHandoff {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn cursor_byte(&self) -> usize {
+        self.cursor.pos
+    }
+
+    pub fn selection_anchor_byte(&self) -> usize {
+        self.selection.anchor
+    }
+
+    pub fn selection_head_byte(&self) -> usize {
+        self.selection.head
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextFieldHandoffError {
+    CompositionActive,
+    InvalidBoundary,
+    LimitExceeded,
+    InputRejected,
+    ShapingUnavailable,
+    UnsupportedTarget,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextFieldHandoffStatus {
+    NotRequested,
+    Pending,
+    Applied,
+    Rejected(TextFieldHandoffError),
+}
+
 // ============================================================================
 // TextFieldDragMode
 // ============================================================================
@@ -172,6 +222,9 @@ impl Default for TextFieldState {
 pub struct TextField {
     id: WidgetInternalId,
     state: TextFieldState,
+    pending_edit_handoff: Option<TextFieldEditHandoff>,
+    edit_handoff_status: TextFieldHandoffStatus,
+    edit_handoff_mounted: bool,
     focused: bool,
     caret_animation_demand: Option<bool>,
     smooth_caret_enabled: bool,
@@ -394,6 +447,9 @@ impl TextField {
         Self {
             id: WidgetInternalId::new(),
             state: TextFieldState::new(),
+            pending_edit_handoff: None,
+            edit_handoff_status: TextFieldHandoffStatus::NotRequested,
+            edit_handoff_mounted: false,
             focused: false,
             caret_animation_demand: None,
             smooth_caret_enabled: true,
@@ -426,6 +482,194 @@ impl TextField {
             password_mask_font_id: None,
             commit_pending: false,
         }
+    }
+
+    /// Capture committed text and the full native cursor/ordered selection.
+    /// Active IME preedit is never converted into a committed draft.
+    pub fn capture_edit_handoff(&self) -> Result<TextFieldEditHandoff, TextFieldHandoffError> {
+        if self.state.is_composing() {
+            return Err(TextFieldHandoffError::CompositionActive);
+        }
+        Ok(TextFieldEditHandoff {
+            text: self.state.document.text().to_owned(),
+            cursor: self.state.cursor,
+            selection: self.state.selection.clone(),
+        })
+    }
+
+    /// Stage only on a fresh, unmounted ordinary field. Success is inert Pending;
+    /// the engine validates genuine target shaping at its pre-Layout owner cut.
+    /// A rejected staging attempt leaves this field and any prior request intact.
+    pub fn try_stage_edit_handoff(
+        &mut self,
+        handoff: &TextFieldEditHandoff,
+    ) -> Result<(), TextFieldHandoffError> {
+        if self.edit_handoff_mounted
+            || self.edit_handoff_status != TextFieldHandoffStatus::NotRequested
+        {
+            return Err(TextFieldHandoffError::UnsupportedTarget);
+        }
+        self.validate_edit_handoff(handoff)?;
+        self.pending_edit_handoff = Some(handoff.clone());
+        self.edit_handoff_status = TextFieldHandoffStatus::Pending;
+        Ok(())
+    }
+
+    pub fn edit_handoff_status(&self) -> TextFieldHandoffStatus {
+        self.edit_handoff_status
+    }
+
+    pub(crate) fn has_pending_edit_handoff(&self) -> bool {
+        self.pending_edit_handoff.is_some()
+    }
+
+    fn validate_edit_handoff(
+        &self,
+        handoff: &TextFieldEditHandoff,
+    ) -> Result<(), TextFieldHandoffError> {
+        use TextFieldHandoffError as Error;
+        if self.state.is_composing() {
+            return Err(Error::CompositionActive);
+        }
+        if self.embedded
+            || self.composite_role
+            || self.config.is_password
+            || !self.editing_policy.single_line
+            || self.start_captured
+            || self.config.select_all_on_focus
+            || self.select_all_on_capture
+            || self.state.document.version() != 0
+            || !self.state.document.is_empty()
+            || self.state.cursor != TextCursor::new()
+            || self.state.selection != Selection::new()
+        {
+            return Err(Error::UnsupportedTarget);
+        }
+        if [
+            handoff.cursor.pos,
+            handoff.selection.anchor,
+            handoff.selection.head,
+        ]
+        .into_iter()
+        .any(|pos| pos > handoff.text.len() || !handoff.text.is_char_boundary(pos))
+        {
+            return Err(Error::InvalidBoundary);
+        }
+        if self
+            .config
+            .max_len_bytes
+            .is_some_and(|max| handoff.text.len() > max)
+        {
+            return Err(Error::LimitExceeded);
+        }
+        if self
+            .input_filter
+            .as_ref()
+            .is_some_and(|filter| handoff.text.chars().any(|ch| !filter(ch)))
+        {
+            return Err(Error::InputRejected);
+        }
+        Ok(())
+    }
+
+    fn validate_edit_handoff_shaping(
+        handoff: &TextFieldEditHandoff,
+        text_engine: &mut dyn TextEngine,
+        theme: &crate::core::theme::Theme,
+    ) -> Result<(), TextFieldHandoffError> {
+        use TextFieldHandoffError as Error;
+        let text = handoff.text.as_str();
+        let font_size = theme.typography.input_font_size;
+        if !font_size.is_finite() || font_size <= 0.0 || text_engine.shaper().is_none() {
+            return Err(Error::ShapingUnavailable);
+        }
+        let mut cache = TextLayoutCache::new(font_size, theme.colors.typography.primary);
+        cache.rebuild(text, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, text_engine);
+
+        // A fresh/sentinel-only cache is not proof of a shaped nonempty string.
+        // Run ranges may be in visual order, so qualify their source coverage.
+        let mut ranges = Vec::new();
+        for run in cache.lines().iter().flat_map(|line| &line.runs) {
+            if run.range.start >= run.range.end
+                || run.range.end > text.len()
+                || !text.is_char_boundary(run.range.start)
+                || !text.is_char_boundary(run.range.end)
+                || run.glyphs.is_empty()
+                || run.glyphs.iter().any(|glyph| {
+                    run.range
+                        .start
+                        .checked_add(glyph.cluster as usize)
+                        .is_none_or(|pos| pos >= run.range.end || !text.is_char_boundary(pos))
+                })
+            {
+                return Err(Error::ShapingUnavailable);
+            }
+            ranges.push(run.range.clone());
+        }
+        ranges.sort_unstable_by_key(|range| range.start);
+        let mut end = 0;
+        for range in ranges {
+            if range.start != end {
+                return Err(Error::ShapingUnavailable);
+            }
+            end = range.end;
+        }
+        if end != text.len() {
+            return Err(Error::ShapingUnavailable);
+        }
+        let boundaries = cache.boundaries();
+        if boundaries.first().is_none()
+            || boundaries.last().is_none_or(|b| b.byte_start != text.len())
+            || !boundaries.iter().any(|b| b.byte_start == 0)
+            || boundaries.iter().any(|b| {
+                b.byte_start > b.byte_end
+                    || b.byte_end > text.len()
+                    || !text.is_char_boundary(b.byte_start)
+                    || !text.is_char_boundary(b.byte_end)
+                    || !b.x_logical.is_finite()
+            })
+        {
+            return Err(Error::ShapingUnavailable);
+        }
+        if [
+            handoff.cursor.pos,
+            handoff.selection.anchor,
+            handoff.selection.head,
+        ]
+        .into_iter()
+        .any(|pos| !boundaries.iter().any(|b| b.byte_start == pos))
+        {
+            return Err(Error::InvalidBoundary);
+        }
+        Ok(())
+    }
+
+    /// HAL383 §9: called only by the mounted tree owner at the existing deferred
+    /// cut, with the same real TextEngine/Theme as the upcoming ordinary Layout.
+    pub(crate) fn apply_pending_edit_handoff(
+        &mut self,
+        text_engine: &mut dyn TextEngine,
+        theme: &crate::core::theme::Theme,
+    ) -> bool {
+        let Some(handoff) = self.pending_edit_handoff.as_ref() else {
+            return false;
+        };
+        let validation = self
+            .validate_edit_handoff(handoff)
+            .and_then(|()| Self::validate_edit_handoff_shaping(handoff, text_engine, theme));
+        if let Err(error) = validation {
+            self.pending_edit_handoff = None;
+            self.edit_handoff_status = TextFieldHandoffStatus::Rejected(error);
+            return false;
+        }
+        let handoff = self.pending_edit_handoff.take().unwrap();
+        self.state.document.set_text(handoff.text);
+        self.state.cursor = handoff.cursor;
+        self.state.selection = handoff.selection;
+        self.state.layout_cache.mark_stale();
+        self.layout_dirty.set(true);
+        self.edit_handoff_status = TextFieldHandoffStatus::Applied;
+        true
     }
 
     /// Set text alignment within the viewport. Default: Left.
@@ -4293,6 +4537,10 @@ impl Widget for TextField {
         self.id
     }
 
+    fn on_mount(&mut self) {
+        self.edit_handoff_mounted = true;
+    }
+
     fn focusable(&self) -> bool {
         self.config.is_enabled && !self.composite_role
     }
@@ -5006,6 +5254,425 @@ mod smooth_caret_tests {
             self.field()
                 .caret_x_from_boundaries(self.field().state.cursor.pos)
         }
+    }
+
+    // The ordinary engine cut is explicit here; the retained scene harness by
+    // itself is not an App loop and cannot settle pending semantic work.
+    fn handoff_fixture(handoff: &TextFieldEditHandoff) -> Fixture {
+        let mut staged = TextField::new();
+        staged.try_stage_edit_handoff(handoff).unwrap();
+        assert_eq!(
+            staged.edit_handoff_status(),
+            TextFieldHandoffStatus::Pending
+        );
+        assert!(staged.text().is_empty());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let field = tree.add_child(root, Box::new(staged), None, 0);
+        let peer_node = tree.add_child(root, Box::new(Label::new("Unchanged peer")), None, 1);
+        let owner = tree.node(field).unwrap().id;
+        let peer = tree.node(peer_node).unwrap().id;
+        let mut result = Fixture {
+            tree,
+            root,
+            field,
+            owner,
+            peer,
+            theme: Theme::default(),
+            text: FontManagerTextEngine::new(),
+            router: EventRouter::new(),
+            domains: InteractionDomains::new(),
+            harness: RetainedSceneTestHarness::new(),
+            time: Instant::now(),
+            now: 0.0,
+            width: 360.0,
+        };
+        result.theme.typography.input_font_size = 19.0;
+        assert_eq!(result.tree.node(field).unwrap().layout_epoch, 0);
+        result
+            .tree
+            .process_text_field_handoffs(&mut result.text, &result.theme);
+        assert_eq!(
+            result.field().edit_handoff_status(),
+            TextFieldHandoffStatus::Applied
+        );
+        assert_eq!(result.tree.node(field).unwrap().layout_epoch, 0);
+        assert_eq!(result.field().state.cursor, handoff.cursor);
+        assert_eq!(result.field().state.selection, handoff.selection);
+        result.tick(0.0);
+        assert!(result.tree.node(field).unwrap().layout_epoch > 0);
+        fn paints_text(nodes: &[SceneNode], expected: &str) -> bool {
+            nodes.iter().any(|node| match node {
+                SceneNode::Text(text) => text.text == expected,
+                SceneNode::Clip(clip) => paints_text(&clip.children, expected),
+                SceneNode::RetainedFragment(fragment) => paints_text(&fragment.children, expected),
+                _ => false,
+            })
+        }
+        if !handoff.text.is_empty() {
+            assert!(paints_text(
+                &result.harness.local_fragment(owner).unwrap(),
+                &handoff.text
+            ));
+        }
+        result.router.request_focus_for_widget(
+            &mut result.tree,
+            owner,
+            result.domains.primary_state_mut(),
+        );
+        assert!(result.router.handle_engine_action(
+            &mut result.tree,
+            ActionId::ENTER_WIDGET,
+            Some(root),
+            result.domains.primary_state_mut(),
+            &mut result.text,
+            None,
+        ));
+        result.tick(0.001);
+        result
+    }
+
+    #[test]
+    fn edit_handoff_shaped_roundtrip_and_continued_editing() {
+        let original = "Aé e\u{301} Ж🙂Z";
+        for reverse in [true, false] {
+            let mut source = Fixture::with_field(TextField::new().with_text(original));
+            if reverse {
+                source.key(KeyCode::End, Modifiers::default());
+                source.key(
+                    KeyCode::Home,
+                    Modifiers {
+                        shift: true,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(source.field().state.selection.anchor, original.len());
+                assert_eq!(source.field().state.selection.head, 0);
+            } else {
+                source.key(KeyCode::Home, Modifiers::default());
+                source.key(KeyCode::Right, Modifiers::default());
+                source.key(KeyCode::Right, Modifiers::default());
+                assert_eq!(source.field().state.cursor.pos, "Aé".len());
+            }
+            let saved = source.field().capture_edit_handoff().unwrap();
+            let mut target = handoff_fixture(&saved);
+            assert_eq!(target.field().text(), original);
+            assert_eq!(target.field().state.cursor, saved.cursor);
+            assert_eq!(target.field().state.selection, saved.selection);
+            let version = target.field().state.document.version();
+            target
+                .tree
+                .process_text_field_handoffs(&mut target.text, &target.theme);
+            target.tick(0.002);
+            assert_eq!(target.field().state.document.version(), version);
+            assert_eq!(target.field().state.selection, saved.selection);
+            let mut expected = original.to_string();
+            expected.replace_range(saved.selection.start()..saved.selection.end(), "Q");
+            target.insert("Q");
+            assert_eq!(target.field().text(), expected);
+            target.tick(0.003);
+            // TextField's existing Cmd/Ctrl-Z owner receives routed TextInput,
+            // not a fabricated logical KeyDown shortcut.
+            target.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: target.time,
+                text: "z".into(),
+                modifiers: Modifiers {
+                    ctrl: !cfg!(target_os = "macos"),
+                    meta: cfg!(target_os = "macos"),
+                    ..Default::default()
+                },
+            });
+            assert_eq!(target.field().text(), original);
+            assert_eq!(saved.text(), original);
+        }
+    }
+
+    #[test]
+    fn edit_handoff_full_cursor_and_silent_publication() {
+        let mut source = TextField::new().with_text("éclair");
+        source.state.cursor = TextCursor {
+            pos: 2,
+            preferred_x: Some(17.25),
+            affinity: crate::core::editing::CursorAffinity::Right,
+        };
+        source.state.selection = Selection { anchor: 6, head: 2 };
+        let saved = source.capture_edit_handoff().unwrap();
+        assert_eq!(format!("{saved:?}"), "TextFieldEditHandoff { .. }");
+        let calls = std::rc::Rc::new(Cell::new(0));
+        let mut target = TextField::new();
+        let observed = calls.clone();
+        target.set_on_change(move |_| observed.set(observed.get() + 1));
+        let observed = calls.clone();
+        target.set_on_submit(move |_| observed.set(observed.get() + 1));
+        target.try_stage_edit_handoff(&saved).unwrap();
+        let mut tree = WidgetTree::new();
+        let node = tree.create_root(Box::new(target), None, 0);
+        tree.process_text_field_handoffs(&mut FontManagerTextEngine::new(), &Theme::default());
+        let target = tree
+            .node(node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<TextField>()
+            .unwrap();
+        assert_eq!(
+            target.edit_handoff_status(),
+            TextFieldHandoffStatus::Applied
+        );
+        assert_eq!(target.state.cursor, saved.cursor);
+        assert_eq!(target.state.selection, saved.selection);
+        assert!(!target.focused && !target.state.is_composing());
+        assert_eq!(calls.get(), 0);
+        let painted = handoff_fixture(&saved);
+        assert_eq!(painted.field().state.cursor, saved.cursor);
+        assert_eq!(painted.field().state.selection, saved.selection);
+    }
+
+    #[test]
+    fn edit_handoff_staging_refuses_without_mutation() {
+        use TextFieldHandoffError as Error;
+        let saved = TextField::new()
+            .with_text("éx")
+            .capture_edit_handoff()
+            .unwrap();
+        let mut targets = vec![
+            (TextField::new().with_max_len(Some(2)), Error::LimitExceeded),
+            (
+                TextField::new().with_password(true),
+                Error::UnsupportedTarget,
+            ),
+            (
+                TextField::new().with_text("existing"),
+                Error::UnsupportedTarget,
+            ),
+        ];
+        let mut filtered = TextField::new();
+        filtered.set_input_filter(|ch| ch.is_ascii());
+        targets.push((filtered, Error::InputRejected));
+        let mut automatic = TextField::new();
+        automatic.set_start_captured(true);
+        targets.push((automatic, Error::UnsupportedTarget));
+        let mut selection_override = TextField::new();
+        selection_override.set_select_all_on_capture(true);
+        targets.push((selection_override, Error::UnsupportedTarget));
+        let mut focus_override = TextField::new();
+        focus_override.config.select_all_on_focus = true;
+        targets.push((focus_override, Error::UnsupportedTarget));
+        let mut embedded = TextField::new();
+        embedded.embedded = true;
+        targets.push((embedded, Error::UnsupportedTarget));
+        let mut composite = TextField::new();
+        composite.composite_role = true;
+        targets.push((composite, Error::UnsupportedTarget));
+        let mut multiline = TextField::new();
+        multiline.editing_policy.single_line = false;
+        targets.push((multiline, Error::UnsupportedTarget));
+        let mut composing = TextField::new();
+        composing.state.ime_pre_composition_snapshot = Some(EditSnapshot::capture(
+            "",
+            &TextCursor::new(),
+            &Selection::new(),
+        ));
+        assert!(matches!(
+            composing.capture_edit_handoff(),
+            Err(Error::CompositionActive)
+        ));
+        targets.push((composing, Error::CompositionActive));
+        let mut mounted = TextField::new();
+        mounted.on_mount();
+        targets.push((mounted, Error::UnsupportedTarget));
+        for (mut target, error) in targets {
+            let before = (
+                target.text().to_owned(),
+                target.state.cursor,
+                target.state.selection.clone(),
+            );
+            assert_eq!(target.try_stage_edit_handoff(&saved), Err(error));
+            assert_eq!(
+                (
+                    target.text().to_owned(),
+                    target.state.cursor,
+                    target.state.selection.clone()
+                ),
+                before
+            );
+            assert_eq!(
+                target.edit_handoff_status(),
+                TextFieldHandoffStatus::NotRequested
+            );
+            assert!(!target.has_pending_edit_handoff());
+        }
+        for offset in [1, saved.text.len() + 1] {
+            let mut bad = saved.clone();
+            bad.cursor.pos = offset;
+            let mut target = TextField::new();
+            assert_eq!(
+                target.try_stage_edit_handoff(&bad),
+                Err(Error::InvalidBoundary)
+            );
+            assert!(target.text().is_empty());
+        }
+        let mut staged = TextField::new();
+        staged.try_stage_edit_handoff(&saved).unwrap();
+        assert_eq!(
+            staged.try_stage_edit_handoff(&saved),
+            Err(Error::UnsupportedTarget)
+        );
+        assert_eq!(
+            staged.edit_handoff_status(),
+            TextFieldHandoffStatus::Pending
+        );
+        assert_eq!(
+            staged.pending_edit_handoff.as_ref().unwrap().text(),
+            saved.text()
+        );
+    }
+
+    #[test]
+    fn edit_handoff_real_shaper_rejects_scalar_inside_cluster() {
+        let mut saved = TextField::new()
+            .with_text("e\u{301}")
+            .capture_edit_handoff()
+            .unwrap();
+        saved.cursor.pos = 1; // UTF-8 scalar boundary inside the actual shaped cluster.
+        saved.selection = Selection::at(1);
+        let mut staged = TextField::new();
+        staged.try_stage_edit_handoff(&saved).unwrap();
+        let mut tree = WidgetTree::new();
+        let node = tree.create_root(Box::new(staged), None, 0);
+        let mut text = FontManagerTextEngine::new();
+        tree.process_text_field_handoffs(&mut text, &Theme::default());
+        let target = tree
+            .node(node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<TextField>()
+            .unwrap();
+        assert_eq!(
+            target.edit_handoff_status(),
+            TextFieldHandoffStatus::Rejected(TextFieldHandoffError::InvalidBoundary)
+        );
+        assert_eq!(target.state.document.version(), 0);
+        assert_eq!(target.state.cursor, TextCursor::new());
+        assert!(target.text().is_empty());
+        tree.process_text_field_handoffs(&mut text, &Theme::default());
+        assert_eq!(saved.text(), "e\u{301}");
+    }
+
+    #[test]
+    fn edit_handoff_revalidates_target_and_consumes_once() {
+        let saved = TextField::new()
+            .with_text("saved")
+            .capture_edit_handoff()
+            .unwrap();
+        for input_changed in [true, false] {
+            let mut staged = TextField::new();
+            staged.try_stage_edit_handoff(&saved).unwrap();
+            if input_changed {
+                staged.set_text("new active text");
+            } else {
+                staged.set_input_filter(|_| false);
+            }
+            let before = staged.text().to_owned();
+            let mut tree = WidgetTree::new();
+            let node = tree.create_root(Box::new(staged), None, 0);
+            tree.process_text_field_handoffs(&mut FontManagerTextEngine::new(), &Theme::default());
+            let target = tree
+                .node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<TextField>()
+                .unwrap();
+            assert_eq!(target.text(), before);
+            assert_eq!(
+                target.edit_handoff_status(),
+                TextFieldHandoffStatus::Rejected(if input_changed {
+                    TextFieldHandoffError::UnsupportedTarget
+                } else {
+                    TextFieldHandoffError::InputRejected
+                })
+            );
+            assert!(!target.has_pending_edit_handoff());
+        }
+    }
+
+    #[test]
+    fn edit_handoff_unavailable_or_incomplete_shaping_refuses() {
+        struct NoShaper(FontManagerTextEngine);
+        impl TextEngine for NoShaper {
+            fn measure(&mut self, text: &str, size: f32) -> (f32, f32) {
+                self.0.measure(text, size)
+            }
+            fn metrics(&mut self, text: &str, size: f32) -> crate::core::text_engine::TextMetrics {
+                self.0.metrics(text, size)
+            }
+            fn shape(&mut self, text: &str, size: f32) -> GlyphRun {
+                self.0.shape(text, size)
+            }
+            fn draw(
+                &mut self,
+                run: &GlyphRun,
+                x: f32,
+                y: f32,
+                color: Color,
+                z: crate::core::paint::ZIndex,
+                sink: &mut dyn crate::core::paint::PaintSink,
+            ) {
+                self.0.draw(run, x, y, color, z, sink);
+            }
+            fn draw_with_backgrounds(
+                &mut self,
+                run: &GlyphRun,
+                x: f32,
+                y: f32,
+                color: Color,
+                spans: Vec<TextBackgroundSpan>,
+                z: crate::core::paint::ZIndex,
+                sink: &mut dyn crate::core::paint::PaintSink,
+            ) {
+                self.0
+                    .draw_with_backgrounds(run, x, y, color, spans, z, sink);
+            }
+        }
+        // No injected cluster maps: the negative engine omits shaper access;
+        // the second case uses the real paragraph engine's glyphless newline.
+        for missing_shaper in [true, false] {
+            let saved = TextField::new()
+                .with_text(if missing_shaper { "draft" } else { "\n" })
+                .capture_edit_handoff()
+                .unwrap();
+            let mut staged = TextField::new();
+            staged.try_stage_edit_handoff(&saved).unwrap();
+            let mut tree = WidgetTree::new();
+            let node = tree.create_root(Box::new(staged), None, 0);
+            let mut real = FontManagerTextEngine::new();
+            if missing_shaper {
+                tree.process_text_field_handoffs(&mut NoShaper(real), &Theme::default());
+            } else {
+                tree.process_text_field_handoffs(&mut real, &Theme::default());
+            }
+            let target = tree
+                .node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<TextField>()
+                .unwrap();
+            assert_eq!(
+                target.edit_handoff_status(),
+                TextFieldHandoffStatus::Rejected(TextFieldHandoffError::ShapingUnavailable)
+            );
+            assert_eq!(target.state.document.version(), 0);
+            assert!(target.text().is_empty());
+        }
+        let empty = TextField::new().capture_edit_handoff().unwrap();
+        assert_eq!(
+            handoff_fixture(&empty).field().edit_handoff_status(),
+            TextFieldHandoffStatus::Applied
+        );
     }
 
     #[test]

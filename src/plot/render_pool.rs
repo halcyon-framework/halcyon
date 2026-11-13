@@ -5,23 +5,60 @@
 // Stale job skipping via generation counters.
 
 use crate::plot::market_detail::{MarketDetailLink, MarketDetailReferenceLine};
+use crate::plot::price_level::PriceLevel;
 use crate::plot::renderer::{PlotRenderer, RenderParams};
 use crate::plot::view_state::ViewState;
+use crate::renderer::custom_render_pass::CustomRenderPassError;
+use crate::renderer::image_binding::ImageAdmissionMailbox;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 pub(crate) struct CompletedRenderPublication {
     pub generation: u64,
     pub view_state: ViewState,
+    pub reference_tag: Option<PriceLevel>,
     pub market_detail_publication: Option<(MarketDetailLink, Option<MarketDetailReferenceLine>)>,
 }
 
+pub(crate) struct PresentedPlotLabels {
+    pub view_state: ViewState,
+    pub reference_tag: Option<PriceLevel>,
+}
+
+impl PresentedPlotLabels {
+    fn matches(&self, next: &Self) -> bool {
+        self.view_state == next.view_state
+            && match (&self.reference_tag, &next.reference_tag) {
+                (None, None) => true,
+                (Some(a), Some(b)) => {
+                    a.id == b.id
+                        && a.display_y == b.display_y
+                        && a.tag_side == b.tag_side
+                        && a.tag.len() == b.tag.len()
+                        && a.tag.iter().zip(&b.tag).all(|(a, b)| {
+                            a.text == b.text && a.color == b.color && a.dimmed == b.dimmed
+                        })
+                }
+                _ => false,
+            }
+    }
+}
+
 impl CompletedRenderPublication {
-    pub(crate) fn publish(self, rendered_view_state: &Arc<Mutex<Option<ViewState>>>) {
-        if let Ok(mut view_state) = rendered_view_state.lock() {
-            *view_state = Some(self.view_state.clone());
-        }
+    pub(crate) fn publish(self, presented_labels: &mut Option<Arc<PresentedPlotLabels>>) {
+        let labels = PresentedPlotLabels {
+            view_state: self.view_state,
+            reference_tag: self.reference_tag,
+        };
         if let Some((link, reference)) = self.market_detail_publication {
-            link.set_presented_frame(self.view_state.y_min, self.view_state.y_max, reference);
+            link.set_presented_frame(labels.view_state.y_min, labels.view_state.y_max, reference);
+        }
+        if !presented_labels
+            .as_ref()
+            .is_some_and(|old| old.matches(&labels))
+        {
+            *presented_labels = Some(Arc::new(labels));
         }
     }
 }
@@ -36,9 +73,180 @@ struct RenderJob {
     market_detail_publication: Option<(MarketDetailLink, Option<MarketDetailReferenceLine>)>,
 }
 
+#[derive(Debug)]
+pub(super) enum ResizeRenderFailure {
+    PoolClosed,
+    WorkerAbandoned,
+    RendererPoisoned,
+    SourceChanged,
+    UnsupportedExtent,
+    OutputRefused,
+    GenerationExhausted,
+    Device(crate::renderer::wgpu_renderer::GpuDeviceFailure),
+    Pass(CustomRenderPassError),
+}
+
+impl std::fmt::Display for ResizeRenderFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Device(error) => std::fmt::Display::fmt(error, f),
+            Self::Pass(error) => std::fmt::Display::fmt(error, f),
+            reason => write!(f, "{reason:?}"),
+        }
+    }
+}
+
+pub(super) struct ResizeRenderJob {
+    pub params: RenderParams,
+    pub width: u32,
+    pub height: u32,
+    pub generation: u64,
+    pub series_data_generation: u64,
+    pub current: Arc<AtomicBool>,
+    pub market_detail_publication: Option<(MarketDetailLink, Option<MarketDetailReferenceLine>)>,
+    pub completed: mpsc::Sender<Result<CompletedRenderPublication, ResizeRenderFailure>>,
+    pub completed_ready: Arc<AtomicBool>,
+}
+
+struct ResizeRenderExecution<'a> {
+    job: Option<ResizeRenderJob>,
+    wake: &'a ImageAdmissionMailbox,
+}
+
+impl Drop for ResizeRenderExecution<'_> {
+    fn drop(&mut self) {
+        if let Some(job) = self.job.take() {
+            let _ = job
+                .completed
+                .send(Err(ResizeRenderFailure::WorkerAbandoned));
+            job.completed_ready.store(true, Ordering::Release);
+        }
+        self.wake.notify();
+    }
+}
+
+/// One latest replacement slot. Its marker travels through the existing pool.
+pub(super) struct ResizeRenderSlot {
+    renderer: Arc<Mutex<PlotRenderer>>,
+    sender: crossbeam_channel::Sender<ResizeRenderJob>,
+    receiver: crossbeam_channel::Receiver<ResizeRenderJob>,
+    marker: AtomicU8,
+    wake: ImageAdmissionMailbox,
+}
+
+const RESIZE_IDLE: u8 = 0;
+const RESIZE_QUEUED: u8 = 1;
+const RESIZE_ABANDONED: u8 = 2;
+
+impl ResizeRenderSlot {
+    pub(super) fn new(renderer: Arc<Mutex<PlotRenderer>>, wake: ImageAdmissionMailbox) -> Self {
+        let (sender, receiver) = crossbeam_channel::bounded(1);
+        Self {
+            renderer,
+            sender,
+            receiver,
+            marker: AtomicU8::new(RESIZE_IDLE),
+            wake,
+        }
+    }
+
+    pub(super) fn abandoned(&self) -> bool {
+        self.marker.load(Ordering::Acquire) == RESIZE_ABANDONED
+    }
+
+    fn abandon_marker(&self) {
+        self.marker.store(RESIZE_ABANDONED, Ordering::Release);
+        if let Ok(job) = self.receiver.try_recv() {
+            drop(ResizeRenderExecution {
+                job: Some(job),
+                wake: &self.wake,
+            });
+        }
+    }
+
+    fn produce(&self) {
+        // Claim the renderer before releasing the marker. While this worker is
+        // waiting for an older render, the UI only replaces the latest slot.
+        let renderer = self.renderer.lock();
+        self.marker.store(RESIZE_IDLE, Ordering::Release);
+        let Ok(job) = self.receiver.try_recv() else { return };
+        let mut execution = ResizeRenderExecution { job: Some(job), wake: &self.wake };
+        let result = match renderer {
+            Ok(mut renderer) => Self::render_replacement(
+                &mut renderer,
+                execution.job.as_ref().expect("claimed Plot replacement"),
+            ),
+            Err(_) => Err(ResizeRenderFailure::RendererPoisoned),
+        };
+        let job = execution.job.take().expect("claimed Plot replacement");
+        if job.current.load(Ordering::Acquire) {
+            let _ = job
+                .completed
+                .send(result.map(|()| CompletedRenderPublication {
+                    generation: job.generation,
+                    view_state: job.params.view_state,
+                    reference_tag: job.params.reference_tag,
+                    market_detail_publication: job.market_detail_publication,
+                }));
+            job.completed_ready.store(true, Ordering::Release);
+        }
+    }
+
+    fn render_replacement(
+        renderer: &mut PlotRenderer,
+        job: &ResizeRenderJob,
+    ) -> Result<(), ResizeRenderFailure> {
+        if !job.current.load(Ordering::Acquire)
+            || renderer.series_data_generation() != job.series_data_generation
+            || renderer.last_rendered_generation() >= job.generation
+        {
+            return Err(ResizeRenderFailure::SourceChanged);
+        }
+        if let Some(error) = renderer.gpu().observe_device_lifetime().failure() {
+            return Err(ResizeRenderFailure::Device(error));
+        }
+        let limit = renderer.gpu().device.limits().max_texture_dimension_2d;
+        if job.width > limit || job.height > limit {
+            return Err(ResizeRenderFailure::UnsupportedExtent);
+        }
+        renderer
+            .resize_unpublished(job.width, job.height)
+            .map_err(ResizeRenderFailure::Pass)?;
+        if !job.current.load(Ordering::Acquire) {
+            return Err(ResizeRenderFailure::SourceChanged);
+        }
+        renderer
+            .render(&job.params)
+            .map_err(ResizeRenderFailure::Pass)?;
+        renderer.set_last_rendered_generation(job.generation);
+        Ok(())
+    }
+}
+
+struct ResizeRenderMarker(Option<Arc<ResizeRenderSlot>>);
+
+impl ResizeRenderMarker {
+    fn produce(mut self) {
+        self.0.take().expect("queued Plot marker").produce();
+    }
+}
+
+impl Drop for ResizeRenderMarker {
+    fn drop(&mut self) {
+        if let Some(slot) = &self.0 {
+            slot.abandon_marker();
+        }
+    }
+}
+
+enum RenderWork {
+    Frame(RenderJob),
+    Resize(ResizeRenderMarker),
+}
+
 /// Shared pool of worker threads for Plot rendering.
 pub struct PlotRenderPool {
-    job_tx: crossbeam_channel::Sender<RenderJob>,
+    job_tx: crossbeam_channel::Sender<RenderWork>,
     _workers: Vec<std::thread::JoinHandle<()>>,
 }
 
@@ -76,14 +284,50 @@ impl PlotRenderPool {
         completed_render: Arc<Mutex<Option<CompletedRenderPublication>>>,
         market_detail_publication: Option<(MarketDetailLink, Option<MarketDetailReferenceLine>)>,
     ) {
-        let _ = self.job_tx.send(RenderJob {
+        let _ = self.job_tx.send(RenderWork::Frame(RenderJob {
             renderer,
             params,
             generation,
             series_generation,
             completed_render,
             market_detail_publication,
-        });
+        }));
+    }
+
+    pub(super) fn submit_resize(
+        &self,
+        slot: &Arc<ResizeRenderSlot>,
+        job: ResizeRenderJob,
+    ) -> Result<(), ResizeRenderFailure> {
+        use crossbeam_channel::TrySendError;
+        match slot.sender.try_send(job) {
+            Ok(()) => {}
+            Err(TrySendError::Full(job)) => {
+                // Plot is the only sender. Either the worker has already
+                // taken the old request or we can displace it here.
+                let _ = slot.receiver.try_recv();
+                slot.sender
+                    .try_send(job)
+                    .map_err(|_| ResizeRenderFailure::PoolClosed)?;
+            }
+            Err(TrySendError::Disconnected(_)) => return Err(ResizeRenderFailure::PoolClosed),
+        }
+        match slot.marker.compare_exchange(
+            RESIZE_IDLE,
+            RESIZE_QUEUED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => self
+                .job_tx
+                .send(RenderWork::Resize(ResizeRenderMarker(Some(slot.clone()))))
+                .map_err(|_| ResizeRenderFailure::PoolClosed),
+            Err(RESIZE_QUEUED) => Ok(()),
+            Err(_) => {
+                let _ = slot.receiver.try_recv();
+                Err(ResizeRenderFailure::WorkerAbandoned)
+            }
+        }
     }
 
     pub(crate) fn resize(
@@ -103,7 +347,22 @@ impl PlotRenderPool {
         available.min(4)
     }
 
-    fn worker_loop(rx: crossbeam_channel::Receiver<RenderJob>) {
+    #[cfg(test)]
+    pub(crate) fn worker_count_for_test(&self) -> usize {
+        self._workers.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn closed_for_test() -> Self {
+        let (job_tx, receiver) = crossbeam_channel::unbounded();
+        drop(receiver);
+        Self {
+            job_tx,
+            _workers: Vec::new(),
+        }
+    }
+
+    fn worker_loop(rx: crossbeam_channel::Receiver<RenderWork>) {
         while let Ok(first_job) = rx.recv() {
             // Batch-drain: grab everything currently queued.
             // During fast pan, dozens of stale jobs accumulate.
@@ -118,7 +377,14 @@ impl PlotRenderPool {
             // Use Arc pointer as identity key. Linear scan is fine for
             // ≤20 unique renderers.
             let mut latest: Vec<RenderJob> = Vec::with_capacity(batch.len().min(32));
-            for job in batch {
+            for work in batch {
+                let job = match work {
+                    RenderWork::Frame(job) => job,
+                    RenderWork::Resize(marker) => {
+                        marker.produce();
+                        continue;
+                    }
+                };
                 let ptr = Arc::as_ptr(&job.renderer) as usize;
                 if let Some(existing) = latest
                     .iter_mut()
@@ -134,34 +400,33 @@ impl PlotRenderPool {
 
             // Render each unique renderer with its latest params
             for job in latest {
-                let mut renderer = job.renderer.lock().unwrap();
+                let Ok(mut renderer) = job.renderer.lock() else { continue };
+                let wake = renderer.gpu().image_admission.clone();
 
                 // Double-check: another worker may have rendered a newer
                 // generation between our drain and this lock acquisition
-                if !render_job_is_coherent(
+                if render_job_is_coherent(
                     renderer.last_rendered_generation(),
                     renderer.series_generation(),
                     job.generation,
                     job.series_generation,
                     renderer.presentation_pending(),
-                ) {
-                    continue;
+                ) && renderer.render(&job.params).is_ok()
+                {
+                    renderer.set_last_rendered_generation(job.generation);
+                    let mut completed = job
+                        .completed_render
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    *completed = Some(CompletedRenderPublication {
+                        generation: job.generation,
+                        view_state: job.params.view_state,
+                        reference_tag: job.params.reference_tag,
+                        market_detail_publication: job.market_detail_publication,
+                    });
                 }
-
-                if !renderer.render(&job.params) {
-                    continue;
-                }
-                renderer.set_last_rendered_generation(job.generation);
-
-                let mut completed = job
-                    .completed_render
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                *completed = Some(CompletedRenderPublication {
-                    generation: job.generation,
-                    view_state: job.params.view_state,
-                    market_detail_publication: job.market_detail_publication,
-                });
+                drop(renderer);
+                wake.notify();
             }
         }
     }

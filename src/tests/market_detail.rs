@@ -21,7 +21,7 @@ use crate::plot::{
 use crate::widgets::order_book::OrderBookConfig;
 use crate::widgets::order_book::OrderBookUpdate;
 use crate::widgets::{AlignedOrderBook, AlignedOrderBookRowLayout, AlignedOrderBookSelection};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn level(price: f64, quantity: f64, metadata: &str) -> BookLevel {
     BookLevel {
@@ -711,10 +711,11 @@ fn completed_plot_frame_publishes_reference_and_price_transform_together() {
         .set_range(80.0, 120.0);
     assert_eq!(link.price_range(), (99.0, 102.0));
 
-    let rendered_view_state = Arc::new(Mutex::new(None));
+    let mut presented_labels = None;
     CompletedRenderPublication {
         generation: 7,
         view_state: ViewState::new(0.0, 100.0, 90.0, 110.0),
+        reference_tag: None,
         market_detail_publication: Some((
             link.clone(),
             Some(MarketDetailReferenceLine {
@@ -724,15 +725,11 @@ fn completed_plot_frame_publishes_reference_and_price_transform_together() {
             }),
         )),
     }
-    .publish(&rendered_view_state);
+    .publish(&mut presented_labels);
 
     assert_eq!(link.price_range(), (90.0, 110.0));
     assert_eq!(
-        rendered_view_state
-            .lock()
-            .expect("rendered view state")
-            .as_ref()
-            .map(|view| (view.y_min, view.y_max)),
+        presented_labels.map(|labels| (labels.view_state.y_min, labels.view_state.y_max)),
         Some((90.0, 110.0))
     );
     assert_eq!(link.reference_line().unwrap().price, 100.0);
@@ -757,6 +754,7 @@ fn aligned_rows_use_the_presented_plot_transform_even_when_the_book_updated_firs
     CompletedRenderPublication {
         generation: 8,
         view_state: ViewState::new(0.0, 100.0, 95.0, 115.0),
+        reference_tag: None,
         market_detail_publication: Some((
             link,
             Some(MarketDetailReferenceLine {
@@ -766,7 +764,7 @@ fn aligned_rows_use_the_presented_plot_transform_even_when_the_book_updated_firs
             }),
         )),
     }
-    .publish(&Arc::new(Mutex::new(None)));
+    .publish(&mut None);
 
     let same_frame_projection = ladder.presented_projection_for_test();
     assert_ne!(same_frame_projection, initial);

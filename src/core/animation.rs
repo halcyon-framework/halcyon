@@ -6,6 +6,7 @@
 // gesture, layout, application, renderer, or scheduling authority.
 
 use std::any::{Any, type_name};
+use std::sync::Arc;
 
 #[cfg(debug_assertions)]
 use std::cell::Cell;
@@ -562,8 +563,26 @@ fn validate_descriptor<T: Interpolatable>(
 // Timeline
 // ============================================================================
 
+/// Equality-only identity of one issuer, retained by trusted engine custody.
+pub(crate) struct TimelineIssuerToken(Arc<()>);
+
+impl Clone for TimelineIssuerToken {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl PartialEq for TimelineIssuerToken {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for TimelineIssuerToken {}
+
 /// Engine-owned, bounded registry of frame-stable animation samples.
 pub struct Timeline {
+    issuer: TimelineIssuerToken,
     next_id: Option<u64>,
     entries: Vec<TimelineEntry>,
     capacity: usize,
@@ -583,6 +602,7 @@ impl Timeline {
 
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
+            issuer: TimelineIssuerToken(Arc::new(())),
             next_id: Some(1),
             entries: Vec::with_capacity(capacity),
             capacity,
@@ -592,6 +612,11 @@ impl Timeline {
 
     pub fn capacity(&self) -> usize {
         self.capacity
+    }
+
+    /// Engine custody proof; independent of this value's movable address.
+    pub(crate) fn issuer(&self) -> TimelineIssuerToken {
+        self.issuer.clone()
     }
 
     /// Admit a single forward animation.

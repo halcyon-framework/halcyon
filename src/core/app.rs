@@ -17,8 +17,10 @@ use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
 use crate::core::layout_transition::{
     ActiveLayoutTransitions, AuthorizationContext, InterpolatedVisualRects,
-    compute_interpolated_visual_rects, resolve_layout_transition_candidates,
+    compute_current_layout_interpolated_visual_rects, resolve_layout_transition_candidates,
 };
+#[cfg(test)]
+use crate::core::layout_transition::compute_interpolated_visual_rects;
 use crate::core::math::{Point, RectF, Size};
 use crate::core::navigation_orchestrator::{
     IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, SceneKeyAllocator,
@@ -1153,12 +1155,21 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     // Build vector of (scroll_node_id, content_node_id)
     let mut work = Vec::new();
 
-    for node_id in tree.scroll_anchor_nodes() {
-        if let Some(node) = tree.node(*node_id) {
-            if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                work.push((*node_id, scroll.content()));
-            }
-        }
+    for &scroll_id in tree.scroll_anchor_nodes() {
+        let scroll = tree
+            .node(scroll_id)
+            .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
+            .expect("post-layout anchors: indexed ScrollArea is missing or stale");
+        let content_id = scroll.content();
+        let content = tree
+            .node(content_id)
+            .expect("post-layout anchors: invalid ScrollArea content pair");
+        assert_eq!(
+            content.parent(),
+            Some(scroll_id),
+            "post-layout anchors: wired content is not a child of its ScrollArea"
+        );
+        work.push((scroll_id, content_id));
     }
 
     // List scroll-follow-active: Collect requested scroll positions from List nodes.
@@ -1196,34 +1207,30 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     // Phase 2: Execute resolutions using split-borrow helper
     // node_and_node_mut guarantees disjoint borrows via split_at_mut
     for (scroll_id, content_id) in work {
-        // SPEC-HAL-131A Stage 15: INV-REALIZE-ORDER-1
-        // Content node with anchor resolver must be realized (laid out) before resolution.
-        // Realization occurs during layout_tree(), so content should have valid geometry.
-        // Note: Uses rect (set by layout traversal or restore_widget) rather than cached_size
-        // to support test harnesses that call layout() directly without layout_tree().
-        // SPEC-HAL-141: Get content_rect before split borrow to avoid borrow conflict.
+        // Read final layout geometry before taking the disjoint tree borrows.
         #[cfg(debug_assertions)]
-        {
-            let content_rect = tree.get_rect(content_id).unwrap_or(RectF::zero());
-            debug_assert!(
-                content_rect.width > 0.0 || content_rect.height > 0.0,
-                "INV-REALIZE-ORDER-1 VIOLATION: Content node {:?} with anchor resolver not realized",
-                content_id
-            );
-        }
-
-        let Some((content_node, scroll_node)) = tree.node_and_node_mut(content_id, scroll_id)
-        else {
-            continue;
-        };
-
+        let content_rect = tree
+            .get_rect(content_id)
+            .expect("post-layout anchors: invalid ScrollArea content pair");
+        let (content_node, scroll_node) = tree
+            .node_and_node_mut(content_id, scroll_id)
+            .expect("post-layout anchors: invalid ScrollArea content pair");
+        let scroll = scroll_node
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .expect("post-layout anchors: indexed ScrollArea is missing or stale");
         let Some(resolver) = content_node.widget.as_anchor_resolver() else {
             continue;
         };
 
-        let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() else {
-            continue;
-        };
+        // SPEC-HAL-131A Stage 15: INV-REALIZE-ORDER-1 applies to the resolver handoff.
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            content_rect.width > 0.0 || content_rect.height > 0.0,
+            "INV-REALIZE-ORDER-1 VIOLATION: Content node {:?} with anchor resolver not realized",
+            content_id
+        );
 
         scroll.post_layout_resolve_anchors(resolver);
     }
@@ -2058,6 +2065,7 @@ struct SceneBuildOutcome {
     visual_changed: bool,
     needs_next_frame: bool,
     material_pending: bool,
+    plot_evidence: Vec<crate::plot::PlotPreparationEvidence>,
 }
 
 #[must_use]
@@ -2080,6 +2088,7 @@ struct ScenePaintContinuation {
     active_drag: Option<RetainedDragState>,
     interpolated_rects: InterpolatedVisualRects,
     front_publication_changed: bool,
+    plot_evidence: Vec<crate::plot::PlotPreparationEvidence>,
     force_scene: bool,
 }
 
@@ -2854,11 +2863,14 @@ fn build_canonical_scene_reusing(
                             visual_changed: false,
                             needs_next_frame: false,
                             material_pending: true,
+                            plot_evidence: continuation.plot_evidence,
                         };
                     }
                 }
                 retained_cache.commit_sdf_materials_before_paint(renderer, widget_tree);
-                retained_cache.prepare_sdf_paint_inputs(widget_tree);
+                if !continuation.plot_evidence.iter().any(|plot| plot.pending_surface().is_some()) {
+                    retained_cache.prepare_sdf_paint_inputs(widget_tree);
+                }
             }
             resume_scene_paint(
                 continuation,
@@ -2908,6 +2920,7 @@ fn prepare_scene_paint(
             visual_changed: false,
             needs_next_frame: true,
             material_pending: false,
+            plot_evidence: Vec::new(),
         });
     }
     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
@@ -2933,6 +2946,7 @@ fn prepare_scene_paint(
             visual_changed: false,
             needs_next_frame: true,
             material_pending: false,
+            plot_evidence: Vec::new(),
         });
     }
     let mut appearance = gesture_source
@@ -3002,6 +3016,9 @@ fn prepare_scene_paint(
     }
     {
         let _update_authority = UpdateAuthorityGuard::enter();
+        if let Err(error) = active_layout_transitions.retire_stale_mounted(widget_tree, root, transition_layer) {
+            tracing::debug!(?error, "HAL078 mounted retirement refused unqualified evidence");
+        }
         pre_layout_update_widgets_with_geometry(
             widget_tree,
             root,
@@ -3037,6 +3054,7 @@ fn prepare_scene_paint(
                     visual_changed: false,
                     needs_next_frame: true,
                     material_pending: false,
+                    plot_evidence: Vec::new(),
                 });
             }
             appearance =
@@ -3172,7 +3190,12 @@ fn prepare_scene_paint(
             visual_changed: false,
             needs_next_frame: true,
             material_pending: false,
+            plot_evidence: Vec::new(),
         });
+    }
+
+    if !widget_tree.complete_layout_transition_layout(root) {
+        tracing::debug!("HAL078 final layout could not authenticate complete geometry history");
     }
 
     // =========================================================================
@@ -3248,7 +3271,7 @@ fn prepare_scene_paint(
 
         // Bind candidates to TransitionLayer (creates real animations)
         if let Err(error) =
-            active_layout_transitions.bind_candidates(&safe_candidates, transition_layer)
+            active_layout_transitions.bind_candidates_mounted(&safe_candidates, transition_layer, widget_tree)
         {
             tracing::error!(
                 %error,
@@ -3273,7 +3296,9 @@ fn prepare_scene_paint(
     // =========================================================================
     let interpolated_rects = {
         let _transition_authority = TransitionAuthorityGuard::enter();
-        compute_interpolated_visual_rects(active_layout_transitions, transition_layer.timeline())
+        compute_current_layout_interpolated_visual_rects(
+            active_layout_transitions, transition_layer.timeline(), widget_tree,
+        )
         // TransitionAuthorityGuard drops here - before paint begins
     };
     retained_cache.qualify_sdf_requests_after_layout(widget_tree, custom_render_target);
@@ -3301,6 +3326,7 @@ fn prepare_scene_paint(
         active_drag,
         interpolated_rects,
         front_publication_changed: custom_render_outcome.front_publication_changed,
+        plot_evidence: custom_render_outcome.plot_evidence,
         force_scene,
     })
 }
@@ -3331,6 +3357,7 @@ fn resume_scene_paint(
         active_drag,
         interpolated_rects,
         front_publication_changed,
+        plot_evidence,
         force_scene,
     } = continuation;
     assert_eq!(
@@ -3343,6 +3370,15 @@ fn resume_scene_paint(
         root_owner,
         "scene continuation changed root"
     );
+    if plot_evidence.iter().any(|plot| plot.pending_surface().is_some()) {
+        return SceneBuildOutcome {
+            scene: None,
+            visual_changed: false,
+            needs_next_frame: false,
+            material_pending: false,
+            plot_evidence,
+        };
+    }
     let mut presentation = retained_cache.presentation.take();
     // 6. Build scene
     // SPEC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
@@ -3394,6 +3430,7 @@ fn resume_scene_paint(
             || presentation_changed,
         needs_next_frame: false,
         material_pending: false,
+        plot_evidence,
     }
 }
 
@@ -3626,6 +3663,7 @@ impl RetainedSceneTestHarness {
             cache_entries: self.cache.entries.len(),
             scene_root,
             tooltip_triggers,
+            plot_evidence: outcome.plot_evidence,
         }
     }
 
@@ -3751,6 +3789,7 @@ impl RetainedSceneTestHarness {
             cache_entries: self.cache.entries.len(),
             scene_root,
             tooltip_triggers,
+            plot_evidence: outcome.plot_evidence,
         }
     }
     /// Internal proof seam over the actual canonical Update/Layout/preparation owner.
@@ -3823,6 +3862,7 @@ impl RetainedSceneTestHarness {
             cache_entries: self.cache.entries.len(),
             scene_root,
             tooltip_triggers,
+            plot_evidence: outcome.plot_evidence,
         }
     }
 }
@@ -3835,6 +3875,7 @@ pub(crate) struct RetainedSceneTestFrame {
     pub cache_entries: usize,
     pub scene_root: Vec<SceneNode>,
     pub tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
+    pub(crate) plot_evidence: Vec<crate::plot::PlotPreparationEvidence>,
 }
 
 /// SPEC-HAL-042 Phase-2: Executes a full engine frame.
@@ -4278,6 +4319,11 @@ pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent
 ///
 /// Note: Does NOT use `absolute_xy`. This function is independent of `compute_absolute_positions`.
 pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
+    compute_absolute_paint_rects_recursive(tree, node_id, parent_abs);
+    tree.record_layout_transition_traversal(node_id);
+}
+
+fn compute_absolute_paint_rects_recursive(tree: &mut WidgetTree, node_id: NodeId, parent_abs: Point) {
     // Get this node's rect, widget_id, and children in a single immutable borrow.
     let (rect, widget_id, children) = {
         let node = match tree.node(node_id) {
@@ -4314,7 +4360,7 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
 
     // Recurse into children with the computed parent_abs.
     for child_id in children {
-        compute_absolute_paint_rects(tree, child_id, child_parent_abs);
+        compute_absolute_paint_rects_recursive(tree, child_id, child_parent_abs);
     }
 }
 
@@ -5390,7 +5436,7 @@ impl RetainedSceneCache {
 }
 
 pub(crate) fn drain_requested_images_for_reused_scene(renderer: &mut WgpuRenderer) {
-    if renderer.has_pending_image_admissions() {
+    if renderer.has_pending_image_admissions() || renderer.has_pending_image_unregistrations() {
         renderer.drain_pending_image_registrations();
     }
 }
@@ -7518,6 +7564,9 @@ fn run_ui_loop_with_cursor_output<F>(
         //     Drain intents and apply anchors to linked ScrollAreas
         process_linked_scroll_intents(&mut scroll_link, &mut widget_tree);
 
+        // HAL383: settle staged editors at the existing deferred cut before first Layout.
+        widget_tree.process_text_field_handoffs(text_engine.as_mut(), &theme);
+
         // 10. Build scene
         // Note: active_root already computed for Tab navigation at step 6
         // SPEC-HAL-101 Stage-4C: Pass frame_time_ms for caret blinking
@@ -8088,9 +8137,178 @@ impl AppContext {
     }
 }
 
+fn trace_native_layout_transition_members(
+    phase: &'static str,
+    attempt_sequence: u64,
+    frame_number: u64,
+    tree: &WidgetTree,
+    active: &ActiveLayoutTransitions,
+    layer: &TransitionLayer,
+    painted_rects: Option<&InterpolatedVisualRects>,
+) {
+    if !tracing::enabled!(target: "halcyon::native_layout_transition_pacer", tracing::Level::TRACE) {
+        return;
+    }
+    for (owner, state) in active.iter() {
+        use crate::core::animation::AnimationSample;
+        let (status, progress) = match layer.timeline().sample::<f32>(state.handle) {
+            AnimationSample::Active(value) => ("Active", value),
+            AnimationSample::Completed(value) => ("Completed", value),
+            AnimationSample::Cancelled => ("Cancelled", 0.0),
+            AnimationSample::Missing => ("Missing", 0.0),
+            AnimationSample::TypeMismatch => ("TypeMismatch", 0.0),
+        };
+        let current = tree.layout_transition_store().get_current(*owner);
+        let canonical = tree.find_by_id(*owner)
+            .and_then(|node| tree.get_absolute_paint_rect(node));
+        let painted = painted_rects.and_then(|rects| rects.get(owner).copied().or(canonical));
+        let finite = [state.from.x, state.from.y, state.from.width, state.from.height,
+            state.to.x, state.to.y, state.to.width, state.to.height]
+            .iter().all(|value| value.is_finite());
+        tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+            event = "member", phase, attempt_sequence, frame_number,
+            owner = owner.0, handle = state.handle.id.0, status, progress = f64::from(progress),
+            from_x = f64::from(state.from.x), from_y = f64::from(state.from.y),
+            from_w = f64::from(state.from.width), from_h = f64::from(state.from.height),
+            to_x = f64::from(state.to.x), to_y = f64::from(state.to.y),
+            to_w = f64::from(state.to.width), to_h = f64::from(state.to.height),
+            finite, current_available = current.is_some(), current_matches = current == Some(state.to),
+            canonical_matches = canonical == Some(state.to),
+            paint_rect_available = painted.is_some(),
+            projected = painted_rects.is_some_and(|rects| rects.contains_key(owner)),
+            paint_x = ?painted.map(|rect| rect.x), paint_y = ?painted.map(|rect| rect.y),
+            paint_w = ?painted.map(|rect| rect.width), paint_h = ?painted.map(|rect| rect.height));
+    }
+}
+
 #[cfg(test)]
 mod ui_wake_tests {
     use super::*;
+
+    #[test]
+    fn stale_projection_withdrawal_repaints_only_its_retained_local_fragment() {
+        use crate::core::layout::{Alignment, EdgeInsets, FlexParams};
+        use crate::widgets::{button::Button, fixed_spacer::FixedSpacer, flex::Flex};
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()
+            .with_align_items(Alignment::Stretch).with_padding(EdgeInsets::all(8.0))), None, 0);
+        let spacer = tree.add_child(root, Box::new(FixedSpacer::vertical(1.0)), None, 0);
+        tree.set_flex(spacer, FlexParams::fixed(144.0));
+        let button = tree.add_child(root, Box::new(Button::with_text("Action").with_enabled(false)), None, 0);
+        tree.set_flex(button, FlexParams::fixed(32.0));
+        let owner = tree.node(button).unwrap().id;
+        let root_owner = tree.node(root).unwrap().id;
+        let theme = Theme::default();
+        let icons = crate::core::icons::builtin_registry();
+        let mut text = crate::platform::font_manager_text_engine::FontManagerTextEngine::new();
+        let mut h = RetainedSceneTestHarness::new();
+        h.advance_transition_time(0.0);
+        tree.begin_layout_transition_frame();
+        h.frame(&mut tree, root, Constraints::tight(Size::new(640.0, 480.0)), &theme, &mut text, &icons);
+        tree.set_flex(spacer, FlexParams::fixed(216.0));
+        h.advance_transition_time(0.001);
+        tree.begin_layout_transition_frame();
+        h.frame(&mut tree, root, Constraints::tight(Size::new(640.0, 480.0)), &theme, &mut text, &icons);
+        let original_handle = h.active_layout_transitions.get(owner).unwrap().handle;
+        assert!(h.cache.interpolated_rects.contains_key(&owner));
+        let before_button = h.local_fragment(owner).unwrap();
+        let before_root = h.cache.entries[&root_owner].composed.clone();
+
+        h.advance_transition_time(0.02);
+        tree.begin_layout_transition_frame();
+        let changed = h.frame(&mut tree, root, Constraints::tight(Size::new(480.0, 400.0)), &theme, &mut text, &icons);
+        assert!(changed.scene_built && changed.visual_changed);
+        assert_eq!(h.active_layout_transitions.get(owner).unwrap().handle, original_handle);
+        assert!(!h.cache.interpolated_rects.contains_key(&owner));
+        assert_eq!(tree.get_absolute_paint_rect(button), Some(RectF::new(8.0, 224.0, 464.0, 32.0)));
+        let current_button = h.local_fragment(owner).unwrap();
+        assert!(!Arc::ptr_eq(&before_button, &current_button));
+        assert!(!Arc::ptr_eq(&before_root, &h.cache.entries[&root_owner].composed));
+
+        h.advance_transition_time(0.04);
+        tree.begin_layout_transition_frame();
+        h.frame(&mut tree, root, Constraints::tight(Size::new(480.0, 400.0)), &theme, &mut text, &icons);
+        assert!(!h.cache.interpolated_rects.contains_key(&owner));
+        assert!(Arc::ptr_eq(&current_button, &h.local_fragment(owner).unwrap()));
+        assert!(h.active_layout_transitions.get(owner).is_none());
+        assert_eq!(h.transition_layer.timeline().sample::<f32>(original_handle),
+            crate::core::animation::AnimationSample::Cancelled);
+
+        h.advance_transition_time(0.06);
+        tree.begin_layout_transition_frame();
+        h.frame(&mut tree, root, Constraints::tight(Size::new(640.0, 480.0)), &theme, &mut text, &icons);
+        assert_eq!(h.transition_layer.timeline().sample::<f32>(original_handle),
+            crate::core::animation::AnimationSample::Missing);
+        assert!(h.active_layout_transitions.get(owner).is_none());
+        assert!(!h.cache.interpolated_rects.contains_key(&owner));
+        assert_eq!(tree.get_absolute_paint_rect(button), Some(RectF::new(8.0, 224.0, 624.0, 32.0)));
+    }
+
+    #[test]
+    fn postbuild_timeline_activity_drives_layout_progress_and_settles_retained_output() {
+        use crate::widgets::{fixed_spacer::FixedSpacer, flex::Flex, label::Label};
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::row()), None, 0);
+        let child = tree.add_child(root, Box::new(FixedSpacer::new(40.0, 40.0)), None, 0);
+        tree.add_child(root, Box::new(Label::new("follows layout")), None, 0);
+        let owner = tree.node(child).unwrap().id;
+        let theme = Theme::default();
+        let icons = crate::core::icons::builtin_registry();
+        let mut text = crate::platform::font_manager_text_engine::FontManagerTextEngine::new();
+        let mut retained = RetainedSceneTestHarness::new();
+        let constraints = Constraints::tight(Size::new(320.0, 100.0));
+        retained.advance_transition_time(0.0);
+        tree.begin_layout_transition_frame();
+        retained.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        let before = tree.get_absolute_paint_rect(child).unwrap();
+        assert!(!retained.transition_layer.has_active_animations());
+
+        let start = Instant::now();
+        let mut pacer = ContinuousFramePacer::new(Some(60_000));
+        assert_eq!(pacer.deadline(start, false), None);
+
+        // The early activity query above precedes this real Layout/Stage2 bind.
+        // No update-only receiver, scroll, timer or widget animation drives it.
+        tree.replace_widget_only(child, Box::new(FixedSpacer::new(120.0, 40.0)));
+        tree.begin_layout_transition_frame();
+        retained.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        let target = tree.get_absolute_paint_rect(child).unwrap();
+        let state = *retained.active_layout_transitions.get(owner).unwrap();
+        assert_eq!(state.from, before);
+        assert_eq!(state.to, target);
+        assert_ne!(before, target);
+        assert!(!tree.any_widget_needs_update());
+        assert!(!tree.any_scroll_needs_animation());
+        assert!(retained.transition_layer.has_active_animations());
+        assert_eq!(retained.interpolated_rect(owner), Some(before));
+
+        let next = pacer.deadline(start, retained.transition_layer.has_active_animations()).unwrap();
+        assert!(pacer.take_due(next, retained.transition_layer.has_active_animations()));
+        retained.advance_transition_time(next.duration_since(start).as_secs_f64());
+        retained.active_layout_transitions.cleanup_completed(&retained.transition_layer);
+        tree.begin_layout_transition_frame();
+        retained.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        let progressing = retained.interpolated_rect(owner).unwrap();
+        assert!(progressing.width > before.width && progressing.width < target.width);
+        assert_eq!(retained.active_layout_transitions.get(owner).unwrap().handle, state.handle);
+
+        // Completion may leave one already-latched CPU frame. It must not
+        // manufacture another scene/output when the projection is unchanged.
+        retained.advance_transition_time(0.5);
+        retained.active_layout_transitions.cleanup_completed(&retained.transition_layer);
+        tree.begin_layout_transition_frame();
+        retained.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(!retained.transition_layer.has_active_animations());
+        assert_eq!(retained.interpolated_rect(owner), None);
+        retained.advance_transition_time(0.6);
+        tree.begin_layout_transition_frame();
+        let quiet = retained.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(!quiet.scene_built && !quiet.visual_changed);
+        assert_eq!(pacer.deadline(start + Duration::from_millis(600), false), None);
+        assert!(!pacer.take_due(start + Duration::from_millis(600), false));
+    }
 
     #[test]
     fn native_paint_settlement_is_not_lost_at_the_idle_gate() {
@@ -16927,6 +17145,8 @@ impl App {
         // all redraw scheduling must go through AboutToWait.
         // Latch: any widget/scroll/transition needs continuous animation frames (survives to AboutToWait)
         let mut animation_needed: bool = false;
+        // Correlation metadata only; never participates in frame admission.
+        let mut native_layout_trace_last_attempt = 0u64;
 
         // Single pending-render flag. Input event handlers set this; AboutToWait
         // translates it into at most one window.request_redraw() per vsync cadence.
@@ -17527,6 +17747,11 @@ impl App {
                         // ANIM-INV-4: Still before layout (events → advance → layout).
                         let now_secs = ticker.timeline_time_secs(frame_time.now);
                         transition_layer.advance(now_secs);
+                        trace_native_layout_transition_members(
+                            "after_advance_previous_attempt", native_layout_trace_last_attempt,
+                            frame_number, &widget_tree, &active_layout_transitions, &transition_layer,
+                            None,
+                        );
                         active_layout_transitions.cleanup_completed(&transition_layer);
 
                         // Route events through AppRoot first
@@ -18730,6 +18955,9 @@ impl App {
                             );
                         }
 
+                        // HAL383: all installation/deferred work is settled; Layout sees applied text.
+                        widget_tree.process_text_field_handoffs(renderer.text_engine_mut(), &theme);
+
                         // Build and render scene
                         // SPEC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
                         // SPEC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable
@@ -18803,6 +19031,7 @@ impl App {
                             false
                         };
                         let mut startup_primary_output = None;
+                        let mut startup_plot_images = Vec::new();
                         let attempt_id = frame_attempts.next();
                         let mut frame_recorder = app_root.context.frame_realization_observer()
                             .map(|_| AppFrameRecorder::new(
@@ -18824,10 +19053,14 @@ impl App {
                                     .with_app_frame_attempt(attempt_id),
                             )
                         } else {
+                            widget_tree.withdraw_inactive_plot_surface(base_surface_id);
                             None
                         };
                         let scene_scale_factor = custom_render_target
                             .map_or(scale, CustomRenderTargetSnapshot::scale_factor);
+                        let native_layout_trace_prebuild = tracing::enabled!(
+                            target: "halcyon::native_layout_transition_pacer", tracing::Level::TRACE
+                        ).then(|| (transition_layer.has_active_animations(), animation_needed));
                         let scene_outcome = build_canonical_scene_reusing(
                             &mut widget_tree,
                             active_root,
@@ -18866,7 +19099,13 @@ impl App {
                         );
                         resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
                         let primary_geometry_ready = !scene_outcome.needs_next_frame;
-                        let primary_output_ready = primary_geometry_ready && !scene_outcome.material_pending;
+                        let plot_pending = scene_outcome.plot_evidence.iter()
+                            .any(|plot| plot.pending_surface() == Some(base_surface_id));
+                        let primary_output_ready = primary_geometry_ready
+                            && !scene_outcome.material_pending && !plot_pending;
+                        if plot_pending {
+                            app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Pending);
+                        }
                         if !primary_geometry_ready {
                             pending_render = true;
                             if !primary_visible || primary_inactive {
@@ -18939,9 +19178,47 @@ impl App {
                         // and layout can set a new smooth-scroll target.
                         if widget_tree.any_widget_needs_update()
                             || widget_tree.any_scroll_needs_animation()
+                            || transition_layer.has_active_animations()
                             || retained_scene_cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation())
                         {
                             animation_needed = true;
+                        }
+
+                        if let Some((prebuild_timeline, prebuild_demand)) = native_layout_trace_prebuild {
+                            if native_layout_trace_last_attempt == 0 {
+                                let adapter = renderer.gpu_resources().adapter.get_info();
+                                tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+                                    event = "adapter", attempt_sequence = attempt_id.sequence(),
+                                    backend = ?adapter.backend, name = %adapter.name);
+                            }
+                            trace_native_layout_transition_members(
+                                "postbuild", attempt_id.sequence(), frame_number,
+                                &widget_tree, &active_layout_transitions, &transition_layer,
+                                primary_output_ready.then_some(&retained_scene_cache.interpolated_rects),
+                            );
+                            tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+                                event = "frame", attempt_sequence = attempt_id.sequence(), frame_number,
+                                layout_epoch_known = cfg!(debug_assertions),
+                                layout_epoch = {
+                                    #[cfg(debug_assertions)] { current_layout_epoch() }
+                                    #[cfg(not(debug_assertions))] { 0u64 }
+                                },
+                                prebuild_timeline, prebuild_demand,
+                                timeline_active = transition_layer.has_active_animations(),
+                                widget_active = widget_tree.any_widget_needs_update(),
+                                scroll_active = widget_tree.any_scroll_needs_animation(),
+                                presentation_active = retained_scene_cache.presentation.as_ref()
+                                    .is_some_and(|runtime| runtime.needs_reconciliation()),
+                                tooltip_active = tooltip_manager.needs_tick(),
+                                capture_active = any_pointer_captured,
+                                continuous_input = event_router.continuous_frames_requested(),
+                                animation_needed, pending_render, primary_visible,
+                                geometry_ready = primary_geometry_ready,
+                                material_pending = scene_outcome.material_pending, plot_pending,
+                                visual_changed = scene_outcome.visual_changed,
+                                scene_built = scene_outcome.scene.is_some(),
+                                physical_w = physical_size.width, physical_h = physical_size.height,
+                                scale = f64::from(scale));
                         }
 
                         if primary_output_ready {
@@ -19037,6 +19314,9 @@ impl App {
                         let mut surface_scenes = std::collections::HashMap::new();
                         let mut scene_slot = scene;
                         for surface_desc in surface_stack.iter() {
+                            if plot_pending && surface_desc.id == base_surface_id {
+                                continue;
+                            }
                             let surface_scene = if surface_desc.id == base_surface_id {
                                 scene_slot
                                     .take()
@@ -19170,6 +19450,17 @@ impl App {
                         };
                         match compiled {
                             Ok(Some(compiled)) => {
+                                let plot_images: Vec<_> = if primary_output_ready {
+                                    scene_outcome.plot_evidence.iter().filter_map(|plot| {
+                                        let front = plot.front.as_ref()?;
+                                        let binding = renderer.compiled_plot_image(
+                                            compiled.plan(), base_surface_id, front.texture_id(),
+                                        );
+                                        Some((front.clone(), binding))
+                                    }).collect()
+                                } else {
+                                    Vec::new()
+                                };
                                 if let Some(recorder) = &mut frame_recorder {
                                     recorder.compiled_frame(&compiled);
                                 }
@@ -19189,6 +19480,24 @@ impl App {
                                 let submit_start = Instant::now();
                                 for output in outputs {
                                     let surface_id = output.surface_id();
+                                    if surface_id == base_surface_id {
+                                        let mut coherent = true;
+                                        for (front, binding) in &plot_images {
+                                            if let Some(required) = front.required_binding()
+                                                && (Some(required.identity()) != *binding
+                                                    || required.availability().is_err())
+                                            {
+                                                coherent = false;
+                                                front.withdraw();
+                                                tracing::warn!(texture_id = front.texture_id(),
+                                                    "Current Plot image refused before target submission");
+                                            }
+                                        }
+                                        if !coherent {
+                                            renderer.gpu_resources().image_admission.notify();
+                                            continue;
+                                        }
+                                    }
                                     if let Some(recorder) = &mut frame_recorder {
                                         recorder.output_produced(surface_id);
                                     }
@@ -19197,11 +19506,19 @@ impl App {
                                         && surface_id == base_surface_id
                                     {
                                         startup_primary_output = Some(output);
+                                        startup_plot_images = plot_images.clone();
                                         continue;
                                     }
                                     if let Err(error) = renderer.submit_sdf_output(output) {
                                         tracing::error!(?error, ?surface_id, "SDF submission rejected; target not presented");
                                         continue;
+                                    }
+                                    if surface_id == base_surface_id {
+                                        for (front, binding) in &plot_images {
+                                            if let Some(binding) = binding {
+                                                front.record_submitted(*binding);
+                                            }
+                                        }
                                     }
                                      retained_scene_cache.note_sdf_target_output(surface_id);
                                     app_root.context.ui_scale.set_output(surface_id, UiScaleTargetOutput::Submitted);
@@ -19255,6 +19572,11 @@ impl App {
                             renderer
                                 .submit_sdf_output_startup(output, || window.set_visible(true))
                                 .expect("SPEC-HAL-018 §16: startup Image custody validation failed");
+                            for (front, binding) in startup_plot_images {
+                                if let Some(binding) = binding {
+                                    front.record_submitted(binding);
+                                }
+                            }
                             crate::platform::window::finish_startup_visibility(window.as_ref());
                             primary_visible = true;
                              retained_scene_cache.note_sdf_target_output(base_surface_id);
@@ -19292,11 +19614,21 @@ impl App {
                         }
                         if let Some(recorder) = frame_recorder {
                             let receipt = recorder.finish();
+                            if tracing::enabled!(target: "halcyon::native_layout_transition_pacer", tracing::Level::TRACE) {
+                                let output = receipt.surface(base_surface_id);
+                                tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+                                    event = "output", attempt_sequence = attempt_id.sequence(), frame_number,
+                                    compiled = should_compile, should_present,
+                                    output_produced = output.is_some_and(|s| s.output_produced()),
+                                    submitted = output.is_some_and(|s| s.submitted()),
+                                    presented = output.is_some_and(|s| s.presented_called()));
+                            }
                             #[cfg(target_os = "ios")]
                             tracing::debug!(?receipt, "iOS canonical frame realization");
                             app_root.context.frame_realization_observer().unwrap()
                                 .publish(receipt);
                         }
+                        native_layout_trace_last_attempt = attempt_id.sequence();
 
                         // Adaptive pacing: update EMA of frame cost
                         #[cfg(target_os = "linux")]
@@ -19873,6 +20205,9 @@ impl App {
                         if pending_render {
                             pending_render = false;
                             window.request_redraw();
+                            tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+                                event = "request", cause = "pending_render", frame_number,
+                                last_attempt_sequence = native_layout_trace_last_attempt, animation_needed);
                         }
 
                         // Linux resize burst pacing: check for burst exit and manage frame timing
@@ -19943,10 +20278,16 @@ impl App {
                         // when its stable display-rate deadline is due. Input-driven
                         // continuous frames remain immediate and coalesce through winit.
                         #[cfg(not(target_os = "linux"))]
-                        if event_router.continuous_frames_requested()
-                            || continuous_frame_pacer.take_due(Instant::now(), animation_needed)
                         {
-                            window.request_redraw();
+                            let continuous_input = event_router.continuous_frames_requested();
+                            let pacer_due = !continuous_input
+                                && continuous_frame_pacer.take_due(Instant::now(), animation_needed);
+                            if continuous_input || pacer_due {
+                                window.request_redraw();
+                                tracing::trace!(target: "halcyon::native_layout_transition_pacer",
+                                    event = "request", cause = if continuous_input { "continuous_input" } else { "pacer" },
+                                    frame_number, last_attempt_sequence = native_layout_trace_last_attempt, animation_needed);
+                            }
                         }
                     }
                     _ => {}

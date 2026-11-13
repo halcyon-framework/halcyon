@@ -6,6 +6,7 @@
 use super::AxisKind;
 use super::color_scheme::PlotColorScheme;
 use crate::plot::grid;
+use crate::plot::price_level::PriceLevel;
 use crate::plot::series::candle::{Uniforms, Vertex as OverlayVertex};
 use crate::plot::series::circle::CIRCLE_SHADER;
 use crate::plot::series::circle::CircleVertex;
@@ -13,7 +14,8 @@ use crate::plot::series::{PhysicalRect, Series};
 use crate::plot::transform::Transform;
 use crate::plot::view_state::ViewState;
 use crate::renderer::custom_render_pass::{
-    CustomRenderPass, CustomRenderPassResult, PhysicalRect as RenderPhysicalRect,
+    CustomRenderPass, CustomRenderPassError, CustomRenderPassResult,
+    PhysicalRect as RenderPhysicalRect,
 };
 use crate::renderer::wgpu_renderer::GpuResources;
 use wgpu::util::DeviceExt;
@@ -22,6 +24,8 @@ use wgpu::util::DeviceExt;
 /// No references to Plot, no Arc, no Widget state.
 pub(crate) struct RenderParams {
     pub view_state: ViewState,
+    /// Exact nominated tag carried back with the completed frame.
+    pub reference_tag: Option<PriceLevel>,
     pub x_axis_kind: AxisKind,
     pub y_axis_kind: AxisKind,
     pub scale_factor: f32,
@@ -96,6 +100,7 @@ pub(crate) struct PlotRenderer {
     // Data series
     series: Vec<Box<dyn Series>>,
     series_generation: u64,
+    series_data_generation: u64,
     presentation_pending: bool,
 
     // Generation counter for stale-job skipping
@@ -324,6 +329,7 @@ impl PlotRenderer {
             circle_bind_group,
             series,
             series_generation: 0,
+            series_data_generation: 0,
             presentation_pending: false,
             last_rendered_gen: 0,
         };
@@ -400,9 +406,9 @@ impl PlotRenderer {
     }
 
     /// Render one frame to the offscreen texture.
-    pub(crate) fn render(&mut self, params: &RenderParams) -> bool {
+    pub(crate) fn render(&mut self, params: &RenderParams) -> CustomRenderPassResult<()> {
         if self.presentation_pending {
-            return false;
+            return Err(CustomRenderPassError::ContentPinned);
         }
 
         let viewport = PhysicalRect {
@@ -903,12 +909,11 @@ impl PlotRenderer {
         };
 
         // Render pass
-        let Some(render_pass) = self.render_pass.as_ref() else {
-            return false;
-        };
-        let Ok(mut frame) = render_pass.begin_frame(Some("Plot Encoder")) else {
-            return false;
-        };
+        let render_pass = self
+            .render_pass
+            .as_ref()
+            .ok_or(CustomRenderPassError::Destroyed)?;
+        let mut frame = render_pass.begin_frame(Some("Plot Encoder"))?;
 
         {
             let (encoder, view) = frame.encoder_and_view();
@@ -1103,13 +1108,12 @@ impl PlotRenderer {
             }
         }
 
-        let submitted = self.render_pass.as_mut().is_some_and(|render_pass| {
-            render_pass
-                .submit_and_swap_deferred_registration(frame)
-                .is_ok()
-        });
-        self.presentation_pending = submitted;
-        submitted
+        self.render_pass
+            .as_mut()
+            .ok_or(CustomRenderPassError::Destroyed)?
+            .submit_and_swap_deferred_registration(frame)?;
+        self.presentation_pending = true;
+        Ok(())
     }
 
     pub(crate) fn last_rendered_generation(&self) -> u64 {
@@ -1122,7 +1126,16 @@ impl PlotRenderer {
 
     pub(crate) fn series_mut(&mut self) -> &mut [Box<dyn Series>] {
         self.series_generation = self.series_generation.wrapping_add(1);
+        self.series_data_generation += 1;
         &mut self.series
+    }
+
+    pub(super) fn series_data_generation(&self) -> u64 {
+        self.series_data_generation
+    }
+
+    pub(super) fn gpu(&self) -> &GpuResources {
+        &self.gpu
     }
 
     pub(crate) fn series_generation(&self) -> u64 {
@@ -1146,9 +1159,27 @@ impl PlotRenderer {
         Ok(true)
     }
 
+    pub(super) fn request_pending_plot_front(
+        &self,
+        current: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> CustomRenderPassResult<crate::renderer::image_binding::ImageBindingRequest> {
+        if !self.presentation_pending {
+            return Err(CustomRenderPassError::Destroyed);
+        }
+        self.render_pass
+            .as_ref()
+            .ok_or(CustomRenderPassError::Destroyed)?
+            .request_plot_front_admission(current)
+    }
+
+    pub(super) fn finish_plot_registration(&mut self) {
+        self.presentation_pending = false;
+    }
+
     pub(crate) fn destroy_deferred(&mut self) {
         if let Some(render_pass) = self.render_pass.take() {
             let _ = render_pass.destroy_deferred();
+            self.gpu.image_admission.notify();
         }
     }
 }
