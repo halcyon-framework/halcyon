@@ -313,6 +313,7 @@ struct SmoothCaretSpace {
     metrics: [f32; 10],
     mask_advance: Option<f32>,
     mask_font_id: Option<u64>,
+    typography_revision: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -580,11 +581,13 @@ impl TextField {
         use TextFieldHandoffError as Error;
         let text = handoff.text.as_str();
         let font_size = theme.typography.input_font_size;
-        if !font_size.is_finite() || font_size <= 0.0 || text_engine.shaper().is_none() {
+        if !font_size.is_finite() || font_size <= 0.0
+            || (text_engine.font_face_catalog().is_none() && text_engine.shaper().is_none()) {
             return Err(Error::ShapingUnavailable);
         }
         let mut cache = TextLayoutCache::new(font_size, theme.colors.typography.primary);
-        cache.rebuild(text, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, text_engine);
+        cache.try_rebuild(text, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, text_engine)
+            .map_err(|_| Error::ShapingUnavailable)?;
 
         // A fresh/sentinel-only cache is not proof of a shaped nonempty string.
         // Run ranges may be in visual order, so qualify their source coverage.
@@ -881,6 +884,7 @@ impl TextField {
             return None;
         }
         Some(SmoothCaretSpace {
+            typography_revision: self.state.layout_cache.typography_revision(),
             geometry,
             facts,
             delegation: self
@@ -2063,7 +2067,8 @@ impl TextField {
             return false;
         }
         let current = cx.text_engine.shape(self.state.document.text(), font_size);
-        if current.binding.as_ref() != Some(&boundary.binding)
+        if !self.state.layout_cache.matches_single_run(&current)
+            || current.binding.as_ref() != Some(&boundary.binding)
             || [
                 current.font_size,
                 current.height,
@@ -2432,17 +2437,24 @@ impl TextField {
                         );
                     }
                 } else {
-                    let (fresh_text_width, _) = cx.text_engine.measure(text, font_size);
-                    let fresh_text_x = align_x_for(fresh_text_width);
-                    let run = cx.text_engine.shape(text, font_size);
-                    cx.text_engine.draw(
-                        &run,
-                        fresh_text_x,
-                        fresh_text_top_y,
-                        t.colors.typography.primary,
-                        TEXT_FIELD_TEXT_LAYER,
-                        cx.scene,
-                    );
+                    // HAL049 §18: ephemeral preparation keeps the defensive
+                    // stale-cache presentation registered without publishing
+                    // geometry or canonical editor state from Paint.
+                    let mut fresh = TextLayoutCache::new(font_size, t.colors.typography.primary);
+                    fresh.rebuild(text, self.state.document.version(), Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
+                    let text_x = align_x_for(fresh.content_width() - fresh.caret_thickness());
+                    let mut line_y = 0.0;
+                    for line in fresh.lines() {
+                        let mut run_x = text_x;
+                        for face_run in &line.runs {
+                            let run = fresh.shape_run(text, face_run, cx.text_engine)
+                                .expect("UI-TYPOGRAPHY-INPUT: TextField stale paint binding failed");
+                            cx.text_engine.draw(&run, run_x, fresh_baseline_y + line_y - run.ascent,
+                                t.colors.typography.primary, TEXT_FIELD_TEXT_LAYER, cx.scene);
+                            run_x += face_run.width;
+                        }
+                        line_y += line.height;
+                    }
                 }
             } else {
                 // Normal path — cache is fresh, full rendering with
@@ -2566,33 +2578,49 @@ impl TextField {
                         });
                     }
 
-                    let run = cx.text_engine.shape(text, font_size);
-                    cx.text_engine.draw_with_backgrounds(
-                        &run,
-                        text_x,
-                        text_top_y,
-                        t.colors.typography.primary,
-                        backgrounds,
-                        TEXT_FIELD_TEXT_LAYER,
-                        cx.scene,
-                    );
+                    // Attach the existing backgrounds once to the first visual
+                    // run, preserving the single-run scene and canonical control
+                    // baseline while a fallback face may have another ascent.
+                    let mut backgrounds = Some(backgrounds);
+                    let cache = &self.state.layout_cache;
+                    let mut line_y = 0.0;
+                    for line in cache.lines() {
+                        let mut run_x = text_x;
+                        for face_run in &line.runs {
+                            let run = cache.shape_run(text, face_run, cx.text_engine)
+                                .expect("UI-TYPOGRAPHY-INPUT: TextField paint binding failed");
+                            let run_y = baseline_y + line_y - run.ascent;
+                            let mut run_backgrounds = backgrounds.take().unwrap_or_default();
+                            for background in &mut run_backgrounds {
+                                background.y_offset -= run_y - text_top_y;
+                            }
+                            cx.text_engine.draw_with_backgrounds(&run, run_x, run_y,
+                                t.colors.typography.primary, run_backgrounds, TEXT_FIELD_TEXT_LAYER, cx.scene);
+                            run_x += face_run.width;
+                        }
+                        line_y += line.height;
+                    }
                 }
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
-                let (ph_width, _) = cx.text_engine.measure(placeholder, font_size);
-                let placeholder_x = align_x_for(ph_width);
-                let run = cx.text_engine.shape(placeholder, font_size);
                 let mut color = t.colors.typography.muted;
                 color.a = t.typography.placeholder_opacity;
-                cx.text_engine.draw(
-                    &run,
-                    placeholder_x,
-                    text_top_y,
-                    color,
-                    TEXT_FIELD_TEXT_LAYER,
-                    cx.scene,
-                );
+                let mut placeholder_cache = TextLayoutCache::new(font_size, color);
+                placeholder_cache.rebuild(placeholder, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
+                let placeholder_x = align_x_for(placeholder_cache.content_width() - placeholder_cache.caret_thickness());
+                let mut line_y = 0.0;
+                for line in placeholder_cache.lines() {
+                    let mut run_x = placeholder_x;
+                    for face_run in &line.runs {
+                        let run = placeholder_cache.shape_run(placeholder, face_run, cx.text_engine)
+                            .expect("UI-TYPOGRAPHY-INPUT: TextField placeholder binding failed");
+                        cx.text_engine.draw(&run, run_x, baseline_y + line_y - run.ascent,
+                            color, TEXT_FIELD_TEXT_LAYER, cx.scene);
+                        run_x += face_run.width;
+                    }
+                    line_y += line.height;
+                }
             }
 
             // Draw caret via text pipeline for cross-pipeline z-order
@@ -3634,7 +3662,9 @@ impl Widget for TextField {
 
         // SPEC-HAL-107: Rebuild if layout_dirty OR cache needs rebuild
         // layout_dirty is set by editing events in handle_event()
-        if self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width) {
+        if self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width)
+            || cache.typography_changed(cx.text_engine)
+                .expect("UI-TYPOGRAPHY-INPUT: TextField typography identity failed") {
             cache.rebuild(doc.text(), doc_version, layout_width, cx.text_engine);
             self.layout_dirty.set(false);
         }

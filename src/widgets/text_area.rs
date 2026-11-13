@@ -289,6 +289,7 @@ struct AreaCaretSpace {
     auto_height: bool,
     line: (usize, usize, usize, u64),
     metrics: [f32; 17],
+    typography_revision: u64,
 }
 
 struct AreaCaretProjection {
@@ -1631,6 +1632,7 @@ impl TextArea {
             return None;
         }
         Some(AreaCaretSpace {
+            typography_revision: cache.typography_revision(),
             geometry, facts, viewport, auto_height: self.is_auto_height_mode(),
             line: (destination.line, destination.start, destination.end, destination.font), metrics,
         })
@@ -1910,7 +1912,9 @@ impl Widget for TextArea {
         // wrapping width.
         // =======================================================================
         let needs_rebuild =
-            self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width);
+            self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width)
+                || cache.typography_changed(cx.text_engine)
+                    .expect("UI-TYPOGRAPHY-INPUT: TextArea typography identity failed");
         // INV-TEXT-GEOM-PHASE: Only check lines() if we don't already know we need rebuild.
         // Calling lines() on a stale cache (after mark_stale) triggers the assertion.
         let cache_uninitialized = !needs_rebuild && cache.lines().is_empty();
@@ -2197,7 +2201,8 @@ impl Widget for TextArea {
                 // Draw each run in this line with text-native selection backgrounds
                 let mut run_x = 0.0_f32;
                 for run in &line.runs {
-                    let run_text = text.get(run.range.clone()).unwrap_or("");
+                    let run_text = text.get(run.range.clone())
+                        .expect("UI-TYPOGRAPHY-INPUT: TextArea source range failed");
                     let run_start = run.range.start;
                     let run_end = run.range.end;
 
@@ -2243,11 +2248,16 @@ impl Widget for TextArea {
 
                     // SPEC-EXIT-A1: Draw text with integrated selection backgrounds
                     if !run_text.is_empty() {
-                        let glyph_run = cx.text_engine.shape(run_text, font_size);
+                        let glyph_run = self.state.layout_cache.shape_run(text, run, cx.text_engine)
+                            .expect("UI-TYPOGRAPHY-INPUT: TextArea paint binding failed");
+                        let ascent_offset = line.baseline - glyph_run.ascent;
+                        for background in &mut backgrounds {
+                            background.y_offset -= ascent_offset;
+                        }
                         cx.text_engine.draw_with_backgrounds(
                             &glyph_run,
                             text_viewport.x + run_x - scroll_x,
-                            text_viewport.y + line_top,
+                            text_viewport.y + line_top + ascent_offset,
                             // SPEC-HAL-002 §4.7: resolve glyph color from the live theme,
                             // not the cached run color (stale across a theme switch — the
                             // layout cache is not rebuilt on a theme-only repaint).
@@ -2294,19 +2304,23 @@ impl Widget for TextArea {
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
-                let text_top_y = text_viewport.y;
-                let run = cx.text_engine.shape(placeholder, font_size);
                 let mut color = t.colors.typography.muted;
                 color.a = t.typography.placeholder_opacity;
-                cx.text_engine.draw(
-                    &run,
-                    text_viewport.x - scroll_x,
-                    text_top_y,
-                    color,
-                    LAYER_CONTENT + 4,
-                    cx.scene,
-                );
-                emit_text_count += 1;
+                let mut placeholder_cache = TextLayoutCache::new(font_size, color);
+                placeholder_cache.rebuild(placeholder, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
+                let mut line_y = 0.0;
+                for line in placeholder_cache.lines() {
+                    let mut run_x = text_viewport.x - scroll_x;
+                    for face_run in &line.runs {
+                        let run = placeholder_cache.shape_run(placeholder, face_run, cx.text_engine)
+                            .expect("UI-TYPOGRAPHY-INPUT: TextArea placeholder binding failed");
+                        cx.text_engine.draw(&run, run_x, text_viewport.y + line_y + line.baseline - run.ascent,
+                            color, LAYER_CONTENT + 4, cx.scene);
+                        run_x += face_run.width;
+                        emit_text_count += 1;
+                    }
+                    line_y += line.height;
+                }
             }
         }
 
