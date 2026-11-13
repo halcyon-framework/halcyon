@@ -312,6 +312,11 @@ Active analytic SDF module for the constrained SPEC-R-003 primitive set.
 
 ---
 
+
+### 6.7.1 Scoped HAL-388 S1 Local Ambient Glow (Adopted / Binding 2026-11-13)
+
+Add `ShapeType=5 LocalAmbientGlow` inside the existing `shape.wgsl` ShapePipeline; do not add another GPU pipeline. Its `ShapeVertex` ABI, 112-byte stride and nine attributes remain unchanged, as do current shader entry points and Globals. Type-5-only packing: `color`=lobe0 RGBA, `params0`=lobe0 center xy/radii xy, `params1`=lobe1 center xy/radii xy, `params2`=lobe1 RGBA, `params3`=cos0/sin0/cos1/sin1, `contour_gains`=intensity0/intensity1. Absent lobes have zero values; type 5 dispatch occurs before the existing ordinary SDF/zoned/HAL-358 branches, and performs exactly HAL-388 §7.4's bounded commutative two-lobe output. Other shapes keep byte-equivalent ABI/semantic lanes and shader behavior. Current target/clip/scissor, RGB linear premultiplication, Z and retained ownership remain unchanged. No texture, binding, shader stage, pipeline id, time-driven glow or global activation is admitted.
+
 ### 6.8 `gradient.wgsl`: rectangular Gradient profile
 
 This scoped amendment defines the existing linear/radial rectangular Gradient
