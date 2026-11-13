@@ -32,6 +32,10 @@ use halcyon::utils::id::WidgetInternalId;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+#[path = "app_frame_realization_native/missing_cluster.rs"]
+mod missing_cluster_native;
+
 #[cfg(all(target_os = "macos", feature = "test-harness"))]
 #[path = "app_frame_realization_native/arch_floor.rs"]
 mod arch_floor_native;
@@ -4146,6 +4150,13 @@ mod native_layout_transition_pacer {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg|arg=="--run-missing-cluster-native") {
+        #[cfg(target_os = "macos")]
+        missing_cluster_native::run();
+        #[cfg(not(target_os = "macos"))]
+        panic!("missing-cluster native proof requires macOS");
+        return;
+    }
     if args.iter().any(|arg| arg == "native_layout_transition_pacer" || arg == "--run-layout-transition-pacer-native") {
         #[cfg(all(target_os = "macos", feature = "test-harness"))]
         native_layout_transition_pacer::run(false);

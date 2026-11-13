@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Registered text coverage and visible missing-cluster containment (HAL048/049/360/361)** — Resolve complete source clusters against exact registered Unicode coverage and preserve their face bindings through TextBlock layout, selection and paint. Render verified uncovered clusters as explicit geometric markers with a typed Degraded result, preserving same-surface progress and the required-text fault guard; structural, raster and resource failures remain refused.
+
 - **Filtered material micrograin (HAL387)** — Add checked stationary scale, reference-luminance amplitude and seed on Smoked Glass, with exact pixel-footprint filtering, independent rim/opacity and retained invalidation. Extend the existing analytic uniform within its current slot and provide an ordinary native OFF / RESTRAINED / MAXIMUM comparison.
 
 - **Smoked Glass and independent reflective rim (HAL386/389)** — Add checked opt-in analytic face paint with bounded two-light reflections and ordinary opacity, plus an independently disabled directional rim in the same draw. Qualify final inherited clips and bounded per-surface parameters before Compile; preserve existing materials, shaders and input semantics. Add a native comparison example.

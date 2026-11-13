@@ -39,12 +39,23 @@ pub enum TextRealizationOutcome {
         glyph_count: usize,
         no_ink_glyph_count: usize,
     },
+    Degraded {
+        primitive_count: usize,
+        glyph_count: usize,
+        no_ink_glyph_count: usize,
+        missing_cluster_count: usize,
+        first_failure: TextRealizationFailure,
+    },
     Unavailable(TextRealizationFailure),
 }
 
 impl TextRealizationOutcome {
     pub fn is_complete(&self) -> bool {
         matches!(self, Self::Complete { .. })
+    }
+
+    pub fn is_renderable(&self) -> bool {
+        matches!(self, Self::Complete { .. } | Self::Degraded { .. })
     }
 }
 
@@ -55,6 +66,7 @@ pub struct SurfaceTextRealization {
     surface_id: SurfaceId,
     frame_epoch: FrameEpoch,
     outcome: TextRealizationOutcome,
+    markers_prepared: bool,
 }
 
 impl SurfaceTextRealization {
@@ -70,6 +82,12 @@ impl SurfaceTextRealization {
         &self.outcome
     }
 
+    pub(crate) fn is_prepared_for_output(&self) -> bool {
+        self.outcome.is_renderable()
+            && (!matches!(self.outcome, TextRealizationOutcome::Degraded { .. })
+                || self.markers_prepared)
+    }
+
     pub(crate) fn new(
         surface_id: SurfaceId,
         frame_epoch: FrameEpoch,
@@ -79,6 +97,7 @@ impl SurfaceTextRealization {
             surface_id,
             frame_epoch,
             outcome,
+            markers_prepared: false,
         }
     }
 }
@@ -88,6 +107,9 @@ pub(crate) struct TextRunDemand {
     pub glyph_run: GlyphRun,
     pub keys: Vec<GlyphKey>,
     pub metrics: TextMetrics,
+    /// Compile-local only; never changes keys, source bytes or advances.
+    pub suppressed: Vec<bool>,
+    pub markers: Vec<(f32, f32)>,
 }
 
 #[derive(Default)]
@@ -95,11 +117,66 @@ pub(crate) struct SurfaceTextDemand {
     pub runs: Vec<TextRunDemand>,
     pub no_ink: HashSet<GlyphKey>,
     pub failure: Option<TextRealizationFailure>,
+    pub first_missing: Option<TextRealizationFailure>,
+    pub markers_prepared: bool,
 }
 
 enum RasterClassification {
     NoInk,
     Bitmap(GlyphBitmap),
+}
+
+/// HAL360 §7.3: six geometry-only quads, with no change to the source advance.
+pub(crate) fn missing_cluster_rects(
+    origin: [f32; 2],
+    interval: (f32, f32),
+    metrics: TextMetrics,
+    scale: f32,
+) -> Option<[crate::core::math::RectF; 6]> {
+    use crate::core::math::RectF;
+    let (x0, x1) = interval;
+    if ![
+        origin[0],
+        origin[1],
+        x0,
+        x1,
+        metrics.ascent,
+        metrics.descent,
+        scale,
+    ]
+    .iter()
+    .all(|v| v.is_finite())
+        || scale <= 0.0
+        || x1 < x0
+        || metrics.ascent < 0.0
+        || metrics.descent < 0.0
+    {
+        return None;
+    }
+    let minimum = 2.0 / scale;
+    let width = (x1 - x0).max(minimum);
+    let height = (metrics.ascent + metrics.descent).max(minimum);
+    let x = origin[0] + x0;
+    let y = origin[1] + metrics.ascent + metrics.descent - height;
+    let t = (1.0 / scale).min(width * 0.5).min(height * 0.5);
+    let rects = [
+        RectF::new(x, y, width, t),
+        RectF::new(x, y + height - t, width, t),
+        RectF::new(x, y + t, t, height - 2.0 * t),
+        RectF::new(x + width - t, y + t, t, height - 2.0 * t),
+        RectF::new(x + width * 0.5 - t * 0.5, y + t, t, height - 2.0 * t),
+        RectF::new(x + t, y + height * 0.5 - t * 0.5, width - 2.0 * t, t),
+    ];
+    (minimum > 0.0
+        && minimum.is_finite()
+        && rects.iter().all(|r| {
+            [r.x, r.y, r.width, r.height, r.x + r.width, r.y + r.height]
+                .iter()
+                .all(|v| v.is_finite())
+                && r.width >= 0.0
+                && r.height >= 0.0
+        }))
+    .then_some(rects)
 }
 
 fn classify_bitmap(
@@ -157,6 +234,7 @@ impl SurfaceTextDemand {
                 text,
                 font_size,
                 binding,
+                position,
                 ..
             } = &primitive.data
             else {
@@ -205,19 +283,69 @@ impl SurfaceTextDemand {
                 );
                 break;
             }
+            let mut suppressed = Vec::new();
+            let mut markers = Vec::new();
             if let Some(glyph_index) = keys.iter().position(|key| key.glyph_id == 0) {
-                demand.fail(
+                let failure = TextRealizationFailure {
                     primitive_index,
-                    Some(glyph_index),
-                    TextRealizationFailureReason::MissingGlyph,
-                );
-                break;
+                    glyph_index: Some(glyph_index),
+                    reason: TextRealizationFailureReason::MissingGlyph,
+                };
+                let Some(ranges) = engine.verified_glyph_source_ranges(&glyph_run) else {
+                    demand.fail(
+                        primitive_index,
+                        Some(glyph_index),
+                        TextRealizationFailureReason::ShapingUnavailable,
+                    );
+                    break;
+                };
+                let missing: HashSet<_> = keys
+                    .iter()
+                    .zip(&ranges)
+                    .filter(|(key, _)| key.glyph_id == 0)
+                    .map(|(_, range)| range.clone())
+                    .collect();
+                suppressed = ranges.iter().map(|range| missing.contains(range)).collect();
+                let mut seen = HashSet::new();
+                for cluster in &glyph_run.clusters {
+                    if missing.contains(&cluster.source) && seen.insert(cluster.source.clone()) {
+                        markers.push((
+                            cluster.x_start.min(cluster.x_end),
+                            cluster.x_start.max(cluster.x_end),
+                        ));
+                    }
+                }
+                if markers.len() != missing.len()
+                    || ![
+                        position.x,
+                        position.y,
+                        metrics.ascent,
+                        metrics.descent,
+                        metrics.line_height,
+                        metrics.ascent + metrics.descent,
+                        2.0 / scale,
+                    ]
+                    .iter()
+                    .all(|v| v.is_finite())
+                    || metrics.ascent < 0.0
+                    || metrics.descent < 0.0
+                {
+                    demand.fail(
+                        primitive_index,
+                        Some(glyph_index),
+                        TextRealizationFailureReason::ShapingUnavailable,
+                    );
+                    break;
+                }
+                demand.first_missing.get_or_insert(failure);
             }
             demand.runs.push(TextRunDemand {
                 primitive_index,
                 glyph_run,
                 keys,
                 metrics,
+                suppressed,
+                markers,
             });
         }
         engine.set_scale(previous_scale);
@@ -228,15 +356,43 @@ impl SurfaceTextDemand {
         if let Some(failure) = self.failure {
             return TextRealizationOutcome::Unavailable(failure);
         }
+        let primitive_count = self.runs.len();
+        let glyph_count = self.runs.iter().map(|run| run.keys.len()).sum();
+        let no_ink_glyph_count = self
+            .runs
+            .iter()
+            .flat_map(|run| &run.keys)
+            .filter(|key| self.no_ink.contains(key))
+            .count();
+        if let Some(first_failure) = self.first_missing {
+            if !self.markers_prepared {
+                return TextRealizationOutcome::Unavailable(first_failure);
+            }
+            return TextRealizationOutcome::Degraded {
+                primitive_count,
+                glyph_count,
+                no_ink_glyph_count,
+                missing_cluster_count: self.runs.iter().map(|run| run.markers.len()).sum(),
+                first_failure,
+            };
+        }
         TextRealizationOutcome::Complete {
-            primitive_count: self.runs.len(),
-            glyph_count: self.runs.iter().map(|run| run.keys.len()).sum(),
-            no_ink_glyph_count: self
-                .runs
-                .iter()
-                .flat_map(|run| &run.keys)
-                .filter(|key| self.no_ink.contains(key))
-                .count(),
+            primitive_count,
+            glyph_count,
+            no_ink_glyph_count,
+        }
+    }
+
+    pub(crate) fn realization(
+        &self,
+        surface: SurfaceId,
+        epoch: FrameEpoch,
+    ) -> SurfaceTextRealization {
+        SurfaceTextRealization {
+            surface_id: surface,
+            frame_epoch: epoch,
+            outcome: self.outcome(),
+            markers_prepared: self.markers_prepared,
         }
     }
 
@@ -275,6 +431,9 @@ impl SurfaceTextDemand {
         let mut rasterizations = 0;
         for run in &self.runs {
             for (glyph_index, key) in run.keys.iter().enumerate() {
+                if run.suppressed.get(glyph_index) == Some(&true) {
+                    continue;
+                }
                 if !seen.insert(*key) {
                     continue;
                 }
@@ -345,6 +504,28 @@ mod tests {
     use super::*;
     use crate::core::text_engine::Glyph;
     use crate::renderer::glyph_atlas::GlyphMetrics;
+
+    #[test]
+    fn complete_text_realization_marker_geometry_keeps_fractional_origin_and_minimum() {
+        let metrics = TextMetrics {
+            ascent: 8.0,
+            descent: 2.0,
+            line_gap: 0.0,
+            line_height: 10.0,
+        };
+        for scale in [1.0, 2.0] {
+            let rects = missing_cluster_rects([4.25, 8.5], (3.125, 3.125), metrics, scale).unwrap();
+            assert_eq!(rects[0].x, 7.375);
+            assert_eq!(rects[0].width, 2.0 / scale);
+            assert_eq!(rects[0].height, 1.0 / scale);
+            assert_eq!(rects[0].y, 8.5);
+        }
+        assert!(missing_cluster_rects([f32::NAN, 0.0], (0.0, 0.0), metrics, 1.0).is_none());
+        assert!(
+            missing_cluster_rects([f32::MAX, 0.0], (f32::MAX, f32::MAX), metrics, 1.0).is_none()
+        );
+        assert!(missing_cluster_rects([0.0, 0.0], (0.0, 0.0), metrics, 1.0e-40).is_none());
+    }
 
     fn bitmap(key: GlyphKey, width: u32, height: u32, pixels: Vec<u8>) -> GlyphBitmap {
         GlyphBitmap {
@@ -439,6 +620,8 @@ mod tests {
                 },
                 keys: vec![key],
                 metrics: backend.font_metrics(16.0, 1.0),
+                suppressed: Vec::new(),
+                markers: Vec::new(),
             }],
             ..Default::default()
         };

@@ -53,6 +53,106 @@ const IMAGE_ID: u64 = 359_001;
 
 #[cfg(target_os = "macos")]
 #[test]
+fn registered_textblock_covering_face_reaches_real_metal_1x_2x() {
+    use crate::core::paint::Color as PaintColor;
+    use crate::core::text_engine::TextEngine;
+    use crate::platform::font_manager::{FontAsset, FontManager};
+    use crate::renderer::{TextRealizationFailureReason, TextRealizationOutcome};
+    use crate::widgets::text_block::TextBlock;
+    let mut manager = FontManager::new();
+    let id = manager
+        .load_font_file("/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
+        .expect("selected installed supplemental asset");
+    let face = manager.get_face(id).unwrap();
+    let actual = ttf_parser::Face::parse(&face.data, 0).unwrap();
+    assert!(actual.glyph_index('\u{770b}').is_some_and(|g| g.0 != 0));
+    let asset = FontAsset {
+        family_name: face.family_name.clone(),
+        weight: face.weight,
+        italic: face.italic,
+        data: face.data.clone(),
+    };
+    for scale in [1.0, 2.0] {
+        for supplemental in [false, true] {
+            for source in [
+                "Latin Привет \u{770b} 龍 한글\nSecond line ffi e\u{301}",
+                "אבג 看龍 דהו",
+            ] {
+                let (mut renderer, compositor, surface) =
+                    setup_with_size_and_scale(360, 180, scale).expect("real Metal required");
+                assert_eq!(
+                    renderer.gpu_resources().adapter.get_info().backend,
+                    wgpu::Backend::Metal
+                );
+                if supplemental {
+                    renderer
+                        .admit_font_assets(std::slice::from_ref(&asset))
+                        .unwrap();
+                }
+                let engine = renderer.text_engine_mut();
+                engine.set_scale(scale);
+                let primary = engine
+                    .shape("Latin", 18.0)
+                    .binding
+                    .unwrap()
+                    .face()
+                    .font_id();
+                assert_ne!(primary, id, "supplemental asset must not replace SystemUI");
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(
+                    Box::new(TextBlock::new(source).with_color(PaintColor::WHITE)),
+                    None,
+                    0,
+                );
+                let mut harness = RetainedSceneTestHarness::new();
+                let frame = harness.frame(
+                    &mut tree,
+                    root,
+                    crate::core::layout::Constraints::tight(Size::new(360.0, 180.0)),
+                    &Theme::default(),
+                    renderer.text_engine_mut(),
+                    &IconRegistry::new(&[]),
+                );
+                let mut scene = SceneGraph::new();
+                scene.root = frame.scene_root;
+                scene.clear_color = Color::TRANSPARENT;
+                let plan = DrawPlanBuilder::new()
+                    .build_multi(
+                        &HashMap::from([(surface, scene)]),
+                        compositor.snapshot_multi(),
+                        &mut MeshCache::new(),
+                        |_| scale,
+                        0,
+                    )
+                    .unwrap();
+                let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+                let outcome = *compiled.text_realization(surface).unwrap().outcome();
+                if supplemental {
+                    assert!(
+                        matches!(outcome, TextRealizationOutcome::Complete { .. }),
+                        "covering registered face must survive TextBlock Layout/Paint/Compile: {outcome:?}"
+                    );
+                    let pixels = read_compiled_surface(&mut renderer, &compiled, surface)
+                        .expect("complete native text output");
+                    assert!(pixels.chunks_exact(4).filter(|p| p[3] > 0).count() > 100);
+                } else {
+                    assert!(
+                        matches!(outcome,TextRealizationOutcome::Degraded {first_failure:f,missing_cluster_count,..} if f.reason==TextRealizationFailureReason::MissingGlyph && missing_cluster_count>0),
+                        "uncovered source remains explicitly degraded: {outcome:?}"
+                    );
+                    assert!(!outcome.is_complete());
+                    assert!(outcome.is_renderable());
+                    let pixels = read_compiled_surface(&mut renderer, &compiled, surface)
+                        .expect("same surface retains healthy text and markers");
+                    assert!(pixels.chunks_exact(4).filter(|p| p[3] > 0).count() > 100);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn analytic_surface_micrograin_metal_colour_clip_motion_text_1x_2x() {
     use crate::core::paint::{
         RoundedCorners, SurfaceAnalytic, SurfaceGradient, SurfaceMicrograin,
@@ -1882,6 +1982,145 @@ fn text_realization_scene(text: &str) -> SceneGraph {
     scene.build()
 }
 
+fn invalid_text_realization_scene() -> SceneGraph {
+    let mut scene = text_realization_scene("A");
+    let node = scene
+        .root
+        .iter_mut()
+        .find_map(|node| match node {
+            SceneNode::Text(text) => Some(text),
+            _ => None,
+        })
+        .unwrap();
+    node.font_size = f32::NAN;
+    scene
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn complete_text_realization_missing_cluster_metal_1x_2x() {
+    use crate::core::frame_realization::{AppFrameAttempts, RequiredTextFaultGuard};
+    use crate::core::text_engine::TextEngine;
+    use crate::renderer::TextRealizationOutcome;
+    use crate::renderer::text_realization::SurfaceTextDemand;
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(192, 80, scale).expect("actual Metal required");
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        renderer.text_engine_mut().set_scale(scale);
+        let source=["A e\u{1ab0} B","A e\u{1df5} B","A e\u{10efd} B"].into_iter().find(|source| {
+            let run=renderer.text_engine_mut().shape(source,18.0);
+            let ranges=renderer.text_engine_mut().verified_glyph_source_ranges(&run).unwrap();
+            run.glyphs.iter().enumerate().any(|(i,g)|g.id==0 && run.glyphs.iter().enumerate().any(|(j,h)|h.id!=0 && ranges[i]==ranges[j]))
+        }).expect("real shaper must expose a combining source cluster containing missing and valid glyphs");
+        let scene = text_realization_scene(source);
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &HashMap::from([(surface, scene)]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale,
+                0,
+            )
+            .unwrap();
+        let demand = SurfaceTextDemand::gather(
+            &plan.surface_data[&surface].primitives,
+            renderer.text_engine_mut(),
+            scale,
+        );
+        assert!(demand.failure.is_none());
+        let run = &demand.runs[0];
+        assert_eq!(run.glyph_run.text, source);
+        assert_eq!(
+            run.markers.len(),
+            1,
+            "one marker for the whole actual source cluster"
+        );
+        assert!(
+            run.keys
+                .iter()
+                .enumerate()
+                .any(|(i, key)| key.glyph_id != 0 && run.suppressed[i]),
+            "supported member of missing cluster is suppressed too"
+        );
+        let marker = run.markers[0];
+        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let result = compiled.text_realization(surface).unwrap();
+        assert!(matches!(
+            result.outcome(),
+            TextRealizationOutcome::Degraded {
+                missing_cluster_count: 1,
+                ..
+            }
+        ));
+        assert!(!result.outcome().is_complete());
+        assert!(result.is_prepared_for_output());
+        let mut guard = RequiredTextFaultGuard::default();
+        let mut attempts = AppFrameAttempts::new();
+        let attempt = attempts.next();
+        guard.compiled(attempt, &compiled);
+        guard.assert_output_allowed(attempt, surface);
+        let pixels = read_compiled_surface(&renderer, &compiled, surface).unwrap();
+        let width = (192.0 * scale) as usize;
+        let x = ((4.0 + marker.0) * scale).floor() as usize;
+        assert!(
+            pixels
+                .chunks_exact(4)
+                .enumerate()
+                .any(|(i, p)| i % width >= x
+                    && i % width <= x + ((marker.1 - marker.0) * scale).ceil() as usize
+                    && p[0] > 100),
+            "actual marker pixels"
+        );
+        assert!(
+            pixels
+                .chunks_exact(4)
+                .enumerate()
+                .any(|(i, p)| i % width < x && p[0] > 100),
+            "healthy text on same surface remains visible"
+        );
+        guard.submitted_and_presented(attempt, surface);
+        let mut notices = Vec::new();
+        guard.write_diagnostics(&mut notices).unwrap();
+        let notices = String::from_utf8(notices).unwrap();
+        assert!(notices.contains("disposition=Degraded"));
+        assert!(!notices.contains("recovered"));
+        let again = renderer.compile_multi(&plan).unwrap().unwrap();
+        let attempt = attempts.next();
+        guard.compiled(attempt, &again);
+        guard.submitted_and_presented(attempt, surface);
+        let mut notices = Vec::new();
+        guard.write_diagnostics(&mut notices).unwrap();
+        assert!(notices.is_empty());
+        let healthy = DrawPlanBuilder::new()
+            .build_multi(
+                &HashMap::from([(surface, text_realization_scene("A B"))]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale,
+                0,
+            )
+            .unwrap();
+        let healthy = renderer.compile_multi(&healthy).unwrap().unwrap();
+        let attempt = attempts.next();
+        guard.compiled(attempt, &healthy);
+        let mut notices = Vec::new();
+        guard.write_diagnostics(&mut notices).unwrap();
+        assert!(notices.is_empty(), "Compile alone is not recovery");
+        assert!(read_compiled_surface(&renderer, &healthy, surface).is_some());
+        guard.submitted_and_presented(attempt, surface);
+        guard.write_diagnostics(&mut notices).unwrap();
+        assert!(
+            String::from_utf8(notices)
+                .unwrap()
+                .contains("event=recovered")
+        );
+    }
+}
+
 fn compile_text_realization_scenes(
     renderer: &mut WgpuRenderer,
     compositor: &Compositor,
@@ -1956,7 +2195,7 @@ fn complete_text_realization_distinguishes_no_ink_missing_and_empty_surfaces() {
         }
     );
     assert!(matches!(compiled.text_realization(bad).unwrap().outcome(),
-        Outcome::Unavailable(failure) if failure.reason == Reason::MissingGlyph));
+        Outcome::Degraded {first_failure,missing_cluster_count:1,..} if first_failure.reason == Reason::MissingGlyph));
     assert_eq!(
         *compiled.text_realization(empty).unwrap().outcome(),
         Outcome::Complete {
@@ -1971,7 +2210,8 @@ fn complete_text_realization_distinguishes_no_ink_missing_and_empty_surfaces() {
             .chunks_exact(4)
             .any(|p| p[0] > 100)
     );
-    assert!(read_compiled_surface(&renderer, &compiled, bad).is_none());
+    faults.assert_output_allowed(attempt, bad);
+    assert!(read_compiled_surface(&renderer, &compiled, bad).is_some());
     assert!(
         read_compiled_surface(&renderer, &compiled, empty)
             .unwrap()
@@ -1983,9 +2223,9 @@ fn complete_text_realization_distinguishes_no_ink_missing_and_empty_surfaces() {
         &mut renderer,
         &compositor,
         HashMap::from([
-            (good, text_realization_scene("\u{10ffff}")),
-            (bad, text_realization_scene("\u{10ffff}")),
-            (empty, text_realization_scene("\u{10ffff}")),
+            (good, invalid_text_realization_scene()),
+            (bad, invalid_text_realization_scene()),
+            (empty, invalid_text_realization_scene()),
         ]),
     );
     assert!(
@@ -2055,7 +2295,7 @@ fn frame_realization_preserves_exact_multi_surface_compile_without_fabricating_o
             .text_realization()
             .unwrap()
             .outcome(),
-        TextRealizationOutcome::Unavailable(_)
+        TextRealizationOutcome::Degraded { .. }
     ));
     assert!(matches!(
         receipt

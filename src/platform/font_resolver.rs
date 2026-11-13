@@ -35,17 +35,17 @@ impl<'a> FontResolver<'a> {
     }
 
     fn faces(&self) -> Vec<ResolvedFontFace> {
-        match self.view {
+        let mut faces: Vec<ResolvedFontFace> = match self.view {
             RegistryView::Manager(manager) => manager
                 .faces()
                 .map(|face| ResolvedFontFace::from_loaded(face))
                 .collect(),
             RegistryView::Catalog(catalog) => {
-                let mut faces: Vec<_> = catalog.faces().map(|face| face.resolved.clone()).collect();
-                faces.sort_by_key(|face| face.font_id);
-                faces
+                catalog.faces().map(|face| face.resolved.clone()).collect()
             }
-        }
+        };
+        faces.sort_by_key(|face: &ResolvedFontFace| face.font_id);
+        faces
     }
 
     fn find(&self, family: &str, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
@@ -120,10 +120,33 @@ impl<'a> FontResolver<'a> {
             let a_score = self.style_match_score(a, weight, italic);
             let b_score = self.style_match_score(b, weight, italic);
             // Higher score is better, so reverse
-            b_score.cmp(&a_score)
+            b_score
+                .cmp(&a_score)
+                .then_with(|| a.font_id.cmp(&b.font_id))
         });
 
         candidates.first().cloned()
+    }
+
+    /// Coverage only filters trials. The paragraph owner must still shape the
+    /// entire source cluster; cmap coverage alone cannot attest a shaped run.
+    pub(crate) fn fallback_candidates_for_cluster(
+        &self,
+        text: &str,
+        weight: FontWeight,
+        italic: bool,
+    ) -> Vec<ResolvedFontFace> {
+        let mut candidates: Vec<_> = self
+            .faces()
+            .into_iter()
+            .filter(|face| text.chars().any(|ch| face.coverage_map.covers(ch)))
+            .collect();
+        candidates.sort_by(|a, b| {
+            self.style_match_score(b, weight, italic)
+                .cmp(&self.style_match_score(a, weight, italic))
+                .then_with(|| a.font_id.cmp(&b.font_id))
+        });
+        candidates
     }
 
     /// Resolve a single FontFamily to a LoadedFontFace.
@@ -258,6 +281,38 @@ impl<'a> FontResolver<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn registered_textblock_fallback_ties_follow_stable_face_id() {
+        let bytes = std::sync::Arc::new(
+            std::fs::read("/System/Library/Fonts/Supplemental/Arial Unicode.ttf").unwrap(),
+        );
+        for names in [["Coverage A", "Coverage B"], ["Coverage B", "Coverage A"]] {
+            let mut manager = FontManager::new();
+            let a = manager
+                .load_font_memory(bytes.clone(), Some(names[0].to_owned()))
+                .unwrap();
+            let b = manager
+                .load_font_memory(bytes.clone(), Some(names[1].to_owned()))
+                .unwrap();
+            let expected = a.min(b);
+            assert_eq!(
+                FontResolver::new(&manager)
+                    .find_fallback_for_char('\u{770b}', FontWeight::Regular, false)
+                    .unwrap()
+                    .font_id,
+                expected
+            );
+            assert_eq!(
+                FontResolver::with_catalog(&manager.face_catalog())
+                    .find_fallback_for_char('\u{770b}', FontWeight::Regular, false)
+                    .unwrap()
+                    .font_id,
+                expected
+            );
+        }
+    }
 
     #[test]
     fn test_empty_font_manager_returns_none() {

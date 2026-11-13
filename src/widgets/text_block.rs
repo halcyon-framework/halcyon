@@ -5,14 +5,17 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::Color;
-use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine, TextAlign};
+use crate::core::paragraph::{
+    LayoutParams, Line, Paragraph, ParagraphLayoutEngine, Run, TextAlign, TextStyle,
+};
+use crate::core::text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError};
 use crate::core::text_selection::{
-    ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, x_for_offset,
+    ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans,
 };
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::platform::font_manager::FontFaceCatalog;
 use crate::utils::id::WidgetInternalId;
-use std::borrow::Cow;
 
 /// Multi-line text widget with wrapping and alignment.
 ///
@@ -30,6 +33,10 @@ pub struct TextBlock {
     lines: Vec<Line>,
     cached_width: f32,
     cached_size: Size,
+    cached_catalog: Option<FontFaceCatalog>,
+    cached_primary: Option<TextBinding>,
+    cached_metrics: [u32; 4],
+    cached_layout_scale: f32,
     /// SPEC-HAL-315: Optional read-only text selection.
     text_selection: Option<ReadOnlyTextSelection>,
     /// Cached layout size for clip_bounds. Set during layout.
@@ -48,6 +55,10 @@ impl TextBlock {
             lines: Vec::new(),
             cached_width: -1.0,
             cached_size: Size::zero(),
+            cached_catalog: None,
+            cached_primary: None,
+            cached_metrics: [0; 4],
+            cached_layout_scale: 1.0,
             text_selection: None,
             layout_size: None,
         }
@@ -122,38 +133,8 @@ impl TextBlock {
         self.lines.clear();
         self.cached_size = Size::zero();
         self.layout_size = None;
-    }
-
-    /// Extract the text substring for a given line.
-    ///
-    /// SPEC-048: Uses the merged span ranges from all runs in the line.
-    /// Handles non-contiguous ranges by collecting and sorting.
-    fn extract_line_text<'a>(&'a self, line: &Line) -> Option<Cow<'a, str>> {
-        if line.runs.is_empty() {
-            return Some(Cow::Borrowed(""));
-        }
-
-        // Collect all ranges from runs
-        let mut ranges: Vec<_> = line.runs.iter().map(|run| run.range.clone()).collect();
-
-        // Sort by start index
-        ranges.sort_by_key(|r| r.start);
-
-        // If single contiguous range, return borrowed slice
-        if ranges.len() == 1 {
-            let r = &ranges[0];
-            return self.text.get(r.clone()).map(Cow::Borrowed);
-        }
-
-        // Multiple ranges: concatenate into owned string
-        let mut out = String::new();
-        for r in ranges {
-            if let Some(slice) = self.text.get(r.clone()) {
-                out.push_str(slice);
-            }
-        }
-
-        Some(Cow::Owned(out))
+        self.cached_catalog = None;
+        self.cached_primary = None;
     }
 
     /// SPEC-HAL-315: Enable text selection with the given policy.
@@ -187,9 +168,30 @@ impl TextBlock {
         if line.runs.is_empty() {
             return (0, 0);
         }
-        let start = line.runs.first().unwrap().range.start;
-        let end = line.runs.last().unwrap().range.end;
+        let start = line.runs.iter().map(|run| run.range.start).min().unwrap();
+        let end = line.runs.iter().map(|run| run.range.end).max().unwrap();
         (start, end)
+    }
+
+    fn shape_laid_out_run(
+        &self,
+        run: &Run,
+        engine: &mut dyn TextEngine,
+    ) -> Result<GlyphRun, TextInputError> {
+        let source = self
+            .text
+            .get(run.range.clone())
+            .ok_or(TextInputError::PositionOverflow)?;
+        if let Some(catalog) = &self.cached_catalog {
+            let face = catalog
+                .get(run.font_id)
+                .ok_or(TextInputError::FontUnavailable)?;
+            let binding = TextBinding::new(face.binding.clone(), run.style.cluster_gap)
+                .with_direction(crate::core::text_shaper::TextDirection::detect(&self.text));
+            engine.shape_bound_text(source, run.style.font_size, &binding)
+        } else {
+            Ok(engine.shape(source, run.style.font_size))
+        }
     }
 
     /// Hit-test: map (local_x, local_y) to a byte offset in self.text.
@@ -212,15 +214,20 @@ impl TextBlock {
 
             if local_y < line_bottom || std::ptr::eq(line, self.lines.last().unwrap()) {
                 // This is the target line (or last line if Y is past all lines).
-                let (line_byte_start, _line_byte_end) = Self::line_byte_range(line);
-                if let Some(line_text) = self.extract_line_text(line) {
-                    if !line_text.is_empty() {
-                        let run = text_engine.shape(&line_text, self.font_size);
-                        let local_offset = hit_test_run(&run, local_x);
-                        return line_byte_start + local_offset;
+                let mut x = self.align.offset(
+                    line.width,
+                    self.layout_size.map_or(self.cached_size.width, |s| s.width),
+                );
+                for (i, face_run) in line.runs.iter().enumerate() {
+                    if local_x < x + face_run.width || i + 1 == line.runs.len() {
+                        let run = self
+                            .shape_laid_out_run(face_run, text_engine)
+                            .expect("UI-TYPOGRAPHY-INPUT: TextBlock hit input failed");
+                        return face_run.range.start + hit_test_run(&run, local_x - x);
                     }
+                    x += face_run.width;
                 }
-                return line_byte_start;
+                return Self::line_byte_range(line).0;
             }
             let _ = line_top;
         }
@@ -246,8 +253,42 @@ impl Widget for TextBlock {
     ) -> LayoutResult {
         let max_width = constraints.max_width;
 
+        let catalog = cx.text_engine.font_face_catalog();
+        let primary = if catalog.is_some() {
+            Some(
+                cx.text_engine
+                    .resolve_text_style(&TextStyle::default().with_size(self.font_size))
+                    .expect("UI-TYPOGRAPHY-INPUT: TextBlock primary face unavailable")
+                    .binding,
+            )
+        } else {
+            None
+        };
+        let canonical_metrics = cx.text_engine.metrics("", self.font_size);
+        let metrics_key = [
+            canonical_metrics.ascent.to_bits(),
+            canonical_metrics.descent.to_bits(),
+            canonical_metrics.line_gap.to_bits(),
+            canonical_metrics.line_height.to_bits(),
+        ];
+        let same_catalog = match (&catalog, &self.cached_catalog) {
+            (Some(a), Some(b)) => a.same_generation(b),
+            (None, None) => true,
+            _ => false,
+        };
+        // Paragraph coordinates stay logical (scale 1), as before. Current
+        // native-scale metrics and the actual catalog/default binding also
+        // participate in eligibility; Paint/Compile own physical resampling.
+        let layout_scale = 1.0;
+
         // Detect cache invalidation: width changed OR cache empty
-        if self.cached_width != max_width || self.lines.is_empty() {
+        if self.cached_width != max_width
+            || self.lines.is_empty()
+            || !same_catalog
+            || self.cached_primary != primary
+            || self.cached_metrics != metrics_key
+            || self.cached_layout_scale != layout_scale
+        {
             // Guard: zero or negative width produces degenerate layout.
             // Non-visible widgets may receive max_width=0.0 from parent.
             if max_width <= 0.0 {
@@ -270,12 +311,11 @@ impl Widget for TextBlock {
             };
 
             // L2.INV1: Get canonical metrics from text engine for ALL lines
-            let canonical_metrics = cx.text_engine.metrics("", self.font_size);
 
             // Build layout parameters
             let params = LayoutParams {
                 max_width: effective_width,
-                scale: 1.0, // UI thread operates in logical space
+                scale: layout_scale,
                 canonical_metrics,
             };
 
@@ -284,7 +324,15 @@ impl Widget for TextBlock {
             let paragraph = Paragraph::from_plain_text(self.text.clone(), self.font_size, color);
 
             // Use ParagraphLayoutEngine with the TextEngine's shaper
-            self.lines = if let Some(shaper) = cx.text_engine.shaper() {
+            self.lines = if let Some(catalog) = &catalog {
+                ParagraphLayoutEngine::try_layout_with_catalog(
+                    &paragraph,
+                    catalog,
+                    primary.as_ref().unwrap().face().font_id(),
+                    &params,
+                )
+                .expect("UI-TYPOGRAPHY-INPUT: TextBlock registered layout failed")
+            } else if let Some(shaper) = cx.text_engine.shaper() {
                 ParagraphLayoutEngine::layout(&paragraph, shaper, &params)
             } else {
                 // TODO: TextEngine without shaper - fallback to empty line
@@ -305,6 +353,10 @@ impl Widget for TextBlock {
 
             self.cached_width = max_width;
             self.cached_size = Size::new(resolved_width, total_height);
+            self.cached_catalog = catalog;
+            self.cached_primary = primary;
+            self.cached_metrics = metrics_key;
+            self.cached_layout_scale = layout_scale;
         }
 
         // Cache constrained size for clip_bounds.
@@ -349,51 +401,49 @@ impl Widget for TextBlock {
             let line_x = rect.x + x_offset;
             let line_y = rect.y + cumulative_y;
 
-            if let Some(line_text) = self.extract_line_text(line) {
-                if !line_text.is_empty() {
-                    let run = cx.text_engine.shape(&line_text, self.font_size);
-
-                    // Check if selection overlaps this line.
-                    if let Some((sel_start, sel_end)) = sel_range {
-                        let (lb_start, lb_end) = Self::line_byte_range(line);
-                        if sel_end > lb_start && sel_start < lb_end {
-                            let local_start = sel_start.max(lb_start) - lb_start;
-                            let local_end = sel_end.min(lb_end) - lb_start;
-                            let x0 = x_for_offset(&run, local_start);
-                            let x1 = x_for_offset(&run, local_end);
-                            if (x1 - x0) > 0.01 {
-                                let bg = crate::core::paint::TextBackgroundSpan {
-                                    x_offset: x0,
-                                    y_offset: 0.0,
-                                    width: x1 - x0,
-                                    height: run.height,
-                                    color: highlight_color,
-                                };
-                                cx.text_engine.draw_with_backgrounds(
-                                    &run,
-                                    line_x,
-                                    line_y,
-                                    color,
-                                    vec![bg],
-                                    crate::core::paint::LAYER_CONTENT,
-                                    cx.scene,
-                                );
-                                cumulative_y += line.height;
-                                cumulative_y = cumulative_y.round();
-                                continue;
-                            }
-                        }
-                    }
-
+            let mut run_x = line_x;
+            for face_run in &line.runs {
+                let run = self
+                    .shape_laid_out_run(face_run, cx.text_engine)
+                    .expect("UI-TYPOGRAPHY-INPUT: TextBlock paint binding failed");
+                // Line boxes stay canonical; actual face ascent aligns to their baseline.
+                let run_y = line_y + line.baseline - run.ascent;
+                let backgrounds = sel_range
+                    .filter(|(start, end)| {
+                        *end > face_run.range.start && *start < face_run.range.end
+                    })
+                    .map(|(start, end)| {
+                        selection_spans(
+                            &run,
+                            start.max(face_run.range.start) - face_run.range.start,
+                            end.min(face_run.range.end) - face_run.range.start,
+                            line.height,
+                            run.ascent - line.baseline,
+                            highlight_color,
+                        )
+                    })
+                    .unwrap_or_default();
+                if backgrounds.is_empty() {
                     cx.text_engine.draw(
                         &run,
-                        line_x,
-                        line_y,
+                        run_x,
+                        run_y,
                         color,
                         crate::core::paint::LAYER_CONTENT,
                         cx.scene,
                     );
+                } else {
+                    cx.text_engine.draw_with_backgrounds(
+                        &run,
+                        run_x,
+                        run_y,
+                        color,
+                        backgrounds,
+                        crate::core::paint::LAYER_CONTENT,
+                        cx.scene,
+                    );
                 }
+                run_x += face_run.width;
             }
 
             cumulative_y += line.height;
@@ -596,6 +646,175 @@ mod line_sequence_tests {
 
     const TEXT: &str =
         "The left half of the image is visible. Its right half is covered by an orange rectangle.";
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn registered_textblock_clusters_wrap_hit_copy_and_catalog_identity() {
+        use crate::platform::font_manager::FontManager;
+        let mut engine = FontManagerTextEngine::new();
+        let primary = engine.shape("Latin", 18.0).binding.unwrap();
+        let mut fonts = FontManager::new();
+        let primary_id = fonts
+            .load_font_memory(
+                primary.face().data().clone(),
+                Some(primary.face().family_name().to_owned()),
+            )
+            .unwrap();
+        let fallback = fonts
+            .load_font_file("/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
+            .unwrap();
+        let catalog = fonts.face_catalog();
+        assert!(catalog.same_generation(&catalog.clone()));
+        assert!(!catalog.same_generation(&fonts.face_catalog()));
+        let face = fonts.get_face(fallback).unwrap();
+        for ch in ['\u{770b}', '龍', '한'] {
+            let actual = ttf_parser::Face::parse(&face.data, 0)
+                .unwrap()
+                .glyph_index(ch)
+                .is_some_and(|id| id.0 != 0);
+            assert_eq!(face.coverage_map.covers(ch), actual);
+        }
+        let mut engine =
+            FontManagerTextEngine::with_face_catalog(catalog.clone(), primary_id).unwrap();
+        for text in [
+            "Latin Привет 看 龍 한글\nSecond ffi e\u{301}",
+            "אבג 看龍 דהו",
+            "a\n\n看\n",
+        ] {
+            let mut block = TextBlock::new(text)
+                .with_size(18.0)
+                .with_selection_policy(TextSelectionPolicy::Enabled);
+            let paragraph = Paragraph::new(text, TextStyle::default().with_size(18.0));
+            block.lines = ParagraphLayoutEngine::try_layout_with_catalog(
+                &paragraph,
+                &catalog,
+                primary_id,
+                &LayoutParams {
+                    max_width: 110.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            block.cached_catalog = Some(catalog.clone());
+            block.cached_size = Size::new(110.0, 500.0);
+            let mut ranges = Vec::new();
+            let mut line_y = 0.0f32;
+            for line in &block.lines {
+                let mut x = 0.0;
+                for run in &line.runs {
+                    ranges.push(run.range.clone());
+                    let shaped = block.shape_laid_out_run(run, &mut engine).unwrap();
+                    assert_eq!(shaped.text, text[run.range.clone()]);
+                    assert_eq!(
+                        shaped.binding.as_ref().unwrap().face().font_id(),
+                        run.font_id
+                    );
+                    assert!((shaped.width - run.width).abs() < 0.001);
+                    assert!(shaped.glyphs.iter().all(|glyph| glyph.id != 0));
+                    if text.starts_with("אבג") {
+                        assert!(
+                            shaped.clusters.iter().all(|cluster| cluster.direction
+                                == crate::core::text_shaper::TextDirection::RightToLeft),
+                            "fallback must preserve the primary styled span direction"
+                        );
+                    }
+                    for cluster in &shaped.clusters {
+                        let offset = run.range.start
+                            + hit_test_run(&shaped, (cluster.x_start + cluster.x_end) * 0.5);
+                        assert!(text.is_char_boundary(offset));
+                        assert!(
+                            offset == run.range.start + cluster.source.start
+                                || offset == run.range.start + cluster.source.end
+                        );
+                        assert_eq!(
+                            block.hit_test_position(
+                                x + (cluster.x_start + cluster.x_end) * 0.5,
+                                line_y + line.height * 0.5,
+                                &mut engine
+                            ),
+                            offset
+                        );
+                    }
+                    if text[run.range.clone()]
+                        .chars()
+                        .all(|ch| ch.is_ascii() && !ch.is_control())
+                    {
+                        assert_eq!(run.font_id, primary_id);
+                    }
+                    x += run.width;
+                }
+                assert!((x - line.width).abs() < 0.001);
+                line_y = (line_y + line.height).round();
+            }
+            ranges.sort_by_key(|range| range.start);
+            let covered: String = ranges.iter().map(|range| &text[range.clone()]).collect();
+            assert_eq!(covered, text.replace('\n', ""));
+            let selection = block.text_selection.as_mut().unwrap();
+            selection.select_all();
+            assert_eq!(selection.copy_to_clipboard().as_deref(), Some(text));
+        }
+        let unsupported = Paragraph::new("a\u{10ffff}b", TextStyle::default());
+        let collapsed = ParagraphLayoutEngine::try_layout_with_catalog(
+            &unsupported,
+            &catalog,
+            primary_id,
+            &LayoutParams {
+                max_width: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            collapsed
+                .iter()
+                .flat_map(|line| &line.runs)
+                .map(|run| &unsupported.text[run.range.clone()])
+                .collect::<String>(),
+            unsupported.text
+        );
+        let mut invalid = Paragraph::new("看", TextStyle::default());
+        invalid.spans[0].range.start = 1;
+        assert!(matches!(
+            ParagraphLayoutEngine::try_layout_with_catalog(
+                &invalid,
+                &catalog,
+                primary_id,
+                &Default::default()
+            ),
+            Err(TextInputError::PositionOverflow)
+        ));
+        let lines = ParagraphLayoutEngine::try_layout_with_catalog(
+            &unsupported,
+            &catalog,
+            primary_id,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            lines
+                .iter()
+                .flat_map(|line| &line.runs)
+                .map(|run| &unsupported.text[run.range.clone()])
+                .collect::<String>(),
+            unsupported.text
+        );
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.runs)
+                .flat_map(|run| &run.glyphs)
+                .any(|glyph| glyph.glyph_id == 0)
+        );
+        assert!(matches!(
+            ParagraphLayoutEngine::try_layout_with_catalog(
+                &unsupported,
+                &catalog,
+                u64::MAX,
+                &Default::default()
+            ),
+            Err(TextInputError::FontUnavailable)
+        ));
+    }
 
     fn collect_text<'a>(nodes: &'a [SceneNode], texts: &mut Vec<&'a TextNode>) {
         for node in nodes {

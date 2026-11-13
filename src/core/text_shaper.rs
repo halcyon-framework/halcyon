@@ -312,6 +312,24 @@ impl TextShaper {
         device_scale: f32,
         gap: ClusterGap,
     ) -> Result<SpacedShape, TextInputError> {
+        self.shape_with_gap_direction(
+            text,
+            font_size,
+            device_scale,
+            gap,
+            TextDirection::detect(text),
+        )
+    }
+
+    /// The paragraph owner preserves its original span direction across face runs.
+    pub(crate) fn shape_with_gap_direction(
+        &self,
+        text: &str,
+        font_size: f32,
+        device_scale: f32,
+        gap: ClusterGap,
+        direction: TextDirection,
+    ) -> Result<SpacedShape, TextInputError> {
         if !font_size.is_finite() || font_size <= 0.0 {
             return Err(TextInputError::InvalidFontSize);
         }
@@ -325,7 +343,6 @@ impl TextShaper {
         {
             return Err(TextInputError::PositionOverflow);
         }
-        let direction = TextDirection::detect(text);
         let mut glyphs = self.shape(text, font_size, device_scale, direction);
         let starts: std::collections::BTreeSet<usize> =
             glyphs.iter().map(|glyph| glyph.cluster as usize).collect();

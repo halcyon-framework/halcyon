@@ -78,11 +78,32 @@ impl std::hash::Hash for FontFaceBinding {
 pub struct TextBinding {
     face: FontFaceBinding,
     gap: ClusterGap,
+    // HAL049 §15: inherited paragraph direction, opaque outside the text owner.
+    rtl: Option<bool>,
 }
 
 impl TextBinding {
     pub(crate) fn new(face: FontFaceBinding, gap: ClusterGap) -> Self {
-        Self { face, gap }
+        Self {
+            face,
+            gap,
+            rtl: None,
+        }
+    }
+    pub(crate) fn with_direction(
+        mut self,
+        direction: crate::core::text_shaper::TextDirection,
+    ) -> Self {
+        self.rtl = Some(direction == crate::core::text_shaper::TextDirection::RightToLeft);
+        self
+    }
+    pub(crate) fn direction_for(&self, text: &str) -> crate::core::text_shaper::TextDirection {
+        use crate::core::text_shaper::TextDirection;
+        match self.rtl {
+            Some(true) => TextDirection::RightToLeft,
+            Some(false) => TextDirection::LeftToRight,
+            None => TextDirection::detect(text),
+        }
     }
     pub fn face(&self) -> &FontFaceBinding {
         &self.face
@@ -106,8 +127,13 @@ pub(crate) fn bound_glyph_run(
     metrics: TextMetrics,
     scale: f32,
 ) -> Result<GlyphRun, TextInputError> {
-    let shaped =
-        shaper.shape_with_gap(text, style.font_size, scale, style.binding.cluster_gap())?;
+    let shaped = shaper.shape_with_gap_direction(
+        text,
+        style.font_size,
+        scale,
+        style.binding.cluster_gap(),
+        style.binding.direction_for(text),
+    )?;
     if ![
         metrics.ascent,
         metrics.descent,
@@ -182,7 +208,13 @@ pub(crate) fn glyph_source_ranges(
         return None;
     }
     let shaped = shaper
-        .shape_with_gap(&run.text, run.font_size, scale, binding.cluster_gap())
+        .shape_with_gap_direction(
+            &run.text,
+            run.font_size,
+            scale,
+            binding.cluster_gap(),
+            binding.direction_for(&run.text),
+        )
         .ok()?;
     if shaped.glyphs.len() != run.glyphs.len()
         || shaped.width != run.width
@@ -206,6 +238,16 @@ pub(crate) fn glyph_source_ranges(
                 return None;
             }
         }
+    }
+    let mut covered = 0;
+    for range in sources.values() {
+        if range.start != covered {
+            return None;
+        }
+        covered = range.end;
+    }
+    if covered != run.text.len() {
+        return None;
     }
     let mut pen = 0.0_f32;
     let mut ranges = Vec::with_capacity(shaped.glyphs.len());
@@ -483,6 +525,28 @@ pub struct TextMetrics {
 /// Core text rendering abstraction
 /// Backends can implement this for different text engines (glyphon, cosmic-text, etc.)
 pub trait TextEngine {
+    /// HAL049 §15: immutable admitted faces; absence preserves legacy capability.
+    fn font_face_catalog(&self) -> Option<crate::platform::font_manager::FontFaceCatalog> {
+        None
+    }
+
+    fn shape_bound_text(
+        &mut self,
+        _text: &str,
+        _font_size: f32,
+        _binding: &TextBinding,
+    ) -> Result<GlyphRun, TextInputError> {
+        Err(TextInputError::UnsupportedTypography)
+    }
+
+    fn metrics_bound_text(
+        &mut self,
+        _font_size: f32,
+        _binding: &TextBinding,
+    ) -> Result<TextMetrics, TextInputError> {
+        Err(TextInputError::UnsupportedTypography)
+    }
+
     fn resolve_text_style(
         &self,
         _style: &crate::core::paragraph::TextStyle,

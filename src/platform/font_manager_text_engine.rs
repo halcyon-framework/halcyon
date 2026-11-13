@@ -627,6 +627,36 @@ impl Default for FontManagerTextEngine {
 }
 
 impl TextEngine for FontManagerTextEngine {
+    fn font_face_catalog(&self) -> Option<FontFaceCatalog> {
+        Some(self.catalog.clone())
+    }
+
+    fn shape_bound_text(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        binding: &TextBinding,
+    ) -> Result<GlyphRun, TextInputError> {
+        self.shape_bound(
+            text,
+            &ResolvedTextStyle {
+                binding: binding.clone(),
+                font_size,
+            },
+        )
+        .map(|v| v.0)
+    }
+
+    fn metrics_bound_text(
+        &mut self,
+        font_size: f32,
+        binding: &TextBinding,
+    ) -> Result<TextMetrics, TextInputError> {
+        self.metrics_bound(&ResolvedTextStyle {
+            binding: binding.clone(),
+            font_size,
+        })
+    }
     fn resolve_text_style(&self, style: &TextStyle) -> Result<ResolvedTextStyle, TextInputError> {
         self.catalog.resolve(self.font_id, style)
     }

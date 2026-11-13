@@ -7398,14 +7398,13 @@ impl WgpuRenderer {
                         demand,
                         scale_factor,
                     ) {
-                    Ok(prepared) => prepared,
+                    Ok(prepared) => { demand.markers_prepared = true; prepared },
                     Err(failure) => {
                         demand.failure = Some(failure);
                         (Vec::new(), Vec::new())
                     }
                 };
-                let text_realization =
-                    SurfaceTextRealization::new(surface_id, self.frame_epoch, demand.outcome());
+                let text_realization = demand.realization(surface_id, self.frame_epoch);
                 let text_quad_offset = global_text_quad_offset;
                 let text_quad_count = text_quads.len() as u32;
                 let path_draw_offset = global_path_draw_offset;
@@ -8008,6 +8007,22 @@ impl WgpuRenderer {
                     current_clip,
                 ));
             }
+            // HAL360 §7: geometry only, in the original contiguous text command.
+            for &interval in &run.markers {
+                let rects = crate::renderer::text_realization::missing_cluster_rects(
+                    [position.x,position.y], interval, run.metrics, scale_factor,
+                ).ok_or(TextRealizationFailure {
+                    primitive_index: run.primitive_index,
+                    glyph_index: run.keys.iter().position(|key|key.glyph_id==0),
+                    reason: TextRealizationFailureReason::InvalidTypographyInput(
+                        crate::core::text_engine::TextInputError::PositionOverflow),
+                })?;
+                for rect in rects {
+                    if rect.width>0.0 && rect.height>0.0 {
+                        text_quads.push(text_background_quad(rect,*color,current_clip));
+                    }
+                }
+            }
             let quad_params = GlyphToQuadParams {
                 origin_phys_x: (position.x * scale_factor).floor(),
                 origin_phys_y: (position.y * scale_factor).floor(),
@@ -8018,7 +8033,7 @@ impl WgpuRenderer {
             for (glyph_index, (glyph, key)) in
                 run.glyph_run.glyphs.iter().zip(&run.keys).enumerate()
             {
-                if demand.no_ink.contains(key) {
+                if run.suppressed.get(glyph_index)==Some(&true) || demand.no_ink.contains(key) {
                     continue;
                 }
                 let failure = TextRealizationFailure {
@@ -8082,7 +8097,7 @@ impl WgpuRenderer {
         let surface_id = descriptor.surface_id;
         let surface_compiled = compiled.surface_data.get(&surface_id)?;
         if !self.is_current_preparation(compiled)
-            || !surface_compiled.text_realization().outcome().is_complete()
+            || !surface_compiled.text_realization().is_prepared_for_output()
         {
             return None;
         }
@@ -8282,7 +8297,7 @@ impl WgpuRenderer {
             let surface_id = descriptor.surface_id;
             if !compiled
                 .text_realization(surface_id)
-                .is_some_and(|result| result.outcome().is_complete())
+                .is_some_and(|result| result.is_prepared_for_output())
             {
                 tracing::warn!(?surface_id, outcome = ?compiled.text_realization(surface_id),
                     "INV-TEXT-ADMISSION: incomplete surface skipped before acquisition");

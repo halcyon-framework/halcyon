@@ -95,6 +95,10 @@ impl FontFaceCatalog {
         self.faces.values()
     }
 
+    pub(crate) fn same_generation(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.faces, &other.faces) && Arc::ptr_eq(&self.families, &other.families)
+    }
+
     pub(crate) fn find(
         &self,
         family: &str,
@@ -106,7 +110,10 @@ impl FontFaceCatalog {
             .filter_map(|id| self.faces.get(id))
             .filter(|face| face.resolved.italic == italic)
             .min_by_key(|face| {
-                (face.resolved.weight.to_value() as i32 - weight.to_value() as i32).abs()
+                (
+                    (face.resolved.weight.to_value() as i32 - weight.to_value() as i32).abs(),
+                    face.resolved.font_id,
+                )
             })
             .map(|face| face.resolved.clone())
     }
@@ -264,7 +271,7 @@ pub enum FontSource {
 #[derive(Debug, Clone, Default)]
 pub struct CoverageMap {
     /// Set of supported codepoints
-    supported: HashSet<char>,
+    supported: Arc<HashSet<char>>,
     /// Whether the map has been populated
     populated: bool,
 }
@@ -273,7 +280,7 @@ impl CoverageMap {
     /// Create an empty coverage map.
     pub fn new() -> Self {
         Self {
-            supported: HashSet::new(),
+            supported: Arc::new(HashSet::new()),
             populated: false,
         }
     }
@@ -285,7 +292,7 @@ impl CoverageMap {
 
     /// Mark a codepoint as supported.
     pub fn mark_supported(&mut self, ch: char) {
-        self.supported.insert(ch);
+        Arc::make_mut(&mut self.supported).insert(ch);
         self.populated = true;
     }
 
@@ -301,7 +308,7 @@ impl CoverageMap {
 
     /// Build coverage map from font data using ttf-parser.
     ///
-    /// Samples key Unicode ranges to determine font coverage efficiently.
+    /// HAL049 §15: exact Unicode cmap coverage, shared immutably by catalog views.
     pub fn from_font_data(data: &[u8]) -> Self {
         let mut map = Self::new();
 
@@ -309,61 +316,22 @@ impl CoverageMap {
             return map;
         };
 
-        // Sample key Unicode ranges rather than brute-forcing all codepoints
-        // This covers the most common scripts efficiently
-        let ranges: &[(u32, u32)] = &[
-            // Basic Latin
-            (0x0020, 0x007F),
-            // Latin Extended-A
-            (0x0100, 0x017F),
-            // Latin Extended-B
-            (0x0180, 0x024F),
-            // Greek and Coptic
-            (0x0370, 0x03FF),
-            // Cyrillic
-            (0x0400, 0x04FF),
-            // Hebrew
-            (0x0590, 0x05FF),
-            // Arabic
-            (0x0600, 0x06FF),
-            // Arabic Extended-A
-            (0x08A0, 0x08FF),
-            // Devanagari
-            (0x0900, 0x097F),
-            // Thai
-            (0x0E00, 0x0E7F),
-            // CJK Unified Ideographs (sample first 256)
-            (0x4E00, 0x4EFF),
-            // Hiragana
-            (0x3040, 0x309F),
-            // Katakana
-            (0x30A0, 0x30FF),
-            // Hangul Syllables (sample first 256)
-            (0xAC00, 0xACFF),
-            // General Punctuation
-            (0x2000, 0x206F),
-            // Currency Symbols
-            (0x20A0, 0x20CF),
-            // Arrows
-            (0x2190, 0x21FF),
-            // Mathematical Operators
-            (0x2200, 0x22FF),
-            // Box Drawing
-            (0x2500, 0x257F),
-            // Emoji (sample common ranges)
-            (0x1F600, 0x1F64F), // Emoticons
-            (0x1F300, 0x1F37F), // Misc Symbols
-        ];
-
-        for &(start, end) in ranges {
-            for cp in start..=end {
-                if let Some(ch) = char::from_u32(cp) {
-                    if face.glyph_index(ch).is_some() {
-                        map.mark_supported(ch);
-                    }
+        let mut supported = HashSet::new();
+        if let Some(cmap) = face.tables().cmap {
+            for subtable in cmap.subtables {
+                if !subtable.is_unicode() {
+                    continue;
                 }
+                subtable.codepoints(|codepoint| {
+                    if let Some(ch) = char::from_u32(codepoint)
+                        && face.glyph_index(ch).is_some_and(|glyph| glyph.0 != 0)
+                    {
+                        supported.insert(ch);
+                    }
+                });
             }
         }
+        map.supported = Arc::new(supported);
 
         map.populated = true;
         map
@@ -735,30 +703,17 @@ impl FontManager {
     ) -> Option<Arc<LoadedFontFace>> {
         let font_ids = self.families.get(family_name)?;
 
-        // Find exact match first
-        for &font_id in font_ids {
-            if let Some(face) = self.loaded.get(&font_id) {
-                if face.weight == weight && face.italic == italic {
-                    return Some(face.clone());
-                }
-            }
-        }
-
-        // Find closest weight match
-        let mut best_match: Option<(Arc<LoadedFontFace>, i32)> = None;
-        for &font_id in font_ids {
-            if let Some(face) = self.loaded.get(&font_id) {
-                if face.italic == italic {
-                    let weight_diff =
-                        (face.weight.to_value() as i32 - weight.to_value() as i32).abs();
-                    if best_match.is_none() || weight_diff < best_match.as_ref().unwrap().1 {
-                        best_match = Some((face.clone(), weight_diff));
-                    }
-                }
-            }
-        }
-
-        best_match.map(|(face, _)| face)
+        font_ids
+            .iter()
+            .filter_map(|id| self.loaded.get(id))
+            .filter(|face| face.italic == italic)
+            .min_by_key(|face| {
+                (
+                    (face.weight.to_value() as i32 - weight.to_value() as i32).abs(),
+                    face.font_id,
+                )
+            })
+            .cloned()
     }
 
     /// Get all loaded font faces.

@@ -407,18 +407,123 @@ impl ParagraphLayoutEngine {
         font_manager: &FontManager,
         params: &LayoutParams,
     ) -> Vec<Line> {
-        if paragraph.text.is_empty() {
-            return vec![Line::empty(params.canonical_metrics)];
+        Self::try_layout_catalog(paragraph, &font_manager.face_catalog(), None, params)
+            .expect("UI-TYPOGRAPHY-INPUT: registered paragraph layout failed")
+    }
+
+    /// HAL049 §15: resolve only admitted faces, preserving every source cluster.
+    pub fn try_layout_with_catalog(
+        paragraph: &Paragraph,
+        catalog: &crate::platform::font_manager::FontFaceCatalog,
+        default_font_id: u64,
+        params: &LayoutParams,
+    ) -> Result<Vec<Line>, crate::core::text_engine::TextInputError> {
+        Self::try_layout_catalog(paragraph, catalog, Some(default_font_id), params)
+    }
+
+    fn try_layout_catalog(
+        paragraph: &Paragraph,
+        catalog: &crate::platform::font_manager::FontFaceCatalog,
+        default_font_id: Option<u64>,
+        params: &LayoutParams,
+    ) -> Result<Vec<Line>, crate::core::text_engine::TextInputError> {
+        use crate::core::text_engine::TextInputError;
+        if !params.scale.is_finite() || params.scale <= 0.0 {
+            return Err(TextInputError::InvalidScale);
         }
-
-        // Stage 1: Merge adjacent spans with identical style
-        let merged_spans = Self::merge_spans(&paragraph.spans);
-
-        // Stage 2 & 3: Create runs from spans with font resolution
-        let runs = Self::create_runs_with_fonts(paragraph, &merged_spans, font_manager, params);
-
-        // Stage 4 & 5: Break into lines and assemble
-        Self::break_and_assemble(&paragraph.text, runs, params)
+        if params.max_width.is_nan()
+            || params.max_width < 0.0
+            || [
+                params.canonical_metrics.ascent,
+                params.canonical_metrics.descent,
+                params.canonical_metrics.line_gap,
+                params.canonical_metrics.line_height,
+            ]
+            .iter()
+            .any(|v| !v.is_finite())
+        {
+            return Err(TextInputError::PositionOverflow);
+        }
+        let mut spans = paragraph.spans.clone();
+        spans.sort_by_key(|span| span.range.start);
+        let mut end = 0;
+        for span in &spans {
+            span.style.validate()?;
+            if span.range.start != end || paragraph.text.get(span.range.clone()).is_none() {
+                return Err(TextInputError::PositionOverflow);
+            }
+            end = span.range.end;
+        }
+        if end != paragraph.text.len() {
+            return Err(TextInputError::PositionOverflow);
+        }
+        if paragraph.text.is_empty() {
+            return Ok(vec![Line::empty(params.canonical_metrics)]);
+        }
+        if let Some(id) = default_font_id {
+            catalog.get(id).ok_or(TextInputError::FontUnavailable)?;
+        }
+        let spans = Self::merge_spans(&spans);
+        let runs = Self::catalog_runs(
+            &paragraph.text,
+            &spans,
+            &spans,
+            catalog,
+            default_font_id,
+            params,
+            false,
+        )?;
+        let mut lines = Self::break_and_assemble(&paragraph.text, runs, params);
+        // A line boundary changes shaping context. Reproduce each final complete
+        // face run before committing its width/geometry; a newly required wrap
+        // adds a source cut, so this refinement is bounded by the source length.
+        for _ in 0..=paragraph.text.chars().count() {
+            let mut output = Vec::new();
+            let mut added_cut = false;
+            for line in lines {
+                let Some(start) = line.runs.iter().map(|run| run.range.start).min() else {
+                    output.push(line);
+                    continue;
+                };
+                let finish = line.runs.iter().map(|run| run.range.end).max().unwrap();
+                let first = spans.partition_point(|span| span.range.end <= start);
+                let pieces: Vec<_> = spans[first..]
+                    .iter()
+                    .take_while(|span| span.range.start < finish)
+                    .filter_map(|span| {
+                        let a = span.range.start.max(start);
+                        let b = span.range.end.min(finish);
+                        (a < b).then(|| Span::new(a..b, span.style.clone()))
+                    })
+                    .collect();
+                let runs = Self::catalog_runs(
+                    &paragraph.text,
+                    &pieces,
+                    &spans,
+                    catalog,
+                    default_font_id,
+                    params,
+                    true,
+                )?;
+                let final_line = Self::assemble_line(runs, params.canonical_metrics);
+                if final_line.width > params.max_width {
+                    let mut logical = final_line.runs.clone();
+                    logical.sort_by_key(|run| run.range.start);
+                    let split = Self::break_and_assemble(&paragraph.text, logical, params);
+                    if split.len() > 1 {
+                        output.extend(split);
+                        added_cut = true;
+                        continue;
+                    }
+                }
+                output.push(final_line);
+            }
+            if !added_cut {
+                return Ok(output);
+            }
+            lines = output;
+        }
+        Err(TextInputError::PositionOverflow)
     }
 
     /// Layout a paragraph into lines (legacy API using TextShaper directly).
@@ -531,275 +636,241 @@ impl ParagraphLayoutEngine {
         Ok(runs)
     }
 
-    /// Stage 2 & 3: Create runs with font resolution and fallback (SPEC-049).
-    ///
-    /// For each span:
-    /// 1. Resolve font using FontResolver
-    /// 2. Shape text with resolved font
-    /// 3. Detect missing glyphs (glyph_id == 0)
-    /// 4. Split run and re-shape with fallback font
-    fn create_runs_with_fonts(
-        paragraph: &Paragraph,
-        spans: &[Span],
-        font_manager: &FontManager,
-        params: &LayoutParams,
-    ) -> Vec<Run> {
-        let resolver = FontResolver::new(font_manager);
-        let mut runs = Vec::with_capacity(spans.len() * 2); // May split for fallback
-
-        for span in spans {
-            let span_text = &paragraph.text[span.range.clone()];
-            if span_text.is_empty() {
-                continue;
-            }
-
-            // Resolve primary font for this span's style
-            let stack = span.style.font_family.to_font_stack();
-            let resolved = resolver.resolve(&stack, span.style.weight, span.style.italic);
-
-            let Some(resolved_face) = resolved else {
-                // No font available - skip this span
-                continue;
-            };
-
-            // Get the LoadedFontFace for shaping
-            let Some(loaded_face) = font_manager.get_face(resolved_face.font_id) else {
-                continue;
-            };
-
-            // Shape the span text with the resolved font
-            let clusters = loaded_face
-                .shaper
-                .shape_with_gap(
-                    span_text,
-                    span.style.font_size,
-                    params.scale,
-                    span.style.cluster_gap,
-                )
-                .expect("UI-TYPOGRAPHY-INPUT: resolved paragraph shaping failed")
-                .glyphs;
-
-            // Check for missing glyphs and handle fallback
-            let span_runs = Self::shape_with_fallback(
-                span_text,
-                span.range.start,
-                &clusters,
-                &span.style,
-                resolved_face.font_id,
-                font_manager,
-                &resolver,
-                params,
-            );
-
-            runs.extend(span_runs);
-        }
-
-        runs
-    }
-
-    /// Shape text with fallback for missing glyphs.
-    ///
-    /// When glyph_id == 0 is detected, finds a fallback font that covers
-    /// those characters and creates separate runs.
-    fn shape_with_fallback(
+    /// Validate logical source coverage without sorting the actual visual glyphs.
+    fn catalog_shape_ranges(
         text: &str,
-        text_offset: usize,
-        clusters: &[ShapedCluster],
-        style: &TextStyle,
-        primary_font_id: u64,
-        font_manager: &FontManager,
-        resolver: &FontResolver,
-        params: &LayoutParams,
-    ) -> Vec<Run> {
-        let mut runs = Vec::new();
-
-        // Find contiguous segments based on whether glyphs are present
-        let mut current_start_idx = 0;
-        let mut in_missing_segment = false;
-        let mut segment_start_cluster = 0;
-
-        for (idx, cluster) in clusters.iter().enumerate() {
-            let is_missing = cluster.glyph_id == 0;
-
-            if idx == 0 {
-                in_missing_segment = is_missing;
-                segment_start_cluster = cluster.cluster as usize;
-                continue;
+        shape: &crate::core::text_shaper::SpacedShape,
+    ) -> Result<Vec<Range<usize>>, crate::core::text_engine::TextInputError> {
+        use crate::core::text_engine::TextInputError;
+        let mut ranges: Vec<_> = shape.clusters.iter().map(|c| c.source.clone()).collect();
+        ranges.sort_by_key(|r| r.start);
+        ranges.dedup();
+        let mut end = 0;
+        for range in &ranges {
+            if range.start != end || range.end <= range.start || text.get(range.clone()).is_none() {
+                return Err(TextInputError::PositionOverflow);
             }
-
-            if is_missing != in_missing_segment {
-                // Segment boundary - emit previous segment
-                let segment_end_cluster = cluster.cluster as usize;
-                let segment_text = &text[segment_start_cluster..segment_end_cluster];
-                let segment_clusters = &clusters[current_start_idx..idx];
-
-                if !segment_text.is_empty() {
-                    let run = if in_missing_segment {
-                        // Missing glyphs - try fallback
-                        Self::create_fallback_run(
-                            segment_text,
-                            text_offset + segment_start_cluster,
-                            text_offset + segment_end_cluster,
-                            style,
-                            font_manager,
-                            resolver,
-                            params,
-                        )
-                    } else {
-                        // Normal glyphs - use primary font
-                        Self::create_run_from_clusters(
-                            text_offset + segment_start_cluster,
-                            text_offset + segment_end_cluster,
-                            segment_clusters,
-                            style,
-                            primary_font_id,
-                            params,
-                        )
-                    };
-
-                    if let Some(r) = run {
-                        runs.push(r);
-                    }
-                }
-
-                current_start_idx = idx;
-                segment_start_cluster = cluster.cluster as usize;
-                in_missing_segment = is_missing;
-            }
+            end = range.end;
         }
-
-        // Emit final segment
-        if current_start_idx < clusters.len() {
-            let segment_text = &text[segment_start_cluster..];
-            let segment_clusters = &clusters[current_start_idx..];
-
-            if !segment_text.is_empty() {
-                let run = if in_missing_segment {
-                    Self::create_fallback_run(
-                        segment_text,
-                        text_offset + segment_start_cluster,
-                        text_offset + text.len(),
-                        style,
-                        font_manager,
-                        resolver,
-                        params,
-                    )
-                } else {
-                    Self::create_run_from_clusters(
-                        text_offset + segment_start_cluster,
-                        text_offset + text.len(),
-                        segment_clusters,
-                        style,
-                        primary_font_id,
-                        params,
-                    )
-                };
-
-                if let Some(r) = run {
-                    runs.push(r);
-                }
-            }
-        }
-
-        // If no runs were created, create a single run with primary font
-        if runs.is_empty() && !clusters.is_empty() {
-            let glyphs: Vec<ShapedGlyph> = clusters
+        let starts: std::collections::HashSet<_> = ranges.iter().map(|range| range.start).collect();
+        if end != text.len()
+            || shape
+                .glyphs
                 .iter()
-                .map(|c| ShapedGlyph::from_cluster(c, params.scale))
-                .collect();
-            let width: f32 = glyphs.iter().map(|g| g.advance).sum();
-            let metrics = Self::estimate_metrics(style.font_size, params);
-
-            runs.push(Run {
-                range: text_offset..text_offset + text.len(),
-                style: style.clone(),
-                font_id: primary_font_id,
-                glyphs,
-                metrics,
-                width,
-            });
+                .any(|glyph| !starts.contains(&(glyph.cluster as usize)))
+        {
+            return Err(TextInputError::UnsupportedTypography);
         }
-
-        runs
+        Ok(ranges)
     }
 
-    /// Create a run from shaped clusters.
-    fn create_run_from_clusters(
-        range_start: usize,
-        range_end: usize,
-        clusters: &[ShapedCluster],
+    fn catalog_run(
+        text: &str,
+        range: Range<usize>,
         style: &TextStyle,
         font_id: u64,
+        catalog: &crate::platform::font_manager::FontFaceCatalog,
         params: &LayoutParams,
-    ) -> Option<Run> {
-        if clusters.is_empty() {
-            return None;
-        }
-
-        let glyphs: Vec<ShapedGlyph> = clusters
-            .iter()
-            .map(|c| ShapedGlyph::from_cluster(c, params.scale))
-            .collect();
-        let width: f32 = glyphs.iter().map(|g| g.advance).sum();
-        let metrics = Self::estimate_metrics(style.font_size, params);
-
-        Some(Run {
-            range: range_start..range_end,
+        direction: crate::core::text_shaper::TextDirection,
+    ) -> Result<Run, crate::core::text_engine::TextInputError> {
+        use crate::core::text_engine::TextInputError;
+        let source = text
+            .get(range.clone())
+            .ok_or(TextInputError::PositionOverflow)?;
+        let face = catalog
+            .get(font_id)
+            .ok_or(TextInputError::FontUnavailable)?;
+        let shape = face.shaper.shape_with_gap_direction(
+            source,
+            style.font_size,
+            params.scale,
+            style.cluster_gap,
+            direction,
+        )?;
+        Self::catalog_shape_ranges(source, &shape)?;
+        let parsed = ttf_parser::Face::parse(face.binding.data(), 0)
+            .map_err(|_| TextInputError::FontUnavailable)?;
+        let unit = style.font_size / f32::from(parsed.units_per_em());
+        let ascent = f32::from(parsed.ascender()) * unit;
+        let descent = -f32::from(parsed.descender()) * unit;
+        let gap = f32::from(parsed.line_gap()) * unit;
+        Ok(Run {
+            range,
             style: style.clone(),
             font_id,
-            glyphs,
-            metrics,
-            width,
+            glyphs: shape
+                .glyphs
+                .iter()
+                .map(|g| ShapedGlyph::from_cluster(g, params.scale))
+                .collect(),
+            metrics: TextMetrics {
+                ascent,
+                descent,
+                line_gap: gap,
+                line_height: ascent + descent + gap,
+            },
+            width: shape.width,
         })
     }
 
-    /// Create a run using a fallback font for missing glyphs.
-    fn create_fallback_run(
+    fn catalog_runs(
         text: &str,
-        range_start: usize,
-        range_end: usize,
-        style: &TextStyle,
-        font_manager: &FontManager,
-        resolver: &FontResolver,
+        spans: &[Span],
+        origins: &[Span],
+        catalog: &crate::platform::font_manager::FontFaceCatalog,
+        default_id: Option<u64>,
         params: &LayoutParams,
-    ) -> Option<Run> {
-        // Find the first non-whitespace, non-control character for fallback lookup.
-        // This avoids picking fallback based on spaces or punctuation which might
-        // be in a script-neutral range.
-        let representative_char = text
-            .chars()
-            .find(|c| !c.is_whitespace() && !c.is_control())
-            .or_else(|| text.chars().next())?;
-
-        // Find a font that covers this character
-        let fallback =
-            resolver.find_fallback_for_char(representative_char, style.weight, style.italic)?;
-
-        // Get the loaded face for shaping
-        let loaded_face = font_manager.get_face(fallback.font_id)?;
-
-        // Shape with the fallback font
-        let clusters = loaded_face
-            .shaper
-            .shape_with_gap(text, style.font_size, params.scale, style.cluster_gap)
-            .expect("UI-TYPOGRAPHY-INPUT: paragraph fallback shaping failed")
-            .glyphs;
-
-        let glyphs: Vec<ShapedGlyph> = clusters
-            .iter()
-            .map(|c| ShapedGlyph::from_cluster(c, params.scale))
-            .collect();
-        let width: f32 = glyphs.iter().map(|g| g.advance).sum();
-        let metrics = Self::estimate_metrics(style.font_size, params);
-
-        Some(Run {
-            range: range_start..range_end,
-            style: style.clone(),
-            font_id: fallback.font_id,
-            glyphs,
-            metrics,
-            width,
-        })
+        visual: bool,
+    ) -> Result<Vec<Run>, crate::core::text_engine::TextInputError> {
+        use crate::core::text_engine::TextInputError;
+        use std::collections::HashSet;
+        let resolver = FontResolver::with_catalog(catalog);
+        let mut result = Vec::new();
+        for span in spans {
+            let source = text
+                .get(span.range.clone())
+                .ok_or(TextInputError::PositionOverflow)?;
+            if source.is_empty() {
+                continue;
+            }
+            let original = origins
+                .get(origins.partition_point(|origin| origin.range.end <= span.range.start))
+                .filter(|origin| {
+                    origin.range.start <= span.range.start && origin.range.end >= span.range.end
+                })
+                .ok_or(TextInputError::PositionOverflow)?;
+            let direction =
+                crate::core::text_shaper::TextDirection::detect(&text[original.range.clone()]);
+            let primary = if let Some(id) = default_id {
+                catalog.resolve(id, &span.style)?.binding.face().font_id()
+            } else {
+                resolver
+                    .resolve(
+                        &span.style.font_family.to_font_stack(),
+                        span.style.weight,
+                        span.style.italic,
+                    )
+                    .ok_or(TextInputError::FontUnavailable)?
+                    .font_id
+            };
+            let face = catalog
+                .get(primary)
+                .ok_or(TextInputError::FontUnavailable)?;
+            let shape = face.shaper.shape_with_gap_direction(
+                source,
+                span.style.font_size,
+                params.scale,
+                span.style.cluster_gap,
+                direction,
+            )?;
+            let ranges = Self::catalog_shape_ranges(source, &shape)?;
+            let missing_offsets: HashSet<_> = shape
+                .glyphs
+                .iter()
+                .filter(|glyph| glyph.glyph_id == 0)
+                .map(|glyph| glyph.cluster as usize)
+                .collect();
+            let missing: Vec<_> = ranges
+                .iter()
+                .map(|range| missing_offsets.contains(&range.start))
+                .collect();
+            let candidates = resolver.fallback_candidates_for_cluster(
+                source,
+                span.style.weight,
+                span.style.italic,
+            );
+            let mut rejected = vec![HashSet::new(); ranges.len()];
+            let limit = ranges
+                .len()
+                .checked_mul(candidates.len())
+                .ok_or(TextInputError::PositionOverflow)?;
+            let mut completed = None;
+            for _ in 0..=limit {
+                let mut chosen = vec![primary; ranges.len()];
+                for (i, range) in ranges.iter().enumerate() {
+                    if !missing[i] {
+                        continue;
+                    }
+                    let cluster = &source[range.clone()];
+                    for candidate in &candidates {
+                        if candidate.font_id == primary
+                            || rejected[i].contains(&candidate.font_id)
+                            || !cluster.chars().any(|ch| candidate.coverage_map.covers(ch))
+                        {
+                            continue;
+                        }
+                        let candidate_face = catalog
+                            .get(candidate.font_id)
+                            .ok_or(TextInputError::FontUnavailable)?;
+                        let trial = candidate_face.shaper.shape_with_gap_direction(
+                            cluster,
+                            span.style.font_size,
+                            params.scale,
+                            span.style.cluster_gap,
+                            direction,
+                        )?;
+                        Self::catalog_shape_ranges(cluster, &trial)?;
+                        if trial.glyphs.iter().all(|g| g.glyph_id != 0) {
+                            chosen[i] = candidate.font_id;
+                            break;
+                        }
+                    }
+                }
+                let mut runs = Vec::new();
+                let mut retry = false;
+                let mut i = 0;
+                while i < ranges.len() {
+                    let start = i;
+                    let id = chosen[i];
+                    i += 1;
+                    while i < ranges.len() && chosen[i] == id {
+                        i += 1;
+                    }
+                    let range = (span.range.start + ranges[start].start)
+                        ..(span.range.start + ranges[i - 1].end);
+                    let run = Self::catalog_run(
+                        text,
+                        range,
+                        &span.style,
+                        id,
+                        catalog,
+                        params,
+                        direction,
+                    )?;
+                    if id != primary && run.glyphs.iter().any(|g| g.glyph_id == 0) {
+                        // Each failed coalesced candidate permanently removes
+                        // one finite trial for each affected source cluster.
+                        for set in &mut rejected[start..i] {
+                            set.insert(id);
+                        }
+                        retry = true;
+                    }
+                    runs.push(run);
+                }
+                if !retry {
+                    completed = Some(runs);
+                    break;
+                }
+            }
+            let mut runs = completed.ok_or(TextInputError::UnsupportedTypography)?;
+            if visual {
+                // Restore the primary span's visual run order only after logical
+                // line breaking. Never interpret glyph ordinal as a source index.
+                let mut ranks = vec![usize::MAX; runs.len()];
+                for (rank, glyph) in shape.glyphs.iter().enumerate() {
+                    let offset = span.range.start + glyph.cluster as usize;
+                    let index = runs.partition_point(|run| run.range.end <= offset);
+                    if index < runs.len() && runs[index].range.contains(&offset) {
+                        ranks[index] = ranks[index].min(rank);
+                    }
+                }
+                let mut ordered: Vec<_> = runs.into_iter().zip(ranks).collect();
+                ordered.sort_by_key(|(_, rank)| *rank);
+                runs = ordered.into_iter().map(|(run, _)| run).collect();
+            }
+            result.extend(runs);
+        }
+        Ok(result)
     }
 
     /// Estimate text metrics from font size.
@@ -1006,85 +1077,83 @@ impl ParagraphLayoutEngine {
         }
     }
 
-    /// Find a soft break point in a run (at whitespace, cluster-aware).
-    fn find_break_in_run(run: &Run, text: &str, available_width: f32) -> Option<(Run, Run)> {
-        let run_text = &text[run.range.clone()];
-        let mut accumulated_width: f32 = 0.0;
-        let mut last_break_glyph_idx: Option<usize> = None;
-        let mut last_break_cluster: u32 = 0;
-
-        for (i, glyph) in run.glyphs.iter().enumerate() {
-            // Check if this is a break opportunity (whitespace)
-            let cluster_start = run.range.start + glyph.cluster as usize;
-            if cluster_start < text.len() {
-                let ch = run_text
-                    .get((glyph.cluster as usize)..)
-                    .and_then(|s| s.chars().next());
-                if let Some(c) = ch {
-                    if c == ' ' || c == '\t' {
-                        last_break_glyph_idx = Some(i + 1); // Break after this glyph
-                        last_break_cluster = glyph.cluster + c.len_utf8() as u32;
-                    }
-                }
-            }
-
-            accumulated_width += glyph.advance;
-
-            if accumulated_width > available_width {
-                // Exceeded width - break at last opportunity
-                if let Some(break_idx) = last_break_glyph_idx {
-                    let break_byte = run.range.start + last_break_cluster as usize;
-                    let before =
-                        Self::slice_run_by_glyphs(run, 0..break_idx, run.range.start..break_byte);
-                    let after = Self::slice_run_by_glyphs(
-                        run,
-                        break_idx..run.glyphs.len(),
-                        break_byte..run.range.end,
-                    );
-                    return Some((before, after));
-                }
-                return None;
-            }
+    /// Logical source clusters with measured advances and last visual glyph.
+    fn logical_cluster_measures(run: &Run) -> Vec<(Range<usize>, f32, usize)> {
+        let mut measures = std::collections::BTreeMap::<usize, (f32, usize)>::new();
+        for (index, glyph) in run.glyphs.iter().enumerate() {
+            let entry = measures.entry(glyph.cluster as usize).or_default();
+            entry.0 += glyph.advance;
+            entry.1 = index;
         }
-
-        None
+        let entries: Vec<_> = measures.into_iter().collect();
+        entries
+            .iter()
+            .enumerate()
+            .map(|(i, (start, (width, last)))| {
+                let end = entries.get(i + 1).map_or(run.range.len(), |e| e.0);
+                (*start..end, *width, *last)
+            })
+            .collect()
     }
 
-    /// Force a break in a run at cluster boundary when no soft break available.
-    fn force_break_in_run(run: &Run, max_width: f32) -> Option<(Run, Run)> {
-        let mut accumulated_width: f32 = 0.0;
-        let mut end = 0;
-
-        while end < run.glyphs.len() {
-            let start = end;
-            let cluster = run.glyphs[start].cluster;
-            while end < run.glyphs.len() && run.glyphs[end].cluster == cluster {
-                accumulated_width += run.glyphs[end].advance;
-                end += 1;
-            }
-            let terminal_gap = if end < run.glyphs.len() {
+    fn find_break_in_run(run: &Run, text: &str, available_width: f32) -> Option<(Run, Run)> {
+        let mut width = 0.0;
+        let mut last_visual = 0;
+        let mut soft = None;
+        for (range, advance, last) in Self::logical_cluster_measures(run) {
+            width += advance;
+            last_visual = last_visual.max(last);
+            let terminal_gap = if last_visual + 1 < run.glyphs.len() {
                 run.style.cluster_gap.value()
             } else {
                 0.0
             };
-            if accumulated_width - terminal_gap > max_width {
-                // An oversized first group stays whole; later groups start the next line.
-                let break_idx = if start == 0 { end } else { start };
-                if break_idx == run.glyphs.len() {
+            let start = run.range.start + range.start;
+            if text
+                .get(start..)
+                .and_then(|s| s.chars().next())
+                .is_some_and(|ch| ch == ' ' || ch == '\t')
+            {
+                soft = Some(run.range.start + range.end);
+            }
+            if width - terminal_gap > available_width {
+                let at = soft?;
+                if at == run.range.end {
                     return None;
                 }
-                let break_byte = run.range.start + run.glyphs[break_idx].cluster as usize;
-                let before =
-                    Self::slice_run_by_glyphs(run, 0..break_idx, run.range.start..break_byte);
-                let after = Self::slice_run_by_glyphs(
-                    run,
-                    break_idx..run.glyphs.len(),
-                    break_byte..run.range.end,
-                );
-                return Some((before, after));
+                return Some((
+                    Self::slice_run(run, run.range.start..at),
+                    Self::slice_run(run, at..run.range.end),
+                ));
             }
         }
+        None
+    }
 
+    fn force_break_in_run(run: &Run, max_width: f32) -> Option<(Run, Run)> {
+        let mut width = 0.0;
+        let mut last_visual = 0;
+        for (index, (range, advance, last)) in
+            Self::logical_cluster_measures(run).into_iter().enumerate()
+        {
+            width += advance;
+            last_visual = last_visual.max(last);
+            let terminal_gap = if last_visual + 1 < run.glyphs.len() {
+                run.style.cluster_gap.value()
+            } else {
+                0.0
+            };
+            if width - terminal_gap > max_width {
+                let at = run.range.start + if index == 0 { range.end } else { range.start };
+                if at == run.range.end {
+                    return None;
+                }
+                return Some((
+                    Self::slice_run(run, run.range.start..at),
+                    Self::slice_run(run, at..run.range.end),
+                ));
+            }
+        }
         None
     }
 
@@ -1129,49 +1198,6 @@ impl ParagraphLayoutEngine {
 
         Run {
             range,
-            style: run.style.clone(),
-            font_id: run.font_id,
-            glyphs,
-            metrics: run.metrics,
-            width,
-        }
-    }
-
-    /// Slice a run by glyph indices and byte range.
-    ///
-    /// IMPORTANT: Rebases glyph.cluster values to be relative to byte_range.start.
-    /// This ensures cluster offsets remain valid when used as indices into the sliced text.
-    fn slice_run_by_glyphs(run: &Run, glyph_range: Range<usize>, byte_range: Range<usize>) -> Run {
-        // Compute the cluster offset: how much to subtract from cluster values
-        // Original clusters are relative to run.range.start
-        // New clusters must be relative to byte_range.start
-        let cluster_offset = byte_range.start.saturating_sub(run.range.start) as u32;
-
-        let end = glyph_range.end;
-        let mut glyphs: Vec<ShapedGlyph> = run.glyphs[glyph_range]
-            .iter()
-            .map(|g| {
-                // Rebase cluster to be relative to new byte_range.start
-                ShapedGlyph {
-                    cluster: g.cluster.saturating_sub(cluster_offset),
-                    ..*g
-                }
-            })
-            .collect();
-
-        if end > 0
-            && end < run.glyphs.len()
-            && run.glyphs[end - 1].cluster != run.glyphs[end].cluster
-        {
-            if let Some(glyph) = glyphs.last_mut() {
-                glyph.advance -= run.style.cluster_gap.value();
-            }
-        }
-
-        let width = glyphs.iter().map(|g| g.advance).sum();
-
-        Run {
-            range: byte_range,
             style: run.style.clone(),
             font_id: run.font_id,
             glyphs,

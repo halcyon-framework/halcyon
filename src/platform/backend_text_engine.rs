@@ -193,6 +193,19 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         Ok((run, keys))
     }
 
+    /// HAL048: reproduce the complete run using its actual admitted face only.
+    pub(crate) fn verified_glyph_source_ranges(
+        &self,
+        run: &GlyphRun,
+    ) -> Option<Vec<std::ops::Range<usize>>> {
+        let binding = run.binding.as_ref()?;
+        let face = self.catalog.as_ref()?.get(binding.face().font_id())?;
+        if &face.binding != binding.face() {
+            return None;
+        }
+        crate::core::text_engine::glyph_source_ranges(run, Some(&face.shaper), self.scale)
+    }
+
     pub(crate) fn metrics_bound(
         &mut self,
         font_size: f32,
@@ -440,6 +453,27 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
 }
 
 impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
+    fn font_face_catalog(&self) -> Option<FontFaceCatalog> {
+        self.catalog.clone()
+    }
+
+    fn shape_bound_text(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        binding: &TextBinding,
+    ) -> Result<GlyphRun, TextInputError> {
+        self.shape_bound_with_keys(text, font_size, binding)
+            .map(|v| v.0)
+    }
+
+    fn metrics_bound_text(
+        &mut self,
+        font_size: f32,
+        binding: &TextBinding,
+    ) -> Result<TextMetrics, TextInputError> {
+        self.metrics_bound(font_size, binding)
+    }
     fn resolve_text_style(&self, style: &TextStyle) -> Result<ResolvedTextStyle, TextInputError> {
         let catalog = self
             .catalog

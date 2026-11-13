@@ -164,6 +164,8 @@ struct RequiredTextFault {
     failed_attempt: AppFrameAttemptId,
     failed_epoch: FrameEpoch,
     failure: TextRealizationFailure,
+    missing_cluster_count: usize,
+    degraded_prepared: bool,
     complete: Option<(AppFrameAttemptId, FrameEpoch)>,
     notice: Option<TextFaultNotice>,
 }
@@ -186,7 +188,18 @@ impl RequiredTextFaultGuard {
 
     fn prepared(&mut self, attempt: AppFrameAttemptId, text: SurfaceTextRealization) {
         match *text.outcome() {
-            TextRealizationOutcome::Unavailable(failure) => {
+            outcome @ (TextRealizationOutcome::Unavailable(_)
+            | TextRealizationOutcome::Degraded { .. }) => {
+                let (failure, missing_cluster_count) = match outcome {
+                    TextRealizationOutcome::Unavailable(failure) => (failure, 0),
+                    TextRealizationOutcome::Degraded {
+                        first_failure,
+                        missing_cluster_count,
+                        ..
+                    } => (first_failure, missing_cluster_count),
+                    _ => unreachable!(),
+                };
+                let degraded_prepared = text.is_prepared_for_output();
                 // INV-361-TEXT-FAULT-EXPLICIT: first allocation follows an actual refusal.
                 let fault = self
                     .faults
@@ -197,11 +210,18 @@ impl RequiredTextFaultGuard {
                         failed_attempt: attempt,
                         failed_epoch: text.frame_epoch(),
                         failure,
+                        missing_cluster_count,
+                        degraded_prepared,
                         complete: None,
                         notice: Some(TextFaultNotice::First),
                     });
-                if fault.failure != failure {
+                if fault.failure != failure
+                    || fault.missing_cluster_count != missing_cluster_count
+                    || fault.degraded_prepared != degraded_prepared
+                {
                     fault.failure = failure;
+                    fault.missing_cluster_count = missing_cluster_count;
+                    fault.degraded_prepared = degraded_prepared;
                     fault.notice = Some(TextFaultNotice::Changed);
                 }
                 fault.failed_attempt = attempt;
@@ -227,7 +247,7 @@ impl RequiredTextFaultGuard {
     pub(crate) fn refused(&self, attempt: AppFrameAttemptId, surface: SurfaceId) -> bool {
         self.faults
             .get(&surface)
-            .is_some_and(|fault| fault.failed_attempt == attempt)
+            .is_some_and(|fault| fault.failed_attempt == attempt && !fault.degraded_prepared)
     }
 
     pub(crate) fn submitted_and_presented(
@@ -278,9 +298,10 @@ impl RequiredTextFaultGuard {
             };
             // No formatted history or per-frame buffer; even a closed stderr cannot cause retries.
             let written = writeln!(writer,
-                "INV-361-TEXT-FAULT-EXPLICIT event={event} attempt={attempt:?} surface={surface:?} epoch={epoch:?} first_attempt={:?} first_epoch={:?} primitive={} glyph={:?} reason={:?}",
+                "INV-361-TEXT-FAULT-EXPLICIT event={event} attempt={attempt:?} surface={surface:?} epoch={epoch:?} first_attempt={:?} first_epoch={:?} primitive={} glyph={:?} reason={:?} disposition={} missing_clusters={}",
                 fault.first_attempt, fault.first_epoch, fault.failure.primitive_index,
-                fault.failure.glyph_index, fault.failure.reason);
+                fault.failure.glyph_index, fault.failure.reason,
+                if fault.degraded_prepared {"Degraded"} else {"Unavailable"}, fault.missing_cluster_count);
             if result.is_ok() { result = written; }
             !matches!(notice, TextFaultNotice::Recovered(..))
         });
@@ -428,8 +449,8 @@ impl AppFrameRecorder {
         assert!(
             surface
                 .text_realization
-                .is_some_and(|text| text.outcome().is_complete()),
-            "SPEC-HAL-361: output requires complete surface text preparation"
+                .is_some_and(|text| text.is_prepared_for_output()),
+            "SPEC-HAL-361: output requires qualified surface text preparation"
         );
         surface.output_produced = true;
     }
@@ -607,6 +628,33 @@ mod tests {
         let surface = SurfaceId::test_id(361);
         guard.prepared(attempt, failed_text(surface, 1, 14));
         guard.submitted_and_presented(attempt, surface);
+    }
+
+    #[test]
+    #[should_panic(expected = "INV-361-TEXT-FAULT-NO-FALSE-OUTPUT")]
+    fn frame_realization_unprepared_degraded_claim_cannot_produce_output() {
+        let mut guard = RequiredTextFaultGuard::default();
+        let attempt = AppFrameAttempts::new().next();
+        let surface = SurfaceId::test_id(361);
+        guard.prepared(
+            attempt,
+            SurfaceTextRealization::new(
+                surface,
+                FrameEpoch(1),
+                TextRealizationOutcome::Degraded {
+                    primitive_count: 1,
+                    glyph_count: 2,
+                    no_ink_glyph_count: 0,
+                    missing_cluster_count: 1,
+                    first_failure: TextRealizationFailure {
+                        primitive_index: 0,
+                        glyph_index: Some(0),
+                        reason: crate::renderer::TextRealizationFailureReason::MissingGlyph,
+                    },
+                },
+            ),
+        );
+        guard.assert_output_allowed(attempt, surface);
     }
 
     #[test]
