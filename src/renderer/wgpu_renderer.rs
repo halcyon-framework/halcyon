@@ -418,7 +418,7 @@ impl Globals {
 /// SPEC-R-020 Stage 9: Added precomputed corner zone bounds for GPU optimization
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
-struct RoundedClipUniform {
+pub(crate) struct RoundedClipUniform {
     /// Clip rectangle in logical coordinates: [x, y, width, height]
     rect_logical: [f32; 4],
     /// Corner radii in logical coordinates: [tl, tr, bl, br]
@@ -451,7 +451,7 @@ impl RoundedClipUniform {
     ///
     /// Stage 13: Inner bounds are now AA-aware, ensuring the safe zone is fully inside
     /// the 100% coverage region for all corners (accounting for smoothstep AA band).
-    fn new(rect_logical: [f32; 4], radii_logical: [f32; 4], aa: f32) -> Self {
+    pub(crate) fn new(rect_logical: [f32; 4], radii_logical: [f32; 4], aa: f32) -> Self {
         let [_x, _y, width, height] = rect_logical;
         let [tl, tr, bl, br] = radii_logical;
         let aa = aa.max(0.0); // Ensure non-negative
@@ -1329,6 +1329,7 @@ pub struct WgpuRenderer {
     shadow_index_capacity: u32,
     // SPEC-R-012-v2: Gradient pipeline
     gradient_pipeline: wgpu::RenderPipeline,
+    analytic_surface: Option<crate::renderer::pipelines::analytic_surface::AnalyticSurfacePipeline>,
     gradient_params_buffer: wgpu::Buffer,
     gradient_params_bind_group: wgpu::BindGroup,
     gradient_vertex_buffer: Option<wgpu::Buffer>,
@@ -2184,6 +2185,7 @@ impl WgpuRenderer {
             shadow_vertex_capacity: 0,
             shadow_index_capacity: 0,
             gradient_pipeline,
+            analytic_surface: None,
             gradient_params_buffer,
             gradient_params_bind_group,
             gradient_vertex_buffer: None,
@@ -2995,6 +2997,7 @@ impl WgpuRenderer {
             Self::create_rect_pipeline(&self.device, self.surface_format);
         self.rect_pipeline = rect_pipeline;
         self.rect_globals_layout = rect_globals_layout;
+        self.analytic_surface = None;
 
         // SPEC-R-020 Stage 4: Recreate rect bind groups with new layouts
         // SPEC-HAL-081B: Bind only one uniform-sized window for dynamic offset
@@ -7059,6 +7062,9 @@ impl WgpuRenderer {
         let mut global_gradient_index_offset: u32 = 0;
         let mut all_gradient_vertices: Vec<GradientVertex> = Vec::new();
         let mut all_gradient_indices: Vec<u16> = Vec::new();
+        let mut all_analytic_vertices: Vec<GradientVertex> = Vec::new();
+        let mut all_analytic_indices: Vec<u16> = Vec::new();
+        let mut all_analytic_params = Vec::new();
         // SPEC-R-022: Separate SDF rect vertex/index accumulation
         let mut global_sdf_rect_vertex_offset: u32 = 0;
         let mut global_sdf_rect_index_offset: u32 = 0;
@@ -7251,6 +7257,73 @@ impl WgpuRenderer {
 
             // SPEC-HAL-163: Build per-surface vertices/indices and adjust batch ranges
             if let Some(scene) = surface_scene {
+                let analytic_vertex_offset = all_analytic_vertices.len() as u32;
+                let analytic_index_offset = all_analytic_indices.len() as u32;
+                let mut analytic_surface_params_offsets = HashMap::new();
+                if scene.batches.iter().any(|b| {
+                    b.key.pipeline == crate::renderer::batcher::PipelineId::AnalyticSurface
+                }) {
+                    use crate::renderer::pipelines::analytic_surface::{
+                        AnalyticSurfaceParams, AnalyticSurfacePipeline, CAPACITY,
+                    };
+                    if self.analytic_surface.is_none() {
+                        self.analytic_surface = Some(AnalyticSurfacePipeline::try_new(
+                            &self.device,
+                            self.surface_format,
+                            &self.rect_globals_layout,
+                        )?);
+                    }
+                    let stride = self.analytic_surface.as_ref().unwrap().stride;
+                    for primitive in &scene.primitives {
+                        let PrimitiveData::AnalyticSurface {
+                            rect,
+                            corners,
+                            material,
+                            ancestor,
+                            ordinal,
+                        } = &primitive.data
+                        else {
+                            continue;
+                        };
+                        if all_analytic_params.len() == CAPACITY {
+                            return Err(wgpu::SurfaceError::OutOfMemory);
+                        }
+                        let slot = all_analytic_params.len() as u32;
+                        let previous =
+                            analytic_surface_params_offsets.insert(*ordinal, slot * stride);
+                        assert!(
+                            previous.is_none(),
+                            "HAL386: duplicate surface-local analytic ordinal"
+                        );
+                        all_analytic_params.push(AnalyticSurfaceParams::new(
+                            *rect,
+                            *corners,
+                            material,
+                            *ancestor,
+                            self.rounded_clip_aa_radius,
+                        ));
+                        let margin = 2.0 / scale_factor;
+                        let [x0, y0, x1, y1] = [
+                            rect.x - margin,
+                            rect.y - margin,
+                            rect.x + rect.width + margin,
+                            rect.y + rect.height + margin,
+                        ];
+                        let vertex = u16::try_from(all_analytic_vertices.len())
+                            .map_err(|_| wgpu::SurfaceError::OutOfMemory)?;
+                        all_analytic_vertices.extend(
+                            [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(GradientVertex::new),
+                        );
+                        all_analytic_indices.extend([
+                            vertex,
+                            vertex + 1,
+                            vertex + 2,
+                            vertex,
+                            vertex + 2,
+                            vertex + 3,
+                        ]);
+                    }
+                }
                 // Build vertices/indices from this surface's primitives
                 let (surf_vertices, surf_indices) =
                     self.build_buffers_from_surface_primitives(&scene.primitives, scale_factor);
@@ -7272,6 +7345,10 @@ impl WgpuRenderer {
                         crate::renderer::batcher::PipelineId::Gradient => {
                             batch.vertex_range.start += global_gradient_vertex_offset;
                             batch.index_range.start += global_gradient_index_offset;
+                        }
+                        crate::renderer::batcher::PipelineId::AnalyticSurface => {
+                            batch.vertex_range.start += analytic_vertex_offset;
+                            batch.index_range.start += analytic_index_offset;
                         }
                         crate::renderer::batcher::PipelineId::ColorPickerSv => {
                             batch.vertex_range.start += global_color_picker_sv_vertex_offset;
@@ -7495,6 +7572,7 @@ impl WgpuRenderer {
                         rounded_clip_offsets,
                         shadow_params_offsets,
                         gradient_params_offsets: surface_gradient_params_offsets,
+                        analytic_surface_params_offsets,
                         color_picker_sv_params_offsets,
                         radial_gauge_params_offsets,
                     },
@@ -7528,6 +7606,7 @@ impl WgpuRenderer {
                         rounded_clip_offsets: HashMap::new(),
                         shadow_params_offsets: HashMap::new(),
                         gradient_params_offsets: HashMap::new(),
+                        analytic_surface_params_offsets: HashMap::new(),
                         color_picker_sv_params_offsets: HashMap::new(),
                         radial_gauge_params_offsets: HashMap::new(),
                     },
@@ -7696,6 +7775,26 @@ impl WgpuRenderer {
 
         // SPEC-R-012-v2: Upload gradient geometry to dedicated GPU buffers
         self.update_gradient_gpu_buffers(&all_gradient_vertices, &all_gradient_indices);
+        if !all_analytic_params.is_empty() {
+            let resources = self
+                .analytic_surface
+                .as_ref()
+                .expect("HAL386: admitted analytic resources");
+            let (params, vertices, indices, stride) = (
+                resources.params.clone(),
+                resources.vertices.clone(),
+                resources.indices.clone(),
+                resources.stride as usize,
+            );
+            let mut bytes = vec![0u8; stride * all_analytic_params.len()];
+            for (slot, value) in all_analytic_params.iter().enumerate() {
+                bytes[slot * stride..slot * stride + 384]
+                    .copy_from_slice(bytemuck::bytes_of(value));
+            }
+            self.stage_buffer_upload(params, 0, &bytes);
+            self.stage_buffer_upload(vertices, 0, bytemuck::cast_slice(&all_analytic_vertices));
+            self.stage_buffer_upload(indices, 0, bytemuck::cast_slice(&all_analytic_indices));
+        }
 
         // SPEC-HAL-272: Upload ColorPicker SV geometry to dedicated GPU buffers
         self.update_color_picker_sv_gpu_buffers(
@@ -7859,6 +7958,7 @@ impl WgpuRenderer {
                 PrimitiveData::LocalAmbientGlow { .. } => {}
                 PrimitiveData::Shadow { .. } => {} // SPEC-R-013-v2: separate shadow buffers
                 PrimitiveData::GradientRect { .. } => {} // SPEC-R-012-v2: separate gradient buffers
+                PrimitiveData::AnalyticSurface { .. } => {} // HAL386: dedicated bounded buffers
                 PrimitiveData::ColorPickerSv { .. } => {} // SPEC-HAL-272: separate SV buffers
                 PrimitiveData::RadialGauge { .. } => {} // SPEC-HAL-278: separate radial gauge buffers
                 PrimitiveData::SdfRect { .. } => {}     // SPEC-R-022: separate SDF rect buffers
@@ -8032,6 +8132,7 @@ impl WgpuRenderer {
             rounded_clip_offsets: &surface_compiled.rounded_clip_offsets,
             shadow_params_offsets: &surface_compiled.shadow_params_offsets,
             gradient_params_offsets: &surface_compiled.gradient_params_offsets,
+            analytic_surface_params_offsets: &surface_compiled.analytic_surface_params_offsets,
             color_picker_sv_params_offsets: &surface_compiled.color_picker_sv_params_offsets,
             radial_gauge_params_offsets: &surface_compiled.radial_gauge_params_offsets,
             text_quads: &surface_compiled.text_quads,
@@ -8052,6 +8153,11 @@ impl WgpuRenderer {
             shadow_params_bind_group: &self.shadow_params_bind_group,
             gradient_pipeline: &self.gradient_pipeline,
             gradient_params_bind_group: &self.gradient_params_bind_group,
+            analytic_surface_pipeline: self.analytic_surface.as_ref().map(|r| &r.pipeline),
+            analytic_surface_params_bind_group: self
+                .analytic_surface
+                .as_ref()
+                .map(|r| &r.bind_group),
             color_picker_sv_pipeline: &self.color_picker_sv_pipeline,
             color_picker_sv_params_bind_group: &self.color_picker_sv_params_bind_group,
             radial_gauge_pipeline: &self.radial_gauge_pipeline,
@@ -8075,6 +8181,8 @@ impl WgpuRenderer {
             shadow_index_buffer: self.shadow_index_buffer.as_ref(),
             gradient_vertex_buffer: self.gradient_vertex_buffer.as_ref(),
             gradient_index_buffer: self.gradient_index_buffer.as_ref(),
+            analytic_surface_vertex_buffer: self.analytic_surface.as_ref().map(|r| &r.vertices),
+            analytic_surface_index_buffer: self.analytic_surface.as_ref().map(|r| &r.indices),
             color_picker_sv_vertex_buffer: self.color_picker_sv_vertex_buffer.as_ref(),
             color_picker_sv_index_buffer: self.color_picker_sv_index_buffer.as_ref(),
             radial_gauge_vertex_buffer: self.radial_gauge_vertex_buffer.as_ref(),

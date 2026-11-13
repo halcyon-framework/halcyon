@@ -4625,6 +4625,7 @@ impl MainAffordanceEligibility {
                 SceneNode::Polyline(n) => n.z_index,
                 SceneNode::LuminousContour(n) => n.z_index(),
                 SceneNode::LocalAmbientGlow(n) => n.z_index(),
+                SceneNode::AnalyticSurface(n) => n.z_index(),
                 SceneNode::Path(n) => n.z_index,
                 SceneNode::Shadow(n) => n.z_index,
                 SceneNode::GradientRect(n) => n.z_index,

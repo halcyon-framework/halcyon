@@ -39,6 +39,25 @@ use std::marker::PhantomData;
 /// HAL-388: final composed-scene admission, before any GPU Compile/acquisition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DrawPlanBuildError {
+    UnsupportedAnalyticSurfaceClip {
+        surface_id: SurfaceId,
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+        rounded_clip_depth: usize,
+    },
+    InvalidAnalyticSurfaceClip {
+        surface_id: SurfaceId,
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+        rounded_clip_depth: usize,
+    },
+    InvalidAnalyticSurfaceTarget {
+        surface_id: SurfaceId,
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+    },
+    AnalyticSurfaceCapacityExceeded {
+        surface_id: SurfaceId,
+        limit: usize,
+        requested: usize,
+    },
     UnsupportedLocalAmbientGlowClip {
         surface_id: SurfaceId,
         node_key: Option<crate::core::scene_identity::SceneNodeKey>,
@@ -151,6 +170,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         F: Fn(SurfaceId) -> f32,
     {
         let mut surface_data = HashMap::new();
+        let mut analytic_count = 0usize;
 
         // SPEC-HAL-163: Process each surface's scene independently
         // INV-SCENE-001: Each surface has exactly one SceneGraph
@@ -207,6 +227,39 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         rounded_clip_depth: refusal.rounded_clip_depth,
                     });
                 }
+                if let Some(refusal) = self.batcher.analytic_surface_refusal() {
+                    use crate::renderer::batcher::AnalyticSurfaceRefusal;
+                    return Err(match refusal {
+                        AnalyticSurfaceRefusal::UnsupportedClip { node_key, depth } => {
+                            DrawPlanBuildError::UnsupportedAnalyticSurfaceClip {
+                                surface_id,
+                                node_key,
+                                rounded_clip_depth: depth,
+                            }
+                        }
+                        AnalyticSurfaceRefusal::InvalidClip { node_key, depth } => {
+                            DrawPlanBuildError::InvalidAnalyticSurfaceClip {
+                                surface_id,
+                                node_key,
+                                rounded_clip_depth: depth,
+                            }
+                        }
+                        AnalyticSurfaceRefusal::InvalidTarget { node_key } => {
+                            DrawPlanBuildError::InvalidAnalyticSurfaceTarget {
+                                surface_id,
+                                node_key,
+                            }
+                        }
+                    });
+                }
+                analytic_count += self.batcher.analytic_surface_count();
+                if analytic_count > 512 {
+                    return Err(DrawPlanBuildError::AnalyticSurfaceCapacityExceeded {
+                        surface_id,
+                        limit: 512,
+                        requested: analytic_count,
+                    });
+                }
                 let frame_batches = self.batcher.build_batches();
 
                 let primitives = self.batcher.primitives().to_vec();
@@ -254,6 +307,251 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
 impl<P: Contract> Default for DrawPlanBuilder<P> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod analytic_surface_tests {
+    use super::*;
+    use crate::compositor::Compositor;
+    use crate::core::math::RectF;
+    use crate::core::paint::{RoundedCorners as PaintCorners, analytic_surface_tests::fixture};
+    use crate::core::scene::{RoundedCorners, SceneBuilder, SceneNode};
+    use crate::core::scene_identity::SceneNodeKey;
+    use crate::renderer::batcher::PrimitiveData;
+    use std::sync::Arc;
+
+    #[test]
+    fn analytic_surface_retained_raw_clip_refusal_and_recovery() {
+        let key = Some(SceneNodeKey::new(386));
+        let mut leaf = SceneBuilder::new();
+        leaf.push_analytic_surface(
+            RectF::new(0.0, 0.0, 90.0, 80.0),
+            PaintCorners::uniform(12.0),
+            &fixture(1.0, 0.2, 0.6),
+            10,
+            key,
+        )
+        .unwrap();
+        let local: Arc<[SceneNode]> = Arc::from(leaf.build().root);
+        let original = local.clone();
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let mut build = DrawPlanBuilder::new();
+        let mut cache = MeshCache::new();
+        for (inner_radius, outer_radius) in [(0.0, 12.0), (4.0, 12.0), (0.0, 0.0), (0.0, 12.0)] {
+            let mut scene = SceneBuilder::new();
+            scene.begin_clip(
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                Some(RoundedCorners::uniform(outer_radius)),
+            );
+            scene.begin_clip(
+                RectF::new(7.0, 9.0, 80.0, 70.0),
+                Some(RoundedCorners::uniform(inner_radius)),
+            );
+            scene.push_retained_fragment(local.clone());
+            scene.end_clip();
+            scene.end_clip();
+            let result = build.build_multi(
+                &HashMap::from([(id, scene.build())]),
+                compositor.snapshot_multi(),
+                &mut cache,
+                |_| 1.0,
+                0,
+            );
+            if inner_radius > 0.0 {
+                assert!(
+                    matches!(result,Err(DrawPlanBuildError::UnsupportedAnalyticSurfaceClip { surface_id,node_key,rounded_clip_depth:2 }) if surface_id==id && node_key==key)
+                );
+            } else {
+                let plan = result.unwrap();
+                let primitive = &plan.surface_scene(id).unwrap().primitives[0];
+                let PrimitiveData::AnalyticSurface {
+                    ancestor, ordinal, ..
+                } = &primitive.data
+                else {
+                    panic!("analytic primitive")
+                };
+                assert_eq!(*ordinal, 1);
+                assert_eq!(primitive.clip_state.rect, RectF::new(7.0, 9.0, 80.0, 70.0));
+                assert_eq!(
+                    *ancestor,
+                    if outer_radius > 0.0 {
+                        Some((RectF::new(0.0, 0.0, 100.0, 100.0), [12.0; 4]))
+                    } else {
+                        None
+                    }
+                );
+            }
+            assert!(Arc::ptr_eq(&local, &original));
+        }
+        for radius in [-1.0, f32::NAN, f32::INFINITY, 51.0] {
+            let mut scene = SceneBuilder::new();
+            scene.begin_clip(
+                RectF::new(0.0, 0.0, 100.0, 100.0),
+                Some(RoundedCorners::uniform(radius)),
+            );
+            scene.push_retained_fragment(local.clone());
+            scene.end_clip();
+            assert!(matches!(
+                build.build_multi(
+                    &HashMap::from([(id, scene.build())]),
+                    compositor.snapshot_multi(),
+                    &mut cache,
+                    |_| 1.0,
+                    0
+                ),
+                Err(DrawPlanBuildError::InvalidAnalyticSurfaceClip {
+                    rounded_clip_depth: 1,
+                    ..
+                })
+            ));
+        }
+        for raw in [
+            RectF::new(f32::NAN, 0.0, 100.0, 100.0),
+            RectF::new(0.0, 0.0, f32::INFINITY, 100.0),
+        ] {
+            // Exercise the final composed boundary directly. SceneBuilder's
+            // earlier finite-input programming guard remains independently intact.
+            let mut scene = crate::core::scene::SceneGraph::new();
+            scene
+                .root
+                .push(SceneNode::Clip(crate::core::scene::ClipNode {
+                    rect: raw,
+                    rounded: Some(RoundedCorners::uniform(12.0)),
+                    children: local.to_vec(),
+                    z_index: 0,
+                    key: None,
+                }));
+            assert!(matches!(
+                build.build_multi(
+                    &HashMap::from([(id, scene)]),
+                    compositor.snapshot_multi(),
+                    &mut cache,
+                    |_| 1.0,
+                    0
+                ),
+                Err(DrawPlanBuildError::InvalidAnalyticSurfaceClip {
+                    rounded_clip_depth: 1,
+                    ..
+                })
+            ));
+        }
+        let mut scene = SceneBuilder::new();
+        scene.push_retained_fragment(local.clone());
+        let scenes = HashMap::from([(id, scene.build())]);
+        for scale in [f32::NAN, 0.0, 0.249, 8.01, f32::INFINITY] {
+            assert!(matches!(
+                build.build_multi(
+                    &scenes,
+                    compositor.snapshot_multi(),
+                    &mut cache,
+                    |_| scale,
+                    0
+                ),
+                Err(DrawPlanBuildError::InvalidAnalyticSurfaceTarget { .. })
+            ));
+        }
+        for scale in [0.25, 1.0, 8.0] {
+            assert!(
+                build
+                    .build_multi(
+                        &scenes,
+                        compositor.snapshot_multi(),
+                        &mut cache,
+                        |_| scale,
+                        0
+                    )
+                    .is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn analytic_surface_capacity_and_surface_local_identity() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 100.0, 100.0));
+        let first =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let second =
+            compositor.create_surface(1, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let material = fixture(1.0, 0.2, 0.6);
+        let scene = |count| {
+            let mut b = SceneBuilder::new();
+            for i in 0..count {
+                b.push_analytic_surface(
+                    RectF::new(10.0, 10.0, 50.0, 40.0),
+                    PaintCorners::uniform(8.0),
+                    &material,
+                    i,
+                    None,
+                )
+                .unwrap();
+            }
+            b.build()
+        };
+        let mut build = DrawPlanBuilder::new();
+        let mut cache = MeshCache::new();
+        let plan = build
+            .build_multi(
+                &HashMap::from([(first, scene(256)), (second, scene(256))]),
+                compositor.snapshot_multi(),
+                &mut cache,
+                |_| 1.0,
+                0,
+            )
+            .unwrap();
+        for id in [first, second] {
+            let data = plan.surface_scene(id).unwrap();
+            assert_eq!(data.primitives.len(), 256);
+            for (i, p) in data.primitives.iter().enumerate() {
+                assert_eq!(p.key.texture_id, Some(i as u64 + 1));
+                assert_eq!(p.key.image_generation, None);
+                assert_eq!(p.key.shape_type_id, None);
+            }
+        }
+        assert!(matches!(
+            build.build_multi(
+                &HashMap::from([(first, scene(256)), (second, scene(257))]),
+                compositor.snapshot_multi(),
+                &mut cache,
+                |_| 1.0,
+                0
+            ),
+            Err(DrawPlanBuildError::AnalyticSurfaceCapacityExceeded {
+                limit: 512,
+                requested: 513,
+                ..
+            })
+        ));
+        assert!(matches!(
+            build.build_multi(
+                &HashMap::from([(first, scene(513))]),
+                compositor.snapshot_multi(),
+                &mut cache,
+                |_| 1.0,
+                0
+            ),
+            Err(DrawPlanBuildError::AnalyticSurfaceCapacityExceeded {
+                limit: 512,
+                requested: 513,
+                ..
+            })
+        ));
+        assert!(
+            build
+                .build_multi(
+                    &HashMap::from([(first, scene(0))]),
+                    compositor.snapshot_multi(),
+                    &mut cache,
+                    |_| 1.0,
+                    0
+                )
+                .unwrap()
+                .surface_scene(first)
+                .unwrap()
+                .primitives
+                .is_empty()
+        );
     }
 }
 

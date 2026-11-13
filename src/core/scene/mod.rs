@@ -492,6 +492,7 @@ pub enum SceneNode {
     /// SPEC-HAL-358: Explicit luminous line/polyline contour.
     LuminousContour(LuminousContourNode),
     LocalAmbientGlow(LocalAmbientGlowNode),
+    AnalyticSurface(AnalyticSurfaceNode),
     // SPEC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
     /// Arbitrary vector path (filled)
     Path(PathNode),
@@ -539,6 +540,7 @@ impl SceneNode {
             SceneNode::Polyline(n) => n.key,
             SceneNode::LuminousContour(n) => n.key,
             SceneNode::LocalAmbientGlow(n) => n.key,
+            SceneNode::AnalyticSurface(n) => n.key,
             SceneNode::Path(n) => n.key,
             SceneNode::ScrollbarV(n) => n.key,
             SceneNode::ScrollbarH(n) => n.key,
@@ -570,6 +572,7 @@ impl SceneNode {
             SceneNode::Polyline(_) => SceneNodeKind::Polyline,
             SceneNode::LuminousContour(_) => SceneNodeKind::LuminousContour,
             SceneNode::LocalAmbientGlow(_) => SceneNodeKind::LocalAmbientGlow,
+            SceneNode::AnalyticSurface(_) => SceneNodeKind::AnalyticSurface,
             SceneNode::Path(_) => SceneNodeKind::Path,
             SceneNode::ScrollbarV(_) => SceneNodeKind::ScrollbarV,
             SceneNode::ScrollbarH(_) => SceneNodeKind::ScrollbarH,
@@ -1082,6 +1085,33 @@ impl PolylineNode {
     pub fn with_z_index(mut self, z_index: ZIndex) -> Self {
         self.z_index = z_index;
         self
+    }
+}
+
+/// HAL386/389: checked material and component-owned geometry, without GPU resources.
+#[derive(Debug, Clone)]
+pub struct AnalyticSurfaceNode {
+    rect: RectF,
+    corners: paint::RoundedCorners,
+    material: paint::SurfaceAnalytic,
+    z_index: ZIndex,
+    key: Option<SceneNodeKey>,
+}
+impl AnalyticSurfaceNode {
+    pub const fn rect(&self) -> RectF {
+        self.rect
+    }
+    pub const fn corners(&self) -> paint::RoundedCorners {
+        self.corners
+    }
+    pub fn material(&self) -> &paint::SurfaceAnalytic {
+        &self.material
+    }
+    pub const fn z_index(&self) -> ZIndex {
+        self.z_index
+    }
+    pub const fn key(&self) -> Option<SceneNodeKey> {
+        self.key
     }
 }
 
@@ -2149,6 +2179,31 @@ impl SceneBuilder {
         }));
     }
 
+    /// HAL386: final clip and target admission belongs to the composed CPU Build.
+    pub fn push_analytic_surface(
+        &mut self,
+        rect: RectF,
+        corners: paint::RoundedCorners,
+        material: &paint::SurfaceAnalytic,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), paint::AnalyticSurfaceError> {
+        if !material.validate_geometry(rect, corners)? {
+            return Ok(());
+        }
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+        self.nodes
+            .push(SceneNode::AnalyticSurface(AnalyticSurfaceNode {
+                rect,
+                corners,
+                material: material.clone(),
+                z_index,
+                key,
+            }));
+        Ok(())
+    }
+
     /// HAL-388: local optics admission; final inherited clips are checked at Build.
     pub fn push_local_ambient_glow(
         &mut self,
@@ -2768,6 +2823,17 @@ impl PaintSink for SceneBuilder {
         key: Option<SceneNodeKey>,
     ) -> Result<(), paint::LocalAmbientGlowError> {
         SceneBuilder::push_local_ambient_glow(self, rect, appearance, z_index, key)
+    }
+
+    fn push_analytic_surface(
+        &mut self,
+        rect: RectF,
+        corners: paint::RoundedCorners,
+        material: &paint::SurfaceAnalytic,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), paint::AnalyticSurfaceError> {
+        SceneBuilder::push_analytic_surface(self, rect, corners, material, z_index, key)
     }
     fn begin_control_subtree_member(&mut self, member: paint::ControlSubtreeMember) {
         self.control_subtree_stack.push((member, self.nodes.len()));

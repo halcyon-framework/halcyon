@@ -97,6 +97,7 @@ impl RenderGraph {
                     rounded_clip_offsets: draw_data.rounded_clip_offsets,
                     shadow_params_offsets: draw_data.shadow_params_offsets,
                     gradient_params_offsets: draw_data.gradient_params_offsets,
+                    analytic_surface_params_offsets: draw_data.analytic_surface_params_offsets,
                     color_picker_sv_params_offsets: draw_data.color_picker_sv_params_offsets,
                     radial_gauge_params_offsets: draw_data.radial_gauge_params_offsets,
                     text_quads: draw_data.text_quads,
@@ -112,6 +113,9 @@ impl RenderGraph {
                     shadow_params_bind_group: render_resources.shadow_params_bind_group,
                     gradient_pipeline: render_resources.gradient_pipeline,
                     gradient_params_bind_group: render_resources.gradient_params_bind_group,
+                    analytic_surface_pipeline: render_resources.analytic_surface_pipeline,
+                    analytic_surface_params_bind_group: render_resources
+                        .analytic_surface_params_bind_group,
                     color_picker_sv_pipeline: render_resources.color_picker_sv_pipeline,
                     color_picker_sv_params_bind_group: render_resources
                         .color_picker_sv_params_bind_group,

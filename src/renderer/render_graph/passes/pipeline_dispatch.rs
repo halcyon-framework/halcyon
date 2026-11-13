@@ -128,6 +128,35 @@ fn encode_batch<'a>(
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
             }
         }
+        PipelineId::AnalyticSurface => {
+            let (Some(pipeline), Some(params), Some(vb), Some(ib)) = (
+                render_resources.analytic_surface_pipeline,
+                render_resources.analytic_surface_params_bind_group,
+                buffers.analytic_surface_vertex_buffer,
+                buffers.analytic_surface_index_buffer,
+            ) else {
+                panic!("HAL386: admitted analytic resources missing during Execute")
+            };
+            if state.current_pipeline != Some(PipelineId::AnalyticSurface) {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, vb.slice(..));
+                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                pass.set_bind_group(
+                    0,
+                    render_resources.rect_globals_bind_group,
+                    &[target.globals_offset],
+                );
+                state.current_pipeline = Some(PipelineId::AnalyticSurface);
+            }
+            let ordinal = batch.key.texture_id.expect("HAL386: analytic ordinal");
+            let offset = draw_data
+                .analytic_surface_params_offsets
+                .get(&ordinal)
+                .expect("HAL386: actual surface/ordinal must have a prepared slot");
+            pass.set_bind_group(1, params, &[*offset]);
+            pass.set_scissor_rect(sx, sy, sw, sh);
+            pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
+        }
         PipelineId::ColorPickerSv => {
             if let (Some(vb), Some(ib)) = (
                 buffers.color_picker_sv_vertex_buffer,

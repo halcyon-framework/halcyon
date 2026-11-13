@@ -994,6 +994,284 @@ impl SurfaceGradient {
     }
 }
 
+/// HAL386/389: a finite, immutable light basis for the direct analytic face.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnalyticSurfaceLight {
+    direction: [f32; 3],
+    color: Color,
+    strength: f32,
+    center_uv: crate::core::math::Point,
+    radii_uv: crate::core::math::Point,
+    rotation: crate::core::math::Point,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnalyticSurfaceError {
+    NonFiniteInput,
+    InvalidBaseGradient,
+    InvalidLight,
+    InvalidParameters,
+    InvalidRim,
+    InvalidGeometry,
+    UnsupportedPaintSink,
+}
+impl fmt::Display for AnalyticSurfaceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HAL386 analytic surface refused: {self:?}")
+    }
+}
+impl std::error::Error for AnalyticSurfaceError {}
+
+fn analytic_unit_color(c: Color) -> bool {
+    [c.r, c.g, c.b, c.a]
+        .into_iter()
+        .all(|v| (0.0..=1.0).contains(&v))
+}
+
+impl AnalyticSurfaceLight {
+    pub fn try_new(
+        direction: [f32; 3],
+        color: Color,
+        strength: f32,
+        center_uv: crate::core::math::Point,
+        radii_uv: crate::core::math::Point,
+        rotation_cos_sin: crate::core::math::Point,
+    ) -> Result<Self, AnalyticSurfaceError> {
+        let values = [
+            direction[0],
+            direction[1],
+            direction[2],
+            color.r,
+            color.g,
+            color.b,
+            color.a,
+            strength,
+            center_uv.x,
+            center_uv.y,
+            radii_uv.x,
+            radii_uv.y,
+            rotation_cos_sin.x,
+            rotation_cos_sin.y,
+        ];
+        if !values.into_iter().all(f32::is_finite) {
+            return Err(AnalyticSurfaceError::NonFiniteInput);
+        }
+        let length2 = direction.iter().map(|v| v * v).sum::<f32>();
+        let rotation2 =
+            rotation_cos_sin.x * rotation_cos_sin.x + rotation_cos_sin.y * rotation_cos_sin.y;
+        if direction[2] <= 0.0
+            || (length2 - 1.0).abs() > 0.0001
+            || (rotation2 - 1.0).abs() > 0.0001
+            || !length2.is_finite()
+            || !rotation2.is_finite()
+            || !analytic_unit_color(color)
+            || color.a != 1.0
+            || !(0.0..=1.0).contains(&strength)
+            || ![center_uv.x, center_uv.y]
+                .into_iter()
+                .all(|v| (0.0..=1.0).contains(&v))
+            || ![radii_uv.x, radii_uv.y]
+                .into_iter()
+                .all(|v| (0.02..=2.0).contains(&v))
+        {
+            return Err(AnalyticSurfaceError::InvalidLight);
+        }
+        let length = length2.sqrt();
+        let rotation_length = rotation2.sqrt();
+        Ok(Self {
+            direction: direction.map(|v| v / length),
+            color,
+            strength,
+            center_uv,
+            radii_uv,
+            rotation: crate::core::math::Point::new(
+                rotation_cos_sin.x / rotation_length,
+                rotation_cos_sin.y / rotation_length,
+            ),
+        })
+    }
+    pub const fn direction(self) -> [f32; 3] {
+        self.direction
+    }
+    pub const fn color(self) -> Color {
+        self.color
+    }
+    pub const fn strength(self) -> f32 {
+        self.strength
+    }
+    pub const fn center_uv(self) -> crate::core::math::Point {
+        self.center_uv
+    }
+    pub const fn radii_uv(self) -> crate::core::math::Point {
+        self.radii_uv
+    }
+    pub const fn rotation_cos_sin(self) -> crate::core::math::Point {
+        self.rotation
+    }
+}
+
+/// Input record; only SurfaceAnalytic's checked constructor admits it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SmokedGlassParameters {
+    pub opacity: f32,
+    pub bevel_width: f32,
+    pub bevel_slope: f32,
+    pub roughness: f32,
+    pub ambient_strength: f32,
+    pub diffuse_strength: f32,
+    pub specular_strength: f32,
+    pub max_interior_uplift: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceRimLight {
+    color: Color,
+    strength: f32,
+}
+impl SurfaceRimLight {
+    pub fn try_new(color: Color, strength: f32) -> Result<Self, AnalyticSurfaceError> {
+        if ![color.r, color.g, color.b, color.a, strength]
+            .into_iter()
+            .all(f32::is_finite)
+        {
+            return Err(AnalyticSurfaceError::NonFiniteInput);
+        }
+        if !analytic_unit_color(color) || !(0.0..=0.20).contains(&strength) {
+            return Err(AnalyticSurfaceError::InvalidRim);
+        }
+        Ok(Self { color, strength })
+    }
+    pub const fn color(self) -> Color {
+        self.color
+    }
+    pub const fn strength(self) -> f32 {
+        self.strength
+    }
+}
+
+/// HAL386 section8. Geometry, target, inherited clip and scheduling are not material state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceAnalytic {
+    base: SurfaceGradient,
+    lights: [AnalyticSurfaceLight; 2],
+    parameters: SmokedGlassParameters,
+    rim: Option<SurfaceRimLight>,
+}
+impl SurfaceAnalytic {
+    pub fn try_smoked_glass(
+        base: SurfaceGradient,
+        lights: [AnalyticSurfaceLight; 2],
+        parameters: SmokedGlassParameters,
+        rim: Option<SurfaceRimLight>,
+    ) -> Result<Self, AnalyticSurfaceError> {
+        let d = base.definition();
+        if d.kind != GradientKind::Linear
+            || d.stops.len() != 3
+            || d.stops
+                .iter()
+                .zip([0.0, 0.30_f32, 1.0])
+                .any(|(s, t)| s.offset != t || s.color.a != 1.0 || !analytic_unit_color(s.color))
+            || (d.p1.0 - d.p0.0).powi(2) + (d.p1.1 - d.p0.1).powi(2) <= 0.0001
+        {
+            return Err(AnalyticSurfaceError::InvalidBaseGradient);
+        }
+        let p = parameters;
+        if ![
+            p.opacity,
+            p.bevel_width,
+            p.bevel_slope,
+            p.roughness,
+            p.ambient_strength,
+            p.diffuse_strength,
+            p.specular_strength,
+            p.max_interior_uplift,
+        ]
+        .into_iter()
+        .all(f32::is_finite)
+        {
+            return Err(AnalyticSurfaceError::NonFiniteInput);
+        }
+        if !(0.0..=1.0).contains(&p.opacity)
+            || !(p.bevel_width == 0.0 || (0.5..=4.0).contains(&p.bevel_width))
+            || !(0.0..=0.9).contains(&p.bevel_slope)
+            || !(0.04..=1.0).contains(&p.roughness)
+            || ![p.ambient_strength, p.diffuse_strength, p.specular_strength]
+                .into_iter()
+                .all(|v| (0.0..=1.0).contains(&v))
+            || !(0.0..=0.25).contains(&p.max_interior_uplift)
+            || (p.bevel_width == 0.0 && p.bevel_slope != 0.0)
+        {
+            return Err(AnalyticSurfaceError::InvalidParameters);
+        }
+        if rim.is_some_and(|r| r.strength > 0.0 && r.color.a > 0.0)
+            && (p.bevel_width == 0.0 || p.bevel_slope == 0.0)
+        {
+            return Err(AnalyticSurfaceError::InvalidRim);
+        }
+        Ok(Self {
+            base,
+            lights,
+            parameters,
+            rim,
+        })
+    }
+    pub fn base(&self) -> &SurfaceGradient {
+        &self.base
+    }
+    pub const fn lights(&self) -> [AnalyticSurfaceLight; 2] {
+        self.lights
+    }
+    pub const fn parameters(&self) -> SmokedGlassParameters {
+        self.parameters
+    }
+    pub const fn rim(&self) -> Option<SurfaceRimLight> {
+        self.rim
+    }
+
+    pub(crate) fn validate_geometry(
+        &self,
+        rect: RectF,
+        corners: RoundedCorners,
+    ) -> Result<bool, AnalyticSurfaceError> {
+        let values = [
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            rect.x + rect.width,
+            rect.y + rect.height,
+            corners.tl,
+            corners.tr,
+            corners.bl,
+            corners.br,
+        ];
+        if !values.into_iter().all(f32::is_finite) {
+            return Err(AnalyticSurfaceError::NonFiniteInput);
+        }
+        if values[..6].iter().any(|v| v.abs() > 1048576.0)
+            || [corners.tl, corners.tr, corners.bl, corners.br]
+                .into_iter()
+                .any(|v| v < 0.0)
+        {
+            return Err(AnalyticSurfaceError::InvalidGeometry);
+        }
+        if rect.width <= 0.0 || rect.height <= 0.0 || self.parameters.opacity == 0.0 {
+            return Ok(false);
+        }
+        let half = rect.width.min(rect.height) * 0.5;
+        if rect.width < 1.0
+            || rect.height < 1.0
+            || self.parameters.bevel_width > half
+            || [corners.tl, corners.tr, corners.bl, corners.br]
+                .into_iter()
+                .any(|v| v > half)
+        {
+            return Err(AnalyticSurfaceError::InvalidGeometry);
+        }
+        Ok(true)
+    }
+}
+
 /// Image fill value. The source type preserves the author's or resource owner's
 /// boundary; a registration number alone is not proof of live renderer admission.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1617,10 +1895,271 @@ mod local_ambient_glow_tests {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod analytic_surface_tests {
+    use super::*;
+    use crate::core::math::Point;
+    pub(crate) fn fixture(opacity: f32, rim: f32, direction_x: f32) -> SurfaceAnalytic {
+        let base = SurfaceGradient::new(GradientDef {
+            kind: GradientKind::Linear,
+            p0: (0.0, 0.0),
+            p1: (0.0, 1.0),
+            stops: vec![
+                ColorStop {
+                    offset: 0.0,
+                    color: Color::from_linear(0.025, 0.040, 0.065, 1.0),
+                },
+                ColorStop {
+                    offset: 0.30,
+                    color: Color::from_linear(0.010, 0.020, 0.035, 1.0),
+                },
+                ColorStop {
+                    offset: 1.0,
+                    color: Color::from_linear(0.004, 0.008, 0.014, 1.0),
+                },
+            ],
+        })
+        .unwrap();
+        let light = |x, color| {
+            AnalyticSurfaceLight::try_new(
+                [x, 0.0, 0.8],
+                color,
+                1.0,
+                Point::new(0.5, 0.5),
+                Point::new(0.8, 0.8),
+                Point::new(1.0, 0.0),
+            )
+            .unwrap()
+        };
+        SurfaceAnalytic::try_smoked_glass(
+            base,
+            [
+                light(direction_x, Color::from_linear(1.0, 0.65, 0.35, 1.0)),
+                light(-direction_x, Color::from_linear(0.20, 0.50, 1.0, 1.0)),
+            ],
+            SmokedGlassParameters {
+                opacity,
+                bevel_width: 3.0,
+                bevel_slope: 0.85,
+                roughness: 0.25,
+                ambient_strength: 0.05,
+                diffuse_strength: 0.8,
+                specular_strength: 1.0,
+                max_interior_uplift: 0.25,
+            },
+            Some(SurfaceRimLight::try_new(Color::from_linear(0.75, 0.83, 1.0, 1.0), rim).unwrap()),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn smoked_glass_checked_values_and_geometry() {
+        let m = fixture(1.0, 0.2, 0.6);
+        let rect = RectF::new(2.0, 4.0, 100.0, 60.0);
+        assert_eq!(
+            m.validate_geometry(rect, RoundedCorners::uniform(12.0)),
+            Ok(true)
+        );
+        assert_eq!(
+            fixture(0.0, 0.2, 0.6).validate_geometry(rect, RoundedCorners::uniform(12.0)),
+            Ok(false)
+        );
+        assert_eq!(
+            m.validate_geometry(
+                RectF::new(0.0, 0.0, 0.0, 60.0),
+                RoundedCorners::uniform(0.0)
+            ),
+            Ok(false)
+        );
+        for r in [
+            RectF::new(f32::NAN, 0.0, 100.0, 60.0),
+            RectF::new(0.0, 0.0, f32::INFINITY, 60.0),
+        ] {
+            assert_eq!(
+                m.validate_geometry(r, RoundedCorners::uniform(0.0)),
+                Err(AnalyticSurfaceError::NonFiniteInput)
+            );
+        }
+        for r in [
+            RectF::new(0.0, 0.0, 0.5, 10.0),
+            RectF::new(1048576.0, 0.0, 10.0, 10.0),
+        ] {
+            assert_eq!(
+                m.validate_geometry(r, RoundedCorners::uniform(0.0)),
+                Err(AnalyticSurfaceError::InvalidGeometry)
+            );
+        }
+        assert_eq!(
+            m.validate_geometry(rect, RoundedCorners::uniform(31.0)),
+            Err(AnalyticSurfaceError::InvalidGeometry)
+        );
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut p = m.parameters();
+            p.roughness = v;
+            assert!(matches!(
+                SurfaceAnalytic::try_smoked_glass(m.base().clone(), m.lights(), p, None),
+                Err(AnalyticSurfaceError::NonFiniteInput)
+            ));
+        }
+        for (field, value) in [
+            (0, -0.1),
+            (0, 1.1),
+            (1, 0.4),
+            (1, 4.1),
+            (2, 0.91),
+            (3, 0.039),
+            (3, 1.1),
+            (4, 1.1),
+            (5, -0.1),
+            (6, 1.1),
+            (7, 0.26),
+        ] {
+            let mut p = m.parameters();
+            match field {
+                0 => p.opacity = value,
+                1 => p.bevel_width = value,
+                2 => p.bevel_slope = value,
+                3 => p.roughness = value,
+                4 => p.ambient_strength = value,
+                5 => p.diffuse_strength = value,
+                6 => p.specular_strength = value,
+                _ => p.max_interior_uplift = value,
+            }
+            assert!(matches!(
+                SurfaceAnalytic::try_smoked_glass(m.base().clone(), m.lights(), p, None),
+                Err(AnalyticSurfaceError::InvalidParameters)
+            ));
+        }
+        for mutate in 0..5 {
+            let mut base = m.base().definition().clone();
+            match mutate {
+                0 => base.kind = GradientKind::Radial,
+                1 => base.stops[1].offset = 0.31,
+                2 => base.stops[1].color.a = 0.5,
+                3 => base.p1 = base.p0,
+                _ => {
+                    base.stops.pop();
+                }
+            }
+            assert!(matches!(
+                SurfaceAnalytic::try_smoked_glass(
+                    SurfaceGradient::new(base).unwrap(),
+                    m.lights(),
+                    m.parameters(),
+                    None
+                ),
+                Err(AnalyticSurfaceError::InvalidBaseGradient)
+            ));
+        }
+    }
+    #[test]
+    fn smoked_glass_light_admission_is_not_normalization_repair() {
+        let make = |direction, color, strength, center, radii, rotation| {
+            AnalyticSurfaceLight::try_new(direction, color, strength, center, radii, rotation)
+        };
+        let p = Point::new(0.5, 0.5);
+        let radii = Point::new(0.5, 0.5);
+        let rotation = Point::new(1.0, 0.0);
+        for d in [
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [2.0, 0.0, 1.0],
+            [f32::MAX, 0.0, 1.0],
+        ] {
+            assert_eq!(
+                make(d, Color::WHITE, 1.0, p, radii, rotation),
+                Err(AnalyticSurfaceError::InvalidLight)
+            );
+        }
+        assert_eq!(
+            make(
+                [0.0, 0.0, 1.0],
+                Color::WHITE,
+                1.0,
+                p,
+                Point::new(0.0, 0.5),
+                rotation
+            ),
+            Err(AnalyticSurfaceError::InvalidLight)
+        );
+        assert_eq!(
+            make(
+                [0.0, 0.0, 1.0],
+                Color::WHITE,
+                1.0,
+                p,
+                radii,
+                Point::new(0.9, 0.0)
+            ),
+            Err(AnalyticSurfaceError::InvalidLight)
+        );
+        assert_eq!(
+            make([f32::NAN, 0.0, 1.0], Color::WHITE, 1.0, p, radii, rotation),
+            Err(AnalyticSurfaceError::NonFiniteInput)
+        );
+        let light = make([0.0, 0.0, 1.00001], Color::WHITE, 0.0, p, radii, rotation).unwrap();
+        assert_eq!(light.direction(), [0.0, 0.0, 1.0]);
+    }
+    #[test]
+    fn reflective_rim_light_admission_and_zero_controls() {
+        for v in [-0.01, 0.201] {
+            assert_eq!(
+                SurfaceRimLight::try_new(Color::WHITE, v),
+                Err(AnalyticSurfaceError::InvalidRim)
+            );
+        }
+        for v in [f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                SurfaceRimLight::try_new(Color::WHITE, v),
+                Err(AnalyticSurfaceError::NonFiniteInput)
+            );
+        }
+        let m = fixture(1.0, 0.0, 0.6);
+        let mut p = m.parameters();
+        p.bevel_width = 0.0;
+        p.bevel_slope = 0.0;
+        assert!(
+            SurfaceAnalytic::try_smoked_glass(m.base().clone(), m.lights(), p, m.rim()).is_ok()
+        );
+        assert!(matches!(
+            SurfaceAnalytic::try_smoked_glass(
+                m.base().clone(),
+                m.lights(),
+                p,
+                Some(SurfaceRimLight::try_new(Color::WHITE, 0.2).unwrap())
+            ),
+            Err(AnalyticSurfaceError::InvalidRim)
+        ));
+        let mut leaf = crate::core::scene::SceneBuilder::new();
+        leaf.push_analytic_surface(
+            RectF::new(0.0, 0.0, 100.0, 60.0),
+            RoundedCorners::uniform(12.0),
+            &fixture(0.0, 0.2, 0.6),
+            1,
+            None,
+        )
+        .unwrap();
+        assert!(
+            leaf.build().root.is_empty(),
+            "zero opacity emits no SceneNode"
+        );
+    }
+}
+
 /// Scene-agnostic interface for widget painting operations.
 /// Widgets emit paint without depending directly on SceneBuilder.
 /// SceneBuilder implements this sink; unsupported sinks refuse glow explicitly.
 pub trait PaintSink {
+    /// HAL386: local geometry admission only; CPU Build qualifies final inherited clips.
+    fn push_analytic_surface(
+        &mut self,
+        _rect: RectF,
+        _corners: RoundedCorners,
+        _material: &SurfaceAnalytic,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) -> Result<(), AnalyticSurfaceError> {
+        Err(AnalyticSurfaceError::UnsupportedPaintSink)
+    }
     /// Local emission only. Final inherited-clip admission belongs to CPU Build.
     fn push_local_ambient_glow(
         &mut self,

@@ -53,6 +53,361 @@ const IMAGE_ID: u64 = 359_001;
 
 #[cfg(target_os = "macos")]
 #[test]
+fn analytic_surface_metal_reference_rim_alpha_clip_z_1x_2x() {
+    use crate::core::paint::{
+        AnalyticSurfaceLight, RoundedCorners as Corners, SurfaceAnalytic, SurfaceGradient,
+        analytic_surface_tests::fixture,
+    };
+    use crate::renderer::pipelines::analytic_surface::tests::{distance, reference};
+    let rect = RectF::new(18.0, 14.0, 112.0, 80.0);
+    let corners = Corners {
+        tl: 18.0,
+        tr: 6.0,
+        bl: 12.0,
+        br: 0.0,
+    };
+    let lit = fixture(1.0, 0.0, 0.6);
+    let mut p = lit.parameters();
+    p.ambient_strength = 0.0;
+    p.diffuse_strength = 0.0;
+    p.specular_strength = 0.0;
+    let unlit =
+        SurfaceAnalytic::try_smoked_glass(lit.base().clone(), lit.lights(), p, None).unwrap();
+    let mut cases = vec![
+        unlit,
+        lit.clone(),
+        fixture(1.0, 0.2, 0.6),
+        fixture(0.5, 0.2, 0.6),
+        fixture(1.0, 0.2, -0.6),
+        fixture(0.0, 0.2, 0.6),
+    ];
+    for color in [0.0, 1.0, 1.0e-40] {
+        let mut base = lit.base().definition().clone();
+        for stop in &mut base.stops {
+            stop.color = crate::core::paint::Color::from_linear(color, color, color, 1.0);
+        }
+        cases.push(
+            SurfaceAnalytic::try_smoked_glass(
+                SurfaceGradient::new(base).unwrap(),
+                lit.lights(),
+                lit.parameters(),
+                None,
+            )
+            .unwrap(),
+        );
+    }
+    let zero_lights = lit.lights().map(|l| {
+        AnalyticSurfaceLight::try_new(
+            l.direction(),
+            l.color(),
+            0.0,
+            l.center_uv(),
+            l.radii_uv(),
+            l.rotation_cos_sin(),
+        )
+        .unwrap()
+    });
+    cases.push(
+        SurfaceAnalytic::try_smoked_glass(
+            lit.base().clone(),
+            zero_lights,
+            lit.parameters(),
+            fixture(1.0, 0.2, 0.6).rim(),
+        )
+        .unwrap(),
+    );
+    let mut flat = lit.parameters();
+    flat.bevel_width = 0.0;
+    flat.bevel_slope = 0.0;
+    cases.push(
+        SurfaceAnalytic::try_smoked_glass(lit.base().clone(), lit.lights(), flat, None).unwrap(),
+    );
+    let directory = std::path::PathBuf::from(format!(
+        "target/evidence/hal386389-s1-20261113/gpu-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, id) =
+            setup_with_size_and_scale(160, 120, scale).expect("HAL386 requires actual Metal");
+        let gpu = renderer.gpu_resources();
+        let info = gpu.adapter.get_info();
+        let srgb = gpu.format.is_srgb();
+        assert_eq!(info.backend, wgpu::Backend::Metal);
+        println!(
+            "HAL386 GPU {:?} {} scale={scale} format={:?}; encoded RGBA8 oracle tolerance=2 codes; subnormal values quantized to this target",
+            info.backend, info.name, gpu.format
+        );
+        let width = (160.0 * scale) as usize;
+        let height = (120.0 * scale) as usize;
+        let mut outputs = Vec::new();
+        for (case, m) in cases.iter().enumerate() {
+            let mut scene = SceneBuilder::new();
+            scene
+                .push_analytic_surface(rect, corners, m, 10, None)
+                .unwrap();
+            let mut scene = scene.build();
+            scene.clear_color = Color::TRANSPARENT;
+            let pixels = render_scene_at_scale(&mut renderer, &compositor, id, scene, scale);
+            let mut compared = 0;
+            for y in 0..height {
+                for x in 0..width {
+                    let point = Point::new((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                    let (d, _) = distance(rect, corners, point);
+                    let actual = &pixels[(y * width + x) * 4..][..4];
+                    // Evaluate actual 2x2 helper-lane SDF differences, including
+                    // the max-axis ridge at a square corner. WGSL fwidth admits
+                    // fine/coarse derivatives; either complete RGBA oracle must
+                    // match, with the same two-code format tolerance, everywhere.
+                    let lane = |dx: usize, dy: usize| {
+                        distance(
+                            rect,
+                            corners,
+                            Point::new(
+                                (((x / 2) * 2 + dx) as f32 + 0.5) / scale,
+                                (((y / 2) * 2 + dy) as f32 + 0.5) / scale,
+                            ),
+                        )
+                        .0
+                    };
+                    let fine = (lane(1, y % 2) - lane(0, y % 2)).abs()
+                        + (lane(x % 2, 1) - lane(x % 2, 0)).abs();
+                    let coarse = (lane(1, 0) - lane(0, 0)).abs() + (lane(0, 1) - lane(0, 0)).abs();
+                    let error = |derivative: f64| {
+                        let expected = reference(
+                            m,
+                            rect,
+                            corners,
+                            point,
+                            derivative.max(0.5 / f64::from(scale)),
+                        );
+                        expected
+                            .into_iter()
+                            .enumerate()
+                            .map(|(channel, value)| {
+                                let encoded = if srgb && channel < 3 {
+                                    if value <= 0.0031308 {
+                                        12.92 * value
+                                    } else {
+                                        1.055 * value.powf(1.0 / 2.4) - 0.055
+                                    }
+                                } else {
+                                    value
+                                };
+                                (f64::from(actual[channel]) - 255.0 * encoded).abs()
+                            })
+                            .fold(0.0_f64, f64::max)
+                    };
+                    assert!(
+                        error(fine).min(error(coarse)) <= 2.0,
+                        "scale={scale} case={case} pixel({x},{y}) actual={actual:?} d={d} fine={fine} coarse={coarse}"
+                    );
+                    compared += 1;
+                    if d > 2.0 / f64::from(scale) || m.parameters().opacity == 0.0 {
+                        assert_eq!(actual, [0, 0, 0, 0]);
+                    }
+                    let alpha = f64::from(actual[3]) / 255.0;
+                    for c in &actual[..3] {
+                        let v = f64::from(*c) / 255.0;
+                        let linear = if srgb {
+                            if v <= 0.04045 {
+                                v / 12.92
+                            } else {
+                                ((v + 0.055) / 1.055).powf(2.4)
+                            }
+                        } else {
+                            v
+                        };
+                        assert!(
+                            linear <= alpha + 0.01,
+                            "premultiplied bound including RGBA8 quantization"
+                        );
+                    }
+                }
+            }
+            assert_eq!(compared, width * height);
+            std::fs::write(
+                directory.join(format!("analytic-{scale}x-case{case}.rgba")),
+                &pixels,
+            )
+            .unwrap();
+            outputs.push(pixels);
+        }
+        assert_ne!(
+            outputs[0], outputs[1],
+            "actual nonzero face reflection differs from plain mathematical Gradient"
+        );
+        assert_ne!(
+            outputs[1], outputs[2],
+            "independent reflective rim must be observable"
+        );
+        assert_ne!(
+            outputs[2], outputs[4],
+            "light reversal changes actual GPU output"
+        );
+        let center = ((48.0 * scale) as usize * width + (64.0 * scale) as usize) * 4;
+        assert_eq!(
+            &outputs[1][center..center + 4],
+            &outputs[2][center..center + 4],
+            "rim-off preserves fully evaluated interior S"
+        );
+        // The same original rounded ancestor survives a nested rectangular scissor
+        // and a single scroll translation. No diagnostic flag can disable this mask.
+        renderer.set_gpu_rounded_clips_enabled(false);
+        let mut scene = SceneBuilder::new();
+        scene.begin_clip(
+            RectF::new(12.0, 10.0, 120.0, 90.0),
+            Some(crate::core::scene::RoundedCorners {
+                tl: 20.0,
+                tr: 6.0,
+                bl: 14.0,
+                br: 0.0,
+            }),
+        );
+        scene.begin_scroll((7.0, 9.0));
+        scene.begin_clip(RectF::new(21.0, 21.0, 100.0, 84.0), None);
+        scene
+            .push_analytic_surface(
+                RectF::new(7.0, 9.0, 150.0, 110.0),
+                Corners::uniform(0.0),
+                &cases[2],
+                10,
+                None,
+            )
+            .unwrap();
+        scene.push_rect(
+            RectF::new(57.0, 47.0, 24.0, 20.0),
+            Color::from_hex(0x33dd77),
+            20,
+            None,
+        );
+        scene.end_clip();
+        scene.end_scroll();
+        scene.end_clip();
+        let mut scene = scene.build();
+        scene.clear_color = Color::TRANSPARENT;
+        let pixels = render_scene_at_scale(&mut renderer, &compositor, id, scene, scale);
+        for y in 0..height {
+            for x in 0..width {
+                let px = (x as f32 + 0.5) / scale;
+                let py = (y as f32 + 0.5) / scale;
+                if px < 14.0 || px >= 114.0 || py < 12.0 || py >= 96.0 {
+                    assert_eq!(
+                        &pixels[(y * width + x) * 4..][..4],
+                        [0, 0, 0, 0],
+                        "inherited rectangular intersection"
+                    );
+                }
+            }
+        }
+        let outside = ((13.0 * scale) as usize * width + (15.0 * scale) as usize) * 4;
+        assert_eq!(
+            &pixels[outside..outside + 4],
+            &[0, 0, 0, 0],
+            "original rounded mask is not erased by inner rect or diagnostic flag"
+        );
+        let edge_x = (16.0 * scale) as usize;
+        let edge_y = (16.0 * scale) as usize;
+        let point = (
+            (edge_x as f64 + 0.5) / f64::from(scale),
+            (edge_y as f64 + 0.5) / f64::from(scale),
+        );
+        let distance = (point.0 - 32.0).hypot(point.1 - 30.0);
+        let u = (distance - 20.0).clamp(0.0, 1.0);
+        let expected = 255.0 * (1.0 - u * u * (3.0 - 2.0 * u));
+        let alpha = pixels[(edge_y * width + edge_x) * 4 + 3];
+        assert!(
+            (f64::from(alpha) - expected).abs() <= 2.0,
+            "inherited rounded AA uses original geometry exactly once: {alpha} vs {expected}"
+        );
+        let at = ((45.0 * scale) as usize * width + (60.0 * scale) as usize) * 4;
+        if srgb {
+            assert_eq!(
+                &pixels[at..at + 4],
+                &[0x33, 0xdd, 0x77, 255],
+                "strict Z: later Rect covers analytic face"
+            );
+        }
+        std::fs::write(
+            directory.join(format!("analytic-{scale}x-clip-z.rgba")),
+            pixels,
+        )
+        .unwrap();
+        println!("HAL386 GPU evidence {} scale={scale}", directory.display());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn analytic_surface_parameter_slots_two_surfaces_metal() {
+    use crate::core::paint::{
+        RoundedCorners, SurfaceAnalytic, SurfaceGradient, analytic_surface_tests::fixture,
+    };
+    let (mut renderer, mut compositor, first) =
+        setup_with_size_and_scale(96, 64, 1.0).expect("real Metal");
+    let second = compositor.create_surface(1, RectF::new(0.0, 0.0, 96.0, 64.0), SceneKey::BASE);
+    renderer
+        .register_headless_render_target(second, (192, 128), 2.0)
+        .unwrap();
+    let a = fixture(1.0, 0.0, 0.6);
+    let mut base = a.base().definition().clone();
+    for stop in &mut base.stops {
+        stop.color = crate::core::paint::Color::from_linear(0.22, 0.025, 0.01, 1.0);
+    }
+    let b = SurfaceAnalytic::try_smoked_glass(
+        SurfaceGradient::new(base).unwrap(),
+        a.lights(),
+        a.parameters(),
+        None,
+    )
+    .unwrap();
+    let make = |m: &SurfaceAnalytic| {
+        let mut scene = SceneBuilder::new();
+        scene
+            .push_analytic_surface(
+                RectF::new(4.0, 4.0, 88.0, 56.0),
+                RoundedCorners::uniform(8.0),
+                m,
+                10,
+                None,
+            )
+            .unwrap();
+        let mut scene = scene.build();
+        scene.clear_color = Color::TRANSPARENT;
+        scene
+    };
+    let scenes = HashMap::from([(first, make(&a)), (second, make(&b))]);
+    let plan = DrawPlanBuilder::new()
+        .build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |id| if id == first { 1.0 } else { 2.0 },
+            0,
+        )
+        .unwrap();
+    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let offset_a = compiled.surface_data[&first].analytic_surface_params_offsets[&1];
+    let offset_b = compiled.surface_data[&second].analytic_surface_params_offsets[&1];
+    assert_ne!(
+        offset_a, offset_b,
+        "equal ordinal1 on different actual surfaces must not alias"
+    );
+    let pa = read_compiled_surface(&renderer, &compiled, first).unwrap();
+    let pb = read_compiled_surface(&renderer, &compiled, second).unwrap();
+    let ca = &pa[(32 * 96 + 48) * 4..][..4];
+    let cb = &pb[(64 * 192 + 96) * 4..][..4];
+    assert_ne!(ca, cb);
+    assert!(cb[0] > ca[0]);
+    assert_eq!(ca[3], 255);
+    assert_eq!(cb[3], 255);
+    println!(
+        "HAL386 two-surface slots {first:?}/ordinal1={offset_a}, {second:?}/ordinal1={offset_b}; 1x={ca:?} 2x={cb:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn local_ambient_glow_gpu_reference_clip_z_and_1x_2x() {
     use crate::core::paint::{
         Color as PaintColor, LocalAmbientGlowAppearance, LocalGlowLobe,

@@ -1041,6 +1041,193 @@ fn ui_typography_geometry_overflow_setter_updates_clean_tree() {
 }
 
 #[test]
+fn analytic_surface_actual_retained_clip_change_material_idle_and_unmount() {
+    use crate::compositor::{Compositor, SceneKey};
+    use crate::core::paint::{RoundedCorners, SurfaceAnalytic, analytic_surface_tests::fixture};
+    use crate::core::scene::{SceneBuilder, SceneGraph, SceneNode};
+    use crate::core::scene_identity::SceneNodeKey;
+    use crate::renderer::{
+        DrawPlanBuilder, draw_plan_builder::DrawPlanBuildError, mesh_cache::MeshCache,
+    };
+    use std::collections::HashMap;
+    struct Face {
+        id: WidgetInternalId,
+        paints: Rc<Cell<u32>>,
+        material: SurfaceAnalytic,
+        key: SceneNodeKey,
+    }
+    impl WidgetDowncast for Face {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    impl Widget for Face {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+        fn hit_testable(&self) -> bool {
+            false
+        }
+        fn layout(&mut self, _: &mut LayoutContext, c: Constraints, _: &[NodeId]) -> LayoutResult {
+            LayoutResult::fit(c.constrain(Size::new(40.0, 30.0)))
+        }
+        fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+            self.paints.set(self.paints.get() + 1);
+            cx.scene
+                .push_analytic_surface(
+                    rect,
+                    RoundedCorners::uniform(8.0),
+                    &self.material,
+                    1,
+                    Some(self.key),
+                )
+                .unwrap();
+        }
+    }
+    let size = Size::new(120.0, 100.0);
+    let bounds = RectF::new(0.0, 0.0, 120.0, 100.0);
+    let mut host = ControlOrderLayout::new(
+        size,
+        vec![RectF::new(20.0, 20.0, 40.0, 30.0)],
+        Rc::new(Cell::new(0)),
+        Rc::new(Cell::new(0)),
+    );
+    host.geometry_clip = Some(GeometryClipState {
+        bounds,
+        rounded: None,
+        pending: None,
+        updates: 0,
+    });
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(host), None, 0);
+    let paints = Rc::new(Cell::new(0));
+    let key = SceneNodeKey::new(386);
+    let child = tree.add_child(
+        root,
+        Box::new(Face {
+            id: WidgetInternalId::new(),
+            paints: paints.clone(),
+            material: fixture(1.0, 0.2, 0.6),
+            key,
+        }),
+        None,
+        0,
+    );
+    let owner = tree.widget_id_for_node(child).unwrap();
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let theme = Theme::default();
+    let icons = IconRegistry::new(&[]);
+    let constraints = Constraints::tight(size);
+    let mut compositor = Compositor::new(bounds);
+    let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
+    let mut builder = DrawPlanBuilder::new();
+    let mut mesh = MeshCache::new();
+    let build = |builder: &mut DrawPlanBuilder, mesh: &mut MeshCache, nodes: Vec<SceneNode>| {
+        let mut scene = SceneGraph::new();
+        scene.root = nodes;
+        builder.build_multi(
+            &HashMap::from([(surface, scene)]),
+            compositor.snapshot_multi(),
+            mesh,
+            |_| 1.0,
+            0,
+        )
+    };
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    let local = harness.local_fragment(owner).unwrap();
+    assert!(matches!(local.as_ref(), [SceneNode::AnalyticSurface(_)]));
+    assert!(build(&mut builder, &mut mesh, first.scene_root).is_ok());
+    for rounded in [
+        Some(RoundedCorners::uniform(12.0)),
+        Some(RoundedCorners::uniform(0.0)),
+        None,
+    ] {
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            geometry_layout(&mut tree, root)
+                .geometry_clip
+                .as_mut()
+                .unwrap()
+                .rounded = rounded;
+            tree.mark_layout_dirty(root);
+        }
+        let frame = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert_eq!(paints.get(), 1);
+        assert!(Arc::ptr_eq(&local, &harness.local_fragment(owner).unwrap()));
+        assert!(build(&mut builder, &mut mesh, frame.scene_root.clone()).is_ok());
+        if rounded.is_some_and(|r| r.tl > 0.0) {
+            let mut parent = SceneBuilder::new();
+            parent.begin_clip(
+                bounds,
+                Some(crate::core::scene::RoundedCorners::uniform(4.0)),
+            );
+            parent.push_retained_fragment(Arc::from(frame.scene_root));
+            parent.end_clip();
+            assert!(matches!(
+                build(&mut builder, &mut mesh, parent.build().root),
+                Err(DrawPlanBuildError::UnsupportedAnalyticSurfaceClip {
+                    rounded_clip_depth: 2,
+                    ..
+                })
+            ));
+        }
+    }
+    assert!(
+        !harness
+            .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+            .scene_built
+    );
+    assert_eq!(
+        paints.get(),
+        1,
+        "static material adds no update demand or idle Paint"
+    );
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        tree.node_mut(child)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Face>()
+            .unwrap()
+            .material = fixture(1.0, 0.0, -0.6);
+        tree.mark_paint_dirty(child);
+    }
+    let changed = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(changed.scene_built);
+    assert_eq!(paints.get(), 2);
+    assert!(!Arc::ptr_eq(
+        &local,
+        &harness.local_fragment(owner).unwrap()
+    ));
+    tree.rebuild_hit_test_grid(bounds);
+    assert!(
+        tree.hit_test(35.0, 35.0).is_none(),
+        "paint material has no input owner"
+    );
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        tree.remove_node(child);
+        geometry_layout(&mut tree, root).slots.clear();
+        tree.mark_layout_dirty(root);
+    }
+    let removed = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(harness.local_fragment(owner).is_none());
+    assert!(
+        build(&mut builder, &mut mesh, removed.scene_root)
+            .unwrap()
+            .surface_scene(surface)
+            .unwrap()
+            .primitives
+            .is_empty()
+    );
+}
+
+#[test]
 fn local_ambient_glow_actual_retained_clip_change_idle_and_unmount() {
     use crate::compositor::{Compositor, SceneKey};
     use crate::core::math::Point;

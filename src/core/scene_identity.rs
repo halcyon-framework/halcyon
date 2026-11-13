@@ -82,4 +82,6 @@ pub enum SceneNodeKind {
     LuminousContour = 21,
     /// HAL-388: finite local ambient glow.
     LocalAmbientGlow = 22,
+    /// HAL386/389: checked direct analytic face.
+    AnalyticSurface = 23,
 }

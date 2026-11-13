@@ -228,6 +228,7 @@ pub struct SurfaceCompiledData {
     pub(crate) shadow_params_offsets: HashMap<u64, u32>,
     /// SPEC-R-012-v2: Gradient params dynamic uniform offsets
     pub(crate) gradient_params_offsets: HashMap<u64, u32>,
+    pub(crate) analytic_surface_params_offsets: HashMap<u64, u32>,
     /// SPEC-HAL-272: ColorPicker SV params dynamic uniform offsets
     pub(crate) color_picker_sv_params_offsets: HashMap<u64, u32>,
     /// SPEC-HAL-278: RadialGauge params dynamic uniform offsets

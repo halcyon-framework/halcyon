@@ -146,6 +146,7 @@ pub struct FrameDrawData<'a> {
     pub shadow_params_offsets: &'a HashMap<u64, u32>,
     /// Gradient params dynamic offsets keyed by batch param hash.
     pub gradient_params_offsets: &'a HashMap<u64, u32>,
+    pub(crate) analytic_surface_params_offsets: &'a HashMap<u64, u32>,
     /// ColorPicker SV params dynamic offsets keyed by hue bits.
     pub color_picker_sv_params_offsets: &'a HashMap<u64, u32>,
     /// RadialGauge params dynamic offsets keyed by param hash.
@@ -185,6 +186,8 @@ pub struct RenderResources<'a> {
     pub gradient_pipeline: &'a wgpu::RenderPipeline,
     /// Gradient params bind group.
     pub gradient_params_bind_group: &'a wgpu::BindGroup,
+    pub(crate) analytic_surface_pipeline: Option<&'a wgpu::RenderPipeline>,
+    pub(crate) analytic_surface_params_bind_group: Option<&'a wgpu::BindGroup>,
     /// ColorPicker SV rendering pipeline.
     pub color_picker_sv_pipeline: &'a wgpu::RenderPipeline,
     /// ColorPicker SV params bind group.
@@ -231,6 +234,8 @@ pub struct PipelineBuffers<'a> {
     pub gradient_vertex_buffer: Option<&'a wgpu::Buffer>,
     /// Gradient index buffer.
     pub gradient_index_buffer: Option<&'a wgpu::Buffer>,
+    pub(crate) analytic_surface_vertex_buffer: Option<&'a wgpu::Buffer>,
+    pub(crate) analytic_surface_index_buffer: Option<&'a wgpu::Buffer>,
     /// ColorPicker SV vertex buffer.
     pub color_picker_sv_vertex_buffer: Option<&'a wgpu::Buffer>,
     /// ColorPicker SV index buffer.

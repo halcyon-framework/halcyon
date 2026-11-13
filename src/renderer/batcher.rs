@@ -242,6 +242,8 @@ impl Default for ClipState {
 #[derive(Debug, Clone, Copy)]
 struct ClipStackEntry {
     rect: RectF,
+    // HAL386: original scroll-projected geometry; legacy intersection is unchanged.
+    source_rect: RectF,
     rounded: Option<crate::core::scene::RoundedCorners>,
 }
 
@@ -276,6 +278,7 @@ pub enum PipelineId {
     /// HAL381 private, viewport-scoped canonical-front presenter. No public
     /// Image ingress selects this pipeline.
     CanonicalOverNeutral = 12,
+    AnalyticSurface = 13,
 }
 
 /// Key that determines batch compatibility
@@ -538,6 +541,14 @@ pub struct FlatPrimitive {
 /// Primitive vertex/index data
 #[derive(Debug, Clone)]
 pub enum PrimitiveData {
+    /// HAL386: one ordinal per actual occurrence, never an Image identity/hash.
+    AnalyticSurface {
+        rect: RectF,
+        corners: crate::core::paint::RoundedCorners,
+        material: crate::core::paint::SurfaceAnalytic,
+        ancestor: Option<(RectF, [f32; 4])>,
+        ordinal: u64,
+    },
     LocalAmbientGlow {
         rect: RectF,
         bounds: RectF,
@@ -820,6 +831,21 @@ pub(super) struct LocalAmbientGlowClipRefusal {
     pub rounded_clip_depth: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum AnalyticSurfaceRefusal {
+    UnsupportedClip {
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+        depth: usize,
+    },
+    InvalidClip {
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+        depth: usize,
+    },
+    InvalidTarget {
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+    },
+}
+
 /// Batcher: accumulates primitives and produces optimized draw batches
 ///
 /// SPEC-R-001: The batcher maintains a unified clip stack that tracks the effective
@@ -832,6 +858,8 @@ pub(super) struct LocalAmbientGlowClipRefusal {
 /// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
+    analytic_surface_refusal: Option<AnalyticSurfaceRefusal>,
+    analytic_surface_count: usize,
     local_ambient_glow_refusal: Option<LocalAmbientGlowClipRefusal>,
     control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
     /// Flattened primitives collected during scene traversal
@@ -886,6 +914,8 @@ impl Batcher {
     pub(crate) fn new() -> Self {
         Self {
             control_subtree_order: None,
+            analytic_surface_refusal: None,
+            analytic_surface_count: 0,
             local_ambient_glow_refusal: None,
             primitives: Vec::new(),
             clip_stack: Vec::new(),
@@ -936,6 +966,8 @@ impl Batcher {
     /// (within the renderer module) can drive the batcher lifecycle.
     /// External code must go through the compositor → DrawPlanBuilder path.
     pub(super) fn begin_frame(&mut self, scene_key: SceneKey) {
+        self.analytic_surface_refusal = None;
+        self.analytic_surface_count = 0;
         self.local_ambient_glow_refusal = None;
         self.control_subtree_order = None;
         self.primitives.clear();
@@ -1013,10 +1045,14 @@ impl Batcher {
         #[cfg(debug_assertions)]
         {
             debug_assert!(
-                rect.x.is_finite()
-                    && rect.y.is_finite()
-                    && rect.width.is_finite()
-                    && rect.height.is_finite(),
+                // HAL386 final rounded-clip admission must return its typed Build
+                // refusal rather than abort before the analytic leaf is visited.
+                // Legacy ClipState intersection/projection is unchanged.
+                rounded.is_some()
+                    || (rect.x.is_finite()
+                        && rect.y.is_finite()
+                        && rect.width.is_finite()
+                        && rect.height.is_finite()),
                 "SPEC-R-001: Clip rect must be finite, got {:?}",
                 rect
             );
@@ -1052,6 +1088,7 @@ impl Batcher {
         // SPEC-R-020 Stage 3: Push clip with optional rounded corners
         self.clip_stack.push(ClipStackEntry {
             rect: effective_clip,
+            source_rect: rect,
             rounded,
         });
         self.update_clip_state();
@@ -1667,6 +1704,113 @@ impl Batcher {
         });
     }
 
+    pub(super) fn analytic_surface_refusal(&self) -> Option<AnalyticSurfaceRefusal> {
+        self.analytic_surface_refusal
+    }
+    pub(super) fn analytic_surface_count(&self) -> usize {
+        self.analytic_surface_count
+    }
+
+    fn add_analytic_surface(&mut self, node: &crate::core::scene::AnalyticSurfaceNode, scale: f32) {
+        let key = node.key();
+        let rect = self.apply_scroll_to_rect(node.rect());
+        let invalid_target = !scale.is_finite()
+            || !(0.25..=8.0).contains(&scale)
+            || node
+                .material()
+                .validate_geometry(rect, node.corners())
+                .is_err()
+            || [
+                rect.x - 2.0 / scale,
+                rect.y - 2.0 / scale,
+                rect.x + rect.width + 2.0 / scale,
+                rect.y + rect.height + 2.0 / scale,
+            ]
+            .into_iter()
+            .any(|v| !v.is_finite() || v.abs() > 1048576.0);
+        if invalid_target {
+            self.analytic_surface_refusal
+                .get_or_insert(AnalyticSurfaceRefusal::InvalidTarget { node_key: key });
+            return;
+        }
+        let mut ancestor = None;
+        for (i, entry) in self.clip_stack.iter().enumerate() {
+            let Some(r) = entry.rounded else { continue };
+            let radii = [r.tl, r.tr, r.bl, r.br];
+            let raw = entry.source_rect;
+            let positive = radii.iter().any(|v| *v > 0.0);
+            let invalid = radii.iter().any(|v| !v.is_finite() || *v < 0.0)
+                || ![
+                    raw.x,
+                    raw.y,
+                    raw.width,
+                    raw.height,
+                    raw.x + raw.width,
+                    raw.y + raw.height,
+                ]
+                .into_iter()
+                .all(|v| v.is_finite() && v.abs() <= 1048576.0)
+                || (positive
+                    && (raw.width <= 0.0
+                        || raw.height <= 0.0
+                        || radii.iter().any(|v| *v > raw.width.min(raw.height) * 0.5)));
+            if invalid {
+                self.analytic_surface_refusal
+                    .get_or_insert(AnalyticSurfaceRefusal::InvalidClip {
+                        node_key: key,
+                        depth: i + 1,
+                    });
+                return;
+            }
+            if positive {
+                if ancestor.is_some() {
+                    self.analytic_surface_refusal.get_or_insert(
+                        AnalyticSurfaceRefusal::UnsupportedClip {
+                            node_key: key,
+                            depth: i + 1,
+                        },
+                    );
+                    return;
+                }
+                ancestor = Some((raw, radii));
+            }
+        }
+        if self
+            .current_clip()
+            .is_some_and(|c| c.width <= 0.0 || c.height <= 0.0)
+        {
+            return;
+        }
+        // Bound both the ordinal and counter even while rejecting a larger input scene.
+        if self.analytic_surface_count > 512 {
+            return;
+        }
+        self.analytic_surface_count += 1;
+        if self.analytic_surface_count > 512 {
+            return;
+        }
+        let ordinal = self.analytic_surface_count as u64;
+        let clip_state = self.clip_state();
+        let order_key = self.next_order_key();
+        self.primitives.push(FlatPrimitive {
+            key: DrawBatchKey::new(
+                PipelineId::AnalyticSurface,
+                clip_state.hash,
+                Some(ordinal),
+                node.z_index(),
+            ),
+            data: PrimitiveData::AnalyticSurface {
+                rect,
+                corners: node.corners(),
+                material: node.material().clone(),
+                ancestor,
+                ordinal,
+            },
+            clip_state,
+            order_key,
+        });
+    }
+
     /// Add a generic shape primitive (placeholder for future expansion)
     ///
     /// TODO (Stage 2+): This method will be expanded as more shape types are added
@@ -2231,6 +2375,7 @@ impl Batcher {
             }
             SceneNode::LuminousContour(node) => self.add_luminous_contour(node),
             SceneNode::LocalAmbientGlow(node) => self.add_local_ambient_glow(node),
+            SceneNode::AnalyticSurface(node) => self.add_analytic_surface(node, scale_factor),
             // SPEC-R-004 Stage 12/15/16/17/18 + SPEC-HAL-264: Path primitive processing
             SceneNode::Path(path_node) => {
                 // SPEC-R-004 Stage 15: Convert Color to [f32; 4]
@@ -2468,6 +2613,8 @@ impl Batcher {
         let mut shadow_index_offset: u32 = 0;
         let mut gradient_vertex_offset: u32 = 0;
         let mut gradient_index_offset: u32 = 0;
+        let mut analytic_vertex_offset: u32 = 0;
+        let mut analytic_index_offset: u32 = 0;
         let mut color_picker_sv_vertex_offset: u32 = 0;
         let mut color_picker_sv_index_offset: u32 = 0;
         let mut radial_gauge_vertex_offset: u32 = 0;
@@ -2499,6 +2646,7 @@ impl Batcher {
                     }
                     PipelineId::Shadow => (shadow_vertex_offset, shadow_index_offset),
                     PipelineId::Gradient => (gradient_vertex_offset, gradient_index_offset),
+                    PipelineId::AnalyticSurface => (analytic_vertex_offset, analytic_index_offset),
                     PipelineId::ColorPickerSv => {
                         (color_picker_sv_vertex_offset, color_picker_sv_index_offset)
                     }
@@ -2534,6 +2682,10 @@ impl Batcher {
                     PipelineId::Gradient => {
                         gradient_vertex_offset += v_count;
                         gradient_index_offset += i_count;
+                    }
+                    PipelineId::AnalyticSurface => {
+                        analytic_vertex_offset += v_count;
+                        analytic_index_offset += i_count;
                     }
                     PipelineId::ColorPickerSv => {
                         color_picker_sv_vertex_offset += v_count;
@@ -2723,6 +2875,7 @@ impl BatchBuilder {
 pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
     match data {
         PrimitiveData::LocalAmbientGlow { .. } => (4, 6),
+        PrimitiveData::AnalyticSurface { .. } => (4, 6),
         PrimitiveData::Rect { .. } => (4, 6), // Quad: 4 vertices, 2 triangles
         PrimitiveData::BorderRect { border_width, .. } => {
             // BorderRect renders as: 1 fill rect + 4 border rects (if border_width > 0)
