@@ -1208,7 +1208,7 @@ fn setup_with_size(width: u32, height: u32) -> Option<(WgpuRenderer, Compositor,
     setup_with_size_and_scale(width, height, 1.0)
 }
 
-fn setup_with_size_and_scale(
+pub(super) fn setup_with_size_and_scale(
     width: u32,
     height: u32,
     scale_factor: f32,
@@ -1863,7 +1863,7 @@ fn render_scene_at_scale(
     read_compiled_surface(renderer, &compiled, surface_id).expect("complete SPEC-HAL-359 surface")
 }
 
-fn read_compiled_surface(
+pub(super) fn read_compiled_surface(
     renderer: &WgpuRenderer,
     compiled: &crate::renderer::MultiTargetDrawPlan,
     surface_id: SurfaceId,

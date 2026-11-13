@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Native Markdown reader (HAL390)** — Add bounded, cancelable immutable source-bearing documents and one read-only native view with registered styled text, exact reading/source/code copy, native tables and genuine code/table overflow through the existing ScrollArea. Keep links, images, HTML and task markers passive; provide a public native reader example.
+
 - **Registered text coverage and visible missing-cluster containment (HAL048/049/360/361)** — Resolve complete source clusters against exact registered Unicode coverage and preserve their face bindings through TextBlock layout, selection and paint. Render verified uncovered clusters as explicit geometric markers with a typed Degraded result, preserving same-surface progress and the required-text fault guard; structural, raster and resource failures remain refused.
 
 - **Filtered material micrograin (HAL387)** — Add checked stationary scale, reference-luminance amplitude and seed on Smoked Glass, with exact pixel-footprint filtering, independent rim/opacity and retained invalidation. Extend the existing analytic uniform within its current slot and provide an ordinary native OFF / RESTRAINED / MAXIMUM comparison.

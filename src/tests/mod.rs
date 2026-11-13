@@ -83,6 +83,7 @@ mod listview_dynamic_invalidation;
 mod listview_interaction_callbacks;
 mod listview_provider_sorting;
 mod market_detail;
+pub(crate) mod markdown_view;
 mod mesh_cache;
 mod mesh_cache_integration;
 mod navigation_domain_router;
