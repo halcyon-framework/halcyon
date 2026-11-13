@@ -17,6 +17,70 @@ use crate::widgets::console::{Console, ConsoleConfig, ConsoleOverflowMode, Conso
 use crate::widgets::scroll_area::ScrollArea;
 use std::time::Instant;
 
+#[test]
+fn console_capacity_override_survives_clear() {
+    for console in [
+        Console::new().with_capacity(3),
+        Console::with_config(ConsoleConfig {
+            capacity: 5,
+            ..ConsoleConfig::default()
+        })
+        .with_capacity(3),
+    ] {
+        let initial_capacity = console.state.borrow().config.capacity;
+        for text in ["before-a", "before-b", "before-c", "before-d"] {
+            console.push_text(text, None);
+        }
+        {
+            let state = console.state.borrow();
+            assert_eq!(state.lines.len(), 3);
+            assert_eq!(state.lines.capacity(), 3);
+            assert_eq!(
+                state
+                    .lines
+                    .iter()
+                    .map(|line| line.spans[0].text.as_str())
+                    .collect::<Vec<_>>(),
+                ["before-b", "before-c", "before-d"],
+            );
+        }
+
+        console.clear();
+        assert!(console.state.borrow().lines.is_empty());
+        let cleared_capacity = console.state.borrow().config.capacity;
+        for text in ["after-a", "after-b", "after-c", "after-d"] {
+            console.push_text(text, None);
+        }
+        let state = console.state.borrow();
+        assert_eq!(
+            state.lines.len(),
+            3,
+            "clear must preserve the builder's bound"
+        );
+        assert_eq!(state.lines.capacity(), 3);
+        assert_eq!(
+            state
+                .lines
+                .iter()
+                .map(|line| line.spans[0].text.as_str())
+                .collect::<Vec<_>>(),
+            ["after-b", "after-c", "after-d"],
+        );
+        assert_eq!(
+            [initial_capacity, cleared_capacity, state.config.capacity],
+            [3; 3]
+        );
+        assert_eq!(state.view_mode, ConsoleViewMode::Live);
+    }
+
+    // Zero remains an accepted empty buffer; no new minimum or normalization.
+    let zero = Console::new().with_capacity(0);
+    assert_eq!(zero.state.borrow().lines.capacity(), 0);
+    zero.clear();
+    assert_eq!(zero.state.borrow().lines.capacity(), 0);
+    assert_eq!(zero.state.borrow().config.capacity, 0);
+}
+
 fn scroll_input(x: f32, y: f32, delta_y: f32) -> FusedInputEvent {
     FusedInputEvent::Scroll {
         window_id: WindowId::PRIMARY,

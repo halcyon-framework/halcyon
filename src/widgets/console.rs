@@ -645,6 +645,7 @@ impl Console {
     pub fn with_capacity(self, capacity: usize) -> Self {
         {
             let mut state = self.state.borrow_mut();
+            state.config.capacity = capacity;
             state.lines = SlidingWindow::new(capacity);
         }
         self
