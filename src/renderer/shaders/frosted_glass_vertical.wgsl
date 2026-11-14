@@ -1,4 +1,4 @@
-// HAL085A / HAL385 §8.7: exact 1040-byte immutable record.
+// HAL085A / HAL385 §11: 1344-byte record, original 1040-byte prefix.
 struct Globals {view_proj:mat4x4<f32>,surface_size:vec2<f32>,time_seconds:f32,flags:u32}
 struct RoundedClip {
     rect_logical:vec4<f32>,radii_logical:vec4<f32>,
@@ -10,6 +10,8 @@ struct FrostedGlassParams {
     target_size:vec4<u32>,visible:vec4<u32>,snapshot:vec4<u32>,control:vec4<u32>,
     grain:vec4<f32>,grain_seed:vec4<u32>,ancestor:RoundedClip,reserved:vec4<u32>,
     weights:array<vec4<f32>,49>,
+    filtered_domain:vec4<u32>,surface_controls:vec4<f32>,extensions:vec4<u32>,
+    glass_optics:GlassSurfaceOpticsParams,emission:SurfaceEmissionParams,
 }
 @group(0) @binding(0) var<uniform> globals:Globals;
 @group(1) @binding(0) var<uniform> material:FrostedGlassParams;
@@ -22,7 +24,7 @@ struct FrostedGlassParams {
 fn weight(k:i32)->f32 {let n=u32(abs(k));return material.weights[n/4u][n%4u];}
 
 @fragment fn fs_main(@builtin(position) position:vec4<f32>)->@location(0) vec4<f32> {
-    let p=vec2<i32>(position.xy)+vec2<i32>(material.visible.xy)-vec2<i32>(material.snapshot.xy);
+    let p=vec2<i32>(position.xy)+vec2<i32>(material.filtered_domain.xy)-vec2<i32>(material.snapshot.xy);
     let size=vec2<i32>(material.snapshot.zw);
     var color=vec4(0.0);var total=0.0;
     let r=i32(material.control.x);

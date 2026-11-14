@@ -1169,7 +1169,7 @@ impl std::fmt::Display for SurfaceMicrograinError {
         f.write_str(match self {
             Self::NonFiniteInput => "micrograin inputs must be finite",
             Self::ScaleOutOfRange => "micrograin scale must be within 0.75..=3 target pixels",
-            Self::AmplitudeOutOfRange => "micrograin reference amplitude must be within 0..=2/255",
+            Self::AmplitudeOutOfRange => "micrograin reference amplitude must be within 0..=8/255",
         })
     }
 }
@@ -1187,7 +1187,7 @@ impl SurfaceMicrograin {
         if !(0.75..=3.0).contains(&scale_px) {
             return Err(SurfaceMicrograinError::ScaleOutOfRange);
         }
-        if !(0.0..=2.0 / 255.0).contains(&amplitude_srgb) {
+        if !(0.0..=8.0 / 255.0).contains(&amplitude_srgb) {
             return Err(SurfaceMicrograinError::AmplitudeOutOfRange);
         }
         Ok(Self {
@@ -1207,7 +1207,157 @@ impl SurfaceMicrograin {
     }
 }
 
-/// HAL386 section8. Geometry, target, inherited clip and scheduling are not material state.
+/// Inputs to the explicitly authored optical coating (HAL386 §11).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassSurfaceOpticsParameters {
+    pub bevel_width: f32,
+    pub bevel_slope: f32,
+    pub roughness: f32,
+    pub normal_reflectance: f32,
+    pub reflection_strength: f32,
+    pub rim_strength: f32,
+    pub rim_falloff: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlassSurfaceOpticsError {
+    NonFiniteInput,
+    InvalidParameters,
+    InvalidColor,
+}
+impl fmt::Display for GlassSurfaceOpticsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HAL386 glass surface optics refused: {self:?}")
+    }
+}
+impl std::error::Error for GlassSurfaceOpticsError {}
+
+/// Immutable reflection and directional rim; no background, target or resource.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassSurfaceOptics {
+    parameters: GlassSurfaceOpticsParameters,
+    lights: [AnalyticSurfaceLight; 2],
+    reflection_tint: Color,
+    rim_tint: Color,
+}
+impl GlassSurfaceOptics {
+    pub fn try_new(
+        parameters: GlassSurfaceOpticsParameters,
+        lights: [AnalyticSurfaceLight; 2],
+        reflection_tint: Color,
+        rim_tint: Color,
+    ) -> Result<Self, GlassSurfaceOpticsError> {
+        let p = parameters;
+        if ![p.bevel_width, p.bevel_slope, p.roughness, p.normal_reflectance,
+            p.reflection_strength, p.rim_strength, p.rim_falloff,
+            reflection_tint.r, reflection_tint.g, reflection_tint.b, reflection_tint.a,
+            rim_tint.r, rim_tint.g, rim_tint.b, rim_tint.a]
+            .into_iter().all(f32::is_finite) {
+            return Err(GlassSurfaceOpticsError::NonFiniteInput);
+        }
+        if !analytic_unit_color(reflection_tint) || !analytic_unit_color(rim_tint) {
+            return Err(GlassSurfaceOpticsError::InvalidColor);
+        }
+        if !(p.bevel_width == 0.0 || (0.25..=32.0).contains(&p.bevel_width))
+            || !(0.0..=0.98).contains(&p.bevel_slope)
+            || (p.bevel_width == 0.0 && p.bevel_slope != 0.0)
+            || !(0.04..=1.0).contains(&p.roughness)
+            || ![p.normal_reflectance, p.reflection_strength, p.rim_strength]
+                .into_iter().all(|v| (0.0..=1.0).contains(&v))
+            || !(1.0..=8.0).contains(&p.rim_falloff)
+            || (p.rim_strength > 0.0 && (p.bevel_width == 0.0 || p.bevel_slope == 0.0)) {
+            return Err(GlassSurfaceOpticsError::InvalidParameters);
+        }
+        Ok(Self { parameters, lights, reflection_tint, rim_tint })
+    }
+    pub const fn parameters(&self) -> GlassSurfaceOpticsParameters { self.parameters }
+    pub const fn lights(&self) -> [AnalyticSurfaceLight; 2] { self.lights }
+    pub const fn reflection_tint(&self) -> Color { self.reflection_tint }
+    pub const fn rim_tint(&self) -> Color { self.rim_tint }
+
+    pub(crate) fn is_effective(&self) -> bool {
+        let p = self.parameters;
+        self.lights.iter().any(|light| {
+            let c = light.color();
+            let radiance = light.strength() > 0.0 && c.r.max(c.g).max(c.b) > 0.0;
+            let reflection = p.reflection_strength > 0.0 && self.reflection_tint.a > 0.0
+                && (p.normal_reflectance > 0.0 || p.bevel_slope > 0.0);
+            let d = light.direction();
+            let rim = p.rim_strength > 0.0 && self.rim_tint.a > 0.0
+                && (d[0] != 0.0 || d[1] != 0.0);
+            radiance && (reflection || rim)
+        })
+    }
+}
+
+/// HAL388 §10: one source hue, independently controlled face, edge and halo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceEmissionParameters {
+    pub face_strength: f32,
+    pub edge_strength: f32,
+    pub halo_strength: f32,
+    pub edge_width: f32,
+    pub halo_radius: f32,
+    pub falloff: f32,
+    pub directionality: f32,
+    pub direction: crate::core::math::Point,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceEmissionError {
+    NonFiniteInput,
+    InvalidParameters,
+    InvalidColor,
+}
+impl fmt::Display for SurfaceEmissionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HAL388 surface emission refused: {self:?}")
+    }
+}
+impl std::error::Error for SurfaceEmissionError {}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceEmission {
+    color: Color,
+    parameters: SurfaceEmissionParameters,
+}
+impl SurfaceEmission {
+    pub fn try_new(color: Color, mut parameters: SurfaceEmissionParameters)
+        -> Result<Self, SurfaceEmissionError> {
+        let p = parameters;
+        if ![color.r, color.g, color.b, color.a, p.face_strength, p.edge_strength,
+            p.halo_strength, p.edge_width, p.halo_radius, p.falloff, p.directionality,
+            p.direction.x, p.direction.y].into_iter().all(f32::is_finite) {
+            return Err(SurfaceEmissionError::NonFiniteInput);
+        }
+        if !analytic_unit_color(color) { return Err(SurfaceEmissionError::InvalidColor); }
+        let length2 = p.direction.x * p.direction.x + p.direction.y * p.direction.y;
+        if ![p.face_strength, p.edge_strength, p.halo_strength, p.directionality]
+            .into_iter().all(|v| (0.0..=1.0).contains(&v))
+            || !(0.25..=32.0).contains(&p.edge_width)
+            || !(0.0..=96.0).contains(&p.halo_radius)
+            || (p.halo_strength > 0.0 && p.halo_radius == 0.0)
+            || !(1.0..=8.0).contains(&p.falloff)
+            || !length2.is_finite() || (length2 - 1.0).abs() > 0.0001 {
+            return Err(SurfaceEmissionError::InvalidParameters);
+        }
+        let length = length2.sqrt();
+        parameters.direction.x /= length;
+        parameters.direction.y /= length;
+        Ok(Self { color, parameters })
+    }
+    pub const fn color(&self) -> Color { self.color }
+    pub const fn parameters(&self) -> SurfaceEmissionParameters { self.parameters }
+    pub(crate) fn is_effective(&self) -> bool {
+        let p = self.parameters;
+        self.color.a > 0.0 && self.color.r.max(self.color.g).max(self.color.b) > 0.0
+            && (p.face_strength > 0.0 || p.edge_strength > 0.0 || p.halo_strength > 0.0)
+    }
+    pub(crate) fn halo_extent(&self) -> f32 {
+        if self.parameters.halo_strength > 0.0 { self.parameters.halo_radius } else { 0.0 }
+    }
+}
+
+/// HAL386 sections8/11. Geometry, target, inherited clip and scheduling are not material state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceAnalytic {
     base: SurfaceGradient,
@@ -1215,6 +1365,8 @@ pub struct SurfaceAnalytic {
     parameters: SmokedGlassParameters,
     rim: Option<SurfaceRimLight>,
     micrograin: Option<SurfaceMicrograin>,
+    glass_optics: Option<GlassSurfaceOptics>,
+    surface_emission: Option<SurfaceEmission>,
 }
 impl SurfaceAnalytic {
     pub fn try_smoked_glass(
@@ -1273,6 +1425,8 @@ impl SurfaceAnalytic {
             parameters,
             rim,
             micrograin: None,
+            glass_optics: None,
+            surface_emission: None,
         })
     }
     pub fn base(&self) -> &SurfaceGradient {
@@ -1295,6 +1449,20 @@ impl SurfaceAnalytic {
     }
     pub const fn micrograin(&self) -> Option<SurfaceMicrograin> {
         self.micrograin
+    }
+
+    pub fn with_glass_optics(mut self, optics: Option<GlassSurfaceOptics>) -> Self {
+        self.glass_optics = optics;
+        self
+    }
+    pub const fn glass_optics(&self) -> Option<&GlassSurfaceOptics> { self.glass_optics.as_ref() }
+    pub fn with_surface_emission(mut self, emission: Option<SurfaceEmission>) -> Self {
+        self.surface_emission = emission.filter(SurfaceEmission::is_effective);
+        self
+    }
+    pub const fn surface_emission(&self) -> Option<&SurfaceEmission> { self.surface_emission.as_ref() }
+    pub(crate) fn halo_extent(&self) -> f32 {
+        self.surface_emission.as_ref().map_or(0.0, SurfaceEmission::halo_extent)
     }
 
     pub(crate) fn validate_geometry(
@@ -1324,17 +1492,25 @@ impl SurfaceAnalytic {
         {
             return Err(AnalyticSurfaceError::InvalidGeometry);
         }
-        if rect.width <= 0.0 || rect.height <= 0.0 || self.parameters.opacity == 0.0 {
+        if rect.width <= 0.0 || rect.height <= 0.0
+            || (self.parameters.opacity == 0.0 && self.surface_emission.is_none()) {
             return Ok(false);
         }
         let half = rect.width.min(rect.height) * 0.5;
         if rect.width < 1.0
             || rect.height < 1.0
             || self.parameters.bevel_width > half
+            || self.glass_optics.as_ref().is_some_and(|v| v.parameters.bevel_width > half)
+            || self.surface_emission.as_ref().is_some_and(|v| v.parameters.edge_width > half)
             || [corners.tl, corners.tr, corners.bl, corners.br]
                 .into_iter()
                 .any(|v| v > half)
         {
+            return Err(AnalyticSurfaceError::InvalidGeometry);
+        }
+        let halo = self.halo_extent();
+        if [rect.x - halo, rect.y - halo, rect.x + rect.width + halo,
+            rect.y + rect.height + halo].into_iter().any(|v| !v.is_finite() || v.abs() > 1_048_576.0) {
             return Err(AnalyticSurfaceError::InvalidGeometry);
         }
         Ok(true)
@@ -1968,6 +2144,79 @@ mod local_ambient_glow_tests {
 pub(crate) mod analytic_surface_tests {
     use super::*;
     use crate::core::math::Point;
+
+    pub(crate) fn coating_parameters() -> GlassSurfaceOpticsParameters {
+        GlassSurfaceOpticsParameters { bevel_width: 8.0, bevel_slope: 0.9,
+            roughness: 0.35, normal_reflectance: 0.1, reflection_strength: 0.55,
+            rim_strength: 0.7, rim_falloff: 1.5 }
+    }
+    pub(crate) fn coating(direction_x: f32) -> GlassSurfaceOptics {
+        GlassSurfaceOptics::try_new(coating_parameters(), fixture(1.0, 0.0, direction_x).lights(),
+            Color::WHITE, Color::from_linear(0.8, 0.9, 1.0, 1.0)).unwrap()
+    }
+    pub(crate) fn emission_parameters() -> SurfaceEmissionParameters {
+        SurfaceEmissionParameters { face_strength: 0.025, edge_strength: 0.2,
+            halo_strength: 0.1, edge_width: 2.0, halo_radius: 18.0,
+            falloff: 2.0, directionality: 0.6, direction: Point::new(0.0, 1.0) }
+    }
+    pub(crate) fn emission() -> SurfaceEmission {
+        SurfaceEmission::try_new(Color::from_srgb(0.82, 0.74, 0.56, 1.0), emission_parameters()).unwrap()
+    }
+    #[test]
+    fn analytic_surface_s2_checked_coating_and_independent_emission() {
+        let lights = fixture(1.0, 0.0, 0.6).lights();
+        let make = |p| GlassSurfaceOptics::try_new(p, lights, Color::WHITE, Color::WHITE);
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for field in 0..7 {
+                let mut p = coating_parameters();
+                match field { 0=>p.bevel_width=value, 1=>p.bevel_slope=value, 2=>p.roughness=value,
+                    3=>p.normal_reflectance=value, 4=>p.reflection_strength=value,
+                    5=>p.rim_strength=value, _=>p.rim_falloff=value }
+                assert_eq!(make(p), Err(GlassSurfaceOpticsError::NonFiniteInput));
+            }
+        }
+        for (width, slope, roughness, rim, falloff) in [(-1.0,0.9,0.35,0.7,1.5),
+            (0.1,0.9,0.35,0.7,1.5), (32.01,0.9,0.35,0.7,1.5), (0.0,0.1,0.35,0.0,1.5),
+            (8.0,0.0,0.35,0.7,1.5), (8.0,0.981,0.35,0.7,1.5), (8.0,0.9,0.039,0.7,1.5),
+            (8.0,0.9,1.01,0.7,1.5), (8.0,0.9,0.35,1.01,1.5), (8.0,0.9,0.35,0.7,8.01)] {
+            let mut p=coating_parameters();p.bevel_width=width;p.bevel_slope=slope;
+            p.roughness=roughness;p.rim_strength=rim;p.rim_falloff=falloff;
+            assert_eq!(make(p),Err(GlassSurfaceOpticsError::InvalidParameters));
+        }
+        assert_eq!(GlassSurfaceOptics::try_new(coating_parameters(),lights,
+            Color::from_linear(-0.1,0.0,0.0,1.0),Color::WHITE),Err(GlassSurfaceOpticsError::InvalidColor));
+        let original=fixture(0.0,0.0,0.6);
+        let emitting=original.clone().with_glass_optics(Some(coating(0.6))).with_surface_emission(Some(emission()));
+        let rect=RectF::new(30.0,30.0,80.0,60.0);
+        assert_eq!(original.validate_geometry(rect,RoundedCorners::uniform(4.0)),Ok(false));
+        assert_eq!(emitting.validate_geometry(rect,RoundedCorners::uniform(4.0)),Ok(true));
+        assert_eq!(emitting.base(),original.base());assert_eq!(emitting.parameters(),original.parameters());
+        assert_eq!(emitting.lights(),original.lights());assert_eq!(emitting.rim(),original.rim());
+        assert_eq!(emitting.halo_extent(),18.0);
+        assert_eq!(emitting.clone().with_surface_emission(None).with_glass_optics(None),original);
+        assert_eq!(emitting.validate_geometry(RectF::new(0.0,0.0,10.0,10.0),RoundedCorners::uniform(0.0)),
+            Err(AnalyticSurfaceError::InvalidGeometry));
+        assert_eq!(emitting.validate_geometry(RectF::new(1_048_560.0,0.0,16.0,60.0),RoundedCorners::uniform(0.0)),
+            Err(AnalyticSurfaceError::InvalidGeometry));
+        for color in [Color::TRANSPARENT,Color::BLACK] {
+            let zero=SurfaceEmission::try_new(color,emission_parameters()).unwrap();
+            assert_eq!(original.clone().with_surface_emission(Some(zero)),original);
+        }
+        let mut p=emission_parameters();p.face_strength=0.0;p.edge_strength=0.0;p.halo_strength=0.0;
+        assert_eq!(original.clone().with_surface_emission(Some(SurfaceEmission::try_new(Color::WHITE,p).unwrap())),original);
+        for radius in [-0.1,96.01,f32::NAN,f32::INFINITY] {
+            let mut p=emission_parameters();p.halo_radius=radius;
+            assert!(SurfaceEmission::try_new(Color::WHITE,p).is_err());
+        }
+        let mut p=emission_parameters();p.halo_radius=0.0;
+        assert_eq!(SurfaceEmission::try_new(Color::WHITE,p),Err(SurfaceEmissionError::InvalidParameters));
+        p.halo_strength=0.0;p.direction=Point::new(0.0,0.0);
+        assert_eq!(SurfaceEmission::try_new(Color::WHITE,p),Err(SurfaceEmissionError::InvalidParameters));
+        p.direction=Point::new(0.0,1.00001);
+        let accepted=SurfaceEmission::try_new(Color::WHITE,p).unwrap();
+        assert_eq!(accepted.parameters().direction,Point::new(0.0,1.0));
+        assert!(SurfaceMicrograin::try_new(1.5,8.0/255.0,387).is_ok());
+    }
     #[test]
     fn analytic_surface_micrograin_checked_value_and_zero_identity() {
         use SurfaceMicrograinError::*;
@@ -1978,7 +2227,7 @@ pub(crate) mod analytic_surface_tests {
         for x in [-0.0, 0.749, 3.001] {
             assert_eq!(SurfaceMicrograin::try_new(x, 0.0, 0), Err(ScaleOutOfRange));
         }
-        for x in [-0.001, 2.0 / 255.0 + 0.00001] {
+        for x in [-0.001, 8.0 / 255.0 + 0.00001] {
             assert_eq!(
                 SurfaceMicrograin::try_new(1.0, x, 0),
                 Err(AmplitudeOutOfRange)
@@ -2258,6 +2507,10 @@ pub struct FrostedGlassAppearance {
     tint: Color,
     transmission: f32,
     micrograin: Option<SurfaceMicrograin>,
+    glass_optics: Option<GlassSurfaceOptics>,
+    refraction_logical: f32,
+    coverage_opacity: f32,
+    surface_emission: Option<SurfaceEmission>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2266,6 +2519,9 @@ pub enum FrostedGlassError {
     InvalidSigma,
     InvalidTint,
     InvalidTransmission,
+    InvalidOptics,
+    InvalidRefraction,
+    InvalidOpacity,
     InvalidGeometry,
     UnsupportedPaintSink,
 }
@@ -2288,7 +2544,8 @@ impl FrostedGlassAppearance {
             return Err(FrostedGlassError::InvalidTint);
         }
         if !(0.0..=1.0).contains(&transmission) { return Err(FrostedGlassError::InvalidTransmission); }
-        Ok(Self {sigma_logical,tint,transmission,micrograin:None})
+        Ok(Self {sigma_logical,tint,transmission,micrograin:None,
+            glass_optics:None,refraction_logical:0.0,coverage_opacity:1.0,surface_emission:None})
     }
     pub const fn sigma_logical(&self)->f32 { self.sigma_logical }
     pub const fn tint(&self)->Color { self.tint }
@@ -2296,6 +2553,36 @@ impl FrostedGlassAppearance {
     pub const fn micrograin(&self)->Option<SurfaceMicrograin> { self.micrograin }
     pub fn with_micrograin(mut self, grain:Option<SurfaceMicrograin>)->Self {
         self.micrograin=grain.filter(|g|g.amplitude_srgb()>0.0); self
+    }
+    /// HAL385 §11. Coupled invalid input is refused before publishing any field.
+    pub fn try_with_optics(mut self, optics:Option<GlassSurfaceOptics>,
+        refraction_logical:f32, coverage_opacity:f32)->Result<Self,FrostedGlassError> {
+        if !refraction_logical.is_finite() || !coverage_opacity.is_finite() {
+            return Err(FrostedGlassError::NonFiniteInput);
+        }
+        if !(-32.0..=32.0).contains(&refraction_logical) {
+            return Err(FrostedGlassError::InvalidRefraction);
+        }
+        if !(0.0..=1.0).contains(&coverage_opacity) {
+            return Err(FrostedGlassError::InvalidOpacity);
+        }
+        if refraction_logical != 0.0 && !optics.as_ref().is_some_and(|v| v.parameters.bevel_width > 0.0) {
+            return Err(FrostedGlassError::InvalidOptics);
+        }
+        self.glass_optics=optics;
+        self.refraction_logical=refraction_logical;
+        self.coverage_opacity=coverage_opacity;
+        Ok(self)
+    }
+    pub const fn glass_optics(&self)->Option<&GlassSurfaceOptics> {self.glass_optics.as_ref()}
+    pub const fn refraction_logical(&self)->f32 {self.refraction_logical}
+    pub const fn coverage_opacity(&self)->f32 {self.coverage_opacity}
+    pub fn with_surface_emission(mut self, emission:Option<SurfaceEmission>)->Self {
+        self.surface_emission=emission.filter(SurfaceEmission::is_effective); self
+    }
+    pub const fn surface_emission(&self)->Option<&SurfaceEmission> {self.surface_emission.as_ref()}
+    pub(crate) fn halo_extent(&self)->f32 {
+        self.surface_emission.as_ref().map_or(0.0,SurfaceEmission::halo_extent)
     }
     pub(crate) fn validate_geometry(&self, rect:RectF, c:RoundedCorners)
         ->Result<bool,FrostedGlassError>
@@ -2306,11 +2593,23 @@ impl FrostedGlassAppearance {
             return Err(FrostedGlassError::InvalidGeometry);
         }
         if rect.width<=0.0 || rect.height<=0.0 { return Ok(false); }
-        if rect.width<1.0 || rect.height<1.0 || [c.tl,c.tr,c.bl,c.br]
+        let half=rect.width.min(rect.height)*0.5;
+        if rect.width<1.0 || rect.height<1.0
+            || self.glass_optics.as_ref().is_some_and(|v|v.parameters.bevel_width>half)
+            || self.surface_emission.as_ref().is_some_and(|v|v.parameters.edge_width>half)
+            || [c.tl,c.tr,c.bl,c.br]
             .into_iter().any(|v|v>rect.width.min(rect.height)*0.5) {
             return Err(FrostedGlassError::InvalidGeometry);
         }
-        Ok(!(self.sigma_logical==0.0 && self.transmission==1.0))
+        let halo=self.halo_extent();
+        if [rect.x-halo,rect.y-halo,rect.x+rect.width+halo,rect.y+rect.height+halo]
+            .into_iter().any(|v|!v.is_finite() || v.abs()>1_048_576.0) {
+            return Err(FrostedGlassError::InvalidGeometry);
+        }
+        if self.coverage_opacity==0.0 && self.surface_emission.is_none() {return Ok(false);}
+        Ok(self.sigma_logical!=0.0 || self.transmission!=1.0 || self.refraction_logical!=0.0
+            || self.glass_optics.as_ref().is_some_and(GlassSurfaceOptics::is_effective)
+            || self.surface_emission.is_some())
     }
 }
 

@@ -1,11 +1,75 @@
-//! HAL386/389 face and HAL387 texture: HAL085A 416-byte ABI, unchanged 384-byte prefix.
+//! HAL386/389/388: HAL085A 688-byte ABI, unchanged 416-byte S1 prefix.
 use crate::core::math::RectF;
-use crate::core::paint::{RoundedCorners, SurfaceAnalytic};
+use crate::core::paint::{AnalyticSurfaceLight, GlassSurfaceOptics, RoundedCorners,
+    SurfaceAnalytic, SurfaceEmission};
 use crate::renderer::draw_plan::GradientVertex;
 use crate::renderer::wgpu_renderer::RoundedClipUniform;
 use bytemuck::{Pod, Zeroable};
 
 pub(crate) const CAPACITY: usize = 512;
+pub(crate) fn light_params(light: AnalyticSurfaceLight) -> [[f32; 4]; 4] {
+    let d = light.direction();
+    let c = light.color();
+    let center = light.center_uv();
+    let radii = light.radii_uv();
+    let rotation = light.rotation_cos_sin();
+    [[d[0], d[1], d[2], light.strength()], [c.r, c.g, c.b, 0.0],
+        [center.x, center.y, radii.x, radii.y], [rotation.x, rotation.y, 0.0, 0.0]]
+}
+
+/// Shared CPU packing for the two consumers of HAL386 §11's one coating.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub(crate) struct GlassSurfaceOpticsParams {
+    pub shape: [f32; 4],
+    pub response: [f32; 4],
+    pub reflection_tint: [f32; 4],
+    pub rim_tint: [f32; 4],
+    pub lights: [[[f32; 4]; 4]; 2],
+}
+impl GlassSurfaceOpticsParams {
+    pub fn new(value: &GlassSurfaceOptics) -> Self {
+        let p = value.parameters();
+        let reflection = value.reflection_tint();
+        let rim = value.rim_tint();
+        Self {
+            shape: [p.bevel_width, p.bevel_slope, p.roughness, p.normal_reflectance],
+            response: [p.reflection_strength, p.rim_strength, p.rim_falloff, 0.0],
+            reflection_tint: [reflection.r, reflection.g, reflection.b, reflection.a],
+            rim_tint: [rim.r, rim.g, rim.b, rim.a],
+            lights: value.lights().map(light_params),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub(crate) struct SurfaceEmissionParams {
+    pub color: [f32; 4],
+    pub response: [f32; 4],
+    pub extent: [f32; 4],
+    pub direction: [f32; 4],
+}
+impl SurfaceEmissionParams {
+    pub fn new(value: &SurfaceEmission) -> Self {
+        let p = value.parameters();
+        let c = value.color();
+        Self {
+            color: [c.r, c.g, c.b, c.a],
+            response: [p.face_strength, p.edge_strength, p.halo_strength, p.edge_width],
+            extent: [p.halo_radius, p.falloff, p.directionality, 0.0],
+            direction: [p.direction.x, p.direction.y, 0.0, 0.0],
+        }
+    }
+}
+
+pub(crate) fn shader_source() -> String {
+    format!("{}\n{}\n{}\n{}", include_str!("../../shaders/micrograin.wgsl"),
+        include_str!("../../shaders/glass_optics.wgsl"),
+        include_str!("../../shaders/surface_emission.wgsl"),
+        include_str!("../../shaders/analytic_surface.wgsl"))
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct AnalyticSurfaceParams {
@@ -22,6 +86,9 @@ pub(crate) struct AnalyticSurfaceParams {
     pub clip: RoundedClipUniform,
     pub micrograin: [f32; 4],
     pub micrograin_seed: [u32; 4],
+    pub extensions: [u32; 4],
+    pub glass_optics: GlassSurfaceOpticsParams,
+    pub emission: SurfaceEmissionParams,
 }
 impl AnalyticSurfaceParams {
     pub(crate) fn new(
@@ -74,6 +141,14 @@ impl AnalyticSurfaceParams {
             value.micrograin = [grain.scale_px(), grain.amplitude_srgb(), 0.0, 0.0];
             value.micrograin_seed = [grain.seed(), 0, 0, 0];
         }
+        if let Some(optics) = material.glass_optics() {
+            value.extensions[0] = 1;
+            value.glass_optics = GlassSurfaceOpticsParams::new(optics);
+        }
+        if let Some(emission) = material.surface_emission() {
+            value.extensions[1] = 1;
+            value.emission = SurfaceEmissionParams::new(emission);
+        }
         value
     }
 }
@@ -94,8 +169,9 @@ impl AnalyticSurfacePipeline {
     ) -> Result<Self, wgpu::SurfaceError> {
         let limits = device.limits();
         let alignment = u64::from(limits.min_uniform_buffer_offset_alignment).max(1);
-        let stride = 512u64.div_ceil(alignment) * alignment;
-        if limits.max_uniform_buffer_binding_size < 416
+        let size = std::mem::size_of::<AnalyticSurfaceParams>() as u64;
+        let stride = size.div_ceil(alignment) * alignment;
+        if u64::from(limits.max_uniform_buffer_binding_size) < size
             || stride * CAPACITY as u64 > limits.max_buffer_size
             || stride * CAPACITY as u64 > u64::from(u32::MAX)
         {
@@ -109,16 +185,14 @@ impl AnalyticSurfacePipeline {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
-                    min_binding_size: std::num::NonZeroU64::new(416),
+                    min_binding_size: std::num::NonZeroU64::new(size),
                 },
                 count: None,
             }],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("HAL386 analytic surface"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!("{}\n{}",include_str!("../../shaders/micrograin.wgsl"),include_str!("../../shaders/analytic_surface.wgsl")).into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(shader_source().into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("HAL386 analytic surface"),
@@ -176,7 +250,7 @@ impl AnalyticSurfacePipeline {
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: &params,
                     offset: 0,
-                    size: std::num::NonZeroU64::new(416),
+                    size: std::num::NonZeroU64::new(size),
                 }),
             }],
         });
@@ -199,7 +273,9 @@ pub(crate) mod tests {
 
     #[test]
     fn analytic_surface_uniform_abi_is_exact_and_reserved_lanes_zero() {
-        assert_eq!(std::mem::size_of::<AnalyticSurfaceParams>(), 416);
+        assert_eq!(std::mem::size_of::<AnalyticSurfaceParams>(), 688);
+        assert_eq!(std::mem::size_of::<GlassSurfaceOpticsParams>(), 192);
+        assert_eq!(std::mem::size_of::<SurfaceEmissionParams>(), 64);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, gradient), 16);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, base), 32);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, rim), 80);
@@ -214,6 +290,9 @@ pub(crate) mod tests {
         );
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, clip), 304);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, micrograin), 384);
+        assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, extensions), 416);
+        assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, glass_optics), 432);
+        assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, emission), 624);
         assert_eq!(
             std::mem::offset_of!(AnalyticSurfaceParams, micrograin_seed),
             400
@@ -230,6 +309,9 @@ pub(crate) mod tests {
         assert_eq!(p.clip_control, [0; 4]);
         assert_eq!(p.micrograin, [0.0; 4]);
         assert_eq!(p.micrograin_seed, [0; 4]);
+        assert_eq!(p.extensions, [0; 4]);
+        assert!(bytemuck::bytes_of(&p.glass_optics).iter().all(|b| *b == 0));
+        assert!(bytemuck::bytes_of(&p.emission).iter().all(|b| *b == 0));
         assert!(bytemuck::bytes_of(&p.clip).iter().all(|b| *b == 0));
         for l in p.lights {
             assert_eq!(l[1][3], 0.0);
@@ -399,9 +481,112 @@ pub(crate) mod tests {
                 }
             }
         }
+        if let Some(optics) = m.glass_optics() {
+            let coated = coating_reference(optics, uv, d, gradient, [s[0], s[1], s[2], 1.0]);
+            s = [coated[0], coated[1], coated[2]];
+        }
         let t = ((d + aa) / (2.0 * aa)).clamp(0.0, 1.0);
-        let alpha = f64::from(f.opacity) * (1.0 - t * t * (3.0 - 2.0 * t));
-        [s[0] * alpha, s[1] * alpha, s[2] * alpha, alpha]
+        let coverage = 1.0 - t * t * (3.0 - 2.0 * t);
+        let alpha = f64::from(f.opacity) * coverage;
+        let body = [s[0] * alpha, s[1] * alpha, s[2] * alpha, alpha];
+        if let Some(emission) = m.surface_emission() {
+            let e = emission_reference(emission, d, gradient, coverage);
+            std::array::from_fn(|i| e[i] + (1.0 - e[3]) * body[i])
+        } else { body }
+    }
+
+    /// Independent f64 equations from checked public values, not shader packing.
+    pub(crate) fn coating_reference(value: &GlassSurfaceOptics, uv: [f64; 2], d: f64,
+        gradient: [f64; 2], body: [f64; 4]) -> [f64; 4] {
+        let p = value.parameters();
+        let smooth = |x: f64| x*x*(3.0-2.0*x);
+        let e = if p.bevel_width>0.0 {smooth((1.0-(-d).max(0.0)/f64::from(p.bevel_width)).clamp(0.0,1.0))} else {0.0};
+        let k = f64::from(p.bevel_slope)*e;
+        let n = if gradient[0]!=0.0 || gradient[1]!=0.0 {
+            [k*gradient[0],k*gradient[1],(1.0-k*k).max(0.0).sqrt()]
+        } else {[0.0,0.0,1.0]};
+        let mut a_sum=0.0;let mut r_sum=0.0;let mut reflected=[0.0;3];let mut rim=[0.0;3];
+        for light in value.lights() {
+            let center=light.center_uv();let radius=light.radii_uv();let rotation=light.rotation_cos_sin();
+            let delta=[uv[0]-f64::from(center.x),uv[1]-f64::from(center.y)];
+            let ex=(f64::from(rotation.x)*delta[0]+f64::from(rotation.y)*delta[1])/f64::from(radius.x);
+            let ey=(-f64::from(rotation.y)*delta[0]+f64::from(rotation.x)*delta[1])/f64::from(radius.y);
+            let envelope=(-0.5*(ex*ex+ey*ey)).exp()*f64::from(light.strength());
+            let l=light.direction().map(f64::from);let h=[l[0],l[1],l[2]+1.0];
+            let len=h.iter().map(|v|v*v).sum::<f64>().sqrt();let h=h.map(|v|v/len);
+            let dot=n.iter().zip(h).map(|(a,b)|a*b).sum::<f64>().clamp(0.0,1.0);
+            let a=envelope*dot.powf(4.0+124.0*(1.0-f64::from(p.roughness)).powi(2));
+            let r=envelope*(n[0]*l[0]+n[1]*l[1]).max(0.0).powi(2);
+            let color=light.color();let rgb=[color.r as f64,color.g as f64,color.b as f64];
+            let peak=rgb.into_iter().fold(0.0_f64,f64::max);a_sum+=a*peak;r_sum+=r*peak;
+            for i in 0..3 {reflected[i]+=a*rgb[i];rim[i]+=r*rgb[i];}
+        }
+        let f=f64::from(p.normal_reflectance)+(1.0-f64::from(p.normal_reflectance))*(1.0-n[2]).powi(5);
+        let reflection=value.reflection_tint();let rim_tint=value.rim_tint();
+        let wf=f64::from(p.reflection_strength)*f64::from(reflection.a)*f*a_sum.min(1.0);
+        let wr=f64::from(p.rim_strength)*f64::from(rim_tint.a)*e.powf(f64::from(p.rim_falloff))*r_sum.min(1.0);
+        let mut out=body;
+        for (weight,sum,color,tint) in [(wf,a_sum,reflected,reflection),(wr,r_sum,rim,rim_tint)] {
+            if weight>0.0 && sum>0.0 {
+                let tint=[tint.r as f64,tint.g as f64,tint.b as f64];
+                for i in 0..3 {out[i]=(1.0-weight)*out[i]+weight*(color[i]/sum)*tint[i];}
+                out[3]=(1.0-weight)*out[3]+weight;
+            }
+        }
+        out
+    }
+    pub(crate) fn emission_reference(value: &SurfaceEmission, d: f64, g: [f64;2], coverage: f64) -> [f64;4] {
+        let p=value.parameters();let color=value.color();let rgb=[color.r as f64,color.g as f64,color.b as f64];
+        let peak=rgb.into_iter().fold(0.0_f64,f64::max);if peak==0.0{return [0.0;4];}
+        let smooth=|x:f64| x*x*(3.0-2.0*x);
+        let band=smooth((1.0-(-d).max(0.0)/f64::from(p.edge_width)).clamp(0.0,1.0));
+        let gate=if p.directionality==0.0 {1.0} else {
+            1.0-f64::from(p.directionality)+f64::from(p.directionality)*
+                (g[0]*f64::from(p.direction.x)+g[1]*f64::from(p.direction.y)).max(0.0).powi(2)
+        };
+        let h=if p.halo_strength>0.0 {
+            let u=if d>=0.0 {1.0-d/f64::from(p.halo_radius)}else{1.0+d/f64::from(p.edge_width)};
+            smooth(u.clamp(0.0,1.0)).powf(f64::from(p.falloff))
+        }else{0.0};
+        let alpha=f64::from(color.a)*peak;
+        let wi=coverage*alpha*(1.0-(1.0-f64::from(p.face_strength))*(1.0-f64::from(p.edge_strength)*band*gate));
+        let wh=alpha*f64::from(p.halo_strength)*h*gate;let w=1.0-(1.0-wi)*(1.0-wh);
+        [rgb[0]/peak*w,rgb[1]/peak*w,rgb[2]/peak*w,w]
+    }
+
+    #[test]
+    fn analytic_surface_s2_common_shader_layout_and_finite_optics_emission() {
+        let source=shader_source();
+        let module=naga::front::wgsl::parse_str(&source).unwrap_or_else(|e|panic!("{}",e.emit_to_string(&source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).unwrap();
+        let ty=module.types.iter().find(|(_,t)|t.name.as_deref()==Some("AnalyticSurfaceParams")).unwrap().1;
+        let naga::TypeInner::Struct{members,span}= &ty.inner else {panic!("analytic uniform")};
+        assert_eq!(*span,688);assert_eq!(&members.iter().map(|v|v.offset).collect::<Vec<_>>()[members.len()-3..],&[416,432,624]);
+        for alignment in [16_u64,64,256,512] {
+            let stride=688_u64.div_ceil(alignment)*alignment;
+            assert!(stride>=688);assert_eq!(stride%alignment,0);
+            if alignment==256 {assert_eq!(stride,768);}
+        }
+        use crate::core::paint::analytic_surface_tests::{coating,emission};
+        let coat=coating(0.6);let emit=emission();
+        for body in [[0.0;4],[1.0;4],[0.2,0.1,0.0,0.5],[1.0e-40,0.0,0.0,1.0e-40]] {
+            for d in [-80.0,-8.0,-1.0,0.0,1.0,17.999,18.0,20.0] {
+                for g in [[0.0,0.0],[1.0,0.0],[0.0,1.0],[-1.0,0.0],[0.0,-1.0]] {
+                    let v=coating_reference(&coat,[0.4,0.3],d,g,body);
+                    let e=emission_reference(&emit,d,g,if d<0.0{1.0}else{0.0});
+                    for out in [v,e] {
+                        assert!(out.into_iter().all(|x|x.is_finite() && (-1.0e-12..=1.0+1.0e-12).contains(&x)));
+                        assert!(out[..3].iter().all(|x|*x<=out[3]+1.0e-12));
+                    }
+                    if d>=18.0 {assert_eq!(e,[0.0;4]);}
+                }
+            }
+        }
+        let a=emission_reference(&emit,-1.0e-8,[0.0,1.0],0.5);
+        let b=emission_reference(&emit,1.0e-8,[0.0,1.0],0.5);
+        assert!(a.iter().zip(b).all(|(a,b)|(a-b).abs()<1.0e-8));
+        assert_ne!(coating_reference(&coat,[0.2,0.2],-1.0,[1.0,0.0],[0.0,0.0,0.0,1.0]),
+            coating_reference(&coating(-0.6),[0.2,0.2],-1.0,[1.0,0.0],[0.0,0.0,0.0,1.0]));
     }
 
     pub(crate) fn encode(x: f64) -> f64 {

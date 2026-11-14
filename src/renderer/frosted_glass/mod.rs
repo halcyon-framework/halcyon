@@ -74,6 +74,12 @@ impl From<wgpu::SurfaceError> for RendererCompileError {
 pub(crate) const PLAN_BUDGET: u64 = 256 * 1024 * 1024;
 pub(crate) const RESIDENT_BUDGET: u64 = 768 * 1024 * 1024;
 
+/// Both existing material paths compile the same pure optical helpers.
+pub(crate) fn shader_source(source: &str) -> String {
+    format!("{}\n{}\n{}", include_str!("../shaders/glass_optics.wgsl"),
+        include_str!("../shaders/surface_emission.wgsl"), source)
+}
+
 pub(crate) fn error(
     surface_id: SurfaceId,
     node_key: Option<SceneNodeKey>,
@@ -108,7 +114,7 @@ mod tests {
         Appearance::try_new(24.0, Color::from_linear(0.1, 0.2, 0.3, 0.5), 0.8).unwrap()
     }
     #[test]
-    fn frosted_glass_all_shader_abis_validate_as_1040_bytes() {
+    fn frosted_glass_all_shader_abis_validate_as_1344_bytes() {
         let shared = include_str!("../shaders/micrograin.wgsl");
         for source in [
             include_str!("../shaders/frosted_glass_horizontal.wgsl").to_owned(),
@@ -119,6 +125,7 @@ mod tests {
             ),
             include_str!("../shaders/frosted_glass_terminal.wgsl").to_owned(),
         ] {
+            let source = shader_source(&source);
             let module = naga::front::wgsl::parse_str(&source)
                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
             naga::valid::Validator::new(
@@ -135,10 +142,11 @@ mod tests {
             let naga::TypeInner::Struct { members, span } = &ty.inner else {
                 panic!("uniform struct")
             };
-            assert_eq!(*span, 1040);
+            assert_eq!(*span, 1344);
             assert_eq!(
                 members.iter().map(|m| m.offset).collect::<Vec<_>>(),
-                [0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 240, 256]
+                [0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 240, 256,
+                    1040, 1056, 1072, 1088, 1280]
             );
         }
     }
@@ -227,13 +235,18 @@ mod tests {
     #[test]
     fn frosted_glass_abi_kernel_support_and_typed_target_refusal() {
         use std::mem::{offset_of, size_of};
-        assert_eq!(size_of::<FrostedGlassParams>(), 1040);
+        assert_eq!(size_of::<FrostedGlassParams>(), 1344);
         assert_eq!(offset_of!(FrostedGlassParams, rect), 0);
         assert_eq!(offset_of!(FrostedGlassParams, tint), 32);
         assert_eq!(offset_of!(FrostedGlassParams, target), 64);
         assert_eq!(offset_of!(FrostedGlassParams, control), 112);
         assert_eq!(offset_of!(FrostedGlassParams, ancestor), 160);
         assert_eq!(offset_of!(FrostedGlassParams, weights), 256);
+        assert_eq!(offset_of!(FrostedGlassParams, filtered_domain), 1040);
+        assert_eq!(offset_of!(FrostedGlassParams, surface_controls), 1056);
+        assert_eq!(offset_of!(FrostedGlassParams, extensions), 1072);
+        assert_eq!(offset_of!(FrostedGlassParams, glass_optics), 1088);
+        assert_eq!(offset_of!(FrostedGlassParams, emission), 1280);
         let mut s = SceneBuilder::new();
         s.push_frosted_glass(
             RectF::new(20.25, 19.5, 40.0, 32.0),
@@ -273,6 +286,42 @@ mod tests {
                 limit: 192
             })
         ));
+    }
+    #[test]
+    fn frosted_glass_s2_independent_zero_controls_and_signed_padded_regions() {
+        use crate::core::paint::analytic_surface_tests::{coating,emission};
+        let rect=RectF::new(200.0,180.0,80.0,60.0);
+        let corners=RoundedCorners::uniform(12.0);
+        let identity=Appearance::try_new(0.0,Color::WHITE,1.0).unwrap();
+        assert_eq!(identity.validate_geometry(rect,corners),Ok(false));
+        assert_eq!(identity.clone().try_with_optics(None,0.0,0.5).unwrap().validate_geometry(rect,corners),Ok(false));
+        assert_eq!(identity.clone().try_with_optics(None,1.0,1.0),Err(Error::InvalidOptics));
+        assert_eq!(identity.clone().try_with_optics(None,0.0,-0.1),Err(Error::InvalidOpacity));
+        assert_eq!(identity.clone().try_with_optics(Some(coating(0.6)),32.01,1.0),Err(Error::InvalidRefraction));
+        assert!(identity.clone().try_with_optics(Some(coating(0.6)),0.0,1.0).unwrap().validate_geometry(rect,corners).unwrap());
+        let body_zero=material().try_with_optics(Some(coating(0.6)),0.0,0.0).unwrap();
+        assert_eq!(body_zero.validate_geometry(rect,corners),Ok(false));
+        assert_eq!(body_zero.with_surface_emission(Some(emission())).validate_geometry(rect,corners),Ok(true));
+        for scale in [1.0,2.0] {
+            for shift in [-32.0,0.0,32.0] {
+                let a=Appearance::try_new(24.0,Color::TRANSPARENT,0.9).unwrap()
+                    .try_with_optics(Some(coating(0.6)),shift,1.0).unwrap();
+                let mut scene=SceneBuilder::new();scene.push_frosted_glass(rect,corners,&a,10,None).unwrap();
+                let mut b=crate::renderer::batcher::Batcher::new();b.begin_frame(SceneKey::BASE);
+                b.flatten_scene(&scene.build().root,&mut MeshCache::new(),scale,0);
+                let target=crate::renderer::render_target::TargetDescriptor{surface_id:SurfaceId::test_id(1),physical_size:(1200,900),
+                    logical_size:(1200.0/scale,900.0/scale),scale_factor:scale,globals_offset:0,path_clips_offset:0};
+                let o=parameters::occurrence(&b.primitives()[0],&target,1.0).unwrap().unwrap();
+                let p=o.params;let reach=if shift==0.0 {0}else{(shift.abs()*scale).ceil() as u32+1};
+                assert_eq!(p.filtered_domain[0],p.visible[0]-reach);
+                assert_eq!(p.filtered_domain[2],p.visible[2]+2*reach);
+                assert_eq!(p.snapshot[0],p.filtered_domain[0].saturating_sub(p.radius()));
+                if scale==2.0 {assert_eq!(p.radius(),144);}
+                let area=|r:[u32;4]|u64::from(r[2])*u64::from(r[3]);
+                assert_eq!(p.bytes(),Some(12*area(p.snapshot)+8*area(p.filtered_domain)+1344));
+                assert_eq!(p.surface_controls,[1.0,shift,0.0,0.0]);assert_eq!(p.extensions,[1,0,0,0]);
+            }
+        }
     }
     #[test]
     fn frosted_glass_retained_full_clip_order_capacity_and_recovery() {

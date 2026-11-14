@@ -1326,10 +1326,17 @@ fn analytic_surface_micrograin_retained_identity_motion_idle_and_unmount() {
         Some((1.5, 1.0 / 255.0, 305419896)),
         None,
     ];
-    for (i, value) in changes.into_iter().enumerate() {
-        let material = original.clone().with_micrograin(
+    let mut materials: Vec<_> = changes.into_iter().map(|value| original.clone().with_micrograin(
             value.map(|(s, a, seed)| SurfaceMicrograin::try_new(s, a, seed).unwrap()),
-        );
+        )).collect();
+    use crate::core::paint::analytic_surface_tests::{coating,emission};
+    materials.extend([
+        original.clone().with_glass_optics(Some(coating(0.6))),
+        original.clone().with_glass_optics(Some(coating(-0.6))).with_surface_emission(Some(emission())),
+        fixture(0.0,0.0,0.6).with_surface_emission(Some(emission())),
+        original.clone(),
+    ]);
+    for (i, material) in materials.into_iter().enumerate() {
         let before = harness.local_fragment(owner).unwrap();
         {
             let _update = UpdateAuthorityGuard::enter();
@@ -1355,6 +1362,7 @@ fn analytic_surface_micrograin_retained_identity_motion_idle_and_unmount() {
             panic!("ordinary retained analytic node")
         };
         assert_eq!(node.material(), &material);
+        assert_eq!(node.rect(),RectF::new(10.0,10.0,40.0,30.0),"halo changes raster support, never canonical geometry");
         assert_eq!(paints.get(), i as u32 + 2);
         assert!(
             Arc::ptr_eq(

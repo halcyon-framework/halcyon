@@ -18,6 +18,7 @@ struct AnalyticSurfaceParams {
     corners: vec4<f32>, shape: vec4<f32>, optics: vec4<f32>, limits: vec4<f32>,
     light0: Light, light1: Light, clip_control: vec4<u32>, clip: RoundedClip,
     micrograin: vec4<f32>, micrograin_seed: vec4<u32>,
+    extensions: vec4<u32>, glass_optics: GlassSurfaceOpticsParams, emission: SurfaceEmissionParams,
 }
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var<uniform> material: AnalyticSurfaceParams;
@@ -122,6 +123,15 @@ fn illuminate(light: Light, uv: vec2<f32>, normal: vec3<f32>, base: vec3<f32>) -
     let weight=edge*material.optics.z*material.rim.a*clamp(a.w+b.w,0.0,1.0);
     var color=surface;
     if weight > 0.0 { color=mix(surface,material.rim.rgb,weight); }
+    if material.extensions.x != 0u {
+        color=glass_optics_color(vec4(color,1.0),material.glass_optics,uv,d,gradient).rgb;
+    }
+    if material.extensions.y != 0u {
+        let body_alpha=material.limits.y*coverage;
+        let body=vec4(color*body_alpha,body_alpha);
+        let emission=surface_emission_color(material.emission,d,gradient,coverage);
+        return ancestor_coverage(input.position)*(emission+(1.0-emission.a)*body);
+    }
     let alpha=material.limits.y*coverage*ancestor_coverage(input.position);
     return vec4(color*alpha,alpha);
 }

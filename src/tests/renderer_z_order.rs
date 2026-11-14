@@ -591,7 +591,7 @@ fn analytic_surface_metal_reference_rim_alpha_clip_z_1x_2x() {
         AnalyticSurfaceLight, RoundedCorners as Corners, SurfaceAnalytic, SurfaceGradient,
         analytic_surface_tests::fixture,
     };
-    use crate::renderer::pipelines::analytic_surface::tests::{distance, reference};
+    use crate::renderer::pipelines::analytic_surface::tests::{distance, reference_at_scale};
     let rect = RectF::new(18.0, 14.0, 112.0, 80.0);
     let corners = Corners {
         tl: 18.0,
@@ -655,6 +655,15 @@ fn analytic_surface_metal_reference_rim_alpha_clip_z_1x_2x() {
     cases.push(
         SurfaceAnalytic::try_smoked_glass(lit.base().clone(), lit.lights(), flat, None).unwrap(),
     );
+    use crate::core::paint::analytic_surface_tests::{coating,emission};
+    cases.extend([
+        lit.clone().with_glass_optics(Some(coating(0.6))),
+        lit.clone().with_glass_optics(Some(coating(-0.6))),
+        fixture(0.5,0.0,0.6).with_glass_optics(Some(coating(0.6))),
+        fixture(0.0,0.0,0.6).with_surface_emission(Some(emission())),
+        lit.clone().with_glass_optics(Some(coating(0.6))).with_surface_emission(Some(emission())),
+        lit.clone().with_micrograin(Some(crate::core::paint::SurfaceMicrograin::try_new(1.5,8.0/255.0,387).unwrap())),
+    ]);
     let directory = std::path::PathBuf::from(format!(
         "target/evidence/hal386389-s1-20261113/gpu-{}",
         std::process::id()
@@ -707,12 +716,13 @@ fn analytic_surface_metal_reference_rim_alpha_clip_z_1x_2x() {
                         + (lane(x % 2, 1) - lane(x % 2, 0)).abs();
                     let coarse = (lane(1, 0) - lane(0, 0)).abs() + (lane(0, 1) - lane(0, 0)).abs();
                     let error = |derivative: f64| {
-                        let expected = reference(
+                        let expected = reference_at_scale(
                             m,
                             rect,
                             corners,
                             point,
                             derivative.max(0.5 / f64::from(scale)),
+                            f64::from(scale),
                         );
                         expected
                             .into_iter()
@@ -736,7 +746,8 @@ fn analytic_surface_metal_reference_rim_alpha_clip_z_1x_2x() {
                         "scale={scale} case={case} pixel({x},{y}) actual={actual:?} d={d} fine={fine} coarse={coarse}"
                     );
                     compared += 1;
-                    if d > 2.0 / f64::from(scale) || m.parameters().opacity == 0.0 {
+                    if d > f64::from(m.halo_extent()) + 2.0 / f64::from(scale)
+                        || (m.parameters().opacity == 0.0 && m.surface_emission().is_none()) {
                         assert_eq!(actual, [0, 0, 0, 0]);
                     }
                     let alpha = f64::from(actual[3]) / 255.0;
@@ -1822,6 +1833,132 @@ fn base_scene() -> SceneBuilder {
     builder
 }
 
+#[cfg(target_os="macos")]
+#[test]
+fn frosted_glass_s2_metal_signed_lens_coating_emission_and_current_prefix_1x_2x() {
+    use crate::core::paint::{Color as PaintColor,FrostedGlassAppearance as Glass,RoundedCorners as Corners,
+        analytic_surface_tests::{coating,emission}};
+    use crate::core::text_engine::TextEngine;
+    use std::sync::Arc;
+    let directory=std::path::PathBuf::from(format!("target/evidence/hal-optics-s2/frost-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut receipts=Vec::new();
+    for scale in [1.0_f32,2.0] {
+        let (mut renderer,compositor,id)=setup_with_size_and_scale(72,56,scale).expect("S2 requires real Metal");
+        let info=renderer.gpu_resources().adapter.get_info();assert_eq!(info.backend,wgpu::Backend::Metal);
+        assert!(renderer.gpu_resources().format.is_srgb(),"this oracle declares its RGBA8 sRGB transfer");
+        let width=(72.0*scale) as usize;let height=(56.0*scale) as usize;
+        let mut background=SceneBuilder::new();
+        background.push_rect(RectF::new(0.0,0.0,72.0,56.0),Color::from_linear(0.08,0.18,0.3,0.8),0,None);
+        background.push_circle(Point::new(23.0,24.0),15.0,Color::from_linear(0.6,0.12,0.07,0.7),1,None);
+        let mut path=Path::new();path.move_to(8.0,5.0);path.line_to(65.0,40.0);path.line_to(9.0,44.0);path.close();
+        background.push_path(path,Color::from_linear(0.03,0.6,0.25,0.8),2,None);
+        renderer.register_image_rgba8_srgb(385_002,2,2,&[255,40,120,255,20,190,240,255,20,230,50,255,240,180,20,255]);
+        background.push_image(RectF::new(38.0,9.0,24.0,23.0),385_002,RectF::new(0.0,0.0,1.0,1.0),Color::WHITE,3,None);
+        renderer.text_engine_mut().set_scale(scale);let run=renderer.text_engine_mut().shape("Lower",10.0);
+        renderer.text_engine_mut().draw(&run,7.0,17.0,PaintColor::WHITE,4,&mut background);
+        let background:Arc<[crate::core::scene::SceneNode]>=Arc::from(background.build().root);
+        let rect=RectF::new(8.5,7.5,35.0,29.0);let corners=Corners{tl:8.0,tr:2.0,bl:4.0,br:0.0};
+        let mut outputs=Vec::new();
+        for (case,(displacement,sigma,opacity,emitting,direction)) in [
+            (0.0,2.0,1.0,false,0.6),(-12.0,2.0,1.0,false,0.6),(12.0,2.0,1.0,false,0.6),
+            (0.0,2.0,0.5,false,-0.6),(0.0,0.0,0.0,true,0.6),(32.0,24.0,1.0,true,0.6),
+            (-32.0,24.0,0.5,false,0.6)].into_iter().enumerate() {
+            let material=Glass::try_new(sigma,PaintColor::from_linear(0.03,0.04,0.06,0.25),0.94).unwrap()
+                .try_with_optics(Some(coating(direction)),displacement,opacity).unwrap()
+                .with_surface_emission(if emitting{Some(emission())}else{None});
+            let mut leaf=SceneBuilder::new();leaf.push_frosted_glass(rect,corners,&material,10,None).unwrap();
+            let second=Glass::try_new(0.75,PaintColor::from_linear(0.2,0.06,0.1,0.6),0.8).unwrap();
+            let r2=RectF::new(30.0,19.0,28.0,27.0);
+            leaf.push_frosted_glass(r2,Corners::uniform(3.0),&second,11,None).unwrap();
+            let local:Arc<[crate::core::scene::SceneNode]>=Arc::from(leaf.build().root);let same=local.clone();
+            for moved in [false,true] {
+                let mut scene=SceneBuilder::new();scene.push_retained_fragment(background.clone());
+                if moved {scene.push_rect(RectF::new(18.0,4.0,2.0,46.0),Color::WHITE,5,None);}
+                let mut source=scene.build();source.clear_color=Color::TRANSPARENT;
+                let base=render_scene_at_scale(&mut renderer,&compositor,id,source,scale);
+                let mut expected:Vec<_>=base.chunks_exact(4).map(|p|[frost_decode(p[0] as f64/255.0),
+                    frost_decode(p[1] as f64/255.0),frost_decode(p[2] as f64/255.0),p[3] as f64/255.0]).collect();
+                frost_cpu_oracle(&mut expected,width,height,scale,rect,corners,&material);
+                frost_cpu_oracle(&mut expected,width,height,scale,r2,Corners::uniform(3.0),&second);
+                let mut scene=SceneBuilder::new();scene.push_retained_fragment(background.clone());
+                if moved {scene.push_rect(RectF::new(18.0,4.0,2.0,46.0),Color::WHITE,5,None);}
+                scene.push_retained_fragment(local.clone());let mut scene=scene.build();scene.clear_color=Color::TRANSPARENT;
+                let pixels=render_scene_at_scale(&mut renderer,&compositor,id,scene,scale);
+                let mut worst=0_i16;
+                for (actual,e) in pixels.chunks_exact(4).zip(expected) {for ch in 0..4 {
+                    let encoded=if ch==3 {e[ch]}else{frost_encode(e[ch])};
+                    worst=worst.max((actual[ch] as i16-(encoded.clamp(0.0,1.0)*255.0).round() as i16).abs());
+                }}
+                assert!(worst<=2,"S2 DPR={scale} case={case} shift={displacement} sigma={sigma} max_error={worst}");
+                assert!(Arc::ptr_eq(&same,&local));
+                let stem=format!("{scale}x-case{case}-moved{moved}");
+                std::fs::write(directory.join(format!("{stem}.rgba")),&pixels).unwrap();
+                let mut ppm=format!("P6\n{width} {height}\n255\n").into_bytes();for pixel in pixels.chunks_exact(4){ppm.extend_from_slice(&pixel[..3]);}
+                std::fs::write(directory.join(format!("{stem}.ppm")),ppm).unwrap();
+                receipts.push(serde_json::json!({"scale":scale,"case":case,"moved":moved,"shift":displacement,
+                    "sigma":sigma,"radius":(sigma*scale*3.0).ceil(),"opacity":opacity,"emission":emitting,
+                    "max_encoded_error":worst,"backend":format!("{:?}",info.backend),"adapter":info.name,"size":[width,height]}));
+                if !moved {outputs.push(pixels);}
+            }
+        }
+        assert_ne!(outputs[0],outputs[1]);assert_ne!(outputs[1],outputs[2]);
+    }
+    std::fs::write(directory.join("receipts.json"),serde_json::to_vec_pretty(&receipts).unwrap()).unwrap();
+    println!("HAL_OPTICS_S2 real Metal evidence {}",directory.display());
+}
+
+#[cfg(target_os="macos")]
+#[test]
+fn frosted_glass_s2_metal_emission_original_ancestor_once_and_removal_1x_2x() {
+    use crate::core::paint::{Color as PaintColor,FrostedGlassAppearance as Glass,RoundedCorners as Corners,
+        SurfaceEmission,analytic_surface_tests::emission_parameters};
+    use crate::renderer::pipelines::analytic_surface::tests::{distance,emission_reference};
+    use std::sync::Arc;
+    for scale in [1.0_f32,2.0] {
+        let (mut renderer,compositor,id)=setup_with_size_and_scale(72,56,scale).expect("actual Metal required");
+        assert_eq!(renderer.gpu_resources().adapter.get_info().backend,wgpu::Backend::Metal);
+        let rect=RectF::new(12.0,10.0,44.0,32.0);let corners=Corners{tl:8.0,tr:3.0,bl:5.0,br:0.0};
+        let mut p=emission_parameters();p.face_strength=0.0;p.edge_strength=0.0;p.halo_strength=1.0;p.falloff=1.0;p.directionality=0.0;
+        let emission=SurfaceEmission::try_new(PaintColor::WHITE,p).unwrap();
+        let material=Glass::try_new(0.0,PaintColor::TRANSPARENT,1.0).unwrap().try_with_optics(None,0.0,0.0).unwrap()
+            .with_surface_emission(Some(emission));
+        let mut leaf=SceneBuilder::new();leaf.push_frosted_glass(rect,corners,&material,10,None).unwrap();
+        let local:Arc<[crate::core::scene::SceneNode]>=Arc::from(leaf.build().root);let original=local.clone();
+        let width=(72.0*scale) as usize;let height=(56.0*scale) as usize;let mut first=None;
+        for radius in [12.0,0.0,12.0] {
+            let mut scene=SceneBuilder::new();
+            scene.begin_clip(RectF::new(4.0,4.0,64.0,48.0),Some(crate::core::scene::RoundedCorners::uniform(radius)));
+            scene.begin_clip(RectF::new(5.0,5.0,62.0,46.0),None);
+            scene.push_retained_fragment(local.clone());scene.end_clip();scene.end_clip();
+            let mut scene=scene.build();scene.clear_color=Color::TRANSPARENT;
+            let pixels=render_scene_at_scale(&mut renderer,&compositor,id,scene,scale);let mut partial=0;let mut halo=0;
+            for y in 0..height {for x in 0..width {
+                let point=Point::new((x as f32+0.5)/scale,(y as f32+0.5)/scale);
+                let mut a=if (5.0..67.0).contains(&point.x) && (5.0..51.0).contains(&point.y) {1.0}else{0.0};
+                if radius>0.0 && a>0.0 {
+                    let lx=f64::from(point.x)-4.0;let ly=f64::from(point.y)-4.0;let r=f64::from(radius);
+                    let cx=if lx<r {Some(r)}else if lx>64.0-r {Some(64.0-r)}else{None};
+                    let cy=if ly<r {Some(r)}else if ly>48.0-r {Some(48.0-r)}else{None};
+                    if let (Some(cx),Some(cy))=(cx,cy) {let u=((lx-cx).hypot(ly-cy)-r).clamp(0.0,1.0);a=1.0-u*u*(3.0-2.0*u);}
+                }
+                let (d,g)=distance(rect,corners,point);let e=emission_reference(&emission,d,g,0.0);
+                let expected=(255.0*a*e[3]).round() as i16;let actual=pixels[(y*width+x)*4+3] as i16;
+                assert!((actual-expected).abs()<=2,"one ancestor multiplication DPR={scale} pixel=({x},{y}) alpha={actual} expected={expected}");
+                if a>0.1 && a<0.9 && e[3]>0.1 {partial+=1;}
+                if d>1.0 && actual>0 {halo+=1;}
+            }}
+            assert!(halo>10);if radius>0.0 {assert!(partial>0);}
+            if let Some(first)=&first {if radius>0.0 {assert_eq!(first,&pixels);}}else{first=Some(pixels);}
+            assert!(Arc::ptr_eq(&local,&original));
+        }
+        let mut removed=SceneBuilder::new();removed.push_frosted_glass(rect,corners,&material.with_surface_emission(None),10,None).unwrap();
+        let mut removed=removed.build();removed.clear_color=Color::TRANSPARENT;
+        assert!(render_scene_at_scale(&mut renderer,&compositor,id,removed,scale).iter().all(|b|*b==0));
+    }
+}
+
 fn render_scene(
     renderer: &mut WgpuRenderer,
     compositor: &Compositor,
@@ -2145,17 +2282,30 @@ fn frost_half(v:f64)->f64 {
 }
 fn frost_cpu_oracle(pixels:&mut [[f64;4]],width:usize,height:usize,scale:f32,
     rect:RectF,c:crate::core::paint::RoundedCorners,a:&crate::core::paint::FrostedGlassAppearance) {
+    use crate::renderer::pipelines::analytic_surface::tests::{coating_reference,emission_reference,distance as sdf};
     let d=f64::from(scale);let sigma=f64::from(a.sigma_logical())*d;let radius=(sigma*3.0).ceil() as i32;
-    let left=(f64::from(rect.x)*d-2.0).floor().max(0.0) as usize;
-    let top=(f64::from(rect.y)*d-2.0).floor().max(0.0) as usize;
-    let right=(f64::from(rect.x+rect.width)*d+2.0).ceil().min(width as f64) as usize;
-    let bottom=(f64::from(rect.y+rect.height)*d+2.0).ceil().min(height as f64) as usize;
+    let margin=2.0+f64::from(a.halo_extent())*d;
+    let left=(f64::from(rect.x)*d-margin).floor().max(0.0) as usize;
+    let top=(f64::from(rect.y)*d-margin).floor().max(0.0) as usize;
+    let right=(f64::from(rect.x+rect.width)*d+margin).ceil().min(width as f64) as usize;
+    let bottom=(f64::from(rect.y+rect.height)*d+margin).ceil().min(height as f64) as usize;
+    let reach=if a.refraction_logical()==0.0 {0}else{(f64::from(a.refraction_logical()).abs()*d).ceil() as usize+1};
+    let qleft=left.saturating_sub(reach);let qright=right.saturating_add(reach).min(width);
+    let qtop=top.saturating_sub(reach);let qbottom=bottom.saturating_add(reach).min(height);
     let weights:Vec<_>=(0..=radius).map(|k|if k==0 {1.0}else{((-0.5*(k as f64/sigma).powi(2)).exp() as f32) as f64}).collect();
     let original=pixels.to_vec();let mut horizontal=vec![[0.0;4];pixels.len()];
-    for y in 0..height {for x in left..right {
+    for y in 0..height {for x in qleft..qright {
         let mut total=0.0;let mut color=[0.0;4];
         for k in -radius..=radius {let q=x as i32+k;if q<0 || q>=width as i32 {continue;}let w=weights[k.unsigned_abs() as usize];total+=w;for ch in 0..4{color[ch]+=original[y*width+q as usize][ch]*w;}}
         horizontal[y*width+x]=color.map(|v|frost_half(v/total));
+    }}
+    let mut field=vec![[0.0;4];pixels.len()];
+    for y in qtop..qbottom {for x in qleft..qright {
+        let mut color=[0.0;4];let mut total=0.0;
+        for k in -radius..=radius {let q=y as i32+k;if q<0 || q>=height as i32{continue;}
+            let w=weights[k.unsigned_abs() as usize];total+=w;
+            for ch in 0..4{color[ch]+=horizontal[q as usize*width+x][ch]*w;}}
+        field[y*width+x]=color.map(|v|frost_half(v/total));
     }}
     let distance=|x:usize,y:usize| {
         let qx=(x as f64+0.5)/d-f64::from(rect.x+rect.width*0.5);
@@ -2172,14 +2322,34 @@ fn frost_cpu_oracle(pixels:&mut [[f64;4]],width:usize,height:usize,scale:f32,
                 [x as f64+0.5-f64::from(rect.x)*d,y as f64+0.5-f64::from(rect.y)*d]);
         }}
         let p=[rgb[0]*tint.a as f64,rgb[1]*tint.a as f64,rgb[2]*tint.a as f64,tint.a as f64];
-        let mut color=[0.0;4];let mut total=0.0;
-        for k in -radius..=radius {let q=y as i32+k;if q<0 || q>=height as i32{continue;}let w=weights[k.unsigned_abs() as usize];total+=w;for ch in 0..4{color[ch]+=horizontal[q as usize*width+x][ch]*w;}}
-        let filtered=color.map(|v|frost_half(v/total));
+        let point=Point::new(((x as f64+0.5)/d) as f32,((y as f64+0.5)/d) as f32);
+        let (signed,gradient)=sdf(rect,c,point);
+        let mut filtered=field[y*width+x];
+        if a.refraction_logical()!=0.0 {
+            let optics=a.glass_optics().unwrap().parameters();
+            let u=(1.0-(-signed).max(0.0)/f64::from(optics.bevel_width)).clamp(0.0,1.0);
+            let edge=u*u*(3.0-2.0*u);
+            let displacement=if signed<0.0 {f64::from(a.refraction_logical())*4.0*edge*(1.0-edge)*d}else{0.0};
+            let px=(x as f64+0.5+displacement*gradient[0]).clamp(0.5,width as f64-0.5)-0.5;
+            let py=(y as f64+0.5+displacement*gradient[1]).clamp(0.5,height as f64-0.5)-0.5;
+            let lx=px.floor() as usize;let ly=py.floor() as usize;let fx=px-px.floor();let fy=py-py.floor();
+            let tap=|x:usize,y:usize| {
+                let x=x.min(width-1);let y=y.min(height-1);
+                assert!(x>=qleft && x<qright && y>=qtop && y<qbottom,"CPU proof: displaced taps remain inside padded Q");
+                field[y*width+x]
+            };
+            let a=tap(lx,ly);let b=tap(lx+1,ly);let c=tap(lx,ly+1);let e=tap(lx+1,ly+1);
+            filtered=std::array::from_fn(|ch|(1.0-fy)*((1.0-fx)*a[ch]+fx*b[ch])+fy*((1.0-fx)*c[ch]+fx*e[ch]));
+        }
         let ddx=(distance(x|1,y)-distance(x&!1,y)).abs();let ddy=(distance(x,y|1)-distance(x,y&!1)).abs();
         let aa=(ddx+ddy).max(0.5/d);let u=((distance(x,y)+aa)/(2.0*aa)).clamp(0.0,1.0);let m=1.0-u*u*(3.0-2.0*u);
+        let g: [f64;4]=std::array::from_fn(|ch|a.transmission() as f64*filtered[ch]+(1.0-a.transmission() as f64)*p[ch]);
+        let coated=if let Some(optics)=a.glass_optics() {coating_reference(optics,
+            [f64::from(point.x-rect.x)/f64::from(rect.width),f64::from(point.y-rect.y)/f64::from(rect.height)],signed,gradient,g)} else {g};
+        let emission=if let Some(e)=a.surface_emission(){emission_reference(e,signed,gradient,m)}else{[0.0;4]};
         for ch in 0..4 {
-            let g=a.transmission() as f64*filtered[ch]+(1.0-a.transmission() as f64)*p[ch];
-            let value=(1.0-m)*original[y*width+x][ch]+m*g;
+            let body=(1.0-f64::from(a.coverage_opacity())*m)*original[y*width+x][ch]+f64::from(a.coverage_opacity())*m*coated[ch];
+            let value=emission[ch]+(1.0-emission[3])*body;
             let encoded=if ch==3{value}else{frost_encode(value)};
             let quantized=(encoded.clamp(0.0,1.0)*255.0).round()/255.0;
             pixels[y*width+x][ch]=if ch==3 {quantized}else{frost_decode(quantized)};

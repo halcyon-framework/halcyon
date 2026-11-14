@@ -7326,7 +7326,7 @@ impl WgpuRenderer {
                             *ancestor,
                             self.rounded_clip_aa_radius,
                         ));
-                        let margin = 2.0 / scale_factor;
+                        let margin = material.halo_extent() + 2.0 / scale_factor;
                         let [x0, y0, x1, y1] = [
                             rect.x - margin,
                             rect.y - margin,

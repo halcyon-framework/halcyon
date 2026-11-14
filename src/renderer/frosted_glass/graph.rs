@@ -152,7 +152,7 @@ fn attachment(
 fn uniform(builder: &mut RenderGraphBuilder) -> BufferHandle {
     builder.declare_buffer(BufferDesc {
         label: "HAL385 immutable occurrence",
-        size: 1040,
+        size: std::mem::size_of::<super::FrostedGlassParams>() as u64,
         usage: wgpu::BufferUsages::UNIFORM,
     })
 }
@@ -167,7 +167,7 @@ impl FrostedSurfacePlan {
         let mut bytes = u64::from(size.0)
             .checked_mul(u64::from(size.1))
             .and_then(|v| v.checked_mul(4))
-            .and_then(|v| v.checked_add(1040))
+            .and_then(|v| v.checked_add(std::mem::size_of::<super::FrostedGlassParams>() as u64))
             .ok_or(Refusal::ResourceBudget {
                 required_bytes: u64::MAX,
                 limit_bytes: super::PLAN_BUDGET,
@@ -238,7 +238,7 @@ impl FrostedSurfacePlan {
                 let Some(n) = index else { break };
                 let p = &occurrences[n].params;
                 let s = (p.snapshot[2], p.snapshot[3]);
-                let v = (p.visible[2], p.visible[3]);
+                let v = (p.filtered_domain[2], p.filtered_domain[3]);
                 let snapshot = attachment(&mut b, format, s);
                 roles.insert(snapshot, PhysicalRole::Snapshot(n));
                 let hx = attachment(&mut b, wgpu::TextureFormat::Rgba16Float, s);

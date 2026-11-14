@@ -6,6 +6,7 @@ use crate::renderer::{
     wgpu_renderer::RoundedClipUniform,
 };
 use bytemuck::{Pod, Zeroable};
+use crate::renderer::pipelines::analytic_surface::{GlassSurfaceOpticsParams, SurfaceEmissionParams};
 
 /// HAL085A / HAL385 §8.7. No dynamic offset and no hidden lanes.
 #[repr(C)]
@@ -24,6 +25,11 @@ pub(crate) struct FrostedGlassParams {
     pub ancestor: RoundedClipUniform,
     pub reserved: [u32; 4],
     pub weights: [[f32; 4]; 49],
+    pub filtered_domain: [u32; 4],
+    pub surface_controls: [f32; 4],
+    pub extensions: [u32; 4],
+    pub glass_optics: GlassSurfaceOpticsParams,
+    pub emission: SurfaceEmissionParams,
 }
 #[derive(Debug, Clone)]
 pub(crate) struct Occurrence {
@@ -45,8 +51,8 @@ impl FrostedGlassParams {
         let area = |r: [u32; 4]| u64::from(r[2]).checked_mul(u64::from(r[3]));
         area(self.snapshot)?
             .checked_mul(12)?
-            .checked_add(area(self.visible)?.checked_mul(8)?)?
-            .checked_add(1040)
+            .checked_add(area(self.filtered_domain)?.checked_mul(8)?)?
+            .checked_add(std::mem::size_of::<Self>() as u64)
     }
     #[cfg(test)]
     pub fn weight(&self, k: u32) -> f32 {
@@ -92,13 +98,20 @@ pub(crate) fn occurrence(
     if appearance.validate_geometry(*rect, *corners).is_err() {
         return Err(Refusal::InvalidTarget);
     }
+    let logical_margin = appearance.halo_extent() + 2.0 / d;
+    if [rect.x - logical_margin, rect.y - logical_margin,
+        rect.x + rect.width + logical_margin, rect.y + rect.height + logical_margin]
+        .into_iter().any(|v| !v.is_finite() || v.abs() > 1_048_576.0) {
+        return Err(Refusal::InvalidTarget);
+    }
     let (w, h) = target.physical_size;
-    let mut left = (f64::from(rect.x) * f64::from(d) - 2.0).floor().max(0.0);
-    let mut top = (f64::from(rect.y) * f64::from(d) - 2.0).floor().max(0.0);
-    let mut right = (f64::from(rect.x + rect.width) * f64::from(d) + 2.0)
+    let margin = 2.0 + f64::from(appearance.halo_extent()) * f64::from(d);
+    let mut left = (f64::from(rect.x) * f64::from(d) - margin).floor().max(0.0);
+    let mut top = (f64::from(rect.y) * f64::from(d) - margin).floor().max(0.0);
+    let mut right = (f64::from(rect.x + rect.width) * f64::from(d) + margin)
         .ceil()
         .min(f64::from(w));
-    let mut bottom = (f64::from(rect.y + rect.height) * f64::from(d) + 2.0)
+    let mut bottom = (f64::from(rect.y + rect.height) * f64::from(d) + margin)
         .ceil()
         .min(f64::from(h));
     if !p.clip_state.is_none() {
@@ -126,16 +139,22 @@ pub(crate) fn occurrence(
             limit: 192,
         });
     }
-    let sx = visible[0].saturating_sub(radius);
-    let sy = visible[1].saturating_sub(radius);
-    let ex = visible[0]
-        .saturating_add(visible[2])
-        .saturating_add(radius)
-        .min(w);
-    let ey = visible[1]
-        .saturating_add(visible[3])
-        .saturating_add(radius)
-        .min(h);
+    // Saturating endpoints express intersection with the actual u32 target,
+    // never an internal-ROI clamp or a shortened kernel.
+    let expand = |r: [u32; 4], pad: u32| {
+        let x = r[0].saturating_sub(pad);
+        let y = r[1].saturating_sub(pad);
+        let end_x = r[0].saturating_add(r[2]).saturating_add(pad).min(w);
+        let end_y = r[1].saturating_add(r[3]).saturating_add(pad).min(h);
+        [x, y, end_x - x, end_y - y]
+    };
+    let filtered_domain = if appearance.refraction_logical() == 0.0 { visible } else {
+        let reach = (f64::from(appearance.refraction_logical()).abs() * f64::from(d)).ceil();
+        if !reach.is_finite() || reach > 256.0 { return Err(Refusal::InvalidTarget); }
+        let padding = (reach as u32).checked_add(1).ok_or(Refusal::InvalidTarget)?;
+        expand(visible, padding)
+    };
+    let snapshot = expand(filtered_domain, radius);
     let mut value = FrostedGlassParams::terminal((w, h));
     value.rect = [rect.x, rect.y, rect.width, rect.height];
     value.corners = [corners.tl, corners.tr, corners.bl, corners.br];
@@ -143,7 +162,17 @@ pub(crate) fn occurrence(
     value.tint = [c.r, c.g, c.b, c.a];
     value.optics = [appearance.transmission(), sigma as f32, d, 0.0];
     value.visible = visible;
-    value.snapshot = [sx, sy, ex - sx, ey - sy];
+    value.snapshot = snapshot;
+    value.filtered_domain = filtered_domain;
+    value.surface_controls = [appearance.coverage_opacity(), appearance.refraction_logical(), 0.0, 0.0];
+    if let Some(optics) = appearance.glass_optics() {
+        value.extensions[0] = 1;
+        value.glass_optics = GlassSurfaceOpticsParams::new(optics);
+    }
+    if let Some(emission) = appearance.surface_emission() {
+        value.extensions[1] = 1;
+        value.emission = SurfaceEmissionParams::new(emission);
+    }
     value.control[0] = radius;
     value.weights[0][0] = 1.0;
     for k in 1..=radius {

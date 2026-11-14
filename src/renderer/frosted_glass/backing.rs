@@ -210,7 +210,7 @@ impl FrostedPipelines {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: std::num::NonZeroU64::new(1040),
+                        min_binding_size: std::num::NonZeroU64::new(std::mem::size_of::<super::FrostedGlassParams>() as u64),
                     },
                     count: None,
                 },
@@ -244,7 +244,7 @@ impl FrostedPipelines {
         let make = |label, source: String, target| {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
+                source: wgpu::ShaderSource::Wgsl(super::shader_source(&source).into()),
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -415,7 +415,7 @@ impl FrostPool {
                 .map(|o| {
                     (
                         [o.params.snapshot[2], o.params.snapshot[3]],
-                        [o.params.visible[2], o.params.visible[3]],
+                        [o.params.filtered_domain[2], o.params.filtered_domain[3]],
                     )
                 })
                 .collect(),
@@ -423,7 +423,7 @@ impl FrostPool {
         let limit = device.limits();
         if plan.size.0 > limit.max_texture_dimension_2d
             || plan.size.1 > limit.max_texture_dimension_2d
-            || limit.max_uniform_buffer_binding_size < 1040
+            || (limit.max_uniform_buffer_binding_size as usize) < std::mem::size_of::<super::FrostedGlassParams>()
         {
             return Err(super::error(surface, None, Refusal::InvalidTarget));
         }
@@ -523,7 +523,7 @@ impl FrostPool {
                 .map(|_| {
                     device.create_buffer(&wgpu::BufferDescriptor {
                         label: Some("HAL385 immutable uniform"),
-                        size: 1040,
+                        size: std::mem::size_of::<super::FrostedGlassParams>() as u64,
                         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                         mapped_at_creation: false,
                     })

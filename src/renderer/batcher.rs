@@ -1730,6 +1730,8 @@ impl Batcher {
     fn add_analytic_surface(&mut self, node: &crate::core::scene::AnalyticSurfaceNode, scale: f32) {
         let key = node.key();
         let rect = self.apply_scroll_to_rect(node.rect());
+        if matches!(node.material().validate_geometry(rect, node.corners()), Ok(false)) { return; }
+        let margin = node.material().halo_extent() + 2.0 / scale;
         let invalid_target = !scale.is_finite()
             || !(0.25..=8.0).contains(&scale)
             || node
@@ -1737,10 +1739,10 @@ impl Batcher {
                 .validate_geometry(rect, node.corners())
                 .is_err()
             || [
-                rect.x - 2.0 / scale,
-                rect.y - 2.0 / scale,
-                rect.x + rect.width + 2.0 / scale,
-                rect.y + rect.height + 2.0 / scale,
+                rect.x - margin,
+                rect.y - margin,
+                rect.x + rect.width + margin,
+                rect.y + rect.height + margin,
             ]
             .into_iter()
             .any(|v| !v.is_finite() || v.abs() > 1048576.0);
@@ -1831,6 +1833,7 @@ impl Batcher {
         use crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal as Refusal;
         let rect=self.apply_scroll_to_rect(node.rect());
         let key=node.key();
+        if matches!(node.appearance().validate_geometry(rect,node.corners()),Ok(false)) {return;}
         if node.appearance().validate_geometry(rect,node.corners()).is_err() {
             self.frosted_glass_refusal.get_or_insert((key,Refusal::InvalidGeometry));
             return;
