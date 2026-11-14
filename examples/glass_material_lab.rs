@@ -1086,10 +1086,12 @@ struct Lab {
 }
 impl Lab {
     fn new() -> Self {
+        let request = Request::initial();
+        println!("HAL_OPTICS_S2 initial={:?}", request);
         Self {
             placeholder: Label::new(""),
             binder: FormBinder::new(),
-            request: Request::initial(),
+            request,
             pending: None,
             preview: None,
             backgrounds: [None; 6],
