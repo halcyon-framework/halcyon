@@ -51,6 +51,165 @@ const WIDTH: u32 = 96;
 const HEIGHT: u32 = 64;
 const IMAGE_ID: u64 = 359_001;
 
+// Include the actual example in this owner, resolving its ordinary imports to
+// this crate. No framework API or substitute scene producer is introduced.
+mod glass_material_lab_producer {
+    use crate as halcyon;
+    include!("../../examples/glass_material_lab.rs");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn glass_material_lab_temporal_build_and_metal_1x_2x() {
+    use crate::core::scene::{ClipNode, GradientRectNode};
+    use crate::renderer::batcher::PrimitiveData;
+    let samples = glass_material_lab_producer::tests::temporal_scenes();
+    let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 1280.0, 820.0));
+    let surface = compositor.create_surface(0, RectF::new(0.0, 0.0, 1280.0, 820.0), SceneKey::BASE);
+    let scene_of = |b: RectF, gradients: Vec<GradientRectNode>| {
+        let mut s = SceneGraph::new();
+        s.clear_color = Color::TRANSPARENT;
+        s.root.push(SceneNode::Clip(ClipNode {
+            rect: b,
+            rounded: None,
+            children: gradients.into_iter().map(SceneNode::GradientRect).collect(),
+            z_index: 0,
+            key: None,
+        }));
+        s
+    };
+    let mut old_front = Vec::new();
+    for (_, b, gradients, actual) in &samples {
+        assert_eq!(
+            gradients.iter().map(|g| g.z_index).collect::<Vec<_>>(),
+            [2, 3]
+        );
+        let plan = DrawPlanBuilder::new()
+            .build_multi(
+                &HashMap::from([(surface, actual.clone())]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .unwrap();
+        let data = &plan.surface_data[&surface];
+        let mut batches = FrameBatches::new();
+        batches.batches = data.batches.clone();
+        batches.paths = data.path_draws.clone();
+        let source_keys = data
+            .primitives
+            .iter()
+            .filter(|p| {
+                matches!(&p.data,
+            PrimitiveData::GradientRect {rect,..} if rect.width==190.0 && rect.height==190.0)
+            })
+            .map(|p| p.key.clone())
+            .collect::<std::collections::HashSet<_>>();
+        let commands = build_surface_draw_commands(&batches, Vec::new());
+        let gradient_z = commands
+            .iter()
+            .filter_map(|c| match c {
+                SurfaceDrawCommand::Batch { batch_index, .. }
+                    if source_keys.contains(&batches.batches[*batch_index].key) =>
+                {
+                    Some(c.z_index())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            gradient_z,
+            [vec![2; 6], vec![3; 6]].concat(),
+            "actual six-cell Build execution order"
+        );
+        let mut old = gradients.clone();
+        old[1].z_index = 2;
+        let old_plan = DrawPlanBuilder::new()
+            .build_multi(
+                &HashMap::from([(surface, scene_of(*b, old))]),
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| 1.0,
+                0,
+            )
+            .unwrap();
+        let data = &old_plan.surface_data[&surface];
+        let last = data.batches.last().unwrap();
+        let front = data.primitives.iter().find(|p| p.key == last.key).unwrap();
+        let PrimitiveData::GradientRect { params, .. } = &front.data else {
+            panic!("gradient control");
+        };
+        old_front.push(params.stops[0].color[0] > params.stops[0].color[2]);
+    }
+    let reversals = old_front.windows(2).filter(|p| p[0] != p[1]).count();
+    let mut gpu_cases = Vec::new();
+    eprintln!(
+        "HAL_S2B equal_z_control samples={} reversals={} historical_binary_attribution=false",
+        samples.len(),
+        reversals
+    );
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, id) =
+            setup_with_size_and_scale(720, 320, scale).expect("actual Metal required");
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        for (ms, b, gradients, _) in &samples {
+            if ![16, 32, 48, 7440, 7456, 12000].contains(ms) {
+                continue;
+            }
+            let actual = render_scene_at_scale(
+                &mut renderer,
+                &compositor,
+                id,
+                scene_of(*b, gradients.clone()),
+                scale,
+            );
+            let reference = render_scene_at_scale(
+                &mut renderer,
+                &compositor,
+                id,
+                scene_of(*b, vec![gradients[1].clone()]),
+                scale,
+            );
+            let x = ((gradients[0].rect.x + gradients[1].rect.x) * 0.5 + 95.0) as i32;
+            let y = (gradients[0].rect.y + 95.0) as i32;
+            let width = (720.0 * scale) as usize;
+            let mut worst = 0_i16;
+            for py in ((y - 5) as f32 * scale) as usize..((y + 5) as f32 * scale) as usize {
+                for px in ((x - 5) as f32 * scale) as usize..((x + 5) as f32 * scale) as usize {
+                    let offset = (py * width + px) * 4;
+                    for c in 0..4 {
+                        worst = worst.max((actual[offset+c] as i16-reference[offset+c] as i16).abs());
+                        assert!(
+                            (actual[offset + c] as i16 - reference[offset + c] as i16).abs() <= 2,
+                            "pink foreground DPR={scale} ms={ms} pixel=({px},{py})"
+                        );
+                    }
+                }
+            }
+            eprintln!("HAL_S2B Metal DPR={scale} ms={ms} pink_foreground=true tolerance_codes=2");
+            gpu_cases.push(serde_json::json!({"dpr":scale,"millis":ms,"pink_foreground":true,
+                "worst_error_codes":worst,"probe_logical":[x-5,y-5,10,10]}));
+        }
+    }
+    let evidence = std::env::temp_dir()
+        .join(format!("hal-s2b-metal-{}",std::process::id()));
+    std::fs::create_dir(&evidence).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&evidence,std::fs::Permissions::from_mode(0o700)).unwrap();
+    let output = evidence.join("proof.json");
+    std::fs::write(&output,serde_json::to_vec_pretty(&serde_json::json!({
+        "source":"actual Lab::build and common Timeline", "build_samples":samples.len(),
+        "millis":samples.iter().map(|s|s.0).collect::<Vec<_>>(),
+        "old_equal_z_pink_front":old_front,"old_equal_z_reversals":reversals,
+        "historical_binary_attribution":false,"gpu_cases":gpu_cases,"tolerance_codes":2
+    })).unwrap()).unwrap();
+    std::fs::set_permissions(output,std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn registered_textblock_covering_face_reaches_real_metal_1x_2x() {

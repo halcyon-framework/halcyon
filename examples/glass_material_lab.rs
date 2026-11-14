@@ -1,5 +1,6 @@
-//! HAL386 §11: ordinary controls, retained value publication and current-backdrop optics.
-use halcyon::core::{
+// HAL386 §11: ordinary controls, retained value publication and current-backdrop optics.
+use halcyon as lab_framework;
+use lab_framework::core::{
     animation::{Animation, AnimationSample, Easing, TransitionHandle},
     app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
     layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult},
@@ -11,9 +12,9 @@ use halcyon::core::{
         SurfaceGradient, SurfaceMicrograin,
     },
     widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
-    widget_tree::{NodeId, WidgetTree},
+    widget_tree::{NodeId, OverflowMode, WidgetTree},
 };
-use halcyon::{
+use lab_framework::{
     model::form_binder::FormBinder,
     prelude::{Flex, Label, ScrollArea},
     utils::id::{TreeWidgetId, WidgetInternalId},
@@ -513,6 +514,48 @@ impl Widget for Canvas {
     fn hit_testable(&self) -> bool {
         false
     }
+    fn paint(&self, c: &mut PaintContext, r: RectF, _: &[NodeId]) {
+        c.scene.push_rect(r, Color::from_hex(0x101925), 0, None);
+    }
+    fn layout(
+        &mut self,
+        c: &mut LayoutContext,
+        k: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        for (index, &child) in children.iter().enumerate() {
+            let rect = match index {
+                0..=5 => cell(RectF::new(0.0, 0.0, CANVAS.width, CANVAS.height), index),
+                6 => RectF::new(0.0, 0.0, CANVAS.width, 64.0),
+                7 => RectF::new(0.0, 520.0, CANVAS.width, 116.0),
+                8 => RectF::new(0.0, 640.0, CANVAS.width, CANVAS.height - 640.0),
+                _ => unreachable!("Canvas owns exactly six cells, header, action and status"),
+            };
+            c.layout_child(
+                child,
+                Constraints::tight(Size::new(rect.width, rect.height)),
+            );
+            c.set_child_rect(child, rect);
+        }
+        LayoutResult::new(k.constrain(CANVAS), CANVAS)
+    }
+}
+
+/// A real layout ancestor. Its OverflowMode is set by the Screen; only the
+/// canonical traversal emits the clip, around both independently painted children.
+struct CellHost {
+    id: WidgetInternalId,
+}
+impl WidgetDowncast for CellHost {
+    downcast!();
+}
+impl Widget for CellHost {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn hit_testable(&self) -> bool {
+        false
+    }
     fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
     fn layout(
         &mut self,
@@ -520,15 +563,17 @@ impl Widget for Canvas {
         k: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        let size = k.constrain(Size::new(272.0, 204.0));
         for &child in children {
-            c.layout_child(child, Constraints::tight(CANVAS));
-            c.set_child_rect(child, RectF::new(0.0, 0.0, CANVAS.width, CANVAS.height));
+            c.layout_child(child, Constraints::tight(size));
+            c.set_child_rect(child, RectF::new(0.0, 0.0, size.width, size.height));
         }
-        LayoutResult::new(k.constrain(CANVAS), CANVAS)
+        LayoutResult::fit(size)
     }
 }
 struct Background {
     id: WidgetInternalId,
+    cell: usize,
     kind: Option<u32>,
     started: bool,
     handle: Option<TransitionHandle>,
@@ -537,9 +582,10 @@ struct Background {
     failed: bool,
 }
 impl Background {
-    fn new(kind: Option<u32>) -> Self {
+    fn new(cell: usize, kind: Option<u32>) -> Self {
         Self {
             id: WidgetInternalId::new(),
+            cell,
             kind,
             started: false,
             handle: None,
@@ -611,15 +657,16 @@ impl Widget for Background {
         if next > self.milestone {
             self.milestone = next;
             println!(
-                "HAL_OPTICS_S2 background_state={} phase={} finite_complete={}",
+                "HAL_OPTICS_S2 background_state={} cell={} phase={} finite_complete={}",
                 ["START", "A", "B", "IDLE", "ERROR"][next as usize],
+                self.cell,
                 self.phase,
                 self.handle.is_none() && !self.failed
             );
         }
     }
     fn layout(&mut self, _: &mut LayoutContext, k: Constraints, _: &[NodeId]) -> LayoutResult {
-        LayoutResult::fit(k.constrain(CANVAS))
+        LayoutResult::fit(k.constrain(Size::new(272.0, 204.0)))
     }
     fn paint(&self, c: &mut PaintContext, r: RectF, _: &[NodeId]) {
         c.scene.push_rect(r, Color::from_hex(0x101925), 0, None);
@@ -634,10 +681,9 @@ impl Widget for Background {
             );
             return;
         }
-        for i in 0..6 {
-            let b = cell(r, i);
+        {
+            let b = r;
             let p = face(b);
-            c.scene.begin_clip(b, None);
             c.scene.push_rect(
                 b,
                 if self.kind == Some(0) {
@@ -675,20 +721,20 @@ impl Widget for Background {
                         RectF::new(x, p.y - 28.0, 190.0, 190.0),
                         95.0,
                         &gradient,
-                        2,
+                        2 + n,
                         None,
                     );
                 }
                 c.scene.push_rect(
                     RectF::new(p.x + 78.0 + self.phase * 9.0, p.y + 18.0, 2.0, 91.0),
                     Color::from_hex(0xe6edf1),
-                    3,
+                    4,
                     None,
                 );
                 c.scene.push_rect(
                     RectF::new(p.x + 45.0, p.y + 77.0, 125.0, 2.0),
                     Color::from_hex(0x152332),
-                    3,
+                    5,
                     None,
                 );
             } else {
@@ -702,7 +748,7 @@ impl Widget for Background {
                     c.scene.push_rect(
                         RectF::new(p.x + 14.0, p.y + 26.0 + row as f32 * 26.0, 205.0, 1.0),
                         Color::from_hex(0x9aaab3),
-                        3,
+                        4,
                         None,
                     );
                 }
@@ -713,7 +759,7 @@ impl Widget for Background {
                     p.y + 16.0,
                     14.0,
                     Color::WHITE,
-                    3,
+                    5,
                 );
                 text_at_z(
                     c,
@@ -722,17 +768,16 @@ impl Widget for Background {
                     p.y + 52.0,
                     13.0,
                     Color::WHITE,
-                    3,
+                    5,
                 );
                 c.scene.push_circle(
                     Point::new(p.x + 180.0, p.y + 82.0),
                     6.0,
                     Color::from_hex(0x9dc4b5),
-                    4,
+                    6,
                     None,
                 );
             }
-            c.scene.end_clip();
         }
     }
 }
@@ -742,26 +787,204 @@ struct Presentation {
     request: Request,
     checked: Result<Material, String>,
 }
-struct Preview {
+/// Immutable cell presentation. The background and clip belong to other tree nodes.
+struct MaterialView {
+    id: WidgetInternalId,
+    cell: usize,
+    checked: Result<Material, String>,
+    corner: f32,
+}
+impl MaterialView {
+    fn new(cell: usize, checked: Result<Material, String>, corner: f32) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            cell,
+            checked,
+            corner,
+        }
+    }
+    fn set_value(&mut self, value: &Presentation) -> bool {
+        let corner = value.request.get(K::Corner);
+        if self.checked == value.checked && self.corner == corner {
+            return false;
+        }
+        self.checked = value.checked.clone();
+        self.corner = corner;
+        true
+    }
+}
+impl WidgetDowncast for MaterialView {
+    downcast!();
+}
+impl Widget for MaterialView {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn hit_testable(&self) -> bool {
+        false
+    }
+    fn layout(&mut self, _: &mut LayoutContext, k: Constraints, _: &[NodeId]) -> LayoutResult {
+        LayoutResult::fit(k.constrain(Size::new(272.0, 204.0)))
+    }
+    fn paint(&self, c: &mut PaintContext, b: RectF, _: &[NodeId]) {
+        let p = face(b);
+        let corners = RoundedCorners::uniform(self.corner);
+        match &self.checked {
+            Ok(Material::None) => {}
+            Ok(Material::Smoked(m)) => {
+                if let Err(e) =
+                    c.scene
+                        .push_analytic_surface(p, corners, m, 10 + self.cell as u32, None)
+                {
+                    eprintln!("HAL_OPTICS_S2 local paint refused: {e}");
+                    text(c, "Appearance refused", p.x, p.y + 48.0, 14.0, Color::WHITE);
+                }
+            }
+            Ok(Material::Frosted(m)) => {
+                if let Err(e) =
+                    c.scene
+                        .push_frosted_glass(p, corners, m, 10 + self.cell as u32, None)
+                {
+                    eprintln!("HAL_OPTICS_S2 local paint refused: {e}");
+                    text(c, "Appearance refused", p.x, p.y + 48.0, 14.0, Color::WHITE);
+                }
+            }
+            Err(_) => text(
+                c,
+                "INVALID: not painted",
+                p.x + 8.0,
+                p.y + 66.0,
+                15.0,
+                Color::from_hex(0xffb9a0),
+            ),
+        }
+        text(
+            c,
+            [
+                "No material",
+                "Thin clear",
+                "Thin frosted",
+                "Lens-like / +12",
+                "S1 frost / no coating",
+                "EDITABLE",
+            ][self.cell],
+            b.x + 16.0,
+            b.y + 6.0,
+            15.0,
+            Color::WHITE,
+        );
+        text(
+            c,
+            "Sharp foreground",
+            p.x + 18.0,
+            p.y + 36.0,
+            17.0,
+            Color::WHITE,
+        );
+        text(
+            c,
+            "Native glyphs / no filtering",
+            p.x + 18.0,
+            p.y + 62.0,
+            12.0,
+            Color::WHITE,
+        );
+    }
+}
+
+struct Header {
+    id: WidgetInternalId,
+}
+impl WidgetDowncast for Header {
+    downcast!();
+}
+impl Widget for Header {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn hit_testable(&self) -> bool {
+        false
+    }
+    fn layout(&mut self, _: &mut LayoutContext, k: Constraints, _: &[NodeId]) -> LayoutResult {
+        LayoutResult::fit(k.constrain(Size::new(CANVAS.width, 64.0)))
+    }
+    fn paint(&self, c: &mut PaintContext, r: RectF, _: &[NodeId]) {
+        text(
+            c,
+            "GLASS / MATERIAL LAB",
+            r.x + 14.0,
+            r.y + 12.0,
+            22.0,
+            Color::WHITE,
+        );
+        text(
+            c,
+            "Same geometry and current source. Scroll controls; all changes keep the mounted tree.",
+            r.x + 14.0,
+            r.y + 42.0,
+            13.0,
+            Color::from_hex(0xb7cad7),
+        );
+    }
+}
+
+struct ActionSource {
+    id: WidgetInternalId,
+    value: SurfaceAnalytic,
+}
+impl WidgetDowncast for ActionSource {
+    downcast!();
+}
+impl Widget for ActionSource {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn hit_testable(&self) -> bool {
+        false
+    }
+    fn layout(&mut self, _: &mut LayoutContext, k: Constraints, _: &[NodeId]) -> LayoutResult {
+        LayoutResult::fit(k.constrain(Size::new(CANVAS.width, 116.0)))
+    }
+    fn paint(&self, c: &mut PaintContext, r: RectF, _: &[NodeId]) {
+        let button = RectF::new(r.x + 332.0, r.y + 32.0, 200.0, 44.0);
+        if let Err(e) = c.scene.push_analytic_surface(
+            button,
+            RoundedCorners::uniform(8.0),
+            &self.value,
+            40,
+            None,
+        ) {
+            eprintln!("HAL_OPTICS_S2 source refused: {e}");
+        }
+        text(
+            c,
+            "Continue",
+            button.x + 60.0,
+            button.y + 13.0,
+            17.0,
+            Color::WHITE,
+        );
+        text(
+            c,
+            "Connected face / edge / halo (display only)",
+            r.x + 260.0,
+            r.y + 97.0,
+            14.0,
+            Color::from_hex(0xcbd6df),
+        );
+    }
+}
+
+struct StatusView {
     id: WidgetInternalId,
     value: Presentation,
-    fixed: [Material; 5],
-    action: SurfaceAnalytic,
     snapshot: Vec<String>,
 }
-impl Preview {
+impl StatusView {
     fn new(value: Presentation) -> Self {
         let mut p = Self {
             id: WidgetInternalId::new(),
-            value: value.clone(),
-            fixed: [
-                Material::None,
-                fixed_profile(0.0, 0.985, false, true),
-                fixed_profile(9.0, 0.94, false, true),
-                fixed_profile(2.0, 0.97, true, true),
-                fixed_profile(9.0, 0.94, false, false),
-            ],
-            action: action_source(),
+            value,
             snapshot: Vec::new(),
         };
         p.describe();
@@ -791,7 +1014,6 @@ impl Preview {
             self.snapshot.push(line);
         }
     }
-    /// A presentation copy only; called by the Screen at its ordinary Update cut.
     fn set_value(&mut self, value: Presentation) -> bool {
         if self.value == value {
             return false;
@@ -801,10 +1023,10 @@ impl Preview {
         true
     }
 }
-impl WidgetDowncast for Preview {
+impl WidgetDowncast for StatusView {
     downcast!();
 }
-impl Widget for Preview {
+impl Widget for StatusView {
     fn id(&self) -> WidgetInternalId {
         self.id
     }
@@ -812,127 +1034,9 @@ impl Widget for Preview {
         false
     }
     fn layout(&mut self, _: &mut LayoutContext, k: Constraints, _: &[NodeId]) -> LayoutResult {
-        LayoutResult::fit(k.constrain(CANVAS))
+        LayoutResult::fit(k.constrain(Size::new(CANVAS.width, CANVAS.height - 640.0)))
     }
     fn paint(&self, c: &mut PaintContext, r: RectF, _: &[NodeId]) {
-        text(
-            c,
-            "GLASS / MATERIAL LAB",
-            r.x + 14.0,
-            r.y + 12.0,
-            22.0,
-            Color::WHITE,
-        );
-        text(
-            c,
-            "Same geometry and current source. Scroll controls; all changes keep the mounted tree.",
-            r.x + 14.0,
-            r.y + 42.0,
-            13.0,
-            Color::from_hex(0xb7cad7),
-        );
-        for i in 0..6 {
-            let b = cell(r, i);
-            let p = face(b);
-            c.scene.begin_clip(b, None);
-            let candidate = if i < 5 {
-                Ok(&self.fixed[i])
-            } else {
-                self.value.checked.as_ref()
-            };
-            let corners = RoundedCorners::uniform(if i == 5 {
-                self.value.request.get(K::Corner)
-            } else {
-                18.0
-            });
-            match candidate {
-                Ok(Material::None) => {}
-                Ok(Material::Smoked(m)) => {
-                    if let Err(e) =
-                        c.scene
-                            .push_analytic_surface(p, corners, m, 10 + i as u32, None)
-                    {
-                        eprintln!("HAL_OPTICS_S2 local paint refused: {e}");
-                        text(c, "Appearance refused", p.x, p.y + 48.0, 14.0, Color::WHITE);
-                    }
-                }
-                Ok(Material::Frosted(m)) => {
-                    if let Err(e) = c
-                        .scene
-                        .push_frosted_glass(p, corners, m, 10 + i as u32, None)
-                    {
-                        eprintln!("HAL_OPTICS_S2 local paint refused: {e}");
-                        text(c, "Appearance refused", p.x, p.y + 48.0, 14.0, Color::WHITE);
-                    }
-                }
-                Err(_) => text(
-                    c,
-                    "INVALID: not painted",
-                    p.x + 8.0,
-                    p.y + 66.0,
-                    15.0,
-                    Color::from_hex(0xffb9a0),
-                ),
-            }
-            text(
-                c,
-                [
-                    "No material",
-                    "Thin clear",
-                    "Thin frosted",
-                    "Lens-like / +12",
-                    "S1 frost / no coating",
-                    "EDITABLE",
-                ][i],
-                b.x + 16.0,
-                b.y + 6.0,
-                15.0,
-                Color::WHITE,
-            );
-            text(
-                c,
-                "Sharp foreground",
-                p.x + 18.0,
-                p.y + 36.0,
-                17.0,
-                Color::WHITE,
-            );
-            text(
-                c,
-                "Native glyphs / no filtering",
-                p.x + 18.0,
-                p.y + 62.0,
-                12.0,
-                Color::WHITE,
-            );
-            c.scene.end_clip();
-        }
-        let button = RectF::new(r.x + 332.0, r.y + 552.0, 200.0, 44.0);
-        if let Err(e) = c.scene.push_analytic_surface(
-            button,
-            RoundedCorners::uniform(8.0),
-            &self.action,
-            40,
-            None,
-        ) {
-            eprintln!("HAL_OPTICS_S2 source refused: {e}");
-        }
-        text(
-            c,
-            "Continue",
-            button.x + 60.0,
-            button.y + 13.0,
-            17.0,
-            Color::WHITE,
-        );
-        text(
-            c,
-            "Connected face / edge / halo (display only)",
-            r.x + 260.0,
-            r.y + 617.0,
-            14.0,
-            Color::from_hex(0xcbd6df),
-        );
         let status = match &self.value.checked {
             Ok(_) => "VALID: editable values rendered",
             Err(e) => e.as_str(),
@@ -941,7 +1045,7 @@ impl Widget for Preview {
             c,
             status,
             r.x + 14.0,
-            r.y + 656.0,
+            r.y + 16.0,
             15.0,
             if self.value.checked.is_ok() {
                 Color::from_hex(0xa6dfcb)
@@ -953,7 +1057,7 @@ impl Widget for Preview {
             c,
             "Frosted-only: blur, transmission, tint alpha, displacement. Smoked never reads the backdrop.",
             r.x + 14.0,
-            r.y + 681.0,
+            r.y + 41.0,
             12.0,
             Color::WHITE,
         );
@@ -962,7 +1066,7 @@ impl Widget for Preview {
                 c,
                 line,
                 r.x + 14.0,
-                r.y + 712.0 + row as f32 * 15.0,
+                r.y + 72.0 + row as f32 * 15.0,
                 11.0,
                 Color::from_hex(0xb7cad7),
             );
@@ -976,7 +1080,8 @@ struct Lab {
     request: Request,
     pending: Option<Presentation>,
     preview: Option<TreeWidgetId>,
-    background: Option<TreeWidgetId>,
+    backgrounds: [Option<TreeWidgetId>; 6],
+    status: Option<TreeWidgetId>,
     publication_failed: bool,
 }
 impl Lab {
@@ -987,7 +1092,8 @@ impl Lab {
             request: Request::initial(),
             pending: None,
             preview: None,
-            background: None,
+            backgrounds: [None; 6],
+            status: None,
             publication_failed: false,
         }
     }
@@ -1108,23 +1214,72 @@ impl Screen for Lab {
             0,
         );
         wire_scroll(cx.tree, area, canvas);
-        let bg = cx.tree.add_child(
+        let profiles = [
+            Material::None,
+            fixed_profile(0.0, 0.985, false, true),
+            fixed_profile(9.0, 0.94, false, true),
+            fixed_profile(2.0, 0.97, true, true),
+            fixed_profile(9.0, 0.94, false, false),
+        ];
+        for i in 0..6 {
+            let host = cx.tree.add_child(
+                canvas,
+                Box::new(CellHost {
+                    id: WidgetInternalId::new(),
+                }),
+                None,
+                i as i16,
+            );
+            cx.tree.set_overflow(host, OverflowMode::Clip);
+            let bg = cx.tree.add_child(
+                host,
+                Box::new(Background::new(i, self.request.background)),
+                None,
+                0,
+            );
+            self.backgrounds[i] = Some(cx.tree.node(bg).expect("new background mount").id());
+            let (checked, corner) = if i < 5 {
+                (Ok(profiles[i].clone()), 18.0)
+            } else {
+                (self.request.checked(), self.request.get(K::Corner))
+            };
+            let material = cx.tree.add_child(
+                host,
+                Box::new(MaterialView::new(i, checked, corner)),
+                None,
+                1,
+            );
+            if i == 5 {
+                self.preview = Some(cx.tree.node(material).expect("new editable mount").id());
+            }
+        }
+        cx.tree.add_child(
             canvas,
-            Box::new(Background::new(self.request.background)),
+            Box::new(Header {
+                id: WidgetInternalId::new(),
+            }),
             None,
-            0,
+            6,
         );
-        let gfx = cx.tree.add_child(
+        cx.tree.add_child(
             canvas,
-            Box::new(Preview::new(Presentation {
+            Box::new(ActionSource {
+                id: WidgetInternalId::new(),
+                value: action_source(),
+            }),
+            None,
+            7,
+        );
+        let status = cx.tree.add_child(
+            canvas,
+            Box::new(StatusView::new(Presentation {
                 request: self.request.clone(),
                 checked: self.request.checked(),
             })),
             None,
-            1,
+            8,
         );
-        self.preview = Some(cx.tree.node(gfx).expect("new preview mount").id());
-        self.background = Some(cx.tree.node(bg).expect("new background mount").id());
+        self.status = Some(cx.tree.node(status).expect("new status mount").id());
         &mut self.placeholder
     }
     fn take_rebuild_flag(&mut self) -> bool {
@@ -1176,58 +1331,87 @@ impl Screen for Lab {
         let Some(value) = self.pending.as_ref() else {
             return;
         };
-        let nodes = self
+        let targets = self
             .preview
             .and_then(|id| tree.find_by_id(id))
-            .zip(self.background.and_then(|id| tree.find_by_id(id)));
-        let Some((preview, bg)) = nodes else {
+            .zip(self.status.and_then(|id| tree.find_by_id(id)))
+            .zip(
+                self.backgrounds
+                    .iter()
+                    .map(|id| id.and_then(|id| tree.find_by_id(id)))
+                    .collect::<Option<Vec<_>>>(),
+            );
+        let Some(((preview, status), backgrounds)) = targets else {
             if !self.publication_failed {
-                eprintln!("HAL386 preview mount unavailable; value not published");
+                eprintln!("HAL386 presentation mount unavailable; value not published");
                 self.publication_failed = true;
             }
             return;
         };
+        // Qualify every concrete target before publishing any part of this value.
         let matches = tree
             .node(preview)
-            .is_some_and(|n| n.widget().as_any().is::<Preview>())
+            .is_some_and(|n| n.widget().as_any().is::<MaterialView>())
             && tree
-                .node(bg)
-                .is_some_and(|n| n.widget().as_any().is::<Background>());
+                .node(status)
+                .is_some_and(|n| n.widget().as_any().is::<StatusView>())
+            && backgrounds.iter().all(|&bg| {
+                tree.node(bg)
+                    .is_some_and(|n| n.widget().as_any().is::<Background>())
+            });
         if !matches {
             if !self.publication_failed {
-                eprintln!("HAL386 preview concrete type changed; value not published");
+                eprintln!("HAL386 presentation concrete type changed; value not published");
                 self.publication_failed = true;
             }
             return;
         }
         let repaint = tree
             .node_mut(preview)
-            .expect("qualified live preview")
+            .expect("qualified editable mount")
             .widget_mut()
             .as_any_mut()
-            .downcast_mut::<Preview>()
-            .expect("qualified concrete preview")
+            .downcast_mut::<MaterialView>()
+            .expect("qualified editable type")
+            .set_value(value);
+        let statuspaint = tree
+            .node_mut(status)
+            .expect("qualified status mount")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<StatusView>()
+            .expect("qualified status type")
             .set_value(value.clone());
-        let bgpaint = tree
-            .node_mut(bg)
-            .expect("qualified live background")
-            .widget_mut()
-            .as_any_mut()
-            .downcast_mut::<Background>()
-            .expect("qualified concrete background")
-            .set_kind(value.request.background);
-        // Both widget borrows have ended. This is Paint dirtiness, never Layout.
+        let mut changed_backgrounds = Vec::new();
+        for bg in backgrounds {
+            if tree
+                .node_mut(bg)
+                .expect("qualified background mount")
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<Background>()
+                .expect("qualified background type")
+                .set_kind(value.request.background)
+            {
+                changed_backgrounds.push(bg);
+            }
+        }
+        // All presentation borrows have ended. Only changed local paint is dirty.
         if repaint {
             tree.mark_paint_dirty(preview);
         }
-        if bgpaint {
+        if statuspaint {
+            tree.mark_paint_dirty(status);
+        }
+        let bgpaint = !changed_backgrounds.is_empty();
+        for bg in changed_backgrounds {
             tree.mark_paint_dirty(bg);
         }
         self.pending = None;
         self.publication_failed = false;
         println!(
-            "HAL_OPTICS_S2 published preview={} background={} rebuilt=false",
-            repaint, bgpaint
+            "HAL_OPTICS_S2 published preview={} background={} status={} rebuilt=false",
+            repaint, bgpaint, statuspaint
         );
     }
 }
@@ -1237,4 +1421,475 @@ fn main() {
         .init();
     App::new(AppConfig::new("Glass Material Lab / HAL386 S2").with_size(1280.0, 820.0))
         .run(Lab::new());
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use lab_framework::core::{
+        app::{AppContext, EngineTicker, ModalStack, ScreenStack, build_scene_with_appearance},
+        event::{InteractionDomains, KeyboardAuthorityMode, WindowId},
+        icon::IconRegistry,
+        layout_transition::{ActiveLayoutTransitions, InterpolatedVisualRects},
+        scene::{SceneBuilder, SceneGraph, SceneNode},
+        theme::Theme,
+        transition::TransitionLayer,
+    };
+    use lab_framework::platform::font_manager_text_engine::FontManagerTextEngine;
+    use std::time::{Duration, Instant};
+
+    /// Public Screen construction and the ordinary scene/Update/Timeline route.
+    /// The public scene helper creates a fresh cache; this is not cache-reuse evidence.
+    struct Fixture {
+        lab: Lab,
+        app: AppContext,
+        tree: WidgetTree,
+        root: NodeId,
+        canvas: NodeId,
+        area: NodeId,
+        text: FontManagerTextEngine,
+        icons: IconRegistry,
+        transitions: TransitionLayer,
+        layout: ActiveLayoutTransitions,
+        ticker: EngineTicker,
+        start: Instant,
+    }
+    impl Fixture {
+        fn new() -> Self {
+            let mut lab = Lab::new();
+            let mut app = AppContext::new(Theme::default());
+            let mut tree = WidgetTree::new();
+            let host = tree.create_root(Box::new(Flex::column()), None, 0);
+            lab.build(&mut ScreenFrameContext {
+                app: &mut app,
+                tree: &mut tree,
+                parent_node: host,
+            });
+            let root = tree.children(host)[0];
+            let area = tree.children(root)[1];
+            let canvas = tree.children(area)[0];
+            let start = Instant::now();
+            Self {
+                lab,
+                app,
+                tree,
+                root,
+                canvas,
+                area,
+                text: FontManagerTextEngine::new_with_system_ui(),
+                icons: IconRegistry::new(&[]),
+                transitions: TransitionLayer::new(),
+                layout: ActiveLayoutTransitions::new(),
+                ticker: EngineTicker::new(start),
+                start,
+            }
+        }
+        fn frame(&mut self, millis: u64) -> SceneGraph {
+            let timing = self
+                .ticker
+                .begin_frame_at(self.start + Duration::from_millis(millis));
+            self.transitions.advance(millis as f64 / 1000.0);
+            self.tree.begin_layout_transition_frame();
+            build_scene_with_appearance(
+                &mut self.tree,
+                self.root,
+                Constraints::tight(Size::new(1280.0, 820.0)),
+                &self.app.theme,
+                &mut self.text,
+                &self.icons,
+                self.ticker.frame_time_ms(timing.now),
+                timing.dt.as_secs_f32(),
+                &mut self.transitions,
+                &mut self.layout,
+                None,
+                2.0,
+                None,
+                None,
+                false,
+                &mut Vec::new(),
+                None,
+                &InteractionDomains::new(),
+                WindowId::PRIMARY,
+            )
+        }
+        fn cells(&self) -> Vec<NodeId> {
+            self.tree.children(self.canvas)[..6].to_vec()
+        }
+        fn backgrounds(&self) -> Vec<NodeId> {
+            self.lab
+                .backgrounds
+                .iter()
+                .map(|id| self.tree.find_by_id(id.unwrap()).unwrap())
+                .collect()
+        }
+        fn material(&self, cell: usize) -> &MaterialView {
+            self.tree
+                .node(self.tree.children(self.cells()[cell])[1])
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<MaterialView>()
+                .unwrap()
+        }
+        fn flush(&mut self) {
+            self.lab.flush_pending_actions(&mut ScreenContext::new(
+                &mut self.app,
+                &mut ScreenStack::new(),
+                &mut ModalStack::new(),
+                Some(&mut self.tree),
+            ));
+        }
+    }
+
+    fn translate(r: RectF, offset: (f32, f32)) -> RectF {
+        RectF::new(r.x + offset.0, r.y + offset.1, r.width, r.height)
+    }
+
+    /// Shared only by owner tests: real Lab/Timeline scenes, not a second producer.
+    pub(crate) fn temporal_scenes() -> Vec<(
+        u64,
+        RectF,
+        Vec<lab_framework::core::scene::GradientRectNode>,
+        SceneGraph,
+    )> {
+        let mut f = Fixture::new();
+        [
+            0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 800, 2000,
+            7440, 7456, 7472, 12000,
+        ]
+        .into_iter()
+        .map(|ms| {
+            let scene = f.frame(ms);
+            let b = f.tree.get_absolute_paint_rect(f.cells()[0]).unwrap();
+            let first_phase = f
+                .tree
+                .node(f.backgrounds()[0])
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<Background>()
+                .unwrap()
+                .phase;
+            for id in f.backgrounds() {
+                assert_eq!(
+                    f.tree
+                        .node(id)
+                        .unwrap()
+                        .widget()
+                        .as_any()
+                        .downcast_ref::<Background>()
+                        .unwrap()
+                        .phase,
+                    first_phase
+                );
+            }
+            let mut gradients = Vec::new();
+            walk(
+                &scene.root,
+                &mut Vec::new(),
+                (0.0, 0.0),
+                &mut |n, clips, _| {
+                    if let SceneNode::GradientRect(g) = n {
+                        if g.rect.width == 190.0 && g.rect.height == 190.0 && clips.contains(&b) {
+                            gradients.push(g.clone());
+                        }
+                    }
+                },
+            );
+            assert_eq!(gradients.len(), 2);
+            (ms, b, gradients, scene)
+        })
+        .collect()
+    }
+    fn walk(
+        nodes: &[SceneNode],
+        clips: &mut Vec<RectF>,
+        offset: (f32, f32),
+        visit: &mut impl FnMut(&SceneNode, &[RectF], (f32, f32)),
+    ) {
+        for node in nodes {
+            visit(node, clips, offset);
+            match node {
+                SceneNode::RetainedFragment(n) => walk(&n.children, clips, offset, visit),
+                SceneNode::Layer(n) => walk(&n.children, clips, offset, visit),
+                SceneNode::Clip(n) => {
+                    clips.push(translate(n.rect, offset));
+                    walk(&n.children, clips, offset, visit);
+                    clips.pop();
+                }
+                SceneNode::Scroll(n) => walk(
+                    &n.children,
+                    clips,
+                    (offset.0 - n.offset.0, offset.1 - n.offset.1),
+                    visit,
+                ),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn glass_material_lab_traversal_owns_six_cell_clips_and_scroll_once() {
+        let mut f = Fixture::new();
+        let mut scene = f.frame(0);
+        assert_eq!(f.tree.children(f.canvas).len(), 9);
+        for scroll in [0.0, 48.0] {
+            if scroll > 0.0 {
+                f.tree
+                    .node_mut(f.area)
+                    .unwrap()
+                    .widget_mut()
+                    .as_any_mut()
+                    .downcast_mut::<ScrollArea>()
+                    .unwrap()
+                    .scroll_to(0.0, scroll);
+                scene = f.frame(16);
+            }
+            let origin = f.tree.get_absolute_paint_rect(f.canvas).unwrap();
+            let actual_scroll = f
+                .tree
+                .node(f.area)
+                .unwrap()
+                .widget()
+                .scroll_offset()
+                .unwrap();
+            assert_eq!(
+                actual_scroll,
+                (0.0, scroll),
+                "scroll_to publishes its actual visual offset"
+            );
+            let cells = f.cells();
+            let mut expected = Vec::new();
+            for (i, &host) in cells.iter().enumerate() {
+                let n = f.tree.node(host).unwrap();
+                assert!(n.widget().as_any().is::<CellHost>());
+                assert_eq!(n.overflow, OverflowMode::Clip);
+                assert!(!n.widget().hit_testable());
+                assert_eq!(f.tree.children(host).len(), 2);
+                let b = cell(origin, i);
+                assert_eq!(f.tree.get_absolute_paint_rect(host), Some(b));
+                for child in f.tree.children(host) {
+                    assert_eq!(f.tree.parent(child), Some(host));
+                    assert_eq!(f.tree.get_absolute_paint_rect(child), Some(b));
+                    assert!(!f.tree.node(child).unwrap().widget().hit_testable());
+                }
+                let accumulated = f.tree.cumulative_scroll_offset(host);
+                assert_eq!(accumulated, actual_scroll);
+                expected.push(translate(b, (-accumulated.0, -accumulated.1)));
+            }
+            let mut seen_clip = [0; 6];
+            let mut seen_bg = [0; 6];
+            let mut seen_material = [0; 6];
+            let mut seen_foreground = [0; 6];
+            walk(
+                &scene.root,
+                &mut Vec::new(),
+                (0.0, 0.0),
+                &mut |n, clips, offset| {
+                    if let SceneNode::Clip(n) = n {
+                        for (i, b) in expected.iter().enumerate() {
+                            if translate(n.rect, offset) == *b {
+                                seen_clip[i] += 1;
+                            }
+                        }
+                    }
+                    for (i, b) in expected.iter().enumerate() {
+                        let material_z = 10 + i as u32;
+                        match n {
+                            SceneNode::Rect(n)
+                                if n.z_index == 1 && translate(n.rect, offset) == *b =>
+                            {
+                                assert!(
+                                    clips.contains(b),
+                                    "cell {i}, scroll {scroll}: expected traversal clip {b:?}, actual ancestry {clips:?}"
+                                );
+                                seen_bg[i] += 1;
+                            }
+                            SceneNode::FrostedGlass(n) if n.z_index() == material_z => {
+                                assert!(clips.contains(b));
+                                assert_eq!(translate(n.rect(), offset), face(*b));
+                                seen_material[i] += 1;
+                            }
+                            SceneNode::Text(n) if n.z_index == 100 && clips.contains(b) => {
+                                seen_foreground[i] += 1
+                            }
+                            _ => {}
+                        }
+                    }
+                },
+            );
+            assert_eq!(seen_clip, [1; 6]);
+            assert_eq!(seen_bg, [1; 6]);
+            assert_eq!(seen_material, [0, 1, 1, 1, 1, 1]);
+            assert!(seen_foreground.iter().all(|&n| n == 3));
+        }
+    }
+
+    #[test]
+    fn glass_material_lab_local_paint_has_no_clips() {
+        let mut f = Fixture::new();
+        f.frame(0);
+        let mut owners = vec![f.canvas];
+        owners.extend(f.tree.children(f.canvas));
+        for host in f.cells() {
+            owners.extend(f.tree.children(host));
+        }
+        for owner in owners {
+            let mut scene = SceneBuilder::new();
+            let mut overlays = Vec::new();
+            let mut tooltips = Vec::new();
+            let rects = InterpolatedVisualRects::default();
+            let mut cx = PaintContext::new(
+                &f.tree,
+                &mut scene,
+                &f.app.theme,
+                &mut f.text,
+                &f.icons,
+                0,
+                f.transitions.timeline(),
+                &rects,
+                &mut overlays,
+                &mut tooltips,
+                2.0,
+                None,
+                KeyboardAuthorityMode::Navigation,
+            );
+            f.tree.node(owner).unwrap().widget().paint(
+                &mut cx,
+                f.tree.get_absolute_paint_rect(owner).unwrap(),
+                &f.tree.children(owner),
+            );
+            let local = scene.build();
+            walk(&local.root, &mut Vec::new(), (0.0, 0.0), &mut |n, _, _| {
+                assert!(
+                    !matches!(n, SceneNode::Clip(_) | SceneNode::Scroll(_)),
+                    "local paint must not acquire clip or scroll authority"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn glass_material_lab_parameter_publication_is_narrow_and_mounts_stay_stable() {
+        let mut f = Fixture::new();
+        f.frame(0);
+        f.frame(12000);
+        let cells = f.cells();
+        let backgrounds = f.backgrounds();
+        let editable = f.tree.find_by_id(f.lab.preview.unwrap()).unwrap();
+        let status = f.tree.find_by_id(f.lab.status.unwrap()).unwrap();
+        let geometry = cells
+            .iter()
+            .chain(backgrounds.iter())
+            .chain([&editable, &status])
+            .map(|&id| {
+                (
+                    id,
+                    f.tree.node(id).unwrap().id(),
+                    f.tree.get_absolute_paint_rect(id),
+                )
+            })
+            .collect::<Vec<_>>();
+        let fixed = (0..5)
+            .map(|i| f.material(i).checked.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(f.lab.request.get(K::Blur), 9.0);
+        let writer = f.lab.binder.writer();
+        writer.set_f32(writer.intern("Blur"), 18.75);
+        f.flush();
+        assert!(f.lab.pending.as_ref().unwrap().checked.is_ok());
+        f.lab.update(&mut f.tree);
+        assert!(f.tree.node(editable).unwrap().dirty_paint);
+        assert!(f.tree.node(status).unwrap().dirty_paint);
+        for &id in &backgrounds {
+            assert!(!f.tree.node(id).unwrap().dirty_paint);
+        }
+        for i in 0..5 {
+            let id = f.tree.children(cells[i])[1];
+            assert!(!f.tree.node(id).unwrap().dirty_paint);
+            assert_eq!(f.material(i).checked, fixed[i]);
+        }
+        f.frame(12016);
+        assert_eq!(
+            geometry,
+            cells
+                .iter()
+                .chain(backgrounds.iter())
+                .chain([&editable, &status])
+                .map(|&id| (
+                    id,
+                    f.tree.node(id).unwrap().id(),
+                    f.tree.get_absolute_paint_rect(id)
+                ))
+                .collect::<Vec<_>>()
+        );
+        writer.set_f32(writer.intern("Blur"), 18.75);
+        f.flush();
+        f.lab.update(&mut f.tree);
+        assert!(f.lab.pending.is_none());
+        assert!(!f.tree.node(f.root).unwrap().dirty_composition);
+        writer.set_selection(writer.intern("background"), Some(1));
+        f.flush();
+        f.lab.update(&mut f.tree);
+        assert!(!f.tree.node(editable).unwrap().dirty_paint);
+        for id in backgrounds {
+            assert!(f.tree.node(id).unwrap().dirty_paint);
+        }
+        for (i, old) in fixed.iter().enumerate() {
+            assert_eq!(&f.material(i).checked, old);
+        }
+        assert!(!f.lab.take_rebuild_flag());
+    }
+
+    #[test]
+    fn glass_material_lab_six_owner_timelines_share_phase_and_genuinely_settle() {
+        let mut f = Fixture::new();
+        let fixed = (0..6)
+            .map(|i| f.material(i).checked.clone())
+            .collect::<Vec<_>>();
+        for (millis, expected) in [
+            (0, 0.0),
+            (1500, 0.125),
+            (8000, 2.0 / 3.0),
+            (12000, 1.0),
+            (13000, 1.0),
+        ] {
+            f.frame(millis);
+            let backgrounds = f.backgrounds();
+            let first = f
+                .tree
+                .node(backgrounds[0])
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<Background>()
+                .unwrap();
+            assert!((first.phase - expected).abs() < 0.000001);
+            for (i, id) in backgrounds.into_iter().enumerate() {
+                let bg = f
+                    .tree
+                    .node(id)
+                    .unwrap()
+                    .widget()
+                    .as_any()
+                    .downcast_ref::<Background>()
+                    .unwrap();
+                assert_eq!(bg.cell, i);
+                assert!(bg.started);
+                assert!(!bg.failed);
+                assert_eq!(bg.phase, first.phase);
+                assert_eq!(bg.handle.is_some(), millis < 12000);
+                if i > 0 && millis < 12000 {
+                    assert_ne!(bg.handle, first.handle);
+                }
+                assert_eq!(bg.needs_update(), millis < 12000);
+                assert_eq!(bg.needs_animation(), millis < 12000);
+                assert_eq!(f.material(i).checked, fixed[i]);
+            }
+            assert_eq!(f.transitions.has_active_animations(), millis < 12000);
+            if millis >= 12000 {
+                assert!(!f.tree.any_widget_needs_animation());
+            }
+        }
+    }
 }

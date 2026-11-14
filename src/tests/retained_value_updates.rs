@@ -23,6 +23,268 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+/// Local authoring geometry only; clips and scrolling are the real tree owners.
+struct ChildClipSourceLayout {
+    id: WidgetInternalId,
+    size: Size,
+    placements: Vec<RectF>,
+    color: Option<Color>,
+}
+impl ChildClipSourceLayout {
+    fn new(size: Size, placements: Vec<RectF>, color: Option<Color>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            size,
+            placements,
+            color,
+        }
+    }
+}
+impl WidgetDowncast for ChildClipSourceLayout {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+impl Widget for ChildClipSourceLayout {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn hit_testable(&self) -> bool {
+        self.color.is_some()
+    }
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        k: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        for (&child, &r) in children.iter().zip(&self.placements) {
+            cx.layout_child(child, Constraints::tight(r.size()));
+            cx.set_child_rect(child, r);
+        }
+        LayoutResult::new(k.constrain(self.size), self.size)
+    }
+    fn paint(&self, cx: &mut PaintContext, r: RectF, _: &[NodeId]) {
+        if let Some(color) = self.color {
+            cx.scene.push_rect(r, color, 6, Some(self.id.0.into()));
+        }
+    }
+}
+
+#[test]
+fn child_clip_source_nested_scroll_offscreen_retention_visible_and_hit_parity() {
+    use crate::compositor::{Compositor, SceneKey};
+    use crate::core::scene::SceneGraph;
+    use crate::core::widget_tree::OverflowMode;
+    use crate::renderer::{DrawPlanBuilder, batcher::PrimitiveData, mesh_cache::MeshCache};
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(ChildClipSourceLayout::new(
+            Size::new(120.0, 90.0),
+            vec![RectF::new(-10.0, 5.0, 100.0, 70.0)],
+            None,
+        )),
+        None,
+        0,
+    );
+    let outer = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+    let content = tree.add_child(
+        outer,
+        Box::new(ChildClipSourceLayout::new(
+            Size::new(180.0, 280.0),
+            vec![
+                RectF::new(20.0, 130.0, 100.0, 80.0),
+                RectF::new(10.0, 145.0, 1.0, 1.0),
+            ],
+            None,
+        )),
+        None,
+        0,
+    );
+    tree.node_mut(outer)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(content);
+    let host = tree.add_child(
+        content,
+        Box::new(ChildClipSourceLayout::new(
+            Size::new(100.0, 80.0),
+            vec![RectF::new(10.0, 10.0, 80.0, 50.0)],
+            None,
+        )),
+        None,
+        0,
+    );
+    tree.set_overflow(host, OverflowMode::Clip);
+    let inner = tree.add_child(host, Box::new(ScrollArea::new_unwired()), None, 0);
+    let inner_content = tree.add_child(
+        inner,
+        Box::new(ChildClipSourceLayout::new(
+            Size::new(160.0, 140.0),
+            vec![RectF::new(5.0, 45.0, 120.0, 30.0)],
+            None,
+        )),
+        None,
+        0,
+    );
+    tree.node_mut(inner)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(inner_content);
+    let leaf_color = Color::from_hex(0xA731D9);
+    let leaf = tree.add_child(
+        inner_content,
+        Box::new(ChildClipSourceLayout::new(
+            Size::new(120.0, 30.0),
+            vec![],
+            Some(leaf_color),
+        )),
+        None,
+        0,
+    );
+    let visible = tree.add_child(
+        content,
+        Box::new(ChildClipSourceLayout::new(
+            Size::new(1.0, 1.0),
+            vec![RectF::new(20.0, 0.0, 50.0, 20.0)],
+            None,
+        )),
+        None,
+        1,
+    );
+    let overflow = tree.add_child(
+        visible,
+        Box::new(ChildClipSourceLayout::new(
+            Size::new(50.0, 20.0),
+            vec![],
+            Some(Color::WHITE),
+        )),
+        None,
+        0,
+    );
+    let mut harness = RetainedSceneTestHarness::new();
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new_with_system_ui();
+    let icons = IconRegistry::new(&[]);
+    let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 120.0, 90.0));
+    let surface = compositor.create_surface(0, RectF::new(0.0, 0.0, 120.0, 90.0), SceneKey::BASE);
+    let mut frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness| {
+        harness.frame(
+            tree,
+            root,
+            Constraints::tight(Size::new(120.0, 90.0)),
+            &theme,
+            &mut text,
+            &icons,
+        )
+    };
+    frame(&mut tree, &mut harness);
+    let raw = tree.get_absolute_paint_rect(host).unwrap();
+    assert!(raw.y > 90.0, "source begins beyond the window");
+    assert_eq!(tree.child_clip_source(host), Some(raw));
+    let before = harness
+        .local_fragment(tree.node(leaf).unwrap().id())
+        .unwrap();
+    let visible_before = harness
+        .local_fragment(tree.node(overflow).unwrap().id())
+        .unwrap();
+    tree.node_mut(outer)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .scroll_to(0.0, 100.0);
+    tree.node_mut(inner)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .scroll_to(0.0, 20.0);
+    let f = frame(&mut tree, &mut harness);
+    assert!(Arc::ptr_eq(
+        &before,
+        &harness
+            .local_fragment(tree.node(leaf).unwrap().id())
+            .unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &visible_before,
+        &harness
+            .local_fragment(tree.node(overflow).unwrap().id())
+            .unwrap()
+    ));
+    assert_eq!(tree.get_absolute_paint_rect(host), Some(raw));
+    assert_eq!(tree.cumulative_scroll_offset(leaf), (0.0, 120.0));
+    let expected = RectF::new(20.0, 45.0, 70.0, 30.0);
+    assert_eq!(
+        tree.own_presentation_geometry(leaf, 1.0).unwrap().clip,
+        expected
+    );
+    let mut scene = SceneGraph::new();
+    scene.root = f.scene_root;
+    let plan = DrawPlanBuilder::new()
+        .build_multi(
+            &std::collections::HashMap::from([(surface, scene)]),
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        )
+        .unwrap();
+    let primitive = plan.surface_data[&surface]
+        .primitives
+        .iter()
+        .find(|p| matches!(&p.data,PrimitiveData::Rect{color,..} if *color==leaf_color.into()))
+        .unwrap();
+    assert_eq!(primitive.clip_state.rect, expected);
+    assert_eq!(tree.child_clip_source(visible), None);
+    let viewport = RectF::new(0.0, 0.0, 120.0, 90.0);
+    tree.rebuild_hit_test_grid(viewport);
+    for (x, y, target) in [
+        (30.0, 72.0, Some(leaf)),
+        (40.0, 55.0, Some(overflow)),
+        (30.0, 80.0, None),
+    ] {
+        let canonical = tree.hit_test_canonical(x, y);
+        let accelerated = tree.hit_test(x, y);
+        assert_eq!(
+            canonical.as_ref().map(|h| h.widget_id),
+            target.map(|id| tree.node(id).unwrap().id())
+        );
+        assert_eq!(
+            canonical.as_ref().map(|h| h.widget_id),
+            accelerated.as_ref().map(|h| h.widget_id)
+        );
+    }
+    tree.set_overflow(visible, OverflowMode::Clip);
+    frame(&mut tree, &mut harness);
+    tree.rebuild_hit_test_grid(viewport);
+    assert_ne!(
+        tree.hit_test_canonical(40.0, 55.0).map(|h| h.widget_id),
+        Some(tree.node(overflow).unwrap().id())
+    );
+    assert_eq!(
+        tree.hit_test_canonical(40.0, 55.0).map(|h| h.widget_id),
+        tree.hit_test(40.0, 55.0).map(|h| h.widget_id)
+    );
+}
+
+#[test]
+fn child_clip_source_transported_main_affordance_keeps_scope_and_retained_arcs() {
+    workspace_preview_composition_retains_handle_output_and_real_control_order();
+}
+
 // Layout-only host plus declarative decoration; controls below it are real widgets.
 struct TypographyLayout {
     id: WidgetInternalId,

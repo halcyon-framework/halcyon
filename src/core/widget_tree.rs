@@ -994,11 +994,11 @@ impl WidgetTree {
             let Some(node) = self.node(id) else {
                 continue;
             };
-            if node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some() {
+            if let Some(source) = self.child_clip_source(id) {
                 scopes.push(AbsoluteDragClipScope {
                     node: id,
                     mount,
-                    declaration: AbsoluteDragClipDeclaration::Viewport(node.viewport),
+                    declaration: AbsoluteDragClipDeclaration::Viewport(source),
                 });
             }
             if let Some(bounds) = node.widget.clip_bounds() {
@@ -1704,8 +1704,8 @@ impl WidgetTree {
                 clip = clip.intersection(&displayed).unwrap_or(RectF::zero());
                 Some(())
             };
-            if parent.overflow == OverflowMode::Clip || parent.layout_scroll_offset.is_some() {
-                intersect(parent.viewport)?;
+            if let Some(source) = self.child_clip_source(id) {
+                intersect(source)?;
             }
             if let Some(bounds) = parent.widget.clip_bounds() {
                 if parent.widget.clip_bounds_rounded().is_some() {
@@ -2702,6 +2702,15 @@ impl WidgetTree {
     /// SPEC-HAL-141: Get viewport for a node.
     pub fn get_viewport(&self, node_id: NodeId) -> Option<RectF> {
         self.node(node_id).map(|n| n.viewport)
+    }
+
+    /// HAL088 §17: raw child boundary in its declaring allocation's scope.
+    /// Enclosing scroll is projected by the consumer once; this owner's own
+    /// scroll applies only to descendants. Legacy viewport metadata is distinct.
+    pub(crate) fn child_clip_source(&self, node_id: NodeId) -> Option<RectF> {
+        let node = self.node(node_id)?;
+        (node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some())
+            .then_some(node.absolute_paint_rect)
     }
 
     /// SPEC-HAL-141: Set cached_size for a node (called during layout).
@@ -4706,6 +4715,36 @@ mod tests {
         );
         assert!(tree.concrete_mount(owner).is_none());
         assert!(!tree.owns_mount_tree(&foreign_token));
+    }
+
+    #[test]
+    fn child_clip_source_is_raw_declaration_for_presentation_and_drag() {
+        use crate::widgets::flex::Flex;
+        use crate::widgets::label::Label;
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let parent = tree.add_child(root, Box::new(Flex::column()), None, 0);
+        let leaf = tree.add_child(parent, Box::new(Label::new("source")), None, 0);
+        assert_eq!(tree.child_clip_source(NodeId(usize::MAX)), None);
+        assert_eq!(tree.child_clip_source(parent), None);
+        let allocation = RectF::new(20.0, 140.0, 80.0, 60.0);
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            tree.set_absolute_paint_rect(parent, allocation);
+            tree.set_viewport(parent, RectF::new(0.0, 0.0, 100.0, 90.0));
+        }
+        tree.set_overflow(parent, OverflowMode::Clip);
+        assert_eq!(tree.child_clip_source(parent), Some(allocation));
+        let path = [leaf, parent, root].map(|id| (id, tree.node(id).unwrap().id()));
+        let basis = tree.absolute_drag_clip_basis(&path);
+        assert_eq!(basis.len(), 1);
+        assert_eq!(basis[0].node, parent);
+        assert_eq!(basis[0].declaration, AbsoluteDragClipDeclaration::Viewport(allocation));
+        tree.set_overflow(parent, OverflowMode::Visible);
+        tree.set_layout_scroll_offset(parent, Some((0.0, 40.0)));
+        assert_eq!(tree.child_clip_source(parent), Some(allocation));
+        tree.set_layout_scroll_offset(parent, None);
+        assert_eq!(tree.child_clip_source(parent), None);
     }
 
     #[test]

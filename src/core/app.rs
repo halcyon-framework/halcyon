@@ -5580,7 +5580,6 @@ impl RetainedPaintEnvironment<'_> {
             abs_rect,
             children,
             spec088_clip,
-            spec088_viewport,
             clip_bounds,
             clip_rounded,
             scroll_offset,
@@ -5591,8 +5590,7 @@ impl RetainedPaintEnvironment<'_> {
                     .get_absolute_paint_rect(node_id)
                     .unwrap_or(RectF::zero()),
                 self.tree.control_subtree_children(node_id),
-                node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some(),
-                self.tree.get_viewport(node_id).unwrap_or(RectF::zero()),
+                self.tree.child_clip_source(node_id),
                 node.widget.clip_bounds(),
                 node.widget.clip_bounds_rounded(),
                 node.widget.scroll_offset(),
@@ -5607,8 +5605,8 @@ impl RetainedPaintEnvironment<'_> {
         #[cfg(debug_assertions)]
         let mut key_widget_map = own_key_widget_map.clone();
 
-        if spec088_clip {
-            builder.begin_clip(spec088_viewport, None);
+        if let Some(source) = spec088_clip {
+            builder.begin_clip(source, None);
         }
         let absolute_clip = clip_bounds.map(|clip_rect| {
             RectF::new(
@@ -5642,8 +5640,8 @@ impl RetainedPaintEnvironment<'_> {
                         builder.push_control_subtree_fragment(export.nodes, Some(export.member));
                     } else {
                         let mut scoped = SceneBuilder::with_scale_factor(self.scale_factor);
-                        if spec088_clip {
-                            scoped.begin_clip(spec088_viewport, None);
+                        if let Some(source) = spec088_clip {
+                            scoped.begin_clip(source, None);
                         }
                         if let Some(clip) = absolute_clip {
                             scoped.begin_clip(clip, clip_rounded.map(Into::into));
@@ -5658,7 +5656,7 @@ impl RetainedPaintEnvironment<'_> {
                         if absolute_clip.is_some() {
                             scoped.end_clip();
                         }
-                        if spec088_clip {
+                        if spec088_clip.is_some() {
                             scoped.end_clip();
                         }
                         main_affordances.push(MainAffordanceExport {
@@ -5680,7 +5678,7 @@ impl RetainedPaintEnvironment<'_> {
         if clip_bounds.is_some() {
             builder.end_clip();
         }
-        if spec088_clip {
+        if spec088_clip.is_some() {
             builder.end_clip();
         }
         if let Some(member) = self.tree.control_subtree_main_affordance(node_id) {
@@ -6192,11 +6190,8 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
     // SPEC-HAL-078 Stage 3: Store widget ID for paint-time interpolation lookup
     let widget_id = node.id;
 
-    // SPEC-HAL-088 Stage 5: Check if node needs viewport-based clipping
-    // Emit clip node if overflow == Clip OR node is a scroll container
-    let spec088_clip = node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some();
-    // SPEC-HAL-141: Use getter for private geometry field
-    let spec088_viewport = cx.tree.get_viewport(node_id).unwrap_or(RectF::zero());
+    // HAL088 §17: a declaring allocation, not an inherited viewport aggregate.
+    let spec088_clip = cx.tree.child_clip_source(node_id);
 
     // Get children before calling widget.paint (to avoid borrow conflicts)
     let children = cx.tree.children(node_id);
@@ -6303,10 +6298,9 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
         );
     }
 
-    // SPEC-HAL-088 Stage 5: Emit viewport clip for overflow=Clip or scroll containers
-    // This is the unified viewport clipping - use node.viewport computed in Stage 4
-    if spec088_clip {
-        cx.scene.begin_clip(spec088_viewport, None);
+    // This child boundary precedes this owner's ScrollNode.
+    if let Some(source) = spec088_clip {
+        cx.scene.begin_clip(source, None);
     }
 
     // SPEC Section 5: Paint traversal applies clipping, not widgets
@@ -6413,7 +6407,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
     }
 
     // SPEC-HAL-088 Stage 5: End viewport clip if we started one
-    if spec088_clip {
+    if spec088_clip.is_some() {
         cx.scene.end_clip();
     }
 
