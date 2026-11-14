@@ -22235,24 +22235,30 @@ mod cursor_application_tests {
     }
     #[test]
     fn slider_value_field_first_click_selects_all_and_later_click_places_caret() {
+        use crate::core::composite_text_edit::CompositeEditorId;
         use crate::core::event::KeyboardAuthorityMode;
+        use crate::core::math::snap_to_physical;
         use crate::core::scene::{SceneNode, TextNode};
         use std::cell::Cell;
         use std::rc::Rc;
 
         fn collect(
             nodes: &[SceneNode],
-            height: f32,
+            field: RectF,
             fields: &mut Vec<RectF>,
             texts: &mut Vec<TextNode>,
         ) {
             for node in nodes {
                 match node {
                     SceneNode::RetainedFragment(fragment) => {
-                        collect(&fragment.children, height, fields, texts)
+                        collect(&fragment.children, field, fields, texts)
                     }
-                    SceneNode::Clip(clip) => collect(&clip.children, height, fields, texts),
-                    SceneNode::Rect(rect) if rect.z_index == 3 && rect.rect.height == height => {
+                    SceneNode::Clip(clip) => collect(&clip.children, field, fields, texts),
+                    SceneNode::Scroll(scroll) => collect(&scroll.children, field, fields, texts),
+                    SceneNode::Layer(layer) => collect(&layer.children, field, fields, texts),
+                    SceneNode::RoundedRect(rect)
+                        if rect.z_index == crate::core::scene::LAYER_CONTENT && rect.rect == field =>
+                    {
                         fields.push(rect.rect)
                     }
                     SceneNode::Text(text) => texts.push(text.clone()),
@@ -22261,6 +22267,55 @@ mod cursor_application_tests {
             }
         }
 
+        fn contains_local(nodes: &[SceneNode], local: &Arc<[SceneNode]>) -> bool {
+            nodes.iter().any(|node| match node {
+                SceneNode::RetainedFragment(fragment) => {
+                    Arc::ptr_eq(&fragment.children, local) || contains_local(&fragment.children, local)
+                }
+                SceneNode::Clip(clip) => contains_local(&clip.children, local),
+                SceneNode::Scroll(scroll) => contains_local(&scroll.children, local),
+                SceneNode::Layer(layer) => contains_local(&layer.children, local),
+                _ => false,
+            })
+        }
+
+        fn editor_texts(f: &Fixture, id: &CompositeEditorId, field: RectF) -> Vec<TextNode> {
+            let child = f
+                .tree
+                .composite_child(id)
+                .expect("current sealed editor child");
+            assert_eq!(f.tree.widget_id_for_node(child), Some(id.child()));
+            assert!(f.tree.composite_child_presentation_visible(id.child()));
+            let local = f
+                .retained
+                .local_fragment(id.child())
+                .expect("active child paint");
+            assert!(
+                contains_local(&f.retained.cache.entries[&id.host()].composed, &local),
+                "the real child's local Arc must participate in the host's composed scene"
+            );
+            let mut fields = Vec::new();
+            let mut texts = Vec::new();
+            collect(&local, field, &mut fields, &mut texts);
+            assert!(
+                fields.is_empty(),
+                "the child does not duplicate the host chrome"
+            );
+            texts
+        }
+
+        fn width(f: &mut Fixture, text: &TextNode, source: &str) -> f32 {
+            f.text
+                .shape_bound_text(
+                    source,
+                    text.font_size,
+                    text.binding.as_ref().expect("actual editor face binding"),
+                )
+                .expect("measure the actual displayed editor face")
+                .width
+        }
+
+        let mut completed = 0;
         for policy in [
             UiInteractionPolicy::NavigationAndCapture,
             UiInteractionPolicy::PointerDriven,
@@ -22284,18 +22339,68 @@ mod cursor_application_tests {
                             .on_value_changed(move |_| changed.set(changed.get() + 1));
                         let mut f = Fixture::new(Box::new(slider), policy);
                         let owner = f.tree.widget_id_for_node(f.root).unwrap();
+                        let composite = f
+                            .tree
+                            .node(f.root)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<Slider>()
+                            .unwrap()
+                            .composite_id()
+                            .cloned()
+                            .expect("Slider installs its sealed TextField during tree construction");
+                        let child = f
+                            .tree
+                            .composite_child(&composite)
+                            .expect("installed editor child");
+                        assert_eq!(composite.host(), owner);
+                        assert_eq!(f.tree.widget_id_for_node(child), Some(composite.child()));
+                        assert_eq!(f.tree.node(child).unwrap().parent, Some(f.root));
+                        let child_rect = f
+                            .tree
+                            .get_absolute_paint_rect(child)
+                            .expect("editor allocation");
+                        let field_bounds = RectF::new(
+                            snap_to_physical(child_rect.x, 1.0),
+                            snap_to_physical(child_rect.y, 1.0),
+                            snap_to_physical(child_rect.right(), 1.0)
+                                - snap_to_physical(child_rect.x, 1.0),
+                            snap_to_physical(child_rect.bottom(), 1.0)
+                                - snap_to_physical(child_rect.y, 1.0),
+                        );
                         let mut fields = Vec::new();
                         let mut texts = Vec::new();
                         collect(
                             &f.retained.local_fragment(owner).unwrap(),
-                            f.rect().height,
+                            field_bounds,
                             &mut fields,
                             &mut texts,
                         );
-                        assert_eq!(fields.len(), 1);
+                        assert_eq!(
+                            fields.len(),
+                            1,
+                            "actual host chrome for the sealed child allocation"
+                        );
                         let field = fields[0];
-                        let font_size = Theme::dark().typography.font_size;
-                        let text_width = f.text.measure("42.0", font_size).0;
+                        assert!(
+                            !f.tree
+                                .composite_child_presentation_visible(composite.child())
+                        );
+                        assert_eq!(
+                            f.tree.composite_editor_snapshot(&composite).unwrap().text,
+                            "42.0"
+                        );
+                        let inactive = texts
+                            .iter()
+                            .find(|text| text.text == "42.0")
+                            .expect("inactive host value");
+                        assert!(inactive.backgrounds.is_empty());
+                        eprintln!(
+                            "SLIDER_TREE_EDIT_PROOF policy={policy:?} style={style:?} side={side:?} prefix={insertion_prefix:?} phase=inactive host={} child={} field={field:?}",
+                            owner.0,
+                            composite.child().0
+                        );
                         let point = Point::new(field.x + 1.0, field.y + field.height * 0.5);
                         f.batch(vec![
                             button(point, PointerButton::Primary, RawButtonState::Pressed),
@@ -22327,18 +22432,27 @@ mod cursor_application_tests {
                         assert!(!slider.state().active);
                         assert_eq!(changes.get(), 0);
                         f.frame();
-                        fields.clear();
-                        texts.clear();
-                        collect(
-                            &f.retained.local_fragment(owner).unwrap(),
-                            f.rect().height,
-                            &mut fields,
-                            &mut texts,
+                        let entered = f.tree.composite_editor_snapshot(&composite).unwrap();
+                        eprintln!(
+                            "SLIDER_TREE_EDIT_PROOF phase=entered session={} cursor={} selection={}..{} bytes={}",
+                            entered.session,
+                            entered.cursor,
+                            entered.selection_anchor,
+                            entered.selection_focus,
+                            entered.text.len()
                         );
+                        assert_eq!(entered.text, "42.0");
+                        assert_eq!(entered.selection_anchor.min(entered.selection_focus), 0);
+                        assert_eq!(
+                            entered.selection_anchor.max(entered.selection_focus),
+                            entered.text.len()
+                        );
+                        texts = editor_texts(&f, &composite, field);
                         let text = texts
                             .iter()
                             .find(|text| text.text == "42.0")
                             .expect("editable value glyphs");
+                        let text_width = width(&mut f, text, "42.0");
                         assert_eq!(
                             text.backgrounds.len(),
                             2,
@@ -22352,23 +22466,17 @@ mod cursor_application_tests {
                         assert_eq!(caret.width, Theme::dark().typography.caret_thickness);
                         assert!(caret.height > 0.0);
                         if let Some(prefix) = insertion_prefix {
-                            let caret_x = field.x
-                                + (field.width - text_width) * 0.5
-                                + f.text.measure(prefix, font_size).0;
+                            let caret_x = text.position.x + width(&mut f, text, prefix);
                             let point = Point::new(caret_x + 0.1, point.y);
                             f.batch(vec![
                                 button(point, PointerButton::Primary, RawButtonState::Pressed),
                                 button(point, PointerButton::Primary, RawButtonState::Released),
                             ]);
                             f.frame();
-                            fields.clear();
-                            texts.clear();
-                            collect(
-                                &f.retained.local_fragment(owner).unwrap(),
-                                f.rect().height,
-                                &mut fields,
-                                &mut texts,
-                            );
+                            let positioned = f.tree.composite_editor_snapshot(&composite).unwrap();
+                            assert_eq!(positioned.cursor, prefix.len());
+                            assert_eq!(positioned.selection_anchor, positioned.selection_focus);
+                            texts = editor_texts(&f, &composite, field);
                             let text = texts.iter().find(|text| text.text == "42.0").unwrap();
                             assert_eq!(text.backgrounds.len(), 1);
                             let caret = &text.backgrounds[0];
@@ -22385,6 +22493,17 @@ mod cursor_application_tests {
                             modifiers: Modifiers::default(),
                         }]);
                         assert_eq!(changes.get(), 0, "typing remains pending until commit");
+                        assert_eq!(
+                            f.tree
+                                .node(f.root)
+                                .unwrap()
+                                .widget
+                                .as_any()
+                                .downcast_ref::<Slider>()
+                                .unwrap()
+                                .value(),
+                            42.0
+                        );
                         f.batch(vec![RawInputEvent::Key {
                             window_id: WindowId::PRIMARY,
                             time: Instant::now(),
@@ -22412,10 +22531,16 @@ mod cursor_application_tests {
                         assert_eq!(slider.value(), expected);
                         assert_eq!(changes.get(), 1);
                         assert_eq!(f.tree.widget_id_for_node(f.root), Some(owner));
+                        assert_eq!(f.tree.composite_child(&composite), Some(child));
+                        completed += 1;
                     }
                 }
             }
         }
+        assert_eq!(
+            completed, 48,
+            "the original policy/style/side/insertion matrix"
+        );
     }
 
     #[test]
