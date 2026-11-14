@@ -751,3 +751,154 @@ reuse is inferred. No S4/S5 or optical investigation is reopened.
 The public dependency gate for SOL035 section10 is satisfied. The existing
 Solace Actual may now implement that already-selected consumer under its
 separate exact task. Halcyon remains the only Markdown implementation owner.
+
+## 16. Same-document reading-selection handoff for Stage navigation - 2026-11-14
+
+**Status: ADOPTED / ACTIVE for this exact additive owner boundary.**
+Daedalus selects this prerequisite under JC's continuation of the native Solace
+Stage/switcher objective. The consumer is SOL013 section17; independent review
+returns to Solace Primary. Existing Halcyon
+Actual is the sole framework executor.
+This is not adoption of the rest of HAL315 or a new document/editor service.
+
+### 16.1 Concrete gap and compatibility
+
+The current MarkdownView privately owns ReadOnlyTextSelection. on_mount and
+on_blur clear it. A preserved Arc<MarkdownDocument> is not a preserved selection,
+and ScreenStack rebuilds returning widget subtrees. SOL013 requires an exact
+same-document reading selection across navigation; a consumer cannot implement
+that by inspecting private fields, saving glyphs, keeping widgets outside the
+tree or fabricating selection events.
+
+Section14.6's default concrete-mount reset remains the default. This section
+adds an explicit ordinary public value handoff, and an explicit per-view blur
+retention policy for the Stage consumer. This is normal widget configuration,
+not a runtime switch, diagnostic mode or alternate renderer. Plain source,
+document preparation, text coverage, input/capture and clipboard owners stay
+unchanged. Default and all nonparticipating callers retain existing behavior.
+
+### 16.2 Exact public contract
+
+Export from halcyon::widgets::markdown:
+- MarkdownSelectionRetention, Copy/Eq: ClearOnBlur (default), RetainOnBlur.
+- MarkdownReadHandoff: opaque Clone value containing the actual immutable
+  Arc<MarkdownDocument> and exact ordered reading-byte anchor/head. Only
+  MarkdownView may construct it; Debug redacts content, offsets and addresses.
+  No widget, mount, native handle, geometry, focus, capture or drag state.
+- MarkdownReadHandoffError, Copy/Eq: SelectionDisabled, SelectionInProgress,
+  LayoutUnavailable, DocumentMismatch, InvalidBoundary, UnsupportedTarget.
+- MarkdownReadHandoffStatus, Copy/Eq: NotRequested, Pending, Applied,
+  Rejected(MarkdownReadHandoffError).
+
+Required ordinary public operations:
+    MarkdownView::with_selection_retention(
+        self, retention: MarkdownSelectionRetention
+    ) -> Self
+    MarkdownView::capture_read_handoff(&self)
+        -> Result<MarkdownReadHandoff, MarkdownReadHandoffError>
+    MarkdownView::try_stage_read_handoff(
+        &mut self, handoff: &MarkdownReadHandoff
+    ) -> Result<(), MarkdownReadHandoffError>
+    MarkdownView::read_handoff_status(&self) -> MarkdownReadHandoffStatus
+    MarkdownReadHandoff::document(&self) -> &Arc<MarkdownDocument>
+    MarkdownReadHandoff::selection_anchor_byte(&self) -> usize
+    MarkdownReadHandoff::selection_head_byte(&self) -> usize
+
+Capture is read-only, from actual settled selection on an Enabled view. Refuse
+an ongoing pointer/word drag, pending/unapplied handoff, or absent/failed actual
+layout. Validate source offsets against the current document reading string and
+actual current cache boundaries; no arbitrary public offset constructor or
+clamping. Include exact collapsed selections as well as reverse selections.
+A complete empty document is not a fictitious missing-layout success.
+
+RetainOnBlur applies only with Enabled. On ordinary blur or eligible capture
+leave, finish transient drag bookkeeping but keep the logical anchor/head;
+never retain or regrant actual pointer/keyboard capture. ClearOnBlur and other
+selection-policy behavior remain unchanged. Explicit selection-clear and
+changing policy to Disabled still clear, including under RetainOnBlur.
+This supplies a current observable selection after pointer activation of the
+consumer's Views control; no last-selection shadow cache or inferred focus.
+
+Staging is allowed only on a fresh unmounted MarkdownView, with Enabled,
+RetainOnBlur, no input, existing pending request or prior application.
+Require Arc::ptr_eq of the actual document and the handoff's document, not
+source equality, labels, addresses serialized as IDs, or a reparse.
+Validate exact reading bytes and both UTF-8 boundaries before storing an inert
+owned pending value. Returning Ok means Pending only. Any refusal leaves
+active selection and an earlier request unchanged. The caller retains its
+independent original handoff until Applied is observed.
+
+### 16.3 Existing deferred owner cut
+
+Extend the EXISTING lazy, concrete-mount-qualified HAL383 handoff index and
+existing pre-Layout engine cut to dispatch two explicit internal kinds:
+ordinary TextField editing handoff and Markdown read-only handoff. This is not
+a new queue service, a public generic state exporter or a new frame phase.
+A narrowly named PendingTextHandoff record may pair the original WidgetMountToken
+with its owner kind. Cover original create_root/add_child/replace_widget_only
+indexing and retirement; consume each live request once, with no idle tree walk.
+Keep original TextField validation and publication semantics byte-equivalent.
+
+Both run_ui_loop and ordinary App::run must use that same cut after rebuild and
+settled theme, before Layout/Paint. A mechanical naming correction of the
+existing private handoff helpers/call sites is permitted. No other event-loop
+ordering, window, modal, capture, application or renderer change.
+
+The Markdown owner revalidates exact document, supported target, pending value,
+reading text and scalar boundaries, then atomically restores ordered selection,
+clears transient drag state and publishes Applied at that deferred cut.
+A small crate-private atomic restore operation on ReadOnlyTextSelection is
+permitted; do not expose mutable state or route synthetic gestures to restore.
+Rejection changes no active selection; discard only the target's pending copy,
+publish the typed cause, and leave the consumer's original value intact.
+Retirement or replacement before the cut invalidates the concrete pending
+instance and cannot apply to a reused node or different widget.
+
+This transfers a logical interval in an IDENTICAL immutable reading string,
+not an editable caret or original layout. Source selection was captured from
+real cluster-safe hits. Target normal layout/paint keeps the existing actual
+bound-run cluster-intersection highlighting, hit mapping and exact reading-copy
+semantics under width/DPR changes; it never snaps saved byte endpoints or
+claims identical geometry. No target shaping is invented at constructor time.
+No publication in Layout/Paint, second-frame repair, timer, wake, parsing,
+font acquisition or new text-engine API is admitted.
+
+### 16.4 Coherent proof and footprint
+
+Own only markdown/mod.rs and markdown/view.rs; the narrow private helper in
+core/text_selection.rs; the original WidgetTree handoff index and its exact
+App call sites; nearest existing markdown internal/public tests; scoped own
+package version/lock and Unreleased note. HAL383 coordinated section11 keeps
+its owner contract. Do not edit Solace, Runa, font assets, TextBlock, text
+shaping, ScrollArea, optical work, or any original TextField algorithm.
+
+Extend src/tests/markdown_view.rs and tests/markdown_public.rs, not a new test
+framework. Prove capture after real routed selection, reverse and collapsed
+ranges, exact same-document staging, Pending before the cut, Applied before
+first paint, continued routed selection/Copy after rebuild, and 1x/2x Metal
+highlight output. Include a real public Screen cover/return mount cycle in
+the existing harness. Test changed width using current layout and same source
+interval, not old glyph coordinates. Copy goes to the existing isolated
+test clipboard, not the personal system clipboard.
+
+Prove default blur still clears; explicit retention preserves only logical
+selection; explicit clear still clears. Different document Arc with identical
+bytes, disabled/used/mounted targets, invalid private test-only snapshot,
+active drag, replaced/retired mount and repeated processing cannot apply a
+wrong/duplicate handoff. Use only live-confusable negative cases.
+
+Run owning package markdown_ and edit_handoff targets, explicit public
+markdown_public and text_field_handoff_public tests, and changed refresh/check.
+The native and UI cuts require source qualification plus first-Paint evidence;
+no physical gesture/clipboard claim or unrelated full-suite replay.
+No model request is needed for this prerequisite.
+
+The additive public boundary selects minor0.236.0-beta from inspected
+0.235.0-beta, with its own-package lock record and scoped Unreleased entry.
+If another authorized unit has advanced the package first, requalify that
+serial boundary and apply the declared additive-release policy without lowering
+it or modifying unrelated dependency resolutions.
+
+Completion means implemented public handoff plus the stated exact owner/native
+proof, returned for independent review, not completed Solace integration.
+Solace's product executor resumes its one complete Stage consumer afterward.

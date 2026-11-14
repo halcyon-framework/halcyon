@@ -667,3 +667,15 @@ Do not declare that G2 or an actual Runa text turn
 works merely because this prerequisite is accepted.
 No other Halcyon API, model, client-data, memory
 or cross-project grant follows from this evidence.
+
+## 11. Shared existing handoff cut, Markdown-only extension - 2026-11-14
+
+HAL390 section16 authorizes the original lazy concrete-mount handoff index to
+carry an explicit owner kind for TextField and MarkdownView. The same native
+and UI-loop pre-Layout deferred cut dispatches each one-shot request to its
+own widget. This is a mechanical extension of the existing owner index, not
+another phase, general state service or public mutation API. Section9's exact
+TextField source, target shaping, filtering, atomic publication, errors and
+public signatures remain unchanged. Its existing owner/public tests are
+required after the shared index extension. No TextField undo transfer, IME
+retention or new editor class is selected.

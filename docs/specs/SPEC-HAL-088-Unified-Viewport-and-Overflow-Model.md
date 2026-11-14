@@ -499,3 +499,48 @@ The measurement result, retained `container_size`, child rects, and
 `clip_bounds()` must remain finite after every pass. A later tight allocation
 replaces the measurement extent normally. Scene validation remains strict;
 rendering must never clamp or accept a non-finite clip produced by layout.
+
+# **17. Canonical Child-Clip Source under ScrollNode (2026-11-14)**
+
+**Status: Adopted / Binding corrective implementation decision under the recorded configurable-material mandate.** The required behavior remains sections 3, 4 and 6: a declared Clip container restricts its children, Visible introduces no child boundary, and every outer scrollport remains effective. HAL002/002A, HAL024, HAL086 Stage 7 and HAL354 remain unchanged.
+
+## 17.1 Observed failure and representation boundary
+
+The actual S2A public Lab::build test failed before native execution: cell0 required RectF(366,76,272,204), but its descendants inherited RectF(354,12,914,796) three times. Current compute_viewports_dfs passes its incoming scrollport through every inside_scrollport descendant without consulting OverflowMode::Clip. Current App composition then uses that layout aggregate as the declaring container's own ClipNode.
+
+HAL086 Stage 7 and compute_absolute_paint_rects_recursive establish that stored absolute_paint_rect is unscrolled authoring geometry. Batcher::push_clip projects each source rect by the current enclosing ScrollNode offsets before intersecting it with already projected ancestor clips. A window-clipped aggregate cannot be placed under a different scroll scope as if it were a new raw boundary. Merely intersecting an offscreen content rect with the fixed outer scrollport during Layout can also discard content that later scrolls into view.
+
+The effective viewport defined in section 2 is the intersection AFTER each boundary's own projection. It is not any individual source ClipNode. Section 14 Stage 5's historical instruction to use node.viewport as every raw clip source is superseded by 17.2. This does not redefine the legacy get_viewport allocation snapshot as a new screen-space API or authorize a broad metadata/custom-render migration.
+
+## 17.2 Selected existing-owner correction
+
+Add one crate-private, read-only WidgetTree::child_clip_source(NodeId) -> Option<RectF>. It derives its result from the current node's existing authoritative geometry and declaration: return its unmodified absolute_paint_rect when overflow is Clip OR layout_scroll_offset is Some; otherwise return None. A missing node returns None. No stored duplicate geometry, registry, cache, public API, ancestor scan, scroll subtraction, inverse compensation or new coordinate space is introduced.
+
+Use that ONE owner-derived source at all existing consumers which author or describe the corresponding child boundary:
+- App retained/fresh composition's ordinary viewport clip and transported main-affordance viewport clip.
+- WidgetTree::own_presentation_geometry's ancestor viewport-clip intersection.
+- WidgetTree::absolute_drag_clip_basis's corresponding declaration.
+
+These consumers retain their existing scope order. The source encloses children, not the declaring owner's local paint or post-child overlay. It is opened before that owner's own ScrollNode; an ancestor's scroll affects it, but its own scroll affects only its descendants. The renderer still applies the enclosing scroll once and intersects the full stack. Presentation geometry uses its existing cumulative-scroll projection once for each ancestor source. Drag comparison retains exact declaration/mount identity and existing cancellation ownership.
+
+Do not change compute_viewports_dfs or get_viewport into a globally different representation in this correction. Their existing allocation/compatibility metadata and custom-render metric callers remain intact; they no longer supply raw child-clip authority to the three consumers above. Do not use a shader crop, clip_bounds override, widget-emitted ClipNode, new viewport mirror, or example coordinates inside the engine. Root/target bounds, explicit widget rounded clips, clip nesting and effective ordering remain binding. Preserve existing dirty-layout/composition publication and clean local-fragment reuse.
+
+**INV-088-CHILD-CLIP-SOURCE:** Every declared child clipping boundary derives from that declaring node's current canonical allocation in its actual scope; no inherited aggregate impersonates the source.
+**INV-088-CLIP-PROJECTION-ONCE:** Final coverage intersects correctly projected ancestor sources, without applying any scroll twice or pre-clipping movable content against a different scroll basis.
+**INV-088-VISIBLE-DESCENT:** A Visible node contributes no allocation clip to its descendants.
+
+## 17.3 Proof and bounded source scope
+
+Extend the existing WidgetTree/App owners and their existing inline/internal tests, not production rendering or input policy. Prove the original six actual lab host boundaries at zero and nonzero scroll. Keep raw allocation assertions separate from projected scene assertions: scroll_to(0,48) jumps the visual offset; verify that fact, then derive expected projected cell rectangles from the raw allocation minus the actual accumulated ancestor offset. Do not compare already projected ClipNodes to unscrolled expected rectangles or weaken the zero-scroll RED.
+
+At the retained internal owner prove scroll-only recomposition with unchanged local child Arcs, partial outer clipping, nested scroll scopes, a Clip host initially beyond the window scrolling into view, and Visible overflow preservation. Verify effective clipping/hit parity through the existing canonical/accelerated paths and transported main-affordance scope. Reuse existing tests where they cover the actual changed boundary; no public test-only engine entry. A fresh public scene helper does not prove persistent-cache reuse.
+
+The current allowed engine files are src/core/widget_tree.rs and the exact child-clip consumption spans of src/core/app.rs. Existing src/tests/retained_value_updates.rs and src/tests/renderer_z_order.rs own necessary retained and actual GPU proof. Continue the preserved glass_material_lab example/public integration candidate and its scoped CHANGELOG entry. Do not change optical equations, resources, sealed-command custody, ScrollArea dynamics, focus/capture policy, custom-render admission or other projects. Finish by returning to the original native material-lab acceptance scenario in HAL386 sections 12-13. Implementation and successful execution are not claimed by this adoption.
+
+## 17.4 Independent source and owner-boundary acceptance (2026-11-14)
+
+**Disposition: ACCEPTED within the canonical child-clip source and focused CPU/Build boundary.** Primary inspected the live `child_clip_source` derivation, its presentation/drag consumers and both App composition paths against section17.2. The declaring allocation remains unmodified; inherited projection occurs once, the source opens before the declaring owner's own ScrollNode, and local/post-child overlay ownership is unchanged. Legacy viewport/custom-render metadata were not redefined.
+
+The seven current owned source images match the S2B source manifest. Original receipts under the existing Actual visualization directory `hal-optics-s2b-20261114-wdl6go0s` establish check exit0 with127 warnings; final `glass_material_lab` has five library executions plus four public executions (four cases are the same included example tests, not nine distinct behaviors); `child_clip_source`3/3 and `strict_z_`3/3 passed. Primary inspected the actual six-cell zero/nonzero-scroll oracle, nested/offscreen retained-Arc and hit-parity proof, and transported-affordance regression reuse. No verification was repeated for this review. The original S2A RED remains historical evidence.
+
+This acceptance does not close the material lab's isolated native control scenario or JC optical acceptance. HAL386 section14 owns that remaining continuation. No further canonical viewport or clipping change follows merely from an unqualified native input run.

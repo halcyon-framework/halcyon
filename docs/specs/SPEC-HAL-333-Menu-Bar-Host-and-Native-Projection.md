@@ -450,3 +450,426 @@ Naming note, recorded: `widgets::menu_bar::DismissPolicy` shares its name with t
 - Codified from validated implementation: INV-D6 (empty projection occupies nothing — no model, no strip) and the INV-D3 open-title emphasis contract (active-open title paints `surfaces.level3`, connecting visually to the popup). Popup-side token corrections live in MenuSurfaceOverlay pending the queued SPEC-HAL-223 amendment; light-theme `level3` remains a SPEC-HAL-332 §9 item.
 
 **Revision 2 superseded Revision 1 in full.** Corrections of Type-D character (internally contradictory or unimplementable clauses), resolved before implementation: defined `MenuItemState` and fixed its ownership; bound dispatch and shortcut authority to the existing Action System; rewrote macOS projection around NSApp standard roles; replaced the nonexistent platform event channel with buffered drain; split resolution from construction; gated the Linux probe on session type; added threading law, the macOS tracking-stall record, and Class G.
+
+## 7. Native standard Quit must return through the caller - 2026-11-14
+
+**Status: ADOPTED / ACTIVE, scoped correction of INV-C4.**
+This section governs ordinary `App::run` on macOS. It amends only the
+standard-application-role clauses identified below; the remaining Revision 4
+contract, HAL002/002A, ordinary command dispatch and non-macOS behavior remain
+unchanged. It does not adopt Draft HAL234.
+
+### 7.1 Verified boundary and required outcome
+
+The current initial Solace Conversation supplies no MenuModel. The resolved
+winit default menu therefore remains installed and its Quit selects
+`terminate:`. After Work installs a model, Halcyon's standard Quit also targets
+`NSApplication.terminate:`. The consumer's original cleanup owner is retained
+outside `App::run` and is explicitly invoked after that call returns.
+Winit's termination notification/LoopExiting is not that return or a cleanup
+acknowledgement. Source qualification establishes a missing guarantee, not
+the cause of any historical exit.
+
+Required outcome: choosing standard application Quit, including its Cmd-Q
+equivalent, on ordinary `App::run` must become a bounded framework-owned
+termination request, perform the existing native exit preparation, stop the
+original event loop normally and return to the caller. Captured Screen/session
+owners then follow ordinary Rust destruction; the caller can execute its
+existing cleanup. Halcyon neither joins Solace/Runa workers nor claims their
+cleanup succeeded.
+
+### 7.2 One native standard menu from startup
+
+The ordinary App path must not expose winit's unmediated Quit before a product
+MenuModel exists. Use a crate-private `create_app_event_loop()` in
+`platform/window.rs`: preserve the existing builder configuration, but on macOS
+set the existing winit `with_default_menu(false)` for this App-owned factory.
+`App::run` uses it. Preserve the public low-level `create_event_loop()` contract
+and its callers; this is ownership-specific construction, not a user toggle,
+environment flag or alternative product mode.
+
+Initialize the active native host's standard application roles during ordinary
+AppRoot host attachment, before entering the event loop. No fabricated product
+MenuModel or MenuItemId is introduced. The same standard-role builder is used
+when a real model is installed/replaced, without clearing a pending Quit.
+
+Retain the existing native system roles available at startup: About, Services
+menu registration, Hide, Hide Others, Show All and Quit, with their conventional
+existing key equivalents. This supplies no new Services/content/clipboard
+capability; do not add responder-chain editing or document access. Standard
+Quit alone targets the owned buffered request callback, never `terminate:`.
+Do not lose product menu titles, enabled/check/label mirroring, normal activation
+IDs or structured shortcuts when adding the standard-role shell.
+
+### 7.3 Exact host boundary and request custody
+
+Extend the existing MenuHost trait with these additive defaulted methods:
+`initialize_application_roles(&mut self, wake: Option<UiWakeHandle>)` defaults
+to no action; `take_quit_request(&mut self) -> bool` defaults to false.
+Existing in-window and external implementors retain their current behavior.
+AppRoot::set_menu_host supplies its existing context waker and invokes
+initialization once for the newly attached host. Ordinary App::run must supply
+its actual live waker; absence in an owner-only test is not native execution.
+
+The native implementation holds one private main-thread-local, host-owned Quit
+request latch shared with its retained native target. It has no reference to
+AppRoot, Screen, WidgetTree, model, worker or another domain. The native callback
+only records the pending standard role and wakes through the existing
+UiWakeHandle. Publish the request before wake, coalesce duplicate activations,
+and do not allocate an unbounded activation list for Quit. It may neither invoke
+application cleanup nor mutate framework UI, navigation, focus or selection.
+
+Keep ordinary MenuItemId activations on the original buffered path. Quit is a
+named standard lifecycle role, not a magic/sentinel MenuItemId, duplicate
+ActionRegistry or second raw-key shortcut. Keep the existing reserved Cmd-Q
+projection rule, so an AppKit-consumed equivalent cannot dispatch twice.
+
+The pending latch survives menu installation/replacement and is consumed once by
+AppRoot. Retire the native callback target with its host; no stale projection
+may command another App instance. Wake failure retains the pending request and
+produces one bounded explicit diagnostic for that failed transition, never a
+direct-terminate fallback or a successful-cleanup claim. No panic may unwind
+through the Objective-C callback.
+
+### 7.4 Terminal lifecycle drain, not a rendering dependency
+
+Add one private AppRoot operation to consume `take_quit_request` and call the
+existing `AppContext::request_exit`. Reuse it from the normal menu synchronization
+cutoff and from the native unit-UserEvent terminal-lifecycle handling, after
+the native callback has returned. The native callback itself never runs this
+operation.
+
+The native event-loop owner must settle that buffered termination before any
+visibility, redraw, throttle, configure, acquire or text-realization admission
+can prevent it. Use the same existing unit EventLoopProxy wake; do not add a
+new thread, timer, periodic poll, event bus or secondary event loop. A non-Quit
+unit wake retains its original behavior.
+
+If that drain requests exit, reuse the existing primary native exit preparation
+(relative-pointer cancellation, pending-relative-input discard and cursor
+restoration), then call the original `ActiveEventLoop::exit()` exactly once.
+Factor the existing preparation rather than inventing a second teardown policy.
+Preserve primary CloseRequested and the existing app-action request_exit route;
+child-window close remains its existing dialog operation.
+
+This is the terminal control path already represented by primary close, not an
+additional UI-update phase. It must not dispatch ordinary menu commands, flush
+Screens, rebuild/layout/paint, or run arbitrary callbacks from native menu
+callbacks or from a hidden-window workaround. No widget mutation permission is
+created by entering UpdateAuthorityGuard. No change to the HAL002 frame order,
+no synthetic CloseRequested event and no direct NSApplication stop/terminate
+call is admitted in the native target callback.
+
+A hidden/minimized/zero-size or idle ordinary App must still be able to quit.
+Do not unhide, activate or render the window merely to drain Quit. Do not require
+another user event, a model result, a caret animation or a successful frame.
+Normal stop releases the original event-handler closure and returns from
+App::run. Do not append process::exit after the loop or move caller cleanup into
+Drop-only or native notification code.
+
+### 7.5 Invariants and exact clause reconciliation
+
+- INV-333-QUIT-RETURN: the normal standard Quit follows the framework stop/return
+  route; native termination notification alone is not accepted proof.
+- INV-333-QUIT-OWNER: callbacks only enqueue the owned standard role; AppRoot and
+  the native App loop own admission and termination.
+- INV-333-QUIT-ONCE: one pending role, one consumption, no duplicate shortcut
+  dispatch or callback into a retired App.
+- INV-333-QUIT-NO-RENDER-DEPENDENCY: visibility and GPU/text output are not
+  prerequisites for processing an already admitted Quit.
+- INV-333-QUIT-TRUTH: return, Screen destruction, caller cleanup, process exit and
+  worker/resource acknowledgement are separate facts.
+
+INV-C3's MenuItemId-only wording gains this one coalesced standard Quit latch;
+all ordinary command activation remains unchanged. INV-C4's optional direct
+terminate exception is NOT admitted for the ordinary App path under this section.
+INV-C8/E3 retain single shortcut authority with the existing standard Cmd-Q
+reservation. INV-G1 gains the no-model standard-role initialization. INV-E2/G4
+retain ordinary per-frame menu draining; the separately named terminal control
+drain may stop before rendering, as primary close already does. No broad native
+event-to-UI mutation permission follows.
+
+Scope excludes forced process termination, signals, OS logout/restart policy,
+Dock/session termination, new save/veto dialogs and arbitrary application-delegate
+replacement. These must not be claimed covered by a main-menu proof. Preserve
+existing platform/dependency behavior outside the specified ordinary App route.
+
+### 7.6 Proof and consumer return
+
+Use nearest existing native-menu and app-menu tests for callback versus drain,
+duplicate coalescing, no-model startup, model replacement, normal item dispatch,
+reserved Cmd-Q and target retirement. Preserve existing test assertions.
+
+Extend the existing `tests/app_frame_realization_native.rs` owner, with a
+macOS-only sibling `tests/app_frame_realization_native/native_quit.rs`, for three
+explicit child cases: initial no-model menu, projected model menu and hidden
+window. Each uses actual App::run and the actual installed NSMenu action/target
+on that process's main thread. The fixture may invoke that real native action
+programmatically; it must not call request_exit or the new latch directly to
+stand in for the behavior being tested. Verify callback return precedes core
+consumption, Screen destruction, App::run return and caller-owned cleanup
+sentinel exactly once. The hidden case must not depend on another rendered
+frame. A parent must require the post-return receipt; a child exit0 without it
+fails, including the old direct-terminate path. This is native lifecycle proof,
+not human keyboard input, scanout or a Solace worker receipt.
+
+Run focused menu/quit tests and the actual dependent ordinary Solace build,
+without changing Solace source, model, Runa, fonts, Work or Stage. Reuse the
+accepted source/Metal and real-model evidence where unchanged. No broad renderer,
+Work, font or installed-model fixture replay is justified by this unit.
+
+After independent framework review, dedicated Solace Actual resumes only the
+remaining consumer native scenario when foreground/input ownership is actually
+available. That scenario must observe the original ConversationShutdown return
+and real retirement/resource result; successful generic native return is its
+prerequisite, not substitute. The three-turn/clipboard/physical evidence limits
+remain explicit.
+
+### 7.7 Delivery ownership
+
+HAL-NATIVE-QUIT-CALLER-CLEANUP-RETURN-S1 is one complete framework implementation
+and native return-proof unit for Halcyon Actual. It preserves the separate optical
+unit and its owner. Solace Actual retains consumer ownership and Solace Primary independently reviews its result.
+
+Permanent scope: the existing MenuHost/native menu, App/bootstrap owner and
+nearest tests; mechanically necessary own-package release metadata only.
+No generic lifecycle service, new public cleanup hook, product workaround,
+dependency upgrade or renewal of the old five-file observation loan.
+
+### 7.8 Independent source and native-return acceptance - 2026-11-14
+
+**Status: ACCEPTED for the selected framework and native-return boundary.**
+Independent review covered MenuHost, the native target, ordinary App
+construction/drain/exit preparation, tests and retained original records. All
+nine delivered files matched the recorded tested source identities. The accepted
+framework package was 0.235.0-beta. No test, native application or backend request
+was repeated during this review.
+
+The original native RED actually selected terminate: in initial, projected and
+hidden child cases. Each child exited0 without the post-action/return/cleanup
+sequence and the parent returned101. This proves the old path in those owned
+fixtures, not the cause of a historical Solace exit. The final three original
+native logs each record the installed action returning, core consumption, native
+stop with exiting=true, original Screen destruction, App::run return and explicit
+caller cleanup once, in order. The parent returned0. Latest frame identity,
+paint count and Screen-flush count remained unchanged after the action; the
+hidden case used its own NSWindow and did not activate or render to quit.
+
+Primary also checked original native_menu_macos4/4, app_menu_host_tests7/7,
+changed check0 errors/127 warnings and dependent ordinary Solace build success.
+The dependent lock delta is only the local Halcyon package version. Successful
+build is not a Solace native turn or resource-retirement receipt.
+
+The reviewed code keeps callback request custody separate from core stop and
+caller cleanup, preserves standard application roles from startup and ordinary
+menu activations, retains pending Quit across model projection, and makes a
+retired target inert. Public low-level event-loop construction stays unchanged.
+The exiting-loop guard prevents a consumed role from admitting another frame.
+
+Original review evidence, privately retained outside target:
+the retained local evidence
+Specifically candidate-source-manifest.json, native-red-final-proof.txt,
+native-red/{initial,projected,hidden}.log, native-final-pass.txt,
+native-green/{initial,projected,hidden}.log, native-menu.txt, app-menu.txt,
+The check, consumer build and lockfile-diff receipts were retained.
+
+This acceptance does not establish human Cmd-Q, Solace three-turn foreground/
+input/pixels, physical clipboard or actual ConversationShutdown/Runa cleanup.
+The framework unit is complete; do not replay it or renew the old five-file
+observation loan. The separately authorized optical S2A unit keeps its owner.
+
+### 7.9 Return to the original consumer acceptance, not a new product design
+
+Primary selects SOL035-REPAIRED-QUIT-NATIVE-CONSUMER-CLOSURE-S5 for Solace Actual.
+It resumes SOL035 section14’s original consumer result against the reviewed
+lifecycle correction. This selects no new application behavior, visual composition,
+desktop policy, model, source access or storage. JC’s desktop-concept discussion
+remains unresolved where explicitly stated. No layout feature is selected here.
+
+Only SOL035 section14's two temporary passive consumer sites are renewed:
+desktop/src/conversation/mod.rs and the ordinary branch of desktop/src/main.rs.
+No Halcyon source loan, internal router probe, public observer API or alternate
+entry. Exact current beforeimages must be preserved/restored; the proof branch
+and accepted consumer/model/runtime semantics stay unchanged.
+
+The later five-file route investigation is closed. For this consumer-only
+acceptance, resume the original section14 post-route staging contract rather
+than requiring private App/router/TextField records from the closed loan.
+Before the one fixed-text post, require current owned foreground/window,
+measured click ingress at the live enabled writable editor and returned
+consumer flush. Do not claim those facts alone prove internal Capture.
+Before Send, require actual post-route handoff bytes equal the exact selected
+request, unchanged current editor identity, deferred enabled Send, and the
+separately inspected original staged image. Successful editor mutation is the
+current effective-input evidence. No mutation or forced Capture is admitted.
+
+Keep the corrected complete event-local flags policy and strict numeric
+completed==1 versus completed_total==turn from the retained controller.
+Adapt only its record-schema consumption to the two consumer sites; no invented
+private-route records. Qualify that adaptation offline before native launch.
+A staged image must be returned and visually inspected before a separate
+subsequent Send tool call. No same-block capture/display-and-Send shortcut.
+
+Run the original three fixed nonpersonal requests once in one fresh ordinary
+App, followed by the unsent still responsive draft. Preserve same resident and
+exact correlation, source/document identity, real rendered outcome, original
+token budget and nonpreferred model output without retry. Use the existing
+owned-window transport and one measured transform correction only. Foreground
+and current ownership must pass before effects; one existing bounded activation
+request is permitted, not focus-stealing loops. On denied ownership or foreign
+input stop scripted actuation; do not restart another application to retry.
+
+Use one original guarded native Quit and record App::run return followed by the
+result of the original outer shutdown call exactly once. That loaded-resident
+call's actual Ok is owner-qualified through the unchanged resident/scheduler
+shutdown and released-resource checks, not a generic fixture sentinel. Retain
+an original Err explicitly; exit0/PID absence is corroboration, not replacement.
+No extra generation or changes to cleanup to manufacture acknowledgement.
+
+Keep the original240s owned watchdog and512-record/262144-byte content-free
+consumer trace; log relevant state changes and selected-event flush return,
+not every frame or pointer motion. Retain original own-window images and exact
+Keep the original results private. Capture no unrelated windows or user text.
+After the observation restore both source files and rebuild ordinary Solace.
+Only checks affected by the temporary observation are required. The unchanged
+framework, Work and model fixtures retain their previous scope. The historical
+Grip busy state supplied no authority to cancel other work.
+
+This record is admission only. Queue delivery, executor observation, native
+execution and independent consumer acceptance require their own evidence.
+
+### 7.10 S5 loaded-resident acknowledgement and capture-path continuation - 2026-11-14
+
+**Status: partial evidence ACCEPTED; SAME consumer S5 continuation selected.**
+Primary independently read the original S5 native.log, effect-005.json,
+observed-boundaries.json, the executed main observation diff, helper source,
+restoration and focused-test/supervisor receipts. The first selected question
+reached the current editor and enabled Send, but capture refused its new path
+before producing an image. The helper still restricted captures to its earlier
+Halcyon evidence directory. No inspected-stage scripted Send occurred.
+
+The later uncommanded request produced an actual selected Local(Metal) reply
+and left worker27962/generation1 admitted and Ready. Original native.log ends
+with app_run_return followed by outer_shutdown ok=true. The executed main
+observation records the result of the original shutdown.shutdown() call, not
+a replacement sentinel. Its unchanged model/runtime owners qualify actual
+resident and scheduler closure and released resources. This accepts an
+ordinary loaded-resident caller-join acknowledgement. It does NOT identify the
+exit actor/selector or establish controlled Quit, visible answer pixels,
+three prescribed turns or physical clipboard. Those boundaries stay distinct.
+The two consumer sources and original model/runtime match restored beforeimages.
+
+Solace Actual continues SOL035-REPAIRED-QUIT-NATIVE-CONSUMER-CLOSURE-S5.
+Section7.9 and SOL035 section14 remain the complete ordinary scenario.
+No Halcyon writer or source loan is renewed.
+
+Only the private verification helper's evidence binding is amended. Preserve
+the original S5 evidence and pinned helper byte-for-byte. Create the new private
+sibling directory, exclusively and without overwriting:
+the retained local evidence
+The helper COPY in that directory must bind its evidence constant to this exact
+current directory. This changed copy has its own recorded identity; do not
+assert that it retains the original helper hash. Keep the existing capture-path
+guard, authenticated own-window checks, event builders, flags, source/tap,
+ordering, payloads and controller predicates. No old archive becomes writable.
+
+Before any application launch, factor the EXISTING capture-path Boolean into
+one private pure predicate shared by capture and an added no-post path check.
+Keep its actual prefix/no-traversal/no-existing-file conditions; do not weaken
+or replace them with a success assumption. Qualify the root as a real owned
+mode0700 nonsymlink directory, and planned capture outputs as nonexistent
+direct PNG children. Check all stage1/turn1/stage2/turn2/stage3/turn3/responsive
+and bounded failure captures used by the actual controller. The SAME predicate
+must accept planned fresh paths and reject the prior archive, outside-root,
+traversal and an existing file. No screenshot, OS input or model invocation
+occurs during this check. Review all controller/helper root references and
+run the unchanged consumer-schema offline check before launching. Reuse valid
+unchanged event-family and predicate proofs; this is not another tooling project.
+
+After that changed prerequisite passes, execute section7.9's one fresh
+ordinary run, exactly three fixed requests and the unsent responsive draft.
+Capture, return and inspect each stage image BEFORE a separate Send call.
+Never let successful path validation substitute for actual image creation,
+inspection, enabled controls or correlated completion. Retain the original
+foreground/ownership/permission checks, current measured transform, numeric
+per-turn1/lifetime1-to3 evidence, source/document equality, real native Quit
+and actual outer shutdown result. No fourth generation or preferred-output retry.
+Foreign input stops actuation. A concrete failure is retained, not silently fixed
+inside the live run or followed by another launch.
+
+Only the same two passive consumer sources may be temporarily reconstructed.
+Reuse their byte-matching focused evidence; build the current candidate, then
+restore both exact beforeimages and rebuild the ordinary executable after any
+outcome. Preserve accepted functionality and unrelated current work. The
+existing source-qualified Agentic API research does not authorize enabling a
+server, replacing OS-derived input or relabeling functional tests as this
+native gate. No visual/desktop, model, storage, lifecycle or input-policy change
+is selected. The coherent result is the original consumer scenario, not a
+helper-only success. Delivery and execution require separate receipts.
+
+### 7.11 Original scripted Solace consumer scenario accepted - 2026-11-14
+
+**Status: ACCEPTED and CLOSED for SOL035-REPAIRED-QUIT-NATIVE-CONSUMER-CLOSURE-S5
+at its selected scripted ordinary-window boundary.**
+
+Independent review covered the original native log, per-request/staging records,
+all 27 helper effects, separate controller results, ordered visual-review
+record, seven original capture identities, source restoration and
+candidate/restored build records. No test, application, screenshot or backend
+request was rerun during acceptance. Image inspection was the executor's
+recorded individual review; independent acceptance checked original hashes and
+correlation, not a separate pixel reinspection.
+
+One fresh ordinary zero-argument application29144/window34564, session
+bb1d8f8ca615aa09f072b2c5b388825b, completed the three prescribed requests.
+Exact staged inputs57/55/44 bytes and current editor identities precede separate
+Send calls. Capture and Send are distinct controller invocations; the retained
+inspection record places each stage review before its Send. The third staged
+image records recognizable U+770B, not the earlier missing-cluster box.
+
+Actual selected Q6_K Local(Metal) replies used the same worker29189/native
+generation1, registry1/revision1. Per-turn completed remains1; lifetime completed
+advances1,2,3. Original token/stop results are14/8/7, all EndOfSequence.
+Original raw/document lengths are64/64,24/24,13/3. The last pair is the existing
+single-terminal-marker projection, not a raw-receipt rewrite. All three actual
+documents match their qualified visible bodies and mounted identities, with
+no reported layout failure. The first reply did not satisfy the requested
+heading/bullet formatting; it was preserved without retry. The second renders
+the fenced Rust block and the third renders U+770B in the recorded images.
+
+The fourth exact16-byte still responsive draft remained UNSENT, with nonce3,
+lifetime3, the same resident and third document retained. The original trace
+contains four selected text events and sixteen pointer edges matching the
+authored effects; no unexpected text/pointer ingress, overflow, forced stop
+or fourth generation is recorded.
+
+Effect027 is one controlled original native Quit with both intended Command
+key edges. The original native trace then records App::run return followed by
+the actual ConversationShutdown result Ok. The unchanged resident/scheduler
+owners qualify resource retirement through that join. The close-controller
+and supervisor return0 and reap the child; those process results corroborate,
+rather than replace, the owner acknowledgement. This closes the controlled
+loaded-resident caller-cleanup gap left open in sections7.9-7.10.
+
+The corrected helper copy preserves the original event/ownership guards and
+qualifies its current private capture root before launch. The original archive
+remains unchanged. Both temporary consumer files are byte-identical to their
+preserved beforeimages and current source; original model/runtime/presentation/
+font owners are unchanged. The ordinary build succeeded after restoration and
+contains no SOL035_ROUTE_S1 marker.
+
+The original native log, 27 effect records, four stage records, three request
+records, ordered visual review, native-proof summary, shutdown controller,
+supervisor, restoration, helper change, capture-path checks and
+candidate/restored builds were retained privately. These records establish the
+historical acceptance described here; they are not public reproduction
+artifacts linked by this document.
+
+This closes the selected original consumer objective. It does not certify
+human-operated input, physical clipboard, manual concurrent live-drag resize
+or an exact renderer-attempt-to-WindowServer scanout join. Those limitations
+neither reopen this completed scripted unit nor justify unchanged repeat runs.
+No Agent server activation, new proof subsystem, desktop/Stage composition,
+browser integration or other product behavior is selected. The unresolved
+human-owned visual-concept discussion remains separate. Existing unrelated
+authorized work retains its owner and is not interrupted by this closure.
