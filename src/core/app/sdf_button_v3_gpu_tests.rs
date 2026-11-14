@@ -190,6 +190,7 @@ impl ReferenceETrial {
             }),
             Some(prepare_canonical_sdf_materials),
             None,
+            false,
         );
         self.last_material_pending = outcome.material_pending;
         if self.last_material_pending {
@@ -1031,6 +1032,7 @@ fn canonical_button_sdf_v3_press_release_publication_trace() {
             }),
             Some(preparation),
             None,
+            false,
         );
         trial.last_material_pending = outcome.material_pending;
         if trial.last_material_pending {
@@ -4647,6 +4649,7 @@ fn canonical_button_sdf_explicit_material_cost_trace() {
             }),
             Some(prepare),
             None,
+            false,
         );
         trial.last_material_pending = outcome.material_pending;
         if trial.last_material_pending {

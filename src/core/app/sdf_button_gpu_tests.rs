@@ -218,6 +218,7 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
                 None,
                 Some(prepare_canonical_sdf_materials),
                 None,
+                false,
             );
             harness.frame_time_ms += 16;
             outcome
@@ -795,6 +796,7 @@ fn canonical_button_default_gpu_evidence() {
                         Some(target),
                         Some((&domains, WindowId::PRIMARY)),
                         TooltipSceneInput::Explicit(None),
+                        false,
                     );
                     assert!(
                         frame.scene_built,
