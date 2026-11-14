@@ -501,6 +501,18 @@ pub struct OverlayHitRegion {
     pub widget_id: TreeWidgetId,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextHandoffOwner {
+    TextField,
+    Markdown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingTextHandoff {
+    mount: WidgetMountToken,
+    kind: TextHandoffOwner,
+}
+
 /// The widget tree - manages all widgets and their relationships.
 ///
 /// Owning Box extraction is engine-internal. Public clients borrow widget state
@@ -516,8 +528,9 @@ pub struct WidgetTree {
     tree_lifetime: WidgetTreeLifetimeToken,
     next_concrete_mount_generation: u64,
     pending_widget_availability: Option<Vec<PendingWidgetAvailability>>,
-    // HAL383: one entry per live staged TextField; empty ordinary trees allocate nothing.
-    pending_text_field_handoffs: Option<Vec<WidgetMountToken>>,
+    // HAL383 §11: only staged concrete mounts, with an explicit text owner.
+    // Empty ordinary trees allocate nothing; there is no idle tree scan.
+    pending_text_handoffs: Option<Vec<PendingTextHandoff>>,
     availability_targets: HashMap<TreeWidgetId, bool>,
     pending_sdf_requests: Option<Box<HashMap<TreeWidgetId, CapturedButtonSdfRequest>>>,
     pub(crate) composite_editors:
@@ -670,41 +683,56 @@ impl WidgetTree {
         self.pending_widget_availability.take().unwrap_or_default()
     }
 
-    fn index_pending_text_field_handoff(&mut self, node: NodeId) {
+    fn index_pending_text_handoff(&mut self, node: NodeId) {
         let owner = self.node(node).and_then(|node| {
-            node.widget
+            if node
+                .widget
                 .as_any()
                 .downcast_ref::<crate::widgets::text_field::TextField>()
-                .filter(|field| field.has_pending_edit_handoff())
-                .map(|_| node.id)
+                .is_some_and(|field| field.has_pending_edit_handoff())
+            {
+                Some((node.id, TextHandoffOwner::TextField))
+            } else if node
+                .widget
+                .as_any()
+                .downcast_ref::<crate::widgets::markdown::MarkdownView>()
+                .is_some_and(|view| view.has_pending_read_handoff())
+            {
+                Some((node.id, TextHandoffOwner::Markdown))
+            } else {
+                None
+            }
         });
-        if let Some(mount) = owner.and_then(|owner| self.concrete_mount(owner)) {
-            self.pending_text_field_handoffs
+        if let Some((mount, kind)) =
+            owner.and_then(|(owner, kind)| self.concrete_mount(owner).map(|mount| (mount, kind)))
+        {
+            self.pending_text_handoffs
                 .get_or_insert_with(Vec::new)
-                .push(mount);
+                .push(PendingTextHandoff { mount, kind });
         }
     }
 
-    fn remove_pending_text_field_handoff(&mut self, owner: TreeWidgetId) {
-        if let Some(pending) = self.pending_text_field_handoffs.as_mut() {
-            pending.retain(|mount| mount.owner() != owner);
+    fn remove_pending_text_handoff(&mut self, owner: TreeWidgetId) {
+        if let Some(pending) = self.pending_text_handoffs.as_mut() {
+            pending.retain(|pending| pending.mount.owner() != owner);
             if pending.is_empty() {
-                self.pending_text_field_handoffs = None;
+                self.pending_text_handoffs = None;
             }
         }
     }
 
-    /// HAL383 §9: consume only exact staged mounts at the existing deferred cut.
+    /// HAL383 §§9/11: consume only exact staged mounts at the existing deferred cut.
     /// There is no idle tree walk, retry, callback or cross-frame widget borrow.
+    /// The original private entry point also dispatches HAL390 reading handoffs.
     pub(crate) fn process_text_field_handoffs(
         &mut self,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
         theme: &crate::core::theme::Theme,
     ) {
-        let Some(pending) = self.pending_text_field_handoffs.take() else {
+        let Some(pending) = self.pending_text_handoffs.take() else {
             return;
         };
-        for mount in pending {
+        for PendingTextHandoff { mount, kind } in pending {
             if !mount.is_live() || self.concrete_mount(mount.owner()).as_ref() != Some(&mount) {
                 continue;
             }
@@ -713,12 +741,19 @@ impl WidgetTree {
             };
             let applied = self.nodes[node_id.0]
                 .as_mut()
-                .and_then(|node| {
-                    node.widget
+                .map(|node| match kind {
+                    TextHandoffOwner::TextField => node
+                        .widget
                         .as_any_mut()
                         .downcast_mut::<crate::widgets::text_field::TextField>()
+                        .is_some_and(|field| field.apply_pending_edit_handoff(text_engine, theme)),
+                    TextHandoffOwner::Markdown => node
+                        .widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::widgets::markdown::MarkdownView>()
+                        .is_some_and(|view| view.apply_pending_read_handoff()),
                 })
-                .is_some_and(|field| field.apply_pending_edit_handoff(text_engine, theme));
+                .unwrap_or(false);
             if applied {
                 self.mark_layout_dirty(node_id);
             }
@@ -1066,7 +1101,7 @@ impl WidgetTree {
             tree_lifetime: WidgetTreeLifetimeToken(Arc::new(())),
             next_concrete_mount_generation: 0,
             pending_widget_availability: None,
-            pending_text_field_handoffs: None,
+            pending_text_handoffs: None,
             availability_targets: HashMap::new(),
             pending_sdf_requests: None,
             composite_editors: None,
@@ -1251,7 +1286,7 @@ impl WidgetTree {
         debug_assert!(self.verify_tree_widget_id(widget_id));
 
         self.assemble_composite_editor(node_id);
-        self.index_pending_text_field_handoff(node_id);
+        self.index_pending_text_handoff(node_id);
         node_id
     }
 
@@ -1337,7 +1372,7 @@ impl WidgetTree {
         debug_assert!(self.verify_tree_widget_id(widget_id));
 
         self.assemble_composite_editor(node_id);
-        self.index_pending_text_field_handoff(node_id);
+        self.index_pending_text_handoff(node_id);
         node_id
     }
 
@@ -1436,7 +1471,7 @@ impl WidgetTree {
                     pending.retain(|entry| entry.owner != node.id);
                 }
                 self.remove_button_sdf_request(node.id);
-                self.remove_pending_text_field_handoff(node.id);
+                self.remove_pending_text_handoff(node.id);
 
                 // SPEC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
                 self.pending_widget_removals.push(node.id);
@@ -1486,8 +1521,13 @@ impl WidgetTree {
     fn invalidate_aligned_market_projection(&mut self, link: &crate::plot::MarketDetailLink) {
         for index in 0..self.aligned_order_book_nodes.len() {
             let node_id = self.aligned_order_book_nodes[index];
-            if self.nodes[node_id.0].as_ref()
-                .and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::aligned_order_book::AlignedOrderBook>())
+            if self.nodes[node_id.0]
+                .as_ref()
+                .and_then(|node| {
+                    node.widget
+                        .as_any()
+                        .downcast_ref::<crate::widgets::aligned_order_book::AlignedOrderBook>()
+                })
                 .is_some_and(|book| book.observes_market_projection(link))
             {
                 self.mark_paint_dirty(node_id);
@@ -1542,9 +1582,9 @@ impl WidgetTree {
                 )
             };
             let metrics = target.metrics_for(final_logical_rect, final_logical_viewport)?;
-            let plot_mount = metrics.app_frame_attempt.and_then(|_| {
-                plot_owner.and_then(|owner| self.concrete_mount(owner))
-            });
+            let plot_mount = metrics
+                .app_frame_attempt
+                .and_then(|_| plot_owner.and_then(|owner| self.concrete_mount(owner)));
             let node = self
                 .nodes
                 .get_mut(node_id.0)
@@ -3441,7 +3481,7 @@ impl WidgetTree {
         let is_custom_render_participant = widget.custom_render_admission().is_some();
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
         if let Some(owner) = self.node(node_id).map(|node| node.id) {
-            self.remove_pending_text_field_handoff(owner);
+            self.remove_pending_text_handoff(owner);
             if let Some(policy) = crate::core::widget_availability::effective(widget.as_ref()) {
                 self.availability_targets
                     .insert(owner, policy.read_only.is_some());
@@ -3491,7 +3531,7 @@ impl WidgetTree {
             .retain(|&registered| registered != node_id);
         self.index_aligned_order_book(node_id);
         self.assemble_composite_editor(node_id);
-        self.index_pending_text_field_handoff(node_id);
+        self.index_pending_text_handoff(node_id);
     }
 
     // ========================================================================
@@ -4324,18 +4364,28 @@ impl WidgetTree {
     /// individual records. It is coverage evidence, not final-layout admission.
     pub(crate) fn record_layout_transition_traversal(&mut self, root: NodeId) {
         if let Some(mount) = self.node(root).and_then(|n| self.concrete_mount(n.id)) {
-            self.layout_transition_store.record_complete_traversal(mount, self.structure_generation);
+            self.layout_transition_store
+                .record_complete_traversal(mount, self.structure_generation);
         }
     }
 
     /// The App calls this only after final Layout and nondeferred scroll sync.
     pub(crate) fn complete_layout_transition_layout(&mut self, root: NodeId) -> bool {
         self.layout_transition_store.invalidate_layout_completion();
-        let Some(node) = self.node(root).filter(|n| !n.dirty_layout) else { return false };
-        if !self.get_absolute_paint_rect(root).is_some_and(|r|
-            [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite())) { return false; }
-        let Some(mount) = self.concrete_mount(node.id) else { return false };
-        self.layout_transition_store.complete_layout(mount, self.structure_generation)
+        let Some(node) = self.node(root).filter(|n| !n.dirty_layout) else {
+            return false;
+        };
+        if !self
+            .get_absolute_paint_rect(root)
+            .is_some_and(|r| [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()))
+        {
+            return false;
+        }
+        let Some(mount) = self.concrete_mount(node.id) else {
+            return false;
+        };
+        self.layout_transition_store
+            .complete_layout(mount, self.structure_generation)
     }
 
     /// SPEC-HAL-078 Stage 0: Record a widget's authoritative geometry.
@@ -4739,7 +4789,10 @@ mod tests {
         let basis = tree.absolute_drag_clip_basis(&path);
         assert_eq!(basis.len(), 1);
         assert_eq!(basis[0].node, parent);
-        assert_eq!(basis[0].declaration, AbsoluteDragClipDeclaration::Viewport(allocation));
+        assert_eq!(
+            basis[0].declaration,
+            AbsoluteDragClipDeclaration::Viewport(allocation)
+        );
         tree.set_overflow(parent, OverflowMode::Visible);
         tree.set_layout_scroll_offset(parent, Some((0.0, 40.0)));
         assert_eq!(tree.child_clip_source(parent), Some(allocation));
@@ -6590,15 +6643,19 @@ mod text_field_handoff_tests {
         use crate::widgets::{flex::Flex, label::Label};
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
-        assert!(tree.pending_text_field_handoffs.is_none());
+        assert!(tree.pending_text_handoffs.is_none());
         let node = tree.add_child(root, Box::new(staged("old")), None, 0);
-        let original = tree.pending_text_field_handoffs.as_ref().unwrap()[0].clone();
-        assert_eq!(tree.pending_text_field_handoffs.as_ref().unwrap().len(), 1);
+        let original = tree.pending_text_handoffs.as_ref().unwrap()[0]
+            .mount
+            .clone();
+        assert_eq!(tree.pending_text_handoffs.as_ref().unwrap().len(), 1);
         tree.replace_widget_only(node, Box::new(Label::new("unrelated")));
         assert!(!original.is_live());
-        assert!(tree.pending_text_field_handoffs.is_none());
+        assert!(tree.pending_text_handoffs.is_none());
         tree.replace_widget_only(node, Box::new(staged("current é")));
-        let current = tree.pending_text_field_handoffs.as_ref().unwrap()[0].clone();
+        let current = tree.pending_text_handoffs.as_ref().unwrap()[0]
+            .mount
+            .clone();
         assert_eq!(original.owner(), current.owner());
         assert_ne!(original, current);
         let mut text = FontManagerTextEngine::new();
@@ -6608,7 +6665,7 @@ mod text_field_handoff_tests {
             field(&tree, node).edit_handoff_status(),
             TextFieldHandoffStatus::Applied
         );
-        assert!(tree.pending_text_field_handoffs.is_none());
+        assert!(tree.pending_text_handoffs.is_none());
         let before = field(&tree, node).capture_edit_handoff().unwrap();
         for _ in 0..3 {
             tree.process_text_field_handoffs(&mut text, &Theme::default());
@@ -6622,14 +6679,19 @@ mod text_field_handoff_tests {
         );
         assert_eq!(after.selection_head_byte(), before.selection_head_byte());
         let another = tree.add_child(root, Box::new(staged("removed")), None, 0);
-        let retired = tree.pending_text_field_handoffs.as_ref().unwrap()[0].clone();
+        let retired = tree.pending_text_handoffs.as_ref().unwrap()[0]
+            .mount
+            .clone();
         tree.remove_node(another);
         assert!(!retired.is_live());
-        assert!(tree.pending_text_field_handoffs.is_none());
+        assert!(tree.pending_text_handoffs.is_none());
         let reused = tree.add_child(root, Box::new(TextField::new()), None, 0);
         assert_eq!(reused, another);
         // An intentionally stale receipt cannot qualify a recycled slot.
-        tree.pending_text_field_handoffs = Some(vec![retired]);
+        tree.pending_text_handoffs = Some(vec![PendingTextHandoff {
+            mount: retired,
+            kind: TextHandoffOwner::TextField,
+        }]);
         tree.process_text_field_handoffs(&mut text, &Theme::default());
         assert!(field(&tree, reused).text().is_empty());
         assert_eq!(
@@ -6642,13 +6704,18 @@ mod text_field_handoff_tests {
     fn edit_handoff_index_rejects_foreign_live_tree_token() {
         let mut original = WidgetTree::new();
         let source = original.create_root(Box::new(staged("belongs to original")), None, 0);
-        let mount = original.pending_text_field_handoffs.as_ref().unwrap()[0].clone();
+        let mount = original.pending_text_handoffs.as_ref().unwrap()[0]
+            .mount
+            .clone();
         let mut foreign = WidgetTree::new();
         let other = foreign.create_root(Box::new(TextField::new()), None, 0);
         assert_eq!(source, other);
         assert_eq!(mount.owner(), foreign.node(other).unwrap().id());
         assert_ne!(foreign.concrete_mount(mount.owner()).unwrap(), mount);
-        foreign.pending_text_field_handoffs = Some(vec![mount]);
+        foreign.pending_text_handoffs = Some(vec![PendingTextHandoff {
+            mount,
+            kind: TextHandoffOwner::TextField,
+        }]);
         let mut text = FontManagerTextEngine::new();
         foreign.process_text_field_handoffs(&mut text, &Theme::default());
         assert_eq!(

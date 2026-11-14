@@ -82,6 +82,64 @@ impl From<TextInputError> for MarkdownLayoutError {
     }
 }
 
+/// HAL390 §16: blur retention is logical selection only, never native capture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkdownSelectionRetention {
+    #[default]
+    ClearOnBlur,
+    RetainOnBlur,
+}
+
+/// An exact selection in the identical immutable document (HAL390 §16).
+/// No geometry, widget, mount, focus or capture state is transferred.
+#[derive(Clone)]
+pub struct MarkdownReadHandoff {
+    document: Arc<MarkdownDocument>,
+    anchor: usize,
+    head: usize,
+}
+impl fmt::Debug for MarkdownReadHandoff {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("MarkdownReadHandoff { .. }")
+    }
+}
+impl MarkdownReadHandoff {
+    pub fn document(&self) -> &Arc<MarkdownDocument> {
+        &self.document
+    }
+    pub fn selection_anchor_byte(&self) -> usize {
+        self.anchor
+    }
+    pub fn selection_head_byte(&self) -> usize {
+        self.head
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkdownReadHandoffError {
+    SelectionDisabled,
+    SelectionInProgress,
+    LayoutUnavailable,
+    DocumentMismatch,
+    InvalidBoundary,
+    UnsupportedTarget,
+}
+impl fmt::Display for MarkdownReadHandoffError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Markdown read handoff: {self:?}")
+    }
+}
+impl std::error::Error for MarkdownReadHandoffError {}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkdownReadHandoffStatus {
+    #[default]
+    NotRequested,
+    Pending,
+    Applied,
+    Rejected(MarkdownReadHandoffError),
+}
+
 struct VisualMap {
     visual: Range<usize>,
     reading: Range<usize>,
@@ -196,6 +254,11 @@ pub struct MarkdownView {
     failure: Option<MarkdownLayoutError>,
     size: Size,
     word_drag: Option<(usize, usize)>,
+    selection_retention: MarkdownSelectionRetention,
+    pending_read_handoff: Option<MarkdownReadHandoff>,
+    read_handoff_status: MarkdownReadHandoffStatus,
+    handoff_mounted: bool,
+    handoff_used: bool,
 }
 impl MarkdownView {
     pub fn new(document: Arc<MarkdownDocument>, style: MarkdownStyle) -> Self {
@@ -212,11 +275,139 @@ impl MarkdownView {
             failure: None,
             size: Size::zero(),
             word_drag: None,
+            selection_retention: MarkdownSelectionRetention::default(),
+            pending_read_handoff: None,
+            read_handoff_status: MarkdownReadHandoffStatus::NotRequested,
+            handoff_mounted: false,
+            handoff_used: false,
         }
     }
     pub fn with_selection_policy(mut self, policy: TextSelectionPolicy) -> Self {
         self.selection.set_policy(policy);
         self
+    }
+    pub fn with_selection_retention(mut self, retention: MarkdownSelectionRetention) -> Self {
+        self.selection_retention = retention;
+        self
+    }
+
+    /// Capture settled source selection using its current successful real layout.
+    pub fn capture_read_handoff(&self) -> Result<MarkdownReadHandoff, MarkdownReadHandoffError> {
+        use MarkdownReadHandoffError as Error;
+        if self.selection.policy() != TextSelectionPolicy::Enabled {
+            return Err(Error::SelectionDisabled);
+        }
+        if self.selection.is_dragging() || self.word_drag.is_some() {
+            return Err(Error::SelectionInProgress);
+        }
+        if !matches!(
+            self.read_handoff_status,
+            MarkdownReadHandoffStatus::NotRequested | MarkdownReadHandoffStatus::Applied
+        ) {
+            return Err(Error::UnsupportedTarget);
+        }
+        let cache = self
+            .cache
+            .as_ref()
+            .filter(|_| self.failure.is_none())
+            .ok_or(Error::LayoutUnavailable)?;
+        let selection = self.selection.selection();
+        let handoff = MarkdownReadHandoff {
+            document: self.document.clone(),
+            anchor: selection.anchor,
+            head: selection.head,
+        };
+        self.validate_read_handoff(&handoff)?;
+        if [handoff.anchor, handoff.head]
+            .iter()
+            .any(|offset| cache.boundaries.binary_search(offset).is_err())
+        {
+            return Err(Error::InvalidBoundary);
+        }
+        Ok(handoff)
+    }
+
+    /// Success is inert Pending; only the tree's existing deferred cut applies it.
+    pub fn try_stage_read_handoff(
+        &mut self,
+        handoff: &MarkdownReadHandoff,
+    ) -> Result<(), MarkdownReadHandoffError> {
+        use MarkdownReadHandoffError as Error;
+        if self.selection.policy() != TextSelectionPolicy::Enabled {
+            return Err(Error::SelectionDisabled);
+        }
+        if self.handoff_mounted
+            || self.handoff_used
+            || self.selection_retention != MarkdownSelectionRetention::RetainOnBlur
+            || self.read_handoff_status != MarkdownReadHandoffStatus::NotRequested
+        {
+            return Err(Error::UnsupportedTarget);
+        }
+        self.validate_read_handoff(handoff)?;
+        self.pending_read_handoff = Some(handoff.clone());
+        self.read_handoff_status = MarkdownReadHandoffStatus::Pending;
+        Ok(())
+    }
+
+    pub fn read_handoff_status(&self) -> MarkdownReadHandoffStatus {
+        self.read_handoff_status
+    }
+
+    fn validate_read_handoff(
+        &self,
+        handoff: &MarkdownReadHandoff,
+    ) -> Result<(), MarkdownReadHandoffError> {
+        use MarkdownReadHandoffError as Error;
+        if !Arc::ptr_eq(&self.document, &handoff.document)
+            || self.selection.text() != handoff.document.reading_text()
+        {
+            return Err(Error::DocumentMismatch);
+        }
+        if [handoff.anchor, handoff.head]
+            .iter()
+            .any(|offset| !self.document.reading_text().is_char_boundary(*offset))
+        {
+            return Err(Error::InvalidBoundary);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_pending_read_handoff(&self) -> bool {
+        self.pending_read_handoff.is_some()
+    }
+
+    /// HAL383 §11/HAL390 §16: called once at the original pre-Layout owner cut.
+    pub(crate) fn apply_pending_read_handoff(&mut self) -> bool {
+        let Some(handoff) = self.pending_read_handoff.take() else {
+            return false;
+        };
+        let result = if self.selection.policy() != TextSelectionPolicy::Enabled {
+            Err(MarkdownReadHandoffError::SelectionDisabled)
+        } else if !self.handoff_mounted
+            || self.handoff_used
+            || self.selection_retention != MarkdownSelectionRetention::RetainOnBlur
+        {
+            Err(MarkdownReadHandoffError::UnsupportedTarget)
+        } else {
+            self.validate_read_handoff(&handoff)
+        };
+        if let Err(error) = result {
+            self.read_handoff_status = MarkdownReadHandoffStatus::Rejected(error);
+            return false;
+        }
+        // Validation and publication are atomic; no partial selection is visible.
+        if !self.selection.restore_markdown_read_handoff(
+            self.document.reading_text(),
+            handoff.anchor,
+            handoff.head,
+        ) {
+            self.read_handoff_status =
+                MarkdownReadHandoffStatus::Rejected(MarkdownReadHandoffError::InvalidBoundary);
+            return false;
+        }
+        self.word_drag = None;
+        self.read_handoff_status = MarkdownReadHandoffStatus::Applied;
+        true
     }
     pub fn document(&self) -> &Arc<MarkdownDocument> {
         &self.document
@@ -848,6 +1039,7 @@ impl Widget for MarkdownView {
         c: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        self.handoff_used = true;
         let em = self.style.size.unwrap_or(cx.theme.typography.font_size);
         let valid = c.max_width.is_finite()
             && c.max_width >= 0.0
@@ -1062,6 +1254,9 @@ impl Widget for MarkdownView {
         }
     }
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if matches!(event, Event::Pointer(_) | Event::Text(_) | Event::Key(_)) {
+            self.handoff_used = true;
+        }
         if !self.eligible() {
             return false;
         }
@@ -1191,16 +1386,32 @@ impl Widget for MarkdownView {
         self.eligible()
     }
     fn on_mount(&mut self) {
-        self.selection.clear();
+        self.handoff_mounted = true;
+        if self.read_handoff_status != MarkdownReadHandoffStatus::Applied {
+            self.selection.clear();
+        } else {
+            self.selection.pointer_up();
+        }
         self.word_drag = None;
     }
     fn on_blur(&mut self, _cx: &mut EventContext) {
-        self.selection.clear();
+        if self.selection.policy() == TextSelectionPolicy::Enabled
+            && self.selection_retention == MarkdownSelectionRetention::RetainOnBlur
+        {
+            self.selection.pointer_up();
+        } else {
+            self.selection.clear();
+        }
         self.word_drag = None;
     }
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         if self.selection.policy() == TextSelectionPolicy::OnCapture {
             self.selection.clear();
+            self.word_drag = None;
+        } else if self.selection.policy() == TextSelectionPolicy::Enabled
+            && self.selection_retention == MarkdownSelectionRetention::RetainOnBlur
+        {
+            self.selection.pointer_up();
             self.word_drag = None;
         }
     }
@@ -1212,11 +1423,172 @@ impl Widget for MarkdownView {
         self.word_drag = None;
         true
     }
+    fn clear_read_only_text_selection_on_outside_down(&mut self) -> bool {
+        // INV-MD-CLEAR-REASON: retention changes only implicit outside-down.
+        if self.selection.policy() == TextSelectionPolicy::Enabled
+            && self.selection_retention == MarkdownSelectionRetention::RetainOnBlur
+        {
+            false
+        } else {
+            self.clear_read_only_text_selection()
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn handoff_target(document: Arc<MarkdownDocument>) -> MarkdownView {
+        MarkdownView::new(
+            document,
+            MarkdownStyle::new("Arial", "Courier New").unwrap(),
+        )
+        .with_selection_policy(TextSelectionPolicy::Enabled)
+        .with_selection_retention(MarkdownSelectionRetention::RetainOnBlur)
+    }
+
+    #[test]
+    fn markdown_read_handoff_rejects_invalid_targets_and_private_snapshots_atomically() {
+        use MarkdownReadHandoffError as Error;
+        use MarkdownReadHandoffStatus as Status;
+        let doc =
+            MarkdownDocument::parse("看alpha".into(), super::super::MarkdownLimits::default())
+                .unwrap();
+        // Private construction here supplies negative cases only. Positive
+        // capture/application proof uses real routed selection in markdown_view.
+        let saved = MarkdownReadHandoff {
+            document: doc.clone(),
+            anchor: 3,
+            head: 0,
+        };
+        let mut target = handoff_target(doc.clone());
+        assert_eq!(
+            target.capture_read_handoff().unwrap_err(),
+            Error::LayoutUnavailable
+        );
+        let empty = handoff_target(
+            MarkdownDocument::parse("".into(), super::super::MarkdownLimits::default()).unwrap(),
+        );
+        assert_eq!(
+            empty.capture_read_handoff().unwrap_err(),
+            Error::LayoutUnavailable
+        );
+        let mut disabled = MarkdownView::new(
+            doc.clone(),
+            MarkdownStyle::new("Arial", "Courier New").unwrap(),
+        );
+        assert_eq!(
+            disabled.capture_read_handoff().unwrap_err(),
+            Error::SelectionDisabled
+        );
+        assert_eq!(
+            disabled.try_stage_read_handoff(&saved),
+            Err(Error::SelectionDisabled)
+        );
+        let mut default_retention = MarkdownView::new(
+            doc.clone(),
+            MarkdownStyle::new("Arial", "Courier New").unwrap(),
+        )
+        .with_selection_policy(TextSelectionPolicy::Enabled);
+        assert_eq!(
+            default_retention.try_stage_read_handoff(&saved),
+            Err(Error::UnsupportedTarget)
+        );
+        let other =
+            MarkdownDocument::parse("看alpha".into(), super::super::MarkdownLimits::default())
+                .unwrap();
+        assert!(!Arc::ptr_eq(&doc, &other));
+        assert_eq!(
+            handoff_target(other).try_stage_read_handoff(&saved),
+            Err(Error::DocumentMismatch)
+        );
+        for (anchor, head) in [(1, 0), (0, 2), (usize::MAX, 0)] {
+            let invalid = MarkdownReadHandoff {
+                document: doc.clone(),
+                anchor,
+                head,
+            };
+            assert_eq!(
+                target.try_stage_read_handoff(&invalid),
+                Err(Error::InvalidBoundary)
+            );
+            assert_eq!(target.read_handoff_status(), Status::NotRequested);
+            assert_eq!(target.selection.range(), (0, 0));
+        }
+        target.try_stage_read_handoff(&saved).unwrap();
+        assert_eq!(target.read_handoff_status(), Status::Pending);
+        assert_eq!(
+            target.capture_read_handoff().unwrap_err(),
+            Error::UnsupportedTarget
+        );
+        assert_eq!(
+            target.try_stage_read_handoff(&saved),
+            Err(Error::UnsupportedTarget)
+        );
+        assert!(Arc::ptr_eq(
+            target.pending_read_handoff.as_ref().unwrap().document(),
+            &doc
+        ));
+        assert_eq!(target.pending_read_handoff.as_ref().unwrap().anchor, 3);
+        assert_eq!(target.selection.range(), (0, 0));
+        let mut mounted = handoff_target(doc.clone());
+        mounted.on_mount();
+        assert_eq!(
+            mounted.try_stage_read_handoff(&saved),
+            Err(Error::UnsupportedTarget)
+        );
+        let mut used = handoff_target(doc.clone());
+        used.handoff_used = true;
+        assert_eq!(
+            used.try_stage_read_handoff(&saved),
+            Err(Error::UnsupportedTarget)
+        );
+        let mut dragging = handoff_target(doc.clone());
+        assert!(dragging.selection.pointer_down(3, 2, false, true, false));
+        assert_eq!(
+            dragging.capture_read_handoff().unwrap_err(),
+            Error::SelectionInProgress
+        );
+        // Revalidation refuses changed policy, document, backing string or an
+        // invalid pending interval. None publishes a partial logical range.
+        for mode in 0..5 {
+            let mut view = handoff_target(doc.clone());
+            view.try_stage_read_handoff(&saved).unwrap();
+            view.on_mount();
+            let expected = match mode {
+                0 => {
+                    view.selection.set_policy(TextSelectionPolicy::Disabled);
+                    Error::SelectionDisabled
+                }
+                1 => {
+                    view.selection_retention = MarkdownSelectionRetention::ClearOnBlur;
+                    Error::UnsupportedTarget
+                }
+                2 => {
+                    view.document = MarkdownDocument::parse(
+                        "看alpha".into(),
+                        super::super::MarkdownLimits::default(),
+                    )
+                    .unwrap();
+                    Error::DocumentMismatch
+                }
+                3 => {
+                    view.selection.set_text("other".into());
+                    Error::DocumentMismatch
+                }
+                _ => {
+                    view.pending_read_handoff.as_mut().unwrap().head = 1;
+                    Error::InvalidBoundary
+                }
+            };
+            assert!(!view.apply_pending_read_handoff());
+            assert_eq!(view.read_handoff_status(), Status::Rejected(expected));
+            assert_eq!(view.selection.range(), (0, 0));
+            assert!(!view.has_pending_read_handoff());
+            assert!(!view.apply_pending_read_handoff());
+            assert_eq!(view.read_handoff_status(), Status::Rejected(expected));
+        }
+    }
     #[test]
     fn markdown_exact_column_distribution() {
         assert_eq!(

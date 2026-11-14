@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Markdown reading-state handoff (HAL390 §16/HAL383 §11)** — Capture exact ordered selection in the same immutable document, opt into logical blur/outside-click retention, and stage a one-shot restore on a fresh reader. The existing mount-qualified deferred owner cut applies it before first layout. A defaulted Widget hook distinguishes implicit outside-down from explicit force-clear; default selection reset, routing and TextField behavior remain unchanged.
+
 - **Canonical child clips and stable material lab (HAL088 §17/HAL386 §13)** — Derive child boundaries from their declaring allocation before scroll projection, preserving retained fragments and existing viewport metadata. Give all six lab cells real clipping ancestors and separate background/material children, with explicit blue/pink layering, unchanged controls and synchronized finite motion.
 
 - **Native Quit returns to the caller (HAL333 §7)** — Initialize standard macOS application roles without a product menu, buffer Quit through the existing UI wake, and stop the ordinary App loop through its original exit preparation. Hidden/idle windows can quit without rendering; `App::run` returns for caller-owned cleanup. Add compatible defaulted MenuHost lifecycle methods.

@@ -186,6 +186,18 @@ impl Widget for SelectableFocusWidget {
     }
 }
 
+#[test]
+fn test_outside_down_default_hook_delegates_to_original_clear_once() {
+    let count = Rc::new(RefCell::new(0));
+    let mut widget = SelectableFocusWidget::new(count.clone());
+    let ordinary: &mut dyn Widget = &mut widget;
+    assert!(ordinary.clear_read_only_text_selection_on_outside_down());
+    assert_eq!(*count.borrow(), 1);
+    assert!(!ordinary.clear_read_only_text_selection_on_outside_down());
+    assert_eq!(*count.borrow(), 1);
+    assert!(!ordinary.clear_read_only_text_selection());
+}
+
 // ============================================================================
 // Helper: Setup tree with two focusable widgets
 // ============================================================================

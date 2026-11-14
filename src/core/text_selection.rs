@@ -248,6 +248,23 @@ impl ReadOnlyTextSelection {
         self.drag = SelectionDrag::Idle;
     }
 
+    /// HAL390 §16: the deferred owner restores an exact logical interval,
+    /// without gestures, clamping, geometry or capture authority.
+    pub(crate) fn restore_markdown_read_handoff(
+        &mut self,
+        text: &str,
+        anchor: usize,
+        head: usize,
+    ) -> bool {
+        if self.text != text || !text.is_char_boundary(anchor) || !text.is_char_boundary(head) {
+            return false;
+        }
+        self.selection.anchor = anchor;
+        self.selection.head = head;
+        self.drag = SelectionDrag::Idle;
+        true
+    }
+
     // =========================================================================
     // Query
     // =========================================================================

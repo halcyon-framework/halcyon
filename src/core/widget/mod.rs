@@ -3411,10 +3411,16 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
     /// Clear transient read-only text selection owned by this widget.
     ///
-    /// Called by the event router on primary pointer-down outside the focused
-    /// widget. Focus itself is unchanged; this only clears selection state.
+    /// An explicit force-clear, independent of implicit outside-down retention.
     fn clear_read_only_text_selection(&mut self) -> bool {
         false
+    }
+
+    /// HAL328 §19/HAL390 §16.5: implicit primary outside-down selection policy.
+    /// Returns whether selection changed, never whether routing is consumed.
+    /// Existing widgets delegate exactly once to their original explicit clear.
+    fn clear_read_only_text_selection_on_outside_down(&mut self) -> bool {
+        self.clear_read_only_text_selection()
     }
 
     /// SPEC-HAL-328 §12.2: Geometry of the focus / capture indicator the

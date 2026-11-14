@@ -1136,7 +1136,7 @@ impl EventRouter {
         }
 
         if let Some(node) = tree.node_mut(focused_node_id) {
-            if node.widget.clear_read_only_text_selection() {
+            if node.widget.clear_read_only_text_selection_on_outside_down() {
                 self.continuous_frames_requested = true;
             }
         }
