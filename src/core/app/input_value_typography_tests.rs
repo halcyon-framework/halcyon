@@ -502,6 +502,19 @@ fn standard_inputs_preserve_metrics_and_routed_ownership() {
     use crate::core::event::{FusedInputEvent, Modifiers, PointerButton, PointerDevice};
     use crate::core::theme::DensityMode;
     use crate::runtime::binding_registry::BindingRegistry;
+
+    fn contains_local(nodes: &[SceneNode], local: &Arc<[SceneNode]>) -> bool {
+        nodes.iter().any(|node| match node {
+            SceneNode::RetainedFragment(fragment) => {
+                Arc::ptr_eq(&fragment.children, local) || contains_local(&fragment.children, local)
+            }
+            SceneNode::Clip(clip) => contains_local(&clip.children, local),
+            SceneNode::Scroll(scroll) => contains_local(&scroll.children, local),
+            SceneNode::Layer(layer) => contains_local(&layer.children, local),
+            _ => false,
+        })
+    }
+
     for dark in [false, true] {
         for scale in [1.0, 2.0] {
             for (density, density_name) in [
@@ -592,18 +605,92 @@ fn standard_inputs_preserve_metrics_and_routed_ownership() {
                 let peer_owner = tree.node(peer).unwrap().id;
                 let rects = [field, editable, selection]
                     .map(|node| tree.get_absolute_paint_rect(node).unwrap());
+                eprintln!(
+                    "COMPACT_INPUT_TREE_TEXT case={} {scale}x {density_name}",
+                    if dark { "dark" } else { "light" }
+                );
                 for node in [field, editable, selection] {
                     let rect = tree.get_absolute_paint_rect(node).unwrap();
                     assert_eq!(rect.height, theme.geometry.text_field.height);
-                    let output =
-                        texts(&harness.local_fragment(tree.node(node).unwrap().id).unwrap());
+                    let host_owner = tree.node(node).unwrap().id;
+                    let text_node = if node == editable {
+                        let id = tree
+                            .composite_editor_id(host_owner)
+                            .expect("current editable ComboBox relation");
+                        let child = tree
+                            .composite_child(&id)
+                            .expect("mounted tree-owned TextField");
+                        assert_eq!(id.host(), host_owner);
+                        assert_eq!(tree.node(child).unwrap().id, id.child());
+                        assert_eq!(tree.parent(child), Some(node));
+                        assert!(tree.composite_child_presentation_visible(id.child()));
+                        assert!(
+                            texts(&harness.local_fragment(host_owner).unwrap()).is_empty(),
+                            "editable host paints shell, not duplicate child text"
+                        );
+                        let local = harness
+                            .local_fragment(id.child())
+                            .expect("current child text fragment");
+                        assert!(
+                            contains_local(&harness.cache.entries[&host_owner].composed, &local),
+                            "the child's actual local Arc must be in the host composed scene"
+                        );
+                        assert_eq!(
+                            tree.composite_editor_snapshot(&id).unwrap().text,
+                            tree.node(node)
+                                .unwrap()
+                                .widget
+                                .as_any()
+                                .downcast_ref::<ComboBox>()
+                                .unwrap()
+                                .input_text()
+                        );
+                        let child_rect = tree.get_absolute_paint_rect(child).unwrap();
+                        assert_eq!(child_rect.x, rect.x);
+                        assert_eq!(child_rect.y, rect.y);
+                        assert_eq!(child_rect.height, rect.height);
+                        assert!(child_rect.width > 0.0 && child_rect.width < rect.width);
+                        child
+                    } else {
+                        // Standalone TextField and noneditable ComboBox author their own text.
+                        node
+                    };
+                    let paint_rect = tree.get_absolute_paint_rect(text_node).unwrap();
+                    let viewport = tree.get_viewport(text_node).unwrap();
+                    let output = texts(
+                        &harness
+                            .local_fragment(tree.node(text_node).unwrap().id)
+                            .unwrap(),
+                    );
                     assert!(!output.is_empty());
                     for text in output {
                         let metrics = renderer.text_engine_mut().font_metrics(text.font_size);
+                        eprintln!(
+                            "COMPACT_INPUT_TREE_TEXT role={} host={} painter={} size={} rect={paint_rect:?} viewport={viewport:?}",
+                            if node == field {
+                                "standalone"
+                            } else if node == editable {
+                                "editable-child"
+                            } else {
+                                "static-caption"
+                            },
+                            host_owner.0,
+                            tree.node(text_node).unwrap().id.0,
+                            text.font_size
+                        );
                         assert!(text.position.y >= rect.y);
                         assert!(
                             text.position.y + metrics.ascent + metrics.descent <= rect.bottom()
                         );
+                        if node == editable {
+                            assert!(text.position.x >= paint_rect.x.max(viewport.x));
+                            assert!(text.position.x < paint_rect.right().min(viewport.right()));
+                            assert!(text.position.y >= paint_rect.y.max(viewport.y));
+                            assert!(
+                                text.position.y + metrics.ascent + metrics.descent
+                                    <= paint_rect.bottom().min(viewport.bottom())
+                            );
+                        }
                     }
                 }
                 let prefix = format!(
