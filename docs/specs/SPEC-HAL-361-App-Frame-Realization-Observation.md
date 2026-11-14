@@ -250,3 +250,126 @@ baseline remain unchanged. Neither this native consumer proof nor the focused
 receipt tests establish HAL-040 stabilization/recovery. The failing fixtures,
 their guard/state owners and staging lifecycle are unchanged. The unrelated
 `docs/OVERNIGHT-AUDIT.md` is preserved outside this unit.
+
+## 6. Required-text refusal safeguard - 2026-11-13
+
+**Status: Selected / Binding; implementation and native acceptance pending.**
+Authority: JC explicitly requested an early safeguard using Halcyon's existing
+poison-pill/contract-guard patterns while correcting Solace's stale native frame.
+This addition preserves HAL002/002A, HAL360 complete-required admission and
+sections 1-5 above. It adds no font fallback or degraded rendering policy.
+
+The native S3 evidence contains terminal TextBlock mutations followed by
+MissingGlyph(primitive 14, glyph 0), with no output/submission/present. The
+capture overflow prevents complete-run acceptance but does not invalidate the
+individual recorded refusal. A later SceneUnchanged receipt is not recovery.
+
+### 6.1 Normal-path owner and behavior
+
+INV-361-TEXT-FAULT-EXPLICIT: canonical App::run must report the FIRST actual
+HAL360 Unavailable outcome for each surface on the ordinary execution path,
+even without an AppFrameObserver, tracing subscriber or diagnostic switch.
+Use the original compiled SurfaceTextRealization and actual attempt identity;
+do not reshape, infer a cause, invent an outcome or invoke a consumer callback.
+
+Use one private App-run-owned guard beside frame orchestration. It keeps at most
+one unresolved fault per currently live surface, allocated only on failure:
+first failed attempt/FrameEpoch, SurfaceId and the original typed failure.
+No strings, source text, glyph runs, GPU handles, widget references, global
+state, receipt history, new thread, timer, retry or redraw demand are stored.
+
+INV-361-TEXT-FAULT-RETAINED: skipped/SceneUnchanged/LayoutDeferred attempts and
+repeated identical refusals do not clear the unresolved fault. A changed typed
+failure replaces its diagnostic signature. Recovery is recorded only after
+Complete preparation AND successful original submit/present calls for that
+same live surface, or retirement removes that surface. This diagnostic state
+grants no resource validity and never authorizes reuse of an earlier frame.
+
+Emit one bounded, content-free stderr diagnostic on first refusal, on a changed
+failure signature and on actual recovery. Include the invariant name, exact
+attempt/surface/epoch and primitive/glyph indices/reason. Emit after leaving the
+frame critical section. Never print every frame or pointer event; identical
+repeats need no formatted output or accumulated log buffer. Healthy frames
+create no guard history or diagnostic allocation. Existing optional latest-only
+observer semantics and INV-361-ABSENCE remain unchanged: this private fault
+state is not an always-on receipt vector or shared observer.
+
+INV-361-TEXT-FAULT-NO-FALSE-OUTPUT: preserve the existing runtime assertion
+pattern in AppFrameRecorder::output_produced/submitted_and_presented. Make
+attempt-local enforcement independent of optional observation at the actual
+output/submission boundary: an output for a surface refused in that same
+Compile is a programming invariant violation and must fail immediately.
+Expected MissingGlyph/other typed Unavailable alone is NOT a panic condition.
+Other complete surfaces continue normally. No whole-process termination,
+Unicode stripping, fallback substitution or relaxed HAL360 admission is selected.
+
+### 6.2 Proof and original product boundary
+
+Extend the existing frame-realization and complete-text-realization tests.
+A genuine failed text Compile must cause one first-fault diagnostic without an
+observer; unchanged attempts and identical repeated failures retain that fault
+without log spam; actual same-surface Complete+submit/present clears it.
+A different healthy surface remains independent. A deliberately contradictory
+same-attempt success must trigger the named invariant guard. No test may
+manufacture a production model result or classify unavailable text as Complete.
+
+The safeguard is not itself the glyph repair. For the original Solace failure,
+identify the first failing source cluster and the actual admitted shaping face
+before selecting a text/font behavior correction. Bounded private diagnosis may
+record only that cluster's scalar values (maximum eight), byte range, mechanical
+producer identity and actual font binding; never prompt/answer bodies. Use a
+minimal nonpersonal reproducer through the same TextBlock/Compile path.
+Preserve all original Unicode bytes. An unsupported-font policy is not an
+invitation to activate Draft font fallback. Root-policy changes remain with
+the supervising architectural owner; existing accepted behavior stays binding.
+
+Acceptance returns to ordinary Solace with two genuine sequential questions,
+current resident Q6 and original rendering. Validate matching native receipts
+and app-only pixels. A useful first-fault record or a headless test alone does
+not close the still-open physical product failure.
+
+### 6.3 Exact source attribution without a parallel provenance system - 2026-11-13
+
+The accepted HAL048 diagnostic reuse permits the existing crate-private
+`glyph_source_ranges` verifier at the first current MissingGlyph boundary.
+BackendTextEngine must supply the actual admitted shaper for the failed
+GlyphRun binding. All existing equality checks must pass before using the
+failed glyph index's returned byte range. This diagnostic qualification never
+changes the original HAL360 outcome and is distinct from ordinary first-fault
+reporting, which must not reshape.
+
+Capture current cluster/font evidence directly before SurfaceTextDemand::gather
+discards its failing local run. No public FlatPrimitive/TextNode schema change,
+global provenance registry or persistent text/glyph buffer is selected.
+A widget or concrete mount may be named only through a direct same-attempt
+owner witness; matching text, numerical indices or another process cannot
+supply that association. Lack of an old producer map is not a reason to stop
+the already-selected safeguard or current first-failure capture.
+
+## 7. Missing-cluster containment observation - 2026-11-13
+
+**Status: SELECTED / BINDING, coordinated with HAL360 section7.** JC selected
+framework-owned handling rather than a Solace error callback. S4's permanent
+guard is retained; its text-fault state must distinguish output refusal from a
+renderable but explicitly Degraded missing-cluster result.
+
+A current Degraded outcome records one unresolved MissingGlyph signature and
+its missing_cluster_count, and is eligible for ordinary output only after its
+real marker and remaining content preparation pass. It is NOT Complete,
+NOT Unavailable and NOT recovery. Preserve the actual variant in observer
+receipts; do not fabricate a successful text result. Extend the normal first/
+changed diagnostic with the actual disposition and count, never source text.
+
+INV-361-TEXT-FAULT-NO-FALSE-OUTPUT continues to forbid output/submission for
+Unavailable in the same Compile. It must also reject a claimed Degraded output
+without its actual prepared markers. It must not reject an honestly qualified
+HAL360 section7 Degraded surface merely because the text fault is unresolved.
+Skipped/deferred/unchanged frames retain fault state. Only Complete plus actual
+same-surface submit/present, or retirement, closes it; marker presentation is
+not silent recovery. No repeated identical diagnostics or extra frame demand.
+
+This expressly reconciles section6's earlier MissingGlyph all-surface-refusal
+assumption; all strict failures other than the new qualified missing-cluster
+case keep their original behavior. Preserve observer absence and allocation
+bounds. Add direct guard/receipt tests for Degraded presentation and later real
+Complete recovery, alongside existing contradiction tests.

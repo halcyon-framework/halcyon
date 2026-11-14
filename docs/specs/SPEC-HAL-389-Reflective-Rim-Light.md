@@ -1,6 +1,6 @@
 # SPEC-HAL-389: Reflective Rim Light
 
-**Status:** CANDIDATE / INACTIVE / NON-BINDING. No implementation authority.
+**Status:** ADOPTED / BINDING for the independent optional rim in section 7, using the single HAL-386 section 8 analytic-face owner. No automatic integration into other materials or controls; implementation and visual acceptance remain evidence-gated.
 **Date:** 2026-11-13.
 **Owner:** Halcyon appearance and existing geometry/SDF shading owner.
 **Confirmed JC direction:** Reflective Rim Light and emissive Edge Glow are distinct, independently useful effects.
@@ -48,3 +48,13 @@ This proposal is usable on appropriate solid, Smoked Glass, Frosted Glass front 
 Before admission prove finite input validation, zero-rim/no-light exact ordinary baseline, source light direction reversal producing different edge highlights, roughness and asymmetric-corner variation, SDF normal stability, exact zero outside the renderer's real finite AA coverage (but lawful fractional coverage near d=0), bounded premultiplied linear RGB and unchanged alpha, retained reuse, no duplicate stroke/pipeline and 1x/2x GPU proof. Native comparison of the *same surface* must isolate ordinary Border, reflective Rim Light, HAL-358 emitted Edge Glow and HAL-388 ambient halo. JC selects optical balance and approves the real result. The existing HAL-358 contour requires explicit source contour geometry, not an invented automatic surface conversion.
 
 No code, adoption of HAL-384, new public API or native visual acceptance follows from this candidate.
+
+## 7. Adopted S1 reflective rim in the shared analytic face (2026-11-13)
+
+**Binding under JC's implementation mandate.** The exact mechanical owner is HAL-386 section 8 with coordinated HAL-012, HAL-085A and HAL-084 amendments. This adopts reflective rim as an independently optional SurfaceRimLight value in the same SurfaceAnalytic Smoked Glass evaluation, not a second pipeline or mandatory material decoration. The inactive HAL-384 constant rim-color mix is not adopted.
+
+The required directional term is HAL-386 section 8.6: g=clamp(sum(E*light_strength*Y(light_RGB)*D*P),0,1), w=e*rim_strength*rim_color.a*g, C=S when w=0 and otherwise mix(S,rim_color.rgb,w). S remains the fully evaluated lit base face. A zero rim or zero effective source radiance affects only that term; base illumination, alpha, clips, geometry and content are preserved. Weight is bounded to 0.20 and zero away from the inward bevel; own antialiasing is handled by the actual four-corner SDF coverage. No halo, separate stroke, backdrop read or extra source alpha.
+
+HAL-386 section 8 defines the complete checked inputs, geometry, 384-byte shader record, one-round-ancestor admission, retained behavior and required tests. Native comparisons must isolate rim-off from rim-on on an otherwise identical material and reverse the eligible source direction without moving the actual surface. This profile does not silently extend private Button shading, Solid/Gradient consumers, Frosted Glass or Metal profiles; those integrations require their own explicit owner admission. Existing HAL-358 emitted contour and HAL-388 ambient halo are preserved.
+
+This is executable design authority for the sole Actual, not a report of implementation or visual approval.

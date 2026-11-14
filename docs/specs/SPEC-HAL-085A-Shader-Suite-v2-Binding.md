@@ -353,6 +353,17 @@ Design-status SPEC-R-012 proposals or admit arbitrary materials or clip topology
 
 ---
 
+
+### 6.9 Adopted analytic Smoked Glass / reflective rim S1 (2026-11-13)
+
+HAL-386 section 8 is the complete checked mechanical contract for the first SurfaceAnalytic face; HAL-389 section 7 makes its directional rim independently optional. Add only PipelineId::AnalyticSurface=13 and SceneNodeKind::AnalyticSurface=23. Use one direct pipeline in the current Main/Overlay passes, vertex location 0 absolute logical vec2<f32>, vs_main/fs_main, unchanged group 0 Globals and one dynamic uniform at group 1 binding 0. No textures, samplers, offscreen producer, new pass or Shape 0..5 modification.
+
+The exact AnalyticSurfaceParams layout is 384 bytes: rect 0..15; gradient endpoints 16..31; three straight-linear opaque base colors 32..79; rim RGBA 80..95; own four-corner radii 96..111; bevel-width/slope/roughness/reserved-zero 112..127; diffuse/specular/rim/ambient strengths 128..143; uplift/opacity/zero/zero 144..159; two 64-byte light records 160..223 and 224..287; clip_control u32x4 288..303; existing 80-byte RoundedClipUniform layout 304..383. Slot stride is align_up(512, actual device uniform-offset alignment); padding is zero and not shader-visible input. This replaces the inactive HAL-384 368-byte opaque-only proposal for this selected profile; it does not alter existing Gradient uniforms.
+
+Evaluate the four-corner SDF, synthetic normal, bounded two-light face and guarded luminance/gamut arithmetic of HAL-386 section 8.5. Apply its source-direction-dependent rim weight from section 8.6, never the old constant rim-color mix. Final output is C*(opacity*own_AA*ancestor_coverage), opacity*own_AA*ancestor_coverage in linear-premultiplied RGBA. The captured single original rounded ancestor uses the existing rounded coverage equation, without silently bypassing it through the old diagnostic flag. Rectangular scissor remains separate. Quad AA padding is 2/current_DPR; no extra halo, alpha boost, sRGB decode, dither or backdrop sample.
+
+Compile assigns checked frame-local dynamic slots to actual (SurfaceId, surface-local analytic ordinal) pairs, with the complete 512-occurrence bound already admitted at Build. Pipeline 13 uses the existing parameter-selector key lane as an ordinal only; no Image registration or hash-based semantic alias. Both new uniform and geometry storage remain renderer-owned and lazy for unused analytic scenes. No existing pipeline ABI or output is changed.
+
 ## 7. Premultiplied Alpha Rule (Binding)
 
 All fragment shaders MUST output **premultiplied alpha**:
@@ -417,3 +428,17 @@ No silent drift is permitted.
 
 **SPEC-HAL-085A is the sole binding shader contract.**
 SPEC-HAL-085 is frozen and historical.
+
+### 6.9.1 Adopted HAL387 S1 material micrograin extension (2026-11-13)
+
+HAL387 section7 is binding for a single extension of the existing analytic surface shader. AnalyticSurfaceParams becomes416 bytes while bytes0..383 retain the exact HAL386 meanings and offsets. Bytes384..399 are micrograin:vec4<f32>=(scale_px,amplitude_srgb,0,0); bytes400..415 are micrograin_seed:vec4<u32>=(seed,0,0,0). Both appended fields are zero for absent/zero grain. Update only this family's384-byte binding-size checks to416; the existing align_up(512,device_alignment) stride and storage capacity remain unchanged.
+
+The exact material-local pixel-footprint integral and u32 lattice field in HAL387 section7.3 run only for positive amplitude. Section7.4 specifies the guarded reference-sRGB luminance operation on lit S before the existing optional rim mix. Preserve zero-grain shader arithmetic, opacity, own/ancestor coverage, strict Z and premultiplied output. No new texture, sampler, bind group, vertex attribute, pipeline, target, pass or per-widget GPU resource. Reference contrast units do not identify the monitor profile or certify physical output. Existing Gradient anti-banding and Shape0..5 shaders are unchanged.
+
+## Adopted HAL-385 S1 backdrop shader profile (2026-11-13)
+
+HAL-385 section 8 is the binding first Frosted Glass shader/graph contract. SceneNodeKind24 and PipelineId14 are checked composition-marker identities, not an ordinary direct-draw fallback. Four renderer-owned modules, frosted_glass_horizontal.wgsl, frosted_glass_vertical.wgsl, frosted_glass_replace.wgsl and frosted_glass_terminal.wgsl, use vs_main/fs_main, unchanged group0 Globals, group1 binding0 FrostedGlassParams and read-only unfilterable-float texture inputs at bindings1/2. No sampler or consumer shader source is admitted.
+
+The exact uniform is 1040 bytes: own rect0..15, corners16..31, tint32..47, transmission/sigma_p/DPR/zero48..63, target u32x4 64..79, V80..95, S96..111, kernel/clip control112..127, optional grain128..159, existing RoundedClipUniform160..239, reserved zeros240..255 and 49 vec4 weight records256..1039. HAL-385 section8.7 defines each lane. One immutable occurrence record uses no dynamic offset. The Gaussian uses integer textureLoad, exact normalized finite taps and Rgba16Float intermediates. Replacement and final transfer disable blending; ordinary content retains existing premultiplied OVER pipelines and formats.
+
+The only grain reuse is the pure HAL-387 footprint/colour operation applied to tint before premultiplication, never to the filtered source. A shared helper receives explicit values and preserves the old analytic shader's arithmetic and zero-grain behavior. This does not change Shape0..5, the 416-byte AnalyticSurface ABI, Gradient dither, old bindings or control defaults. All source/sink, coverage and lifetime requirements remain those of HAL-385/HAL-084/HAL-040.

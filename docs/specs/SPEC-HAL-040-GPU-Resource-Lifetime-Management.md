@@ -402,3 +402,11 @@ accounted retirement for the admitted historical lifetime.
 # **10. End**
 
 This SPEC makes Halcyon's GPU layer **predictable, leak-free, and resilient**, capable of powering long-running high-frequency trading UIs without stalls, crashes, or silent corruption.
+
+## Scoped Frosted Glass transient backing (HAL-385 section8, 2026-11-13)
+
+The current-backdrop implementation uses the existing WgpuRenderer as the physical owner. Shader/pipeline definitions are lazy device-lifetime objects; current prefix/snapshot/filter textures, uniforms and their immutable bindings have Tier2 uses. The renderer may retain reusable backing in a finite frost-specific pool after actual GPU completion, but no source pixels remain valid in another frame. There is no GPU resource in a widget, SceneNode or logical graph descriptor.
+
+HAL-385 section8.8 defines checked per-plan256MiB and total-resident768MiB budgets, including free, prepared, encoded, submitted and unconfirmed entries. Native surface textures are not part of this pool. Resize/device changes invalidate suitability and source identity; new use requires exact current format/extent/usage/device matching. Use actual submission-owner callbacks for completion; an automatic wrapper drop or superseded CPU preparation is not evidence that moved-out GPU commands completed.
+
+A prepared unencoded cancellation may release safely. For encoded work, only the HAL-385 section 9 sealed command owner can prove original-command disposal: it must consume/drop that exact still-unsubmitted command before cancellation. Normal submit transfers the same inseparable use to completion tracking on its authenticated queue. Public raw extraction is consuming and irrevocably marks the use Unconfirmed BEFORE the raw command escapes. A replacement command's completion/cancellation, output reconstruction or later raw-command drop cannot settle the original use. Submission uncertainty and exported backing remain quarantined and charged until safe device retirement. Budget exhaustion refuses explicitly, without unbounded allocation or UI blocking. Repeated completed normal-route workloads stabilize backing allocations after warm-up. Existing independent resource custodians and no-frost behavior are preserved.

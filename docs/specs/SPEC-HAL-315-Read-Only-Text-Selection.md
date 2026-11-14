@@ -502,3 +502,25 @@ and extracts proven hit-test logic from Console into the text engine
 trait. Widgets opt in explicitly. No ambient behavior, no global state,
 no editing capability. Selection exists for one purpose: letting users
 copy text they can see.
+
+## 13. Scoped native Markdown read-only selection adoption - 2026-11-13
+
+**Status: ADOPTED / ACTIVE only for HAL390 section14.** The rest of this Draft
+retains its status. Reuse the actual ReadOnlyTextSelection/Selection owner for
+ONE MarkdownView's decoded reading text. The view maps actual bound clusters,
+blocks, cells and code-tab visual segments into that one logical string.
+No cross-widget/global coordinator, rich editor, cut/paste, IME or undo is
+admitted. Default remains Disabled; the consumer explicitly selects Enabled.
+
+The source state holder's existing length clamping is not a UTF-8/cluster
+validator. The new view must supply verified safe indices from its actual
+geometry. Selection changes occur only through the existing routed interaction
+owner, not layout/paint. Same-mounted-document resize retains logical
+anchor/head; a different document or actual remount resets selection.
+
+Cmd/Ctrl+C and Cmd/Ctrl+A follow the actual current Event::Text route, not the
+older illustrative Key handler above. Cmd/Ctrl+Shift+C on this eligible view
+copies its entire exact Markdown source. Ordinary selection copy returns
+decoded reading text with no soft-wrap breaks or geometry markers. Both use
+the existing EventContext clipboard write; no implicit clipboard read.
+HAL390 section14 controls these precise copy meanings and phase boundaries.

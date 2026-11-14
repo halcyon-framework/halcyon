@@ -503,3 +503,112 @@ The current architecture supports these extensions without breaking changes.
 | SceneGraph | `src/core/scene.rs` |
 
 Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under coordinated architectural adoption, with JC's final ownership and veto retained. The retained adoption record identifies the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
+
+### Scoped missing-glyph attribution for HAL361 section 6.2 - 2026-11-13
+
+**Status: Selected / Binding, diagnostic reuse only.** Under JC's explicit
+required-text safeguard mandate, the existing crate-private
+`glyph_source_ranges` helper may also qualify the FIRST current MissingGlyph
+witness for HAL361 section 6.2. This extends only the caller restriction at
+lines 114-118; every exact whole-string, face/backing, units-per-em, scale,
+glyph/position/advance and cluster-table equality check remains mandatory.
+
+The backend owner supplies the actual shaper selected for that failed
+GlyphRun's binding. Never substitute the default shaper for a different bound
+face. An absent binding/shaper or any mismatch produces unavailable attribution,
+not a guessed character or another realization outcome. The original HAL360
+refusal and its exact frozen primitive/glyph indices remain authoritative.
+
+Use the confirmed failed glyph index to select its verified source byte range;
+retain at most that range, eight scalar values with explicit truncation,
+mechanical font identity/configuration and same-attempt coordinates. Keep the
+run, source text, complete mapping and font bytes ephemeral. Never format the
+whole GlyphRun, FontFaceBinding or backing bytes into diagnostics. This is
+first-fault evidence under the existing bounded owner, not a per-frame
+reshaping pass, public API, retained source map, cache replacement or fallback.
+
+A fresh current refusal establishes its own identity. It cannot backfill the
+unrecorded primitive/mount/face of an earlier process. Missing historical widget
+attribution does not prevent capture of the current actual cluster and face.
+The helper's normal editor callers and all rendering/admission semantics stay
+unchanged.
+
+### Registered TextBlock face-run preservation - 2026-11-13
+
+**Status: SELECTED / BINDING.** HAL049 section15 selects exact registered
+coverage and cluster-safe fallback for the existing TextBlock paragraph path.
+Its named catalog/bound-shaping TextEngine additions reuse the same original
+native adapters and the immutable HAL051 font admission. This is an explicit
+TextBlock-scoped extension of the earlier typography caller scope, not a new
+simple-control or OS fallback policy.
+
+Whole-string shaping in this scope means each complete final resolved face run:
+measurement, selection, paint input and Compile use the same exact run source,
+admitted face/backing, size and cluster gap. A multi-face line MUST NOT be joined
+and reshaped with its primary face at paint. Preserve original logical source
+ranges separately from visual order and keep clusters indivisible. A failed
+fallback MUST retain the unsupported source and the original HAL360 refusal.
+Canonical line height/baseline and normal wrapping remain unchanged; align each
+run's actual ascent to that baseline. No renderer glyph/layout persistence,
+font discovery during Layout/Paint, scene schema change or authority transfer.
+
+The governing decisions and complete verification gate are HAL049 section15
+and SPEC-SOL-034 section24. The prior S4 safeguard is preserved, not rerun as an
+independent diagnostic task and not mistaken for the completed product repair.
+
+### Normal-path missing-cluster evidence - 2026-11-13
+
+**Status: SELECTED / BINDING.** For HAL360 section7, extend the existing
+glyph_source_ranges verifier's caller scope from first-fault diagnostics to
+Compile-local missing-cluster containment. The backend supplies the actual
+admitted shaper for the current GlyphRun binding. Preserve every whole-run,
+font-bytes, size/scale/gap, glyph-position/advance and source-range equality
+check. Perform this qualification only for runs with actual missing glyphs,
+once per such Compile-local run, not for healthy text or once per glyph.
+
+Return ephemeral cluster-to-glyph ranges and original cluster geometry to the
+existing text-realization owner. No mapping, source text or font bytes enter
+persistent diagnostics or renderer history. Failure to qualify is typed
+Unavailable. Geometry-only fault markers are not characters, font glyphs,
+clipboard text or replacement application state. Layout/caret/selection
+authority and the bound face for every actual glyph remain unchanged.
+
+The prior registered TextBlock face-run repair proceeds first and is not
+replaced by marker handling. Framework markers cover unresolved ordinary text
+from all existing consumers, with no per-application error-handler requirement.
+
+### Native MarkdownView bound-run reuse - 2026-11-13
+
+**Status: ADOPTED / ACTIVE within HAL390 section14.** Extend only the
+registered TextBlock face-run caller scope to the new framework-owned
+MarkdownView. Its immutable MarkdownDocument carries no font/layout object.
+The widget uses original Paragraph/Span, catalog-based layout, actual admitted
+face/direction bindings, TextEngine bound metrics/shaping, source-cluster
+hit/highlight helpers and the same logical scene/Compile transport.
+
+Retain whole-cluster fallback, exact source ranges, actual run styles and
+canonical baselines. Never concatenate mixed-face runs for default-font paint.
+Underline/strike/background decorations remain separate owner-produced
+geometry; no fabricated TextStyle fields, glyph data in SceneGraph, native
+handles in documents, font discovery during layout/paint or new renderer.
+A crate-private factoring of TextBlock's exact bound-run operation is admitted;
+no new public arbitrary-run-painter interface is selected. Other controls,
+editor/IME policy, HAL360/361 outcomes and existing TextBlock behavior remain
+unchanged. HAL390 supplies the complete input/style/extent/acceptance contract.
+
+### Registered editable-cache and paint coherence
+
+**Status: ADOPTED / ACTIVE under HAL049 section18.** TextLayoutCache and its
+existing TextField/TextArea consumers join the registered bound-run path. The
+same resolved Lines and original source-cluster map govern editor geometry,
+HAL383 validation and actual painted face runs. This is the scoped exception
+to the earlier simple-control/single-shaper caller restriction, not a new
+TextEngine, resolver, renderer or editor semantics.
+
+Use the original immutable catalog, paragraph layout, exact TextBinding and
+bound shaping/metrics. Preserve phase ownership, logical units, canonical
+baselines, source direction and original bytes. Password presentation remains
+mask-only. Existing motion must qualify against the actual layout and otherwise
+use its existing canonical fallback, without global disablement or new effects.
+HAL049 section18 owns the complete scope, failure rules and regression gate;
+HAL052/107/108/109 and HAL383 retain their original semantic/phase authority.

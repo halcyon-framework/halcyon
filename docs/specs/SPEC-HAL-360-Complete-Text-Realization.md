@@ -231,3 +231,108 @@ deterministic native-surface verification harness to reuse. Creating platform
 test infrastructure is outside this unit's authorized scope. The original
 staging test, staging production lifecycle and HAL-040 requirements remain
 unchanged; no production-envelope stabilization proof is claimed here.
+
+## 7. Framework-owned missing-cluster containment - 2026-11-13
+
+**Status: SELECTED / BINDING.** JC explicitly directed that this failure be
+solved systemically in Halcyon, not by a Solace error handler. Under that mandate,
+this section adopts the degraded-text policy previously reserved by section1.
+It supersedes sections1,2,4 only for valid shaped text containing MissingGlyph;
+other unavailable outcomes retain strict admission. HAL002/002A, original
+source bytes, font identity, phase isolation and executable-plan custody remain
+unchanged. This is the same S5 product correction, not another S4 investigation.
+
+### 7.1 Responsibility and result
+
+Registered-face resolution and exact layout/paint binding remain HAL049 section15
+and HAL048 responsibilities. Resolution must be attempted there before the
+normal renderer contains any still-missing cluster. Compile must not choose
+another font, discover OS fonts, reflow text, or mutate widgets.
+
+A missing glyph in otherwise valid shaped ordinary text must not suppress the
+rest of its surface. The renderer emits an explicit geometric missing-cluster
+marker at the affected cluster, renders all remaining valid text/geometry, and
+reports a non-Complete result. This applies to ordinary text primitives from
+every consumer, not only TextBlock, Solace, model answers or one codepoint.
+No application callback, opt-in flag, per-widget policy switch, replacement
+answer panel, new thread, timer, retry loop or special Solace code is required.
+
+Add TextRealizationOutcome::Degraded with primitive_count, glyph_count,
+no_ink_glyph_count, missing_cluster_count and first_failure. Counts retain
+their requested-demand meaning; first_failure uses the actual original
+TextRealizationFailure, with reason MissingGlyph and same-attempt indices.
+Complete retains its original meaning. is_complete() is false for Degraded.
+Add is_renderable(): only Complete and successfully prepared Degraded permit
+ordinary surface output. Unavailable permits none. Observation preserves the
+actual variant and actual output/submit/present flags; Degraded is never renamed
+Complete. Optional HAL375 HUD groups keep their existing all-Complete rule.
+
+### 7.2 Exact cluster and immutable source
+
+SurfaceTextDemand::gather retains the valid shaped run and original keys instead
+of breaking at its first zero glyph. Use the actual admitted face's shaper and
+the HAL048 verified whole-run source-range mapping to identify every source
+cluster containing a zero glyph. Replace that WHOLE cluster's visual glyph
+occurrences with one marker, including any otherwise nonzero glyph in that
+same cluster. Do not split a combining/ligature cluster or confuse visual order
+with logical byte order. Keep the original run/source, offsets, selection,
+clipboard, caret, advances and line breaks unchanged.
+
+Only Compile-local numeric/source-range evidence is added. No source-bearing
+history, cross-frame glyph map, public SceneNode/FlatPrimitive provenance schema
+or glyph0 atlas entry is selected. Missing or inconsistent mapping/backing,
+nonfinite geometry, invalid shaping or other corruption remains typed
+Unavailable, not an invitation to guess a cluster or claim containment.
+
+### 7.3 Lowering through the original text pipeline
+
+Use WgpuRenderer::build_text_quads_from_surface_primitives and the existing
+text_background_quad solid-color sentinel to emit marker geometry. No font,
+rasterizer, atlas slot, new shader or alternate renderer is needed for a marker.
+Use the original text foreground color: an outlined box with a central vertical
+and horizontal bar, made from at most six solid quads. Its position follows the
+verified cluster x interval and original run baseline/ascent/descent. Normal
+width is the absolute cluster advance; minimum visible width/height is two
+physical pixels converted using the admitted surface scale. Border thickness is
+one physical pixel, bounded by half the marker dimension. A zero-advance cluster
+uses the minimum marker overhang at its original origin, without changing
+following glyph positions or layout. Preserve original clipping, Z/order,
+selection backgrounds, fractional origin and per-surface DPR. Do not print the
+source character or codepoint into a second font-dependent label.
+
+Skip only marked-cluster keys during raster/atlas admission and final glyph
+lowering. Realize all remaining original keys under existing HAL360 residency.
+Backgrounds, markers and healthy glyphs stay in the original contiguous text
+command and HAL359 schedule. Execute remains read-only. If another failure
+occurs, including atlas/raster/resource failure, the surface is Unavailable;
+Degraded is not a blanket success path. Marker bookkeeping and geometry are
+bounded by current demand, at most one marker per missing source cluster.
+
+### 7.4 Guard, recovery and proof
+
+INV-TEXT-LOCAL-MISSING: a contained missing cluster cannot prevent a correctly
+prepared ordinary surface from progressing. INV-TEXT-FAULT-NOT-COMPLETE:
+Degraded output cannot claim Complete text. INV-TEXT-SOURCE-UNCHANGED: markers
+never modify application/source/clipboard bytes. An uncontained Unavailable
+surface still triggers the existing no-false-output poison pill on attempted
+output/submission. Invalid internal claims panic; unsupported content alone does
+not. HAL361's bounded fault remains unresolved after Degraded presentation and
+clears only on same-surface Complete plus actual submit/present, or retirement.
+
+Extend existing complete_text_realization, renderer_z_order and frame_realization
+tests. Prove genuine missing-glyph source yields Degraded and visible marker
+pixels at 1x/2x while healthy text/controls on the SAME surface still render;
+source/copy/selection and baseline/advance remain unchanged. Include a whole
+combining cluster, mixed supported/missing runs, clipping/Z, repeated failures,
+actual recovery and independent surfaces. A genuinely invalid backing or atlas
+failure must still refuse. Existing no-ink, residency and optional HUD semantics
+remain covered. Update tests whose earlier all-surface MissingGlyph expectation
+this explicit adoption supersedes, retaining separate strict-failure controls.
+
+Join this framework proof to the S5 registered-covering-face regression and the
+ordinary Solace three-turn acceptance. A separate real Halcyon native fixture
+must prove continuing input and visible frame changes with deliberately uncovered
+text on the same surface, without a consumer error hook. No repeated model job
+is needed merely to exercise the deterministic unsupported-cluster control.
+No font files are redistributed. Classification is the same S5 additive
+zero-major API unit; follow its already selected release boundary.

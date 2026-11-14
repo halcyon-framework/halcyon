@@ -496,3 +496,11 @@ A reader should be able to answer: *"If this breaks, which SPEC is violated?"*
 | O(S×B) filtering in renderer       | 081B (INV-P2-005)                  |
 | Overlay z-index below base         | 081C (INV-ZORD-01, INV-ZORD-02)    |
 | Compositor performs hit-testing    | 081A (INV-COMP-N11, STOP-08)       |
+
+## Scoped reopening for HAL-385 S1 Compile refusal and output custody (2026-11-13)
+
+HAL-385 section8 explicitly reopens only the following closed 081B renderer boundaries for the independently authorized real-backdrop material. Compile entry points evolve from wgpu::SurfaceError to RendererCompileError::{Surface(wgpu::SurfaceError),FrostedGlass{surface_id,node_key,reason}}. Existing surface-error handling is preserved under the Surface variant; exact appearance/graph/resource-policy refusals are no longer mislabeled as native surface loss. All actual repo callers and checked pattern matches migrate together.
+
+HAL-385 section 9 supersedes the initial S1 raw-command exposure clause after an actual replacement-command counterexample. MultiTargetRenderOutput owns one private non-Clone EncodedTargetCommands value pairing the original command and its exact transient use. Direct public mutable command_buffer access is removed; surface_id and surface_output retain their existing meanings. Ordinary submission/cancellation consumes the sealed original. Explicit consuming into_raw_parts preserves raw-command capability but marks its frost backing Unconfirmed before extraction; rewrapping through the ordinary no-custody constructor cannot restore that authority. All affected in-repository callers migrate together. This is an explicit source-API change, not claimed source compatibility. The internal SDF output forwards the same sealed value; neither SurfaceId lookup nor a separately retained lease can authenticate a replacement command. The exact methods, queue validation, failure handling and proof are binding in HAL-385 section 9.
+
+MultiTargetDrawPlan remains a declarative per-surface description with no acquired swapchain texture or physical frost resource ownership. SurfaceId/SceneKey, compositor order, target registration, acquisition and presentation responsibilities do not change. No cross-surface capture, alternate compositor or relaxation of the closed multi-window invariants is adopted. The rest of HAL-081B remains closed.

@@ -429,3 +429,400 @@ Fallback chain and resolution work identically to native.
 3. **No script-specific fallback**: Coverage-based only. No special handling for CJK → CJK fonts or Arabic → Naskh-style.
 
 4. **Generic family matching is heuristic**: Based on font name substring matching, not font metadata.
+
+## 15. Registered coverage repair for ordinary TextBlock - 2026-11-13
+
+**Status: SELECTED / BINDING implementation authority.** JC ordered correction of
+the ordinary Solace presentation failure and an early required-text safeguard.
+S4 completed that safeguard and qualified a CURRENT missing-glyph witness using
+the admitted .AppleSystemUIFont backing. This section selects the remaining
+root correction, not another S4 diagnostic. Solace Daedalus is the reviewing
+owner. HAL002/002A remain supreme.
+
+### 15.1 Facts and exact scope
+
+Current TextBlock uses the single-shaper layout path and reshapes an entire
+painted line with the default face, so existing registered-font fallback is
+not an effective end-to-end path for this consumer. Current CoverageMap samples
+only U+4E00..U+4EFF for CJK; find_fallback_for_char treats absence from that
+sample as lack of support. That cannot answer coverage for U+770B even when a
+registered face genuinely contains it. A native source-backed witness already
+proves the default face lacks the scalar; no atlas expansion or token-limit
+change addresses either cause.
+
+Selected owners: FontManager/CoverageMap and its immutable FontFaceCatalog;
+FontResolver; ParagraphLayoutEngine; the original TextEngine adapters; and
+TextBlock layout, paint and read-only hit/selection projection. Reuse these
+owners. No new font service, OS fallback, alternate text renderer, Markdown
+viewer, Runa change, public SceneGraph/FlatPrimitive glyph storage or mutable
+FontManager reference in a widget. Other widgets retain existing policy.
+Existing single-shaper public entrypoints remain available.
+
+### 15.2 Exact coverage, deterministic registered resolution
+
+This subsection supersedes the sampled-coverage statements in sections 4.6/6.2
+for eligibility decisions. Build exact supported Unicode scalar coverage from
+the admitted font's Unicode cmap through the existing ttf-parser at admission.
+A scalar is supported only when the actual lookup resolves a nonzero glyph.
+Enumerate actual Unicode cmap records, deduplicate scalars, and validate against
+the same Face::glyph_index semantics; do not brute-force arbitrary added ranges,
+hard-code the observed scalar, consult OS fallback, or mistake untested values
+for unsupported values. No renderer atlas is prefilled.
+
+Keep FontResolver's existing stack/style/registered-coverage owner. Candidate
+ties must be deterministic using stable font_id after existing ranking, not
+HashMap iteration order. Primary-supported source clusters keep the selected
+primary face; supplemental faces are considered only for genuinely missing
+clusters. Coverage is an eligibility filter, not proof of successful shaping.
+
+Shape each complete styled span through its primary admitted face to obtain
+actual source-cluster boundaries. Missing glyphs require resolution of the
+WHOLE affected source cluster, not one representative character for an arbitrary
+missing segment. Candidates must shape that entire cluster without glyph zero.
+Keep logical byte ranges separate from visual glyph order; never assume cluster
+offsets increase in visual order or split a scalar/combining cluster/ligature.
+Coalesce adjacent source clusters with the same chosen face and shape each
+resulting complete face run with original style, direction and cluster gap.
+Verify the final coalesced shaping, including its source coverage. Try candidates
+only within the finite admitted catalog. No unbounded recursive fallback.
+
+If no admitted face can shape a cluster, retain that exact original source range
+and unresolved primary run for the existing HAL360 refusal. Never drop the
+segment (the old Option/continue pattern is not lawful here), substitute text,
+report a partially missing span as Complete, or silently draw .notdef. An absent
+required registry face or mismatched backing is a typed text-input failure, not
+permission to invent another face. No new per-codepoint policy is adopted for
+Label/Button/TextField by this TextBlock-scoped addition.
+
+### 15.3 Original layout-to-paint binding
+
+Extend the existing immutable-catalog paragraph path, not a parallel layout
+engine. Add a fallible catalog-based ParagraphLayoutEngine entry that receives
+Paragraph, FontFaceCatalog, explicit default font_id and LayoutParams, and
+returns the existing Vec<Line> with each Run.font_id identifying its actual
+admitted face. Existing layout_with_fonts must share the corrected resolver/
+fallback implementation, rather than retain a second inconsistent algorithm.
+Preserve source bytes, hard breaks, cluster boundaries, direction, line-break
+rules, logical units, existing canonical line-box policy and style gaps.
+Malformed input must not be silently omitted.
+
+The selected additive TextEngine capabilities are:
+- font_face_catalog(&self) -> Option<FontFaceCatalog>;
+- shape_bound_text(&mut self, text: &str, font_size: f32,
+  binding: &TextBinding) -> Result<GlyphRun, TextInputError>;
+- metrics_bound_text(&mut self, font_size: f32,
+  binding: &TextBinding) -> Result<TextMetrics, TextInputError>.
+
+Default implementations expose no catalog and return UnsupportedTypography for
+explicit bound operations. Both original native adapters implement these by
+their already-existing admitted-catalog/bound-shaping/bound-metrics owners.
+They must not re-resolve the binding by family name or use the default shaper
+for a different face. These operations add no font I/O and no registration.
+Existing unbound/simple-control behavior is unchanged.
+
+TextBlock retains only the same immutable catalog view needed by its laid-out
+runs, never native handles or a mutable manager. With an admitted catalog it
+uses the catalog paragraph entry; an old TextEngine that exposes no catalog
+retains its existing single-shaper capability rather than claiming fallback.
+Cache dependencies include the actual immutable catalog generation, source,
+width, style/size and scale inputs. Catalog changes require legal layout
+invalidation, not global cache clearing.
+
+Paint each laid-out face run with its EXACT original source substring, binding,
+size/gap, visual position and canonical-line baseline. Do not concatenate a
+mixed-font line and shape it with the primary face again. Existing GlyphRun
+binding -> TextNode binding -> FlatPrimitive binding -> Compile/native backing
+is the mandatory transport. No public SceneGraph or FlatPrimitive schema change
+is needed. Glyph runs/maps remain ephemeral layout or paint data, not retained
+renderer authority. Read-only hit-testing, highlights and copy use those same
+per-run geometries and original byte ranges; do not fix paint while leaving
+selection on default-font whole-line measurements. Alignment, wrapping, clipping,
+DPR and optional selection must remain supported.
+
+### 15.4 Admission and regression boundary
+
+Application assembly selects supplemental assets before the first screen
+measurement through original AppConfig::with_font_assets. SystemUI remains the
+default. Framework resolution consults only admitted bytes; no runtime font
+discovery, download, CoreText fallback list or hidden font substitution is
+authorized. SPEC-SOL-034 section24 selects the current macOS consumer asset.
+
+Required regression evidence: real default-font missing-glyph RED; actual
+registered covering-face GREEN through original TextBlock -> retained scene ->
+DrawPlan/Compile -> native glyph rasterization/output, at 1x and 2x. Include the
+publicly identified U+770B, additional supported characters outside the old
+sampled ranges, mixed Latin/Cyrillic/CJK lines, hard breaks/wrapping, cluster-safe
+selection/copy, primary-font preservation and source-byte equality. Use genuine
+font bytes without adding proprietary font files to the repository. Tests must
+prove that no-covering-face input still produces the original typed refusal
+and S4 first-fault signal. Preserve S4's 11/11 and 7/7 existing evidence; rerun
+affected owners after changes, not unrelated full suites.
+
+The implementation gate also requires the normal Solace binary with the explicit
+supplemental asset and three successive genuine local requests, with visible
+terminal answers, at least one actually containing U+770B, continued native input,
+no permanent stale Generating frame and original same-resident-worker ownership.
+Model generation completion alone is not pixel acceptance. The bounded evidence was kept separately.
+
+This correction may add only the named defaulted TextEngine capabilities and
+the catalog paragraph entry. All existing APIs remain. It selects no dependency
+upgrade, font redistribution, new thread/timer, forced redraw, changed model
+budget or other product redesign. Halcyon release metadata, if changed for this
+additive capability, is limited to 0.233.0-beta and its own corresponding note;
+Solace remains 0.1.0. Concurrent unrelated owner work is preserved.
+
+## 16. Systemic framework responsibility - 2026-11-13
+
+**Status: SELECTED / BINDING under JC's explicit systemic-Halcyon directive.**
+Section15's exact registered coverage and bound-run repair continues unchanged
+for the admitted TextBlock path. It is a framework capability, not a Solace-only
+exception. Consumers may supply font assets through existing AppConfig; they
+must not inspect each model answer, delete Unicode, choose fonts per failure or
+install custom error panels to keep a window responsive.
+
+Where valid ordinary shaped text still contains an uncovered cluster, HAL360
+section7 and HAL361 section7 provide the common renderer-owned visible marker,
+typed Degraded result and continuing same-surface presentation. This explicitly
+supersedes section15's requirement that every unresolved MissingGlyph alone
+must refuse the whole ordinary surface. It does not authorize silent .notdef,
+Unicode replacement, an OS-selected font, or claiming full text coverage.
+
+No special treatment of U+770B, model output or Solace is permitted. Keep the
+selected supplemental Solace font admission as coverage input, not as the
+framework's liveness mechanism. Other widgets retain their original input,
+editing, layout and font-selection policies; renderer containment applies
+without those consumers adopting a new widget API.
+
+## 17. Registered typography for native MarkdownView - 2026-11-13
+
+**Status: ADOPTED / ACTIVE, scoped to HAL390 section14.** The new framework
+MarkdownView joins TextBlock as a consumer of the exact admitted catalog,
+deterministic whole-cluster resolver and immutable final face/direction
+transport. This extends section15's caller scope only; it adds no OS fallback,
+font service, per-scalar shaper, alternative atlas or other-widget policy.
+
+The viewer requests explicit prose/code family names and real weight/italic
+roles. Qualify primary role availability against actual admitted metadata;
+a regular closest match is not evidence of bold/italic. Qualify the code
+primary's actual fixed-pitch metadata rather than the generic-name heuristic.
+Once that primary is qualified, unsupported clusters use existing registered
+coverage fallback and actual metrics. Never manufacture a monospace width for
+a fallback face. HAL360/361 Degraded containment remains the shared no-cover
+behavior; structural/raster/resource failures are not hidden.
+
+SOL035 section10 selects the current macOS consumer's already-installed
+Arial and Courier New regular/bold/italic/bold-italic assets, in addition to its
+existing Arial Unicode asset, through the original startup FontManager and
+AppConfig admission. SystemUI remains the default for other controls. No font
+download, redistribution or discovery from the widget is authorized.
+
+## 18. Registered editable-text coverage and bound-run coherence
+
+**Status: ADOPTED / ACTIVE scoped correction under JC's systemic-Halcyon
+mandate.** Solace Daedalus and Halcyon independently review the complete HAL-REGISTERED-EDITABLE-TEXT-BOUND-RUN-REPAIR-S1 unit.
+
+### 18.1 Observed blocker and exact caller extension
+
+SOL035 native S3 established actual ordinary editor ingress and two correlated
+answers using one resident worker. The third fixed request reached the real
+TextField byte-for-byte, but the executor's staged-window observation reports
+a missing-glyph box at U+770B. No third Send occurred. This is not evidence of
+another inference stall or recurrence of the former whole-surface refusal.
+
+Independent source inspection establishes the relevant missing connection:
+TextLayoutCache::rebuild uses the single-shaper paragraph entry; ordinary
+TextField paint shapes the full document with the default face. TextArea uses
+the same cache and also reshapes each painted run through the default face.
+Neither consumes the registered covering-face path already used by TextBlock
+and MarkdownView. The admitted supplemental asset already supplies coverage;
+the correction is not another asset download or a special case for one scalar.
+
+This section expressly extends sections15-17 and HAL048's registered bound-run
+caller scope to TextLayoutCache and its existing TextField/TextArea consumers,
+including ordinary tree-owned TextField instances used by existing composite
+editors. It supersedes only their former single-face coverage restriction.
+HAL052/107/108/109 editing, input, clipping, scroll, history and policy ownership
+remain unchanged. Other widgets acquire no new interaction or font policy.
+
+### 18.2 One shared layout and shaping result
+
+Use the existing immutable FontFaceCatalog and
+ParagraphLayoutEngine::try_layout_with_catalog, with the actual current primary
+binding resolved by TextEngine for the existing input typography. Retain
+primary-supported clusters and the existing deterministic whole-cluster
+covering-face resolution. Do not replace the default SystemUI family globally.
+
+TextLayoutCache owns the resulting existing Lines and ClusterBoundaries plus
+only the immutable catalog/binding and input identity required to reproduce
+them. Build boundaries from those SAME final laid-out runs through the original
+ClusterBoundary::build_from_lines. No separate per-character widths, scalar-only
+cursor validation, fake glyph IDs, prefix measurement or alternate bidi engine.
+
+Cache eligibility includes source/document version, layout width, actual input
+font size, current admitted catalog generation, actual primary binding and
+canonical metrics. Preserve logical paragraph scale1 and the existing native
+scale/metric qualification; a scale/font/catalog change cannot reuse an
+incompatible cache. Theme colors remain live paint values, not permission to
+change source or rebuild unrelated widgets. Font size is synchronized before
+rebuild under PM013. TextField retains its100000 logical single-line shaping
+width; TextArea retains its existing wrap width, canonical line boxes and extent
+rules. No font IO, discovery or admission from layout, event or paint.
+
+Preserve public APIs and their supported callers. A crate-private fallible
+cache preparation entry returning the original TextInputError is admitted for
+the shared implementation and HAL383 validation. Publish new derived cache
+values only after coherent preparation; no half-updated lines/boundaries.
+Existing public rebuild delegates to that same preparation. An advertised
+catalog with contradictory/missing required binding or invalid geometry cannot
+silently fall back to the default shaper: preserve the typed cause and the
+existing named UI-TYPOGRAPHY-INPUT invariant at a caller that cannot return it.
+Ordinary valid Unicode without a covering face is NOT such a structural error:
+retain its exact unresolved source run for normal HAL360 Degraded containment.
+A TextEngine genuinely exposing no registered catalog retains its existing
+single-shaper capability and cannot claim registered fallback. This capability
+boundary is not an opt-in production feature or second font registry.
+
+### 18.3 Paint, geometry and editor lifetime agree
+
+TextField and TextArea paint each actual final face run using its exact source
+range, admitted face/backing, source direction, font size and gap through
+TextEngine::shape_bound_text and existing draw operations. Factor only a
+crate-private bound-run operation where it avoids duplicating the existing
+TextBlock mechanism. Do not concatenate mixed-face runs and reshape with the
+default face. Logical scene/Compile schemas and renderer ownership are unchanged.
+
+Keep the existing canonical control/line baseline, aligning actual face ascents
+to it. Hit testing, horizontal/vertical navigation, selection highlights, caret
+placement, scroll-to-caret and natural extent consume the same cache geometry.
+Separate logical source order from visual run order. Preserve original source
+bytes, ordered selection, cursor affinity/preferred_x, undo/redo and clipboard
+values. No source normalization or selection repair in Layout/Paint.
+
+Selection backgrounds and caret must be emitted exactly once at their existing
+relative layers. Translate existing cached geometry into each run's coordinate
+space without duplicating scroll, scaling or alignment. Password fields keep
+the existing mask-only rendering, mask geometry and copy restrictions; never
+emit or diagnose password document text as visible source. Empty text,
+placeholder and the existing defensive stale-cache path must not reintroduce
+default-only uncovered text: reuse the same resolved-run calculation for
+ephemeral draw preparation where the prior contract already allows it, without
+publishing cache, editing state or new layout authority during Paint.
+
+Existing motion qualification remains authoritative. Preserve all previously
+qualified primary-supported ASCII reveal/conceal/range transitions and Unicode
+navigation. The single-bound-string transition painter may execute only when
+its source/binding/metrics genuinely match the current resolved layout. A
+mixed-face or otherwise unqualified content transition uses the already-adopted
+canonical-text fallback at first consumption and existing lawful retirement.
+Do not disable motion globally, admit new transition classes, retain shaped
+history, or build mixed-font animation machinery for this correction.
+
+IME preedit/commit and embedded/composite entry continue through their existing
+owners, with the same current cache/paint binding. Availability, Capture,
+keyboard routing, filters, callbacks and host operations are unchanged.
+
+### 18.4 HAL383 qualification uses the same editor path
+
+For this correction only, HAL383 section9.4's temporary validation cache uses
+the shared registered preparation above when the actual engine exposes its
+catalog, and its original no-catalog shaper otherwise. This expressly qualifies
+the old S1D wording that referred only to shaper() and its old task-local
+TextLayoutCache exclusion. No engine cut or publication phase changes.
+
+The real settled theme, same100000 width, current catalog and exact final
+cluster map must qualify every original cursor/anchor/head offset BEFORE
+atomic Phase2 publication. A preparation error maps to existing
+TextFieldHandoffError::ShapingUnavailable; an absent target boundary remains
+InvalidBoundary. No clamp, snapping, synthetic sentinel proof, delayed success,
+new status/API or editor-state mutation from Layout is admitted.
+
+### 18.5 Scope, proof and return to the original application
+
+Production scope: src/widgets/text_layout_cache.rs, text_field.rs and
+text_area.rs; only exact crate-private reuse factoring in the current text
+owner if required, without changing its public surface or accepted behavior.
+No App/WidgetTree/router/renderer/backend/font-selection algorithm changes.
+No Solace/Runa/model/Work source edits, new fonts, dependencies, flags, timers,
+workers, queues or font redistribution. This correction retains current
+0.234.0-beta and adds one scoped Unreleased correction note; independent
+owner release work is not overwritten.
+
+Required proof uses the existing owner tests and real registered font bytes:
+1. Reproduce the original default-face failure for the exact native request in
+   a real routed TextField. Keep an independent missing-primary versus covering
+   supplemental face witness; do not encode only a screenshot assumption.
+2. GREEN through real cache/retained scene/Compile/Metal readback at1x and2x:
+   supported mixed Latin/Cyrillic/CJK/combining text has actual covering runs and
+   Complete realization. Assert genuine nonzero glyphs and correct bindings,
+   not merely visible marker pixels. Include RTL run-direction preservation.
+3. Routed editing, reverse selection, cluster-safe movement/deletion/undo,
+   caret hit geometry, horizontal scroll and HAL383 fresh-mount handoff preserve
+   exact text and legal offsets. Prove TextArea's shared-cache wrapping/scroll
+   and per-run paint coherence, and preserve existing password/motion paths.
+4. Truly uncovered text remains source-faithful and renderable Degraded with
+   healthy same-surface input. Structural/raster/resource failures are not
+   relabeled coverage success. No atlas/pixel quota substitutes for actual text.
+5. Obtain an owned ordinary framework-window observation of the formerly boxed
+   supported input and continued routed input, with proof boundaries explicit.
+   No model run is needed for the framework correction.
+
+Use the nearest existing inline owners and one registered internal renderer
+test module; extend the existing public handoff test only where necessary.
+Run the affected named suites and normal package build/check sequentially.
+Previously recorded unrelated failures remain distinct; do not weaken their
+assertions or silently label them new regressions. Preserve foreign optical
+source and authority.
+
+After independent framework review, Solace Actual resumes SOL035's ORIGINAL
+native three-turn scenario using the now-proved measured ingress route and
+unchanged source/model limits. This framework delivery does not certify those
+turns, physical clipboard, human gestures, exact scanout or shutdown ACK.
+Every terminal outcome returns to the supervising Primary above.
+
+### 18.6 Independent source/Metal acceptance and consumer-native continuation - 2026-11-14
+
+**Status: source and selected automated/Metal boundary ACCEPTED; ordinary-window
+editor observation and the original Solace three-turn result remain OPEN.**
+Primary reviewed the current shared cache, TextField/TextArea changes, HAL383
+validation, actual regression sources and saved original execution receipts.
+The six current owned files match the retained source manifest. The cache prepares
+registered Lines and original ClusterBoundaries atomically; both painters use
+the final source/face/direction bindings and canonical baselines. Password
+presentation remains mask-only; qualified motion and existing input owners
+remain separate. No product inference was performed during this review.
+
+The original 44-byte routed-request RED reports Degraded/MissingGlyph and the
+covering-face assertion failure. Final registered_editable_ reports 7/7;
+handoff 9/9, public handoff 1/1, complete-text 8/8, changed check and ordinary
+framework build passed. The actual test sources use the existing retained
+scene, Compile, Metal submission/readback and matching admitted fonts at 1x/2x,
+not a mock font or marker treated as coverage. Four caret-suite failures retain
+the exact original-source assertion values in original-failure-baseline.txt;
+the TextField/TextArea suites remain failed, not relabeled green.
+
+The original red regression, final source and handoff checks, public handoff
+test, complete-text checks, both editor suites, original-failure baseline,
+package check/build and native allocation records were retained privately.
+Independent review inspected those original records without repeating equivalent
+test runs. They are historical verification evidence, not public reproduction
+artifacts linked by this document.
+
+The prescribed asset/preset-only example did not supply a usable visual fixture:
+its original composition allocated the row64x28 and field0x28. Its native
+capture cannot prove the corrected field visible. This failure remains recorded;
+it is not evidence that the repaired font path failed and is not a native PASS.
+
+**Selected acceptance-route clarification:** the still-required ordinary
+App::run editor/input observation in section18.5 item5 is now to be obtained
+in the ORIGINAL Solace Conversation under SOL035 section16, together with its
+already-required three-turn run. This is the real consumer of the same ordinary
+TextField, registered fonts and original native renderer. It replaces only the
+separate example prerequisite, not the input/glyph/pixel requirement. Native
+success may not be inferred from the accepted Metal test.
+
+No further demo-layout edits, new demo, framework implementation, model fixture
+replay or font acquisition are selected. The failed example stays byte-identical
+and recorded. The existing Solace Actual owns the dependent build and native
+run after this scoped source/Metal review; no Halcyon writer or parallel
+verification is needed for that run. If an actual new framework defect is
+observed there, return its exact evidence to this Primary before source repair.

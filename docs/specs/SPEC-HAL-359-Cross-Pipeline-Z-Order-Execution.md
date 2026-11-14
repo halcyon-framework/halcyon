@@ -451,3 +451,9 @@ This SPEC does not add:
 **363/364 scoped amendment:** SPEC-HAL-364 supplies only the explicit closed occurrence scope
 in §2.3, not general producer control of a RenderGraph. The exclusions above
 remain unchanged for ordinary callers and outside that scope.
+
+## Adopted Frosted Glass prefix barrier (HAL-385 section8, 2026-11-13)
+
+A FrostedGlass marker is an explicit same-SurfaceId operation in the immutable effective paint order. It consumes the complete current prefix and excludes its own result and all later commands; later markers include earlier valid replacements. The marker requires exclusive effective order in its own Main/Overlay scope. Ambiguous equal order is refused, never inferred from pipeline identity or insertion order.
+
+SurfaceDrawCommand::FrostedGlass and the bounded range-aware encoder preserve every existing batch/path/text index and keep coalescing inside the selected range. A marker cannot be crossed by batching or text/path grouping. Main stays before Overlay, closed control-subtree order remains intact, and SurfaceStackSnapshot still alone governs distinct surfaces. The declared HAL-385 graph segments do not choose a new global Z or make the swapchain a source. No-frost schedules and their equal-Z determinism remain unchanged.
