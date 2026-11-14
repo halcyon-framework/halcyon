@@ -822,6 +822,7 @@ fn visit(
 
 #[test]
 fn atomic_availability_disabled_output_scroll_and_keyboard_custody() {
+    use crate::core::appearance::{ButtonAppearanceContract, ButtonPaintCase};
     use crate::core::scene::SceneNode;
     use crate::core::theme::{ControlChromeState, Theme};
     for policy in [
@@ -897,12 +898,30 @@ fn atomic_availability_disabled_output_scroll_and_keyboard_custody() {
             assert!(!f.tree.node(node).unwrap().widget.needs_animation());
             assert!(!f.tree.node(node).unwrap().widget.capture_eligible());
         }
+        let expected_content_color = theme
+            .button_appearance_values(&ButtonAppearanceContract::standard())
+            .disabled
+            .as_ref()
+            .expect("standard Button disabled appearance")
+            .content_color;
+        let appearance = f
+            .tree
+            .node(button)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Button>()
+            .expect("fixture Button")
+            .resolved_appearance()
+            .expect("published Button appearance");
+        assert_eq!(appearance.paint_case(), ButtonPaintCase::Disabled);
+        assert_eq!(appearance.content_color(), expected_content_color);
         let mut button_text = false;
         visit(
             &f.retained.local_fragment(f.owner(button)).unwrap(),
             &mut |n| {
                 if let SceneNode::Text(t) = n {
-                    assert_eq!(t.color, theme.colors.typography.muted.into());
+                    assert_eq!(t.color, expected_content_color.into());
                     button_text = true;
                 }
             },
