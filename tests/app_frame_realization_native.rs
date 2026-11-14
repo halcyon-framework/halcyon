@@ -36,6 +36,10 @@ use std::time::{Duration, Instant};
 #[path = "app_frame_realization_native/missing_cluster.rs"]
 mod missing_cluster_native;
 
+#[cfg(target_os = "macos")]
+#[path = "app_frame_realization_native/native_quit.rs"]
+mod native_quit;
+
 #[cfg(all(target_os = "macos", feature = "test-harness"))]
 #[path = "app_frame_realization_native/arch_floor.rs"]
 mod arch_floor_native;
@@ -4150,6 +4154,20 @@ mod native_layout_transition_pacer {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|arg| arg == "native_quit_return_child") {
+        #[cfg(target_os = "macos")]
+        native_quit::run_child(args.get(2).expect("native Quit child case"));
+        #[cfg(not(target_os = "macos"))]
+        panic!("native Quit return proof requires macOS");
+        return;
+    }
+    if args.iter().any(|arg| arg == "native_quit_return") {
+        #[cfg(target_os = "macos")]
+        native_quit::run_parent();
+        #[cfg(not(target_os = "macos"))]
+        panic!("native Quit return proof requires macOS");
+        return;
+    }
     if args.iter().any(|arg|arg=="--run-missing-cluster-native") {
         #[cfg(target_os = "macos")]
         missing_cluster_native::run();

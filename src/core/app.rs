@@ -9865,11 +9865,23 @@ impl AppRoot {
     /// App::run after window creation and host resolution.
     pub fn set_menu_host(
         &mut self,
-        host: Box<dyn crate::platform::menu_host::MenuHost>,
+        mut host: Box<dyn crate::platform::menu_host::MenuHost>,
         bar_node: Option<NodeId>,
     ) {
+        host.initialize_application_roles(self.context.ui_waker());
         self.menu_host = Some(host);
         self.menu_bar_node = bar_node;
+    }
+
+    /// INV-333-QUIT-OWNER: terminal control only, after the native callback.
+    /// No Screen flush, ordinary action dispatch, tree or rendering access.
+    fn take_standard_quit_request(&mut self) -> bool {
+        let requested = self.menu_host.as_mut().is_some_and(|host| host.take_quit_request());
+        if requested {
+            self.context.request_exit();
+            tracing::info!(target: "halcyon::native_quit", "HAL333_QUIT core_consumed");
+        }
+        requested
     }
 
     /// SPEC-HAL-333 Class G (INV-G3): per-frame menu-host duties, in the same
@@ -9880,6 +9892,10 @@ impl AppRoot {
     /// 4. In-window: apply staged projection and mark the bar layout-dirty
     ///    (SPEC-HAL-158: dirty authority lives here, never in the widget).
     fn sync_menu_host(&mut self, tree: &mut WidgetTree) {
+        if self.take_standard_quit_request() {
+            tracing::info!(target: "halcyon::native_quit", "HAL333_QUIT menu_sync_exit");
+            return;
+        }
         let Some(host) = self.menu_host.as_mut() else {
             return;
         };
@@ -11098,6 +11114,72 @@ mod app_menu_host_tests {
     use crate::model::menu_model::MenuModel;
     use crate::runtime::actions::{Action, ActionId, ActionScope};
     use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
+
+    #[derive(Default)]
+    struct RoleState {
+        initialized: usize,
+        quit: bool,
+        installed: usize,
+        ordinary_drains: usize,
+    }
+    struct RoleHost(Rc<RefCell<RoleState>>);
+    impl crate::platform::menu_host::MenuHost for RoleHost {
+        fn initialize_application_roles(&mut self, wake: Option<UiWakeHandle>) {
+            assert!(wake.is_none(), "manual owner fixture does not forge a native waker");
+            self.0.borrow_mut().initialized += 1;
+        }
+        fn take_quit_request(&mut self) -> bool { std::mem::take(&mut self.0.borrow_mut().quit) }
+        fn install(&mut self, _: &MenuModel, _: &ActionRegistry) { self.0.borrow_mut().installed += 1; }
+        fn sync_item(&mut self, _: &MenuModel, _: crate::model::menu_item::MenuItemId) {}
+        fn drain_activations(&mut self) -> Vec<crate::model::menu_item::MenuItemId> {
+            self.0.borrow_mut().ordinary_drains += 1;
+            vec![1]
+        }
+        fn occupies_in_window_bar(&self) -> bool { false }
+    }
+
+    #[test]
+    fn standard_roles_initialize_without_model_and_terminal_drain_does_not_dispatch() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        let roles = Rc::new(RefCell::new(RoleState::default()));
+        app.set_menu_host(Box::new(RoleHost(roles.clone())), None);
+        assert_eq!(roles.borrow().initialized,1);
+        assert!(app.context.menu_model.is_none());
+        assert!(!app.context.exit_requested());
+        roles.borrow_mut().quit = true;
+        assert!(app.take_standard_quit_request());
+        assert!(!app.take_standard_quit_request());
+        assert!(app.context.exit_requested());
+        assert_eq!(roles.borrow().ordinary_drains,0);
+        assert_eq!(roles.borrow().installed,0);
+    }
+
+    #[test]
+    fn standard_quit_wins_normal_sync_without_product_install_or_action() {
+        let mut r=rig();
+        let roles=Rc::new(RefCell::new(RoleState::default()));
+        r.app_root.set_menu_host(Box::new(RoleHost(roles.clone())),None);
+        r.app_root.context.registry.add(Action {id:ActionId(2000),name:"Ordinary item",description:"",category:"Test",
+            shortcut:None,scope:ActionScope::Global,handler:invalidate_handler});
+        let mut model=MenuModel::new();model.add_title("File",vec![row(1,"Ordinary item")]);
+        model.bind(1,ActionId(2000),&r.app_root.context.registry);
+        r.app_root.context.set_menu_model(model);
+        roles.borrow_mut().quit=true;
+        r.app_root.sync_menu_host(&mut r.tree);
+        assert!(r.app_root.context.exit_requested());
+        assert_eq!(roles.borrow().installed,0);
+        assert_eq!(roles.borrow().ordinary_drains,0);
+        assert!(!r.app_root.context.take_invalidate_requested());
+    }
+
+    #[test]
+    fn external_in_window_host_keeps_default_standard_role_behavior() {
+        let mut r=rig();
+        assert!(!r.app_root.take_standard_quit_request());
+        assert!(!r.app_root.context.exit_requested());
+    }
 
     fn invalidate_handler(cx: &mut AppContext) {
         cx.request_invalidate();
@@ -16753,7 +16835,7 @@ impl App {
         use crate::core::event::{InteractionDomainId, Modifiers, WindowId};
         use crate::core::math::Point;
         use crate::platform::window::{
-            HalcyonEvent, Window, convert_modifiers, convert_window_event, create_event_loop,
+            HalcyonEvent, Window, convert_modifiers, convert_window_event, create_app_event_loop,
         };
         use crate::renderer::DrawPlanBuilder;
         use crate::renderer::wgpu_renderer::WgpuRenderer;
@@ -16793,7 +16875,33 @@ impl App {
             }
         }
 
-        let event_loop = create_event_loop();
+        // Same primary-exit preparation for app actions, native Quit and primary
+        // CloseRequested. Child close keeps its separate dialog operation.
+        fn exit_primary_native_app(
+            elwt: &winit::event_loop::ActiveEventLoop,
+            window: &winit::window::Window,
+            router: &mut EventRouter,
+            tree: &mut WidgetTree,
+            state: &mut crate::core::event::InteractionDomainState,
+            fusion: &mut InputFusion,
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            recorder: Option<&crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
+            _reason: &str,
+        ) {
+            if elwt.exiting() { return; }
+            router.cancel_active_relative_with_tree(
+                tree, state, RelativePointerCancellationReason::ApplicationShutdown, None,
+            );
+            fusion.discard_pending_relative_pointer();
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if let Some(recorder) = recorder { recorder.record_state(_reason, state); }
+            window.set_cursor_visible(true);
+            router.cursor_hidden_sticky = false;
+            elwt.exit();
+            tracing::info!(target: "halcyon::native_quit", exiting = elwt.exiting(), "HAL333_QUIT native_stop_called");
+        }
+
+        let event_loop = create_app_event_loop();
         let window_obj = Window::with_endpoint_and_fullscreen(
             &event_loop,
             &self.config.title,
@@ -17193,6 +17301,28 @@ impl App {
         #[allow(deprecated)]
         event_loop
             .run(move |event, elwt| {
+                // Winit may deliver queued callbacks after stop was requested.
+                // A consumed (now empty) role must not admit another UI frame.
+                if elwt.exiting() { return; }
+                // INV-333-QUIT-NO-RENDER-DEPENDENCY: a previously queued redraw
+                // can precede the unit wake. Settle the published lifecycle role
+                // at native ingress, including UserEvent, before any frame or
+                // Screen flush. This is a bounded event drain, not a poll/clock.
+                if app_root.take_standard_quit_request() {
+                    tracing::info!(target: "halcyon::native_quit", "HAL333_QUIT native_ingress_exit");
+                    exit_primary_native_app(
+                        elwt,
+                        window.as_ref(),
+                        &mut event_router,
+                        &mut widget_tree,
+                        interaction_domains.primary_state_mut(),
+                        &mut input_fusion,
+                        #[cfg(all(target_os = "macos", debug_assertions))]
+                        engine_conformance.as_ref(),
+                        "application_shutdown",
+                    );
+                    return;
+                }
                 // Default to Wait, but resize burst on Linux uses WaitUntil
                 #[cfg(not(target_os = "linux"))]
                 {
@@ -18426,23 +18556,17 @@ impl App {
 
                         // Check for exit request
                         if app_root.context.exit_requested() {
-                            event_router.cancel_active_relative_with_tree(
+                            exit_primary_native_app(
+                                elwt,
+                                window.as_ref(),
+                                &mut event_router,
                                 &mut widget_tree,
                                 interaction_domains.primary_state_mut(),
-                                RelativePointerCancellationReason::ApplicationShutdown,
-                                None,
+                                &mut input_fusion,
+                                #[cfg(all(target_os = "macos", debug_assertions))]
+                                engine_conformance.as_ref(),
+                                "application_shutdown",
                             );
-                            input_fusion.discard_pending_relative_pointer();
-                            #[cfg(all(target_os = "macos", debug_assertions))]
-                            if let Some(recorder) = engine_conformance.as_ref() {
-                                recorder.record_state(
-                                    "application_shutdown",
-                                    interaction_domains.primary_state(),
-                                );
-                            }
-                            window.set_cursor_visible(true);
-                            event_router.cursor_hidden_sticky = false;
-                            elwt.exit();
                             return;
                         }
 
@@ -20114,23 +20238,17 @@ impl App {
                                         serde_json::json!({"trigger": "window_close"}),
                                     );
                                 }
-                                event_router.cancel_active_relative_with_tree(
+                                exit_primary_native_app(
+                                    elwt,
+                                    window.as_ref(),
+                                    &mut event_router,
                                     &mut widget_tree,
                                     interaction_domains.primary_state_mut(),
-                                    RelativePointerCancellationReason::ApplicationShutdown,
-                                    None,
+                                    &mut input_fusion,
+                                    #[cfg(all(target_os = "macos", debug_assertions))]
+                                    engine_conformance.as_ref(),
+                                    "window_close",
                                 );
-                                input_fusion.discard_pending_relative_pointer();
-                                #[cfg(all(target_os = "macos", debug_assertions))]
-                                if let Some(recorder) = engine_conformance.as_ref() {
-                                    recorder.record_state(
-                                        "window_close",
-                                        interaction_domains.primary_state(),
-                                    );
-                                }
-                                window.set_cursor_visible(true);
-                                event_router.cursor_hidden_sticky = false;
-                                elwt.exit();
                             }
                             WinitWindowEvent::Resized(size) => {
                                 // Resize event coalescing: store pending size, process once per frame
@@ -20224,6 +20342,7 @@ impl App {
                         }
                     }
                     WinitEvent::UserEvent(()) => {
+                        // Standard Quit has already been drained at native ingress.
                         // Wake-only ingress for agent actions and resource dependency changes.
                         pending_render = true;
                         ticker.notify_reason(FrameReason::Forced);

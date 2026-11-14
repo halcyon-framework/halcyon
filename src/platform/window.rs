@@ -842,11 +842,27 @@ fn physical_key_to_char(code: WinitKeyCode) -> Option<char> {
 
 /// Create event loop
 pub fn create_event_loop() -> EventLoop<()> {
+    event_loop_builder().build().unwrap()
+}
+
+fn event_loop_builder() -> winit::event_loop::EventLoopBuilder<()> {
     let mut builder = EventLoop::<()>::with_user_event();
     #[cfg(target_os = "windows")]
     {
         use winit::platform::windows::EventLoopBuilderExtWindows;
         builder.with_any_thread(true);
+    }
+    builder
+}
+
+/// HAL333 §7: ordinary App owns the mediated menu from startup. The public
+/// low-level event-loop factory retains winit's original platform defaults.
+pub(crate) fn create_app_event_loop() -> EventLoop<()> {
+    let mut builder = event_loop_builder();
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        builder.with_default_menu(false);
     }
     builder.build().unwrap()
 }

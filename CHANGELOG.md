@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Native Quit returns to the caller (HAL333 §7)** — Initialize standard macOS application roles without a product menu, buffer Quit through the existing UI wake, and stop the ordinary App loop through its original exit preparation. Hidden/idle windows can quit without rendering; `App::run` returns for caller-owned cleanup. Add compatible defaulted MenuHost lifecycle methods.
+
 - **Configurable glass optics and connected emission (HAL385–389 S2)** — Add checked, independent coating/reflection/rim and silhouette-connected face/edge/halo emission to the existing material paths; add Frosted Glass coverage opacity and signed local refraction. Extend micrograin's reference-luminance amplitude to 8/255 and provide a live native material lab. Preserve unextended materials, ordinary geometry/input and sealed command custody.
 
 - **Registered editable-text coverage (HAL049 §18)** — Preserve registered face runs from TextField/TextArea layout through caret, selection, handoff validation and painting. Keep primary-supported text on its original face, render admitted covering glyphs, and retain source-faithful Degraded output for genuinely uncovered clusters.
