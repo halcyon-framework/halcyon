@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Captured modified-key ordering (HAL328 §20)** — Deliver normal captured Ctrl/Alt/Meta keys to the actual widget first. Offer a genuinely unhandled key to Screen/App once after revalidating its concrete owner, and keep modified Tab out of plain focus navigation. Preserve existing reservations, physical capture, Escape and public routing signatures.
+
 - **Glass material lab side reflection (HAL386 §15)** — Author the editable face with a soft side reflection and localized edge glint using existing coating math; expose independent rotation and linear RGB controls for both sources. Preserve the five fixed comparisons, original controls, retained publication and library defaults.
 
 - **Markdown reading-state handoff (HAL390 §16/HAL383 §11)** — Capture exact ordered selection in the same immutable document, opt into logical blur/outside-click retention, and stage a one-shot restore on a fresh reader. The existing mount-qualified deferred owner cut applies it before first layout. A defaulted Widget hook distinguishes implicit outside-down from explicit force-clear; default selection reset, routing and TextField behavior remain unchanged.

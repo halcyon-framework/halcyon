@@ -73,6 +73,98 @@ pub(crate) struct RelativePointerWindowFacts {
     pub client_bounds: RectF,
 }
 
+/// HAL328 §20: a stack-local result of the original captured target dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CapturedAppKeyOutcome {
+    NotEligible,
+    WidgetHandled,
+    AppFallback,
+}
+
+/// Exact, invocation-local membership. No widget reference survives routing.
+pub(crate) struct CapturedAppKeyTarget {
+    owner: crate::core::widget_tree::WidgetMountToken,
+    input_root: crate::core::widget_tree::WidgetMountToken,
+    root: NodeId,
+    domain: InteractionDomainId,
+    window: WindowId,
+}
+
+impl CapturedAppKeyTarget {
+    fn current_owner(
+        tree: &WidgetTree,
+        state: &InteractionDomainState,
+        event: &FusedInputEvent,
+        root: NodeId,
+    ) -> Option<TreeWidgetId> {
+        let FusedInputEvent::KeyDown {
+            key_code,
+            modifiers,
+            reservation: None,
+            ..
+        } = event
+        else {
+            return None;
+        };
+        if !(modifiers.ctrl || modifiers.alt || modifiers.meta)
+            || matches!(
+                key_code,
+                KeyCode::Escape | KeyCode::Control | KeyCode::Shift | KeyCode::Alt | KeyCode::Meta
+            )
+            || state.keyboard_mode != KeyboardAuthorityMode::Capture
+        {
+            return None;
+        }
+        let owner = state.focus_manager.focused()?;
+        let node = tree.find_node_by_widget_id(owner)?;
+        let widget = &tree.node(node)?.widget;
+        (widget.capture_eligible()
+            && !widget.physical_keyboard_capture()
+            && tree.is_descendant_of_node(owner, root))
+        .then_some(owner)
+    }
+
+    pub(crate) fn qualify(
+        tree: &WidgetTree,
+        state: &InteractionDomainState,
+        input: &crate::core::event::SessionQualifiedInput,
+        root: NodeId,
+    ) -> Option<Self> {
+        if input.registered_global_shortcut().is_some() {
+            return None;
+        }
+        let owner = Self::current_owner(tree, state, input.event(), root)?;
+        Some(Self {
+            owner: tree.concrete_mount(owner)?,
+            input_root: tree.concrete_mount(tree.node(root)?.id)?,
+            root,
+            domain: state.focus_manager.interaction_domain_id(),
+            window: input.event().window_id(),
+        })
+    }
+
+    pub(crate) fn is_current(
+        &self,
+        tree: &WidgetTree,
+        state: &InteractionDomainState,
+        event: &FusedInputEvent,
+        root: NodeId,
+    ) -> bool {
+        self.root == root
+            && self.domain == state.focus_manager.interaction_domain_id()
+            && self.window == event.window_id()
+            && self.owner.is_live()
+            && self.input_root.is_live()
+            && tree.concrete_mount(self.owner.owner()).as_ref() == Some(&self.owner)
+            && tree
+                .node(root)
+                .and_then(|node| tree.concrete_mount(node.id))
+                .as_ref()
+                == Some(&self.input_root)
+            && Self::current_owner(tree, state, event, root) == Some(self.owner.owner())
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum RelativePointerExit {
     Completed,
@@ -5100,6 +5192,7 @@ impl EventRouter {
             domain_state,
             _binding_registry,
             None,
+            None,
         );
     }
 
@@ -5113,8 +5206,65 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
     ) {
+        self.route_session_input_event_inner(
+            tree,
+            event,
+            root,
+            text_engine,
+            animation,
+            domain_state,
+            binding_registry,
+            None,
+        );
+    }
+
+    pub(crate) fn route_session_input_event_for_app(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: crate::core::event::SessionQualifiedInput,
+        root: NodeId,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        domain_state: &mut InteractionDomainState,
+        binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
+        target: &CapturedAppKeyTarget,
+        facts: Option<RelativePointerWindowFacts>,
+    ) -> CapturedAppKeyOutcome {
+        if facts.is_some_and(|facts| {
+            facts.window_id != event.event().window_id()
+                || facts.focused_window_id != Some(facts.window_id)
+                || facts.interaction_domain_id != domain_state.focus_manager.interaction_domain_id()
+        }) {
+            return CapturedAppKeyOutcome::NotEligible;
+        }
+        let previous = self.relative_window_facts.replace(facts);
+        let outcome = self.route_session_input_event_inner(
+            tree,
+            event,
+            Some(root),
+            text_engine,
+            animation,
+            domain_state,
+            binding_registry,
+            Some(target),
+        );
+        self.relative_window_facts.set(previous);
+        outcome
+    }
+
+    fn route_session_input_event_inner(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: crate::core::event::SessionQualifiedInput,
+        root: Option<NodeId>,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        domain_state: &mut InteractionDomainState,
+        binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
+        captured_target: Option<&CapturedAppKeyTarget>,
+    ) -> CapturedAppKeyOutcome {
         if !self.prepare_session_input(tree, &event, domain_state) {
-            return;
+            return CapturedAppKeyOutcome::NotEligible;
         }
         if let (
             Some(press),
@@ -5157,7 +5307,7 @@ impl EventRouter {
                     .gesture_registry
                     .install_physical_press(press.clone())
                 {
-                    return;
+                    return CapturedAppKeyOutcome::NotEligible;
                 }
             }
         }
@@ -5167,6 +5317,7 @@ impl EventRouter {
             .into_iter()
             .map(|(_, _, watch)| watch.owner)
             .collect();
+        let mut outcome = CapturedAppKeyOutcome::NotEligible;
         self.route_input_event_impl(
             tree,
             event.event().clone(),
@@ -5176,6 +5327,7 @@ impl EventRouter {
             domain_state,
             binding_registry,
             event.press.clone(),
+            captured_target.map(|target| (target, &mut outcome)),
         );
         let current_owners: Vec<_> = domain_state
             .gesture_registry
@@ -5198,6 +5350,7 @@ impl EventRouter {
                 press.eligible.set(false);
             }
         }
+        outcome
     }
 
     pub(crate) fn route_session_input_event_with_relative_facts(
@@ -5356,6 +5509,7 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         _binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
         qualified_press: Option<std::rc::Rc<crate::core::event::PhysicalGesturePress>>,
+        mut captured_app: Option<(&CapturedAppKeyTarget, &mut CapturedAppKeyOutcome)>,
     ) {
         crate::core::widget_availability::observe_keyboard_boundary(tree, domain_state, &event);
         let (input_pointer_id, input_pointer_type) = match &event {
@@ -5411,6 +5565,11 @@ impl EventRouter {
             }
         }
         self.validate_capture_target(tree, input_pointer_id, domain_state);
+        if captured_app.as_ref().is_some_and(|(target, _)| {
+            root.is_none_or(|root| !target.is_current(tree, domain_state, &event, root))
+        }) {
+            return;
+        }
 
         // INV-TEXT-GEOM-PHASE: Store raw pointer for threading through dispatch calls.
         // We use a raw pointer here because Rust's borrow checker cannot track that we only
@@ -6658,6 +6817,9 @@ impl EventRouter {
                         None,
                     );
                     if handled {
+                        if let Some((_, outcome)) = captured_app.as_mut() {
+                            **outcome = CapturedAppKeyOutcome::WidgetHandled;
+                        }
                         // SPEC-HAL-176: Widget consumed the Key — arm the
                         // paired-TextInput suppression so the residue Text
                         // event from this same physical press (matched by
@@ -6679,9 +6841,31 @@ impl EventRouter {
                     }
                 }
 
+                if let Some((_, outcome)) = captured_app.as_mut() {
+                    **outcome = CapturedAppKeyOutcome::AppFallback;
+                    self.complete_remaining_phases(
+                        InputPipelinePhase::Routing,
+                        pointer_id,
+                        event_kind,
+                    );
+                    return;
+                }
+                // HAL328 §§2.3/20: no App recipient is not permission to
+                // reinterpret an unhandled modified key as focus navigation.
+                if domain_state.keyboard_mode == KeyboardAuthorityMode::Capture
+                    && (modifiers.ctrl || modifiers.alt || modifiers.meta)
+                {
+                    self.complete_remaining_phases(
+                        InputPipelinePhase::Routing,
+                        pointer_id,
+                        event_kind,
+                    );
+                    return;
+                }
+
                 // SPEC-HAL-176: In Capture mode, widget owns all keys.
                 // If widget didn't handle the key, no fallback navigation.
-                // EXCEPTION: Tab always proceeds to focus navigation regardless of Capture mode.
+                // Plain Tab/Shift+Tab proceed to the original focus-navigation chain.
                 // (Escape is handled by app.rs engine action dispatch before reaching here.)
                 let tab_from_capture = domain_state.keyboard_mode
                     == crate::core::event::KeyboardAuthorityMode::Capture
@@ -6779,7 +6963,8 @@ impl EventRouter {
                 }
 
                 // SPEC-HAL-038 Stage 2: Intercept Tab for focus navigation
-                if key_code == KeyCode::Tab {
+                if key_code == KeyCode::Tab && !(modifiers.ctrl || modifiers.alt || modifiers.meta)
+                {
                     if let Some(root_id) = root {
                         let reverse = modifiers.shift;
                         self.handle_tab_navigation(tree, root_id, reverse, domain_state);
