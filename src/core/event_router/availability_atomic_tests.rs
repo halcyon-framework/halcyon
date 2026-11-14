@@ -823,9 +823,7 @@ fn visit(
 #[test]
 fn atomic_availability_disabled_output_scroll_and_keyboard_custody() {
     use crate::core::scene::SceneNode;
-    use crate::core::theme::{
-        ControlChromeCategory, ControlChromeState, ControlValidationState, Theme,
-    };
+    use crate::core::theme::{ControlChromeState, Theme};
     for policy in [
         UiInteractionPolicy::NavigationAndCapture,
         UiInteractionPolicy::PointerDriven,
@@ -876,11 +874,11 @@ fn atomic_availability_disabled_output_scroll_and_keyboard_custody() {
         );
         let theme = Theme::light();
         for node in [field, area, edit] {
-            let chrome = theme.control_chrome(
-                ControlChromeCategory::RecessedEditable,
-                ControlChromeState::Disabled,
-                ControlValidationState::Neutral,
-            );
+            let chrome = if node == field {
+                theme.input_chrome(ControlChromeState::Disabled).chrome
+            } else {
+                theme.text_area_chrome(ControlChromeState::Disabled).chrome
+            };
             let fragment = f.retained.local_fragment(f.owner(node)).unwrap();
             let mut shell = false;
             let mut text = false;
