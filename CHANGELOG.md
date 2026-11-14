@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Glass material lab side reflection (HAL386 §15)** — Author the editable face with a soft side reflection and localized edge glint using existing coating math; expose independent rotation and linear RGB controls for both sources. Preserve the five fixed comparisons, original controls, retained publication and library defaults.
+
 - **Markdown reading-state handoff (HAL390 §16/HAL383 §11)** — Capture exact ordered selection in the same immutable document, opt into logical blur/outside-click retention, and stage a one-shot restore on a fresh reader. The existing mount-qualified deferred owner cut applies it before first layout. A defaulted Widget hook distinguishes implicit outside-down from explicit force-clear; default selection reset, routing and TextField behavior remain unchanged.
 
 - **Canonical child clips and stable material lab (HAL088 §17/HAL386 §13)** — Derive child boundaries from their declaring allocation before scroll projection, preserving retained fragments and existing viewport metadata. Give all six lab cells real clipping ancestors and separate background/material children, with explicit blue/pink layering, unchanged controls and synchronized finite motion.

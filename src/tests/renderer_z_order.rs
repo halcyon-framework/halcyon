@@ -60,6 +60,286 @@ mod glass_material_lab_producer {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn glass_material_lab_side_reflection_glint_real_metal_1x_2x() {
+    use crate::renderer::pipelines::analytic_surface::tests::distance;
+    const W: usize = 304;
+    const H: usize = 236;
+    let directory = std::path::PathBuf::from(format!(
+        "target/evidence/glass-side-reflection/metal-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut receipts = Vec::new();
+    for scale in [1.0_f32, 2.0] {
+        let (mut renderer, compositor, id) =
+            setup_with_size_and_scale(W as u32, H as u32, scale).expect("actual Metal required");
+        let info = renderer.gpu_resources().adapter.get_info();
+        assert_eq!(info.backend, wgpu::Backend::Metal);
+        assert!(renderer.gpu_resources().format.is_srgb());
+        renderer.text_engine_mut().set_scale(scale);
+        let width = (W as f32 * scale) as usize;
+        let height = (H as f32 * scale) as usize;
+        let mut images = Vec::new();
+        let mut common_prefix = None;
+        let mut common_geometry = None;
+        let mut shape = None;
+        let mut exclusions = None;
+        for (mode, name) in [
+            "absent",
+            "face-only",
+            "rim-only",
+            "combined",
+            "mirror-right",
+            "black-sources",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let authored = glass_material_lab_producer::tests::side_reflection_scene(
+                mode,
+                renderer.text_engine_mut(),
+            );
+            let geometry = (authored.rect, authored.corners, authored.foreground.clone());
+            if let Some(previous) = &common_geometry {
+                assert_eq!(previous, &geometry);
+            } else {
+                common_geometry = Some(geometry);
+            }
+            shape = Some((authored.rect, authored.corners));
+            let foreground = render_scene_at_scale(
+                &mut renderer,
+                &compositor,
+                id,
+                authored.foreground_scene,
+                scale,
+            );
+            if let Some(previous) = &exclusions {
+                assert_eq!(
+                    previous, &foreground,
+                    "same actual sharp foreground in every case"
+                );
+            } else {
+                exclusions = Some(foreground.clone());
+            }
+            let prefix =
+                render_scene_at_scale(&mut renderer, &compositor, id, authored.prefix, scale);
+            if let Some(previous) = &common_prefix {
+                assert_eq!(
+                    previous, &prefix,
+                    "all authored cases keep the actual source identical"
+                );
+            } else {
+                common_prefix = Some(prefix.clone());
+            }
+            let mut expected: Vec<_> = prefix
+                .chunks_exact(4)
+                .map(|pixel| {
+                    [
+                        frost_decode(pixel[0] as f64 / 255.0),
+                        frost_decode(pixel[1] as f64 / 255.0),
+                        frost_decode(pixel[2] as f64 / 255.0),
+                        pixel[3] as f64 / 255.0,
+                    ]
+                })
+                .collect();
+            frost_cpu_oracle(
+                &mut expected,
+                width,
+                height,
+                scale,
+                authored.rect,
+                authored.corners,
+                &authored.appearance,
+            );
+            let plan = DrawPlanBuilder::new()
+                .build_multi(
+                    &HashMap::from([(id, authored.scene)]),
+                    compositor.snapshot_multi(),
+                    &mut MeshCache::new(),
+                    |_| scale,
+                    0,
+                )
+                .unwrap();
+            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            assert!(
+                compiled
+                    .text_realization(id)
+                    .unwrap()
+                    .outcome()
+                    .is_complete(),
+                "current admitted renderer text must be Complete"
+            );
+            let pixels = read_compiled_surface(&renderer, &compiled, id).unwrap();
+            let mut worst = 0_i16;
+            let mut worst_pixel = (0, 0, 0, 0, 0);
+            let mut compared = 0;
+            let mut sharp_cores = 0;
+            for y in 0..height {
+                for x in 0..width {
+                    let index = (y * width + x) * 4;
+                    if foreground[index..index + 4] == [255, 255, 255, 255] {
+                        assert_eq!(
+                            &pixels[index..index + 4],
+                            &[255, 255, 255, 255],
+                            "actual white opaque foreground ink remains sharp above the material"
+                        );
+                        sharp_cores += 1;
+                    }
+                    if foreground[index + 3] != 0 {
+                        continue;
+                    }
+                    for channel in 0..4 {
+                        let e = expected[y * width + x][channel];
+                        let encoded = if channel == 3 { e } else { frost_encode(e) };
+                        let reference = (encoded.clamp(0.0, 1.0) * 255.0).round() as i16;
+                        let actual = pixels[(y * width + x) * 4 + channel] as i16;
+                        let error = (actual - reference).abs();
+                        if error > worst {
+                            worst = error;
+                            worst_pixel = (x, y, channel, actual, reference);
+                        }
+                        compared += 1;
+                    }
+                }
+            }
+            assert!(compared > 100_000);
+            assert!(
+                sharp_cores > 0,
+                "actual native font supplies sharp white foreground cores"
+            );
+            std::fs::write(
+                directory.join(format!("{scale}x-{name}-foreground.rgba")),
+                &foreground,
+            )
+            .unwrap();
+            std::fs::write(
+                directory.join(format!("{scale}x-{name}-prefix.rgba")),
+                &prefix,
+            )
+            .unwrap();
+            let expected_encoded: Vec<u8> = expected
+                .iter()
+                .flat_map(|pixel| {
+                    pixel.iter().enumerate().map(|(channel, value)| {
+                        let encoded = if channel == 3 {
+                            *value
+                        } else {
+                            frost_encode(*value)
+                        };
+                        (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
+                    })
+                })
+                .collect();
+            std::fs::write(
+                directory.join(format!("{scale}x-{name}-expected.rgba")),
+                &expected_encoded,
+            )
+            .unwrap();
+            std::fs::write(directory.join(format!("{scale}x-{name}.rgba")), &pixels).unwrap();
+            let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
+            for pixel in pixels.chunks_exact(4) {
+                ppm.extend_from_slice(&pixel[..3]);
+            }
+            std::fs::write(directory.join(format!("{scale}x-{name}.ppm")), ppm).unwrap();
+            receipts.push(serde_json::json!({"scale":scale,"case":name,"size":[width,height],"source":"actual Lab checked publication and canonical editable cell","backend":format!("{:?}",info.backend),"adapter":info.name,"text":"Complete","compared_channels":compared,"sharp_foreground_opaque_core_pixels":sharp_cores,"maximum_encoded_error":worst,"worst_pixel_xy_channel_actual_expected":worst_pixel,"face_rect":[authored.rect.x,authored.rect.y,authored.rect.width,authored.rect.height],"foreground_exclusion":"actual same-source native text mask, not approximate metrics","tolerance_codes":2}));
+            std::fs::write(
+                directory.join("receipts.json"),
+                serde_json::to_vec_pretty(&receipts).unwrap(),
+            )
+            .unwrap();
+            assert!(
+                worst <= 2,
+                "authored side reflection {name} DPR={scale} max_encoded_error={worst}; tolerance stays2"
+            );
+            images.push(pixels);
+        }
+        for mode in 1..5 {
+            assert_ne!(images[0], images[mode]);
+        }
+        assert_ne!(images[1], images[2]);
+        assert_eq!(
+            images[5], images[0],
+            "black sources retain authored values but contribute exactly zero coating"
+        );
+        let (rect, corners) = shape.unwrap();
+        let exclusions = exclusions.unwrap();
+        let mut contrast = Vec::new();
+        for mode in 1..5 {
+            let mut sum = [0.0_f64; 4];
+            let mut count = [0_usize; 4];
+            let mut peak = [0_i16; 4];
+            for y in 0..height {
+                for x in 0..width {
+                    let point = Point::new((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                    if exclusions[(y * width + x) * 4 + 3] != 0 {
+                        continue;
+                    }
+                    let (signed, _) = distance(rect, corners, point);
+                    let index = (y * width + x) * 4;
+                    if signed > 2.0 {
+                        assert_eq!(
+                            &images[mode][index..index + 4],
+                            &images[0][index..index + 4],
+                            "nonemissive coating has no outside halo"
+                        );
+                    }
+                    if signed > 0.0 {
+                        continue;
+                    }
+                    let u = (point.x - rect.x) / rect.width;
+                    let v = (point.y - rect.y) / rect.height;
+                    let gain = (0..3)
+                        .map(|c| images[mode][index + c] as i16 - images[0][index + c] as i16)
+                        .max()
+                        .unwrap()
+                        .max(0);
+                    let regions = [
+                        u < 0.4,
+                        u > 0.6,
+                        u < 0.18 && v < 0.24 && signed > -2.5,
+                        (u > 0.9 || v > 0.9) && signed > -2.5,
+                    ];
+                    for region in 0..4 {
+                        if regions[region] {
+                            sum[region] += f64::from(gain);
+                            count[region] += 1;
+                            peak[region] = peak[region].max(gain);
+                        }
+                    }
+                }
+            }
+            let mean: [f64; 4] = std::array::from_fn(|i| {
+                assert!(count[i] > 0);
+                sum[i] / count[i] as f64
+            });
+            contrast.push((mean, peak));
+            receipts.push(serde_json::json!({"scale":scale,"case":(["face-only","rim-only","combined","mirror-right"][mode-1]),"metric":"positive encoded RGB channel gain versus identical uncoated source; reference contrast, not monitor measurement","regions":["left face","right face","short upper-left edge","opposite right/bottom edge"],"mean_codes":mean,"peak_codes":peak,"sample_pixels":count}));
+        }
+        assert!(
+            contrast[2].0[0] > contrast[2].0[1],
+            "authored left source follows its side"
+        );
+        assert!(
+            contrast[3].0[1] > contrast[3].0[0],
+            "mirrored directions/centers/rotations move reflection to right"
+        );
+        assert!(
+            contrast[2].1[2] > contrast[2].1[3],
+            "upper-left glint is stronger than opposite edge"
+        );
+    }
+    std::fs::write(
+        directory.join("receipts.json"),
+        serde_json::to_vec_pretty(&receipts).unwrap(),
+    )
+    .unwrap();
+    println!(
+        "HAL_GLASS_SIDE_REFLECTION Metal1x/2x actual Lab/oracle/spatial evidence {}",
+        directory.display()
+    );
+}
+#[cfg(target_os = "macos")]
+#[test]
 fn glass_material_lab_temporal_build_and_metal_1x_2x() {
     use crate::core::scene::{ClipNode, GradientRectNode};
     use crate::renderer::batcher::PrimitiveData;

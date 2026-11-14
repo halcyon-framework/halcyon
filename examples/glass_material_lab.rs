@@ -88,8 +88,16 @@ enum K {
     Diffuse,
     Specular,
     Uplift,
+    Rot0,
+    LightR0,
+    LightG0,
+    LightB0,
+    Rot1,
+    LightR1,
+    LightG1,
+    LightB1,
 }
-const COUNT: usize = K::Uplift as usize + 1;
+const COUNT: usize = K::LightB1 as usize + 1;
 struct Control {
     field: K,
     key: &'static str,
@@ -136,35 +144,35 @@ const CONTROLS: &[Control] = &[
     control!(TintB, "Tint linear blue", 0.0, 1.0, 0.005, 0.06),
     control!(TintA, "Tint alpha [Frosted]", 0.0, 1.0, 0.01, 0.25),
     control!(Corner, "Corner radius", 0.0, 64.0, 0.5, 18.0),
-    control!(Width, "Coating bevel width", 0.0, 32.0, 0.25, 1.25),
-    control!(Slope, "Coating slope", 0.0, 0.98, 0.01, 0.9),
-    control!(Roughness, "Coating roughness", 0.04, 1.0, 0.01, 0.35),
-    control!(Reflectance, "Normal reflectance", 0.0, 1.0, 0.01, 0.1),
-    control!(Reflection, "Reflection strength", 0.0, 1.0, 0.01, 0.55),
-    control!(Rim, "Directed rim strength", 0.0, 1.0, 0.01, 0.7),
+    control!(Width, "Coating bevel width", 0.0, 32.0, 0.25, 1.75),
+    control!(Slope, "Coating slope", 0.0, 0.98, 0.01, 0.94),
+    control!(Roughness, "Coating roughness", 0.04, 1.0, 0.01, 0.28),
+    control!(Reflectance, "Normal reflectance", 0.0, 1.0, 0.01, 0.08),
+    control!(Reflection, "Reflection strength", 0.0, 1.0, 0.01, 0.90),
+    control!(Rim, "Directed rim strength", 0.0, 1.0, 0.01, 0.65),
     control!(RimFalloff, "Rim falloff", 1.0, 8.0, 0.1, 1.5),
     control!(ReflectionR, "Reflection red", 0.0, 1.0, 0.01, 1.0),
     control!(ReflectionG, "Reflection green", 0.0, 1.0, 0.01, 1.0),
     control!(ReflectionB, "Reflection blue", 0.0, 1.0, 0.01, 1.0),
     control!(ReflectionA, "Reflection alpha", 0.0, 1.0, 0.01, 1.0),
-    control!(RimR, "Rim red", 0.0, 1.0, 0.01, 0.8),
-    control!(RimG, "Rim green", 0.0, 1.0, 0.01, 0.9),
+    control!(RimR, "Rim red", 0.0, 1.0, 0.01, 1.0),
+    control!(RimG, "Rim green", 0.0, 1.0, 0.01, 1.0),
     control!(RimB, "Rim blue", 0.0, 1.0, 0.01, 1.0),
     control!(RimA, "Rim alpha", 0.0, 1.0, 0.01, 1.0),
-    control!(Az0, "Light 1 azimuth", -180.0, 180.0, 0.0, -126.8699),
-    control!(Elev0, "Light 1 elevation", 1.0, 90.0, 0.0, 60.0),
-    control!(Strength0, "Light 1 intensity", 0.0, 1.0, 0.01, 0.85),
-    control!(Cx0, "Light 1 center X", 0.0, 1.0, 0.01, 0.25),
-    control!(Cy0, "Light 1 center Y", 0.0, 1.0, 0.01, 0.15),
-    control!(Rx0, "Light 1 radius X", 0.02, 2.0, 0.01, 1.0),
-    control!(Ry0, "Light 1 radius Y", 0.02, 2.0, 0.01, 0.65),
-    control!(Az1, "Light 2 azimuth", -180.0, 180.0, 0.0, 53.1301),
-    control!(Elev1, "Light 2 elevation", 1.0, 90.0, 0.0, 60.0),
-    control!(Strength1, "Light 2 intensity", 0.0, 1.0, 0.01, 0.25),
-    control!(Cx1, "Light 2 center X", 0.0, 1.0, 0.01, 0.75),
-    control!(Cy1, "Light 2 center Y", 0.0, 1.0, 0.01, 0.85),
-    control!(Rx1, "Light 2 radius X", 0.02, 2.0, 0.01, 0.8),
-    control!(Ry1, "Light 2 radius Y", 0.02, 2.0, 0.01, 0.8),
+    control!(Az0, "Light 1 azimuth", -180.0, 180.0, 0.0, -135.0),
+    control!(Elev0, "Light 1 elevation", 1.0, 90.0, 0.0, 75.0),
+    control!(Strength0, "Light 1 intensity", 0.0, 1.0, 0.01, 0.95),
+    control!(Cx0, "Light 1 center X", 0.0, 1.0, 0.01, 0.16),
+    control!(Cy0, "Light 1 center Y", 0.0, 1.0, 0.01, 0.40),
+    control!(Rx0, "Light 1 radius X", 0.02, 2.0, 0.01, 0.13),
+    control!(Ry0, "Light 1 radius Y", 0.02, 2.0, 0.01, 0.70),
+    control!(Az1, "Light 2 azimuth", -180.0, 180.0, 0.0, -135.0),
+    control!(Elev1, "Light 2 elevation", 1.0, 90.0, 0.0, 25.0),
+    control!(Strength1, "Light 2 intensity", 0.0, 1.0, 0.01, 0.85),
+    control!(Cx1, "Light 2 center X", 0.0, 1.0, 0.01, 0.06),
+    control!(Cy1, "Light 2 center Y", 0.0, 1.0, 0.01, 0.10),
+    control!(Rx1, "Light 2 radius X", 0.02, 2.0, 0.01, 0.11),
+    control!(Ry1, "Light 2 radius Y", 0.02, 2.0, 0.01, 0.16),
     control!(Grain, "Grain reference codes", 0.0, 8.0, 0.1, 0.6),
     control!(Scale, "Grain scale (target px)", 0.75, 3.0, 0.05, 1.5),
     control!(Face, "Emission face", 0.0, 1.0, 0.005, 0.025),
@@ -200,6 +208,14 @@ const CONTROLS: &[Control] = &[
     control!(Diffuse, "Diffuse [Smoked]", 0.0, 1.0, 0.01, 0.5),
     control!(Specular, "Specular [Smoked]", 0.0, 1.0, 0.01, 0.5),
     control!(Uplift, "Interior uplift [Smoked]", 0.0, 0.25, 0.005, 0.2),
+    control!(Rot0, "Light 1 rotation", -180.0, 180.0, 1.0, -20.0),
+    control!(LightR0, "Light 1 linear red", 0.0, 1.0, 0.01, 1.0),
+    control!(LightG0, "Light 1 linear green", 0.0, 1.0, 0.01, 1.0),
+    control!(LightB0, "Light 1 linear blue", 0.0, 1.0, 0.01, 1.0),
+    control!(Rot1, "Light 2 rotation", -180.0, 180.0, 1.0, -20.0),
+    control!(LightR1, "Light 2 linear red", 0.0, 1.0, 0.01, 1.0),
+    control!(LightG1, "Light 2 linear green", 0.0, 1.0, 0.01, 1.0),
+    control!(LightB1, "Light 2 linear blue", 0.0, 1.0, 0.01, 1.0),
 ];
 #[derive(Clone, Debug, PartialEq)]
 struct Request {
@@ -235,19 +251,27 @@ impl Request {
             return Err("Select a background".into());
         }
         let v = |k| self.get(k);
-        let light = |az: K, el: K, strength: K, cx: K, cy: K, rx: K, ry: K| {
-            let az = v(az).to_radians();
-            let el = v(el).to_radians();
-            AnalyticSurfaceLight::try_new(
-                [az.cos() * el.cos(), az.sin() * el.cos(), el.sin()],
-                Color::WHITE,
-                v(strength),
-                Point::new(v(cx), v(cy)),
-                Point::new(v(rx), v(ry)),
-                Point::new(1.0, 0.0),
-            )
-            .map_err(|e| e.to_string())
-        };
+        let light =
+            |az: K, el: K, strength: K, cx: K, cy: K, rx: K, ry: K, rotation: K, rgb: [K; 3]| {
+                let az = v(az).to_radians();
+                let el = v(el).to_radians();
+                let degrees = v(rotation);
+                if !degrees.is_finite() || !(-180.0..=180.0).contains(&degrees) {
+                    return Err(
+                        "Light rotation must be finite and within [-180,180] degrees".to_owned(),
+                    );
+                }
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                AnalyticSurfaceLight::try_new(
+                    [az.cos() * el.cos(), az.sin() * el.cos(), el.sin()],
+                    Color::from_linear(v(rgb[0]), v(rgb[1]), v(rgb[2]), 1.0),
+                    v(strength),
+                    Point::new(v(cx), v(cy)),
+                    Point::new(v(rx), v(ry)),
+                    Point::new(cos, sin),
+                )
+                .map_err(|e| e.to_string())
+            };
         let lights = [
             light(
                 K::Az0,
@@ -257,6 +281,8 @@ impl Request {
                 K::Cy0,
                 K::Rx0,
                 K::Ry0,
+                K::Rot0,
+                [K::LightR0, K::LightG0, K::LightB0],
             )?,
             light(
                 K::Az1,
@@ -266,6 +292,8 @@ impl Request {
                 K::Cy1,
                 K::Rx1,
                 K::Ry1,
+                K::Rot1,
+                [K::LightR1, K::LightG1, K::LightB1],
             )?,
         ];
         let optics = if self.coating {
@@ -1000,7 +1028,7 @@ impl StatusView {
                 self.value.request.get(c.field)
             ));
         }
-        words.push_str("Light RGB=(1,1,1), rotations=(1,0); grain seed=387. ");
+        words.push_str("grain seed=387. ");
         words.push_str(&format!("Checked={:?}", self.value.checked));
         let mut line = String::new();
         for word in words.split_whitespace() {
@@ -1487,6 +1515,13 @@ pub(crate) mod tests {
             }
         }
         fn frame(&mut self, millis: u64) -> SceneGraph {
+            self.frame_with_text(millis, None)
+        }
+        fn frame_with_text(
+            &mut self,
+            millis: u64,
+            text: Option<&mut dyn lab_framework::core::text_engine::TextEngine>,
+        ) -> SceneGraph {
             let timing = self
                 .ticker
                 .begin_frame_at(self.start + Duration::from_millis(millis));
@@ -1497,7 +1532,7 @@ pub(crate) mod tests {
                 self.root,
                 Constraints::tight(Size::new(1280.0, 820.0)),
                 &self.app.theme,
-                &mut self.text,
+                text.unwrap_or(&mut self.text),
                 &self.icons,
                 self.ticker.frame_time_ms(timing.now),
                 timing.dt.as_secs_f32(),
@@ -1893,5 +1928,494 @@ pub(crate) mod tests {
                 assert!(!f.tree.any_widget_needs_animation());
             }
         }
+    }
+
+    fn frosted(material: &Material) -> &FrostedGlassAppearance {
+        match material {
+            Material::Frosted(value) => value,
+            _ => panic!("selected editable Frosted material"),
+        }
+    }
+
+    pub(crate) struct SideReflectionScene {
+        pub scene: SceneGraph,
+        pub prefix: SceneGraph,
+        pub foreground_scene: SceneGraph,
+        pub rect: RectF,
+        pub corners: RoundedCorners,
+        pub appearance: FrostedGlassAppearance,
+        pub foreground: Vec<RectF>,
+    }
+
+    /// The existing Lab, checked Binder publication, canonical cell clip and
+    /// actual renderer's admitted text engine supply this focused comparison.
+    pub(crate) fn side_reflection_scene(
+        mode: usize,
+        text: &mut dyn lab_framework::core::text_engine::TextEngine,
+    ) -> SideReflectionScene {
+        let mut f = Fixture::new();
+        f.frame_with_text(0, Some(text));
+        let writer = f.lab.binder.writer();
+        match mode {
+            0 => writer.set_bool(writer.intern("coating"), false),
+            1 => writer.set_f32(writer.intern("Rim"), 0.0),
+            2 => writer.set_f32(writer.intern("Reflection"), 0.0),
+            3 => {}
+            4 => {
+                for (key, value) in [
+                    ("Az0", -45.0),
+                    ("Az1", -45.0),
+                    ("Cx0", 1.0 - f.lab.request.get(K::Cx0)),
+                    ("Cx1", 1.0 - f.lab.request.get(K::Cx1)),
+                    ("Rot0", 20.0),
+                    ("Rot1", 20.0),
+                ] {
+                    writer.set_f32(writer.intern(key), value);
+                }
+            }
+            5 => {
+                for key in [
+                    "LightR0", "LightG0", "LightB0", "LightR1", "LightG1", "LightB1",
+                ] {
+                    writer.set_f32(writer.intern(key), 0.0);
+                }
+            }
+            _ => panic!("unknown authored comparison"),
+        }
+        f.flush();
+        f.lab.update(&mut f.tree);
+        let scene = f.frame_with_text(12000, Some(text));
+        let cell = f.tree.get_absolute_paint_rect(f.cells()[5]).unwrap();
+        let mut clip = None;
+        let canvas = f.tree.get_absolute_paint_rect(f.canvas).unwrap();
+        let mut canvas_background = None;
+        walk(
+            &scene.root,
+            &mut Vec::new(),
+            (0.0, 0.0),
+            &mut |node, _, inherited| {
+                if let SceneNode::Clip(value) = node {
+                    if translate(value.rect, inherited) == cell {
+                        assert!(clip.is_none());
+                        clip = Some((value.clone(), inherited));
+                    }
+                }
+                if let SceneNode::Rect(value) = node {
+                    if value.z_index == 0 && translate(value.rect, inherited) == canvas {
+                        assert!(canvas_background.is_none());
+                        canvas_background = Some((node.clone(), inherited));
+                    }
+                }
+            },
+        );
+        let (clip, inherited) = clip.expect("actual editable traversal clip");
+        let offset = (cell.x - 16.0 - inherited.0, cell.y - 16.0 - inherited.1);
+        let mut appearance = None;
+        let mut foreground = Vec::new();
+        walk(
+            &clip.children,
+            &mut Vec::new(),
+            (0.0, 0.0),
+            &mut |node, _, inner| match node {
+                SceneNode::FrostedGlass(value) => {
+                    assert!(appearance.is_none());
+                    appearance = Some((
+                        translate(value.rect(), (inner.0 - offset.0, inner.1 - offset.1)),
+                        value.corners(),
+                        value.appearance().clone(),
+                    ));
+                }
+                SceneNode::Text(value) if value.z_index >= 100 => {
+                    let run = text
+                        .shape_bound_text(
+                            &value.text,
+                            value.font_size,
+                            value.binding.as_ref().expect("actual current font binding"),
+                        )
+                        .unwrap();
+                    foreground.push(RectF::new(
+                        value.position.x + inner.0 - offset.0 - 1.0,
+                        value.position.y + inner.1 - offset.1 - 1.0,
+                        run.width + 2.0,
+                        run.height + 2.0,
+                    ));
+                }
+                _ => {}
+            },
+        );
+        fn lower(nodes: &[SceneNode]) -> Vec<SceneNode> {
+            nodes
+                .iter()
+                .filter_map(|node| {
+                    let mut node = node.clone();
+                    match &mut node {
+                        SceneNode::FrostedGlass(_) => return None,
+                        SceneNode::Text(value) if value.z_index >= 100 => return None,
+                        SceneNode::RetainedFragment(value) => {
+                            value.children = lower(&value.children).into()
+                        }
+                        SceneNode::Clip(value) => value.children = lower(&value.children),
+                        SceneNode::Scroll(value) => value.children = lower(&value.children),
+                        SceneNode::Layer(value) => value.children = lower(&value.children),
+                        _ => {}
+                    }
+                    Some(node)
+                })
+                .collect()
+        }
+        fn foreground_only(nodes: &[SceneNode]) -> Vec<SceneNode> {
+            nodes
+                .iter()
+                .filter_map(|node| {
+                    let mut node = node.clone();
+                    match &mut node {
+                        SceneNode::Text(value) if value.z_index >= 100 => {}
+                        SceneNode::RetainedFragment(value) => {
+                            value.children = foreground_only(&value.children).into()
+                        }
+                        SceneNode::Clip(value) => value.children = foreground_only(&value.children),
+                        SceneNode::Scroll(value) => {
+                            value.children = foreground_only(&value.children)
+                        }
+                        SceneNode::Layer(value) => {
+                            value.children = foreground_only(&value.children)
+                        }
+                        _ => return None,
+                    }
+                    Some(node)
+                })
+                .collect()
+        }
+        let mut full = SceneGraph::new();
+        full.clear_color = scene.clear_color;
+        let (canvas_background, canvas_inherited) =
+            canvas_background.expect("actual Canvas lower-source fill outside the cell");
+        full.root = vec![
+            SceneNode::Scroll(lab_framework::core::scene::ScrollNode {
+                offset: (
+                    cell.x - 16.0 - canvas_inherited.0,
+                    cell.y - 16.0 - canvas_inherited.1,
+                ),
+                children: vec![canvas_background],
+                key: None,
+            }),
+            SceneNode::Scroll(lab_framework::core::scene::ScrollNode {
+                offset,
+                children: vec![SceneNode::Clip(clip)],
+                key: None,
+            }),
+        ];
+        let mut prefix = full.clone();
+        prefix.root = lower(&full.root);
+        let mut foreground_scene = full.clone();
+        foreground_scene.clear_color = Color::TRANSPARENT.into();
+        foreground_scene.root = foreground_only(&full.root);
+        let (rect, corners, appearance) = appearance.unwrap();
+        assert_eq!(
+            rect,
+            face(RectF::new(16.0, 16.0, cell.width, cell.height)),
+            "actual scopes project into the test surface exactly once"
+        );
+        assert!(appearance.surface_emission().is_none());
+        assert_eq!(f.lab.request.values.len(), 67);
+        SideReflectionScene {
+            scene: full,
+            prefix,
+            foreground_scene,
+            rect,
+            corners,
+            appearance,
+            foreground,
+        }
+    }
+
+    #[test]
+    fn glass_material_lab_authored_sources_and_all_67_controls_are_checked() {
+        assert_eq!(COUNT, 67);
+        assert_eq!(
+            (
+                K::Blur as usize,
+                K::Uplift as usize,
+                K::Rot0 as usize,
+                K::LightB1 as usize
+            ),
+            (0, 58, 59, 66)
+        );
+        assert_eq!(CONTROLS.len(), COUNT);
+        for (index, control) in CONTROLS.iter().enumerate() {
+            assert_eq!(control.field as usize, index);
+            assert!(control.min <= control.initial && control.initial <= control.max);
+        }
+        for control in &CONTROLS[59..] {
+            let rotation = matches!(control.field, K::Rot0 | K::Rot1);
+            assert_eq!(
+                (control.min, control.max, control.step, control.initial),
+                if rotation {
+                    (-180.0, 180.0, 1.0, -20.0)
+                } else {
+                    (0.0, 1.0, 0.01, 1.0)
+                }
+            );
+        }
+        let initial = Request::initial();
+        let material = initial.checked().unwrap();
+        let glass = frosted(&material);
+        assert_eq!(
+            (
+                glass.sigma_logical(),
+                glass.transmission(),
+                glass.coverage_opacity(),
+                glass.refraction_logical()
+            ),
+            (9.0, 0.94, 1.0, 0.0)
+        );
+        assert!(glass.surface_emission().is_none());
+        let optics = glass.glass_optics().unwrap();
+        let p = optics.parameters();
+        assert_eq!(
+            (
+                p.bevel_width,
+                p.bevel_slope,
+                p.roughness,
+                p.normal_reflectance,
+                p.reflection_strength,
+                p.rim_strength,
+                p.rim_falloff
+            ),
+            (1.75, 0.94, 0.28, 0.08, 0.9, 0.65, 1.5)
+        );
+        assert_eq!(
+            (optics.reflection_tint(), optics.rim_tint()),
+            (Color::WHITE, Color::WHITE)
+        );
+        for (index, (elevation, strength, center, radii)) in [
+            (75.0_f32, 0.95, (0.16, 0.4), (0.13, 0.7)),
+            (25.0, 0.85, (0.06, 0.1), (0.11, 0.16)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let light = optics.lights()[index];
+            let az = (-135.0_f32).to_radians();
+            let el = elevation.to_radians();
+            for (a, b) in light.direction().into_iter().zip([
+                az.cos() * el.cos(),
+                az.sin() * el.cos(),
+                el.sin(),
+            ]) {
+                assert!((a - b).abs() < 1e-6);
+            }
+            assert_eq!(
+                (
+                    light.color(),
+                    light.strength(),
+                    light.center_uv(),
+                    light.radii_uv()
+                ),
+                (
+                    Color::WHITE,
+                    strength,
+                    Point::new(center.0, center.1),
+                    Point::new(radii.0, radii.1)
+                )
+            );
+            let rotation = light.rotation_cos_sin();
+            assert!((rotation.x - (-20.0_f32).to_radians().cos()).abs() < 1e-6);
+            assert!((rotation.y - (-20.0_f32).to_radians().sin()).abs() < 1e-6);
+        }
+        for field in [
+            K::Rot0,
+            K::Rot1,
+            K::LightR0,
+            K::LightG0,
+            K::LightB0,
+            K::LightR1,
+            K::LightG1,
+            K::LightB1,
+        ] {
+            for value in [
+                f32::NAN,
+                f32::INFINITY,
+                if matches!(field, K::Rot0 | K::Rot1) {
+                    181.0
+                } else {
+                    1.01
+                },
+                if matches!(field, K::Rot0 | K::Rot1) {
+                    -181.0
+                } else {
+                    -0.01
+                },
+            ] {
+                let mut request = initial.clone();
+                request.values[field as usize] = value;
+                assert!(request.checked().is_err());
+            }
+        }
+        for (field, value) in [(K::Reflection, 0.0), (K::Rim, 0.0)] {
+            let mut request = initial.clone();
+            request.values[field as usize] = value;
+            let changed = request.checked().unwrap();
+            let changed = frosted(&changed);
+            assert_eq!(
+                (
+                    changed.sigma_logical(),
+                    changed.transmission(),
+                    changed.tint(),
+                    changed.micrograin()
+                ),
+                (
+                    glass.sigma_logical(),
+                    glass.transmission(),
+                    glass.tint(),
+                    glass.micrograin()
+                )
+            );
+            let p = changed.glass_optics().unwrap().parameters();
+            assert_eq!(
+                (p.reflection_strength, p.rim_strength),
+                if matches!(field, K::Reflection) {
+                    (0.0, 0.65)
+                } else {
+                    (0.9, 0.0)
+                }
+            );
+        }
+        let mut black = initial.clone();
+        for field in [K::LightR0, K::LightG0, K::LightB0] {
+            black.values[field as usize] = 0.0;
+        }
+        assert_eq!(
+            frosted(&black.checked().unwrap())
+                .glass_optics()
+                .unwrap()
+                .lights()[0]
+                .color(),
+            Color::from_linear(0.0, 0.0, 0.0, 1.0)
+        );
+        for field in [K::LightR1, K::LightG1, K::LightB1] {
+            black.values[field as usize] = 0.0;
+        }
+        assert!(
+            frosted(&black.checked().unwrap())
+                .glass_optics()
+                .unwrap()
+                .lights()
+                .iter()
+                .all(|light| light.color() == Color::from_linear(0.0, 0.0, 0.0, 1.0))
+        );
+    }
+
+    #[test]
+    fn glass_material_lab_source_controls_publish_without_rebuild_or_fixed_changes() {
+        let mut f = Fixture::new();
+        f.frame(0);
+        f.frame(12000);
+        let cells = f.cells();
+        let backgrounds = f.backgrounds();
+        let editable = f.tree.find_by_id(f.lab.preview.unwrap()).unwrap();
+        let status = f.tree.find_by_id(f.lab.status.unwrap()).unwrap();
+        let geometry = cells
+            .iter()
+            .chain(backgrounds.iter())
+            .chain([&editable, &status])
+            .map(|&node| {
+                (
+                    node,
+                    f.tree.node(node).unwrap().id(),
+                    f.tree.get_absolute_paint_rect(node),
+                )
+            })
+            .collect::<Vec<_>>();
+        let fixed = (0..5)
+            .map(|i| f.material(i).checked.clone())
+            .collect::<Vec<_>>();
+        for (index, (field, value)) in [
+            (K::Rot0, 37.0),
+            (K::LightR0, 0.17),
+            (K::LightG0, 0.27),
+            (K::LightB0, 0.43),
+            (K::Rot1, -63.0),
+            (K::LightR1, 0.31),
+            (K::LightG1, 0.62),
+            (K::LightB1, 0.83),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let before = f.material(5).checked.clone();
+            let writer = f.lab.binder.writer();
+            let key = CONTROLS[field as usize].key;
+            writer.set_f32(writer.intern(key), value);
+            f.flush();
+            assert!(f.lab.pending.as_ref().unwrap().checked.is_ok());
+            f.lab.update(&mut f.tree);
+            assert_ne!(f.material(5).checked, before);
+            assert!(f.tree.node(editable).unwrap().dirty_paint);
+            assert!(f.tree.node(status).unwrap().dirty_paint);
+            assert!(!f.tree.node(editable).unwrap().dirty_layout);
+            for &node in &backgrounds {
+                assert!(!f.tree.node(node).unwrap().dirty_paint);
+            }
+            for (i, expected) in fixed.iter().enumerate() {
+                assert_eq!(&f.material(i).checked, expected);
+                assert!(
+                    !f.tree
+                        .node(f.tree.children(cells[i])[1])
+                        .unwrap()
+                        .dirty_paint
+                );
+            }
+            let checked = f.material(5).checked.as_ref().unwrap();
+            let lights = frosted(checked).glass_optics().unwrap().lights();
+            let source = if (field as usize) < K::Rot1 as usize {
+                0
+            } else {
+                1
+            };
+            match field {
+                K::Rot0 | K::Rot1 => {
+                    let rotation = lights[source].rotation_cos_sin();
+                    assert!((rotation.x - value.to_radians().cos()).abs() < 1e-6);
+                    assert!((rotation.y - value.to_radians().sin()).abs() < 1e-6);
+                }
+                K::LightR0 | K::LightR1 => assert_eq!(lights[source].color().r, value),
+                K::LightG0 | K::LightG1 => assert_eq!(lights[source].color().g, value),
+                _ => assert_eq!(lights[source].color().b, value),
+            }
+            f.frame(12016 + index as u64 * 16);
+            assert_eq!(
+                geometry,
+                cells
+                    .iter()
+                    .chain(backgrounds.iter())
+                    .chain([&editable, &status])
+                    .map(|&node| (
+                        node,
+                        f.tree.node(node).unwrap().id(),
+                        f.tree.get_absolute_paint_rect(node)
+                    ))
+                    .collect::<Vec<_>>()
+            );
+            writer.set_f32(writer.intern(key), value);
+            f.flush();
+            f.lab.update(&mut f.tree);
+            assert!(f.lab.pending.is_none());
+            assert!(!f.tree.node(f.root).unwrap().dirty_composition);
+            assert!(!f.lab.take_rebuild_flag());
+        }
+        let status = f
+            .tree
+            .node(status)
+            .unwrap()
+            .widget()
+            .as_any()
+            .downcast_ref::<StatusView>()
+            .unwrap();
+        let text = status.snapshot.join(" ");
+        for control in &CONTROLS[59..] {
+            assert!(text.contains(control.key));
+        }
+        assert!(!text.contains("rotations=(1,0)"));
     }
 }
