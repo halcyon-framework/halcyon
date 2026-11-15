@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Local Web Showcase** — Reuse the canonical Showcase screen and tabs in a separate 780×900 browser example, with loopback-only hosting and explicit native-worker/metrics limitations.
+
 - **Release target validation** — Use the ordinary render-target registration query for Frosted Glass admission, preserving `TargetUnavailable` refusal without calling a debug-only registry helper in release builds.
 
 - **App-owned F12 outlines (HAL354 §10)** — Keep diagnostic outlines within their AppContext and invalidate retained paint only when the value changes. Preserve clean ON/OFF fragments, original outline geometry and F12 routing. Replace the unscoped module toggle/query with `AppContext::set_debug_outlines_enabled` and `AppContext::debug_outlines_enabled`.

@@ -21,7 +21,7 @@ use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::*;
 use halcyon::widgets::console::{Console, ConsoleLevel, ConsoleLine, ConsoleSpan, ConsoleStyle};
 use halcyon::widgets::scroll_area::ScrollArea;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 impl ShowcaseScreen {
     /// SplitMix-style LCG for deterministic demo data (mirrors the standalone

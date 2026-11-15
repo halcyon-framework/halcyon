@@ -101,6 +101,11 @@ name = "web_local_probe"
 path = "examples/web_local_probe.rs"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "web_showcase"
+path = "examples/web_showcase.rs"
+crate-type = ["cdylib"]
+
 # Native integration fixtures use process/system APIs and the test harness.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 halcyon = { path = ".", features = ["test-harness"] }

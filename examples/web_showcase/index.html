@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcyon — Web Showcase</title>
+<style>
+html, body { margin: 0; min-width: 780px; min-height: 900px; background: #e8e8e8; }
+canvas { display: block; width: 780px !important; height: 900px !important; }
+#boot-error { box-sizing: border-box; width: 780px; margin: 0; padding: 12px; overflow: auto; white-space: pre-wrap; color: #900; background: white; }
+</style>
+<body>
+<pre id="boot-error" hidden></pre>
+<script type="module">
+const failure = error => {
+    const output = document.getElementById('boot-error');
+    if (!output.textContent) output.textContent = String(error?.stack ?? error);
+    output.hidden = false;
+    console.error(error);
+};
+addEventListener('unhandledrejection', event => failure(event.reason));
+addEventListener('error', event => failure(event.error ?? event.message));
+// Host geometry only: no widget state, event handling or render scheduling.
+const canvasAdded = new MutationObserver(() => {
+    const canvas = document.querySelector('canvas');
+    if (!canvas) return;
+    canvasAdded.disconnect();
+    new ResizeObserver(() => {
+        const rect = canvas.getBoundingClientRect();
+        document.title = `Halcyon — Web Showcase | DPR ${devicePixelRatio} | CSS ${rect.width}×${rect.height} | backing ${canvas.width}×${canvas.height} | viewport ${innerWidth}×${innerHeight}`;
+    }).observe(canvas);
+});
+canvasAdded.observe(document.body, { childList: true });
+try {
+    if (!navigator.gpu) throw new Error('WebGPU is unavailable in this browser.');
+    const { default: init } = await import('./halcyon_showcase.js');
+    await init();
+} catch (error) {
+    failure(error);
+}
+</script>
+</body>
+</html>

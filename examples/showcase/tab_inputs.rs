@@ -47,10 +47,10 @@ use halcyon::widgets::{ControlAlignmentGroup, ControlCaption};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use super::*;
-use crate::tip::Tip;
+use super::tip::Tip;
 
 fn schedule_point_available(value: DateTimeValue) -> bool {
     let seconds = value.time.hour as u32 * 3600

@@ -39,7 +39,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 mod menu;
 mod tab_console;
@@ -541,6 +541,7 @@ struct ProcSample {
     ready: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn_proc_sampler(shared: Arc<Mutex<ProcSample>>) {
     std::thread::spawn(move || {
         use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
@@ -574,11 +575,17 @@ fn spawn_proc_sampler(shared: Arc<Mutex<ProcSample>>) {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn proc_status_text(metrics: &Mutex<ProcSample>) -> String {
     match metrics.lock() {
         Ok(s) if s.ready => format!("CPU {:>5.1}% · {:>4.0} MB", s.cpu, s.mem_mb),
         _ => "CPU --% · -- MB".to_string(),
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn proc_status_text(_metrics: &Mutex<ProcSample>) -> String {
+    "Process CPU/MEM unavailable in browser".to_string()
 }
 
 // ─── LiveStat (status-bar live metric) ───────────────────
@@ -736,6 +743,7 @@ struct ShowcaseScreen {
 impl ShowcaseScreen {
     fn new() -> Self {
         let proc_metrics = Arc::new(Mutex::new(ProcSample::default()));
+        #[cfg(not(target_arch = "wasm32"))]
         spawn_proc_sampler(proc_metrics.clone());
         Self {
             placeholder: Label::new(""),
@@ -1144,9 +1152,23 @@ impl Screen for ShowcaseScreen {
             Section::ListView => self.build_list_view(cx, content_node),
             Section::EventLog => self.build_event_log(cx, content_node),
             Section::Console => self.build_console(cx, content_node),
+            #[cfg(not(target_arch = "wasm32"))]
             Section::Plot => self.build_plot(cx, content_node),
+            #[cfg(not(target_arch = "wasm32"))]
             Section::PlotQuad => self.build_plot_quad(cx, content_node),
+            #[cfg(not(target_arch = "wasm32"))]
             Section::PlotDashboard => self.build_plot_dashboard(cx, content_node),
+            #[cfg(target_arch = "wasm32")]
+            Section::Plot | Section::PlotQuad | Section::PlotDashboard => {
+                cx.tree.add_child(
+                    content_node,
+                    Box::new(Label::new(
+                        "Plot rendering is unavailable in this browser: the current PlotRenderPool requires native worker threads.",
+                    )),
+                    None,
+                    0,
+                );
+            }
             Section::OrderBook => self.build_order_book(cx, content_node),
             Section::Workbench => self.build_workbench(cx, content_node),
             Section::NodeGraph => self.build_node_graph(cx, content_node),
@@ -1740,4 +1762,10 @@ fn main() {
         screen
     };
     app.run(screen);
+}
+
+/// Browser entry for the same Showcase composition and default configuration.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn run_web_showcase() {
+    App::new(showcase_app_config(std::iter::empty())).run(ShowcaseScreen::new());
 }

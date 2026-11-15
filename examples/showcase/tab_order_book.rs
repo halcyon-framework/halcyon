@@ -19,6 +19,7 @@ use super::*;
 // `(r - 0.5) * 0.15` that forced delta <= 0 and every quantity decayed to the
 // 0.005 floor, flatlining the book. `rng >> 32` makes r span [0, 1) so the delta
 // is symmetric and the feed stays live indefinitely.
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn_book_ticker(
     tx: crossbeam_channel::Sender<OrderBookUpdate>,
     mid_price: f64,
@@ -163,7 +164,20 @@ impl ShowcaseScreen {
         let (order_book, update_tx) = order_book.with_update_channel();
 
         // Detached live feed; exits when the OrderBook is dropped on tab switch.
+        #[cfg(not(target_arch = "wasm32"))]
         let _ = spawn_book_ticker(update_tx, mid);
+        #[cfg(target_arch = "wasm32")]
+        {
+            drop(update_tx);
+            cx.tree.add_child(
+                parent,
+                Box::new(Label::new(
+                    "Initial book only: the mock live feed requires native worker threads.",
+                )),
+                None,
+                0,
+            );
+        }
 
         // Wire tree: OrderBook -> ScrollArea -> OrderBookBody, filling the tab.
         let ob_id = cx.tree.add_child(parent, Box::new(order_book), None, 0);

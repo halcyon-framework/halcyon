@@ -1,0 +1,55 @@
+# Halcyon Web Showcase
+
+This is the existing `examples/showcase/main.rs` and its original tabs, hosted
+by the ordinary Halcyon browser App. HTML only loads WASM and sizes the canvas;
+all controls, text, borders and shadows are Halcyon GPU output.
+
+The default is the native Showcase's light theme, default density, UiScale 1.0
+and a **780 × 900 CSS-pixel** canvas. The browser supplies DPR and backing size.
+The document scrolls on a smaller display. Error diagnostics occupy normal
+document space; the first error is preserved there and all errors reach the
+console. Warnings and normal frame receipts do not cover the widgets.
+The page title reports passively observed DPR, CSS canvas size, backing pixels
+and browser viewport; it does not read or drive Halcyon widget state.
+
+## Build and serve locally
+
+From the Halcyon source root, use CMake, the installed WASM target and wasm-bindgen 0.2.116 on PATH.
+The historical build was locked and offline.
+
+```sh
+CMAKE=cmake cargo build -p halcyon --offline --locked --target wasm32-unknown-unknown --target-dir target --example web_showcase
+mkdir -p target/web-showcase
+wasm-bindgen --target web --out-dir target/web-showcase --out-name halcyon_showcase target/wasm32-unknown-unknown/debug/examples/web_showcase.wasm
+cp examples/web_showcase/index.html target/web-showcase/index.html
+python3 examples/web_showcase/serve.py
+```
+
+Open **http://127.0.0.1:8788/** in Safari. The host binds only `127.0.0.1`, refuses
+an occupied port, and sends `Cache-Control: no-store`. Stop this host with Ctrl+C.
+The independent original probe at port 8787 is unaffected.
+
+## Platform boundaries
+
+- Native macOS uses SystemUI/CoreText; WASM uses embedded Inter and Glyphon/Swash.
+  The shared shaping engine does not make these fonts or rasterizers identical.
+- All 17 tab entries remain. Plot, Plot x4 and Plot x20 explicitly report their
+  existing native `PlotRenderPool` worker requirement instead of starting
+  unsupported browser threads. No substitute plots or renderer are supplied.
+- Order Book shows its original initial book and explicitly reports that its
+  native mock feed is unavailable. Browser process CPU/memory metrics are also
+  reported unavailable. Native workers and metrics retain their original path.
+- Other sections use their original implementations. Compilation and tab
+  availability alone are not a claim that every browser service, 3D path, child
+  window or clipboard operation has been verified.
+- A Safari Viewport 3D observation reached an uncaptured WebGPU error and a Rust
+  abort. Browser 3D is not qualified by this example; reload to return to Inputs.
+  This example does not suppress the device error or change the 3D renderer.
+- Existing browser keyboard/Capture and clipboard limitations belong to the
+  framework adapter; this example does not override them.
+
+For a native comparison, run the original zero-argument `showcase` example with
+the same theme/density and a 780 × 900 logical client area. Compare equal physical
+scale without resampling; account for the different fonts separately from SDF
+Button material and input-surface chrome. The explicit SDF trial Button in Inputs
+is distinct from the ordinary default Button and from `shadow.wgsl` shadows.
