@@ -273,9 +273,11 @@ impl Projection {
             .zip(&short_sources)
             .all(|(glyph, source)| {
                 actual.next().is_some_and(|(other, other_source)| {
+                    // Each complete run's advances were verified above. Ink
+                    // identity uses the bound glyph and its actual position;
+                    // terminal kerning may change advance without moving ink.
                     source == other_source
-                        && (glyph.id, glyph.x, glyph.y, glyph.advance)
-                            == (other.id, other.x, other.y, other.advance)
+                        && (glyph.id, glyph.x, glyph.y) == (other.id, other.x, other.y)
                 })
             })
             && actual.next().is_none()

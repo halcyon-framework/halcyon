@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TextField Unicode end-edit retargeting** — Keep P6 motion when complete shaped runs preserve the same bound prefix glyphs and positions while terminal kerning changes their advances. Preserve exact source verification and canonical snapping for an incompatible contextual retarget.
+
 - **TextField no-op navigation** — Preserve an active caret-navigation transition on ordinary Delete at document end. Keep accepted deletions and verified repeats as snap boundaries; qualify repeated end-Space against the existing 55 ms P6 contract.
 
 - **Source-qualified TextField motion** — Remove the prototype ASCII, 32-byte and half-viewport presentation limits. Use complete shaped sources and actual visual cluster regions for contextual Unicode and RTL edits, preserving immediate text/history, the existing 55/65 ms and range timings, plain mode and native/browser ownership.

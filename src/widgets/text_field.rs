@@ -7673,6 +7673,44 @@ mod smooth_caret_tests {
     #[test]
     fn smooth_caret_unicode_and_empty_text_keep_immediate_cluster_editing() {
         let mut f = Fixture::new(true);
+        let short = f.text.shape("abcé", 14.0);
+        let long = f.text.shape("abcéa", 14.0);
+        assert_ne!(short.glyphs[3].advance, long.glyphs[3].advance);
+        assert!(
+            edit_projection::Projection::current_prefix_matches(
+                &short, &long, f.text.shaper(), 1.0,
+            ),
+            "same bound prefix ink despite kerning"
+        );
+        for invalid in [
+            {
+                let mut r = long.clone();
+                r.glyphs[3].advance += 1.0;
+                r
+            },
+            {
+                let mut r = long.clone();
+                r.glyphs[3].x += 1.0;
+                r
+            },
+            {
+                let mut r = long.clone();
+                r.glyphs[3].id += 1;
+                r
+            },
+            {
+                let mut r = long.clone();
+                r.binding = None;
+                r
+            },
+        ] {
+            assert!(
+                !edit_projection::Projection::current_prefix_matches(
+                    &short, &invalid, f.text.shaper(), 1.0,
+                ),
+                "both complete shapes stay verified"
+            );
+        }
         for (text, expected, cursor, now) in [
             ("é", "abcé", 5, 0.010),
             ("a", "abcéa", 6, 0.020),
@@ -7682,6 +7720,7 @@ mod smooth_caret_tests {
             assert_eq!(f.field().text(), expected);
             assert_eq!(f.field().state.cursor.pos, cursor);
             f.tick(now);
+            assert_eq!(f.field().smooth_caret.projection_refusal, None);
             assert!(
                 f.field().smooth_caret.handle.is_some(),
                 "HAL101 §13: complete supported Unicode end edits use P6"
@@ -7698,11 +7737,57 @@ mod smooth_caret_tests {
         assert_eq!(f.field().state.cursor.pos, 5);
         f.tick(0.050);
         assert!(f.field().smooth_caret.handle.is_some());
+        let previous = f.field().smooth_caret.boundary.as_ref().unwrap();
+        let source = previous.old_source.as_deref().unwrap().to_owned();
+        let prior_handle = f.field().smooth_caret.handle.unwrap();
+        assert_eq!(source, "abcéa");
+        let origin = f.text.shape(&source, 14.0);
+        let before_source = f.field().text().to_owned();
+        let before = f.text.shape(&before_source, 14.0);
         f.key_with_repeat(KeyCode::Backspace, Modifiers::default(), true);
         assert_eq!(f.field().text(), "abc");
         assert_eq!(f.field().state.cursor.pos, 3);
+        let current = f.text.shape("abc", 14.0);
+        let prior = edit_projection::Projection::build(
+            &origin,
+            &before,
+            before.text.len()..source.len(),
+            before.text.len()..before.text.len(),
+            f.text.shaper(),
+            1.0,
+        )
+        .unwrap();
+        let next = edit_projection::Projection::build(
+            &origin,
+            &current,
+            current.text.len()..source.len(),
+            current.text.len()..current.text.len(),
+            f.text.shaper(),
+            1.0,
+        )
+        .unwrap();
+        let ratio = (before.width - origin.width) / (current.width - origin.width);
+        assert!(edit_projection::Projection::current_prefix_matches(
+            &before,
+            &current,
+            f.text.shaper(),
+            1.0,
+        ));
+        assert!(
+            !next.retarget_geometry_matches(&prior, ratio),
+            "the prior old/current contextual split has no single-phase continuation"
+        );
         f.tick(0.060);
-        assert!(f.field().smooth_caret.handle.is_some());
+        assert_eq!(
+            f.field().smooth_caret.projection_refusal,
+            Some(edit_projection::Refusal::RetargetGeometry)
+        );
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(matches!(
+            f.harness.animation_context().sample::<f32>(prior_handle),
+            AnimationSample::Cancelled
+        ));
+        assert_eq!(f.painted_x(), f.canonical_x(), "qualified canonical snap");
         for _ in 0..3 {
             f.key(KeyCode::Backspace, Modifiers::default());
         }
