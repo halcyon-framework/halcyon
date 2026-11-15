@@ -1,5 +1,188 @@
 #![cfg(debug_assertions)]
 
+#[cfg(target_os = "macos")]
+#[test]
+fn u1_textfield_unicode_motion_real_metal_1x_2x() {
+    use crate::core::event::InteractionDomains;
+    use crate::core::text_engine::TextEngine;
+    use crate::widgets::text_field::TextField;
+    fn caret_rects(nodes: &[SceneNode], scale: f32, out: &mut Vec<RectF>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => for span in &text.backgrounds {
+                    out.push(RectF::new((text.position.x+span.x_offset)*scale,
+                        (text.position.y+span.y_offset)*scale, span.width*scale, span.height*scale));
+                },
+                SceneNode::Clip(c) => caret_rects(&c.children, scale, out),
+                SceneNode::RetainedFragment(f) => caret_rects(&f.children, scale, out),
+                _ => {},
+            }
+        }
+    }
+    fn frame(
+        renderer: &mut WgpuRenderer,
+        surface: SurfaceId,
+        tree: &mut WidgetTree,
+        root: crate::core::widget_tree::NodeId,
+        h: &mut RetainedSceneTestHarness,
+        domains: &InteractionDomains,
+        theme: &Theme,
+        now: f64,
+    ) -> SceneGraph {
+        h.advance_transition_time(now);
+        let target = renderer.custom_render_target_snapshot(surface).unwrap();
+        let result = h.frame_with_optional_custom_render_target(
+            tree,
+            root,
+            Constraints::tight(Size::new(360.0, 90.0)),
+            theme,
+            renderer.text_engine_mut(),
+            &builtin_registry(),
+            Some(target),
+            Some((domains, WindowId::PRIMARY)),
+        );
+        let mut scene = SceneBuilder::new();
+        scene.push_retained_fragment(result.scene_root.into());
+        scene.build()
+    }
+    let directory = std::path::PathBuf::from(format!(
+        "target/evidence/u1-motion/metal-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    for scale in [1.0_f32, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(360, 90, scale).expect("U1 requires actual Metal");
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        renderer.text_engine_mut().set_scale(scale);
+        for (case, prefix, append) in [
+            ("ascii", "Browser input", "!"),
+            ("cyrillic", "Привет", " мир"),
+            ("combining", "e", "\u{301}"),
+        ] {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let node =
+                tree.add_child(root, Box::new(TextField::new().with_text(prefix)), None, 0);
+            let owner = tree.node(node).unwrap().id;
+            let mut h = RetainedSceneTestHarness::new();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let theme = Theme::default();
+            frame(
+                &mut renderer,
+                surface,
+                &mut tree,
+                root,
+                &mut h,
+                &domains,
+                &theme,
+                0.0,
+            );
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            assert!(router.handle_engine_action(
+                &mut tree,
+                crate::runtime::actions::ActionId::ENTER_WIDGET,
+                Some(root),
+                domains.primary_state_mut(),
+                renderer.text_engine_mut(),
+                None
+            ));
+            let scene = frame(
+                &mut renderer,
+                surface,
+                &mut tree,
+                root,
+                &mut h,
+                &domains,
+                &theme,
+                0.002,
+            );
+            let before =
+                render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    text: append.into(),
+                    modifiers: Modifiers::default(),
+                },
+                Some(root),
+                renderer.text_engine_mut(),
+                Some(h.animation_context()),
+                domains.primary_state_mut(),
+                &mut BindingRegistry::new(),
+            );
+            let expected = format!("{prefix}{append}");
+            assert_eq!(
+                tree.node(node)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<TextField>()
+                    .unwrap()
+                    .text(),
+                expected
+            );
+            let run = renderer
+                .text_engine_mut()
+                .shape(&expected, theme.typography.font_size);
+            assert!(run.glyphs.iter().all(|g| g.id != 0));
+            let mut captures = vec![("before", before)];
+            let mut edge_regions = Vec::new();
+            caret_rects(&h.local_fragment(owner).unwrap(), scale, &mut edge_regions);
+            for (stage, time) in [
+                ("start", 0.010),
+                ("mid", 0.0375),
+                ("after", 0.080),
+                ("quiet", 0.090),
+            ] {
+                let scene = frame(
+                    &mut renderer,
+                    surface,
+                    &mut tree,
+                    root,
+                    &mut h,
+                    &domains,
+                    &theme,
+                    time,
+                );
+                if stage == "start" { caret_rects(&h.local_fragment(owner).unwrap(), scale, &mut edge_regions); }
+                captures.push((
+                    stage,
+                    render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale),
+                ));
+            }
+            let width = (360.0 * scale) as usize;
+            let height = (90.0 * scale) as usize;
+            for (stage, rgba) in &captures {
+                let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
+                for pixel in rgba.chunks_exact(4) {
+                    ppm.extend_from_slice(&pixel[..3]);
+                }
+                std::fs::write(directory.join(format!("{case}-{scale}x-{stage}.ppm")), ppm)
+                    .unwrap();
+            }
+            let changes: Vec<_> = captures[0].1.chunks_exact(4).zip(captures[1].1.chunks_exact(4))
+                .enumerate().filter_map(|(i, (a,b))| (a != b).then_some((i % width, i / width))).collect();
+            println!("U1 start comparison {case}/{scale}: pixels={} first={:?} captures={}",
+                changes.len(), changes.first(), directory.display());
+            assert!(changes.iter().all(|&(x,y)| edge_regions.iter().any(|r| {
+                (x+1) as f32 > r.x && (x as f32) < r.right()
+                    && (y+1) as f32 > r.y && (y as f32) < r.bottom()
+            })), "exact old glyph pixels outside the actual snapped caret/clip-edge footprint: {case}/{scale}; regions={edge_regions:?}");
+            assert!(captures[1].1 != captures[2].1, "real intermediate GPU pixels: {case}/{scale}");
+            assert!(captures[2].1 != captures[3].1, "settled canonical GPU pixels: {case}/{scale}");
+            assert!(captures[3].1 == captures[4].1, "quiet final pixels: {case}/{scale}");
+        }
+    }
+    println!("U1 original Metal captures: {}", directory.display());
+}
+
 use std::collections::HashMap;
 use std::sync::{
     Arc,

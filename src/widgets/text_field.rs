@@ -61,6 +61,8 @@ use crate::widgets::text_document::TextDocument;
 use crate::widgets::text_layout_cache::TextLayoutCache;
 use std::cell::Cell;
 
+mod edit_projection;
+
 const PASSWORD_MASK_TEXT: &str = "•";
 
 // ============================================================================
@@ -332,6 +334,7 @@ struct SmoothCaret {
     boundary: Option<CaretBoundary>,
     mask_boundary: Option<PasswordMaskBoundary>,
     range_origin: Option<SmoothCaretProjection>,
+    projection_refusal: Option<edit_projection::Refusal>,
 }
 
 // Password presentation never carries a document, String, TextBinding or glyph run.
@@ -374,6 +377,17 @@ struct CaretRange {
     new: std::ops::Range<usize>,
 }
 
+struct GeneralCaretEdit {
+    old: std::ops::Range<usize>,
+    new: std::ops::Range<usize>,
+    progress: f32,
+    travel: f32,
+    old_width: f32,
+    new_width: f32,
+    previous_width: Option<f32>,
+    sample_is_caret: bool,
+}
+
 // HAL-101 §8.4.2: owned source and scalar intent only, never shaped output.
 struct CaretBoundary {
     kind: CaretBoundaryKind,
@@ -385,6 +399,8 @@ struct CaretBoundary {
     metrics: [f32; 4],
     pending: bool,
     range: Option<CaretRange>,
+    source_caret_x: f32,
+    general: Option<GeneralCaretEdit>,
 }
 
 impl TextField {
@@ -1369,14 +1385,7 @@ impl TextField {
             return None;
         }
         let destination = self.smooth_destination()?;
-        if self.state.layout_cache.line_count() != 1
-            || !self
-                .state
-                .document
-                .text()
-                .bytes()
-                .all(|b| (0x20..=0x7e).contains(&b))
-        {
+        if self.state.layout_cache.line_count() != 1 {
             return None;
         }
         Some(destination)
@@ -1388,6 +1397,11 @@ impl TextField {
             || short.binding != long.binding
             || !long.text.starts_with(&short.text)
             || short.glyphs.len() > long.glyphs.len()
+            || short
+                .glyphs
+                .iter()
+                .chain(&long.glyphs)
+                .any(|glyph| glyph.id == 0)
             || [short.font_size, short.height, short.ascent, short.descent]
                 != [long.font_size, long.height, long.ascent, long.descent]
             || [
@@ -1467,18 +1481,11 @@ impl TextField {
         allowed: bool,
         text_engine: &mut dyn TextEngine,
     ) {
-        let qualified = origin
-            .zip(self.caret_boundary_origin())
-            .filter(|(from, to)| {
-                allowed
-                    && before.selection_anchor == before.selection_head
-                    && before.cursor_pos == before.text.len()
-                    && before.text.bytes().all(|b| (0x20..=0x7e).contains(&b))
-                    && match kind {
-                        CaretBoundaryKind::Reveal => to.x > from.x,
-                        CaretBoundaryKind::Conceal => to.x < from.x,
-                    }
-            });
+        let qualified = origin.zip(self.caret_boundary_origin()).filter(|_| {
+            allowed
+                && before.selection_anchor == before.selection_head
+                && before.cursor_pos == before.text.len()
+        });
         let Some((origin, destination)) = qualified else {
             self.snap_smooth_caret();
             return;
@@ -1495,8 +1502,48 @@ impl TextField {
         if !Self::boundary_prefix_matches(short, long)
             || old_run.width != origin.x
             || new_run.width != destination.x
+            || self
+                .smooth_caret
+                .boundary
+                .as_ref()
+                .is_some_and(|b| b.general.is_some())
         {
-            self.snap_smooth_caret();
+            let previous = self.smooth_caret.boundary.as_ref();
+            if previous
+                .is_some_and(|b| b.kind != kind || b.range.is_some() || b.destination != origin)
+            {
+                self.snap_smooth_caret();
+                return;
+            }
+            let source = previous
+                .and_then(|b| b.old_source.as_deref())
+                .unwrap_or(&before.text);
+            let current = self.state.document.text();
+            let (removed, inserted) = match kind {
+                CaretBoundaryKind::Reveal if current.starts_with(source) => {
+                    (source.len()..source.len(), source.len()..current.len())
+                }
+                CaretBoundaryKind::Conceal if source.starts_with(current) => {
+                    (current.len()..source.len(), current.len()..current.len())
+                }
+                _ => {
+                    self.snap_smooth_caret();
+                    return;
+                }
+            };
+            let original_run = text_engine.shape(source, self.state.layout_cache.font_size());
+            self.record_general_boundary(
+                before,
+                origin,
+                destination,
+                kind,
+                None,
+                removed,
+                inserted,
+                &original_run,
+                &new_run,
+                text_engine,
+            );
             return;
         }
         let Some(binding) = new_run.binding.as_ref() else {
@@ -1507,10 +1554,11 @@ impl TextField {
             if boundary.kind != kind
                 || boundary.destination != origin
                 || &boundary.binding != binding
-                || boundary
-                    .old_source
-                    .as_ref()
-                    .is_some_and(|source| !source.starts_with(self.state.document.text()))
+                || (kind == CaretBoundaryKind::Conceal
+                    && boundary
+                        .old_source
+                        .as_ref()
+                        .is_some_and(|source| !source.starts_with(self.state.document.text())))
             {
                 self.snap_smooth_caret();
                 return;
@@ -1532,7 +1580,7 @@ impl TextField {
             }
             self.smooth_caret.boundary = Some(CaretBoundary {
                 kind,
-                old_source: (kind == CaretBoundaryKind::Conceal).then(|| before.text.clone()),
+                old_source: Some(before.text.clone()),
                 source_revision: origin.revision,
                 origin,
                 destination,
@@ -1545,6 +1593,8 @@ impl TextField {
                 ],
                 pending: true,
                 range: None,
+                source_caret_x: origin.x,
+                general: None,
             });
         }
         self.smooth_caret.pending = None;
@@ -1564,14 +1614,7 @@ impl TextField {
         // Update precedes Layout. A programmatic edit can leave the cache stale;
         // qualify freshness before reading even its line count.
         let destination = self.active_caret_destination()?;
-        if self.state.layout_cache.line_count() != 1
-            || !self
-                .state
-                .document
-                .text()
-                .bytes()
-                .all(|b| (0x20..=0x7e).contains(&b))
-        {
+        if self.state.layout_cache.line_count() != 1 {
             return None;
         }
         Some(destination)
@@ -1660,14 +1703,18 @@ impl TextField {
             || b > old.text.len()
             || a > c
             || c > new.text.len()
-            || !old
-                .text
-                .bytes()
-                .chain(new.text.bytes())
-                .all(|b| (0x20..=0x7e).contains(&b))
+            || !old.text.is_char_boundary(a)
+            || !old.text.is_char_boundary(b)
+            || !new.text.is_char_boundary(a)
+            || !new.text.is_char_boundary(c)
             || old.text[..a] != new.text[..a]
             || old.text[b..] != new.text[c..]
             || old.binding.is_none()
+            || old
+                .glyphs
+                .iter()
+                .chain(&new.glyphs)
+                .any(|glyph| glyph.id == 0)
             || old.binding != new.binding
             || [old.font_size, old.height, old.ascent, old.descent]
                 != [new.font_size, new.height, new.ascent, new.descent]
@@ -1676,15 +1723,12 @@ impl TextField {
         {
             return None;
         }
-        let changed = match range.kind {
-            CaretRangeKind::Paste if a == b && c > a => c - a,
+        match range.kind {
+            CaretRangeKind::Paste if a == b && c > a => {}
             CaretRangeKind::WordDelete | CaretRangeKind::SelectionDelete if c == a && b > a => {
-                b - a
+                // Actual accepted deletion; size is not presentation policy.
             }
             _ => return None,
-        };
-        if changed > 32 {
-            return None;
         }
         fn join(run: &GlyphRun, byte: usize) -> Option<f32> {
             let mut end = 0;
@@ -1727,7 +1771,7 @@ impl TextField {
             CaretRangeKind::Paste => new_right - new_left,
             _ => old_right - old_left,
         };
-        if !extent.is_finite() || extent <= 0.0 || extent > viewport_width * 0.5 {
+        if !extent.is_finite() || extent <= 0.0 {
             return None;
         }
         let old_sources = crate::core::text_engine::glyph_source_ranges(old, shaper, scale)?;
@@ -1893,9 +1937,35 @@ impl TextField {
             viewport_width,
         );
         let Some((old_join, new_join)) = joins else {
-            self.snap_smooth_caret();
+            self.record_general_boundary(
+                before,
+                origin,
+                destination,
+                direction,
+                Some(range.clone()),
+                range.old,
+                range.new,
+                &old_run,
+                &new_run,
+                text_engine,
+            );
             return;
         };
+        if existing.is_some_and(|b| b.general.is_some()) {
+            self.record_general_boundary(
+                before,
+                origin,
+                destination,
+                direction,
+                Some(range.clone()),
+                range.old,
+                range.new,
+                &old_run,
+                &new_run,
+                text_engine,
+            );
+            return;
+        }
         if new_join != destination.x || (existing.is_none() && old_join != origin.x) {
             self.snap_smooth_caret();
             return;
@@ -1924,6 +1994,8 @@ impl TextField {
                 ],
                 pending: true,
                 range: Some(range),
+                source_caret_x: origin.x,
+                general: None,
             });
         }
         self.smooth_caret.pending = None;
@@ -1939,6 +2011,277 @@ impl TextField {
         Some((80.0 + 1.25 * distance.min(112.0)).clamp(100.0, 220.0) / 1000.0)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn record_general_boundary(
+        &mut self,
+        before: &EditSnapshot,
+        origin: SmoothCaretDestination,
+        destination: SmoothCaretDestination,
+        kind: CaretBoundaryKind,
+        range: Option<CaretRange>,
+        removed: std::ops::Range<usize>,
+        inserted: std::ops::Range<usize>,
+        old_run: &GlyphRun,
+        new_run: &GlyphRun,
+        text_engine: &mut dyn TextEngine,
+    ) {
+        let Some(presentation) = self
+            .smooth_caret
+            .projection
+            .or(self.smooth_caret.range_origin)
+        else {
+            self.snap_smooth_caret();
+            return;
+        };
+        if self.smooth_caret.boundary.is_none()
+            && (self.smooth_caret.handle.is_some()
+                || presentation.destination != origin
+                || presentation.x != origin.x)
+        {
+            self.snap_smooth_caret();
+            return;
+        }
+        let plan = edit_projection::Projection::build(
+            old_run,
+            new_run,
+            removed.clone(),
+            inserted.clone(),
+            text_engine.shaper(),
+            presentation.space.geometry.scale_factor,
+        );
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(reason) => {
+                if self.smooth_caret.projection_refusal != Some(reason) {
+                    tracing::debug!(
+                        ?reason,
+                        "HAL101 U1: canonical text; edit projection unavailable"
+                    );
+                }
+                self.snap_smooth_caret();
+                self.smooth_caret.projection_refusal = Some(reason);
+                return;
+            }
+        };
+        let Some(binding) = new_run.binding.as_ref() else {
+            return;
+        };
+        if let Some(previous) = self
+            .smooth_caret
+            .boundary
+            .as_ref()
+            .filter(|_| self.smooth_caret.handle.is_some())
+        {
+            let before_run = text_engine.shape(&before.text, self.state.layout_cache.font_size());
+            let (removed_before, inserted_before) = previous.range.as_ref().map_or_else(
+                || match previous.kind {
+                    CaretBoundaryKind::Reveal => (
+                        old_run.text.len()..old_run.text.len(),
+                        old_run.text.len()..before.text.len(),
+                    ),
+                    CaretBoundaryKind::Conceal => (
+                        before.text.len()..old_run.text.len(),
+                        before.text.len()..before.text.len(),
+                    ),
+                },
+                |range| (range.old.clone(), range.new.clone()),
+            );
+            let prior = edit_projection::Projection::build(
+                old_run,
+                &before_run,
+                removed_before,
+                inserted_before,
+                text_engine.shaper(),
+                presentation.space.geometry.scale_factor,
+            );
+            let ratio = (before_run.width - old_run.width) / (new_run.width - old_run.width);
+            let proven = prior.is_ok_and(|prior| plan.retarget_geometry_matches(&prior, ratio))
+                && edit_projection::Projection::current_prefix_matches(
+                    &before_run,
+                    new_run,
+                    text_engine.shaper(),
+                    presentation.space.geometry.scale_factor,
+                );
+            if !proven {
+                self.snap_smooth_caret();
+                self.smooth_caret.projection_refusal =
+                    Some(edit_projection::Refusal::RetargetGeometry);
+                return;
+            }
+        }
+        let previous = self.smooth_caret.boundary.take();
+        let source_caret_x = previous.as_ref().map_or(origin.x, |b| b.source_caret_x);
+        let source_revision = previous
+            .as_ref()
+            .map_or(origin.revision, |b| b.source_revision);
+        let initial_origin = previous
+            .as_ref()
+            .filter(|b| b.pending)
+            .map_or(origin, |b| b.origin);
+        let progress = previous
+            .as_ref()
+            .and_then(|b| b.general.as_ref())
+            .map_or(0.0, |g| g.progress);
+        let previous_width = previous.as_ref().map(|b| {
+            b.general.as_ref().map_or(b.destination.x, |g| {
+                if b.pending {
+                    g.previous_width.unwrap_or(g.new_width)
+                } else {
+                    g.new_width
+                }
+            })
+        });
+        let sample_is_caret = previous.as_ref().is_some_and(|b| {
+            b.general
+                .as_ref()
+                .map_or(true, |g| b.pending && g.sample_is_caret)
+        });
+        let old_source = previous
+            .and_then(|mut b| b.old_source.take())
+            .unwrap_or_else(|| before.text.clone());
+        self.smooth_caret.boundary = Some(CaretBoundary {
+            kind,
+            old_source: Some(old_source),
+            source_revision,
+            origin: initial_origin,
+            destination,
+            binding: binding.clone(),
+            metrics: [
+                new_run.font_size,
+                new_run.height,
+                new_run.ascent,
+                new_run.descent,
+            ],
+            pending: true,
+            range,
+            source_caret_x,
+            general: Some(GeneralCaretEdit {
+                old: removed,
+                new: inserted,
+                progress,
+                travel: plan.travel,
+                old_width: old_run.width,
+                new_width: new_run.width,
+                previous_width,
+                sample_is_caret,
+            }),
+        });
+        self.smooth_caret.pending = None;
+        self.smooth_caret.projection_refusal = None;
+    }
+
+    fn update_general_boundary(
+        &mut self,
+        cx: &mut UpdateContext,
+        mut boundary: CaretBoundary,
+        destination: Option<SmoothCaretDestination>,
+        space: Option<SmoothCaretSpace>,
+        old: Option<SmoothCaretProjection>,
+    ) {
+        let expected = if boundary.pending {
+            boundary.origin
+        } else {
+            boundary.destination
+        };
+        let compatible = !self.smooth_caret.snap
+            && destination == Some(boundary.destination)
+            && old
+                .zip(space)
+                .is_some_and(|(old, space)| old.space == space && old.destination == expected);
+        let general = boundary
+            .general
+            .as_mut()
+            .expect("owned general edit descriptor");
+        let was_pending = boundary.pending;
+        let previous_progress = general.progress;
+        let mut progress = general.progress;
+        let mut complete = false;
+        if compatible {
+            if general.sample_is_caret && self.smooth_caret.handle.is_none() {
+                progress = old.map_or(f32::NAN, |p| p.x);
+            }
+            if let Some(handle) = self.smooth_caret.handle {
+                match cx.sample_animation::<f32>(handle) {
+                    Some(AnimationSample::Active(value)) if value.is_finite() => progress = value,
+                    Some(AnimationSample::Completed(value)) if value.is_finite() => {
+                        progress = value;
+                        complete = !boundary.pending;
+                        self.smooth_caret.handle = None;
+                    }
+                    _ => progress = f32::NAN,
+                }
+            }
+            if boundary.pending {
+                if let Some(previous_width) = general.previous_width {
+                    let displayed_width = if general.sample_is_caret {
+                        progress
+                    } else {
+                        general.old_width + (previous_width - general.old_width) * progress
+                    };
+                    if general.new_width != general.old_width {
+                        progress = (displayed_width - general.old_width)
+                            / (general.new_width - general.old_width);
+                    }
+                }
+                if let Some(handle) = self.smooth_caret.handle.take() {
+                    cx.cancel_animation(handle);
+                }
+                if progress.is_finite() && (0.0..1.0).contains(&progress) {
+                    let duration = if boundary.range.is_some() {
+                        Self::range_duration(0.0, general.travel * (1.0 - progress))
+                    } else {
+                        Some(0.055)
+                    };
+                    if let Some(duration) = duration {
+                        if let Ok(Some(handle)) = cx.try_start_animation(Animation::new(
+                            progress,
+                            1.0,
+                            duration,
+                            Easing::EaseOut,
+                        )) {
+                            self.smooth_caret.handle = Some(handle);
+                            boundary.pending = false;
+                            general.previous_width = None;
+                            general.sample_is_caret = false;
+                        }
+                    }
+                }
+            }
+        }
+        let active = compatible
+            && !boundary.pending
+            && !complete
+            && progress.is_finite()
+            && (0.0..1.0).contains(&progress)
+            && self.smooth_caret.handle.is_some();
+        let x = if active {
+            boundary.source_caret_x + (boundary.destination.x - boundary.source_caret_x) * progress
+        } else {
+            // A safety snap may follow a newer edit. Never pair that newer
+            // revision with the retired descriptor's old logical endpoint.
+            destination.map_or(boundary.destination.x, |current| current.x)
+        };
+        if active {
+            boundary.general.as_mut().unwrap().progress = progress;
+            self.smooth_caret.boundary = Some(boundary);
+        } else if let Some(handle) = self.smooth_caret.handle.take() {
+            cx.cancel_animation(handle);
+        }
+        self.smooth_caret.snap = false;
+        self.smooth_caret.pending = None;
+        self.smooth_caret.projection =
+            destination
+                .zip(space)
+                .map(|(destination, space)| SmoothCaretProjection {
+                    destination,
+                    space,
+                    x,
+                });
+        if was_pending || !active || previous_progress != progress || old.map(|p| p.x) != Some(x) {
+            cx.invalidate_paint();
+        }
+    }
+
     fn update_caret_boundary(
         &mut self,
         cx: &mut UpdateContext,
@@ -1947,6 +2290,10 @@ impl TextField {
         space: Option<SmoothCaretSpace>,
         old: Option<SmoothCaretProjection>,
     ) {
+        if boundary.general.is_some() {
+            self.update_general_boundary(cx, boundary, destination, space, old);
+            return;
+        }
         let expected_origin = if boundary.pending {
             boundary.origin
         } else {
@@ -2091,7 +2438,9 @@ impl TextField {
                 current.ascent,
                 current.descent,
             ] != boundary.metrics
-            || (boundary.range.is_none() && current.width != boundary.destination.x)
+            || (boundary.general.is_none()
+                && boundary.range.is_none()
+                && current.width != boundary.destination.x)
         {
             return false;
         }
@@ -2099,6 +2448,72 @@ impl TextField {
             .old_source
             .as_deref()
             .map(|source| cx.text_engine.shape(source, font_size));
+        if let Some(general) = boundary.general.as_ref() {
+            let Some(old) = old.as_ref() else {
+                return false;
+            };
+            let Ok(plan) = edit_projection::Projection::build(
+                old,
+                &current,
+                general.old.clone(),
+                general.new.clone(),
+                cx.text_engine.shaper(),
+                cx.scale_factor,
+            ) else {
+                return false;
+            };
+            let text_x = viewport.x - self.state.scroll_x;
+            let Ok(fragments) = plan.fragments(
+                general.progress,
+                (viewport.x - text_x)..(viewport.right() - text_x),
+            ) else {
+                return false;
+            };
+            for fragment in fragments {
+                let left = snap_to_physical(text_x + fragment.clip.start, cx.scale_factor);
+                let right = snap_to_physical(text_x + fragment.clip.end, cx.scale_factor);
+                if right <= left {
+                    continue;
+                }
+                cx.scene.begin_clip(
+                    RectF::new(left, viewport.y, right - left, viewport.height),
+                    None,
+                );
+                let run = match fragment.source {
+                    edit_projection::Source::Old => old,
+                    edit_projection::Source::Current => &current,
+                };
+                cx.text_engine.draw(
+                    run,
+                    text_x + fragment.offset,
+                    text_top_y,
+                    cx.theme.colors.typography.primary,
+                    TEXT_FIELD_TEXT_LAYER,
+                    cx.scene,
+                );
+                cx.scene.end_clip();
+            }
+            if self.text_capture(cx) && self.blink_caret_visible.get() {
+                let edge = snap_to_physical(text_x + projection.x, cx.scale_factor);
+                let empty = cx.text_engine.shape("", font_size);
+                cx.text_engine.draw_with_backgrounds(
+                    &empty,
+                    text_x,
+                    text_top_y,
+                    cx.theme.colors.typography.primary,
+                    vec![TextBackgroundSpan {
+                        x_offset: edge - text_x,
+                        y_offset: 0.0,
+                        width: cx.theme.typography.caret_thickness,
+                        height: caret_height,
+                        color: caret_color,
+                    }],
+                    TEXT_FIELD_CARET_LAYER,
+                    cx.scene,
+                );
+            }
+            return true;
+        }
         if let Some(range) = boundary.range.as_ref() {
             let Some(old) = old.as_ref() else {
                 return false;
@@ -5144,6 +5559,10 @@ mod smooth_caret_tests {
         }
 
         fn with_widget(widget: Box<dyn Widget>) -> Self {
+            Self::with_widget_and_text(widget, FontManagerTextEngine::new())
+        }
+
+        fn with_widget_and_text(widget: Box<dyn Widget>, text: FontManagerTextEngine) -> Self {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
             let field = tree.add_child(root, widget, None, 0);
@@ -5157,7 +5576,7 @@ mod smooth_caret_tests {
                 peer,
                 owner,
                 theme: Theme::default(),
-                text: FontManagerTextEngine::new(),
+                text,
                 router: EventRouter::new(),
                 domains: InteractionDomains::new(),
                 harness: RetainedSceneTestHarness::new(),
@@ -5279,6 +5698,396 @@ mod smooth_caret_tests {
         fn canonical_x(&self) -> f32 {
             self.field()
                 .caret_x_from_boundaries(self.field().state.cursor.pos)
+        }
+    }
+
+    #[test]
+    fn u1_unicode_end_edits_use_real_source_and_original_deadline() {
+        for (prefix, append) in [
+            ("Browser input", "!"),
+            ("", "Привет мир"),
+            ("Hello ", "мир"),
+            ("e", "\u{301}"),
+            ("👩", "\u{200d}💻"),
+            ("سلا", "م"),
+            ("שלו", "ם"),
+            ("Hello ", "שלום"),
+            ("שלום ", "Hello"),
+        ] {
+            let mut f = Fixture::with_field(TextField::new().with_text(prefix));
+            let mut plain = Fixture::with_field(
+                TextField::new()
+                    .with_text(prefix)
+                    .with_smooth_caret_prototype(false),
+            );
+            f.tick(0.002);
+            plain.tick(0.002);
+            f.insert(append);
+            plain.insert(append);
+            let expected = format!("{prefix}{append}");
+            assert_eq!(f.field().text(), expected, "immediate logical source");
+            assert_eq!(f.field().state.selection, plain.field().state.selection);
+            f.tick(0.010);
+            // The logical edit owns Layout. Sample the peer after that cut;
+            // subsequent motion-only frames must reuse its clean fragment.
+            let peer = f.harness.local_fragment(f.peer).unwrap();
+            let font_size = f.field().state.layout_cache.font_size();
+            let run = f.text.shape(&expected, font_size);
+            let covered = run.glyphs.iter().all(|g| g.id != 0);
+            assert_eq!(f.field().smooth_caret.handle.is_some(), covered);
+            if !covered {
+                assert_eq!(
+                    f.field().smooth_caret.projection_refusal,
+                    Some(edit_projection::Refusal::MissingGlyph)
+                );
+            }
+            println!(
+                "U1 end source={expected:?} clusters={} missing_glyphs={}",
+                run.clusters.len(),
+                run.glyphs.iter().filter(|g| g.id == 0).count()
+            );
+            f.tick(0.0375);
+            assert_eq!(f.field().smooth_caret.boundary.is_some(), covered);
+            assert!(std::sync::Arc::ptr_eq(
+                &peer,
+                &f.harness.local_fragment(f.peer).unwrap()
+            ));
+            f.tick((0.010 + f64::from(0.055_f32)).next_up());
+            assert!(
+                f.field().smooth_caret.handle.is_none(),
+                "55ms terminal sample"
+            );
+            assert!(f.field().smooth_caret.boundary.is_none());
+            plain.tick(0.070);
+            f.key(KeyCode::Backspace, Modifiers::default());
+            plain.key(KeyCode::Backspace, Modifiers::default());
+            assert_eq!(
+                f.field().text(),
+                plain.field().text(),
+                "same canonical grapheme deletion"
+            );
+            assert_eq!(f.field().state.cursor, plain.field().state.cursor);
+            f.tick(0.080);
+            assert_eq!(
+                f.field().smooth_caret.handle.is_some(),
+                covered,
+                "Backspace {expected:?}: {:?}",
+                f.field().smooth_caret.projection_refusal
+            );
+            f.tick((0.080 + f64::from(0.055_f32)).next_up());
+            assert!(f.field().smooth_caret.handle.is_none());
+            assert!(f.field().smooth_caret.boundary.is_none());
+        }
+    }
+
+    #[test]
+    fn u1_unicode_and_long_selection_deletion_uses_full_viewport() {
+        for source in [
+            "Привет мир".to_owned(),
+            "Hello мир".to_owned(),
+            "e\u{301} café".to_owned(),
+            "👩\u{200d}💻 👨\u{200d}👩\u{200d}👧\u{200d}👦".to_owned(),
+            "السلام عليكم".to_owned(),
+            "שלום עולם".to_owned(),
+            "Hello שלום world".to_owned(),
+            "Ж".repeat(80),
+            "Long deletion well beyond the old prototype admission boundary ".repeat(3),
+        ] {
+            let mut f = Fixture::with_field(TextField::new().with_text(&source));
+            let font_size = f.field().state.layout_cache.font_size();
+            let run = f.text.shape(&source, font_size);
+            let covered = run.glyphs.iter().all(|g| g.id != 0);
+            let width = run.width;
+            f.width = width * 1.25 + f.field().padding_x * 2.0;
+            f.tick(0.002);
+            f.key(KeyCode::Home, Modifiers::default());
+            f.key(
+                KeyCode::End,
+                Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            );
+            f.tick(0.003);
+            f.tick(0.004);
+            assert_eq!(f.field().state.selection.start(), 0);
+            assert_eq!(f.field().state.selection.end(), source.len());
+            f.key(KeyCode::Backspace, Modifiers::default());
+            assert_eq!(f.field().text(), "", "selection mutation is immediate");
+            f.tick(0.010);
+            if !covered {
+                assert!(f.field().smooth_caret.boundary.is_none());
+                assert_eq!(
+                    f.field().smooth_caret.projection_refusal,
+                    Some(edit_projection::Refusal::MissingGlyph)
+                );
+                continue; // A typed coverage failure is not a script eligibility rule.
+            }
+            let boundary = f.field().smooth_caret.boundary.as_ref().unwrap_or_else(|| {
+                panic!(
+                    "{source:?}: {:?}",
+                    f.field().smooth_caret.projection_refusal
+                )
+            });
+            let travel = boundary.general.as_ref().map_or(
+                (boundary.source_caret_x - boundary.destination.x).abs(),
+                |g| g.travel,
+            );
+            let duration = TextField::range_duration(0.0, travel).unwrap();
+            assert!(width > (f.width - 2.0 * f.field().padding_x) * 0.5);
+            f.tick(0.010 + duration as f64 * 0.5);
+            assert!(f.field().smooth_caret.handle.is_some());
+            f.tick((0.010 + f64::from(duration)).next_up());
+            assert!(f.field().smooth_caret.handle.is_none());
+            assert!(f.field().smooth_caret.boundary.is_none());
+        }
+    }
+
+    #[test]
+    fn u1_projection_uses_complete_shapes_and_real_visual_order() {
+        let mut text = FontManagerTextEngine::new();
+        for (before, after, old, new) in [
+            ("e", "e\u{301}", 1..1, 1..3),
+            ("👩", "👩\u{200d}💻", 4..4, 4..11),
+            ("سلام", "سلا", 6..8, 6..6),
+            ("שלום", "שלו", 6..8, 6..6),
+            ("Hello мир", "Hello ", 6..12, 6..6),
+            ("Hello שלום world", "Hello  world", 6..14, 6..6),
+        ] {
+            let old_run = text.shape(before, 13.0);
+            let new_run = text.shape(after, 13.0);
+            if old_run
+                .glyphs
+                .iter()
+                .chain(&new_run.glyphs)
+                .any(|g| g.id == 0)
+            {
+                assert_eq!(
+                    edit_projection::Projection::build(
+                        &old_run,
+                        &new_run,
+                        old,
+                        new,
+                        text.shaper(),
+                        1.0
+                    )
+                    .unwrap_err(),
+                    edit_projection::Refusal::MissingGlyph
+                );
+                continue;
+            }
+            let plan = edit_projection::Projection::build(
+                &old_run,
+                &new_run,
+                old,
+                new,
+                text.shaper(),
+                1.0,
+            )
+            .unwrap();
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let width = old_run.width + (new_run.width - old_run.width) * t;
+                let fragments = plan.fragments(t, 0.0..width).unwrap();
+                let mut edge = 0.0;
+                for fragment in &fragments {
+                    assert!(
+                        (fragment.clip.start - edge).abs() < 0.0001,
+                        "no missing/overlapping region"
+                    );
+                    assert!(fragment.clip.end >= fragment.clip.start);
+                    edge = fragment.clip.end;
+                }
+                assert!((edge - width).abs() < 0.0001);
+                if t == 0.0 || t == 1.0 {
+                    assert_eq!(
+                        fragments
+                            .iter()
+                            .map(|f| f.clip.end - f.clip.start)
+                            .sum::<f32>(),
+                        width
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn u1_projection_refuses_missing_source_and_invalid_geometry() {
+        let mut text = FontManagerTextEngine::new();
+        let old = text.shape("Привет", 13.0);
+        let new = text.shape("Привет!", 13.0);
+        let build = |a: &GlyphRun, b: &GlyphRun, scale| {
+            edit_projection::Projection::build(a, b, 12..12, 12..13, text.shaper(), scale)
+        };
+        assert!(build(&old, &new, 1.0).is_ok());
+        let mut bad = new.clone();
+        bad.binding = None;
+        assert_eq!(
+            build(&old, &bad, 1.0).unwrap_err(),
+            edit_projection::Refusal::GlyphEvidence
+        );
+        let mut bad = new.clone();
+        bad.glyphs[0].id = bad.glyphs[0].id.wrapping_add(1);
+        assert_eq!(
+            build(&old, &bad, 1.0).unwrap_err(),
+            edit_projection::Refusal::GlyphEvidence
+        );
+        assert_eq!(
+            build(&old, &new, f32::NAN).unwrap_err(),
+            edit_projection::Refusal::GlyphEvidence
+        );
+        assert_eq!(
+            edit_projection::Projection::build(&old, &new, 1..1, 1..2, text.shaper(), 1.0)
+                .unwrap_err(),
+            edit_projection::Refusal::SourceAssociation
+        );
+    }
+
+    #[test]
+    fn u1_word_deletion_history_and_contextual_retarget_remain_immediate() {
+        for source in [
+            "Привет мир",
+            "Hello мир",
+            "السلام عليكم",
+            "שלום עולם",
+            "A 👩\u{200d}💻",
+        ] {
+            let mut f = Fixture::with_field(TextField::new().with_text(source));
+            let mut plain = Fixture::with_field(
+                TextField::new()
+                    .with_text(source)
+                    .with_smooth_caret_prototype(false),
+            );
+            f.tick(0.002);
+            plain.tick(0.002);
+            let run = f.text.shape(source, 13.0);
+            let covered = run.glyphs.iter().all(|g| g.id != 0);
+            let word = Modifiers {
+                alt: cfg!(target_os = "macos"),
+                ctrl: !cfg!(target_os = "macos"),
+                ..Default::default()
+            };
+            f.key(KeyCode::Backspace, word);
+            plain.key(KeyCode::Backspace, word);
+            let deleted = plain.field().text().to_owned();
+            assert_eq!(f.field().text(), deleted);
+            f.tick(0.010);
+            assert_eq!(
+                f.field().smooth_caret.handle.is_some(),
+                covered,
+                "{source}: {:?}",
+                f.field().smooth_caret.projection_refusal
+            );
+            f.tick(0.231);
+            let command = Modifiers {
+                meta: cfg!(target_os = "macos"),
+                ctrl: !cfg!(target_os = "macos"),
+                ..Default::default()
+            };
+            f.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: f.time,
+                text: "z".into(),
+                modifiers: command,
+            });
+            assert_eq!(f.field().text(), source, "one original Undo transaction");
+            f.tick(0.240);
+            assert!(f.field().smooth_caret.boundary.is_none());
+            f.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: f.time,
+                text: if cfg!(target_os = "macos") { "z" } else { "y" }.into(),
+                modifiers: Modifiers {
+                    shift: cfg!(target_os = "macos"),
+                    ..command
+                },
+            });
+            assert_eq!(f.field().text(), deleted, "original Redo transaction");
+        }
+        let mut f = Fixture::with_field(TextField::new().with_text("e"));
+        f.tick(0.002);
+        f.insert("\u{301}");
+        f.tick(0.010);
+        let first = f.field().smooth_caret.handle.unwrap();
+        f.tick(0.020);
+        f.insert("x");
+        assert_eq!(f.field().text(), "e\u{301}x");
+        f.tick(0.030);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert_ne!(f.field().smooth_caret.handle, Some(first));
+        assert_eq!(
+            f.field().smooth_caret.projection_refusal,
+            Some(edit_projection::Refusal::RetargetGeometry)
+        );
+        assert_eq!(
+            f.painted_x(),
+            f.canonical_x(),
+            "an incompatible contextual retarget must not rewind the old reveal"
+        );
+        f.tick(0.090);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn u1_registered_faces_prove_real_rtl_context_and_emoji_clusters() {
+        use crate::platform::font_manager::FontManager;
+        for (path, cases) in [
+            (
+                "/System/Library/Fonts/Supplemental/Arial.ttf",
+                vec![("ب", "ب"), ("שלו", "ם"), ("Hello ", "שלום")],
+            ),
+            (
+                "/System/Library/Fonts/Apple Color Emoji.ttc",
+                vec![("👩", "\u{200d}💻")],
+            ),
+        ] {
+            let mut manager = FontManager::new();
+            let id = manager
+                .load_font_file(path)
+                .expect("explicit installed test face admission");
+            for (prefix, append) in cases {
+                let text =
+                    FontManagerTextEngine::with_face_catalog(manager.face_catalog(), id).unwrap();
+                let mut f = Fixture::with_widget_and_text(
+                    Box::new(TextField::new().with_text(prefix)),
+                    text,
+                );
+                f.tick(0.002);
+                let old = f.text.shape(prefix, 13.0);
+                f.insert(append);
+                let expected = format!("{prefix}{append}");
+                assert_eq!(f.field().text(), expected);
+                let new = f.text.shape(&expected, 13.0);
+                assert!(
+                    old.glyphs.iter().chain(&new.glyphs).all(|g| g.id != 0),
+                    "actual covering test face"
+                );
+                println!(
+                    "U1 admitted_face={} source={expected:?} visual_sources={:?}",
+                    f.text.identity().family_name,
+                    new.clusters
+                        .iter()
+                        .map(|c| c.source.clone())
+                        .collect::<Vec<_>>()
+                );
+                f.tick(0.010);
+                assert!(
+                    f.field().smooth_caret.handle.is_some(),
+                    "{expected}: {:?}",
+                    f.field().smooth_caret.projection_refusal
+                );
+                f.tick(0.0375);
+                assert!(f.field().smooth_caret.boundary.is_some());
+                f.tick((0.010 + f64::from(0.055_f32)).next_up());
+                assert!(f.field().smooth_caret.boundary.is_none());
+                f.key(KeyCode::Backspace, Modifiers::default());
+                f.tick(0.080);
+                assert!(f.field().smooth_caret.handle.is_some());
+                f.tick((0.080 + f64::from(0.055_f32)).next_up());
+                assert!(f.field().smooth_caret.handle.is_none());
+            }
         }
     }
 
@@ -5870,7 +6679,10 @@ mod smooth_caret_tests {
         f.tick(deadline);
         assert!(f.field().smooth_caret.handle.is_none());
         assert!(f.field().smooth_caret.boundary.is_none());
-        assert_eq!(f.field().smooth_caret.projection.unwrap().x, f.canonical_x());
+        assert_eq!(
+            f.field().smooth_caret.projection.unwrap().x,
+            f.canonical_x()
+        );
 
         f.key(KeyCode::Backspace, Modifiers::default());
         assert_eq!(f.field().text(), "abc", "logical deletion is immediate");
@@ -5908,16 +6720,21 @@ mod smooth_caret_tests {
         f.tick(deadline);
         assert!(f.field().smooth_caret.boundary.is_none());
         assert!(f.field().smooth_caret.handle.is_none());
-        assert_eq!(f.field().smooth_caret.projection.unwrap().x, f.canonical_x());
+        assert_eq!(
+            f.field().smooth_caret.projection.unwrap().x,
+            f.canonical_x()
+        );
         assert_eq!(f.painted_x(), f.canonical_x());
 
         f.insert("é");
         f.tick(0.140);
         assert_eq!(f.field().text(), "abé");
         assert!(
-            f.field().smooth_caret.boundary.is_none(),
-            "ambiguous prototype source snaps"
+            f.field().smooth_caret.boundary.is_some(),
+            "HAL101 §13: supported Unicode is not an ambiguous prototype source"
         );
+        f.tick((0.140 + f64::from(0.055_f32)).next_up());
+        assert!(f.field().smooth_caret.boundary.is_none());
         let mut disabled = Fixture::new(false);
         disabled.insert("d");
         disabled.tick(0.010);
@@ -6776,8 +7593,10 @@ mod smooth_caret_tests {
             assert_eq!(f.field().text(), expected);
             assert_eq!(f.field().state.cursor.pos, cursor);
             f.tick(now);
-            assert_eq!(f.painted_x(), f.canonical_x());
-            assert!(f.field().smooth_caret.handle.is_none());
+            assert!(
+                f.field().smooth_caret.handle.is_some(),
+                "HAL101 §13: complete supported Unicode end edits use P6"
+            );
         }
         f.key(KeyCode::Backspace, Modifiers::default());
         assert_eq!(f.field().text(), "abcéa");
@@ -6789,20 +7608,20 @@ mod smooth_caret_tests {
         assert_eq!(f.field().text(), "abcé");
         assert_eq!(f.field().state.cursor.pos, 5);
         f.tick(0.050);
-        assert_eq!(f.painted_x(), f.canonical_x());
-        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.handle.is_some());
         f.key_with_repeat(KeyCode::Backspace, Modifiers::default(), true);
         assert_eq!(f.field().text(), "abc");
         assert_eq!(f.field().state.cursor.pos, 3);
         f.tick(0.060);
-        assert_eq!(f.painted_x(), f.canonical_x());
-        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.handle.is_some());
         for _ in 0..3 {
             f.key(KeyCode::Backspace, Modifiers::default());
         }
         assert_eq!(f.field().text(), "");
         assert_eq!(f.field().state.cursor.pos, 0);
         f.tick(0.070);
+        assert!(f.field().smooth_caret.handle.is_some());
+        f.tick((0.070 + f64::from(0.055_f32)).next_up());
         assert_eq!(f.painted_x(), 0.0);
         assert!(f.field().smooth_caret.handle.is_none());
     }

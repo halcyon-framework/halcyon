@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Source-qualified TextField motion** — Remove the prototype ASCII, 32-byte and half-viewport presentation limits. Use complete shaped sources and actual visual cluster regions for contextual Unicode and RTL edits, preserving immediate text/history, the existing 55/65 ms and range timings, plain mode and native/browser ownership.
+
 - **Local Web Showcase** — Reuse the canonical Showcase screen and tabs in a separate 780×900 browser example, with loopback-only hosting and explicit native-worker/metrics limitations.
 
 - **Release target validation** — Use the ordinary render-target registration query for Frosted Glass admission, preserving `TargetUnavailable` refusal without calling a debug-only registry helper in release builds.
