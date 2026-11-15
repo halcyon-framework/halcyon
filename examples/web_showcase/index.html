@@ -24,10 +24,16 @@ const canvasAdded = new MutationObserver(() => {
     const canvas = document.querySelector('canvas');
     if (!canvas) return;
     canvasAdded.disconnect();
-    new ResizeObserver(() => {
+    const describeCanvas = () => {
         const rect = canvas.getBoundingClientRect();
-        document.title = `Halcyon — Web Showcase | DPR ${devicePixelRatio} | CSS ${rect.width}×${rect.height} | backing ${canvas.width}×${canvas.height} | viewport ${innerWidth}×${innerHeight}`;
-    }).observe(canvas);
+        const configuration = canvas.getContext('webgpu')?.getConfiguration?.();
+        const formats = configuration ? ` | canvas ${configuration.format} | views ${(configuration.viewFormats ?? []).join(',')}` : '';
+        document.title = `Halcyon — Web Showcase | DPR ${devicePixelRatio} | CSS ${rect.width}×${rect.height} | backing ${canvas.width}×${canvas.height} | viewport ${innerWidth}×${innerHeight}${formats}`;
+    };
+    new ResizeObserver(describeCanvas).observe(canvas);
+    new MutationObserver(describeCanvas).observe(canvas, {
+        attributes: true, attributeFilter: ['width', 'height'],
+    });
 });
 canvasAdded.observe(document.body, { childList: true });
 try {

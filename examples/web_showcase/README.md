@@ -9,8 +9,9 @@ and a **780 × 900 CSS-pixel** canvas. The browser supplies DPR and backing size
 The document scrolls on a smaller display. Error diagnostics occupy normal
 document space; the first error is preserved there and all errors reach the
 console. Warnings and normal frame receipts do not cover the widgets.
-The page title reports passively observed DPR, CSS canvas size, backing pixels
-and browser viewport; it does not read or drive Halcyon widget state.
+The page title reports passively observed DPR, CSS canvas size, backing pixels,
+browser viewport and configured canvas/view formats. It does not read or drive
+Halcyon widget state or schedule frames.
 
 ## Build and serve locally
 

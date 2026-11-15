@@ -286,14 +286,43 @@ const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
 /// growing an unbounded presentation backlog.
 pub const SWAPCHAIN_MAX_FRAME_LATENCY: u32 = 2;
 
+/// WebGPU canvases expose Unorm storage; linear output needs its sRGB view.
+#[cfg(any(target_arch = "wasm32", test))]
+fn web_color_attachment_format(format: wgpu::TextureFormat) -> wgpu::TextureFormat {
+    match format {
+        wgpu::TextureFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8UnormSrgb,
+        wgpu::TextureFormat::Bgra8Unorm => wgpu::TextureFormat::Bgra8UnormSrgb,
+        _ => format,
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn web_canvas_formats(
+    attachment_format: wgpu::TextureFormat,
+) -> (wgpu::TextureFormat, Vec<wgpu::TextureFormat>) {
+    match attachment_format {
+        wgpu::TextureFormat::Rgba8UnormSrgb => {
+            (wgpu::TextureFormat::Rgba8Unorm, vec![attachment_format])
+        }
+        wgpu::TextureFormat::Bgra8UnormSrgb => {
+            (wgpu::TextureFormat::Bgra8Unorm, vec![attachment_format])
+        }
+        _ => (attachment_format, vec![]),
+    }
+}
+
 /// SPEC-HAL-030A: Build the complete renderer-owned window-surface
 /// configuration used by both registration and resize.
 fn window_surface_configuration(
-    format: wgpu::TextureFormat,
+    attachment_format: wgpu::TextureFormat,
     physical_size: (u32, u32),
     present_mode: wgpu::PresentMode,
     alpha_mode: wgpu::CompositeAlphaMode,
 ) -> wgpu::SurfaceConfiguration {
+    #[cfg(target_arch = "wasm32")]
+    let (format, view_formats) = web_canvas_formats(attachment_format);
+    #[cfg(not(target_arch = "wasm32"))]
+    let (format, view_formats) = (attachment_format, vec![]);
     wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
@@ -301,7 +330,7 @@ fn window_surface_configuration(
         height: physical_size.1,
         present_mode,
         alpha_mode,
-        view_formats: vec![],
+        view_formats,
         desired_maximum_frame_latency: SWAPCHAIN_MAX_FRAME_LATENCY,
     }
 }
@@ -1683,6 +1712,8 @@ impl WgpuRenderer {
             .copied()
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
+        #[cfg(target_arch = "wasm32")]
+        let surface_format = web_color_attachment_format(surface_format);
 
         // Store defaults for render target configuration
         let default_present_mode = wgpu::PresentMode::AutoVsync;
@@ -8464,7 +8495,11 @@ impl WgpuRenderer {
 
             let view = surface_output
                 .texture
-                .create_view(&wgpu::TextureViewDescriptor::default());
+                .create_view(&wgpu::TextureViewDescriptor {
+                    #[cfg(target_arch = "wasm32")]
+                    format: Some(self.surface_format),
+                    ..Default::default()
+                });
             let Some(commands) = encode(self, &compiled, descriptor, &view) else {
                 continue;
             };
@@ -8811,6 +8846,112 @@ mod tests {
         }
     }
 
+    #[test]
+    fn window_surface_web_srgb_storage_and_attachment_formats_agree() {
+        use wgpu::TextureFormat::*;
+        for (storage, attachment) in [(Rgba8Unorm, Rgba8UnormSrgb), (Bgra8Unorm, Bgra8UnormSrgb)] {
+            assert_eq!(web_color_attachment_format(storage), attachment);
+            assert_eq!(web_color_attachment_format(attachment), attachment);
+            assert_eq!(web_canvas_formats(attachment), (storage, vec![attachment]));
+        }
+        assert_eq!(web_color_attachment_format(Rgba16Float), Rgba16Float);
+        assert_eq!(web_canvas_formats(Rgba16Float), (Rgba16Float, vec![]));
+    }
+
+    #[test]
+    fn window_surface_web_srgb_view_encodes_linear_colors_on_gpu() {
+        let renderer = pollster::block_on(WgpuRenderer::new_headless())
+            .expect("window color-transfer proof requires the native GPU");
+        for storage in [
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Bgra8Unorm,
+        ] {
+            let attachment = web_color_attachment_format(storage);
+            let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Window sRGB alias color-transfer proof"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: storage,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[attachment],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(attachment),
+                ..Default::default()
+            });
+            for hex in [
+                0xf2f2f2, 0xf7f7f7, 0xfafafa, 0xe74c3b, 0x3499db, 0xffffff, 0x808080,
+            ] {
+                let linear = crate::core::paint::Color::from_hex(hex);
+                let readback = renderer.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Window sRGB alias readback"),
+                    size: u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                let mut encoder = renderer.device.create_command_encoder(&Default::default());
+                {
+                    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Window linear-color clear through sRGB view"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color {
+                                    r: linear.r.into(),
+                                    g: linear.g.into(),
+                                    b: linear.b.into(),
+                                    a: 1.0,
+                                }),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        occlusion_query_set: None,
+                        timestamp_writes: None,
+                    });
+                }
+                encoder.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &readback,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
+                            rows_per_image: Some(1),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                renderer.queue.submit([encoder.finish()]);
+                let bytes = mapped_test_pixel_bytes(&renderer.device, &readback).unwrap();
+                let rgb = if storage == wgpu::TextureFormat::Bgra8Unorm {
+                    [bytes[2], bytes[1], bytes[0]]
+                } else {
+                    [bytes[0], bytes[1], bytes[2]]
+                };
+                let expected = [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
+                assert_eq!(rgb, expected, "{storage:?} through {attachment:?}");
+                assert_eq!(bytes[3], 255);
+                eprintln!("window sRGB view: {storage:?}/{attachment:?} #{hex:06x} -> {rgb:?}");
+            }
+        }
+    }
     #[test]
     fn window_surface_configuration_keeps_one_frame_queued() {
         let config = window_surface_configuration(
