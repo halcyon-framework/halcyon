@@ -1577,6 +1577,23 @@ impl TextField {
         Some(destination)
     }
 
+    fn word_delete_modifiers(
+        modifiers: crate::core::event::Modifiers,
+        browser: bool,
+        macos: bool,
+    ) -> bool {
+        if modifiers.shift || modifiers.meta {
+            return false;
+        }
+        if browser {
+            modifiers.alt ^ modifiers.ctrl
+        } else if macos {
+            modifiers.alt && !modifiers.ctrl
+        } else {
+            modifiers.ctrl && !modifiers.alt
+        }
+    }
+
     fn range_event_kind(&self, event: &Event) -> Option<CaretRangeKind> {
         self.range_destination()?;
         if self.smooth_caret.snap {
@@ -1589,12 +1606,11 @@ impl TextField {
                 {
                     Some(CaretRangeKind::SelectionDelete)
                 } else if key.key_code == KeyCode::Backspace
-                    && !key.modifiers.shift
-                    && if cfg!(target_os = "macos") {
-                        key.modifiers.alt && !key.modifiers.ctrl && !key.modifiers.meta
-                    } else {
-                        key.modifiers.ctrl && !key.modifiers.alt && !key.modifiers.meta
-                    }
+                    && Self::word_delete_modifiers(
+                        key.modifiers,
+                        cfg!(target_arch = "wasm32"),
+                        cfg!(target_os = "macos"),
+                    )
                 {
                     Some(CaretRangeKind::WordDelete)
                 } else if crate::core::text_edit_policy::is_primary_shortcut(key.modifiers) {
@@ -6012,6 +6028,133 @@ mod smooth_caret_tests {
         assert!(f.field().smooth_caret.projection.is_none());
         assert!(f.field().smooth_caret.range_origin.is_none());
         assert!(!f.field().needs_animation());
+    }
+
+    #[test]
+    fn browser_word_delete_target_policy_is_exclusive_and_preserves_native() {
+        for bits in 0_u8..16 {
+            let modifiers = Modifiers {
+                alt: bits & 1 != 0,
+                ctrl: bits & 2 != 0,
+                meta: bits & 4 != 0,
+                shift: bits & 8 != 0,
+            };
+            assert_eq!(
+                TextField::word_delete_modifiers(modifiers, true, false),
+                bits == 1 || bits == 2,
+                "browser modifier bits={bits}"
+            );
+            assert_eq!(
+                TextField::word_delete_modifiers(modifiers, false, true),
+                bits == 1,
+                "native macOS modifier bits={bits}"
+            );
+            assert_eq!(
+                TextField::word_delete_modifiers(modifiers, false, false),
+                bits == 2,
+                "native non-macOS modifier bits={bits}"
+            );
+        }
+    }
+
+    #[test]
+    fn browser_word_delete_routed_edit_history_and_native_motion_stay_immediate() {
+        for alt in [true, false] {
+            let mut f = Fixture::with_field(TextField::new().with_text("abc def ghi"));
+            f.tick(0.002);
+            assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+            let before_version = f.field().state.document.version();
+            let modifiers = Modifiers { alt, ctrl: !alt, ..Modifiers::default() };
+            f.key(KeyCode::Backspace, modifiers);
+            assert_eq!(f.field().text(), "abc def ");
+            assert_eq!(f.field().state.cursor.pos, 8);
+            assert_eq!(f.field().state.selection.anchor, 8);
+            assert_eq!(f.field().state.selection.head, 8);
+            assert_eq!(f.field().state.document.version(), before_version + 1);
+            f.tick(0.010);
+            let native_eligible = if cfg!(target_os = "macos") { alt } else { !alt };
+            assert_eq!(f.field().smooth_caret.handle.is_some(), native_eligible);
+            assert_eq!(
+                f.field().smooth_caret.boundary.as_ref().is_some_and(|b| b.range.is_some()),
+                native_eligible
+            );
+            f.tick(0.231);
+            assert!(f.field().smooth_caret.handle.is_none());
+            let command = Modifiers {
+                meta: cfg!(target_os = "macos"),
+                ctrl: !cfg!(target_os = "macos"),
+                ..Modifiers::default()
+            };
+            f.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: f.time,
+                text: "z".into(),
+                modifiers: command,
+            });
+            assert_eq!(f.field().text(), "abc def ghi", "Undo uses original immediate history");
+            f.tick(0.240);
+            assert!(f.field().smooth_caret.handle.is_none());
+            f.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: f.time,
+                text: "z".into(),
+                modifiers: Modifiers { shift: true, ..command },
+            });
+            assert_eq!(f.field().text(), "abc def ", "Redo uses original immediate history");
+            f.tick(0.250);
+            assert!(f.field().smooth_caret.handle.is_none());
+        }
+    }
+
+    #[test]
+    fn browser_word_delete_rejects_mixed_command_shift_and_unknown_sources() {
+        for modifiers in [
+            Modifiers { alt: true, ctrl: true, ..Modifiers::default() },
+            Modifiers { meta: true, ..Modifiers::default() },
+            Modifiers { alt: true, shift: true, ..Modifiers::default() },
+            Modifiers { ctrl: true, shift: true, ..Modifiers::default() },
+        ] {
+            let mut f = Fixture::with_field(TextField::new().with_text("abc def ghi"));
+            f.tick(0.002);
+            f.key(KeyCode::Backspace, modifiers);
+            assert_eq!(
+                f.field().text(),
+                if modifiers.alt || modifiers.ctrl { "abc def " } else { "abc def gh" },
+                "presentation eligibility must not change the existing semantic edit"
+            );
+            f.tick(0.010);
+            assert!(f.field().smooth_caret.handle.is_none());
+            assert!(f.field().smooth_caret.boundary.is_none());
+        }
+        let mut f = Fixture::with_field(TextField::new().with_text("abc def ghi"));
+        f.tick(0.002);
+        let version = f.field().state.document.version();
+        f.key(KeyCode::Character('q'), Modifiers { ctrl: true, ..Modifiers::default() });
+        f.key(KeyCode::Delete, Modifiers::default());
+        f.tick(0.010);
+        assert_eq!(f.field().text(), "abc def ghi");
+        assert_eq!(f.field().state.document.version(), version);
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
+    }
+
+    #[test]
+    fn browser_word_delete_requires_original_keyboard_capture() {
+        let mut f = Fixture::with_field(TextField::new().with_text("abc def ghi"));
+        assert!(f.router.handle_engine_action(
+            &mut f.tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(f.root),
+            f.domains.primary_state_mut(),
+            &mut f.text,
+            None,
+        ));
+        f.tick(0.010);
+        f.key(KeyCode::Backspace, Modifiers { alt: true, ..Modifiers::default() });
+        f.tick(0.020);
+        assert_eq!(f.field().text(), "abc def ghi");
+        assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
     }
 
     #[test]
