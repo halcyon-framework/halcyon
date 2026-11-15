@@ -56,6 +56,7 @@ wgpu = { version = "=25.0.2", features = ["fragile-send-sync-non-atomic-wasm"] }
 # Pinned upstream source with the WebGPU queue-completion correction only.
 [patch.crates-io]
 wgpu = { path = "vendor/wgpu-25.0.2" }
+winit = { path = "vendor/winit-0.30.12" }
 
 [target.'cfg(windows)'.dependencies]
 dwrote = "0.11.5"

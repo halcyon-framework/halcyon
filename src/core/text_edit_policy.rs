@@ -101,11 +101,49 @@ pub fn decide_text_edit_policy(policy: &TextEditPolicy, event: &Event) -> Policy
 }
 
 pub(crate) fn is_primary_shortcut(modifiers: crate::core::event::Modifiers) -> bool {
-    if cfg!(target_os = "macos") {
+    primary_shortcut_for_target(
+        modifiers,
+        cfg!(target_arch = "wasm32"),
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn primary_shortcut_for_target(
+    modifiers: crate::core::event::Modifiers,
+    browser: bool,
+    macos: bool,
+) -> bool {
+    // A browser target does not identify the host OS. Both conventional editing
+    // modifiers remain qualified by the original widget's keyboard Capture.
+    if browser {
+        modifiers.meta || modifiers.ctrl
+    } else if macos {
         modifiers.meta
     } else {
         modifiers.ctrl
     }
+}
+
+pub(crate) fn is_redo_shortcut(modifiers: crate::core::event::Modifiers, text: &str) -> bool {
+    redo_shortcut_for_target(
+        modifiers,
+        text,
+        cfg!(target_arch = "wasm32"),
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn redo_shortcut_for_target(
+    modifiers: crate::core::event::Modifiers,
+    text: &str,
+    browser: bool,
+    macos: bool,
+) -> bool {
+    (modifiers.meta && (browser || macos) && modifiers.shift && text.eq_ignore_ascii_case("z"))
+        || (modifiers.ctrl
+            && (browser || !macos)
+            && (text.eq_ignore_ascii_case("y")
+                || (modifiers.shift && text.eq_ignore_ascii_case("z"))))
 }
 
 fn is_mutating_shortcut(text: &str) -> bool {
@@ -141,5 +179,95 @@ fn is_mutation_event(event: &Event) -> bool {
             | crate::core::event::ImeEvent::Commit { .. },
         ) => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        is_primary_shortcut, is_redo_shortcut, primary_shortcut_for_target,
+        redo_shortcut_for_target,
+    };
+    use crate::core::event::Modifiers;
+
+    #[test]
+    fn safari_shortcut_primary_preserves_native_platform_policy() {
+        let cases = [
+            (false, false, false, [false, false, false]),
+            (true, false, false, [true, false, true]),
+            (false, true, false, [true, true, false]),
+            (true, true, false, [true, true, true]),
+            (false, false, true, [false, false, false]),
+        ];
+        for (ctrl, meta, alt, expected) in cases {
+            let modifiers = Modifiers {
+                ctrl,
+                meta,
+                alt,
+                ..Default::default()
+            };
+            for (index, (browser, macos)) in [(true, false), (false, true), (false, false)]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    primary_shortcut_for_target(modifiers, browser, macos),
+                    expected[index],
+                    "ctrl={ctrl} meta={meta} alt={alt} browser={browser} macos={macos}"
+                );
+            }
+            assert_eq!(
+                is_primary_shortcut(modifiers),
+                primary_shortcut_for_target(
+                    modifiers,
+                    cfg!(target_arch = "wasm32"),
+                    cfg!(target_os = "macos")
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn safari_shortcut_redo_preserves_native_platform_policy() {
+        let cases = [
+            (false, true, true, "z", [true, true, false]),
+            (false, true, true, "Z", [true, true, false]),
+            (true, false, false, "y", [true, false, true]),
+            (true, false, true, "Y", [true, false, true]),
+            (true, false, true, "z", [true, false, true]),
+            (false, true, false, "z", [false, false, false]),
+            (true, false, false, "z", [false, false, false]),
+            (false, true, false, "y", [false, false, false]),
+            (false, false, true, "z", [false, false, false]),
+            (true, true, true, "z", [true, true, true]),
+            (true, true, true, "zz", [false, false, false]),
+        ];
+        for (ctrl, meta, shift, text, expected) in cases {
+            let modifiers = Modifiers {
+                ctrl,
+                meta,
+                shift,
+                ..Default::default()
+            };
+            for (index, (browser, macos)) in [(true, false), (false, true), (false, false)]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    redo_shortcut_for_target(modifiers, text, browser, macos),
+                    expected[index],
+                    "ctrl={ctrl} meta={meta} shift={shift} text={text:?} browser={browser} macos={macos}"
+                );
+            }
+            assert_eq!(
+                is_redo_shortcut(modifiers, text),
+                redo_shortcut_for_target(
+                    modifiers,
+                    text,
+                    cfg!(target_arch = "wasm32"),
+                    cfg!(target_os = "macos")
+                )
+            );
+        }
     }
 }

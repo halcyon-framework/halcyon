@@ -3261,35 +3261,14 @@ impl Widget for TextArea {
                     return true;
                 }
 
-                // Redo
-                #[cfg(target_os = "macos")]
-                {
-                    if text_event.modifiers.meta
-                        && text_event.modifiers.shift
-                        && (text_event.text == "z" || text_event.text == "Z")
-                    {
-                        self.perform_redo(cx);
-                        self.update_focus_visibility();
-                        return true;
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    if text_event.modifiers.ctrl
-                        && (text_event.text == "y" || text_event.text == "Y")
-                    {
-                        self.perform_redo(cx);
-                        self.update_focus_visibility();
-                        return true;
-                    }
-                    if text_event.modifiers.ctrl
-                        && text_event.modifiers.shift
-                        && (text_event.text == "z" || text_event.text == "Z")
-                    {
-                        self.perform_redo(cx);
-                        self.update_focus_visibility();
-                        return true;
-                    }
+                // Preserve native redo and admit both browser conventions.
+                if crate::core::text_edit_policy::is_redo_shortcut(
+                    text_event.modifiers,
+                    &text_event.text,
+                ) {
+                    self.perform_redo(cx);
+                    self.update_focus_visibility();
+                    return true;
                 }
 
                 // Copy: Cmd/Ctrl + C

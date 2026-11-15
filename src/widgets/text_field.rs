@@ -4252,7 +4252,7 @@ impl Widget for TextField {
             }
             // SPEC-HAL-107: Text input via substrate
             Event::Text(text_event) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
-                // Clipboard and selection shortcuts: Cmd (macOS) or Ctrl (Windows/Linux)
+                // Clipboard and selection use the qualified target's primary modifier.
                 let shortcut_mod =
                     crate::core::text_edit_policy::is_primary_shortcut(text_event.modifiers);
 
@@ -4276,33 +4276,13 @@ impl Widget for TextField {
                     return true;
                 }
 
-                // SPEC-HAL-055: Redo - Shift+Cmd+Z (macOS) or Ctrl+Y / Ctrl+Shift+Z (Windows/Linux)
-                #[cfg(target_os = "macos")]
-                {
-                    if text_event.modifiers.meta
-                        && text_event.modifiers.shift
-                        && (text_event.text == "z" || text_event.text == "Z")
-                    {
-                        self.perform_redo(cx);
-                        return true;
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    // Ctrl+Y or Ctrl+Shift+Z
-                    if text_event.modifiers.ctrl
-                        && (text_event.text == "y" || text_event.text == "Y")
-                    {
-                        self.perform_redo(cx);
-                        return true;
-                    }
-                    if text_event.modifiers.ctrl
-                        && text_event.modifiers.shift
-                        && (text_event.text == "z" || text_event.text == "Z")
-                    {
-                        self.perform_redo(cx);
-                        return true;
-                    }
+                // SPEC-HAL-055: Preserve native redo and admit both browser conventions.
+                if crate::core::text_edit_policy::is_redo_shortcut(
+                    text_event.modifiers,
+                    &text_event.text,
+                ) {
+                    self.perform_redo(cx);
+                    return true;
                 }
 
                 // SPEC-HAL-056: Copy - Cmd/Ctrl + C
