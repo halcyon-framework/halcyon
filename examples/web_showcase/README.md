@@ -4,11 +4,13 @@ This is the existing `examples/showcase/main.rs` and its original tabs, hosted
 by the ordinary Halcyon browser App. HTML only loads WASM and sizes the canvas;
 all controls, text, borders and shadows are Halcyon GPU output.
 
-The default is the native Showcase's light theme, default density, UiScale 1.0
-and a **780 × 900 CSS-pixel** canvas. The browser supplies DPR and backing size.
-The document scrolls on a smaller display. Error diagnostics occupy normal
-document space; the first error is preserved there and all errors reach the
-console. Warnings and normal frame receipts do not cover the widgets.
+The default is the native Showcase's light theme, default density and UiScale 1.0.
+Native Showcase starts at **780 × 900 logical pixels**. The WASM canvas fills the
+browser content viewport and resizes with its window; the browser supplies DPR
+and backing size. Halcyon's ScrollArea handles excess content without outer
+document scrolling. Error-only diagnostics appear in a fixed, scrollable panel;
+the first error is preserved there and all errors reach the console. Warnings
+and normal frame receipts do not cover the widgets.
 The page title reports passively observed DPR, CSS canvas size, backing pixels,
 browser viewport and configured canvas/view formats. It does not read or drive
 Halcyon widget state or schedule frames.
@@ -50,7 +52,7 @@ The independent original probe at port 8787 is unaffected.
   framework adapter; this example does not override them.
 
 For a native comparison, run the original zero-argument `showcase` example with
-the same theme/density and a 780 × 900 logical client area. Compare equal physical
-scale without resampling; account for the different fonts separately from SDF
-Button material and input-surface chrome. The explicit SDF trial Button in Inputs
+the same theme/density and match its logical client area to the browser viewport.
+Compare equal physical scale without resampling; account for the different fonts
+separately from SDF Button material and input-surface chrome. The explicit SDF trial Button in Inputs
 is distinct from the ordinary default Button and from `shadow.wgsl` shadows.
