@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Release target validation** — Use the ordinary render-target registration query for Frosted Glass admission, preserving `TargetUnavailable` refusal without calling a debug-only registry helper in release builds.
+
 - **App-owned F12 outlines (HAL354 §10)** — Keep diagnostic outlines within their AppContext and invalidate retained paint only when the value changes. Preserve clean ON/OFF fragments, original outline geometry and F12 routing. Replace the unscoped module toggle/query with `AppContext::set_debug_outlines_enabled` and `AppContext::debug_outlines_enabled`.
 
 - **Captured modified-key ordering (HAL328 §20)** — Deliver normal captured Ctrl/Alt/Meta keys to the actual widget first. Offer a genuinely unhandled key to Screen/App once after revalidating its concrete owner, and keep modified Tab out of plain focus navigation. Preserve existing reservations, physical capture, Escape and public routing signatures.

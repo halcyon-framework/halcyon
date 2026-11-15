@@ -6953,7 +6953,7 @@ impl WgpuRenderer {
         for surface in &output_surfaces {
             if draw_plan.surface_data.get(&surface.id).is_some_and(|scene|scene.primitives.iter()
                 .any(|p|matches!(p.data,PrimitiveData::FrostedGlass{..})))
-                && !self.multi_targets.contains(surface.id) {
+                && self.multi_targets.configured_size_px(surface.id).is_none() {
                 return Err(crate::renderer::frosted_glass::error(surface.id,None,
                     crate::renderer::FrostedGlassCompileRefusal::TargetUnavailable));
             }
