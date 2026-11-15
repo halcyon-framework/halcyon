@@ -4219,7 +4219,7 @@ impl Widget for TextField {
                                 ))
                             || matches!(
                                 ke.key_code,
-                                KeyCode::Enter | KeyCode::Escape | KeyCode::Delete
+                                KeyCode::Enter | KeyCode::Escape
                             )
                     }
                     _ => false,
@@ -7434,11 +7434,73 @@ mod smooth_caret_tests {
         assert_eq!(f.painted_x(), f.canonical_x());
         assert!(f.field().smooth_caret.handle.is_none());
 
+        fn presentation(f: &Fixture) -> (String, f32, f32, f32) {
+            fn collect(
+                nodes: &[SceneNode],
+                clip: Option<RectF>,
+                text: &mut Option<(String, f32, f32)>,
+                caret: &mut Option<f32>,
+            ) {
+                for node in nodes {
+                    match node {
+                        SceneNode::Clip(n) => collect(&n.children, Some(n.rect), text, caret),
+                        SceneNode::RetainedFragment(n) => collect(&n.children, clip, text, caret),
+                        SceneNode::Text(n) => {
+                            if !n.text.is_empty() {
+                                let clip = clip.expect("actual whole-run viewport/clip");
+                                assert!(text.is_none(), "one complete current source draw");
+                                *text = Some((n.text.clone(), n.position.x, clip.right()));
+                            }
+                            if let Some(background) = n.backgrounds.last() {
+                                *caret = Some(n.position.x + background.x_offset);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let (mut text, mut caret) = (None, None);
+            collect(
+                &f.harness.local_fragment(f.owner).unwrap(),
+                None,
+                &mut text,
+                &mut caret,
+            );
+            let (source, origin, edge) = text.expect("actual complete source");
+            (
+                source,
+                origin,
+                edge,
+                caret.expect("actual text-native caret"),
+            )
+        }
+
+        // Qualified end edits are the P6 exception to the P4 repeat snap.
+        let repeat_from = f.painted_x();
+        let version = f.field().state.document.version();
         f.key_with_repeat(KeyCode::Space, Modifiers::default(), true);
+        assert_eq!(f.field().text(), "aec ", "logical insertion is immediate");
+        assert_eq!(f.field().state.cursor.pos, 4);
+        assert_eq!(f.field().state.document.version(), version + 1);
         f.tick(0.050);
-        assert_eq!(f.field().text(), "aec ");
-        assert_eq!(f.painted_x(), f.canonical_x());
-        assert!(f.field().smooth_caret.handle.is_none());
+        let reveal = f.field().smooth_caret.handle.expect("one P6 Timeline leg");
+        assert_eq!(
+            f.field().smooth_caret.boundary.as_ref().unwrap().kind,
+            CaretBoundaryKind::Reveal
+        );
+        assert_eq!(f.field().smooth_caret.projection.unwrap().x, repeat_from);
+        let (source, origin, edge, caret) = presentation(&f);
+        assert_eq!(source, "aec ");
+        assert_eq!(edge, caret, "shared physical reveal/caret edge");
+        let scale = f
+            .field()
+            .smooth_caret
+            .projection
+            .unwrap()
+            .space
+            .geometry
+            .scale_factor;
+        assert_eq!(edge, snap_to_physical(origin + repeat_from, scale));
         f.route(FusedInputEvent::KeyUp {
             window_id: WindowId::PRIMARY,
             time: f.time,
@@ -7447,19 +7509,46 @@ mod smooth_caret_tests {
             reservation: None,
             modifiers: Modifiers::default(),
         });
-        f.tick(0.060);
-        f.tick(0.070);
+        assert_eq!(
+            f.field().smooth_caret.handle,
+            Some(reveal),
+            "KeyUp creates no new leg"
+        );
+        let mut previous = repeat_from;
+        for now in [0.060, 0.070] {
+            f.tick(now);
+            assert_eq!(f.field().smooth_caret.handle, Some(reveal));
+            let projection = f.field().smooth_caret.projection.unwrap();
+            assert!(projection.x > previous && projection.x < f.canonical_x());
+            assert!(matches!(
+                f.harness.animation_context().sample::<f32>(reveal),
+                AnimationSample::Active(value) if value == projection.x
+            ));
+            let (source, origin, edge, caret) = presentation(&f);
+            assert_eq!(source, "aec ");
+            assert_eq!(edge, caret);
+            assert_eq!(edge, snap_to_physical(origin + projection.x, scale));
+            previous = projection.x;
+        }
+        let deadline = (0.050 + f64::from(0.055_f32)).next_up();
+        f.tick(deadline - 0.001);
+        assert_eq!(f.field().smooth_caret.handle, Some(reveal));
+        f.tick(deadline);
         assert_eq!(f.painted_x(), f.canonical_x());
         assert!(f.field().smooth_caret.handle.is_none());
+        assert!(f.field().smooth_caret.boundary.is_none());
+        assert_eq!(presentation(&f).0, "aec ");
+        assert_eq!(f.field().state.document.version(), version + 1);
 
         let from = f.painted_x();
         f.key(KeyCode::Left, Modifiers::default());
         assert_eq!(f.field().state.cursor.pos, 3);
-        f.tick(0.080);
+        f.tick(0.120);
         let next = f.field().smooth_caret.handle.unwrap();
         assert_ne!(old, next);
+        assert_ne!(reveal, next);
         assert_eq!(f.painted_x(), from);
-        f.tick(0.080 + f64::from(0.065_f32));
+        f.tick((0.120 + f64::from(0.065_f32)).next_up());
         assert_eq!(f.painted_x(), f.canonical_x());
         assert!(f.field().smooth_caret.handle.is_none());
     }
