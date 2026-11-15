@@ -25,13 +25,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bitflags = "2.9"
 crossbeam-channel = "0.5"
-tungstenite = "0.26"
-ureq = { version = "3", features = ["json"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
+web-time = "=1.1.0"
 pulldown-cmark = { version = "=0.13.4", default-features = false }
 
-[target.'cfg(not(target_os = "ios"))'.dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tungstenite = "0.26"
+ureq = { version = "3", features = ["json"] }
+
+[target.'cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))'.dependencies]
 arboard = "3.4"
 
 [target.'cfg(target_os = "ios")'.dependencies]
@@ -42,6 +45,17 @@ objc2-ui-kit = { version = "0.2.2", features = ["UIPasteboard"] }
 # WASM-only: glyphon for swash-based rasterization (fallback)
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 glyphon = "0.10.0"
+wasm-bindgen = "=0.2.116"
+wasm-bindgen-futures = "=0.4.66"
+js-sys = "=0.3.93"
+web-sys = { version = "=0.3.93", features = ["console", "Window", "Document", "Element"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wgpu = { version = "=25.0.2", features = ["fragile-send-sync-non-atomic-wasm"] }
+
+# Pinned upstream source with the WebGPU queue-completion correction only.
+[patch.crates-io]
+wgpu = { path = "vendor/wgpu-25.0.2" }
 
 [target.'cfg(windows)'.dependencies]
 dwrote = "0.11.5"
@@ -81,8 +95,13 @@ name = "app_frame_realization_native"
 path = "tests/app_frame_realization_native.rs"
 harness = false
 
-# Enable test-harness feature for integration tests
-[dev-dependencies]
+[[example]]
+name = "web_local_probe"
+path = "examples/web_local_probe.rs"
+crate-type = ["cdylib"]
+
+# Native integration fixtures use process/system APIs and the test harness.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 halcyon = { path = ".", features = ["test-harness"] }
 rand = "0.8"
 sysinfo = "0.33"

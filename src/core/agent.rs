@@ -5,7 +5,7 @@
 // INV-317-3: Channel is bounded, never blocks the render loop.
 
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use web_time::Instant;
 
 /// A structured event emitted by the Halcyon engine for agent observation.
 #[derive(Debug, Clone, Serialize)]

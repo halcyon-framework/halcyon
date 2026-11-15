@@ -102,7 +102,7 @@ pub(crate) fn mapped_test_pixel_bytes(
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = send.send(result);
     });
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let mapped = loop {
         if let Err(error) = device.poll(wgpu::PollType::Poll) {
             break Err(TestHarnessImageProofError::Readback(error.to_string()));
@@ -1665,6 +1665,11 @@ impl WgpuRenderer {
             .await
             .unwrap();
 
+        #[cfg(target_arch = "wasm32")]
+        device.on_uncaptured_error(Box::new(|error| {
+            panic!("Halcyon WebGPU operation failed: {error}");
+        }));
+
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 
@@ -2975,7 +2980,7 @@ impl WgpuRenderer {
     ///
     /// Called once per frame at the start of compile_multi(), before encoding passes.
     fn validate_pipelines(&mut self) {
-        let validate_start = std::time::Instant::now();
+        let validate_start = web_time::Instant::now();
         let pipeline_generation_changed =
             self.last_validated_pipeline_generation != self.pipeline_generation;
 
@@ -6710,7 +6715,7 @@ impl WgpuRenderer {
             return Ok(());
         }
 
-        let resize_start = std::time::Instant::now();
+        let resize_start = web_time::Instant::now();
 
         // Build configuration (renderer is the single authority).
         let config = window_surface_configuration(
@@ -6721,7 +6726,7 @@ impl WgpuRenderer {
         );
 
         // Registry applies config verbatim
-        let configure_start = std::time::Instant::now();
+        let configure_start = web_time::Instant::now();
         self.multi_targets
             .configure(surface_id, &self.device, &config)?;
         let configure_us = configure_start.elapsed().as_micros();

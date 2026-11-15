@@ -42,7 +42,7 @@ enum CtrlDoubleTapState {
     /// No recent Ctrl activity
     Idle,
     /// First Ctrl released, waiting for second press
-    WaitingSecondPress(std::time::Instant),
+    WaitingSecondPress(web_time::Instant),
     /// Double-tap confirmed, Ctrl held
     Active,
 }
@@ -7296,7 +7296,7 @@ impl EventRouter {
                         CtrlDoubleTapState::Idle => {
                             // First Ctrl release — start waiting for second press
                             self.ctrl_double_tap =
-                                CtrlDoubleTapState::WaitingSecondPress(std::time::Instant::now());
+                                CtrlDoubleTapState::WaitingSecondPress(web_time::Instant::now());
                         }
                         CtrlDoubleTapState::WaitingSecondPress(_) => {
                             // Released again while waiting — reset
@@ -7638,7 +7638,7 @@ mod tests {
             &mut tree,
             FusedInputEvent::PointerDown {
                 window_id: WindowId::PRIMARY,
-                time: std::time::Instant::now(),
+                time: web_time::Instant::now(),
                 pos: Point::new(10.0, 10.0),
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -7668,7 +7668,7 @@ mod tests {
             &mut tree,
             FusedInputEvent::PointerUp {
                 window_id: WindowId::PRIMARY,
-                time: std::time::Instant::now(),
+                time: web_time::Instant::now(),
                 pos: Point::new(if redirect { 150.0 } else { 10.0 }, 10.0),
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -7918,7 +7918,7 @@ mod tests {
             &mut tree,
             FusedInputEvent::PointerDown {
                 window_id: WindowId::PRIMARY,
-                time: std::time::Instant::now(),
+                time: web_time::Instant::now(),
                 pos: Point::new(130.0, 10.0),
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -7959,7 +7959,7 @@ mod tests {
             &mut tree,
             FusedInputEvent::PointerUp {
                 window_id: WindowId::PRIMARY,
-                time: std::time::Instant::now(),
+                time: web_time::Instant::now(),
                 pos: Point::new(130.0, 10.0),
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -8039,7 +8039,7 @@ mod tests {
             &mut tree,
             FusedInputEvent::PointerDown {
                 window_id: WindowId::PRIMARY,
-                time: std::time::Instant::now(),
+                time: web_time::Instant::now(),
                 pos: Point::new(100.0, 25.0),
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -8083,7 +8083,7 @@ mod tests {
             &mut tree,
             FusedInputEvent::PointerUp {
                 window_id: WindowId::PRIMARY,
-                time: std::time::Instant::now(),
+                time: web_time::Instant::now(),
                 pos: Point::new(100.0, 25.0),
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -8114,7 +8114,7 @@ mod tests {
             &mut tree,
             FusedInputEvent::KeyDown {
                 window_id: WindowId::PRIMARY,
-                time: std::time::Instant::now(),
+                time: web_time::Instant::now(),
                 key_code: KeyCode::Right,
                 physical_key: crate::core::event::PhysicalKeyCode::Unknown,
                 reservation: None,

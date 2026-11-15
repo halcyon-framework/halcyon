@@ -18,7 +18,7 @@ use crate::core::relative_pointer::{
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use web_time::Instant;
 
 // ============================================================================
 // Configuration Constants

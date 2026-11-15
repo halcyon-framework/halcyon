@@ -3,7 +3,9 @@ mod widget_availability;
 
 pub mod action_palette_modal;
 pub mod agent;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod agent_client;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod agent_server;
 pub mod animation;
 pub mod app;

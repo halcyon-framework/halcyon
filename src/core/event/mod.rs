@@ -2656,7 +2656,7 @@ impl GestureRegistry {
 // SPEC-HAL-009: Double-Click Detection
 // ============================================================================
 
-use std::time::Instant;
+use web_time::Instant;
 
 /// Click tracker for double-click detection
 pub struct ClickTracker {
@@ -3182,7 +3182,7 @@ pub struct InteractionDomainState {
     /// `TextInput` (matched or not) and overwritten by the next consumed
     /// `KeyDown`. `None` outside the short window between a consumed
     /// `KeyDown` and its paired `TextInput`.
-    pub swallow_text_at: Option<std::time::Instant>,
+    pub swallow_text_at: Option<web_time::Instant>,
 }
 
 impl InteractionDomainState {

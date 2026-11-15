@@ -74,7 +74,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 mod cursor_output;
 mod ui_scale;
@@ -349,7 +349,7 @@ pub fn is_anchor_resolution_active() -> bool {
 // ============================================================================
 mod resize_profiler {
     use std::cell::RefCell;
-    use std::time::Instant;
+    use web_time::Instant;
 
     #[derive(Default)]
     pub struct ResizeCounters {
@@ -3227,7 +3227,7 @@ fn prepare_scene_paint(
     let _layout_authority = LayoutAuthorityGuard::enter();
 
     // 1. Layout (with profiling)
-    let layout_start = std::time::Instant::now();
+    let layout_start = web_time::Instant::now();
     #[cfg(debug_assertions)]
     let hal_pass_probe_enabled = hal_pass_probe::is_enabled();
     #[cfg(debug_assertions)]
@@ -11505,7 +11505,7 @@ pub(crate) mod app_root_overlay_input_tests {
     use crate::core::widget::{EventContext, Widget, WidgetDowncast};
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
     use crate::utils::id::WidgetInternalId;
-    use std::time::Instant;
+    use web_time::Instant;
 
     struct ActivatingWidget {
         id: WidgetInternalId,
@@ -16013,15 +16013,20 @@ pub struct AppConfig {
     /// agent actions during Phase 1 alongside OS events.
     pub agent_action_rx: Option<crate::core::agent::AgentActionReceiver>,
     /// Agent WebSocket server port. None = no server.
+    #[cfg(not(target_arch = "wasm32"))]
     pub agent_server_port: Option<u16>,
     /// Capability profile enforced before external actions enter the engine.
+    #[cfg(not(target_arch = "wasm32"))]
     pub agent_server_profile: crate::core::agent_server::AgentServerProfile,
     /// Internal: event receiver for server thread.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) _agent_event_rx_for_server: Option<crate::core::agent::AgentEventReceiver>,
     /// Internal: action sender for server thread.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) _agent_action_tx_for_server: Option<crate::core::agent::AgentActionSender>,
     /// Tower agent orchestrator config. If set, Tower spawns
     /// automatically during App::run.
+    #[cfg(not(target_arch = "wasm32"))]
     pub tower_config: Option<crate::agent::TowerConfig>,
     #[cfg(target_os = "ios")]
     ios_window_binding: Option<fn(&winit::window::Window)>,
@@ -16045,10 +16050,15 @@ impl Default for AppConfig {
             theme: Theme::default(),
             agent_tx: None,
             agent_action_rx: None,
+            #[cfg(not(target_arch = "wasm32"))]
             agent_server_port: None,
+            #[cfg(not(target_arch = "wasm32"))]
             agent_server_profile: crate::core::agent_server::AgentServerProfile::Full,
+            #[cfg(not(target_arch = "wasm32"))]
             _agent_event_rx_for_server: None,
+            #[cfg(not(target_arch = "wasm32"))]
             _agent_action_tx_for_server: None,
+            #[cfg(not(target_arch = "wasm32"))]
             tower_config: None,
             #[cfg(target_os = "ios")]
             ios_window_binding: None,
@@ -16167,6 +16177,7 @@ impl AppConfig {
 
     /// Enable Tower agent orchestrator.
     /// Automatically enables agent_server if not already enabled.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_tower(mut self, config: crate::agent::TowerConfig) -> Self {
         if self.agent_server_port.is_none() {
             self = self.with_agent_server(9317);
@@ -16182,6 +16193,7 @@ impl AppConfig {
     }
 
     /// Enable agent WebSocket server. Creates channels automatically.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_agent_server(mut self, port: u16) -> Self {
         self.agent_server_profile = crate::core::agent_server::AgentServerProfile::Full;
         self = self.with_configured_agent_server(port);
@@ -16190,6 +16202,7 @@ impl AppConfig {
 
     /// Enable the localhost-only, debug-build Agent server for bounded
     /// inspection and ordinary fused-input control of a consumer app.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_development_agent_server(mut self, port: u16) -> Self {
         assert!(
             cfg!(debug_assertions),
@@ -16201,6 +16214,7 @@ impl AppConfig {
         self
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn with_configured_agent_server(mut self, port: u16) -> Self {
         self.agent_server_port = Some(port);
         if self.agent_tx.is_none() {
@@ -18184,9 +18198,17 @@ impl App {
 
     /// Run the application with the given initial screen.
     ///
-    /// This is a blocking call that runs the event loop until the window is closed.
+    /// Native platforms block until the window is closed. The browser schedules
+    /// asynchronous GPU initialization and transfers the same loop to its host.
     /// The screen's `build()` method will be called to construct the widget tree.
-    pub fn run<S: Screen + 'static>(mut self, screen: S) {
+    pub fn run<S: Screen + 'static>(self, screen: S) {
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(self.run_async(screen));
+        #[cfg(not(target_arch = "wasm32"))]
+        pollster::block_on(self.run_async(screen));
+    }
+
+    async fn run_async<S: Screen + 'static>(mut self, screen: S) {
         use crate::core::event::{InteractionDomainId, Modifiers, WindowId};
         use crate::core::math::Point;
         use crate::platform::window::{
@@ -18196,7 +18218,7 @@ impl App {
         use crate::renderer::wgpu_renderer::WgpuRenderer;
         use std::collections::HashMap;
         use std::sync::Arc;
-        use std::time::Instant;
+        use web_time::Instant;
         use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
         use winit::event_loop::ControlFlow;
         use winit::keyboard::{Key, NamedKey};
@@ -18266,13 +18288,22 @@ impl App {
             self.config.fullscreen,
             false,
         );
+        #[cfg(not(target_arch = "wasm32"))]
         let mut platform_density = window_obj.scale_factor;
+        let window = Arc::new(window_obj.winit_window);
+        let event_loop_proxy = event_loop.create_proxy();
+        #[cfg(target_arch = "wasm32")]
+        let mut browser_loop = crate::platform::web::BrowserAppLoop::start(event_loop, window.id());
+        #[cfg(target_arch = "wasm32")]
+        browser_loop.wait_for_initial_size().await
+            .expect("browser did not supply a primary viewport");
+        #[cfg(target_arch = "wasm32")]
+        let mut platform_density = window.scale_factor() as f32;
         let mut scale_factor = crate::utils::coords::effective_scale_factor(
             platform_density,
             self.config.ui_scale.get(),
         )
         .expect("initial App UI scale cannot be represented at platform density");
-        let window = Arc::new(window_obj.winit_window);
 
         #[cfg(target_os = "ios")]
         if let Some(binding) = self.config.ios_window_binding.take() {
@@ -18282,11 +18313,11 @@ impl App {
         let physical_size = window.inner_size();
         let mut primary_physical_size = physical_size;
         let viewport_rect = startup_viewport_rect(physical_size, scale_factor);
-        let mut renderer = pollster::block_on(WgpuRenderer::new(
+        let mut renderer = WgpuRenderer::new(
             window.clone(),
             physical_size.width,
             physical_size.height,
-        ));
+        ).await;
         renderer
             .admit_font_assets(&self.config.font_assets)
             .expect("application font admission failed before Screen construction");
@@ -18298,7 +18329,7 @@ impl App {
         let mut draw_plan_builder: DrawPlanBuilder<crate::compositor::MultiSurfaceContract> =
             DrawPlanBuilder::new();
         let mut recycled_primary_scene: Option<RecycledSceneStorage> = None;
-        let image_wake = event_loop.create_proxy();
+        let image_wake = event_loop_proxy.clone();
         let ui_waker = UiWakeHandle {
             proxy: Arc::new(image_wake.clone()),
         };
@@ -18446,7 +18477,7 @@ impl App {
         let agent_tx = self.config.agent_tx.clone();
         let agent_action_rx = self.config.agent_action_rx.take();
         event_router.set_agent_tx(agent_tx.clone());
-        let event_loop_proxy = event_loop.create_proxy();
+        #[cfg(not(target_arch = "wasm32"))]
         let _agent_server_handle = self.config.agent_server_port.map(|port| {
             let event_rx = self
                 .config
@@ -18470,6 +18501,7 @@ impl App {
                 self.config.agent_server_profile,
             )
         });
+        #[cfg(not(target_arch = "wasm32"))]
         let _tower_handle = self
             .config
             .tower_config
@@ -18653,9 +18685,7 @@ impl App {
                 .and_then(|monitor| monitor.refresh_rate_millihertz()),
         );
 
-        #[allow(deprecated)]
-        event_loop
-            .run(move |event, elwt| {
+        let event_handler = move |event: WinitEvent<()>, elwt: &winit::event_loop::ActiveEventLoop| {
                 // Winit may deliver queued callbacks after stop was requested.
                 // A consumed (now empty) role must not admit another UI frame.
                 if elwt.exiting() { return; }
@@ -21815,8 +21845,16 @@ impl App {
                     }
                     _ => {}
                 }
-            })
-            .unwrap();
+            };
+        #[cfg(target_arch = "wasm32")]
+        {
+            browser_loop.install(event_handler);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            #[allow(deprecated)]
+            event_loop.run(event_handler).unwrap();
+        }
     }
 }
 
@@ -21900,7 +21938,7 @@ mod cursor_application_tests {
     use crate::widgets::text_area::{TextArea, TextAreaConfig};
     use crate::widgets::text_edit::TextEdit;
     use crate::widgets::text_field::{TextField, TextFieldConfig};
-    use std::time::Instant;
+    use web_time::Instant;
 
     struct Fixture {
         tree: WidgetTree,

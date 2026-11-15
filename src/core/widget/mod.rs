@@ -436,7 +436,7 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
         #[cfg(debug_assertions)]
         let hal_pass_probe = crate::core::app::hal_pass_probe::is_enabled()
-            .then(|| (widget.debug_type_name(), std::time::Instant::now()));
+            .then(|| (widget.debug_type_name(), web_time::Instant::now()));
         #[cfg(debug_assertions)]
         let result = widget.layout(self, constraints, &children);
         #[cfg(not(debug_assertions))]

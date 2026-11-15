@@ -12,7 +12,7 @@
 // - No blocking, no allocation in hot path
 
 use crate::core::app::{FrameReason, FrameTime};
-use std::time::Instant;
+use web_time::Instant;
 
 // ============================================================================
 // Types
@@ -314,7 +314,7 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
-    use std::time::Duration;
+    use web_time::Duration;
 
     /// Create a synthetic FrameTime for testing.
     fn make_frame_time(now: Instant, dt_ms: u64, frame_index: u64) -> FrameTime {

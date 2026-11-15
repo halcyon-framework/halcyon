@@ -249,7 +249,7 @@ mod tests {
         use crate::widgets::{flex::Flex, label::Label};
         use std::rc::Rc;
         use std::sync::Arc;
-        use std::time::Instant;
+        use web_time::Instant;
 
         fn menu(tree: &WidgetTree, node: NodeId) -> &DropdownMenu {
             tree.node(node)

@@ -112,11 +112,16 @@ impl GlyphonBackend {
         physical_size: f32,
     ) -> Option<(Vec<u8>, GlyphMetrics)> {
         // Build cache key for swash
+        let weight = ttf_parser::Face::parse(self.font_data.as_deref()?, 0)
+            .ok()?
+            .weight()
+            .to_number();
         let (cache_key, _, _) = glyphon::CacheKey::new(
             font_id,
             glyph_id as u16,
             physical_size,
             (0.0, 0.0),
+            glyphon::Weight(weight),
             glyphon::cosmic_text::CacheKeyFlags::empty(),
         );
 

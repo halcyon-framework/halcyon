@@ -591,7 +591,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                             }
 
                             // Double-click detection
-                            let now = std::time::Instant::now();
+                            let now = web_time::Instant::now();
                             let is_double = state
                                 .last_click
                                 .map(|(prev_idx, prev_time)| {

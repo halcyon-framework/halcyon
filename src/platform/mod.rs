@@ -20,8 +20,6 @@ pub mod system_font_provider;
 pub mod font_loader;
 #[cfg(target_arch = "wasm32")]
 pub mod native_font_backend_glyphon;
-#[cfg(target_arch = "wasm32")]
-pub mod text_engine_glyphon;
 
 #[cfg(windows)]
 pub mod native_font_backend_directwrite;
@@ -37,3 +35,5 @@ pub mod native_font_backend_coretext;
 pub mod native_font_backend_freetype;
 
 pub mod window;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web;

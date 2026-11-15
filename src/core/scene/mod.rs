@@ -10,7 +10,7 @@ use crate::utils::id::TreeWidgetId;
 use std::cell::UnsafeCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Instant;
+use web_time::Instant;
 
 // ============================================================================
 // SPEC-HAL-044: SceneFrame - UI Thread to Platform Thread Transfer

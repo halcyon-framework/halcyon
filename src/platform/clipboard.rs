@@ -3,7 +3,7 @@
 //! Provides cross-platform clipboard access for copy/paste operations.
 //! Uses arboard on desktop and UIKit on iOS.
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))]
 use arboard::Clipboard as ArboardClipboard;
 
 /// Platform clipboard handle.
@@ -13,7 +13,7 @@ use arboard::Clipboard as ArboardClipboard;
 pub struct Clipboard {
     #[cfg(test)]
     memory_text: Option<String>,
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))]
     inner: ArboardClipboard,
     #[cfg(target_os = "ios")]
     inner: objc2::rc::Retained<objc2_ui_kit::UIPasteboard>,
@@ -26,7 +26,12 @@ impl Clipboard {
     ///
     /// Returns None if clipboard access is unavailable (e.g., no display server).
     pub fn new() -> Option<Self> {
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(target_arch = "wasm32")]
+        {
+            tracing::warn!("Synchronous platform clipboard is unavailable in the browser");
+            None
+        }
+        #[cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))]
         {
             ArboardClipboard::new().ok().map(|inner| Self {
                 inner,
@@ -55,7 +60,11 @@ impl Clipboard {
         if let Some(text) = self.memory_text.as_ref() {
             return Some(text.clone());
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+        #[cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))]
         {
             self.inner.get_text().ok()
         }
@@ -74,7 +83,12 @@ impl Clipboard {
             *stored = text.to_owned();
             return true;
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = text;
+            false
+        }
+        #[cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))]
         {
             self.inner.set_text(text.to_string()).is_ok()
         }

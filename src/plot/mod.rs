@@ -606,7 +606,7 @@ pub struct Plot {
     /// Y auto-scale padding fraction. Default 0.15 (15% each side).
     y_padding: f64,
     /// Last Space press time for double-Space → reset view detection.
-    last_space_press: Option<std::time::Instant>,
+    last_space_press: Option<web_time::Instant>,
 
     /// Series indices that are hidden (toggled off by user).
     hidden_series: std::collections::HashSet<usize>,
@@ -6072,7 +6072,7 @@ impl Widget for Plot {
                     KeyCode::Space => {
                         self.space_held = true;
                         // Double-Space → reset view (same as double-click / Home)
-                        let now = std::time::Instant::now();
+                        let now = web_time::Instant::now();
                         if let Some(prev) = self.last_space_press {
                             if now.duration_since(prev).as_millis() < 300 {
                                 self.last_space_press = None;

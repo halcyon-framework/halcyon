@@ -110,7 +110,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Anti-banding dither: add ±0.5/255 noise to break quantization steps
     // Uses integer hash of screen pixel position — fully deterministic across frames
     let pixel = vec2<u32>(u32(input.position.x), u32(input.position.y));
-    var h = pixel.x * 73856093u ^ pixel.y * 19349663u;
+    var h = (pixel.x * 73856093u) ^ (pixel.y * 19349663u);
     h = (h >> 16u) ^ h;
     let dither_noise = f32(h & 255u) / 255.0;
     let dither = (dither_noise - 0.5) / 255.0;

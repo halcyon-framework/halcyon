@@ -6,7 +6,7 @@ use crate::core::event::{
 use crate::core::math::Point;
 use crate::core::signal_bus::SignalEndpoint;
 use crate::utils::coords::physical_xy_to_logical_point;
-use std::time::Instant;
+use web_time::Instant;
 use winit::event::{ElementState, MouseButton, WindowEvent as WinitWindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
@@ -105,12 +105,19 @@ impl Window {
         fullscreen: bool,
         visible: bool,
     ) -> WindowAttributes {
-        WinitWindow::default_attributes()
+        let attributes = WinitWindow::default_attributes()
             .with_title(title)
             .with_visible(visible)
             .with_inner_size(winit::dpi::LogicalSize::new(width, height))
             .with_min_inner_size(winit::dpi::LogicalSize::new(64.0, 64.0))
-            .with_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)))
+            .with_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
+        #[cfg(target_arch = "wasm32")]
+        {
+            use winit::platform::web::WindowAttributesExtWebSys;
+            attributes.with_append(true)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        attributes
     }
 
     /// SPEC-HAL-161: Get this window's signal endpoint, if any.

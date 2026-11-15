@@ -73,10 +73,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ring_aa = smoothstep(inner - aa, inner + aa, dist)
                 * (1.0 - smoothstep(outer - aa, outer + aa, dist));
 
-    if (ring_aa < 0.001) {
-        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
-    }
-
     // Angle: top-center = 0, clockwise, normalized [0, 1]
     let angle = atan2(-centered.x, centered.y);
     let norm_angle = (angle + 3.14159265) / (2.0 * 3.14159265);
@@ -85,13 +81,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // The arc runs from start_angle to start_angle + sweep_angle
     // (both normalized [0,1] where 1 = full circle).
     // We need to handle wrap-around when the arc crosses the 0/1 boundary.
-    var delta = norm_angle - params.start_angle;
-    if (delta < 0.0) { delta += 1.0; }
+    let raw_delta = norm_angle - params.start_angle;
+    let delta = select(raw_delta, raw_delta + 1.0, raw_delta < 0.0);
     let arc_pos = delta / params.sweep_angle;
 
     // Clamped fwidth: prevents ghost artifacts at arc wrap boundary
     // where fwidth() explodes due to delta discontinuity.
     let safe_fwidth = clamp(fwidth(arc_pos), 0.0005, 0.015);
+
+    if (ring_aa < 0.001) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
 
     // Outside arc → transparent (with AA at arc boundaries)
     let arc_aa = safe_fwidth * 2.0;

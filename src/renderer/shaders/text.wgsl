@@ -81,9 +81,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     }
 
     // Three taps for RGB subpixel structure
-    let left   = textureSample(atlas_tex, atlas_sampler, in.uv - vec2<f32>(offset, 0.0));
-    let center = textureSample(atlas_tex, atlas_sampler, in.uv);
-    let right  = textureSample(atlas_tex, atlas_sampler, in.uv + vec2<f32>(offset, 0.0));
+    let left   = textureSampleLevel(atlas_tex, atlas_sampler, in.uv - vec2<f32>(offset, 0.0), 0.0);
+    let center = textureSampleLevel(atlas_tex, atlas_sampler, in.uv, 0.0);
+    let right  = textureSampleLevel(atlas_tex, atlas_sampler, in.uv + vec2<f32>(offset, 0.0), 0.0);
 
     // The atlas AA mask stores coverage in RGB channels.
     // We reconstruct LCD coverage by channel:

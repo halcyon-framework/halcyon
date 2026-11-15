@@ -664,7 +664,7 @@ impl SdfMaterialStaging {
                 continue;
             }
             #[cfg(test)]
-            let preparation_started = std::time::Instant::now();
+            let preparation_started = web_time::Instant::now();
             let mut material = StagedMaterial {
                 input: input.clone(),
                 producer_preparation: self.preparation.clone(),
@@ -1195,7 +1195,7 @@ mod window_eligibility_tests {
     #[test]
     fn sdf_active_size_replacement_keeps_cold_gate_and_pending_writer_custody() {
         use std::sync::atomic::Ordering;
-        use std::time::{Duration, Instant};
+        use web_time::{Duration, Instant};
 
         let (_tree, a, _) = inputs();
         let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
@@ -1358,7 +1358,7 @@ mod window_eligibility_tests {
     fn sdf_active_size_replacement_rejects_obsolete_attempt_and_preparation() {
         use crate::core::frame_realization::AppFrameAttempts;
         use std::sync::atomic::Ordering;
-        use std::time::{Duration, Instant};
+        use web_time::{Duration, Instant};
 
         let (_tree, base, _) = inputs();
         let metrics = base.key.metrics();

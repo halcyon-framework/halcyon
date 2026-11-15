@@ -400,7 +400,7 @@ pub(crate) struct NavigatorState {
     /// Whether the container has keyboard focus (Phase 3).
     pub focused: bool,
     /// Last click for double-click detection (Phase 4).
-    pub last_click: Option<(usize, std::time::Instant)>,
+    pub last_click: Option<(usize, web_time::Instant)>,
     /// Active drag state (Phase 5/6).
     pub drag: Option<DragState>,
     /// Armed drag: index + down position (not yet past threshold).
