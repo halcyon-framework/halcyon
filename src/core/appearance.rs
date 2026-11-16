@@ -13,6 +13,47 @@ use crate::core::paint::Color;
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
 
+/// HAL391: a qualified embedding role, never an application feature switch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CellEditorPresentation {
+    #[default]
+    Standalone,
+    CellIntegrated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CellEditorVisualFacts {
+    pub disabled: bool,
+    pub hovered: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CellEditorPresentationRefusal {
+    UnavailableMount,
+    WrongConsumer,
+    UnsupportedFamily,
+}
+
+/// Immutable same-frame evidence; no geometry or editing authority is stored here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CellEdgePresentation {
+    pub row: u64,
+    pub column: crate::model::tabular::column::ColumnId,
+    pub editor: crate::core::widget_tree::WidgetMountToken,
+    pub consumer: crate::core::widget_tree::WidgetMountToken,
+    pub window: WindowId,
+    pub domain: InteractionDomainId,
+    pub state: crate::core::theme::ControlChromeState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CellEditorEmbedding {
+    pub row: u64,
+    pub column: crate::model::tabular::column::ColumnId,
+    pub editor: crate::core::widget_tree::WidgetMountToken,
+    pub consumer: crate::core::widget_tree::WidgetMountToken,
+}
+
 pub const MAX_APPEARANCE_SELECTORS: usize = 64;
 pub const MAX_APPEARANCE_QUALIFIERS: usize = 8;
 pub const MAX_PREPARED_APPEARANCE_REQUESTS: usize = 256;

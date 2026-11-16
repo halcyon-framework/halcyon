@@ -3411,6 +3411,7 @@ fn prepare_scene_paint(
         // TransitionAuthorityGuard drops here - before paint begins
     };
     retained_cache.qualify_sdf_requests_after_layout(widget_tree, custom_render_target);
+    widget_tree.prepare_cell_edges(root, appearance.as_ref());
     let custom_render_outcome = custom_render_target
         .map_or_else(
             || Ok(Default::default()),
@@ -3545,6 +3546,9 @@ fn resume_scene_paint(
         plot_evidence,
     }
 }
+
+#[cfg(test)]
+pub(crate) use crate::core::widget_availability::apply_pending_widget_availability as settle_test_widget_availability;
 
 #[cfg(test)]
 pub(crate) struct RetainedSceneTestHarness {

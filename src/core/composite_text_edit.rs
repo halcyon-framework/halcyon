@@ -903,6 +903,9 @@ impl WidgetTree {
                     Work::Mount { role, key, widget } => {
                         let node = self.add_child(owner_node, widget, Some(key), 0);
                         let host = self.node(node).unwrap().id;
+                        if let Err(refusal) = self.qualify_cell_editor(owner_node, node, role.row_id, role.column_id) {
+                            tracing::warn!(?refusal, ?role, "HAL391 cell choice remains standalone");
+                        }
                         match self.composite_editor_id(host) {
                             Ok(target) => Settlement::Mounted {
                                 role,
@@ -930,6 +933,11 @@ impl WidgetTree {
                             frame_time_ms,
                         };
                         let reply = factory.sync_combo_box_editor(&mut cx, &target, spec);
+                        if let Some(node) = cx.tree.find_by_id(target.host) {
+                            if let Err(refusal) = cx.tree.qualify_cell_editor(owner_node, node, role.row_id, role.column_id) {
+                                tracing::warn!(?refusal, ?role, "HAL391 cell choice remains standalone");
+                            }
+                        }
                         let _ = cx.tree.set_composite_editor_ready(&target, reply.applied());
                         Settlement::Synced {
                             role,

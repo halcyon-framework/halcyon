@@ -262,7 +262,8 @@ pub struct TreeViewBody {
     /// Disclosure toggle child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
     disclosure_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
     /// Cached tree-column clip rect (widget-local) for framework child clipping via clip_bounds().
-    /// Constrains all DisclosureToggle children to the tree column boundary.
+    /// Covers the tree column and a qualified mounted cell editor, if present.
+    /// DisclosureToggle geometry is independently admitted wholly inside its column.
     tree_col_clip: Option<RectF>,
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
@@ -795,6 +796,29 @@ impl Widget for TreeViewBody {
             self.tree_col_clip = None;
         }
 
+        // HAL391: CMS publishes the actual editor allocation. This body owns
+        // viewport-relative Y (PM-017 R1b), just as for its disclosure children.
+        // A tree-column-only child clip must not erase a real editor in another
+        // column. Extend the existing child boundary from those same allocations;
+        // disclosure admission above still requires its entire rect to fit.
+        let session = self.core.borrow().cms.edit_session()
+            .and_then(|session| session.editor_node_id.map(|node| (node, session.row_id)));
+        if let Some((editor, row)) = session {
+            if cx.tree.node(editor).is_some_and(|node| node.cell_editor_presentation
+                == crate::core::appearance::CellEditorPresentation::CellIntegrated) {
+                if let (Some(vi), Some(mut allocation)) = (
+                    self.visible_rows.iter().position(|visible| visible.node_id == row),
+                    cx.tree.get_rect(editor),
+                ) {
+                    allocation.y = ((self.first_sorted + vi) as f64 * row_height as f64 - scroll_y) as f32;
+                    cx.set_child_rect(editor, allocation);
+                    let left = self.tree_col_clip.map_or(allocation.x, |clip| clip.x.min(allocation.x));
+                    let right = self.tree_col_clip.map_or(allocation.right(), |clip| clip.right().max(allocation.right()));
+                    self.tree_col_clip = Some(RectF::new(left, 0.0, right - left, available_height));
+                }
+            }
+        }
+
         // Layout contract: size = viewport-constrained, content_size = total extent.
         // ScrollArea uses content_size for scroll domain (scrollbar sizing, max_scroll).
         let size = Size::new(available_width, available_height);
@@ -1003,6 +1027,7 @@ impl Widget for TreeViewBody {
             }
         }
 
+        let mut integrated_edges = Vec::new();
         // --- Per-cell content (text labels only; disclosure toggles are child widgets) ---
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let row_y = row_y_abs(i);
@@ -1023,6 +1048,12 @@ impl Widget for TreeViewBody {
                 let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 let cell_clip_w = (col_sep_x - cell_x).max(0.0);
                 let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
+                if cx.has_cell_editor_edge(vr.node_id, slot.column_id) {
+                    integrated_edges.push((vr.node_id, slot.column_id,
+                        RectF::new(cell_x, row_y, slot.width, row_height), is_selected,
+                        false));
+                    continue;
+                }
                 if tree_slot.map_or(false, |s| s.column_id == slot.column_id) {
                     cx.scene.begin_clip(cell_rect, None);
                     #[cfg(debug_assertions)]
@@ -1098,6 +1129,8 @@ impl Widget for TreeViewBody {
             }
         }
 
+        cx.paint_cell_editor_edges(integrated_edges.iter().copied());
+
         // --- Column separators (all scrollable, body in ScrollArea content space) ---
         // INV-RESIZE-VISUAL-CONSISTENCY: Separator X matches header separator X.
         // INV-SEP-Z-PRIORITY: Active > Hovered > Normal
@@ -1124,11 +1157,11 @@ impl Widget for TreeViewBody {
                 // SPEC-PM-017 R1b: no scene Y translation — paint directly
                 // at the viewport top; the counter-scroll trick is retired.
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-                cx.scene.push_rect(
+                cx.paint_cell_grid_separator(
                     sep_rect,
                     cx.theme.colors.borders.subtle,
                     LAYER_CONTENT + 1,
-                    None,
+                    &integrated_edges,
                 );
             }
 
@@ -1146,8 +1179,7 @@ impl Widget for TreeViewBody {
                     (2.0, cx.theme.colors.borders.default)
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
-                cx.scene
-                    .push_rect(sep_rect, sep_color, LAYER_CONTENT + 2, None);
+                cx.paint_cell_grid_separator(sep_rect, sep_color, LAYER_CONTENT + 2, &integrated_edges);
             }
         }
 

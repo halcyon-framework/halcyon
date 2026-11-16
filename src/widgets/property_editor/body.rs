@@ -686,6 +686,7 @@ impl Widget for PropertyEditorBody {
         let cms_current_edit_cell = core.cms.current_edit_cell();
         let hovered_cell = core.hovered_cell;
         let hovered_sep = core.hovered_separator;
+        let mut integrated_edges = Vec::new();
         let active_sep = core.active_resize_separator;
         // SPEC-PM-017: f32 shim — PE rung.
         let scroll_y = core.cms.hts().scroll_offset() as f32;
@@ -860,7 +861,14 @@ impl Widget for PropertyEditorBody {
                 // (LAYER_CONTENT + 1 / + 2) emitted later in this
                 // paint pass, so the rectangle is unbroken regardless
                 // of paint order.
-                if Some(slot.column_id) == focused_column
+                let integrated = cx.has_cell_editor_edge(row_id, slot.column_id);
+                if integrated {
+                    let right = snap_to_physical(base_x + slot.x + slot.width, sf);
+                    integrated_edges.push((row_id, slot.column_id,
+                        RectF::new(cell_x, row_y, right - cell_x, row_height), is_selected,
+                        hovered_cell == Some((row_id, slot.column_id))));
+                }
+                if !integrated && Some(slot.column_id) == focused_column
                     && Some(row_id) == focus_key
                     && !is_edit_cell
                     && !is_bool_cell
@@ -877,6 +885,8 @@ impl Widget for PropertyEditorBody {
         }
 
         // --------------------------------------------------------------------
+        cx.paint_cell_editor_edges(integrated_edges.iter().copied());
+
         // Column separators — SPEC-HAL-260A §14.3 passes 5 + 6.
         //
         // Two passes, both iterate inter-column slots (skip last — no
@@ -962,11 +972,11 @@ impl Widget for PropertyEditorBody {
                 }
                 let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 for (seg_y, seg_end) in &sep_segments {
-                    cx.scene.push_rect(
+                    cx.paint_cell_grid_separator(
                         RectF::new(sep_x, *seg_y, 1.0, seg_end - seg_y),
                         theme.colors.borders.subtle,
                         LAYER_CONTENT + 1,
-                        None,
+                        &integrated_edges,
                     );
                 }
             }
@@ -984,11 +994,11 @@ impl Widget for PropertyEditorBody {
                     (2.0, theme.colors.borders.default)
                 };
                 for (seg_y, seg_end) in &sep_segments {
-                    cx.scene.push_rect(
+                    cx.paint_cell_grid_separator(
                         RectF::new(sep_x, *seg_y, sep_w, seg_end - seg_y),
                         sep_color,
                         LAYER_CONTENT + 2,
-                        None,
+                        &integrated_edges,
                     );
                 }
             }

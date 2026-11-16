@@ -91,6 +91,11 @@ pub struct LayoutContext<'a> {
 }
 
 impl<'a> LayoutContext<'a> {
+    pub(crate) fn cell_editor_presentation(&self) -> crate::core::appearance::CellEditorPresentation {
+        self.current_node.and_then(|id| self.tree.node(id))
+            .map_or(Default::default(), |node| node.cell_editor_presentation)
+    }
+
     pub fn new(
         tree: &'a mut WidgetTree,
         text_engine: &'a mut dyn TextEngine,
@@ -1036,6 +1041,122 @@ impl<'a> PaintContext<'a> {
         Some(self.appearance?.for_owner(owner))
     }
 
+    pub(crate) fn cell_editor_presentation(&self) -> crate::core::appearance::CellEditorPresentation {
+        self.current_node.and_then(|id| self.tree.node(id))
+            .map_or(Default::default(), |node| node.cell_editor_presentation)
+    }
+
+    /// HAL391: only this consumer's already prepared CMS members are visible.
+    pub(crate) fn has_cell_editor_edge(
+        &self, row: u64, column: crate::model::tabular::column::ColumnId,
+    ) -> bool {
+        let Some(owner) = self.current_node.and_then(|id| self.tree.widget_id_for_node(id)) else {
+            return false;
+        };
+        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else { return false; };
+        self.tree.cell_edges.get(&owner).and_then(|edges| edges.get(&(row, column))).is_some_and(|edge| {
+            edge.consumer.is_live() && edge.editor.is_live()
+                && edge.window == facts.window() && edge.domain == facts.interaction_domain()
+        })
+    }
+
+    /// Allocations are ephemeral paint inputs from the consumer's current
+    /// geometry projection. No child/widget lookup or stored rect is involved.
+    pub(crate) fn paint_cell_editor_edges(
+        &mut self,
+        allocations: impl IntoIterator<Item = (u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>,
+    ) {
+        use crate::core::theme::ControlChromeState as State;
+        let Some(owner) = self.current_node.and_then(|id| self.tree.widget_id_for_node(id)) else { return; };
+        let Some(prepared) = self.tree.cell_edges.get(&owner) else { return; };
+        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else { return; };
+        // Each physical grid segment has one owner, including shared row edges.
+        // The selected state precedence also determines intersections deterministically.
+        let mut segments = std::collections::BTreeMap::<[u32; 4], (u8, u8, State)>::new();
+        for (row, column, rect, selected, hovered) in allocations {
+            let Some(edge) = prepared.get(&(row, column)).filter(|edge|
+                edge.consumer.is_live() && edge.editor.is_live()
+                    && edge.window == facts.window() && edge.domain == facts.interaction_domain()) else { continue; };
+            if ![rect.x, rect.y, rect.width, rect.height].iter().all(|v| v.is_finite())
+                || rect.width <= 0.0 || rect.height <= 0.0 { continue; }
+            let state = match edge.state {
+                State::Idle if selected => State::Selected,
+                State::Idle if hovered => State::Hovered,
+                state => state,
+            };
+            let priority = match state {
+                State::Disabled => 6, State::Captured => 5, State::Focused => 4,
+                State::Selected => 3, State::Hovered | State::Pressed => 2, State::Idle => 1,
+            };
+            let sf = self.scale_factor;
+            let x0 = crate::core::math::snap_to_physical(rect.x, sf);
+            let y0 = crate::core::math::snap_to_physical(rect.y, sf);
+            let x1 = crate::core::math::snap_to_physical(rect.right(), sf);
+            let y1 = crate::core::math::snap_to_physical(rect.bottom(), sf);
+            if x1 <= x0 || y1 <= y0 { continue; }
+            for (key, side) in [
+                ([0, y0.to_bits(), x0.to_bits(), x1.to_bits()], 1),
+                ([0, y1.to_bits(), x0.to_bits(), x1.to_bits()], 2),
+                ([1, x0.to_bits(), y0.to_bits(), y1.to_bits()], 1),
+                ([1, x1.to_bits(), y0.to_bits(), y1.to_bits()], 2),
+            ] {
+                let entry = segments.entry(key).or_insert((0, priority, state));
+                entry.0 |= side;
+                if priority > entry.1 { entry.1 = priority; entry.2 = state; }
+            }
+        }
+        let mut segments: Vec<_> = segments.into_iter().collect();
+        segments.sort_by_key(|(key, (_, priority, _))| (*priority, *key));
+        for (key, (sides, _, state)) in segments {
+            let chrome = self.theme.input_chrome(state).chrome;
+            let width = if matches!(state, State::Captured | State::Focused) {
+                (chrome.border_width * self.scale_factor).round().max(1.0) / self.scale_factor
+            } else { self.one_px() };
+            let color = if state == State::Idle { self.theme.colors.borders.subtle } else { chrome.border_color };
+            let fixed = f32::from_bits(key[1]);
+            let start = f32::from_bits(key[2]);
+            let end = f32::from_bits(key[3]);
+            let position = if sides == 1 { fixed } else { fixed - width };
+            let rect = if key[0] == 0 {
+                RectF::new(start, position, end - start, width)
+            } else { RectF::new(position, start, width, end - start) };
+            self.scene.push_rect(rect, color, crate::core::paint::LAYER_FOCUS + 1, None);
+        }
+    }
+
+    /// The same cell edge replaces the consumer's column separator over its
+    /// current row band. Other rows keep the consumer's original separator.
+    pub(crate) fn paint_cell_grid_separator(
+        &mut self,
+        rect: RectF,
+        color: crate::core::paint::Color,
+        layer: u32,
+        allocations: &[(u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)],
+    ) {
+        let mut gaps = Vec::new();
+        for &(row, column, cell, _, _) in allocations {
+            if !self.has_cell_editor_edge(row, column) { continue; }
+            let left = crate::core::math::snap_to_physical(cell.x, self.scale_factor);
+            let right = crate::core::math::snap_to_physical(cell.right(), self.scale_factor);
+            if [left, right].into_iter().any(|x| rect.x <= x && rect.right() >= x) {
+                let top = crate::core::math::snap_to_physical(cell.y, self.scale_factor).max(rect.y);
+                let bottom = crate::core::math::snap_to_physical(cell.bottom(), self.scale_factor).min(rect.bottom());
+                if bottom > top { gaps.push((top, bottom)); }
+            }
+        }
+        gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut top = rect.y;
+        for (start, end) in gaps {
+            if start > top {
+                self.scene.push_rect(RectF::new(rect.x, top, rect.width, start - top), color, layer, None);
+            }
+            top = top.max(end);
+        }
+        if rect.bottom() > top {
+            self.scene.push_rect(RectF::new(rect.x, top, rect.width, rect.bottom() - top), color, layer, None);
+        }
+    }
+
     pub(crate) fn composite_delegation(
         &self,
     ) -> Option<crate::core::composite_text_edit::CompositeDelegationFacts> {
@@ -1144,6 +1265,9 @@ impl<'a> PaintContext<'a> {
         let Some(node) = self.tree.node(node_id) else {
             return;
         };
+        if node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated {
+            return;
+        }
         if node.widget.paints_own_focus_indicator() {
             return;
         }

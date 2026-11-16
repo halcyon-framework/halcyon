@@ -32,6 +32,7 @@ pub struct ColorPickerField {
     cached_popup_h: f32,
     cached_popup_pad: f32,
     cached_trigger_h: f32,
+    cell_swatch_size: Size,
     /// Color snapshot when popup opened — used for Cancel/revert.
     pre_open_color: Color,
     /// OK button rect in popup-local coordinates (popup origin = 0,0).
@@ -46,6 +47,10 @@ pub struct ColorPickerField {
 }
 
 impl ColorPickerField {
+    pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
+        crate::core::appearance::CellEditorVisualFacts { disabled: false, hovered: self.hovered }
+    }
+
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -61,6 +66,7 @@ impl ColorPickerField {
             cached_popup_h: 0.0,
             cached_popup_pad: 0.0,
             cached_trigger_h: 0.0,
+            cell_swatch_size: Size::zero(),
             pre_open_color: Color::WHITE,
             cached_ok_rect: Cell::new(RectF::zero()),
             cached_cancel_rect: Cell::new(RectF::zero()),
@@ -144,6 +150,10 @@ impl Widget for ColorPickerField {
         self.cached_popup_h = picker_inner_h + button_bar_h + 2.0 * pad;
         self.cached_popup_pad = pad;
         self.cached_trigger_h = geom.swatch_height;
+        self.cell_swatch_size = Size::new(
+            geom.swatch_width.min(constraints.max_width).max(0.0),
+            geom.swatch_height.min(constraints.max_height).max(0.0),
+        );
 
         let width = geom
             .swatch_width
@@ -156,6 +166,18 @@ impl Widget for ColorPickerField {
         self.cached_trigger_rect.set(rect);
         let t = cx.theme;
         let geom = &t.geometry.color_picker;
+
+        if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
+            cx.scene.push_rect(rect, t.colors.surfaces.content, 2, cx.scene_key);
+            let mark = RectF::new(rect.x + (rect.width - self.cell_swatch_size.width) * 0.5,
+                rect.y + (rect.height - self.cell_swatch_size.height) * 0.5,
+                self.cell_swatch_size.width, self.cell_swatch_size.height);
+            cx.scene.push_rounded_rect(mark, self.picker.color(),
+                RoundedCorners::uniform(geom.swatch_radius), 2, cx.scene_key);
+            cx.scene.push_border_rounded_rect(mark, t.colors.borders.default, cx.one_px(),
+                RoundedCorners::uniform(geom.swatch_radius), 3, None);
+            return;
+        }
 
         // Current color as fill
         let fill_color = self.picker.color();

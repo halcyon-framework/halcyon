@@ -404,6 +404,13 @@ struct CaretBoundary {
 }
 
 impl TextField {
+    pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
+        crate::core::appearance::CellEditorVisualFacts {
+            disabled: !self.config.is_enabled,
+            hovered: self.hover,
+        }
+    }
+
     /// Select initial policy before mounting. Runtime changes use WidgetTree requests.
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.config.is_enabled = enabled;
@@ -3921,6 +3928,15 @@ pub(crate) fn paint_input_surface(
     let bb = snap_to_physical(rect.bottom(), scale);
     let bw = br - bx;
     let bh = bb - by;
+    if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
+        cx.scene.push_rect(
+            RectF::new(bx, by, bw, bh),
+            chrome.fill.unwrap_or(cx.theme.colors.surfaces.content),
+            LAYER_CONTENT + 2,
+            None,
+        );
+        return;
+    }
     let edge_thick = if emphasized {
         (chrome.border_width * scale).round().max(1.0) / scale
     } else {

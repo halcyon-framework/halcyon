@@ -1099,6 +1099,9 @@ impl CellMechanicsSubstrate {
                     | 1;
                 let key = Some(WidgetKey::U64(key_u64));
                 let child = cx.tree.add_child(self_node_id, editor, key, 0);
+                if let Err(refusal) = cx.tree.qualify_cell_editor(self_node_id, child, node_id, col_id) {
+                    tracing::warn!(?refusal, node_id, ?col_id, "HAL391 cell editor remains standalone");
+                }
                 self.always_mounted_editors.insert(key_pair, child);
                 child
             };
@@ -1577,6 +1580,9 @@ impl CellMechanicsSubstrate {
                         | 1;
                     let key = Some(WidgetKey::U64(key_u64));
                     let child = cx.tree.add_child(self_node_id, widget, key, 0);
+                    if let Err(refusal) = cx.tree.qualify_cell_editor(self_node_id, child, row_id, column_id) {
+                        tracing::warn!(?refusal, row_id, ?column_id, "HAL391 cell editor remains standalone");
+                    }
                     self.current_edit_node = Some(child);
                     self.current_edit_cell = Some((row_id, column_id));
 

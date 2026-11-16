@@ -5872,6 +5872,445 @@ fn date_time_picker_routed_draft_commit_and_overlay_execute() {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod cell_integrated_chrome_tests {
+    use super::*;
+    use crate::core::appearance::CellEditorPresentation;
+    use crate::core::event::InteractionDomains;
+    use crate::core::widget_tree::NodeId;
+
+    fn frame(
+        renderer: &mut WgpuRenderer, surface: SurfaceId, tree: &mut WidgetTree, root: NodeId,
+        h: &mut RetainedSceneTestHarness, domains: &mut InteractionDomains, router: &mut EventRouter,
+    ) -> crate::core::app::RetainedSceneTestFrame {
+        tree.process_composite_choice_work(router, domains.primary_state_mut(), renderer.text_engine_mut(), 0);
+        let target = renderer.custom_render_target_snapshot(surface).unwrap();
+        h.frame_with_optional_custom_render_target(tree, root, Constraints::tight(Size::new(360.0, 240.0)),
+            &Theme::light(), renderer.text_engine_mut(), &builtin_registry(), Some(target), Some((domains, WindowId::PRIMARY)))
+    }
+
+    fn pixels(renderer: &mut WgpuRenderer, compositor: &Compositor, surface: SurfaceId,
+        frame: &crate::core::app::RetainedSceneTestFrame, scale: f32) -> Vec<u8> {
+        let plan = DrawPlanBuilder::new().build_multi(
+            &HashMap::from([(surface, control_order_scene(frame))]), compositor.snapshot_multi(),
+            &mut MeshCache::new(), |_| scale, 0).unwrap();
+        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        assert!(matches!(compiled.text_realization(surface).unwrap().outcome(),
+            crate::renderer::TextRealizationOutcome::Complete { .. }), "HAL391 complete actual text required");
+        read_compiled_surface(renderer, &compiled, surface).unwrap()
+    }
+
+    fn save(directory: &std::path::Path, name: &str, rgba: &[u8], scale: f32) {
+        let mut ppm = format!("P6\n{} {}\n255\n", (360.0 * scale) as u32, (240.0 * scale) as u32).into_bytes();
+        for pixel in rgba.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
+        std::fs::write(directory.join(format!("{name}-{scale}x.ppm")), ppm).unwrap();
+    }
+
+    fn rounded_shell_count(nodes: &[SceneNode], rect: RectF) -> usize {
+        let padding = Theme::light().geometry.text_field.padding_x;
+        nodes.iter().map(|node| match node {
+            // The arrow compartment and its intrinsic divider are not an
+            // exterior shell. Test the actual surface spanning both regions.
+            SceneNode::RoundedRect(r) if r.radius > 0.0
+                && r.rect.x <= rect.x + padding && r.rect.right() >= rect.right() - padding => 1,
+            SceneNode::RetainedFragment(f) => rounded_shell_count(&f.children, rect),
+            SceneNode::Clip(c) => rounded_shell_count(&c.children, rect),
+            SceneNode::Scroll(s) => rounded_shell_count(&s.children, rect),
+            SceneNode::Layer(l) => rounded_shell_count(&l.children, rect),
+            _ => 0,
+        }).sum()
+    }
+
+    struct ChoiceSource {
+        rows: Vec<RowId>,
+        labels: HashMap<RowId, String>,
+        values: HashMap<(RowId, ColumnId), String>,
+        pending: Vec<DataInvalidationEvent>,
+        commits: Rc<Cell<usize>>,
+    }
+    impl ChoiceSource {
+        fn new() -> Self {
+            let rows: Vec<_> = (0..4).map(|_| RowId::new()).collect();
+            let labels = rows.iter().copied().zip(["Alpha", "Beta", "Gamma", "Delta"].map(str::to_owned)).collect();
+            Self { rows, labels, values: HashMap::new(), pending: Vec::new(), commits: Rc::new(Cell::new(0)) }
+        }
+    }
+    impl DataSource for ChoiceSource {
+        fn row_ids(&self) -> &[RowId] { &self.rows }
+        fn extent(&self) -> Extent { Extent::Exact(self.rows.len()) }
+        fn mode(&self) -> UniverseMode { UniverseMode::Live }
+        fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
+            self.values.get(&(row, column)).or_else(|| self.labels.get(&row))
+                .map_or(ValueState::Missing, |s| ValueState::Ready(CellValue::String(s.clone())))
+        }
+        fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
+            CellCapabilities { visible: true, readable: true, editable: true, committable: true, redacted: false }
+        }
+        fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
+            let CellValue::String(value) = value else { return false; };
+            if !self.labels.contains_key(&row) { return false; }
+            self.values.insert((row, column), value);
+            self.commits.set(self.commits.get() + 1);
+            self.pending.push(DataInvalidationEvent::CellsInvalidated { rows: vec![row],
+                columns: crate::widgets::tabular_view::data_adapter::ColumnInvalidationScope::Specific(vec![column]) });
+            true
+        }
+        fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> { std::mem::take(&mut self.pending) }
+    }
+
+    fn route(tree: &mut WidgetTree, root: NodeId, renderer: &mut WgpuRenderer,
+        domains: &mut InteractionDomains, router: &mut EventRouter, event: FusedInputEvent) {
+        router.route_input_event(tree, event, Some(root), renderer.text_engine_mut(), None,
+            domains.primary_state_mut(), &mut BindingRegistry::new());
+    }
+
+    fn click(tree: &mut WidgetTree, root: NodeId, renderer: &mut WgpuRenderer,
+        domains: &mut InteractionDomains, router: &mut EventRouter, pos: Point) {
+        route(tree, root, renderer, domains, router, FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY, time: Instant::now(), pos, device: PointerDevice::Mouse,
+            button: PointerButton::Primary, click_count: 1,
+        });
+        route(tree, root, renderer, domains, router, FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY, time: Instant::now(), pos, device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        });
+    }
+
+    struct PropertySource {
+        column: ColumnId,
+        value: crate::engines::cell_source::PropertyValue,
+        revision: u64,
+    }
+    impl crate::engines::cell_source::CellSource for PropertySource {
+        fn cell(&self, row: u64, column: ColumnId) -> Option<crate::engines::cell_source::Cell> {
+            (row == 1 && column == self.column)
+                .then(|| crate::engines::cell_source::Cell::new(self.value.clone(), true))
+        }
+        fn commit_cell(&mut self, row: u64, column: ColumnId, value: crate::engines::cell_source::PropertyValue) -> bool {
+            if row != 1 || column != self.column { return false; }
+            self.value = value; self.revision += 1; true
+        }
+        fn revision(&self) -> u64 { self.revision }
+    }
+    impl crate::widgets::property_editor::PropertyDataSource for PropertySource {
+        fn nodes(&self) -> Vec<crate::widgets::property_editor::PropertyNode> {
+            vec![crate::widgets::property_editor::PropertyNode {
+                node_id: 1, parent_id: None, label: "Property".into(),
+                kind: crate::widgets::property_editor::PropertyNodeKind::Data,
+            }]
+        }
+    }
+
+    #[test]
+    fn cell_integrated_mount_qualification_is_exact_and_retired() {
+        use crate::core::appearance::{CellEditorPresentationRefusal as Refusal, FrameworkAppearanceSnapshot};
+        use crate::widgets::text_field::TextField;
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let first = tree.add_child(root, Box::new(Flex::row()), None, 0);
+        let second = tree.add_child(root, Box::new(Flex::row()), None, 0);
+        let editor = tree.add_child(first, Box::new(TextField::new()), None, 0);
+        let unknown = tree.add_child(first, Box::new(crate::widgets::label::Label::new("readout")), None, 0);
+        let column = Column::new(120.0).id;
+        assert_eq!(tree.qualify_cell_editor(second, editor, 1, column), Err(Refusal::WrongConsumer));
+        assert_eq!(tree.qualify_cell_editor(first, unknown, 1, column), Err(Refusal::UnsupportedFamily));
+        assert_eq!(tree.node(unknown).unwrap().cell_editor_presentation, CellEditorPresentation::Standalone);
+        assert_eq!(tree.qualify_cell_editor(first, editor, 1, column), Ok(true));
+        assert_eq!(tree.qualify_cell_editor(first, editor, 1, column), Ok(false));
+        assert_eq!(tree.qualify_cell_editor(first, editor, 2, column), Err(Refusal::WrongConsumer));
+        let domains = InteractionDomains::new();
+        let snapshot = FrameworkAppearanceSnapshot::capture(&domains, WindowId::PRIMARY, &tree).unwrap();
+        tree.prepare_cell_edges(root, Some(&snapshot));
+        let owner = tree.node(first).unwrap().id;
+        let prepared = tree.cell_edges[&owner][&(1, column)].clone();
+        tree.prepare_cell_edges(second, Some(&snapshot));
+        assert_eq!(tree.cell_edges[&owner][&(1, column)], prepared, "another root cannot erase this publication");
+        tree.remove_node(editor);
+        tree.prepare_cell_edges(root, Some(&snapshot));
+        assert!(!prepared.editor.is_live());
+        assert!(!tree.cell_edges.contains_key(&owner), "retired mounts cannot lend an edge to a replacement");
+    }
+
+    #[test]
+    fn cell_integrated_property_and_tree_sessions_real_metal() {
+        use crate::engines::cell_source::PropertyValue;
+        use crate::widgets::property_editor::PropertyEditor;
+        use crate::widgets::tree_view::TreeView;
+        use crate::widgets::text_field::TextField;
+        use crate::widgets::tabular_view::column::ColumnModel;
+        use std::cell::RefCell;
+        let directory = std::path::PathBuf::from(format!("target/evidence/hal391/sessions-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut receipts = Vec::new();
+        for scale in [1.0_f32, 2.0, 1.5] {
+            for hierarchical in [false, true] {
+                let (mut renderer, compositor, surface) = setup_with_size_and_scale(360, 240, scale).expect("actual Metal");
+                assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(Flex::column()), None, 0);
+                let (view, body, column) = if !hierarchical {
+                    let mut editor = PropertyEditor::new();
+                    editor.add_name_column("Name");
+                    let column = editor.add_value_column("Value");
+                    editor.set_data_source(Rc::new(RefCell::new(PropertySource {
+                        column, value: PropertyValue::String("Hello мир".into()), revision: 0,
+                    })));
+                    let body = editor.create_body_widget();
+                    let view = tree.add_child(root, Box::new(editor), None, 0);
+                    tree.set_flex(view, FlexParams::flexible(1.0));
+                    let scroll = tree.add_child(view, Box::new(ScrollArea::new_unwired()), None, 0);
+                    let body = tree.add_child(scroll, Box::new(body), None, 0);
+                    tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(body);
+                    (view, body, column)
+                } else {
+                    let mut editor = TreeView::new();
+                    let mut model = ColumnModel::new();
+                    let name = Column::new(200.0); let name_id = name.id; model.push(name);
+                    let value = Column::new(120.0); let column = value.id; model.push(value);
+                    editor.set_columns(model); editor.set_tree_column(name_id);
+                    editor.set_tree_data(vec![
+                        crate::engines::hierarchical::NodeMeta {
+                            node_id: 1, parent_index: None, depth: 0, has_children: false, label: "Property".into(),
+                        },
+                        crate::engines::hierarchical::NodeMeta {
+                            node_id: 2, parent_index: None, depth: 0, has_children: true, label: "Parent".into(),
+                        },
+                        crate::engines::hierarchical::NodeMeta {
+                            node_id: 3, parent_index: Some(1), depth: 1, has_children: false, label: "Child".into(),
+                        },
+                    ]);
+                    editor.set_cell_source(Some(Rc::new(RefCell::new(PropertySource {
+                        column, value: PropertyValue::String("Hello мир".into()), revision: 0,
+                    }))));
+                    let body = editor.create_body_widget(); let footer = editor.create_footer_widget();
+                    let view = tree.add_child(root, Box::new(editor), None, 0);
+                    tree.set_flex(view, FlexParams::flexible(1.0));
+                    let scroll = tree.add_child(view, Box::new(ScrollArea::new_unwired()), None, 0);
+                    let body = tree.add_child(scroll, Box::new(body), None, 0);
+                    tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(body);
+                    tree.add_child(view, Box::new(footer), None, 0);
+                    (view, body, column)
+                };
+                let peer = tree.add_child(root, Box::new(ComboBox::simple(vec!["Standalone".into()])), None, 0);
+                let mut domains = InteractionDomains::new(); let mut router = EventRouter::new();
+                let mut h = RetainedSceneTestHarness::new();
+                frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+                let hts = if hierarchical {
+                    tree.node(view).unwrap().widget.as_any().downcast_ref::<TreeView>().unwrap().hts_handle()
+                } else {
+                    tree.node(view).unwrap().widget.as_any().downcast_ref::<PropertyEditor>().unwrap().hts_handle()
+                };
+                let (allocation_x, allocation_width, row_height) = {
+                    let hts = hts.borrow();
+                    let slot = hts.column_layout().body_slots().find(|s| s.column_id == column).unwrap();
+                    (slot.x, slot.width, hts.row_height())
+                };
+                let body_rect = tree.get_absolute_paint_rect(body).unwrap();
+                let point = Point::new(body_rect.x + allocation_x + allocation_width * 0.5, body_rect.y + row_height * 0.5);
+                click(&mut tree, root, &mut renderer, &mut domains, &mut router, point);
+                route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY, time: Instant::now(), pos: point, device: PointerDevice::Mouse,
+                    button: PointerButton::Primary, click_count: 2,
+                });
+                route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY, time: Instant::now(), pos: point, device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                });
+                frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+                let field = tree.children(body).into_iter().find(|id| tree.node(*id).unwrap().widget.as_any().is::<TextField>())
+                    .expect("original consumer DoubleClick mounts the factory TextField");
+                crate::core::app::apply_deferred_focus_requests(&mut tree, &mut router, domains.primary_state_mut(), renderer.text_engine_mut());
+                let captured = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+                let rect = tree.get_absolute_paint_rect(field).unwrap();
+                assert_eq!(rect.x, body_rect.x + allocation_x);
+                assert_eq!(rect.width, allocation_width);
+                assert_eq!(rect.height, row_height);
+                assert_eq!(tree.node(field).unwrap().cell_editor_presentation, CellEditorPresentation::CellIntegrated);
+                let prepared = tree.cell_edges[&tree.node(body).unwrap().id].values()
+                    .find(|edge| edge.row == 1 && edge.column == column).unwrap();
+                assert_eq!(prepared.state, crate::core::theme::ControlChromeState::Captured);
+                assert_eq!(domains.primary_state().focus_manager.focused(), Some(tree.node(field).unwrap().id));
+                assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+                assert_eq!(rounded_shell_count(&h.local_fragment(tree.node(field).unwrap().id).unwrap(), rect), 0);
+                let name = if hierarchical { "treeview" } else { "property-editor" };
+                let captured_pixels = pixels(&mut renderer, &compositor, surface, &captured, scale);
+                save(&directory, &format!("{name}-captured"), &captured_pixels, scale);
+                // The first glyph's actual content area excludes the end caret
+                // and cell edge. Logical text/Complete alone cannot prove ink.
+                let theme = Theme::light();
+                let start_x = rect.x + theme.geometry.text_field.padding_x;
+                let mut glyph_ink = 0;
+                for y in ((rect.y + 3.0) * scale).ceil() as u32..((rect.bottom() - 3.0) * scale).floor() as u32 {
+                    for x in (start_x * scale).ceil() as u32..((start_x + theme.typography.font_size) * scale).floor() as u32 {
+                        let pixel = pixel_at(&captured_pixels, (360.0 * scale) as u32, x, y);
+                        glyph_ink += usize::from(pixel[..3].iter().all(|channel| *channel < 100));
+                    }
+                }
+                assert!(glyph_ink > 0, "{name}: actual first-glyph pixels must survive the consumer child clip");
+                route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY, time: Instant::now(), text: "Привет мир".into(), modifiers: Modifiers::default(),
+                });
+                let text = |tree: &WidgetTree| tree.node(field).unwrap().widget.as_any().downcast_ref::<TextField>().unwrap().text().to_owned();
+                assert_eq!(text(&tree), "Привет мир", "immediate real cell document");
+                for (shift, expected) in [(false, "Hello мир"), (true, "Привет мир")] {
+                    route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::TextInput {
+                        window_id: WindowId::PRIMARY, time: Instant::now(), text: "z".into(),
+                        modifiers: Modifiers { meta: true, shift, ..Default::default() },
+                    });
+                    assert_eq!(text(&tree), expected, "original Undo/Redo transaction");
+                }
+                assert!(!tree.node(peer).unwrap().dirty_paint,
+                    "cell input and edge preparation do not invalidate an unrelated peer");
+                h.advance_transition_time(0.4);
+                let edited = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+                save(&directory, &format!("{name}-edited"), &pixels(&mut renderer, &compositor, surface, &edited, scale), scale);
+                let peer_local = h.local_fragment(tree.node(peer).unwrap().id).unwrap();
+                let body_local = h.local_fragment(tree.node(body).unwrap().id).unwrap();
+                frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+                assert!(Arc::ptr_eq(&peer_local, &h.local_fragment(tree.node(peer).unwrap().id).unwrap()));
+                assert!(Arc::ptr_eq(&body_local, &h.local_fragment(tree.node(body).unwrap().id).unwrap()),
+                    "equal current cell edge evidence reuses the consumer fragment");
+                tree.node_mut(field).unwrap().widget.as_any_mut().downcast_mut::<TextField>().unwrap().set_password(true);
+                tree.mark_layout_dirty(field);
+                let private = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+                visit_scene_nodes(&private.scene_root, &mut |node| {
+                    if let SceneNode::Text(text) = node {
+                        assert!(!text.text.contains("Привет"), "cell presentation preserves password privacy");
+                    }
+                });
+                let mut fusion = crate::core::input_fusion::InputFusion::new();
+                let mut bindings = BindingRegistry::new();
+                tree.request_widget_read_only(field, true).unwrap();
+                let result = crate::core::app::settle_test_widget_availability(
+                    &mut tree, &mut router, &mut fusion, domains.primary_state_mut(), &mut bindings, renderer.text_engine_mut());
+                assert!(result.rejected.is_empty());
+                route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY, time: Instant::now(), text: "rejected".into(), modifiers: Modifiers::default(),
+                });
+                assert_eq!(text(&tree), "Привет мир");
+                tree.request_widget_enabled(field, false).unwrap();
+                let result = crate::core::app::settle_test_widget_availability(
+                    &mut tree, &mut router, &mut fusion, domains.primary_state_mut(), &mut bindings, renderer.text_engine_mut());
+                assert!(result.rejected.is_empty());
+                frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+                assert_eq!(tree.cell_edges[&tree.node(body).unwrap().id][&(1, column)].state,
+                    crate::core::theme::ControlChromeState::Disabled);
+                assert_ne!(domains.primary_state().focus_manager.focused(), Some(tree.node(field).unwrap().id));
+                receipts.push(serde_json::json!({"consumer":name,"scale":scale,"view":tree.node(view).unwrap().id.0,
+                    "field_rect":[rect.x,rect.y,rect.width,rect.height],"capture":"routed + original deferred owner",
+                    "text":"Привет мир","undo_redo":"immediate","peer_reused":true}));
+            }
+        }
+        std::fs::write(directory.join("receipts.json"), serde_json::to_vec_pretty(&receipts).unwrap()).unwrap();
+        println!("HAL391 session Metal evidence {}", directory.display());
+    }
+
+    #[test]
+    fn cell_integrated_listview_choice_real_metal() {
+        let directory = std::path::PathBuf::from(format!("target/evidence/hal391/metal-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut receipts = Vec::new();
+        for scale in [1.0_f32, 2.0, 1.5] {
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(360, 240, scale).expect("actual native GPU");
+            assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+            let source = ChoiceSource::new();
+            let commits = source.commits.clone();
+            let mut view = ListView::new(source);
+            view.add_column("Name", 100.0);
+            let choice = view.add_column("Choice", 120.0);
+            view.add_column("Other", 120.0);
+            view.set_column_combo_options(choice, ["Alpha", "Beta", "Gamma", "Delta"].into_iter()
+                .map(|s| (s.to_string(), s.to_string())).collect());
+            let body = view.create_body_widget();
+            let footer = view.create_footer_widget();
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let list = tree.add_child(root, Box::new(view), None, 0);
+            tree.set_flex(list, FlexParams::flexible(1.0));
+            let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired()), None, 0);
+            let body = tree.add_child(scroll, Box::new(body), None, 0);
+            tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(body);
+            tree.add_child(list, Box::new(footer), None, 0);
+            let peer = tree.add_child(root, Box::new(ComboBox::simple(vec!["Standalone".into()])), None, 0);
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut h = RetainedSceneTestHarness::new();
+            // Original two engine cuts: publish roles, then Phase 2 mount and ready Layout.
+            frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            let first = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            let mut editors: Vec<_> = tree.children(body).into_iter().filter(|id| {
+                tree.node(*id).unwrap().widget.as_any().is::<ComboBox>()
+            }).collect();
+            editors.sort_by(|a,b| tree.get_rect(*a).unwrap().y.total_cmp(&tree.get_rect(*b).unwrap().y));
+            assert_eq!(editors.len(), 4, "four genuine resident choices");
+            assert_eq!(commits.get(), 0);
+            let body_rect = tree.get_absolute_paint_rect(body).unwrap();
+            let rect = tree.get_absolute_paint_rect(editors[0]).unwrap();
+            let next = tree.get_absolute_paint_rect(editors[1]).unwrap();
+            assert_eq!(rect.x, body_rect.x + 100.0, "full canonical slot origin");
+            assert_eq!(rect.width, 120.0, "original Choice width, no exterior inset");
+            assert_eq!(rect.y, body_rect.y, "full row origin");
+            assert_eq!(rect.height, next.y - rect.y, "full row height");
+            for editor in &editors {
+                assert_eq!(tree.node(*editor).unwrap().cell_editor_presentation, CellEditorPresentation::CellIntegrated);
+                assert_eq!(rounded_shell_count(&h.local_fragment(tree.node(*editor).unwrap().id).unwrap(),
+                    tree.get_absolute_paint_rect(*editor).unwrap()), 0);
+            }
+            assert_eq!(tree.node(peer).unwrap().cell_editor_presentation, CellEditorPresentation::Standalone);
+            let peer_local = h.local_fragment(tree.node(peer).unwrap().id).unwrap();
+            let theme = Theme::light();
+            let radius = theme.chrome_radius(crate::core::theme::ControlChromeCategory::RecessedEditable,
+                theme.geometry.combo_box.radius, false);
+            let expected = [radius, (radius - 1.0 / scale).max(0.0), (radius - 2.0 / scale).max(0.0)]
+                .into_iter().filter(|radius| *radius > 0.0).count();
+            assert_eq!(rounded_shell_count(&peer_local, tree.get_absolute_paint_rect(peer).unwrap()), expected,
+                "standalone retains the original component's exact positive-radius shell paths");
+            assert_eq!(tree.cell_edges[&tree.node(body).unwrap().id].len(), 4);
+            let initial_pixels = pixels(&mut renderer, &compositor, surface, &first, scale);
+            let at = |pixels: &[u8], x: f32, y: f32| {
+                let index = ((y * scale).floor() as usize * (360.0 * scale) as usize + (x * scale).floor() as usize) * 4;
+                pixels[index..index+4].to_vec()
+            };
+            assert_eq!(at(&initial_pixels, rect.x + 2.0, rect.y + 2.0),
+                at(&initial_pixels, rect.x + 2.0, rect.y + rect.height * 0.5), "square semantic fill at corner");
+            let mid_y = rect.y + rect.height * 0.5;
+            assert_ne!(at(&initial_pixels, rect.x - 1.0 / scale, mid_y), at(&initial_pixels, rect.x, mid_y),
+                "the old column separator must not double the cell's left edge");
+            assert_ne!(at(&initial_pixels, rect.x, mid_y), at(&initial_pixels, rect.x + 1.0 / scale, mid_y),
+                "one physical neutral edge, then the semantic fill");
+            save(&directory, "listview-neutral", &initial_pixels, scale);
+            click(&mut tree, root, &mut renderer, &mut domains, &mut router,
+                Point::new(rect.right() - 8.0, rect.y + rect.height * 0.5));
+            h.advance_transition_time(0.1);
+            let opened = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(tree.node(editors[0]).unwrap().id));
+            assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+            let combo = tree.node(editors[0]).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap();
+            let popup = combo.test_popup_local_rect();
+            assert!(popup.height > 0.0, "real arrow click opens original overlay");
+            assert_eq!(rounded_shell_count(&h.local_fragment(tree.node(editors[0]).unwrap().id).unwrap(), rect), 0,
+                "joined-popup host shell also suppressed");
+            assert!(Arc::ptr_eq(&peer_local, &h.local_fragment(tree.node(peer).unwrap().id).unwrap()));
+            let opened_pixels = pixels(&mut renderer, &compositor, surface, &opened, scale);
+            save(&directory, "listview-popup", &opened_pixels, scale);
+            let beta = Point::new(rect.x + popup.x + popup.width * 0.5, rect.y + popup.y + 24.0 * 1.5);
+            click(&mut tree, root, &mut renderer, &mut domains, &mut router, beta);
+            let committed = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            assert_eq!(tree.node(editors[0]).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap().input_text(), "Beta");
+            assert_eq!(commits.get(), 1, "one original committed value transaction");
+            let mut after: Vec<_> = tree.children(body).into_iter().filter(|id| tree.node(*id).unwrap().widget.as_any().is::<ComboBox>()).collect();
+            after.sort_by(|a,b| tree.get_rect(*a).unwrap().y.total_cmp(&tree.get_rect(*b).unwrap().y));
+            assert_eq!(after, editors, "resident value sync preserves every concrete mount");
+            save(&directory, "listview-commit", &pixels(&mut renderer, &compositor, surface, &committed, scale), scale);
+            receipts.push(serde_json::json!({"scale":scale,"choice_rect":[rect.x,rect.y,rect.width,rect.height],
+                "popup_local":[popup.x,popup.y,popup.width,popup.height],"resident_editors":4,
+                "capture":"actual routed host","standalone_peer_reused":true,"backend":"Metal"}));
+        }
+        std::fs::write(directory.join("receipts.json"), serde_json::to_vec_pretty(&receipts).unwrap()).unwrap();
+        println!("HAL391 native cell evidence {}", directory.display());
+    }
+}
+
 struct ComboListSource {
     rows: Vec<RowId>,
 }

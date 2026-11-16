@@ -330,6 +330,7 @@ pub struct WidgetNode {
     concrete_mount: ConcreteWidgetMount,
     /// HAL-101 internal role: mutable access requires its qualified engine owner.
     pub(crate) composite_editor_child: bool,
+    pub(crate) cell_editor_presentation: crate::core::appearance::CellEditorPresentation,
     pub(crate) widget_layout_lease: bool,
     rect: RectF, // Relative to parent, in logical pixels (SPEC-HAL-141: private)
     pub z_order: i16,
@@ -457,6 +458,7 @@ impl WidgetNode {
             next_sibling: None,
             concrete_mount: ConcreteWidgetMount::unattached(),
             composite_editor_child: false,
+            cell_editor_presentation: Default::default(),
             widget_layout_lease: false,
             rect: RectF::zero(),
             z_order,
@@ -531,6 +533,9 @@ pub struct WidgetTree {
     // HAL383 §11: only staged concrete mounts, with an explicit text owner.
     // Empty ordinary trees allocate nothing; there is no idle tree scan.
     pending_text_handoffs: Option<Vec<PendingTextHandoff>>,
+    // HAL391: current CMS member handoff, not a general widget fact registry.
+    cell_editor_members: Vec<crate::core::appearance::CellEditorEmbedding>,
+    pub(crate) cell_edges: HashMap<TreeWidgetId, HashMap<(u64, crate::model::tabular::column::ColumnId), crate::core::appearance::CellEdgePresentation>>,
     availability_targets: HashMap<TreeWidgetId, bool>,
     pending_sdf_requests: Option<Box<HashMap<TreeWidgetId, CapturedButtonSdfRequest>>>,
     pub(crate) composite_editors:
@@ -799,6 +804,131 @@ impl WidgetTree {
             generation: mount.generation,
             live: live.clone(),
         })
+    }
+
+    /// HAL391: only the existing cell mount owner may qualify its direct editor.
+    pub(crate) fn qualify_cell_editor(
+        &mut self,
+        consumer_node: NodeId,
+        editor_node: NodeId,
+        row: u64,
+        column: crate::model::tabular::column::ColumnId,
+    ) -> Result<bool, crate::core::appearance::CellEditorPresentationRefusal> {
+        use crate::core::appearance::{CellEditorEmbedding, CellEditorPresentation, CellEditorPresentationRefusal as Refusal};
+        let consumer = self.node(consumer_node).ok_or(Refusal::UnavailableMount)?.id;
+        let editor = self.node(editor_node).ok_or(Refusal::UnavailableMount)?;
+        if editor.parent != Some(consumer_node) || editor.composite_editor_child {
+            return Err(Refusal::WrongConsumer);
+        }
+        if crate::widgets::cell_editor_factory::cell_editor_visual_facts(editor.widget.as_ref()).is_none() {
+            return Err(Refusal::UnsupportedFamily);
+        }
+        let editor = editor.id;
+        let member = CellEditorEmbedding {
+            row, column,
+            consumer: self.concrete_mount(consumer).ok_or(Refusal::UnavailableMount)?,
+            editor: self.concrete_mount(editor).ok_or(Refusal::UnavailableMount)?,
+        };
+        if self.cell_editor_members.iter().any(|current| current.editor == member.editor
+            && (current.consumer != member.consumer || current.row != row || current.column != column)) {
+            return Err(Refusal::WrongConsumer);
+        }
+        if self.cell_editor_members.iter().any(|current| *current == member) {
+            return Ok(false);
+        }
+        self.cell_editor_members.retain(|current| current.editor.owner() != editor);
+        self.cell_editor_members.push(member);
+        self.node_mut(editor_node).unwrap().cell_editor_presentation = CellEditorPresentation::CellIntegrated;
+        self.mark_paint_dirty(editor_node);
+        self.mark_paint_dirty(consumer_node);
+        Ok(true)
+    }
+
+    /// HAL391: current mount + framework appearance, prepared before Paint only.
+    pub(crate) fn prepare_cell_edges(
+        &mut self,
+        root: NodeId,
+        appearance: Option<&crate::core::appearance::FrameworkAppearanceSnapshot>,
+    ) {
+        use crate::core::appearance::CellEdgePresentation;
+        use crate::core::theme::ControlChromeState;
+        if self.cell_editor_members.is_empty() && self.cell_edges.is_empty() {
+            return;
+        }
+        let members = std::mem::take(&mut self.cell_editor_members);
+        let mut current = Vec::with_capacity(members.len());
+        let mut next: HashMap<TreeWidgetId, HashMap<(u64, crate::model::tabular::column::ColumnId), CellEdgePresentation>> = HashMap::new();
+        for member in members {
+            let consumer = self.find_by_id(member.consumer.owner());
+            let editor = self.find_by_id(member.editor.owner());
+            let valid = self.concrete_mount(member.consumer.owner()).as_ref() == Some(&member.consumer)
+                && self.concrete_mount(member.editor.owner()).as_ref() == Some(&member.editor)
+                && editor.and_then(|id| self.node(id)).is_some_and(|node| node.parent == consumer);
+            if !valid {
+                if let Some(editor) = editor {
+                    self.node_mut(editor).unwrap().cell_editor_presentation = Default::default();
+                    self.mark_paint_dirty(editor);
+                }
+                continue;
+            }
+            let consumer = consumer.unwrap();
+            let editor = editor.unwrap();
+            if self.is_descendant_or_same(consumer, root) {
+                if let Some(snapshot) = appearance {
+                    let facts = snapshot.for_owner(member.editor.owner());
+                    let mut captured = facts.keyboard_captured();
+                    let mut focused = facts.focused();
+                    // A real compound host owns delegated Capture. An actual
+                    // child fact stays distinct and is read only via its sealed relation.
+                    if let Ok(relation) = self.composite_editor_id(member.editor.owner()) {
+                        if self.validate_composite_editor(&relation).is_ok() {
+                            let child = snapshot.for_owner(relation.child);
+                            captured |= child.keyboard_captured();
+                            focused |= child.focused();
+                        }
+                    }
+                    if let Some(visual) = crate::widgets::cell_editor_factory::cell_editor_visual_facts(
+                        self.node(editor).unwrap().widget.as_ref(),
+                    ) {
+                        let state = if visual.disabled {
+                            ControlChromeState::Disabled
+                        } else if captured {
+                            ControlChromeState::Captured
+                        } else if focused {
+                            ControlChromeState::Focused
+                        } else if visual.hovered {
+                            ControlChromeState::Hovered
+                        } else {
+                            ControlChromeState::Idle
+                        };
+                        next.entry(member.consumer.owner()).or_default().insert((member.row, member.column), CellEdgePresentation {
+                            row: member.row, column: member.column,
+                            editor: member.editor.clone(), consumer: member.consumer.clone(),
+                            window: facts.window(), domain: facts.interaction_domain(), state,
+                        });
+                    }
+                }
+            } else if let Some(edge) = self.cell_edges.get(&member.consumer.owner())
+                .and_then(|edges| edges.get(&(member.row, member.column))) {
+                // Another window/root retains its own last qualified publication.
+                // Its next preparation validates its own domain before painting.
+                next.entry(member.consumer.owner()).or_default()
+                    .insert((member.row, member.column), edge.clone());
+            }
+            current.push(member);
+        }
+        self.cell_editor_members = current;
+        let mut consumers: Vec<_> = self.cell_edges.keys().chain(next.keys()).copied().collect();
+        consumers.sort_unstable_by_key(|id| id.0);
+        consumers.dedup();
+        for consumer in consumers {
+            if self.cell_edges.get(&consumer) != next.get(&consumer) {
+                if let Some(node) = self.find_by_id(consumer) {
+                    self.mark_paint_dirty(node);
+                }
+            }
+        }
+        self.cell_edges = next;
     }
 
     fn allocate_concrete_mount(&mut self) -> ConcreteWidgetMount {
@@ -1102,6 +1232,8 @@ impl WidgetTree {
             next_concrete_mount_generation: 0,
             pending_widget_availability: None,
             pending_text_handoffs: None,
+            cell_editor_members: Vec::new(),
+            cell_edges: HashMap::new(),
             availability_targets: HashMap::new(),
             pending_sdf_requests: None,
             composite_editors: None,

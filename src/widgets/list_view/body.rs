@@ -235,7 +235,7 @@ impl<S: DataSource> ListViewBody<S> {
     /// Instead of one tall rect, paints multiple rects that skip
     /// expansion regions where separators should not be visible.
     fn paint_segmented_separator(
-        scene: &mut dyn crate::core::paint::PaintSink,
+        cx: &mut PaintContext,
         sep_x: f32,
         body_y: f32,
         body_height: f32,
@@ -243,14 +243,15 @@ impl<S: DataSource> ListViewBody<S> {
         color: crate::core::paint::Color,
         z: u32,
         expansion_ranges: &[(f32, f32)],
+        cell_edges: &[(u64, ColumnId, RectF, bool, bool)],
     ) {
         if expansion_ranges.is_empty() {
             // No expansions: single rect (fast path).
-            scene.push_rect(
+            cx.paint_cell_grid_separator(
                 RectF::new(sep_x, body_y, sep_width, body_height),
                 color,
                 z,
-                None,
+                cell_edges,
             );
             return;
         }
@@ -267,7 +268,7 @@ impl<S: DataSource> ListViewBody<S> {
                 // Paint segment from seg_top to exp_top.
                 let h = exp_top - seg_top;
                 if h > 0.5 {
-                    scene.push_rect(RectF::new(sep_x, seg_top, sep_width, h), color, z, None);
+                    cx.paint_cell_grid_separator(RectF::new(sep_x, seg_top, sep_width, h), color, z, cell_edges);
                 }
             }
             seg_top = exp_bottom;
@@ -277,7 +278,7 @@ impl<S: DataSource> ListViewBody<S> {
         if seg_top < body_bottom {
             let h = body_bottom - seg_top;
             if h > 0.5 {
-                scene.push_rect(RectF::new(sep_x, seg_top, sep_width, h), color, z, None);
+                cx.paint_cell_grid_separator(RectF::new(sep_x, seg_top, sep_width, h), color, z, cell_edges);
             }
         }
     }
@@ -459,7 +460,6 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                 .body_slots()
                 .map(|slot| (slot.column_id, slot.x, slot.width))
                 .collect();
-            let padding = cx.theme.list_geom.padding_x;
             let mut roles = Vec::new();
             for (vi, row) in visible.iter().enumerate() {
                 for (slot_idx, (column_id, x, width)) in slots.iter().enumerate() {
@@ -483,9 +483,9 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                                 | 0b10,
                         ),
                         rect: RectF::new(
-                            *x + padding,
+                            *x,
                             (first_sorted + vi) as f32 * row_height,
-                            (*width - padding * 2.0).max(0.0),
+                            *width,
                             row_height,
                         ),
                     });
@@ -792,6 +792,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // in viewport coordinates (after ScrollArea's -scroll_x) the clip is
         // at rect.x + pinned_width.
         // =====================================================================
+        let mut cell_edges = Vec::new();
         {
             let scrollable_clip_x = base_x + pinned_width + scroll_x;
             let scrollable_clip_w = (rect.x + rect.width - base_x - pinned_width).max(0.0);
@@ -841,6 +842,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         None
                     };
                     let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
+                    if cx.has_cell_editor_edge(row_projection.row_id.raw(), slot.column_id) {
+                        cell_edges.push((row_projection.row_id.raw(), slot.column_id, cell_rect, is_selected,
+                            false));
+                    }
                     cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
                     if let Some(cell) = core
                         .cms
@@ -878,6 +883,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 }
             }
 
+            cx.paint_cell_editor_edges(cell_edges.iter().copied());
             cx.scene.end_clip(); // End scrollable clip
         }
 
@@ -889,6 +895,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // from appearing in the pinned area.
         // =====================================================================
         let pinned_tint = cx.theme.colors.list.pinned_tint;
+        let mut pinned_cell_edges = Vec::new();
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
@@ -934,6 +941,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     None
                 };
                 let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
+                if cx.has_cell_editor_edge(row_projection.row_id.raw(), slot.column_id) {
+                    pinned_cell_edges.push((row_projection.row_id.raw(), slot.column_id, cell_rect, is_selected,
+                        false));
+                }
                 cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
                 if let Some(cell) = core
                     .cms
@@ -970,6 +981,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.scene.end_clip();
             }
         }
+
+        cx.paint_cell_editor_edges(pinned_cell_edges.iter().copied());
 
         // =====================================================================
         // Separators: scrollable in clip, pinned outside
@@ -1031,7 +1044,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .unwrap_or(slot.x);
                 let sep_x = snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px;
                 Self::paint_segmented_separator(
-                    cx.scene,
+                    cx,
                     sep_x,
                     rect.y,
                     body_clip_height,
@@ -1039,6 +1052,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     cx.theme.colors.borders.subtle,
                     BODY_SEPARATOR_LAYER,
                     &expansion_ranges,
+                    &cell_edges,
                 );
             }
             for slot in inter_column_slots
@@ -1065,7 +1079,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     (2.0 * phys_px, cx.theme.colors.borders.default)
                 };
                 Self::paint_segmented_separator(
-                    cx.scene,
+                    cx,
                     sep_x,
                     rect.y,
                     body_clip_height,
@@ -1073,6 +1087,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     sep_color,
                     BODY_INTERACTION_SEPARATOR_LAYER,
                     &expansion_ranges,
+                    &cell_edges,
                 );
             }
 
@@ -1106,7 +1121,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.theme.colors.borders.default
             };
             Self::paint_segmented_separator(
-                cx.scene,
+                cx,
                 sep_x,
                 rect.y,
                 body_clip_height,
@@ -1114,6 +1129,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 sep_color,
                 BODY_SEPARATOR_LAYER,
                 &expansion_ranges,
+                &pinned_cell_edges,
             );
         }
         for slot in inter_column_slots
@@ -1140,7 +1156,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 (2.0 * phys_px, cx.theme.colors.borders.default)
             };
             Self::paint_segmented_separator(
-                cx.scene,
+                cx,
                 sep_x,
                 rect.y,
                 body_clip_height,
@@ -1148,6 +1164,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 sep_color,
                 BODY_INTERACTION_SEPARATOR_LAYER,
                 &expansion_ranges,
+                &pinned_cell_edges,
             );
         }
 

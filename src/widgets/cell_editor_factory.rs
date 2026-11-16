@@ -58,6 +58,25 @@ use crate::engines::cell_source::{
 /// variant to its editor widget. Stateless unit struct.
 pub(crate) struct DefaultCellEditorFactory;
 
+/// HAL391's closed family adapter. Public factory signatures and custom
+/// factories remain unchanged; an unknown Widget does not acquire a surface.
+pub(crate) fn cell_editor_visual_facts(
+    widget: &dyn Widget,
+) -> Option<crate::core::appearance::CellEditorVisualFacts> {
+    let widget = widget.as_any();
+    if let Some(field) = widget.downcast_ref::<TextField>() {
+        Some(field.cell_editor_visual_facts())
+    } else if let Some(combo) = widget.downcast_ref::<ComboBox>() {
+        Some(combo.cell_editor_visual_facts())
+    } else if let Some(spin) = widget.downcast_ref::<crate::widgets::spin_box::SpinBox>() {
+        Some(spin.cell_editor_visual_facts())
+    } else if let Some(field) = widget.downcast_ref::<ColorPickerField>() {
+        Some(field.cell_editor_visual_facts())
+    } else {
+        widget.downcast_ref::<Checkbox>().map(Checkbox::cell_editor_visual_facts)
+    }
+}
+
 impl DefaultCellEditorFactory {
     pub(crate) fn new() -> Self {
         Self

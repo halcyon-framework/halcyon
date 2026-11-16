@@ -198,6 +198,7 @@ pub struct SpinBox {
     /// Currently pressed region (for press/release semantics). INV-D3.
     pressed_region: Option<HitRegion>,
     hover_t: Cell<f32>,
+    cell_hovered: bool,
     hover_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
@@ -227,6 +228,10 @@ pub(crate) enum CompositeSpinContinuation {
 }
 
 impl SpinBox {
+    pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
+        crate::core::appearance::CellEditorVisualFacts { disabled: self.state.disabled, hovered: self.cell_hovered }
+    }
+
     /// Select shared text-entry presentation before mounting this control.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.editing_field
@@ -334,6 +339,7 @@ impl SpinBox {
             cached_text_field_padding_x: 0.0,
             pressed_region: None,
             hover_t: Cell::new(0.0),
+            cell_hovered: false,
             hover_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
@@ -568,7 +574,15 @@ impl Widget for SpinBox {
         _children: &[NodeId],
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.spin_box;
-        let button_width = geom.button_width;
+        let integrated = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let control_budget = if integrated && constraints.max_width.is_finite() {
+            let label = self.label.as_ref().map_or(0.0, |text| {
+                cx.text_engine.measure(text, cx.theme.typography.font_size).0 + geom.label_gap
+            });
+            Some((constraints.max_width - label).max(0.0))
+        } else { None };
+        let button_width = control_budget.map_or(geom.button_width, |width| geom.button_width.min(width * 0.5));
         let height_font_size = if self.label.is_some() {
             cx.theme
                 .typography
@@ -612,9 +626,10 @@ impl Widget for SpinBox {
             cx.text_engine.measure(&widest_value_text, font_size).0
         };
         let floor_w = cx.text_engine.measure("999", font_size).0;
-        let value_width = (widest_text_w + padding_x * 2.0)
+        let natural_value_width = (widest_text_w + padding_x * 2.0)
             .max(floor_w + padding_x * 2.0)
             .max(geom.value_width);
+        let value_width = control_budget.map_or(natural_value_width, |width| (width - 2.0 * button_width).max(0.0));
 
         let control_width = button_width + value_width + button_width;
 
@@ -721,12 +736,19 @@ impl Widget for SpinBox {
                 ControlValidationState::Neutral,
             )
             .border_color;
+        let cell_integrated = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        if cell_integrated {
+            cx.scene.begin_clip(rect, None);
+            cx.scene.push_rect(rect, field_chrome.fill.unwrap_or(theme.colors.surfaces.content), 2, None);
+        }
         for button_rect in [
             RectF::new(dec_x, by, dec_w, bh),
             RectF::new(inc_x, by, inc_w, bh),
         ] {
-            cx.scene
-                .push_border_rect(button_rect, border_color, one_px, 3, None);
+            if !cell_integrated {
+                cx.scene.push_border_rect(button_rect, border_color, one_px, 3, None);
+            }
         }
 
         // --- Zone backgrounds ---
@@ -907,7 +929,7 @@ impl Widget for SpinBox {
         }
 
         // Focus ring on the value field area only, not full widget
-        if !matches!(
+        if !cell_integrated && !matches!(
             field_state,
             ControlChromeState::Focused | ControlChromeState::Captured
         ) {
@@ -922,6 +944,9 @@ impl Widget for SpinBox {
                     None,
                 );
             }
+        }
+        if cell_integrated {
+            cx.scene.end_clip();
         }
     }
 
@@ -1186,6 +1211,7 @@ impl Widget for SpinBox {
         if self.state.disabled {
             return;
         }
+        self.cell_hovered = true;
         let anim = Animation {
             from: self.hover_t.get(),
             to: 1.0,
@@ -1201,6 +1227,7 @@ impl Widget for SpinBox {
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        self.cell_hovered = false;
         let anim = Animation {
             from: self.hover_t.get(),
             to: 0.0,

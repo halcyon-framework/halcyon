@@ -472,6 +472,7 @@ pub struct ComboBox {
     focus_zone: PopupFocusZone,
     // Widget state
     focused: bool,
+    cell_hovered: bool,
     in_capture: bool,
     // Latched commit output (one-shot retrieval by parent)
     committed_latch: Option<CommittedValue>,
@@ -556,6 +557,10 @@ pub(crate) enum CompositeComboContinuation {
 }
 
 impl ComboBox {
+    pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
+        crate::core::appearance::CellEditorVisualFacts { disabled: false, hovered: self.cell_hovered }
+    }
+
     /// Select shared text-entry presentation before mounting this control.
     pub fn with_smooth_caret_prototype(mut self, enabled: bool) -> Self {
         self.text_field
@@ -791,6 +796,7 @@ impl ComboBox {
             popup_local_rect: Cell::new(RectF::default()),
             option_values: Vec::new(),
             focus_t: Cell::new(0.0),
+            cell_hovered: false,
             focus_anim: Cell::new(None),
             on_committed: None,
             on_cancelled: None,
@@ -1687,7 +1693,11 @@ impl Widget for ComboBox {
             .popup_geometry(cx, rect)
             .map(|geometry| geometry.snapped(scale))
             .filter(|geometry| geometry.popup.height > 0.0);
-        if let Some(geometry) = joined {
+        let cell_integrated = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        if cell_integrated {
+            cx.scene.push_rect(snapped, bg_color, 4, None);
+        } else if let Some(geometry) = joined {
             cx.scene.begin_clip(snapped, None);
             cx.scene.push_path(
                 geometry.fill_outline(radius, edge_thick),
@@ -1752,9 +1762,9 @@ impl Widget for ComboBox {
             );
         }
 
-        let inset = edge_thick + one_px;
+        let inset = if cell_integrated { 0.0 } else { edge_thick + one_px };
         let left = snap_to_physical(rect.right() - aw, scale);
-        let inner_radius = (radius - inset).max(0.0);
+        let inner_radius = if cell_integrated { 0.0 } else { (radius - inset).max(0.0) };
         let affordance = RectF::new(
             left,
             by + inset,
@@ -2629,6 +2639,14 @@ impl Widget for ComboBox {
             self.focus_t.set(1.0);
             self.focus_anim.set(None);
         }
+    }
+
+    fn on_hover_enter(&mut self, _cx: &mut EventContext) {
+        self.cell_hovered = true;
+    }
+
+    fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+        self.cell_hovered = false;
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {

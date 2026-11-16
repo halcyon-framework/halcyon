@@ -136,6 +136,13 @@ pub struct Checkbox {
 }
 
 impl Checkbox {
+    pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
+        crate::core::appearance::CellEditorVisualFacts {
+            disabled: self.state.disabled,
+            hovered: self.hover_target != 0.0,
+        }
+    }
+
     /// Create a new unchecked, enabled checkbox.
     pub fn new() -> Self {
         Self {

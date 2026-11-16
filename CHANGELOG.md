@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Cell-integrated editor chrome (HAL391)** — Reuse one qualified presentation role across ListView resident controls and PropertyEditor/TreeView edit sessions. Fill the exact cell allocation, retain normal editor content and popup behavior, and draw one cell-owned edge from current mount-qualified Focus/Capture and availability. Preserve standalone controls, factory signatures and editing/history semantics.
+
 - **TextField Unicode end-edit retargeting** — Keep P6 motion when complete shaped runs preserve the same bound prefix glyphs and positions while terminal kerning changes their advances. Preserve exact source verification and canonical snapping for an incompatible contextual retarget.
 
 - **TextField no-op navigation** — Preserve an active caret-navigation transition on ordinary Delete at document end. Keep accepted deletions and verified repeats as snap boundaries; qualify repeated end-Space against the existing 55 ms P6 contract.
