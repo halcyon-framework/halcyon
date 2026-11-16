@@ -5876,7 +5876,8 @@ fn date_time_picker_routed_draft_commit_and_overlay_execute() {
 mod cell_integrated_chrome_tests {
     use super::*;
     use crate::core::appearance::CellEditorPresentation;
-    use crate::core::event::InteractionDomains;
+    use crate::core::event::{InteractionDomains, PhysicalKeyCode};
+    use crate::core::widget::Widget;
     use crate::core::widget_tree::NodeId;
 
     fn frame(
@@ -6001,6 +6002,56 @@ mod cell_integrated_chrome_tests {
         }
     }
 
+    fn mount_session_consumer(tree: &mut WidgetTree, root: NodeId, hierarchical: bool)
+        -> (NodeId, NodeId, ColumnId, Rc<std::cell::RefCell<PropertySource>>) {
+        use crate::engines::cell_source::PropertyValue;
+        use crate::widgets::property_editor::PropertyEditor;
+        use crate::widgets::tree_view::TreeView;
+        use crate::widgets::tabular_view::column::ColumnModel;
+        let (widget, body, footer, column, source): (Box<dyn Widget>, _, _, _, _) = if hierarchical {
+            let mut view = TreeView::new();
+            let mut model = ColumnModel::new();
+            let name = Column::new(200.0); let name_id = name.id; model.push(name);
+            let value = Column::new(120.0); let column = value.id; model.push(value);
+            view.set_columns(model); view.set_tree_column(name_id);
+            view.set_tree_data(vec![
+                crate::engines::hierarchical::NodeMeta {
+                    node_id: 1, parent_index: None, depth: 0, has_children: false, label: "Property".into(),
+                },
+                crate::engines::hierarchical::NodeMeta {
+                    node_id: 2, parent_index: None, depth: 0, has_children: true, label: "Parent".into(),
+                },
+                crate::engines::hierarchical::NodeMeta {
+                    node_id: 3, parent_index: Some(1), depth: 1, has_children: false, label: "Child".into(),
+                },
+            ]);
+            let source = Rc::new(std::cell::RefCell::new(PropertySource {
+                column, value: PropertyValue::String("Hello мир".into()), revision: 0,
+            }));
+            view.set_cell_source(Some(source.clone()));
+            let body: Box<dyn Widget> = Box::new(view.create_body_widget());
+            let footer: Option<Box<dyn Widget>> = Some(Box::new(view.create_footer_widget()));
+            (Box::new(view), body, footer, column, source)
+        } else {
+            let mut view = PropertyEditor::new();
+            view.add_name_column("Name");
+            let column = view.add_value_column("Value");
+            let source = Rc::new(std::cell::RefCell::new(PropertySource {
+                column, value: PropertyValue::String("Hello мир".into()), revision: 0,
+            }));
+            view.set_data_source(source.clone());
+            let body: Box<dyn Widget> = Box::new(view.create_body_widget());
+            (Box::new(view), body, None, column, source)
+        };
+        let view = tree.add_child(root, widget, None, 0);
+        tree.set_flex(view, FlexParams::flexible(1.0));
+        let scroll = tree.add_child(view, Box::new(ScrollArea::new_unwired()), None, 0);
+        let body = tree.add_child(scroll, body, None, 0);
+        tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(body);
+        if let Some(footer) = footer { tree.add_child(view, footer, None, 0); }
+        (view, body, column, source)
+    }
+
     #[test]
     fn cell_integrated_mount_qualification_is_exact_and_retired() {
         use crate::core::appearance::{CellEditorPresentationRefusal as Refusal, FrameworkAppearanceSnapshot};
@@ -6033,12 +6084,9 @@ mod cell_integrated_chrome_tests {
 
     #[test]
     fn cell_integrated_property_and_tree_sessions_real_metal() {
-        use crate::engines::cell_source::PropertyValue;
         use crate::widgets::property_editor::PropertyEditor;
         use crate::widgets::tree_view::TreeView;
         use crate::widgets::text_field::TextField;
-        use crate::widgets::tabular_view::column::ColumnModel;
-        use std::cell::RefCell;
         let directory = std::path::PathBuf::from(format!("target/evidence/hal391/sessions-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let mut receipts = Vec::new();
@@ -6048,49 +6096,7 @@ mod cell_integrated_chrome_tests {
                 assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
                 let mut tree = WidgetTree::new();
                 let root = tree.create_root(Box::new(Flex::column()), None, 0);
-                let (view, body, column) = if !hierarchical {
-                    let mut editor = PropertyEditor::new();
-                    editor.add_name_column("Name");
-                    let column = editor.add_value_column("Value");
-                    editor.set_data_source(Rc::new(RefCell::new(PropertySource {
-                        column, value: PropertyValue::String("Hello мир".into()), revision: 0,
-                    })));
-                    let body = editor.create_body_widget();
-                    let view = tree.add_child(root, Box::new(editor), None, 0);
-                    tree.set_flex(view, FlexParams::flexible(1.0));
-                    let scroll = tree.add_child(view, Box::new(ScrollArea::new_unwired()), None, 0);
-                    let body = tree.add_child(scroll, Box::new(body), None, 0);
-                    tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(body);
-                    (view, body, column)
-                } else {
-                    let mut editor = TreeView::new();
-                    let mut model = ColumnModel::new();
-                    let name = Column::new(200.0); let name_id = name.id; model.push(name);
-                    let value = Column::new(120.0); let column = value.id; model.push(value);
-                    editor.set_columns(model); editor.set_tree_column(name_id);
-                    editor.set_tree_data(vec![
-                        crate::engines::hierarchical::NodeMeta {
-                            node_id: 1, parent_index: None, depth: 0, has_children: false, label: "Property".into(),
-                        },
-                        crate::engines::hierarchical::NodeMeta {
-                            node_id: 2, parent_index: None, depth: 0, has_children: true, label: "Parent".into(),
-                        },
-                        crate::engines::hierarchical::NodeMeta {
-                            node_id: 3, parent_index: Some(1), depth: 1, has_children: false, label: "Child".into(),
-                        },
-                    ]);
-                    editor.set_cell_source(Some(Rc::new(RefCell::new(PropertySource {
-                        column, value: PropertyValue::String("Hello мир".into()), revision: 0,
-                    }))));
-                    let body = editor.create_body_widget(); let footer = editor.create_footer_widget();
-                    let view = tree.add_child(root, Box::new(editor), None, 0);
-                    tree.set_flex(view, FlexParams::flexible(1.0));
-                    let scroll = tree.add_child(view, Box::new(ScrollArea::new_unwired()), None, 0);
-                    let body = tree.add_child(scroll, Box::new(body), None, 0);
-                    tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(body);
-                    tree.add_child(view, Box::new(footer), None, 0);
-                    (view, body, column)
-                };
+                let (view, body, column, _) = mount_session_consumer(&mut tree, root, hierarchical);
                 let peer = tree.add_child(root, Box::new(ComboBox::simple(vec!["Standalone".into()])), None, 0);
                 let mut domains = InteractionDomains::new(); let mut router = EventRouter::new();
                 let mut h = RetainedSceneTestHarness::new();
@@ -6309,6 +6315,270 @@ mod cell_integrated_chrome_tests {
         std::fs::write(directory.join("receipts.json"), serde_json::to_vec_pretty(&receipts).unwrap()).unwrap();
         println!("HAL391 native cell evidence {}", directory.display());
     }
+
+    #[test]
+    fn cell_integrated_choice_scroll_resize_reorder_retains_real_mounts() {
+        use crate::core::event::PointerButtonsState;
+        let scale = 2.0;
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(360, 240, scale).expect("actual Metal");
+        assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+        let directory = std::path::PathBuf::from(format!("target/evidence/hal391/geometry-s2-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut source = ChoiceSource::new();
+        for _ in 4..40 {
+            let row = RowId::new(); source.rows.push(row); source.labels.insert(row, "Alpha".into());
+        }
+        let first_rows = [source.rows[0], source.rows[1]];
+        let commits = source.commits.clone();
+        let mut view = ListView::new(source);
+        view.add_column("Name", 100.0);
+        let column = view.add_column("Choice", 120.0);
+        view.add_column("Other", 300.0);
+        view.set_column_combo_options(column, ["Alpha", "Beta", "Gamma", "Delta"].into_iter()
+            .map(|value| (value.to_owned(), value.to_owned())).collect());
+        let link = HorizontalScrollLink::new(); let freeze = Rc::new(Cell::new(false));
+        view.set_horizontal_scroll_link(link.clone(), freeze.clone());
+        let body_widget = view.create_body_widget(); let footer = view.create_footer_widget();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let list = tree.add_child(root, Box::new(view), None, 0);
+        tree.set_flex(list, FlexParams::flexible(1.0));
+        let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired().enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(link).with_horizontal_freeze(freeze)), None, 0);
+        let body = tree.add_child(scroll, Box::new(body_widget), None, 0);
+        tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(body);
+        tree.add_child(list, Box::new(footer), None, 0);
+        let peer = tree.add_child(root, Box::new(ComboBox::simple(vec!["Standalone".into()])), None, 0);
+        let mut domains = InteractionDomains::new(); let mut router = EventRouter::new();
+        let mut h = RetainedSceneTestHarness::new();
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        let members = |tree: &WidgetTree| -> HashMap<u64, crate::utils::id::TreeWidgetId> {
+            tree.cell_edges[&tree.node(body).unwrap().id].iter()
+                .filter(|((_, col), _)| *col == column).map(|((row, _), edge)| (*row, edge.editor.owner())).collect()
+        };
+        let before = members(&tree);
+        let owner = before[&first_rows[0].raw()];
+        let editor = tree.find_by_id(owner).unwrap();
+        let mount = tree.concrete_mount(owner).unwrap();
+        assert_eq!(tree.get_rect(editor).unwrap().width, 120.0);
+        assert_eq!(tree.get_rect(editor).unwrap().height, 24.0);
+        tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().scroll_to(40.0, 0.0);
+        tree.mark_layout_dirty(scroll);
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        let rect = tree.get_absolute_paint_rect(editor).unwrap();
+        let (sx, sy) = tree.cumulative_scroll_offset(editor);
+        assert_eq!(sx, 40.0); assert_eq!(sy, 0.0);
+        assert_eq!(tree.concrete_mount(owner).unwrap(), mount);
+        let hover = Point::new(rect.right() - sx - 8.0, rect.y + rect.height * 0.5);
+        route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY, time: Instant::now(), pos: hover, delta: (0.0, 0.0),
+            device: PointerDevice::Mouse, buttons: PointerButtonsState::default(),
+        });
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        assert_eq!(tree.cell_edges[&tree.node(body).unwrap().id][&(first_rows[0].raw(), column)].state,
+            crate::core::theme::ControlChromeState::Hovered);
+        // Select through the original plain Name cell, not the editor's arrow.
+        click(&mut tree, root, &mut renderer, &mut domains, &mut router,
+            Point::new(rect.x - sx - 20.0, rect.y + rect.height * 0.5));
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        assert!(tree.node(list).unwrap().widget.as_any().downcast_ref::<ListView<ChoiceSource>>().unwrap()
+            .test_structural_probe_entry().selected_rows.contains(&first_rows[0].raw()));
+        let mut sizes = Vec::new();
+        for width in [160.0, 32.0] {
+            let view = tree.node(list).unwrap().widget.as_any().downcast_ref::<ListView<ChoiceSource>>().unwrap();
+            let slot = view.test_column_probe_entries().into_iter().find(|slot| slot.column_id == column).unwrap();
+            let header = view.test_structural_probe_entry().header_rect;
+            let from = Point::new(header.x + slot.separator_x_viewport.unwrap(), header.y + header.height * 0.5);
+            let to = Point::new(from.x + width - slot.resolved_width.unwrap(), from.y);
+            route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY, time: Instant::now(), pos: from, device: PointerDevice::Mouse,
+                button: PointerButton::Primary, click_count: 1,
+            });
+            route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::PointerMove {
+                window_id: WindowId::PRIMARY, time: Instant::now(), pos: to, delta: (to.x-from.x, 0.0),
+                device: PointerDevice::Mouse, buttons: PointerButtonsState { primary: true, ..Default::default() },
+            });
+            route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY, time: Instant::now(), pos: to, device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            });
+            frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            assert_eq!(tree.get_rect(editor).unwrap().width, width, "real separator route changes full allocation");
+            assert_eq!(tree.get_rect(editor).unwrap().height, 24.0);
+            assert_eq!(tree.concrete_mount(owner).unwrap(), mount, "resize cannot remount the resident editor");
+            let rect = tree.get_absolute_paint_rect(editor).unwrap();
+            let (sx, sy) = tree.cumulative_scroll_offset(editor);
+            click(&mut tree, root, &mut renderer, &mut domains, &mut router,
+                Point::new(rect.right() - sx - 8.0, rect.y - sy + rect.height * 0.5));
+            frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            h.advance_transition_time(if width == 160.0 { 1.0 } else { 2.0 });
+            let opened = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            let (row, background, translation) = find_popup_row(&opened.scene_root, Point::new(0.0,0.0)).unwrap();
+            let popup = RectF::new(row.position.x + background.x_offset + translation.x,
+                row.position.y + background.y_offset + translation.y, background.width, 96.0);
+            assert_eq!(popup.x, rect.x - sx); assert_eq!(popup.y, rect.bottom() - sy);
+            assert_eq!(rounded_shell_count(&h.local_fragment(owner).unwrap(), rect), 0);
+            let image = pixels(&mut renderer, &compositor, surface, &opened, scale);
+            save(&directory, &format!("choice-{width}-popup"), &image, scale);
+            assert_eq!(tree.get_rect(editor).unwrap().width, width, "arrow click is not separator resize");
+            let (option, expected) = if width == 160.0 { (1.0, "Beta") } else { (2.0, "Gamma") };
+            click(&mut tree, root, &mut renderer, &mut domains, &mut router,
+                Point::new(popup.x + popup.width * 0.5, popup.y + 24.0 * (option + 0.5)));
+            frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            assert_eq!(tree.node(editor).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap().input_text(), expected);
+            sizes.push(serde_json::json!({"width":width,"rect":[rect.x,rect.y,rect.width,rect.height],
+                "scroll":[sx,sy],"popup":[popup.x,popup.y,popup.width,popup.height]}));
+        }
+        assert_eq!(commits.get(), 2, "one original value transaction for each distinct selected option");
+        // Provider-authored identity order replacement, followed by normal Layout/Phase 2.
+        {
+            let view = tree.node_mut(list).unwrap().widget.as_any_mut().downcast_mut::<ListView<ChoiceSource>>().unwrap();
+            let mut adapter = view.adapter_mut(); let source = adapter.source_mut();
+            source.rows.swap(0, 1); source.pending.push(DataInvalidationEvent::BaseOrderReplaced);
+        }
+        tree.mark_layout_dirty(list);
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        let reordered = members(&tree);
+        for row in first_rows { assert_eq!(reordered[&row.raw()], before[&row.raw()], "RowId survives order epoch"); }
+        assert_eq!(tree.concrete_mount(owner).unwrap(), mount);
+        // A real one-row virtual window change keeps overlapping realized RowIds.
+        tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().scroll_to(40.0, 24.0);
+        tree.mark_layout_dirty(scroll);
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        let shifted = members(&tree);
+        let overlap: Vec<_> = shifted.keys().filter(|row| reordered.contains_key(row)).copied().collect();
+        assert!(!overlap.is_empty());
+        for row in &overlap { assert_eq!(shifted[row], reordered[row]); }
+        h.advance_transition_time(3.0);
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        let body_local = h.local_fragment(tree.node(body).unwrap().id).unwrap();
+        let peer_local = h.local_fragment(tree.node(peer).unwrap().id).unwrap();
+        frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+        assert!(Arc::ptr_eq(&body_local, &h.local_fragment(tree.node(body).unwrap().id).unwrap()));
+        assert!(Arc::ptr_eq(&peer_local, &h.local_fragment(tree.node(peer).unwrap().id).unwrap()));
+        std::fs::write(directory.join("receipt.json"), serde_json::to_vec_pretty(&serde_json::json!({
+            "backend":"Metal","scale":scale,"default_slot":[120,24],"sizes":sizes,
+            "row_reorder":"provider BaseOrderReplaced, concrete mounts equal",
+            "virtualized_overlap":overlap,"retained_body_and_peer_equal":true,"commits":commits.get()
+        })).unwrap()).unwrap();
+        println!("HAL391 S2 geometry evidence {}",directory.display());
+    }
+
+    #[test]
+    fn cell_integrated_session_exit_and_tree_clip_keep_one_current_edge() {
+        use crate::core::appearance::FrameworkAppearanceSnapshot;
+        use crate::widgets::text_field::TextField;
+        let scale = 2.0;
+        let directory = std::path::PathBuf::from(format!("target/evidence/hal391/exit-s2-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut receipts = Vec::new();
+        for hierarchical in [false, true] {
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(360,240,scale).expect("actual Metal");
+            assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()),None,0);
+            let (view,body,column,source) = mount_session_consumer(&mut tree,root,hierarchical);
+            let peer = tree.add_child(root, Box::new(ComboBox::simple(vec!["Standalone".into()])),None,0);
+            let mut domains = InteractionDomains::new(); let mut router = EventRouter::new();
+            let mut h = RetainedSceneTestHarness::new();
+            let initial = frame(&mut renderer,surface,&mut tree,root,&mut h,&mut domains,&mut router);
+            let initial_pixels = pixels(&mut renderer,&compositor,surface,&initial,scale);
+            let body_rect = tree.get_absolute_paint_rect(body).unwrap();
+            let hts = if hierarchical {
+                tree.node(view).unwrap().widget.as_any().downcast_ref::<crate::widgets::tree_view::TreeView>().unwrap().hts_handle()
+            } else {
+                tree.node(view).unwrap().widget.as_any().downcast_ref::<crate::widgets::property_editor::PropertyEditor>().unwrap().hts_handle()
+            };
+            let (slot_x,slot_width,row_height) = {
+                let hts = hts.borrow();
+                let slot = hts.column_layout().body_slots().find(|slot|slot.column_id==column).unwrap();
+                (slot.x,slot.width,hts.row_height())
+            };
+            let field_cell = Point::new(body_rect.x + slot_x + slot_width*0.5, body_rect.y + row_height*0.5);
+            click(&mut tree,root,&mut renderer,&mut domains,&mut router,field_cell);
+            route(&mut tree,root,&mut renderer,&mut domains,&mut router,FusedInputEvent::PointerDown {
+                window_id:WindowId::PRIMARY,time:Instant::now(),pos:field_cell,device:PointerDevice::Mouse,
+                button:PointerButton::Primary,click_count:2,
+            });
+            route(&mut tree,root,&mut renderer,&mut domains,&mut router,FusedInputEvent::PointerUp {
+                window_id:WindowId::PRIMARY,time:Instant::now(),pos:field_cell,device:PointerDevice::Mouse,
+                button:PointerButton::Primary,
+            });
+            frame(&mut renderer,surface,&mut tree,root,&mut h,&mut domains,&mut router);
+            crate::core::app::apply_deferred_focus_requests(&mut tree,&mut router,domains.primary_state_mut(),renderer.text_engine_mut());
+            let captured = frame(&mut renderer,surface,&mut tree,root,&mut h,&mut domains,&mut router);
+            let field = tree.children(body).into_iter().find(|node|tree.node(*node).unwrap().widget.as_any().is::<TextField>()).unwrap();
+            let owner = tree.node(field).unwrap().id;
+            let mount = tree.concrete_mount(owner).unwrap();
+            let rect = tree.get_absolute_paint_rect(field).unwrap();
+            let captured_pixels = pixels(&mut renderer,&compositor,surface,&captured,scale);
+            if hierarchical {
+                let clip = tree.node(body).unwrap().widget.clip_bounds().unwrap();
+                assert!(clip.right() >= rect.right() - body_rect.x, "real second-column editor is within child clip");
+                assert!(rect.x >= body_rect.x + 200.0);
+                let toggles: Vec<_> = tree.children(body).into_iter().filter(|node|tree.node(*node).unwrap().widget
+                    .as_any().is::<crate::widgets::disclosure_toggle::DisclosureToggle>()).collect();
+                assert!(!toggles.is_empty());
+                for toggle in toggles {
+                    let toggle = tree.get_absolute_paint_rect(toggle).unwrap();
+                    assert!(toggle.x >= body_rect.x && toggle.right() <= body_rect.x + 199.0,
+                        "extending the child clip never changes disclosure's tree-column admission");
+                    // This is an unselected different row. The new editor must
+                    // neither erase its disclosure nor paint into its second cell.
+                    for y in (toggle.y*scale) as u32..(toggle.bottom()*scale) as u32 {
+                        for x in (toggle.x*scale) as u32..(320.0*scale) as u32 {
+                            assert_eq!(pixel_at(&captured_pixels,720,x,y),pixel_at(&initial_pixels,720,x,y));
+                        }
+                    }
+                }
+            }
+            let name = if hierarchical {"treeview"} else {"property-editor"};
+            save(&directory,&format!("{name}-captured"),&captured_pixels,scale);
+            route(&mut tree,root,&mut renderer,&mut domains,&mut router,FusedInputEvent::TextInput {
+                window_id:WindowId::PRIMARY,time:Instant::now(),text:"Updated мир".into(),modifiers:Modifiers::default(),
+            });
+            assert_eq!(tree.node(field).unwrap().widget.as_any().downcast_ref::<TextField>().unwrap().text(),"Updated мир");
+            route(&mut tree,root,&mut renderer,&mut domains,&mut router,FusedInputEvent::KeyDown {
+                window_id:WindowId::PRIMARY,time:Instant::now(),key_code:KeyCode::Enter,
+                physical_key:PhysicalKeyCode::Enter,reservation:None,modifiers:Modifiers::default(),repeat:false,
+            });
+            // Observe the actual post-exit/pre-Layout cut. No dirty bits, owner
+            // state, session or mount are manufactured to create this cut.
+            assert_eq!(tree.concrete_mount(owner).unwrap(),mount);
+            let snapshot = FrameworkAppearanceSnapshot::capture(&domains,WindowId::PRIMARY,&tree).unwrap();
+            tree.prepare_cell_edges(root,Some(&snapshot));
+            let edge = tree.cell_edges[&tree.node(body).unwrap().id][&(1,column)].clone();
+            assert_eq!(edge.editor,mount);
+            assert!(snapshot.for_owner(owner).focused());
+            assert!(!snapshot.for_owner(owner).keyboard_captured());
+            assert_eq!(edge.state,crate::core::theme::ControlChromeState::Focused,
+                "the still-mounted editor keeps one real focused cell edge after Capture release");
+            assert_eq!(rounded_shell_count(&h.local_fragment(owner).unwrap(),rect),0);
+            let exited = frame(&mut renderer,surface,&mut tree,root,&mut h,&mut domains,&mut router);
+            assert!(tree.find_by_id(owner).is_none()); assert!(!mount.is_live());
+            assert!(!tree.cell_edges.get(&tree.node(body).unwrap().id).is_some_and(|edges|edges.contains_key(&(1,column))));
+            assert_eq!(source.borrow().revision,1,"exactly one original commit, no cancellation duplicate");
+            assert!(matches!(&source.borrow().value,crate::engines::cell_source::PropertyValue::String(text) if text=="Updated мир"));
+            save(&directory,&format!("{name}-exited"),&pixels(&mut renderer,&compositor,surface,&exited,scale),scale);
+            frame(&mut renderer,surface,&mut tree,root,&mut h,&mut domains,&mut router);
+            let body_local = h.local_fragment(tree.node(body).unwrap().id).unwrap();
+            let peer_local = h.local_fragment(tree.node(peer).unwrap().id).unwrap();
+            frame(&mut renderer,surface,&mut tree,root,&mut h,&mut domains,&mut router);
+            assert!(Arc::ptr_eq(&body_local,&h.local_fragment(tree.node(body).unwrap().id).unwrap()));
+            assert!(Arc::ptr_eq(&peer_local,&h.local_fragment(tree.node(peer).unwrap().id).unwrap()));
+            receipts.push(serde_json::json!({"consumer":name,"scale":scale,
+                "pre_unmount_edge":"actual Focused after original Enter/Capture release",
+                "post_unmount":"retired mount, no stale integrated edge","commits":source.borrow().revision,
+                "quiet_consumer_and_peer_reused":true}));
+        }
+        std::fs::write(directory.join("receipts.json"),serde_json::to_vec_pretty(&receipts).unwrap()).unwrap();
+        println!("HAL391 S2 exit evidence {}",directory.display());
+    }
 }
 
 struct ComboListSource {
@@ -6369,16 +6639,15 @@ fn rgb_distance(lhs: [u8; 4], rhs: [u8; 4]) -> u16 {
 
 #[test]
 fn list_view_combo_box_popup_has_visible_joined_border_at_retina_scale() {
+    use crate::core::event::InteractionDomains;
     const POPUP_WIDTH: u32 = 150;
     const TARGET_WIDTH: u32 = 360;
     const TARGET_HEIGHT: u32 = 240;
 
     let scale_factor = 2.0;
-    let Some((mut renderer, compositor, surface_id)) =
+    let (mut renderer, compositor, surface_id) =
         setup_with_size_and_scale(TARGET_WIDTH, TARGET_HEIGHT, scale_factor)
-    else {
-        return;
-    };
+            .expect("ListView popup qualification requires actual GPU readback");
 
     let mut list_view = ListView::new(ComboListSource::new(8));
     list_view.add_column_raw(
@@ -6428,28 +6697,25 @@ fn list_view_combo_box_popup_has_visible_joined_border_at_retina_scale() {
     let theme = Theme::light();
     let icons = builtin_registry();
     let mut harness = RetainedSceneTestHarness::new();
+    let mut domains = InteractionDomains::new();
+    let mut router = EventRouter::new();
     let constraints = Constraints::tight(Size::new(TARGET_WIDTH as f32, TARGET_HEIGHT as f32));
-    let _initial = harness.frame(
-        &mut tree,
-        root,
-        constraints,
-        &theme,
-        renderer.text_engine_mut(),
-        &icons,
-    );
+    let render_frame = |tree: &mut WidgetTree, renderer: &mut WgpuRenderer,
+                        harness: &mut RetainedSceneTestHarness,
+                        domains: &mut InteractionDomains, router: &mut EventRouter| {
+        // Layout publishes roles; the next ordinary Phase 2 owns installation.
+        tree.process_composite_choice_work(router, domains.primary_state_mut(), renderer.text_engine_mut(), 0);
+        harness.frame_with_appearance(tree, root, constraints, &theme,
+            renderer.text_engine_mut(), &icons, domains, WindowId::PRIMARY)
+    };
+    let _initial = render_frame(&mut tree, &mut renderer, &mut harness, &mut domains, &mut router);
     tree.node_mut(scroll)
         .and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>())
         .expect("ListView ScrollArea")
         .scroll_to(746.0, 0.0);
     tree.mark_subtree_paint_dirty(scroll);
-    let _scrolled = harness.frame(
-        &mut tree,
-        root,
-        constraints,
-        &theme,
-        renderer.text_engine_mut(),
-        &icons,
-    );
+    let _scrolled = render_frame(&mut tree, &mut renderer, &mut harness, &mut domains, &mut router);
+    let _ready = render_frame(&mut tree, &mut renderer, &mut harness, &mut domains, &mut router);
     let combo_node = tree
         .iter_nodes()
         .filter_map(|(node_id, node)| {
@@ -6461,20 +6727,26 @@ fn list_view_combo_box_popup_has_visible_joined_border_at_retina_scale() {
         .min_by(|(_, lhs), (_, rhs)| lhs.y.total_cmp(&rhs.y))
         .map(|(node_id, _)| node_id)
         .expect("realized ListView ComboBox");
-    tree.node_mut(combo_node)
-        .and_then(|node| node.widget.as_any_mut().downcast_mut::<ComboBox>())
-        .expect("ListView ComboBox")
-        .open_popup();
-    tree.mark_paint_dirty(combo_node);
-
-    let frame = harness.frame(
-        &mut tree,
-        root,
-        constraints,
-        &theme,
-        renderer.text_engine_mut(),
-        &icons,
-    );
+    let control_rect = tree.get_absolute_paint_rect(combo_node).unwrap();
+    let (control_scroll_x, control_scroll_y) = tree.cumulative_scroll_offset(combo_node);
+    assert_eq!(control_rect.width, 120.0, "the original full Choice slot");
+    assert_eq!(control_rect.height, 24.0, "the original full row");
+    let arrow = Point::new(control_rect.right() - control_scroll_x - 8.0,
+        control_rect.y - control_scroll_y + control_rect.height * 0.5);
+    for event in [
+        FusedInputEvent::PointerDown { window_id: WindowId::PRIMARY, time: Instant::now(), pos: arrow,
+            device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1 },
+        FusedInputEvent::PointerUp { window_id: WindowId::PRIMARY, time: Instant::now(), pos: arrow,
+            device: PointerDevice::Mouse, button: PointerButton::Primary },
+    ] {
+        router.route_input_event(&mut tree, event, Some(root), renderer.text_engine_mut(), None,
+            domains.primary_state_mut(), &mut BindingRegistry::new());
+    }
+    assert_eq!(domains.primary_state().focus_manager.focused(), Some(tree.node(combo_node).unwrap().id));
+    assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+    let _opened = render_frame(&mut tree, &mut renderer, &mut harness, &mut domains, &mut router);
+    harness.advance_transition_time(1.0);
+    let frame = render_frame(&mut tree, &mut renderer, &mut harness, &mut domains, &mut router);
     let button_rect = RectF::new(TARGET_WIDTH as f32 - 28.0, 0.0, 24.0, 24.0);
     let icon_rect = RectF::new(button_rect.x + 4.0, button_rect.y + 4.0, 16.0, 16.0);
     let icon_color: Color = theme.colors.typography.primary.into();
@@ -6527,8 +6799,8 @@ fn list_view_combo_box_popup_has_visible_joined_border_at_retina_scale() {
         popup_width,
         popup_height,
     );
-    let control_rect = tree.get_absolute_paint_rect(combo_node).unwrap();
-    let (control_scroll_x, control_scroll_y) = tree.cumulative_scroll_offset(combo_node);
+    assert_eq!(border_rect.x, control_rect.x - control_scroll_x, "current full-cell popup anchor");
+    assert_eq!(border_rect.y, control_rect.bottom() - control_scroll_y);
     let mut scene = SceneGraph::new();
     scene.root = frame.scene_root;
     scene.clear_color = theme.colors.surfaces.base0.into();
@@ -6574,12 +6846,28 @@ fn list_view_combo_box_popup_has_visible_joined_border_at_retina_scale() {
     let middle_x = (x0 + x1) / 2;
     let middle_y = (y0 + y1) / 2;
 
-    let input_border = pixel_at(
-        &pixels,
-        physical_width,
-        ((control_rect.x - control_scroll_x + control_rect.width * 0.5) * scale_factor) as u32,
-        ((control_rect.y - control_scroll_y + 0.5) * scale_factor) as u32,
-    );
+    // HAL391 removes the host's joined input shell. The independent popup
+    // retains its own actual Captured appearance; do not sample an old shell.
+    let chrome = theme.input_chrome(crate::core::theme::ControlChromeState::Captured).chrome;
+    assert_eq!((chrome.border_width * scale_factor).round(), 2.0);
+    assert_eq!(chrome.border_color.a, 1.0);
+    let srgb = |linear: f32| -> u8 {
+        let encoded = if linear <= 0.0031308 { linear * 12.92 }
+            else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
+        (encoded * 255.0).round() as u8
+    };
+    let popup_border = [srgb(chrome.border_color.r), srgb(chrome.border_color.g), srgb(chrome.border_color.b), 255];
+    let cell_x = control_rect.x - control_scroll_x;
+    let cell_y = control_rect.y - control_scroll_y;
+    assert_eq!(pixel_at(&pixels, physical_width,
+        ((cell_x + control_rect.width * 0.5) * scale_factor) as u32,
+        ((cell_y + 0.5) * scale_factor) as u32), popup_border,
+        "the cell's single prepared Capture edge uses the qualified theme source");
+    assert_eq!(pixel_at(&pixels, physical_width,
+        ((cell_x + 2.0) * scale_factor) as u32, ((cell_y + 2.0) * scale_factor) as u32),
+        pixel_at(&pixels, physical_width,
+            ((cell_x + 2.0) * scale_factor) as u32, ((cell_y + 12.0) * scale_factor) as u32),
+        "square full-cell fill without an inset rounded corner");
 
     let edge_bands = [
         (
@@ -6610,8 +6898,8 @@ fn list_view_combo_box_popup_has_visible_joined_border_at_retina_scale() {
 
     for (side, outer, inner, popup) in edge_bands {
         assert_eq!(
-            outer, input_border,
-            "{side} popup border must share the input chrome"
+            outer, popup_border,
+            "{side} independent popup border must match its published Captured chrome"
         );
         assert_eq!(
             outer, inner,
@@ -6622,6 +6910,18 @@ fn list_view_combo_box_popup_has_visible_joined_border_at_retina_scale() {
             "{side} popup border must retain visible contrast against its opaque row background: border={outer:?}, popup={popup:?}"
         );
     }
+    let directory = std::path::PathBuf::from(format!("target/evidence/hal391/original-popup-s2-{}",std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut ppm = format!("P6\n{} {}\n255\n",physical_width,(TARGET_HEIGHT as f32*scale_factor) as u32).into_bytes();
+    for pixel in pixels.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
+    std::fs::write(directory.join("popup.ppm"),ppm).unwrap();
+    std::fs::write(directory.join("receipt.json"),serde_json::to_vec_pretty(&serde_json::json!({
+        "scale":scale_factor,"cell":[cell_x,cell_y,control_rect.width,control_rect.height],
+        "scroll":[control_scroll_x,control_scroll_y],"popup":[border_rect.x,border_rect.y,border_rect.width,border_rect.height],
+        "settings_ink":settings_ink,"popup_border_rgba":popup_border,"gear_path_complete":true,
+        "independent_popup_two_pixel_bands":true,"cell_square_one_capture_edge":true
+    })).unwrap()).unwrap();
+    println!("HAL391 S2 original popup evidence {}",directory.display());
 }
 
 #[test]
