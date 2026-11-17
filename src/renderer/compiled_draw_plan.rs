@@ -279,7 +279,9 @@ impl SurfaceCompiledData {
 ///
 /// ```ignore
 /// // Multi-surface rendering path:
-/// let compiled = renderer.compile_multi(&draw_plan)?;
+/// // Native single-frame driver. Browser App handles Pending through its
+/// // completion wake and resumes the same renderer preparation.
+/// let compiled = renderer.compile_multi(&draw_plan)?.expect_ready("native Compile");
 /// let outputs = renderer.render_multi(compiled);
 /// for output in outputs {
 ///     renderer.submit_and_present(output);

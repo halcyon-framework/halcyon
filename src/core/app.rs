@@ -4134,7 +4134,7 @@ pub fn run_single_frame(
     };
     // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
     match renderer.compile_multi(&draw_plan) {
-        Ok(Some(compiled)) => {
+        Ok(crate::renderer::RendererCompileOutcome::Ready(compiled)) => {
             // SPEC-HAL-081B: Execute phase — command encoding per target
             let outputs = renderer.render_multi(compiled);
             // Platform-layer submission (INV-RG-013) for each target
@@ -4143,8 +4143,14 @@ pub fn run_single_frame(
             }
             renderer.advance_frame();
         }
-        Ok(None) => {
+        Ok(crate::renderer::RendererCompileOutcome::NoTargets) => {
             // Frame skipped (no registered targets)
+        }
+        Ok(crate::renderer::RendererCompileOutcome::Pending(identity)) => {
+            tracing::warn!(
+                ?identity,
+                "Compile pending; no frame encoded by this native single-frame driver"
+            );
         }
         Err(e) => {
             tracing::error!("Multi-surface compile error: {:?}", e);
@@ -5597,6 +5603,138 @@ pub(crate) fn drain_requested_images_for_reused_scene(renderer: &mut WgpuRendere
     if renderer.has_pending_image_admissions() || renderer.has_pending_image_unregistrations() {
         renderer.drain_pending_image_registrations();
     }
+}
+
+struct CompiledAppAttempt {
+    id: crate::core::frame_realization::AppFrameAttemptId,
+    plots: Vec<crate::plot::PlotPreparationEvidence>,
+    recorder: Option<AppFrameRecorder>,
+    primary_output_ready: bool,
+    startup_ready: bool,
+    should_present: bool,
+    render_time: Instant,
+    started: Instant,
+    build_scene_started: Instant,
+    compile_started: Instant,
+    draw_plan_us: u128,
+}
+
+struct SuspendedAppCompile {
+    identity: crate::renderer::RendererPreparationIdentity,
+    attempt: CompiledAppAttempt,
+}
+
+// Both immediate and asynchronously qualified frames use this same Encode and
+// sealed submission path. No requested scene is rebuilt to settle a Promise.
+fn finish_compiled_app_attempt(
+    renderer: &mut WgpuRenderer,
+    compiled: crate::renderer::sdf_frame_custody::SdfCompiledFrame,
+    attempt: &mut CompiledAppAttempt,
+    window: &winit::window::Window,
+    base_surface_id: SurfaceId,
+    primary_visible: &mut bool,
+    required_text_faults: &mut RequiredTextFaultGuard,
+    retained_scene_cache: &mut RetainedSceneCache,
+    context: &mut AppContext,
+) {
+    let compile_us = attempt.compile_started.elapsed().as_micros();
+    resize_profiler::add_compile_time_us(compile_us as u64);
+    required_text_faults.compiled(attempt.id, compiled.plan());
+    let plot_images: Vec<_> = if attempt.primary_output_ready {
+        attempt.plots.iter().filter_map(|plot| {
+            let front = plot.front.as_ref()?;
+            let binding = renderer.compiled_plot_image(compiled.plan(), base_surface_id, front.texture_id());
+            Some((front.clone(), binding))
+        }).collect()
+    } else { Vec::new() };
+    if let Some(recorder) = &mut attempt.recorder { recorder.compiled_frame(&compiled); }
+    let render_start = Instant::now();
+    let outputs = renderer.render_sdf_frame(compiled).unwrap_or_else(|error| {
+        tracing::error!(
+            ?error,
+            "SDF output custody failed; frame cancelled before submission"
+        );
+        Vec::new()
+    });
+    let render_us = render_start.elapsed().as_micros();
+    resize_profiler::add_render_time_us(render_us as u64);
+    let submit_start = Instant::now();
+    for output in outputs {
+        let surface_id = output.surface_id();
+        required_text_faults.assert_output_allowed(attempt.id, surface_id);
+        if surface_id == base_surface_id {
+            let mut coherent = true;
+            for (front, binding) in &plot_images {
+                if let Some(required) = front.required_binding()
+                    && (Some(required.identity()) != *binding || required.availability().is_err())
+                {
+                    coherent = false;
+                    front.withdraw();
+                    tracing::warn!(
+                        texture_id = front.texture_id(),
+                        "Current Plot image refused before target submission"
+                    );
+                }
+            }
+            if !coherent {
+                renderer.gpu_resources().image_admission.notify();
+                continue;
+            }
+        }
+        if let Some(recorder) = &mut attempt.recorder {
+            recorder.output_produced(surface_id);
+        }
+        if !*primary_visible && attempt.startup_ready && surface_id == base_surface_id {
+            crate::platform::window::prepare_startup_visibility(window);
+            if let Err(error) =
+                renderer.submit_sdf_output_startup(output, || window.set_visible(true))
+            {
+                tracing::error!(
+                    ?error,
+                    "Startup Image custody validation failed; target not presented"
+                );
+                continue;
+            }
+            crate::platform::window::finish_startup_visibility(window);
+            *primary_visible = true;
+        } else if let Err(error) = renderer.submit_sdf_output(output) {
+            tracing::error!(
+                ?error,
+                ?surface_id,
+                "SDF submission rejected; target not presented"
+            );
+            continue;
+        }
+        required_text_faults.submitted_and_presented(attempt.id, surface_id);
+        if surface_id == base_surface_id {
+            for (front, binding) in &plot_images {
+                if let Some(binding) = binding {
+                    front.record_submitted(*binding);
+                }
+            }
+        }
+        retained_scene_cache.note_sdf_target_output(surface_id);
+        context
+            .ui_scale
+            .set_output(surface_id, UiScaleTargetOutput::Submitted);
+        if let Some(runtime) = &mut retained_scene_cache.presentation {
+            runtime.submitted(attempt.id, surface_id, renderer.frame_epoch());
+        }
+        if let Some(recorder) = &mut attempt.recorder {
+            recorder.submitted_and_presented(surface_id);
+        }
+    }
+    let submit_us = submit_start.elapsed().as_micros();
+    resize_profiler::add_submit_time_us(submit_us as u64);
+    renderer.advance_frame();
+    tracing::debug!(
+        build_scene_us = attempt.build_scene_started.elapsed().as_micros(),
+        draw_plan_us = attempt.draw_plan_us,
+        compile_us,
+        render_us,
+        submit_us,
+        "frame: pipeline stages"
+    );
 }
 
 fn publish_framework_appearance(
@@ -18661,6 +18799,7 @@ impl App {
         // Single pending-render flag. Input event handlers set this; AboutToWait
         // translates it into at most one window.request_redraw() per vsync cadence.
         let mut pending_render: bool = true;
+        let mut suspended_app_compile: Option<SuspendedAppCompile> = None;
         let mut primary_visible = false;
         #[cfg(target_os = "ios")]
         let mut ios_suspended = false;
@@ -18711,6 +18850,93 @@ impl App {
                         "application_shutdown",
                     );
                     return;
+                }
+                if let Some(waiting) = suspended_app_compile.as_ref() {
+                    // Retire a pacing deadline while this frame waits for a JS
+                    // Promise; only its one-shot event may resume the frame.
+                    elwt.set_control_flow(ControlFlow::Wait);
+                    let completed = matches!(&event, WinitEvent::UserEvent(()))
+                        && waiting.identity.take_completion_notice();
+                    if completed {
+                        let mut waiting = suspended_app_compile.take().unwrap();
+                        if window.inner_size() != primary_physical_size
+                            || window.scale_factor() as f32 != platform_density
+                        {
+                            renderer.cancel_pending_preparation(&waiting.identity);
+                            // The queued real resize/scale event owns new target
+                            // geometry; an old completion cannot publish it.
+                            return;
+                        }
+                        match renderer.resume_sdf_compile(&waiting.identity) {
+                            Ok(crate::renderer::RendererCompileOutcome::Ready(frame)) => {
+                                finish_compiled_app_attempt(
+                                    &mut renderer,
+                                    frame,
+                                    &mut waiting.attempt,
+                                    window.as_ref(),
+                                    base_surface_id,
+                                    &mut primary_visible,
+                                    &mut required_text_faults,
+                                    &mut retained_scene_cache,
+                                    &mut app_root.context,
+                                );
+                                if waiting.attempt.should_present {
+                                    ticker.mark_rendered(waiting.attempt.render_time);
+                                    if let Some(ref tx) = agent_tx {
+                                        crate::core::agent::emit(tx, crate::core::agent::AgentEventKind::FrameRendered {
+                                            frame_number, duration_us: waiting.attempt.started.elapsed().as_micros() as u64,
+                                        });
+                                    }
+                                    frame_number += 1;
+                                    resize_profiler::inc_frame();
+                                }
+                            }
+                            Ok(crate::renderer::RendererCompileOutcome::Pending(_)) => {
+                                suspended_app_compile = Some(waiting);
+                                return;
+                            }
+                            Ok(crate::renderer::RendererCompileOutcome::NoTargets) => {
+                                if let Some(recorder) = &mut waiting.attempt.recorder {
+                                    recorder.unavailable(AppFrameCompileOutcome::NoTargets);
+                                }
+                            }
+                            Err(error) => {
+                                tracing::error!(
+                                    ?error,
+                                    "Suspended Compile failed; no frame encoded"
+                                );
+                                if let Some(recorder) = &mut waiting.attempt.recorder {
+                                    recorder.unavailable(AppFrameCompileOutcome::Failed(error));
+                                }
+                            }
+                        }
+                        required_text_faults.emit_diagnostics();
+                        if let Some(mut recorder) = waiting.attempt.recorder {
+                            #[cfg(feature = "test-harness")]
+                            recorder.observe_submitted_hud_for_test_harness(&renderer);
+                            if let Some(observer) = app_root.context.frame_realization_observer() {
+                                observer.publish(recorder.finish());
+                            }
+                        }
+                        return;
+                    }
+                    if matches!(
+                        &event,
+                        WinitEvent::AboutToWait
+                            | WinitEvent::NewEvents(_)
+                            | WinitEvent::WindowEvent {
+                                event: WinitWindowEvent::RedrawRequested,
+                                ..
+                            }
+                    ) {
+                        // Current input is frozen while the GPU qualification is
+                        // pending. A completion wake, not a pacing tick, resumes it.
+                        return;
+                    }
+                    // Any real input/dependency/lifecycle event supersedes the
+                    // frozen attempt before ordinary processing mutates state.
+                    renderer.cancel_pending_preparation(&waiting.identity);
+                    suspended_app_compile = None;
                 }
                 // Default to Wait, but resize burst on Linux uses WaitUntil
                 #[cfg(not(target_os = "linux"))]
@@ -20571,8 +20797,6 @@ impl App {
                         } else {
                             false
                         };
-                        let mut startup_primary_output = None;
-                        let mut startup_plot_images = Vec::new();
                         required_text_faults.retain_live_surfaces(|surface| {
                             compositor.surface_visibility(surface).is_some()
                         });
@@ -21000,155 +21224,63 @@ impl App {
                                 guarded_plan, Some(&surfaces), image_occurrences.freeze(),
                             )
                         };
+                        let mut compiled_frame = None;
+                        let mut compile_attempt = CompiledAppAttempt {
+                            id: attempt_id, plots: scene_outcome.plot_evidence,
+                            recorder: frame_recorder.take(), primary_output_ready,
+                            startup_ready, should_present, render_time: frame_time.now,
+                            started: agent_frame_start,
+                            build_scene_started: build_scene_start, compile_started: compile_start, draw_plan_us,
+                        };
                         match compiled {
-                            Ok(Some(compiled)) => {
-                                required_text_faults.compiled(attempt_id, compiled.plan());
-                                let plot_images: Vec<_> = if primary_output_ready {
-                                    scene_outcome.plot_evidence.iter().filter_map(|plot| {
-                                        let front = plot.front.as_ref()?;
-                                        let binding = renderer.compiled_plot_image(
-                                            compiled.plan(), base_surface_id, front.texture_id(),
-                                        );
-                                        Some((front.clone(), binding))
-                                    }).collect()
-                                } else {
-                                    Vec::new()
-                                };
-                                if let Some(recorder) = &mut frame_recorder {
-                                    recorder.compiled_frame(&compiled);
-                                }
-                                let compile_us = compile_start.elapsed().as_micros();
-                                resize_profiler::add_compile_time_us(compile_us as u64);
-
-                                // SPEC-HAL-081B: Execute phase — command encoding per target
-                                let render_start = Instant::now();
-                                let outputs = renderer.render_sdf_frame(compiled).unwrap_or_else(|error| {
-                                    tracing::error!(?error, "SDF output custody failed; frame cancelled before submission");
-                                    Vec::new()
-                                });
-                                let render_us = render_start.elapsed().as_micros();
-                                resize_profiler::add_render_time_us(render_us as u64);
-
-                                // Platform-layer submission (INV-RG-013) for each target
-                                let submit_start = Instant::now();
-                                for output in outputs {
-                                    let surface_id = output.surface_id();
-                                    required_text_faults.assert_output_allowed(attempt_id, surface_id);
-                                    if surface_id == base_surface_id {
-                                        let mut coherent = true;
-                                        for (front, binding) in &plot_images {
-                                            if let Some(required) = front.required_binding()
-                                                && (Some(required.identity()) != *binding
-                                                    || required.availability().is_err())
-                                            {
-                                                coherent = false;
-                                                front.withdraw();
-                                                tracing::warn!(texture_id = front.texture_id(),
-                                                    "Current Plot image refused before target submission");
-                                            }
-                                        }
-                                        if !coherent {
-                                            renderer.gpu_resources().image_admission.notify();
-                                            continue;
-                                        }
-                                    }
-                                    if let Some(recorder) = &mut frame_recorder {
-                                        recorder.output_produced(surface_id);
-                                    }
-                                    if !primary_visible
-                                        && startup_ready
-                                        && surface_id == base_surface_id
-                                    {
-                                        startup_primary_output = Some(output);
-                                        startup_plot_images = plot_images.clone();
-                                        continue;
-                                    }
-                                    required_text_faults.assert_output_allowed(attempt_id, surface_id);
-                                    if let Err(error) = renderer.submit_sdf_output(output) {
-                                        tracing::error!(?error, ?surface_id, "SDF submission rejected; target not presented");
-                                        continue;
-                                    }
-                                    required_text_faults.submitted_and_presented(attempt_id, surface_id);
-                                    if surface_id == base_surface_id {
-                                        for (front, binding) in &plot_images {
-                                            if let Some(binding) = binding {
-                                                front.record_submitted(*binding);
-                                            }
-                                        }
-                                    }
-                                     retained_scene_cache.note_sdf_target_output(surface_id);
-                                    app_root.context.ui_scale.set_output(surface_id, UiScaleTargetOutput::Submitted);
-                                    if let Some(runtime) = &mut retained_scene_cache.presentation {
-                                        runtime.submitted(attempt_id, surface_id, renderer.frame_epoch());
-                                    }
-                                    if let Some(recorder) = &mut frame_recorder {
-                                        recorder.submitted_and_presented(surface_id);
-                                    }
-                                }
-                                let submit_us = submit_start.elapsed().as_micros();
-                                resize_profiler::add_submit_time_us(submit_us as u64);
-
-                                if startup_primary_output.is_none() {
-                                    renderer.advance_frame();
-                                }
-
-                                // Tracing for pipeline stages (debug level, silent unless RUST_LOG enables)
-                                let build_scene_us = build_scene_start.elapsed().as_micros();
-                                tracing::debug!(
-                                    build_scene_us,
-                                    draw_plan_us,
-                                    compile_us,
-                                    render_us,
-                                    submit_us,
-                                    "frame: pipeline stages"
-                                );
+                            Ok(crate::renderer::RendererCompileOutcome::Ready(frame)) => {
+                                compiled_frame = Some(frame);
                             }
-                            Ok(None) => {
+                            Ok(crate::renderer::RendererCompileOutcome::Pending(identity)) => {
+                                if let Some(recorder) = &mut compile_attempt.recorder {
+                                    recorder.unavailable(AppFrameCompileOutcome::Pending(identity.clone()));
+                                }
+                                suspended_app_compile = Some(SuspendedAppCompile {
+                                    identity: identity.clone(), attempt: compile_attempt,
+                                });
+                                let wake = event_loop_proxy.clone();
+                                identity.on_completed(move || { let _ = wake.send_event(()); });
+                                drop(_frame_critical_section);
+                                if let Some(waiting) = &suspended_app_compile {
+                                    if let Some(recorder) = &waiting.attempt.recorder {
+                                        if let Some(observer) = app_root.context.frame_realization_observer() {
+                                            observer.publish(recorder.snapshot());
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                            Ok(crate::renderer::RendererCompileOutcome::NoTargets) => {
                                 // Frame skipped (no registered targets)
-                                if let Some(recorder) = &mut frame_recorder {
+                                if let Some(recorder) = &mut compile_attempt.recorder {
                                     recorder.unavailable(AppFrameCompileOutcome::NoTargets);
                                 }
                             }
                             Err(e) => {
                                 tracing::error!("Multi-surface compile error: {:?}", e);
-                                if let Some(recorder) = &mut frame_recorder {
+                                if let Some(recorder) = &mut compile_attempt.recorder {
                                     recorder.unavailable(AppFrameCompileOutcome::Failed(e));
                                 }
                             }
                         }
-
-                        }
-
                         drop(_frame_critical_section);
-                        if !primary_visible && startup_ready && primary_output_ready
-                            && !required_text_faults.refused(attempt_id, base_surface_id)
-                        {
-                            let output = startup_primary_output.expect(
-                                "SPEC-HAL-018 §16: ready startup frame produced no primary output",
+                        if let Some(frame) = compiled_frame {
+                            finish_compiled_app_attempt(
+                                &mut renderer, frame, &mut compile_attempt, window.as_ref(),
+                                base_surface_id, &mut primary_visible, &mut required_text_faults,
+                                &mut retained_scene_cache, &mut app_root.context,
                             );
-                            crate::platform::window::prepare_startup_visibility(window.as_ref());
-                            required_text_faults.assert_output_allowed(attempt_id, base_surface_id);
-                            renderer
-                                .submit_sdf_output_startup(output, || window.set_visible(true))
-                                .expect("SPEC-HAL-018 §16: startup Image custody validation failed");
-                            required_text_faults.submitted_and_presented(attempt_id, base_surface_id);
-                            for (front, binding) in startup_plot_images {
-                                if let Some(binding) = binding {
-                                    front.record_submitted(binding);
-                                }
-                            }
-                            crate::platform::window::finish_startup_visibility(window.as_ref());
-                            primary_visible = true;
-                             retained_scene_cache.note_sdf_target_output(base_surface_id);
-                            app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Submitted);
-                            if let Some(runtime) = &mut retained_scene_cache.presentation {
-                                runtime.submitted(attempt_id, base_surface_id, renderer.frame_epoch());
-                            }
-                            if let Some(recorder) = &mut frame_recorder {
-                                recorder.submitted_and_presented(base_surface_id);
-                            }
-                            renderer.advance_frame();
                         }
+                        frame_recorder = compile_attempt.recorder.take();
+                        } else {
+                            drop(_frame_critical_section);
+                        }
+
                         required_text_faults.emit_diagnostics();
                         if should_present {
                             ticker.mark_rendered(frame_time.now);

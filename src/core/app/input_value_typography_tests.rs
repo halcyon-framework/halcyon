@@ -388,7 +388,10 @@ fn export_compact_input_scene(
         )
         .expect("scene must satisfy DrawPlan Build admission");
     renderer.advance_frame();
-    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready");
     assert!(!matches!(
         compiled.text_realization(surface).unwrap().outcome(),
         crate::renderer::TextRealizationOutcome::Unavailable(_)

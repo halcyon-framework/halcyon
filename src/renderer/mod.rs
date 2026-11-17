@@ -6,7 +6,8 @@ pub mod custom_render_prepare;
 pub mod draw_plan;
 pub mod draw_plan_builder;
 pub(crate) mod frosted_glass;
-pub use frosted_glass::{RendererCompileError,FrostedGlassCompileRefusal};
+pub use frosted_glass::{RendererCompileError, FrostedGlassCompileRefusal,
+    RendererCompileOutcome, RendererPreparationIdentity};
 mod draw_plan_guard;
 pub mod glyph_atlas;
 pub mod gpu_arena;

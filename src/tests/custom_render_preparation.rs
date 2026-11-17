@@ -1109,7 +1109,11 @@ mod plot_resize_pending {
                     counter,
                 )
                 .expect("scene must satisfy DrawPlan Build admission");
-            let compiled = self.renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = self
+                .renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let binding = self
                 .renderer
                 .compiled_plot_image(&compiled, self.surface, front.texture_id())
@@ -2704,7 +2708,7 @@ mod plot_resize_pending {
                 .renderer
                 .compile_multi_for_surfaces(&plan, &scenes.keys().copied().collect())
                 .unwrap()
-                .unwrap();
+                .expect_ready("native Compile must be ready");
             assert!(
                 f.renderer
                     .compiled_plot_image(&compiled, f.surface, retired.texture_id())

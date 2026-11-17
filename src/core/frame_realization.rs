@@ -33,6 +33,7 @@ pub enum AppFrameCompileOutcome {
     SceneUnchanged,
     LayoutDeferred,
     NoTargets,
+    Pending(crate::renderer::RendererPreparationIdentity),
     Failed(crate::renderer::RendererCompileError),
 }
 
@@ -116,11 +117,11 @@ impl AppFrameRealization {
     }
 }
 
-/// Cloneable read-only access to the latest completed application attempt.
+/// Cloneable read-only access to the latest application-attempt observation.
 ///
 /// Obtain this through `AppConfig::with_frame_realization_observer` or the
 /// configured `AppContext`. Startup returns None. Publication replaces the prior
-/// snapshot; there is no queue or history guarantee. Explicitly retained Arc
+/// snapshot, including an explicit pending preparation; there is no queue or history guarantee. Explicitly retained Arc
 /// snapshots remain immutable and belong to the retaining consumer.
 #[derive(Debug, Clone)]
 pub struct AppFrameObserver {
@@ -348,6 +349,9 @@ pub(crate) struct AppFrameRecorder {
 }
 
 impl AppFrameRecorder {
+    pub(crate) fn snapshot(&self) -> AppFrameRealization {
+        self.receipt.clone()
+    }
     pub(crate) fn new(
         attempt_id: AppFrameAttemptId,
         surfaces: impl Iterator<Item = SurfaceId>,
@@ -480,6 +484,36 @@ mod tests {
     use super::*;
     use crate::core::app::{AppConfig, AppContext};
     use crate::core::theme::Theme;
+    #[test]
+    fn frosted_compile_pending_receipt_is_distinct_and_has_no_output() {
+        let identity = crate::renderer::RendererPreparationIdentity::new(Arc::new(()));
+        identity.add_scope();
+        let surface = SurfaceId::test_id(385);
+        let mut attempts = AppFrameAttempts::new();
+        let mut recorder = AppFrameRecorder::new(attempts.next(), [surface].into_iter());
+        recorder.unavailable(AppFrameCompileOutcome::Pending(identity.clone()));
+        let pending = recorder.snapshot();
+        assert_eq!(
+            pending.compile_outcome(),
+            &AppFrameCompileOutcome::Pending(identity.clone())
+        );
+        let record = pending.surface(surface).unwrap();
+        assert!(record.text_realization().is_none());
+        assert!(!record.output_produced() && !record.submitted() && !record.presented_called());
+        identity.finish_scope(false);
+        assert_eq!(
+            pending.compile_outcome(),
+            &AppFrameCompileOutcome::Pending(identity)
+        );
+        assert_ne!(
+            pending.compile_outcome(),
+            &AppFrameCompileOutcome::NoTargets
+        );
+        assert_ne!(
+            pending.compile_outcome(),
+            &AppFrameCompileOutcome::Failed(wgpu::SurfaceError::OutOfMemory.into())
+        );
+    }
 
     fn failed_text(surface: SurfaceId, epoch: u64, primitive: usize) -> SurfaceTextRealization {
         SurfaceTextRealization::new(

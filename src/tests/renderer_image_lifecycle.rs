@@ -150,7 +150,7 @@ fn image_registrations_survive_text_and_scale_pipeline_revalidation() {
     let first = renderer
         .compile_multi(&plan)
         .expect("first image/text compile")
-        .expect("first image/text target");
+        .expect_ready("first image/text target");
     encode_surface(&renderer, &first, surface_id);
 
     let linear_before = renderer.render_registered_image_pixel_for_test(
@@ -171,7 +171,7 @@ fn image_registrations_survive_text_and_scale_pipeline_revalidation() {
     let revalidated = renderer
         .compile_multi(&plan)
         .expect("scale-revalidated image/text compile")
-        .expect("scale-revalidated image/text target");
+        .expect_ready("scale-revalidated image/text target");
     encode_surface(&renderer, &revalidated, surface_id);
     assert_eq!(
         renderer.render_registered_image_pixel_for_test(
@@ -195,7 +195,7 @@ fn image_registrations_survive_text_and_scale_pipeline_revalidation() {
     let retained = renderer
         .compile_multi(&plan)
         .expect("retained image/text compile")
-        .expect("retained image/text target");
+        .expect_ready("retained image/text target");
     encode_surface(&renderer, &retained, surface_id);
     drop(nearest_texture);
 }

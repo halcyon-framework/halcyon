@@ -281,7 +281,10 @@ fn markdown_native_retained_styles_and_metal_1x_2x() {
                 0,
             )
             .unwrap();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         assert!(
             compiled
                 .text_realization(surface)
@@ -410,7 +413,10 @@ fn markdown_wide_code_table_scroll_and_resize() {
             0,
         )
         .unwrap();
-    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready");
     assert!(
         compiled
             .text_realization(surface)
@@ -523,7 +529,10 @@ fn markdown_degraded_keeps_same_surface_routed_input() {
                 0,
             )
             .unwrap();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let outcome = compiled.text_realization(surface).unwrap().outcome();
         assert!(
             matches!(outcome,TextRealizationOutcome::Degraded {missing_cluster_count,..} if *missing_cluster_count==1)
@@ -891,7 +900,10 @@ fn markdown_read_handoff_screen_return_first_paint_metal_1x_2x() {
                 0,
             )
             .unwrap();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         assert!(
             compiled
                 .text_realization(surface)
@@ -1002,7 +1014,10 @@ fn markdown_read_handoff_screen_return_first_paint_metal_1x_2x() {
                 0,
             )
             .unwrap();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let unselected = read_compiled_surface(&renderer, &compiled, surface).unwrap();
         assert_ne!(
             highlighted, unselected,

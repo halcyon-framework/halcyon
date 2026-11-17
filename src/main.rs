@@ -284,7 +284,7 @@ fn main() {
                                 };
                                 // SPEC-HAL-084: Compile phase (multi-target) — GPU buffer uploads
                                 match renderer.compile_multi(&draw_plan) {
-                                    Ok(Some(compiled)) => {
+                                    Ok(halcyon::renderer::RendererCompileOutcome::Ready(compiled)) => {
                                         // SPEC-HAL-084: Execute phase (multi-target) — command encoding
                                         let outputs = renderer.render_multi(compiled);
                                         // Platform-layer submission (INV-RG-013) for each target
@@ -293,8 +293,11 @@ fn main() {
                                         }
                                         renderer.advance_frame();
                                     }
-                                    Ok(None) => {
+                                    Ok(halcyon::renderer::RendererCompileOutcome::NoTargets) => {
                                         // Frame skipped (no registered targets)
+                                    }
+                                    Ok(halcyon::renderer::RendererCompileOutcome::Pending(identity)) => {
+                                        tracing::warn!(?identity, "Compile pending; no frame encoded by this native single-frame driver");
                                     }
                                     Err(e) => {
                                         tracing::error!("Multi-surface compile error: {:?}", e);

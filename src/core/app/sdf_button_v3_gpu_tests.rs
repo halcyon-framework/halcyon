@@ -295,7 +295,7 @@ impl ReferenceETrial {
                 None,
             )
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let data = compiled.plan().surface_compiled_data(self.surface).unwrap();
         let image_batch = data
             .frame_batches
@@ -786,7 +786,7 @@ fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
                 None,
             )
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         trial.require_image = false;
         trial
             .tree
@@ -1166,7 +1166,7 @@ fn canonical_button_sdf_v3_press_release_publication_trace() {
                     None,
                 )
                 .unwrap()
-                .unwrap();
+                .expect_ready("native Compile must be ready");
             assert!(
                 compiled
                     .plan()
@@ -2106,7 +2106,7 @@ fn canonical_button_sdf_v3_resize_resource_trace() {
                 None,
             )
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let data = compiled
             .plan()
             .surface_compiled_data(trial.surface)
@@ -2321,7 +2321,7 @@ fn canonical_button_sdf_v3_resize_resource_trace() {
                     None,
                 )
                 .unwrap()
-                .unwrap(),
+                .expect_ready("native Compile must be ready"),
         );
         for (index, size) in [
             Size::new(248.0, 108.0),
@@ -2520,7 +2520,7 @@ fn canonical_button_sdf_v3_resize_resource_trace() {
                 None,
             )
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let holder = trial.tree.parent(trial.button).unwrap();
         trial
             .tree
@@ -3233,7 +3233,7 @@ fn canonical_button_sdf_scrollport_resize_trace() {
                 None,
             )
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let data = compiled
             .plan()
             .surface_compiled_data(trial.surface)
@@ -3774,7 +3774,7 @@ fn canonical_button_sdf_natural_tooltip_row_resize() {
                 None,
             )
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let bounds = trial
             .compositor
             .snapshot_multi()
@@ -4782,7 +4782,7 @@ fn canonical_button_sdf_explicit_material_cost_trace() {
                 None,
             )
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let gpu = trial.renderer.gpu_resources();
         let extent = trial
             .renderer
@@ -5417,7 +5417,7 @@ fn canonical_button_sdf_active_size_pending_preserves_generation_custody() {
                 None,
             )
             .unwrap()
-            .unwrap()
+            .expect_ready("native Compile must be ready")
     }
 
     fn held_sampling(trial: &mut ReferenceETrial) -> impl Fn() -> bool + use<> {

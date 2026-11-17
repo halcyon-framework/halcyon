@@ -469,15 +469,18 @@ fn main() {
 
                             // Render via compile_multi/render_multi
                             match renderer.compile_multi(&draw_plan) {
-                                Ok(Some(compiled)) => {
+                                Ok(halcyon::renderer::RendererCompileOutcome::Ready(compiled)) => {
                                     let outputs = renderer.render_multi(compiled);
                                     for output in outputs {
                                         renderer.submit_and_present(output);
                                     }
                                     renderer.advance_frame();
                                 }
-                                Ok(None) => {
+                                Ok(halcyon::renderer::RendererCompileOutcome::NoTargets) => {
                                     // No render needed
+                                }
+                                Ok(halcyon::renderer::RendererCompileOutcome::Pending(identity)) => {
+                                    tracing::warn!(?identity, "Compile pending; no frame encoded by this native single-frame driver");
                                 }
                                 Err(e) => {
                                     eprintln!("Multi-surface render error: {:?}", e);

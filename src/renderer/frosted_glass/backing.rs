@@ -325,7 +325,12 @@ struct Backing {
     terminal_group: wgpu::BindGroup,
     uniforms: Vec<wgpu::Buffer>,
     frozen: Option<FrostedPassResources>,
+    // This allocation may be used only after its own error scope completes.
+    qualification: Arc<AtomicU8>,
 }
+const SCOPE_PENDING: u8 = 0;
+const SCOPE_READY: u8 = 1;
+const SCOPE_OOM: u8 = 2;
 #[derive(PartialEq, Eq)]
 struct Key {
     size: (u32, u32),
@@ -337,6 +342,7 @@ pub(crate) struct FrostPool {
     entries: Vec<Backing>,
     prepared: HashMap<SurfaceId, usize>,
     pipelines: Option<Arc<FrostedPipelines>>,
+    pipeline_fault: Arc<std::sync::atomic::AtomicBool>,
     pub allocations: u64,
 }
 impl FrostPool {
@@ -353,6 +359,9 @@ impl FrostPool {
         self.maintain();
     }
     pub fn maintain(&mut self) {
+        if self.pipeline_fault.swap(false, Ordering::AcqRel) {
+            self.pipelines = None;
+        }
         for b in &mut self.entries {
             let state = b.state.load(Ordering::Acquire);
             if state == COMPLETE || state == CANCELLED {
@@ -390,13 +399,23 @@ impl FrostPool {
         globals: &wgpu::BindGroupLayout,
         surface: SurfaceId,
         plan: &FrostedSurfacePlan,
+        preparation: Option<&super::RendererPreparationIdentity>,
     ) -> Result<(), RendererCompileError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
         device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let result = self.prepare_inner(device, queue, globals, surface, plan);
+        let result = self.prepare_inner(device, queue, globals, surface, plan, preparation);
         if pollster::block_on(device.pop_error_scope()).is_some() {
+            self.pipelines = None;
+            if let Some(&index) = self.prepared.get(&surface) {
+                self.entries[index].qualification.store(SCOPE_OOM, Ordering::Release);
+            }
             return Err(wgpu::SurfaceError::OutOfMemory.into());
         }
         result
+        }
+        #[cfg(target_arch = "wasm32")]
+        self.prepare_inner(device, queue, globals, surface, plan, preparation)
     }
     fn prepare_inner(
         &mut self,
@@ -405,6 +424,7 @@ impl FrostPool {
         globals: &wgpu::BindGroupLayout,
         surface: SurfaceId,
         plan: &FrostedSurfacePlan,
+        _preparation: Option<&super::RendererPreparationIdentity>,
     ) -> Result<(), RendererCompileError> {
         let key = Key {
             size: plan.size,
@@ -431,7 +451,8 @@ impl FrostPool {
         let matching = self
             .entries
             .iter()
-            .position(|b| b.state.load(Ordering::Acquire) == FREE && b.key == key);
+            .position(|b| b.state.load(Ordering::Acquire) == FREE && b.key == key
+                && b.qualification.load(Ordering::Acquire) == SCOPE_READY);
         let index = if let Some(i) = matching {
             i
         } else {
@@ -467,6 +488,8 @@ impl FrostPool {
                     },
                 ));
             }
+            #[cfg(target_arch = "wasm32")]
+            device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
             if self.pipelines.is_none() {
                 self.pipelines = Some(Arc::new(FrostedPipelines::new(
                     device,
@@ -560,6 +583,26 @@ impl FrostPool {
                 &accumulator_view,
                 &accumulator_view,
             );
+            let qualification = Arc::new(AtomicU8::new(SCOPE_READY));
+            #[cfg(target_arch = "wasm32")]
+            {
+                qualification.store(SCOPE_PENDING, Ordering::Release);
+                let preparation =
+                    _preparation.expect("browser frosted allocation has a current preparation");
+                preparation.add_scope();
+                // Pop now, before any other allocation scope is opened. Polling
+                // the resulting JS Promise belongs to the browser event loop.
+                let scope = device.pop_error_scope();
+                let qualification = qualification.clone();
+                let preparation = preparation.clone();
+                let pipeline_fault = self.pipeline_fault.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let out_of_memory = scope.await.is_some();
+                    if out_of_memory { pipeline_fault.store(true, Ordering::Release); }
+                    qualification.store(if out_of_memory { SCOPE_OOM } else { SCOPE_READY }, Ordering::Release);
+                    preparation.finish_scope(out_of_memory);
+                });
+            }
             self.entries.push(Backing {
                 key,
                 bytes: plan.bytes,
@@ -572,6 +615,7 @@ impl FrostPool {
                 terminal_group,
                 uniforms,
                 frozen: None,
+                qualification,
             });
             self.allocations += 1;
             self.entries.len() - 1
@@ -628,6 +672,9 @@ impl FrostPool {
         resources: &mut crate::renderer::render_graph::BoundResources,
     ) -> Option<FrostUse> {
         let b = &self.entries[*self.prepared.get(&surface)?];
+        if b.qualification.load(Ordering::Acquire) != SCOPE_READY {
+            return None;
+        }
         let frozen = b.frozen.as_ref()?;
         b.state
             .compare_exchange(PREPARED, ENCODED, Ordering::AcqRel, Ordering::Acquire)
@@ -733,7 +780,10 @@ mod tests {
             view_formats: &[],
         });
         let view = target.create_view(&Default::default());
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let original = renderer
             .encode_compiled_target_for_test(&compiled, surface, &view)
             .unwrap();
@@ -750,7 +800,10 @@ mod tests {
         let warm = renderer.frosted_pool_for_test();
         assert_eq!(warm.0, 1);
         for _ in 0..4 {
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let command = renderer
                 .encode_compiled_target_for_test(&compiled, surface, &view)
                 .unwrap();
@@ -768,7 +821,10 @@ mod tests {
                 "warmed completed real backing allocations stabilize"
             );
         }
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let command = renderer
             .encode_compiled_target_for_test(&compiled, surface, &view)
             .unwrap();
@@ -780,7 +836,10 @@ mod tests {
             "sealed abandonment disposes the original before cancellation"
         );
         renderer.frosted_pool_for_test();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let command = renderer
             .encode_compiled_target_for_test(&compiled, surface, &view)
             .unwrap();
@@ -792,7 +851,10 @@ mod tests {
         assert_eq!(state.load(Ordering::Acquire), SUBMISSION_UNCERTAIN);
         drop(uncertain);
         assert_eq!(state.load(Ordering::Acquire), SUBMISSION_UNCERTAIN);
-        let next = renderer.compile_multi(&plan).unwrap().unwrap();
+        let next = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         assert!(
             renderer.frosted_pool_for_test().0 > warm.0,
             "real uncertain backing cannot become reusable"

@@ -1330,6 +1330,16 @@ fn stage_buffer_upload_parts(
     staging_upload_handles.push(handle);
 }
 
+enum SuspendedCompile {
+    Multi(crate::renderer::MultiTargetDrawPlan),
+    Sdf(SdfCompiledFrame),
+}
+impl SuspendedCompile {
+    fn plan(&self) -> &crate::renderer::MultiTargetDrawPlan {
+        match self { Self::Multi(plan) => plan, Self::Sdf(frame) => frame.plan() }
+    }
+}
+
 pub struct WgpuRenderer {
     adapter: wgpu::Adapter,
     font_manager: crate::platform::font_manager::FontManager,
@@ -1494,6 +1504,8 @@ pub struct WgpuRenderer {
     // SPEC-HAL-264: Frame counter for mesh cache LRU eviction
     frame_counter: u64,
     current_preparation: Option<Arc<()>>,
+    preparation_gate: Option<crate::renderer::RendererPreparationIdentity>,
+    suspended_compile: Option<SuspendedCompile>,
 
     // SPEC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
@@ -1548,6 +1560,7 @@ pub struct WgpuRenderer {
 
 impl Drop for WgpuRenderer {
     fn drop(&mut self) {
+        self.invalidate_compile_preparation();
         self.close_loading_presence();
         // Terminal registry disposal precedes release; a callback owns only the
         // textures/opaque charges, never a strong Device/Queue reference.
@@ -2299,6 +2312,8 @@ impl WgpuRenderer {
             mesh_cache: MeshCache::new(),
             frame_counter: 0,
             current_preparation: None,
+            preparation_gate: None,
+            suspended_compile: None,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
             #[cfg(debug_assertions)]
@@ -5419,7 +5434,7 @@ impl WgpuRenderer {
     fn insert_image_entry(&mut self, texture_id: u64, entry: ImageTextureEntry) {
         self.assert_unprotected_image_mutation(texture_id, "image entry insertion");
         if let Some(previous) = self.image_textures.insert(texture_id, entry) {
-            self.current_preparation = None;
+            self.invalidate_compile_preparation();
             previous.revoke(crate::renderer::image_binding::ImageBindingFailure::Replaced);
         }
     }
@@ -5728,7 +5743,7 @@ impl WgpuRenderer {
     pub fn unregister_image(&mut self, texture_id: u64) {
         self.assert_unprotected_image_mutation(texture_id, "unregistration");
         if let Some(entry) = self.image_textures.remove(&texture_id) {
-            self.current_preparation = None;
+            self.invalidate_compile_preparation();
             entry.revoke(crate::renderer::image_binding::ImageBindingFailure::Unregistered);
         }
     }
@@ -6333,7 +6348,7 @@ impl WgpuRenderer {
         }
 
         // Invalidate glyph atlas - all glyphs are scale-dependent
-        self.current_preparation = None;
+        self.invalidate_compile_preparation();
         self.glyph_atlas.clear(&self.queue);
 
         // SPEC-HAL-081B: Per-surface text_bind_groups need recreation (atlas cleared).
@@ -6673,6 +6688,7 @@ impl WgpuRenderer {
         physical_size: (u32, u32),
         scale_factor: f32,
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
+        self.invalidate_compile_preparation();
         // Build configuration (renderer is the single authority).
         let config = window_surface_configuration(
             self.surface_format,
@@ -6702,6 +6718,7 @@ impl WgpuRenderer {
         surface_id: crate::compositor::SurfaceId,
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
         self.multi_targets.unregister(surface_id)?;
+        self.invalidate_compile_preparation();
         self.frosted_glass.retire_surface(surface_id);
         Ok(())
     }
@@ -6731,7 +6748,7 @@ impl WgpuRenderer {
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
         self.multi_targets
             .observe_size_px(surface_id, physical_size)?;
-        self.current_preparation = None;
+        self.invalidate_compile_preparation();
         if physical_size.0 == 0 || physical_size.1 == 0 {
             return Ok(());
         }
@@ -6812,11 +6829,12 @@ impl WgpuRenderer {
     pub fn compile_multi(
         &mut self,
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
-    ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, crate::renderer::RendererCompileError>
+    ) -> Result<crate::renderer::RendererCompileOutcome<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, crate::renderer::RendererCompileError>
     {
-        Ok(self
+        let candidate = self
             .compile_multi_admitted(draw_plan, None, None, |_, _, _| ())?
-            .map(|(compiled, ())| compiled))
+            .map(|(compiled, ())| compiled);
+        self.publish_multi_compile(candidate)
     }
 
     /// SPEC-HAL-024 E.5: App-owned per-target geometry readiness, without changing
@@ -6825,18 +6843,19 @@ impl WgpuRenderer {
         &mut self,
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
         surfaces: &std::collections::HashSet<crate::compositor::SurfaceId>,
-    ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, crate::renderer::RendererCompileError>
+    ) -> Result<crate::renderer::RendererCompileOutcome<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, crate::renderer::RendererCompileError>
     {
-        Ok(self
+        let candidate = self
             .compile_multi_admitted(draw_plan, Some(surfaces), None, |_, _, _| ())?
-            .map(|(compiled, ())| compiled))
+            .map(|(compiled, ())| compiled);
+        self.publish_multi_compile(candidate)
     }
 
     pub(crate) fn compile_sdf_frame(
         &mut self,
         frame: SdfFramePlan,
         surfaces: Option<&std::collections::HashSet<SurfaceId>>,
-    ) -> Result<Option<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
+    ) -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         let SdfFramePlan { plan, mut custody } = frame;
         let Some((compiled, ())) = self.compile_multi_admitted(
             &plan,
@@ -6845,14 +6864,14 @@ impl WgpuRenderer {
             |_, _, _| (),
         )?
         else {
-            return Ok(None);
+            return Ok(crate::renderer::RendererCompileOutcome::NoTargets);
         };
         custody.retain_compiled(&compiled);
-        Ok(Some(SdfCompiledFrame {
+        self.publish_sdf_compile(SdfCompiledFrame {
             plan: compiled,
             custody,
             companions: None,
-        }))
+        })
     }
 
     pub(crate) fn compile_sdf_frame_with_presentation_bindings(
@@ -6860,7 +6879,7 @@ impl WgpuRenderer {
         frame: SdfFramePlan,
         surfaces: Option<&std::collections::HashSet<SurfaceId>>,
         bindings: crate::renderer::custom_render_prepare::FrozenPresentationBindings<'_>,
-    ) -> Result<Option<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
+    ) -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         if !bindings.has_recorded_companions() {
             return self.compile_sdf_frame(frame, surfaces);
         }
@@ -6954,7 +6973,7 @@ impl WgpuRenderer {
         use std::collections::HashMap;
 
         // SPEC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
-        self.frosted_glass.begin_preparation();
+        self.invalidate_compile_preparation();
         // The renderer is execution-only; "should we render" decisions belong
         // in the App layer where InteractionDomains / focus events live.
 
@@ -7811,9 +7830,14 @@ impl WgpuRenderer {
             }
             frosted_surfaces.insert(target.surface_id,plan);
         }
+        #[cfg(target_arch = "wasm32")]
+        if !frosted_surfaces.is_empty() {
+            self.preparation_gate = Some(crate::renderer::RendererPreparationIdentity::new(preparation.clone()));
+        }
         for target in &target_descriptors {
             if let Some(plan)=frosted_surfaces.get(&target.surface_id) {
-                self.frosted_glass.prepare(&self.device,&self.queue,&self.rect_globals_layout,target.surface_id,plan)?;
+                self.frosted_glass.prepare(&self.device,&self.queue,&self.rect_globals_layout,target.surface_id,plan,
+                    self.preparation_gate.as_ref())?;
             }
         }
 
@@ -8560,8 +8584,142 @@ impl WgpuRenderer {
             .collect()
     }
 
+    fn invalidate_compile_preparation(&mut self) {
+        if let Some(identity) = self.preparation_gate.take() {
+            identity.cancel();
+        }
+        self.suspended_compile = None;
+        self.current_preparation = None;
+        self.frosted_glass.begin_preparation();
+    }
+
+    /// Cancel only the named suspended preparation, never another caller's work.
+    pub fn cancel_pending_preparation(&mut self, identity: &crate::renderer::RendererPreparationIdentity) -> bool {
+        if self.suspended_compile.is_some() && self.preparation_gate.as_ref() == Some(identity) {
+            self.invalidate_compile_preparation();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn publish_multi_compile(&mut self, candidate: Option<crate::renderer::MultiTargetDrawPlan>)
+        -> Result<crate::renderer::RendererCompileOutcome<crate::renderer::MultiTargetDrawPlan>, crate::renderer::RendererCompileError> {
+        use crate::renderer::RendererCompileOutcome as Outcome;
+        let Some(plan) = candidate else {
+            return Ok(Outcome::NoTargets);
+        };
+        let Some(identity) = self.preparation_gate.clone() else {
+            return Ok(Outcome::Ready(plan));
+        };
+        match identity.qualification() {
+            Ok(true) => Ok(Outcome::Ready(plan)),
+            Ok(false) => {
+                self.suspended_compile = Some(SuspendedCompile::Multi(plan));
+                Ok(Outcome::Pending(identity))
+            }
+            Err(error) => {
+                self.invalidate_compile_preparation();
+                Err(error)
+            }
+        }
+    }
+
+    fn publish_sdf_compile(&mut self, frame: SdfCompiledFrame)
+        -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
+        use crate::renderer::RendererCompileOutcome as Outcome;
+        let Some(identity) = self.preparation_gate.clone() else {
+            return Ok(Outcome::Ready(frame));
+        };
+        match identity.qualification() {
+            Ok(true) => Ok(Outcome::Ready(frame)),
+            Ok(false) => {
+                self.suspended_compile = Some(SuspendedCompile::Sdf(frame));
+                Ok(Outcome::Pending(identity))
+            }
+            Err(error) => {
+                self.invalidate_compile_preparation();
+                Err(error)
+            }
+        }
+    }
+
+    fn take_completed_preparation(&mut self, identity: &crate::renderer::RendererPreparationIdentity)
+        -> Result<Option<SuspendedCompile>, crate::renderer::RendererCompileError> {
+        if self.preparation_gate.as_ref() != Some(identity)
+            || self
+                .current_preparation
+                .as_ref()
+                .is_none_or(|current| !Arc::ptr_eq(current, identity.token()))
+        {
+            return Err(wgpu::SurfaceError::Outdated.into());
+        }
+        let Some(suspended) = self.suspended_compile.as_ref() else {
+            return Err(wgpu::SurfaceError::Outdated.into());
+        };
+        let plan = suspended.plan();
+        let valid = plan.preparation_epoch == self.frame_epoch
+            && plan.target_descriptors.iter().all(|target| {
+                self.multi_targets.configured_size_px(target.surface_id)
+                    == Some(target.physical_size)
+                    && self.multi_targets.scale_factor(target.surface_id)
+                        == Some(target.scale_factor)
+                    && self.multi_targets.has_active_extent(target.surface_id)
+            });
+        if !valid {
+            self.invalidate_compile_preparation();
+            return Err(wgpu::SurfaceError::Outdated.into());
+        }
+        if self
+            .gpu_resources()
+            .observe_device_lifetime()
+            .failure()
+            .is_some()
+        {
+            self.invalidate_compile_preparation();
+            return Err(wgpu::SurfaceError::Lost.into());
+        }
+        match identity.qualification() {
+            Ok(false) => Ok(None),
+            Ok(true) => Ok(self.suspended_compile.take()),
+            Err(error) => {
+                self.invalidate_compile_preparation();
+                Err(error)
+            }
+        }
+    }
+
+    /// Resume the exact public Compile preparation without compiling or opening
+    /// another allocation scope. Stale identities never expose an executable.
+    pub fn resume_compile(&mut self, identity: &crate::renderer::RendererPreparationIdentity)
+        -> Result<crate::renderer::RendererCompileOutcome<crate::renderer::MultiTargetDrawPlan>, crate::renderer::RendererCompileError> {
+        use crate::renderer::RendererCompileOutcome as Outcome;
+        match self.take_completed_preparation(identity)? {
+            None => Ok(Outcome::Pending(identity.clone())),
+            Some(SuspendedCompile::Multi(plan)) => Ok(Outcome::Ready(plan)),
+            Some(other) => {
+                self.suspended_compile = Some(other);
+                Err(wgpu::SurfaceError::Outdated.into())
+            }
+        }
+    }
+
+    pub(crate) fn resume_sdf_compile(&mut self, identity: &crate::renderer::RendererPreparationIdentity)
+        -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
+        use crate::renderer::RendererCompileOutcome as Outcome;
+        match self.take_completed_preparation(identity)? {
+            None => Ok(Outcome::Pending(identity.clone())),
+            Some(SuspendedCompile::Sdf(frame)) => Ok(Outcome::Ready(frame)),
+            Some(other) => {
+                self.suspended_compile = Some(other);
+                Err(wgpu::SurfaceError::Outdated.into())
+            }
+        }
+    }
+
     fn is_current_preparation(&self, compiled: &crate::renderer::MultiTargetDrawPlan) -> bool {
-        compiled.preparation_epoch == self.frame_epoch
+        self.suspended_compile.is_none()
+            && compiled.preparation_epoch == self.frame_epoch
             && self
                 .current_preparation
                 .as_ref()
@@ -8581,7 +8739,7 @@ impl WgpuRenderer {
         self.glyph_atlas.set_max_size_for_test(max_size);
         self.last_atlas_texture_id = self.glyph_atlas.texture_id;
         self.pipeline_generation += 1;
-        self.current_preparation = None;
+        self.invalidate_compile_preparation();
     }
 
     #[cfg(test)]
@@ -8601,6 +8759,139 @@ impl WgpuRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn frosted_compile_pending_retains_graph_ready_oom_and_stale_cancellation() {
+        use crate::compositor::{Compositor, SceneKey};
+        use crate::core::{math::RectF, paint::{Color, FrostedGlassAppearance, PaintSink, RoundedCorners}, scene::SceneBuilder};
+        use crate::renderer::{DrawPlanBuilder, RendererCompileOutcome as Outcome, RendererPreparationIdentity};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        fn suspend(renderer: &mut WgpuRenderer, plan: crate::renderer::MultiTargetDrawPlan)
+            -> RendererPreparationIdentity {
+            // Controlled asynchronous error-scope completion with real prepared
+            // GPU resources; this does not claim a real native allocation OOM.
+            let identity = RendererPreparationIdentity::new(plan.preparation.clone());
+            identity.add_scope();
+            renderer.preparation_gate = Some(identity.clone());
+            assert!(matches!(
+                renderer.publish_multi_compile(Some(plan)),
+                Ok(Outcome::Pending(_))
+            ));
+            identity
+        }
+
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 40.0, 32.0));
+        let surface =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 40.0, 32.0), SceneKey::BASE);
+        renderer
+            .register_headless_render_target(surface, (40, 32), 1.0)
+            .unwrap();
+        let mut scene = SceneBuilder::new();
+        scene.push_rect(RectF::new(0.0,0.0,40.0,32.0), Color::WHITE.into(), 0, None);
+        scene.push_frosted_glass(RectF::new(2.0,2.0,30.0,24.0), RoundedCorners::uniform(3.0),
+            &FrostedGlassAppearance::try_new(1.5, Color::TRANSPARENT, 1.0).unwrap(), 10, None).unwrap();
+        let plan = DrawPlanBuilder::new().build_multi(
+            &std::collections::HashMap::from([(surface,scene.build())]), compositor.snapshot_multi(),
+            renderer.mesh_cache(), |_|1.0, 0).unwrap();
+
+        let candidate = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native preparation");
+        let identity = suspend(&mut renderer, candidate);
+        let allocations = renderer.frosted_glass.allocations;
+        let epoch = renderer.frame_epoch;
+        assert!(
+            !renderer.is_current_preparation(renderer.suspended_compile.as_ref().unwrap().plan())
+        );
+        assert!(matches!(
+            renderer.resume_compile(&identity),
+            Ok(Outcome::Pending(_))
+        ));
+        assert_eq!(renderer.frosted_glass.allocations, allocations);
+        assert_eq!(renderer.frame_epoch, epoch);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        identity.on_completed(move || {
+            count.fetch_add(1, Ordering::AcqRel);
+        });
+        identity.finish_scope(false);
+        let ready = renderer
+            .resume_compile(&identity)
+            .unwrap()
+            .expect_ready("scope qualified");
+        assert!(Arc::ptr_eq(&ready.preparation, identity.token()));
+        assert!(renderer.is_current_preparation(&ready));
+        assert_eq!(wakes.load(Ordering::Acquire), 1);
+        assert_eq!(renderer.frosted_glass.allocations, allocations);
+        assert!(matches!(
+            renderer.resume_compile(&identity),
+            Err(crate::renderer::RendererCompileError::Surface(
+                wgpu::SurfaceError::Outdated
+            ))
+        ));
+        drop(ready);
+
+        let candidate = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native OOM fixture");
+        let identity = suspend(&mut renderer, candidate);
+        identity.finish_scope(true);
+        assert!(matches!(
+            renderer.resume_compile(&identity),
+            Err(crate::renderer::RendererCompileError::Surface(
+                wgpu::SurfaceError::OutOfMemory
+            ))
+        ));
+        assert!(renderer.suspended_compile.is_none());
+
+        let candidate = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native stale fixture");
+        let identity = suspend(&mut renderer, candidate);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        identity.on_completed(move || {
+            count.fetch_add(1, Ordering::AcqRel);
+        });
+        let replacement = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("new current frame");
+        identity.finish_scope(false);
+        assert_eq!(wakes.load(Ordering::Acquire), 0);
+        assert!(matches!(
+            renderer.resume_compile(&identity),
+            Err(crate::renderer::RendererCompileError::Surface(
+                wgpu::SurfaceError::Outdated
+            ))
+        ));
+        assert!(renderer.is_current_preparation(&replacement));
+        drop(replacement);
+
+        let candidate = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native target-loss fixture");
+        let identity = suspend(&mut renderer, candidate);
+        renderer.unregister_render_target(surface).unwrap();
+        identity.finish_scope(false);
+        assert!(matches!(
+            renderer.resume_compile(&identity),
+            Err(crate::renderer::RendererCompileError::Surface(
+                wgpu::SurfaceError::Outdated
+            ))
+        ));
+        assert!(renderer.suspended_compile.is_none());
+    }
     #[test]
     fn local_ambient_glow_vertex_abi_and_rotated_quad() {
         use crate::core::math::Point;

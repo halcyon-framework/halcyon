@@ -473,7 +473,7 @@ fn hal375_zero_view_keeps_ordinary_clipped_pixels_and_schedule() {
                 occurrences.freeze(),
             )
             .unwrap()
-            .unwrap()
+            .expect_ready("native Compile must be ready")
     };
     let plain = frame(&mut renderer, &mut tree);
     let data = plain.plan().surface_compiled_data(surface).unwrap();
@@ -1438,7 +1438,7 @@ fn hal375_registered_mask_depth_gates_real_surface_text_n1_n4() {
                     occurrences.freeze(),
                 )
                 .unwrap()
-                .unwrap()
+                .expect_ready("native Compile must be ready")
         };
         let compiled = render(&mut renderer, &mut tree, Occurrence::Current);
         let data = &compiled.plan().surface_data[&surface];
@@ -3194,7 +3194,10 @@ fn hal381_compile_presence(
         }
     );
     renderer.advance_frame();
-    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready");
     assert_eq!(
         compiled.presence.get(&metrics.surface_id).unwrap().len(),
         1,
@@ -6289,7 +6292,10 @@ fn r028_certified_negative_blue_metal_n1_n4() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             let decode = |b: u8| {
                 let x = f64::from(b) / 255.0;
@@ -8332,7 +8338,10 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             0,
         ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
         let decode = |b: u8| {
             let x = f64::from(b) / 255.0;
@@ -8663,7 +8672,10 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "PUBLIC PBR NORMAL ROLE PRODUCTION device={} backend={:?} N{n} present={present}: observe=false original={original_id:?} structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; ordinary WHITE Image={image:?}\n",
@@ -9674,7 +9686,10 @@ fn r028_actual_eight_de_g_v2_production_profiles_n1_n4_and_ordinary_white_image(
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             for c in 0..3 {
                 let linear = super::three_d_context::r028_fixture::decode(image[c]);
@@ -11004,7 +11019,10 @@ fn r026_actual_eight_profiles_n1_n4_production_pbr_fp16_and_ordinary_image() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             for c in 0..3 {
                 let v = f32::from(composed[c]) / 255.0;
@@ -12090,7 +12108,10 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             for k in 0..3 {
                 let s = f32::from(composed[k]) / 255.0;
@@ -12302,7 +12323,10 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "R024 HANDEDNESS PRODUCTION N{n} H{sign}: observe=false source/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; ordinary WHITE Image={image:?}\n",
@@ -12510,7 +12534,10 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "R024 BACKFACE PRODUCTION device={} backend={:?} N{n} H{sign}: observe=false original={original} structural/model/direct/HDRrev{revision} request{request} model={back_placement:?} key={key:?} front#{front}; FP16(16,16)={pixel:?}; ordinary WHITE Image={image:?}\n",
@@ -12738,7 +12765,10 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "R024 C PARTIAL PRODUCTION device={} backend={:?} N{n} H{sign}: observe=false original={original} structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; ordinary WHITE Image={image:?}\n",
@@ -13305,7 +13335,10 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "R024 B HANDEDNESS PRODUCTION device={} backend={:?} wgpu25.0.2/Naga25.0.1 N{n} H{sign}: observe=false original={original:?} certified B; material94001/1 structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; registered ordinary WHITE Image={image:?}\n",
@@ -13516,7 +13549,10 @@ fn material_writer_unlinked_truthful_source_family_fp16_image_n1_n4() {
             0,
         ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
         for c in 0..3 {
             let encoded = f32::from(image[c]) / 255.0;
@@ -13624,7 +13660,10 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
             0,
         ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         render_compiled_surface_center_pixel(renderer, &compiled, surface)
     };
     let red = compose(&viewport, &mut renderer);
@@ -17283,7 +17322,10 @@ fn r025_actual_production_direct_partial_n4_fp16_to_ordinary_white_image() {
             0,
         ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
         for c in 0..3 {
             let encoded = f32::from(composed[c]) / 255.0;
@@ -17758,7 +17800,10 @@ fn r024_production_entry_to_hdr_and_ordinary_target_bound_image() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let composed = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             for c in 0..3 {
                 let encoded = f32::from(composed[c]) / 255.0;
@@ -18243,7 +18288,10 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "R024 LOCAL GS PRODUCTION device={} backend={:?} N{n} {label}: observe=false exact A/B/A source, model={production_placement:?}, material/structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; ordinary WHITE Image={image:?}\n",
@@ -18470,7 +18518,10 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
                 0,
             ).expect("scene must satisfy DrawPlan Build admission");
             renderer.drain_pending_image_registrations();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "R024 MAX64 PRODUCTION device={} backend={:?} wgpu25.0.2/Naga25.0.1 N{n} {label}: observe=false unchanged A/B/A geometry; model={maximum_placement:?}, material/structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; registered ordinary WHITE Image={image:?}\n",
@@ -20019,7 +20070,10 @@ fn r027_actual_n1_n4_tone_fp16_and_target_bound_image_composition() {
             0,
         ).expect("scene must satisfy DrawPlan Build admission");
         renderer.drain_pending_image_registrations();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let pixel = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
         for channel in 0..3 {
             let stored = f32::from(pixel[channel]) / 255.0;
@@ -20796,7 +20850,10 @@ fn retained_viewport_inside_rounded_panel_composes_visible_pixels_at_sample_one_
     }
 
     renderer.drain_pending_image_registrations();
-    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready");
     for surface_id in [surface_one, surface_four] {
         let pixel = render_compiled_surface_center_pixel(&renderer, &compiled, surface_id);
         assert!(

@@ -253,7 +253,7 @@ fn main() {
                                     .expect("scene must satisfy DrawPlan Build admission");
                                 // SPEC-HAL-084: Compile phase (multi-target)
                                 match renderer.compile_multi(&draw_plan) {
-                                    Ok(Some(compiled)) => {
+                                    Ok(halcyon::renderer::RendererCompileOutcome::Ready(compiled)) => {
                                         // SPEC-HAL-084: Execute phase (multi-target)
                                         let outputs = renderer.render_multi(compiled);
                                         for output in outputs {
@@ -261,8 +261,11 @@ fn main() {
                                         }
                                         renderer.advance_frame();
                                     }
-                                    Ok(None) => {
+                                    Ok(halcyon::renderer::RendererCompileOutcome::NoTargets) => {
                                         // Frame skipped (no registered targets)
+                                    }
+                                    Ok(halcyon::renderer::RendererCompileOutcome::Pending(identity)) => {
+                                        tracing::warn!(?identity, "Compile pending; no frame encoded by this native single-frame driver");
                                     }
                                     Err(e) => {
                                         tracing::error!("Multi-surface compile error: {:?}", e);

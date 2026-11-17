@@ -255,7 +255,7 @@ fn u1_textfield_rtl_emoji_motion_real_metal_1x_2x() {
         let compiled = renderer
             .compile_multi(&plan)
             .expect("ordinary Compile")
-            .expect("native target");
+            .expect_ready("native target");
         let outcome = compiled.text_realization(surface).unwrap().outcome();
         assert!(
             matches!(outcome, TextRealizationOutcome::Complete { .. }),
@@ -759,7 +759,7 @@ fn u1_textfield_long_visible_edit_real_metal_1x_2x() {
         let compiled = renderer
             .compile_multi(&plan)
             .expect("ordinary Compile")
-            .expect("native target");
+            .expect_ready("native target");
         let outcome = compiled.text_realization(surface).unwrap().outcome();
         assert!(
             matches!(outcome, TextRealizationOutcome::Complete { .. }),
@@ -1627,7 +1627,10 @@ fn glass_material_lab_side_reflection_glint_real_metal_1x_2x() {
                     0,
                 )
                 .unwrap();
-            let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             assert!(
                 compiled
                     .text_realization(id)
@@ -2031,7 +2034,10 @@ fn registered_textblock_covering_face_reaches_real_metal_1x_2x() {
                         0,
                     )
                     .unwrap();
-                let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+                let compiled = renderer
+                    .compile_multi(&plan)
+                    .unwrap()
+                    .expect_ready("native Compile must be ready");
                 let outcome = *compiled.text_realization(surface).unwrap().outcome();
                 if supplemental {
                     assert!(
@@ -2836,7 +2842,10 @@ fn analytic_surface_parameter_slots_two_surfaces_metal() {
             0,
         )
         .unwrap();
-    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready");
     let offset_a = compiled.surface_data[&first].analytic_surface_params_offsets[&1];
     let offset_b = compiled.surface_data[&second].analytic_surface_params_offsets[&1];
     assert_ne!(
@@ -3043,7 +3052,7 @@ fn ui_typography_gpu_realizes_two_faces_at_logical_scales() {
             let compiled = renderer
                 .compile_multi(&plan)
                 .unwrap()
-                .expect("typography compile must be renderable");
+                .expect_ready("typography compile must be renderable");
             assert!(
                 compiled
                     .text_realization(surface)
@@ -3108,7 +3117,10 @@ fn ui_typography_gpu_realizes_two_faces_at_logical_scales() {
                     1,
                 )
                 .expect("scene must satisfy DrawPlan Build admission");
-            let fresh_compiled = renderer.compile_multi(&fresh_plan).unwrap().unwrap();
+            let fresh_compiled = renderer
+                .compile_multi(&fresh_plan)
+                .unwrap()
+                .expect_ready("native Compile must be ready");
             assert_eq!(
                 pixels,
                 read_compiled_surface(&renderer, &fresh_compiled, surface).unwrap()
@@ -3193,7 +3205,7 @@ fn render_control_order_frame(
     let compiled = renderer
         .compile_multi(&plan)
         .unwrap()
-        .expect("control order compiled target");
+        .expect_ready("control order compiled target");
     let data = compiled.surface_compiled_data(surface).unwrap();
     assert!(!matches!(
         data.text_realization().outcome(),
@@ -3464,7 +3476,7 @@ fn render_workspace_preview_scene(
     let compiled = renderer
         .compile_multi(&plan)
         .unwrap()
-        .expect("workspace preview compiled target");
+        .expect_ready("workspace preview compiled target");
     let data = compiled.surface_compiled_data(surface).unwrap();
     assert!(!matches!(
         data.text_realization().outcome(),
@@ -3895,7 +3907,7 @@ fn render_scene_at_scale(
     let compiled = renderer
         .compile_multi(&plan)
         .expect("compile SPEC-HAL-359 scene")
-        .expect("compiled SPEC-HAL-359 target");
+        .expect_ready("compiled SPEC-HAL-359 target");
     if let crate::renderer::TextRealizationOutcome::Unavailable(failure) =
         compiled.text_realization(surface_id).unwrap().outcome()
     {
@@ -4067,7 +4079,7 @@ fn frosted_glass_real_metal_inherited_mask_retention_targets_and_refusals() {
             if inner>0.0 {
                 assert!(matches!(result,Err(DrawPlanBuildError::FrostedGlass{reason:FrostedGlassBuildRefusal::UnsupportedClip{depth:2},..})));continue;
             }
-            let compiled=renderer.compile_multi(&result.unwrap()).unwrap().unwrap();
+            let compiled=renderer.compile_multi(&result.unwrap()).unwrap().expect_ready("native Compile must be ready");
             let pixels=read_compiled_surface(&renderer,&compiled,id).unwrap();
             let width=(72.0*scale) as usize;let height=(56.0*scale) as usize;
             let mut worst=0;
@@ -4103,7 +4115,7 @@ fn frosted_glass_real_metal_inherited_mask_retention_targets_and_refusals() {
         renderer.register_headless_render_target(second,((72.0*scale) as u32,(56.0*scale) as u32),scale).unwrap();
         let blue=Color::from_linear(0.03,0.1,0.8,1.0);
         let plan=builder.build_multi(&HashMap::from([(id,make(source,12.0,0.0)),(second,make(blue,12.0,0.0))]),compositor.snapshot_multi(),&mut cache,|_|scale,0).unwrap();
-        let compiled=renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled=renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
         let first_pixels=read_compiled_surface(&renderer,&compiled,id).unwrap();
         let second_pixels=read_compiled_surface(&renderer,&compiled,second).unwrap();
         assert_ne!(first_pixels,second_pixels,"same ordinal on two surfaces has isolated backing and prefix");
@@ -4134,7 +4146,7 @@ fn frosted_glass_raw_command_replacement_retains_unconfirmed_backing() {
         &FrostedGlassAppearance::try_new(1.0,PaintColor::WHITE,0.8).unwrap(),10,None).unwrap();
     let plan=DrawPlanBuilder::new().build_multi(&HashMap::from([(id,scene.build())]),compositor.snapshot_multi(),
         &mut MeshCache::new(),|_|1.0,0).unwrap();
-    let compiled=renderer.compile_multi(&plan).unwrap().unwrap();
+    let compiled=renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
     let gpu=renderer.gpu_resources();
     let target=gpu.device.create_texture(&wgpu::TextureDescriptor{label:Some("HAL385 command provenance negative"),
         size:wgpu::Extent3d{width:40,height:32,depth_or_array_layers:1},mip_level_count:1,sample_count:1,
@@ -4147,7 +4159,7 @@ fn frosted_glass_raw_command_replacement_retains_unconfirmed_backing() {
     let replacement=gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("HAL385 replacement empty command")}).finish();
     renderer.submit_compiled_target_for_test(crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(replacement));
     gpu.device.poll(wgpu::PollType::Wait).unwrap();
-    let successor=renderer.compile_multi(&plan).unwrap().unwrap();
+    let successor=renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
     let after=renderer.frosted_pool_for_test();
     println!("HAL385_COMMAND_PROVENANCE original_still_owned=true original_submitted=false replacement_completed=true before={before:?} after={after:?}");
     assert!(after.0>before.0,"INV-385-CUSTODY: completion of a replaced empty command must not release/reuse the original still-owned unsubmitted command's backing");
@@ -4166,13 +4178,13 @@ fn frosted_glass_raw_command_replacement_retains_unconfirmed_backing() {
     renderer.submit_compiled_target_for_test(crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(raw_original));
     gpu.device.poll(wgpu::PollType::Wait).unwrap();
     assert_eq!(renderer.frosted_pool_states_for_test()[6],1,"late actual raw completion cannot reauthenticate an exported lease");
-    let final_plan=renderer.compile_multi(&plan).unwrap().unwrap();
+    let final_plan=renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
     assert_eq!(renderer.frosted_pool_for_test(),after);
     assert_eq!(renderer.frosted_pool_states_for_test()[6],1);
     let exported_then_dropped=renderer.encode_compiled_target_for_test(&final_plan,id,&target.create_view(&Default::default())).unwrap().into_raw();
     drop(exported_then_dropped);
     assert_eq!(renderer.frosted_pool_states_for_test()[6],2,"dropping a second raw export cannot recover its authority either");
-    let protected=renderer.compile_multi(&plan).unwrap().unwrap();
+    let protected=renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
     let charged=renderer.frosted_pool_for_test();
     assert!(charged.0>after.0 && charged.1>after.1,"both actual exported backings stay charged and unavailable");
     println!("HAL385_SEALED_EXPORT late_raw_submit_reauthenticates=false raw_drop_reclaims=false original_unconfirmed=2 before={before:?} held_after_unrelated={after:?} after_two_exports={charged:?}");
@@ -4448,7 +4460,10 @@ fn complete_text_realization_missing_cluster_metal_1x_2x() {
             "supported member of missing cluster is suppressed too"
         );
         let marker = run.markers[0];
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let result = compiled.text_realization(surface).unwrap();
         assert!(matches!(
             result.outcome(),
@@ -4489,7 +4504,10 @@ fn complete_text_realization_missing_cluster_metal_1x_2x() {
         let notices = String::from_utf8(notices).unwrap();
         assert!(notices.contains("disposition=Degraded"));
         assert!(!notices.contains("recovered"));
-        let again = renderer.compile_multi(&plan).unwrap().unwrap();
+        let again = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let attempt = attempts.next();
         guard.compiled(attempt, &again);
         guard.submitted_and_presented(attempt, surface);
@@ -4505,7 +4523,10 @@ fn complete_text_realization_missing_cluster_metal_1x_2x() {
                 0,
             )
             .unwrap();
-        let healthy = renderer.compile_multi(&healthy).unwrap().unwrap();
+        let healthy = renderer
+            .compile_multi(&healthy)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let attempt = attempts.next();
         guard.compiled(attempt, &healthy);
         let mut notices = Vec::new();
@@ -4536,7 +4557,10 @@ fn compile_text_realization_scenes(
             0,
         )
         .expect("scene must satisfy DrawPlan Build admission");
-    renderer.compile_multi(&plan).unwrap().unwrap()
+    renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready")
 }
 
 fn add_text_realization_surface(
@@ -4781,7 +4805,7 @@ fn ui_scale_inactive_and_deferred_primary_preserve_secondary_compile() {
     let deferred = renderer
         .compile_multi_for_surfaces(&plan, &std::collections::HashSet::from([secondary]))
         .unwrap()
-        .unwrap();
+        .expect_ready("native Compile must be ready");
     assert_eq!(
         deferred
             .target_descriptors
@@ -4797,7 +4821,10 @@ fn ui_scale_inactive_and_deferred_primary_preserve_secondary_compile() {
             .unwrap()
             .is_visible()
     );
-    let resumed = renderer.compile_multi(&plan).unwrap().unwrap();
+    let resumed = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready");
     assert_eq!(resumed.target_descriptors.len(), 2);
     assert!(
         resumed
@@ -6895,7 +6922,10 @@ fn gradient_multi_surface_preserves_parameters_and_geometry() {
                 0,
             )
             .expect("scene must satisfy DrawPlan Build admission");
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         for (surface, expected) in [(first, first_control), (second, second_control)] {
             let actual = read_compiled_surface(&renderer, &compiled, surface).unwrap();
             let mismatch = actual.iter().zip(&expected).position(|(a, b)| a != b);
@@ -7420,7 +7450,7 @@ mod cell_integrated_chrome_tests {
         let plan = DrawPlanBuilder::new().build_multi(
             &HashMap::from([(surface, control_order_scene(frame))]), compositor.snapshot_multi(),
             &mut MeshCache::new(), |_| scale, 0).unwrap();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
         assert!(matches!(compiled.text_realization(surface).unwrap().outcome(),
             crate::renderer::TextRealizationOutcome::Complete { .. }), "HAL391 complete actual text required");
         read_compiled_surface(renderer, &compiled, surface).unwrap()
@@ -9665,7 +9695,10 @@ fn time_picker_default_gpu_evidence() {
                                 0,
                             )
                             .expect("scene must satisfy DrawPlan Build admission");
-                        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+                        let compiled = renderer
+                            .compile_multi(&plan)
+                            .unwrap()
+                            .expect_ready("native Compile must be ready");
                         assert!(
                             compiled
                                 .text_realization(surface)
@@ -10083,7 +10116,10 @@ fn tag_input_default_gpu_evidence() {
                             0,
                         )
                         .expect("scene must satisfy DrawPlan Build admission");
-                    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+                    let compiled = renderer
+                        .compile_multi(&plan)
+                        .unwrap()
+                        .expect_ready("native Compile must be ready");
                     assert!(
                         compiled
                             .text_realization(surface)
@@ -10612,7 +10648,10 @@ fn text_area_default_gpu_evidence() {
                             0,
                         )
                         .expect("scene must satisfy DrawPlan Build admission");
-                    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+                    let compiled = renderer
+                        .compile_multi(&plan)
+                        .unwrap()
+                        .expect_ready("native Compile must be ready");
                     assert!(
                         compiled
                             .text_realization(surface)
@@ -10914,7 +10953,10 @@ fn text_area_frame_gpu_evidence() {
                             0,
                         )
                         .expect("scene must satisfy DrawPlan Build admission");
-                    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+                    let compiled = renderer
+                        .compile_multi(&plan)
+                        .unwrap()
+                        .expect_ready("native Compile must be ready");
                     assert!(
                         compiled
                             .text_realization(surface)

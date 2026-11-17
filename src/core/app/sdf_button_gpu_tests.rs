@@ -398,11 +398,11 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
         let cancelled = renderer
             .compile_sdf_frame(frame_plan.clone(), None)
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let sampled = renderer
             .compile_sdf_frame(frame_plan, None)
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let batches = &sampled
             .plan()
             .surface_compiled_data(surface)
@@ -513,7 +513,10 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
                 1,
             )
             .expect("scene must satisfy DrawPlan Build admission");
-        let after_compiled = renderer.compile_multi(&after_plan).unwrap().unwrap();
+        let after_compiled = renderer
+            .compile_multi(&after_plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let command = renderer
             .encode_compiled_target_for_test(
                 &after_compiled,
@@ -869,7 +872,7 @@ fn canonical_button_default_gpu_evidence() {
                     let compiled = renderer
                         .compile_multi(&plan)
                         .unwrap()
-                        .expect("ordinary Button compiled target");
+                        .expect_ready("ordinary Button compiled target");
                     assert!(
                         compiled
                             .text_realization(surface)

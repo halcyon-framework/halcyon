@@ -13,7 +13,7 @@ use halcyon::core::{
 };
 use halcyon::{prelude::Label, utils::id::WidgetInternalId};
 
-struct Comparison {
+pub(crate) struct Comparison {
     id: WidgetInternalId,
     smoked: SurfaceAnalytic,
     reference: FrostedGlassAppearance,
@@ -24,7 +24,7 @@ struct Comparison {
     milestone: u8,
 }
 impl Comparison {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let base = SurfaceGradient::new(GradientDef {
             kind: GradientKind::Linear,
             p0: (0.0, 0.0),
@@ -227,7 +227,7 @@ impl Widget for Comparison {
             );
             text(
                 c,
-                "Native Text / same surface",
+                "Real Text / same surface",
                 face.x + 22.0,
                 face.y + 80.0,
                 13.0,

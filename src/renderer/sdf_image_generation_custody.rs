@@ -711,7 +711,10 @@ mod tests {
                 0,
             )
             .expect("scene must satisfy DrawPlan Build admission");
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         drop(plan);
         drop(scenes);
         let frame = SamplingFrame {
@@ -919,7 +922,7 @@ mod active_replacement_writer_tests {
         let first = renderer
             .compile_sdf_frame(first_plan, None)
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let first_done = first
             .submit_headless_for_test(&renderer, surface, &output.create_view(&Default::default()))
             .unwrap();
@@ -970,7 +973,7 @@ mod active_replacement_writer_tests {
         let late = renderer
             .compile_sdf_frame(late_plan, None)
             .unwrap()
-            .unwrap();
+            .expect_ready("native Compile must be ready");
         let late_done = late
             .submit_headless_for_test(&renderer, surface, &output.create_view(&Default::default()))
             .unwrap();

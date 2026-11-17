@@ -137,7 +137,7 @@ fn repeated_renderer_compile_reuses_native_font_metrics_across_frames() {
         renderer
             .compile_multi(&plan)
             .expect("first compile")
-            .is_some()
+            .is_ready()
     );
     assert_eq!(
         renderer
@@ -152,7 +152,7 @@ fn repeated_renderer_compile_reuses_native_font_metrics_across_frames() {
         renderer
             .compile_multi(&plan)
             .expect("second compile")
-            .is_some()
+            .is_ready()
     );
     assert_eq!(
         renderer

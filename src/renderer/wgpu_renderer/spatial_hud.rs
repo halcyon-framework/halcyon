@@ -211,7 +211,7 @@ impl WgpuRenderer {
         frame: SdfFramePlan,
         surfaces: Option<&HashSet<SurfaceId>>,
         bindings: FrozenPresentationBindings<'_>,
-    ) -> Result<Option<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
+    ) -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         for record in bindings.recorded(self.frame_counter()) {
             if !surfaces.is_none_or(|ids|ids.contains(&record.surface)) {continue;}
             let Some(size)=self.multi_targets.configured_size_px(record.surface) else {continue};
@@ -260,7 +260,7 @@ impl WgpuRenderer {
             },
         )?
         else {
-            return Ok(None);
+            return Ok(crate::renderer::RendererCompileOutcome::NoTargets);
         };
         self.compile_hud_targets(&plan, &compiled, pending, &mut companions);
         // No compiled graph or output holds a UI pin or a frame record.
@@ -269,11 +269,11 @@ impl WgpuRenderer {
         let keep_companions = !companions.targets.is_empty();
         #[cfg(test)]
         let keep_companions = keep_companions || !companions.refusals.is_empty();
-        Ok(Some(SdfCompiledFrame {
+        self.publish_sdf_compile(SdfCompiledFrame {
             plan: compiled,
             custody,
             companions: keep_companions.then_some(companions),
-        }))
+        })
     }
 
     fn admit_hud_occurrence(

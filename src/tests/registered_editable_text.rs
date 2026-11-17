@@ -186,7 +186,10 @@ fn render_frame(
             0,
         )
         .unwrap();
-    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready");
     let outcome = compiled
         .text_realization(surface)
         .unwrap()
@@ -1092,7 +1095,10 @@ fn registered_editable_field_covering_runs_metal_1x_2x() {
                 0,
             )
             .unwrap();
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         let outcome = compiled
             .text_realization(surface)
             .unwrap()

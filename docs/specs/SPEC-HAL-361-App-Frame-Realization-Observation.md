@@ -88,6 +88,15 @@ observations; they do not identify why the consumer missed an attempt.
 Renderer-wide Compile identity remains private. Direct renderer users retain
 HAL-360's APIs and its same-epoch supersession checks unchanged.
 
+**HAL385 narrow owner decision — 2026-11-17:** browser allocation qualification
+adds an opaque `RendererPreparationIdentity` to the separate Compile Pending
+outcome. It exposes no GPU handle, graph, pool entry or command custody. App
+may publish a Pending snapshot with no text/output success, then a final snapshot
+for the same attempt when that exact preparation resumes. Previously retained
+snapshots stay immutable; latest-only observation and opt-in allocation remain
+unchanged. Pending, NoTargets and Failed are distinct. Supersession/cancellation
+cannot turn the old Pending receipt into output evidence for another attempt.
+
 ## 2. Immutable Receipt
 
 **INV-361-EXACT-SURFACE:** Each snapshot contains its exact attempt ID and one

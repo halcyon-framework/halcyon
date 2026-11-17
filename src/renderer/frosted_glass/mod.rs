@@ -11,6 +11,149 @@ pub(crate) use parameters::{FrostedGlassParams, Occurrence};
 use crate::compositor::SurfaceId;
 use crate::core::scene_identity::SceneNodeKey;
 use crate::renderer::render_graph::GraphError;
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}};
+
+/// HAL385 §8.3: waiting for browser allocation qualification is not an error
+/// and never publishes an executable plan.
+#[derive(Debug)]
+pub enum RendererCompileOutcome<T> {
+    Ready(T),
+    NoTargets,
+    Pending(RendererPreparationIdentity),
+}
+
+impl<T> RendererCompileOutcome<T> {
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready(_))
+    }
+    pub fn is_no_targets(&self) -> bool {
+        matches!(self, Self::NoTargets)
+    }
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> RendererCompileOutcome<U> {
+        match self {
+            Self::Ready(value) => RendererCompileOutcome::Ready(f(value)),
+            Self::NoTargets => RendererCompileOutcome::NoTargets,
+            Self::Pending(identity) => RendererCompileOutcome::Pending(identity),
+        }
+    }
+
+    /// Explicit fail-fast convenience for callers whose contract requires an
+    /// immediately ready result, such as a native single-frame test.
+    pub fn expect_ready(self, message: &str) -> T {
+        match self {
+            Self::Ready(value) => value,
+            Self::NoTargets => panic!("{message}: no targets"),
+            Self::Pending(_) => panic!("{message}: preparation pending"),
+        }
+    }
+}
+
+struct PreparationState {
+    token: Arc<()>,
+    scopes: AtomicUsize,
+    out_of_memory: AtomicBool,
+    cancelled: AtomicBool,
+    registered: AtomicBool,
+    notice: AtomicBool,
+    wake: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+/// Opaque identity of one renderer-owned suspended preparation. It is not a
+/// command, resource lease, GPU completion receipt or permission to Encode.
+#[derive(Clone)]
+pub struct RendererPreparationIdentity(Arc<PreparationState>);
+
+impl std::fmt::Debug for RendererPreparationIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RendererPreparationIdentity")
+    }
+}
+impl PartialEq for RendererPreparationIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for RendererPreparationIdentity {}
+
+impl RendererPreparationIdentity {
+    pub(crate) fn new(token: Arc<()>) -> Self {
+        Self(Arc::new(PreparationState {
+            token,
+            scopes: AtomicUsize::new(0),
+            out_of_memory: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
+            registered: AtomicBool::new(false),
+            notice: AtomicBool::new(false),
+            wake: Mutex::new(None),
+        }))
+    }
+
+    pub(crate) fn token(&self) -> &Arc<()> {
+        &self.0.token
+    }
+
+    pub(crate) fn add_scope(&self) {
+        self.0.scopes.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn finish_scope(&self, out_of_memory: bool) {
+        if out_of_memory {
+            self.0.out_of_memory.store(true, Ordering::Release);
+        }
+        assert!(
+            self.0.scopes.fetch_sub(1, Ordering::AcqRel) > 0,
+            "HAL385: one completion per allocation scope"
+        );
+        self.notify();
+    }
+
+    pub(crate) fn qualification(&self) -> Result<bool, RendererCompileError> {
+        if self.0.cancelled.load(Ordering::Acquire) {
+            return Err(wgpu::SurfaceError::Outdated.into());
+        }
+        if self.0.out_of_memory.load(Ordering::Acquire) {
+            return Err(wgpu::SurfaceError::OutOfMemory.into());
+        }
+        Ok(self.0.scopes.load(Ordering::Acquire) == 0)
+    }
+
+    /// Register one completion wake with the caller's ordinary event loop.
+    /// Completion may precede registration; either ordering emits one wake.
+    pub fn on_completed(&self, wake: impl FnOnce() + Send + 'static) {
+        assert!(
+            !self.0.registered.swap(true, Ordering::AcqRel),
+            "HAL385: completion wake is registered once"
+        );
+        *self.0.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(wake));
+        self.notify();
+    }
+
+    fn notify(&self) {
+        if self.0.scopes.load(Ordering::Acquire) != 0 {
+            return;
+        }
+        let mut slot = self.0.wake.lock().unwrap_or_else(|e| e.into_inner());
+        if self.0.cancelled.load(Ordering::Acquire) {
+            slot.take();
+            return;
+        }
+        let wake = slot.take();
+        drop(slot);
+        if let Some(wake) = wake {
+            self.0.notice.store(true, Ordering::Release);
+            wake();
+        }
+    }
+
+    pub(crate) fn take_completion_notice(&self) -> bool {
+        self.0.notice.swap(false, Ordering::AcqRel)
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.0.cancelled.store(true, Ordering::Release);
+        self.0.wake.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrostedGlassCompileRefusal {
@@ -110,6 +253,63 @@ mod tests {
         mesh_cache::MeshCache,
     };
     use std::{collections::HashMap, sync::Arc};
+    #[test]
+    fn frosted_compile_pending_wakes_once_only_after_all_scopes() {
+        for register_late in [false, true] {
+            let identity = RendererPreparationIdentity::new(Arc::new(()));
+            identity.add_scope();
+            identity.add_scope();
+            let wakes = Arc::new(AtomicUsize::new(0));
+            let count = wakes.clone();
+            let wake = move || {
+                count.fetch_add(1, Ordering::AcqRel);
+            };
+            if !register_late {
+                identity.on_completed(wake);
+            }
+            assert_eq!(identity.qualification(), Ok(false));
+            identity.finish_scope(false);
+            assert_eq!(identity.qualification(), Ok(false));
+            assert_eq!(wakes.load(Ordering::Acquire), 0);
+            identity.finish_scope(false);
+            if register_late {
+                let count = wakes.clone();
+                identity.on_completed(move || {
+                    count.fetch_add(1, Ordering::AcqRel);
+                });
+            }
+            assert_eq!(identity.qualification(), Ok(true));
+            assert_eq!(wakes.load(Ordering::Acquire), 1);
+            assert!(identity.take_completion_notice());
+            assert!(!identity.take_completion_notice());
+        }
+    }
+
+    #[test]
+    fn frosted_compile_pending_oom_and_cancel_are_not_success() {
+        let identity = RendererPreparationIdentity::new(Arc::new(()));
+        identity.add_scope();
+        identity.finish_scope(true);
+        assert_eq!(
+            identity.qualification(),
+            Err(wgpu::SurfaceError::OutOfMemory.into())
+        );
+        let cancelled = RendererPreparationIdentity::new(Arc::new(()));
+        cancelled.add_scope();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        cancelled.on_completed(move || {
+            count.fetch_add(1, Ordering::AcqRel);
+        });
+        cancelled.cancel();
+        cancelled.finish_scope(false);
+        assert_eq!(wakes.load(Ordering::Acquire), 0);
+        assert_eq!(
+            cancelled.qualification(),
+            Err(wgpu::SurfaceError::Outdated.into())
+        );
+        assert!(!cancelled.take_completion_notice());
+    }
     fn material() -> Appearance {
         Appearance::try_new(24.0, Color::from_linear(0.1, 0.2, 0.3, 0.5), 0.8).unwrap()
     }

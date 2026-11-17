@@ -426,7 +426,7 @@ fn retained_coverage_replacement(
         let compiled = renderer
             .compile_multi(&plan)
             .unwrap()
-            .expect("retained Image scene compiles");
+            .expect_ready("retained Image scene compiles");
         let command = renderer
             .encode_compiled_target_for_test(
                 &compiled,
@@ -710,7 +710,7 @@ fn button_4e_sdf_prototype_renders_rest() {
         let compiled = renderer
             .compile_multi(&plan)
             .unwrap()
-            .expect("complete Image composition");
+            .expect_ready("complete Image composition");
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("4E production Image composition readback"),
             size: wgpu::Extent3d {
@@ -931,7 +931,10 @@ fn button_4e_sdf_generation_custody_waits_for_sampling_completion() {
                 0,
             )
             .expect("scene must satisfy DrawPlan Build admission");
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         drop(plan);
         drop(scenes);
         let frame = SamplingFrame { compiled, cpu };

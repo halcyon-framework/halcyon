@@ -179,14 +179,20 @@ impl ApplicationHandler for ImageDemoApp {
                     .expect("scene must satisfy DrawPlan Build admission");
 
                 match state.renderer.compile_multi(&draw_plan) {
-                    Ok(Some(compiled)) => {
+                    Ok(halcyon::renderer::RendererCompileOutcome::Ready(compiled)) => {
                         let outputs = state.renderer.render_multi(compiled);
                         for output in outputs {
                             state.renderer.submit_and_present(output);
                         }
                         state.renderer.advance_frame();
                     }
-                    Ok(None) => {}
+                    Ok(halcyon::renderer::RendererCompileOutcome::NoTargets) => {}
+                    Ok(halcyon::renderer::RendererCompileOutcome::Pending(identity)) => {
+                        tracing::warn!(
+                            ?identity,
+                            "Compile pending; no frame encoded by this native single-frame driver"
+                        );
+                    }
                     Err(e) => eprintln!("compile_multi error: {:?}", e),
                 }
             }

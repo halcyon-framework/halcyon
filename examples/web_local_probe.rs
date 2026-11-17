@@ -5,8 +5,13 @@ use halcyon::core::frame_realization::{AppFrameAttemptId, AppFrameObserver};
 use halcyon::core::layout::EdgeInsets;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::core::widget_tree::ControlSubtreePlacement;
 use halcyon::model::form_binder::FormBinder;
-use halcyon::widgets::{button::Button, flex::Flex, label::Label, text_field::TextField};
+use halcyon::widgets::{button::Button, container::Container, flex::Flex, label::Label, text_field::TextField};
+
+#[allow(dead_code)]
+#[path = "frosted_glass.rs"]
+mod frosted_glass;
 
 struct LocalProbe {
     binder: FormBinder,
@@ -71,6 +76,18 @@ impl Screen for LocalProbe {
             None,
             4,
         ));
+        let glass = cx.tree.add_child(
+            root,
+            Box::new(Container::empty().with_height(400.0)),
+            None,
+            5,
+        );
+        cx.tree
+            .add_child(glass, Box::new(frosted_glass::Comparison::new()), None, 0);
+        let order = cx.tree.children(root).to_vec();
+        cx.tree.set_control_subtree_order(
+            root, &order, ControlSubtreePlacement::Main { z_index: 0 },
+        ).expect("probe's current complete child order");
         &mut self.placeholder
     }
 

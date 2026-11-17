@@ -334,7 +334,10 @@ fn image_admission_compile_never_substitutes_a_same_number_replacement() {
     }
     #[cfg(not(debug_assertions))]
     {
-        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        let compiled = renderer
+            .compile_multi(&plan)
+            .unwrap()
+            .expect_ready("native Compile must be ready");
         assert!(compiled.surface_data.values().all(|surface| {
             surface
                 .frame_batches
@@ -353,7 +356,10 @@ fn image_admission_registration_mutation_retires_compiled_preparation() {
     renderer.register_image_rgba8_srgb(IMAGE, 1, 1, &[255; 4]);
     let binding = renderer.admit_image(IMAGE).unwrap();
     let (surface, plan) = admitted_image_plan(&mut renderer, &binding);
-    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready");
     let gpu = renderer.gpu_resources();
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Image admission execution custody proof"),
@@ -388,7 +394,10 @@ fn image_admission_registration_mutation_retires_compiled_preparation() {
 
     let replacement = renderer.admit_image(IMAGE).unwrap();
     let (surface, plan) = admitted_image_plan(&mut renderer, &replacement);
-    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect_ready("native Compile must be ready");
     renderer.unregister_image(IMAGE + 1);
     assert!(
         renderer
@@ -414,9 +423,9 @@ fn image_admission_survives_pipeline_revalidation_but_not_device_loss() {
     renderer.register_image_rgba8_srgb(IMAGE, 1, 1, &[255; 4]);
     let binding = renderer.admit_image(IMAGE).unwrap();
     let (surface, plan) = admitted_image_plan(&mut renderer, &binding);
-    assert!(renderer.compile_multi(&plan).unwrap().is_some());
+    assert!(renderer.compile_multi(&plan).unwrap().is_ready());
     renderer.set_scale_factor(surface, 2.0);
-    assert!(renderer.compile_multi(&plan).unwrap().is_some());
+    assert!(renderer.compile_multi(&plan).unwrap().is_ready());
     assert_eq!(renderer.admit_image(IMAGE).unwrap(), binding);
     assert_eq!(binding.availability(), Ok(()));
     let device = renderer.device();

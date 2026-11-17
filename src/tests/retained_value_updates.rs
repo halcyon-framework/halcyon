@@ -7815,7 +7815,7 @@ fn image_admission_button_retains_generation_and_invalidates_only_its_consumers(
         )
         .expect("scene must satisfy DrawPlan Build admission");
     assert!(
-        renderer.compile_multi(&plan).unwrap().is_some(),
+        renderer.compile_multi(&plan).unwrap().is_ready(),
         "actual Button scene must reach the admitted renderer path"
     );
     assert!(!f.frame().scene_built);
@@ -8071,7 +8071,7 @@ fn nine_patch_button_admission_replacement_and_retained_generation_lifetime() {
             0,
         )
         .expect("scene must satisfy DrawPlan Build admission");
-    assert!(renderer.compile_multi(&plan).unwrap().is_some());
+    assert!(renderer.compile_multi(&plan).unwrap().is_ready());
     assert_eq!(binding.availability(), Ok(()));
     assert!(!f.frame().scene_built);
 

@@ -672,7 +672,7 @@ fn run_worker_publication_case(
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    assert!(compiled.is_some());
+    assert!(compiled.is_ready());
 
     let pixel = {
         let pass = pass.lock().unwrap_or_else(|e| e.into_inner());
@@ -772,7 +772,7 @@ fn resource_disjoint_producers_submit_concurrently_on_the_shared_queue() {
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    assert!(compiled.is_some());
+    assert!(compiled.is_ready());
 
     assert_logical_pixel(
         gpu.format,
@@ -819,7 +819,7 @@ fn showcase_style_2d_scene_has_no_custom_render_activity() {
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed")
-        .expect("2D draw plan must compile");
+        .expect_ready("2D draw plan must compile");
     let pass_names: Vec<_> = compiled
         .render_graph_topology
         .passes_in_order()
@@ -861,7 +861,7 @@ fn custom_render_pass_registers_front_view_for_compile() {
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    assert!(compiled.is_some());
+    assert!(compiled.is_ready());
 
     pass.destroy(&mut renderer);
 }
@@ -900,7 +900,7 @@ fn custom_render_pass_register_front_now_discards_pending_registration() {
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    assert!(compiled.is_some());
+    assert!(compiled.is_ready());
 
     pass.destroy(&mut renderer);
 }
@@ -972,7 +972,7 @@ fn custom_render_pass_renders_to_back_then_swaps_front() {
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    assert!(compiled.is_some());
+    assert!(compiled.is_ready());
 
     pass.destroy(&mut renderer);
 }
@@ -1106,7 +1106,7 @@ fn fs_main() -> @location(0) vec4<f32> {
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    assert!(compiled.is_some());
+    assert!(compiled.is_ready());
 
     pass.destroy(&mut renderer);
 }
@@ -1134,7 +1134,7 @@ fn custom_render_pass_resize_recreates_front_registration() {
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    assert!(compiled.is_some());
+    assert!(compiled.is_ready());
 
     pass.destroy(&mut renderer);
 }
@@ -1165,7 +1165,7 @@ fn custom_render_pass_resize_registered_discards_pending_registration() {
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    assert!(compiled.is_some());
+    assert!(compiled.is_ready());
 
     pass.destroy(&mut renderer);
 }
@@ -1244,7 +1244,7 @@ fn custom_render_pass_repeated_resize_discards_stale_pending_registration() {
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    assert!(compiled.is_some());
+    assert!(compiled.is_ready());
 
     pass.destroy(&mut renderer);
 }
@@ -1501,9 +1501,9 @@ fn custom_render_pass_image_batches_with_clip_z_order_and_surrounding_primitives
     let compiled = renderer
         .compile_multi(&draw_plan)
         .expect("compile_multi failed");
-    let compiled_some = compiled.is_some();
+    let compiled_some = compiled.is_ready();
     #[cfg(debug_assertions)]
-    let has_text = compiled.as_ref().is_some_and(|plan| plan.has_text());
+    let has_text = matches!(&compiled, crate::renderer::RendererCompileOutcome::Ready(plan) if plan.has_text());
 
     pass.destroy(&mut renderer);
 

@@ -212,7 +212,7 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
                     None,
                 )
                 .unwrap()
-                .unwrap()
+                .expect_ready("native Compile must be ready")
         }
 
         fn pixels(&mut self, binding: &ImageBinding) -> Vec<[u8; 4]> {

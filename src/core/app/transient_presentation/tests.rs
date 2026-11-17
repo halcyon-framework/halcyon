@@ -278,7 +278,7 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
         let compiled = renderer
             .compile_multi(&plan)
             .unwrap()
-            .expect("complete Exchange target");
+            .expect_ready("complete Exchange target");
         assert_eq!(compiled.target_count(), 1);
         assert!(compiled.has_text());
         assert!(

@@ -57,7 +57,7 @@ fn repeated_path_compile_reuses_renderer_staging_buffers() {
         renderer
             .compile_multi(&plan)
             .expect("first path compile")
-            .is_some()
+            .is_ready()
     );
     renderer.wait_for_staging_recycles_for_test();
     let warm_bytes = renderer.staging_pool_total_bytes_for_test();
@@ -68,7 +68,7 @@ fn repeated_path_compile_reuses_renderer_staging_buffers() {
             renderer
                 .compile_multi(&plan)
                 .expect("repeated path compile")
-                .is_some()
+                .is_ready()
         );
         renderer.wait_for_staging_recycles_for_test();
         assert_eq!(
@@ -91,7 +91,7 @@ fn repeated_path_compile_with_frame_advance_bounds_in_flight_staging() {
             renderer
                 .compile_multi(&plan)
                 .expect("repeated path compile")
-                .is_some()
+                .is_ready()
         );
         renderer.advance_frame();
     }
@@ -104,7 +104,7 @@ fn repeated_path_compile_with_frame_advance_bounds_in_flight_staging() {
             renderer
                 .compile_multi(&plan)
                 .expect("repeated path compile")
-                .is_some()
+                .is_ready()
         );
         renderer.advance_frame();
     }
