@@ -5256,7 +5256,7 @@ fn input_adornment_states_and_icons_real_metal_1x_2x() {
             Box::new(
                 TextField::new()
                     .with_text("Почта")
-                    .with_leading_icon(IconId::GLOBE),
+                    .with_leading_icon(IconId::MAIL),
             ),
             None,
             1,
@@ -5310,6 +5310,10 @@ fn input_adornment_states_and_icons_real_metal_1x_2x() {
                 Some((&domains, WindowId::PRIMARY)),
             );
             let field_local = harness.local_fragment(field_owner).unwrap();
+            let icons = builtin_registry();
+            let mail = icons.get(IconId::MAIL).expect("registered native envelope");
+            assert_eq!(mail.name, "mail");
+            assert_eq!(icons.len(), 19);
             if let Some(previous) = &unchanged_field {
                 assert!(std::sync::Arc::ptr_eq(previous, &field_local));
             } else {
@@ -5319,6 +5323,22 @@ fn input_adornment_states_and_icons_real_metal_1x_2x() {
             scene.clear_color = Color::WHITE;
             let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
             let width = (200.0 * scale) as u32;
+            let field_rect = tree.get_absolute_paint_rect(field).unwrap();
+            let theme = Theme::light();
+            let size = theme.typography.input_font_size;
+            let left = field_rect.x + theme.geometry.text_field.padding_x;
+            let top = field_rect.y + (field_rect.height - size) * 0.5;
+            let dark_ink = ((top * scale).ceil() as u32..((top + size) * scale).floor() as u32)
+                .flat_map(|y| {
+                    ((left * scale).ceil() as u32..((left + size) * scale).floor() as u32)
+                        .map(move |x| (x, y))
+                })
+                .filter(|&(x, y)| pixel_at(&pixels, width, x, y)[0] < 128)
+                .count();
+            assert!(
+                dark_ink >= (8.0 * scale) as usize,
+                "real in-field MAIL ink at DPR {scale}"
+            );
             let rect = tree.get_absolute_paint_rect(combo).unwrap();
             samples.push(
                 pixel_at(

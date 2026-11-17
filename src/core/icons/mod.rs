@@ -318,11 +318,21 @@ fn def_globe() -> IconDefinition {
         )
 }
 
+fn def_mail() -> IconDefinition {
+    IconBuilder::new(24.0)
+        .polygon(&[(3.0, 5.0), (21.0, 5.0), (21.0, 19.0), (3.0, 19.0)])
+        // Opposite winding leaves the envelope interior transparent.
+        .polygon(&[(4.5, 6.5), (4.5, 17.5), (19.5, 17.5), (19.5, 6.5)])
+        .layer(LayerRole::Base)
+        .polyline(&[(3.5, 6.0), (12.0, 12.5), (20.5, 6.0)], 1.5)
+        .build(IconId::MAIL, "mail", IconRole::Entity, IconRenderMode::Fill)
+}
+
 // ============================================================================
 // Registry
 // ============================================================================
 
-/// Construct the built-in icon registry containing all 18 core icons.
+/// Construct the built-in icon registry containing all 19 core icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
     let defs: &'static [IconDefinition] = Box::leak(Box::new([
@@ -344,6 +354,7 @@ pub fn builtin_registry() -> IconRegistry {
         def_clear_all(),
         def_settings(),
         def_globe(),
+        def_mail(),
     ]));
     IconRegistry::new(defs)
 }
