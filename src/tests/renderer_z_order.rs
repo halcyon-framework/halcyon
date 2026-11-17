@@ -5875,7 +5875,7 @@ fn combo_product_policy_and_contour_real_metal() {
 #[test]
 fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
     use crate::core::appearance::InputSurfaceAppearance;
-    use crate::core::event::{InteractionDomains, KeyboardAuthorityMode};
+    use crate::core::event::{InteractionDomains, KeyboardAuthorityMode, PointerButtonsState};
     use crate::core::layout::EdgeInsets;
     use crate::core::paint::{
         Color as PaintColor, ColorStop, GradientDef, GradientKind, SurfaceGradient,
@@ -5954,11 +5954,17 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
     )
     .unwrap()
     .with_state_surfaces(
-        gradient(face.with_alpha(0.4)),
-        gradient(face.with_alpha(0.8)),
+        gradient(face.with_alpha(0.12)),
+        gradient(face.with_alpha(0.24)),
     )
     .try_with_focus_colors(clear, clear)
     .unwrap();
+    assert_eq!(
+        appearance.surface_for_interaction(false, true, false),
+        appearance.surface_for_interaction(false, false, true),
+        "existing appearances retain the Active material for an open popup"
+    );
+    let appearance = appearance.with_open_surface(gradient(face));
     // The shared value cannot make the TextField's required fallback disappear.
     assert!(
         appearance
@@ -6088,9 +6094,36 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
         }
         let idle = frame!(0.0);
         no_perimeter(&harness.local_fragment(owner).unwrap(), false);
-        pixels!(idle, "idle");
+        let idle_pixels = pixels!(idle, "idle");
         let rect = tree.get_absolute_paint_rect(node).unwrap();
         assert_eq!(rect.width, 96.0);
+        let width = (200.0 * scale) as u32;
+        let trigger_pixel = |pixels: &[u8]| {
+            pixel_at(
+                pixels,
+                width,
+                ((rect.x + rect.width * 0.5) * scale) as u32,
+                ((rect.y + 3.0) * scale) as u32,
+            )
+        };
+        assert_eq!(trigger_pixel(&idle_pixels), [255, 255, 255, 255]);
+        let pointer_move = |pos| FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            delta: (0.0, 0.0),
+            device: PointerDevice::Mouse,
+            buttons: PointerButtonsState::default(),
+        };
+        route!(pointer_move(Point::new(
+            rect.x + rect.width * 0.5,
+            rect.y + 10.0
+        )));
+        let hovered = frame!(0.005);
+        no_perimeter(&harness.local_fragment(owner).unwrap(), false);
+        let hovered_pixels = pixels!(hovered, "hovered-closed");
+        route!(pointer_move(Point::new(180.0, 140.0)));
+        frame!(0.007);
         let peer_fragment = harness.local_fragment(peer_owner).unwrap();
         assert!(leaves(&peer_fragment).iter().any(|node| matches!(node,
             SceneNode::RoundedRect(n) if n.radius == 2.0
@@ -6104,7 +6137,8 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
         click!(arrow);
         route!(key(KeyCode::Home));
         route!(key(KeyCode::Down));
-        frame!(0.020);
+        let opening = frame!(0.020);
+        let opening_pixels = pixels!(opening, "opening");
         let open = frame!(0.060);
         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
         assert_eq!(
@@ -6143,7 +6177,28 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
             popup.height,
         );
         let open_pixels = pixels!(open, "open-last-row-highlight");
-        let width = (200.0 * scale) as u32;
+        let open_trigger = trigger_pixel(&open_pixels);
+        let popup_face = pixel_at(
+            &open_pixels,
+            width,
+            ((popup.x + popup.width * 0.5) * scale) as u32,
+            ((popup.y + 3.0) * scale) as u32,
+        );
+        assert_eq!(
+            open_trigger, popup_face,
+            "opaque trigger joins the real popup material"
+        );
+        assert_eq!(
+            trigger_pixel(&opening_pixels),
+            open_trigger,
+            "the first opening frame already uses the separate open material"
+        );
+        assert!(
+            trigger_pixel(&idle_pixels)[0] > trigger_pixel(&hovered_pixels)[0]
+                && trigger_pixel(&hovered_pixels)[0] > trigger_pixel(&focused_pixels)[0]
+                && trigger_pixel(&focused_pixels)[0] > open_trigger[0],
+            "Idle, Hover, closed Focus and Open must have independent real pixels"
+        );
         for x in [popup.x + 0.5, popup.right() - 0.5] {
             let pixel = pixel_at(
                 &open_pixels,
@@ -6172,6 +6227,13 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
         click!(Point::new(popup.x + 20.0, popup.y + 12.0));
         assert_eq!(calls.get(), 1);
         frame!(0.100);
+        let closing = frame!(0.115);
+        let closing_pixels = pixels!(closing, "closing");
+        assert_eq!(
+            trigger_pixel(&closing_pixels),
+            open_trigger,
+            "the open material remains while the real popup is closing"
+        );
         let closed = frame!(0.150);
         assert_eq!(
             domains.primary_state().keyboard_mode,
@@ -6225,6 +6287,7 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
         ));
     }
 }
+
 #[test]
 fn gradient_stop_endpoints_preserve_admitted_colors_without_extrapolation() {
     use crate::core::paint::{

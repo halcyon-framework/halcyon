@@ -31,6 +31,7 @@ pub struct InputSurfaceAppearance {
     radius: f32,
     focus_colors: Option<(Color, Color)>,
     state_surfaces: Option<(SurfaceGradient, SurfaceGradient)>,
+    open_surface: Option<SurfaceGradient>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +94,7 @@ impl InputSurfaceAppearance {
             radius,
             focus_colors: None,
             state_surfaces: None,
+            open_surface: None,
         })
     }
 
@@ -137,11 +139,21 @@ impl InputSurfaceAppearance {
     }
 
     /// Select ComboBox Hover and Active materials; `surface()` remains Idle.
-    /// Active is the owner's current focus/capture or open/closing popup. This
-    /// changes only its common face, never input authority or popup row colors.
-    /// Omission keeps the original single material in every interaction state.
+    /// Active is the owner's current focus/capture. Open/closing popup also uses
+    /// Active unless `with_open_surface()` supplies a distinct trigger material.
+    /// This changes only its common face, never input authority or popup row colors.
+    /// Without these values, closed Hover/Active keep the base material.
     pub fn with_state_surfaces(mut self, hover: SurfaceGradient, active: SurfaceGradient) -> Self {
         self.state_surfaces = Some((hover, active));
+        self
+    }
+
+    /// Select the ComboBox trigger material while its popup is open or revealing.
+    /// This takes precedence over Hover/Active until the closing reveal settles;
+    /// then the current closed interaction material returns. The popup body still
+    /// uses `popup_surface()`. Omission preserves the existing Active fallback.
+    pub fn with_open_surface(mut self, surface: SurfaceGradient) -> Self {
+        self.open_surface = Some(surface);
         self
     }
 
@@ -149,9 +161,19 @@ impl InputSurfaceAppearance {
         self.state_surfaces.is_some()
     }
 
-    pub(crate) fn surface_for_interaction(&self, hovered: bool, active: bool) -> &SurfaceGradient {
+    pub(crate) fn surface_for_interaction(
+        &self,
+        hovered: bool,
+        active: bool,
+        popup_visible: bool,
+    ) -> &SurfaceGradient {
+        if popup_visible {
+            if let Some(surface) = &self.open_surface {
+                return surface;
+            }
+        }
         match &self.state_surfaces {
-            Some((_, surface)) if active => surface,
+            Some((_, surface)) if active || popup_visible => surface,
             Some((surface, _)) if hovered => surface,
             _ => &self.surface,
         }

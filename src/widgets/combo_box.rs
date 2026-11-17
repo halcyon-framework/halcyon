@@ -1775,9 +1775,8 @@ impl Widget for ComboBox {
         } else if let Some(value) = selected {
             let surface = value.surface_for_interaction(
                 self.cell_hovered,
-                chrome_state != ControlChromeState::Idle
-                    || self.popup_open.get()
-                    || self.popup_presentation.reveal > 0.0,
+                chrome_state != ControlChromeState::Idle,
+                self.popup_open.get() || self.popup_presentation.reveal > 0.0,
             );
             let border = selected_border(value, chrome_state, chrome.border_color);
             let border_layer = if cx.has_capture() || cx.has_focus_cue() {
