@@ -1,0 +1,12 @@
+{
+  "project": "../..",
+  "halcyon": ".",
+  "package": "halcyon",
+  "example": "web_local_probe",
+  "out_name": "halcyon_probe",
+  "html": "examples/web_local_probe/index.html",
+  "output": "target/web-dev-probe",
+  "watch": ["examples/web_local_probe.rs"],
+  "assets": [],
+  "port": 8790
+}
