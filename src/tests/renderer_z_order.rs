@@ -5881,6 +5881,7 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
         Color as PaintColor, ColorStop, GradientDef, GradientKind, SurfaceGradient,
     };
     use crate::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
+    use crate::widgets::container::Container;
     use std::{cell::Cell, rc::Rc, sync::Arc};
 
     fn leaves(nodes: &[SceneNode]) -> Vec<&SceneNode> {
@@ -5997,16 +5998,34 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
         combo.set_on_committed(move |_| count.set(count.get() + 1));
         let mut tree = WidgetTree::new();
         let root = tree.create_root(
-            Box::new(Flex::column().with_padding(EdgeInsets {
-                left: 8.0,
-                top: 8.0,
-                right: 96.0,
-                bottom: 0.0,
-            })),
+            Box::new(
+                Flex::column()
+                    .with_padding(EdgeInsets {
+                        left: 8.0,
+                        top: 8.0,
+                        right: 104.0,
+                        bottom: 0.0,
+                    })
+                    .with_spacing(64.0),
+            ),
             None,
             0,
         );
-        let node = tree.add_child(root, Box::new(combo), None, 0);
+        let holder = tree.add_child(
+            root,
+            Box::new(Container::empty().with_width(88.0).with_height(38.0)),
+            None,
+            0,
+        );
+        let node = tree.add_child(holder, Box::new(combo), None, 0);
+        tree.set_flex(
+            node,
+            FlexParams {
+                grow: 1.0,
+                shrink: 1.0,
+                basis: 0.0,
+            },
+        );
         let peer = tree.add_child(
             root,
             Box::new(ComboBox::simple(vec!["Default".into()])),
@@ -6096,7 +6115,7 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
         no_perimeter(&harness.local_fragment(owner).unwrap(), false);
         let idle_pixels = pixels!(idle, "idle");
         let rect = tree.get_absolute_paint_rect(node).unwrap();
-        assert_eq!(rect.width, 96.0);
+        assert_eq!((rect.width, rect.height), (88.0, 38.0));
         let width = (200.0 * scale) as u32;
         let trigger_pixel = |pixels: &[u8]| {
             pixel_at(
@@ -6214,6 +6233,24 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
                 );
             }
         }
+        let trigger_y = ((rect.bottom() - 4.0) * scale).floor() as u32;
+        let popup_y = ((popup.y + 8.0) * scale).floor() as u32;
+        for offset in 0..(2.0 * scale).ceil() as u32 {
+            for x in [
+                (rect.x * scale).round() as u32 + offset,
+                (rect.right() * scale).round() as u32 - 1 - offset,
+            ] {
+                let trigger_edge = pixel_at(&open_pixels, width, x, trigger_y);
+                let popup_edge = pixel_at(&open_pixels, width, x, popup_y);
+                assert!(
+                    trigger_edge
+                        .iter()
+                        .zip(popup_edge)
+                        .all(|(a, b)| a.abs_diff(b) <= 1),
+                    "joined lateral coverage differs at DPR{scale}, x{x}: trigger={trigger_edge:?} popup={popup_edge:?}"
+                );
+            }
+        }
         for x in [popup.x + 0.5, popup.right() - 0.5] {
             let pixel = pixel_at(
                 &open_pixels,
@@ -6300,7 +6337,379 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
             &quiet_peer,
             &harness.local_fragment(peer_owner).unwrap()
         ));
+        check_frosted_combo_display(&mut renderer, &compositor, surface, scale, &directory);
     }
+}
+
+#[cfg(target_os = "macos")]
+fn check_frosted_combo_display(
+    renderer: &mut WgpuRenderer,
+    compositor: &Compositor,
+    surface: SurfaceId,
+    scale: f32,
+    directory: &std::path::Path,
+) {
+    use crate::core::appearance::InputSurfaceAppearance;
+    use crate::core::event::InteractionDomains;
+    use crate::core::paint::{
+        Color as PaintColor, ColorStop, FrostedGlassAppearance, GradientDef, GradientKind,
+        SurfaceGradient,
+    };
+    use crate::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
+    use crate::core::widget_tree::ControlSubtreePlacement;
+    use crate::widgets::combo_box::ComboBoxGlassError;
+    use crate::widgets::container::Container;
+
+    fn leaves(nodes: &[SceneNode]) -> Vec<&SceneNode> {
+        let mut out = Vec::new();
+        for node in nodes {
+            out.push(node);
+            match node {
+                SceneNode::RetainedFragment(n) => out.extend(leaves(&n.children)),
+                SceneNode::Clip(n) => out.extend(leaves(&n.children)),
+                SceneNode::Scroll(n) => out.extend(leaves(&n.children)),
+                SceneNode::Layer(n) => out.extend(leaves(&n.children)),
+                _ => {}
+            }
+        }
+        out
+    }
+    fn without_glass(nodes: &[SceneNode]) -> Vec<SceneNode> {
+        nodes
+            .iter()
+            .filter_map(|node| {
+                if matches!(node, SceneNode::FrostedGlass(_)) {
+                    return None;
+                }
+                let mut node = node.clone();
+                match &mut node {
+                    SceneNode::RetainedFragment(n) => {
+                        n.children = without_glass(&n.children).into()
+                    }
+                    SceneNode::Clip(n) => n.children = without_glass(&n.children).into(),
+                    SceneNode::Scroll(n) => n.children = without_glass(&n.children).into(),
+                    SceneNode::Layer(n) => n.children = without_glass(&n.children).into(),
+                    _ => {}
+                }
+                Some(node)
+            })
+            .collect()
+    }
+    fn foreground_part(nodes: &[SceneNode], foreground: bool) -> Vec<SceneNode> {
+        nodes
+            .iter()
+            .filter_map(|node| {
+                let mut node = node.clone();
+                match &mut node {
+                    SceneNode::RetainedFragment(n) => {
+                        n.children = foreground_part(&n.children, foreground).into()
+                    }
+                    SceneNode::Clip(n) => {
+                        n.children = foreground_part(&n.children, foreground).into()
+                    }
+                    SceneNode::Scroll(n) => {
+                        n.children = foreground_part(&n.children, foreground).into()
+                    }
+                    SceneNode::Layer(n) => {
+                        n.children = foreground_part(&n.children, foreground).into()
+                    }
+                    SceneNode::Text(_) | SceneNode::Path(_) if !foreground => return None,
+                    SceneNode::Text(_) | SceneNode::Path(_) => {}
+                    _ if foreground => return None,
+                    _ => {}
+                }
+                Some(node)
+            })
+            .collect()
+    }
+    let flat = |color| {
+        SurfaceGradient::new(GradientDef {
+            kind: GradientKind::Linear,
+            stops: vec![
+                ColorStop { offset: 0.0, color },
+                ColorStop { offset: 1.0, color },
+            ],
+            p0: (0.0, 0.0),
+            p1: (0.0, 1.0),
+        })
+        .unwrap()
+    };
+    let clear = PaintColor::TRANSPARENT;
+    let tint = PaintColor::from_hex(0x252D34);
+    let appearance = InputSurfaceAppearance::try_new(
+        flat(clear),
+        clear,
+        clear,
+        clear,
+        tint.with_alpha(0.08),
+        PaintColor::from_hex(0x3D4A55).with_alpha(0.16),
+        14.0,
+    )
+    .unwrap()
+    .with_state_surfaces(flat(tint.with_alpha(0.05)), flat(tint.with_alpha(0.08)))
+    .with_open_surface(flat(tint.with_alpha(0.08)))
+    .try_with_focus_colors(clear, clear)
+    .unwrap();
+    let glass = FrostedGlassAppearance::try_new(1.5, clear, 1.0).unwrap();
+    assert!(matches!(
+        ComboBox::simple(vec!["RU".into()]).try_with_frosted_glass(glass.clone()),
+        Err(ComboBoxGlassError::RequiresDisplayMode)
+    ));
+    let calls = Rc::new(Cell::new(0));
+    let count = calls.clone();
+    let mut combo = ComboBox::simple(vec!["RU".into(), "EN".into()])
+        .with_input_surface_appearance(appearance)
+        .with_interaction_policy(PopupInteractionPolicy {
+            width: PopupWidthPolicy::MatchTrigger,
+        })
+        .with_leading_icon(IconId::GLOBE);
+    combo.set_text_input_enabled(false);
+    combo.set_input_text("RU".into()).unwrap();
+    combo.set_on_committed(move |_| count.set(count.get() + 1));
+    let combo = combo.try_with_frosted_glass(glass).unwrap();
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(Flex::column().with_padding(crate::core::layout::EdgeInsets::all(8.0))),
+        None,
+        0,
+    );
+    let holder = tree.add_child(
+        root,
+        Box::new(Container::empty().with_width(88.0).with_height(38.0)),
+        None,
+        0,
+    );
+    let node = tree.add_child(holder, Box::new(combo), None, 0);
+    tree.set_control_subtree_order(
+        root,
+        &[holder],
+        ControlSubtreePlacement::Main {
+            z_index: LAYER_CONTENT,
+        },
+    )
+    .unwrap();
+    let owner = tree.node(node).unwrap().id;
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut domains = InteractionDomains::new();
+    let mut router = EventRouter::new();
+    let mut bindings = BindingRegistry::new();
+    let target = renderer.custom_render_target_snapshot(surface).unwrap();
+    let theme = Theme::light();
+    macro_rules! frame {
+        ($time:expr) => {{
+            harness.advance_transition_time($time);
+            harness.frame_with_optional_custom_render_target(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(200.0, 160.0)),
+                &theme,
+                renderer.text_engine_mut(),
+                &builtin_registry(),
+                Some(target),
+                Some((&domains, WindowId::PRIMARY)),
+            )
+        }};
+    }
+    macro_rules! route {
+        ($event:expr) => {
+            router.route_input_event(
+                &mut tree,
+                $event,
+                Some(root),
+                renderer.text_engine_mut(),
+                Some(harness.animation_context()),
+                domains.primary_state_mut(),
+                &mut bindings,
+            )
+        };
+    }
+    macro_rules! render {
+        ($frame:expr, $name:expr, $rect:expr) => {{
+            let mut scene = control_order_scene(&$frame);
+            scene.clear_color = Color::WHITE;
+            let mut source = SceneBuilder::new();
+            for x in 0..200 {
+                source.push_rect(
+                    RectF::new(x as f32, 0.0, 1.0, 160.0),
+                    Color::from_hex(if x % 2 == 0 { 0x3080C0 } else { 0xE8B060 }),
+                    0,
+                    None,
+                );
+            }
+            let mut background = source.build().root;
+            background.append(&mut scene.root);
+            scene.root = background;
+            let mut reference = control_order_scene(&$frame);
+            reference.clear_color = Color::WHITE;
+            reference.root = without_glass(&scene.root);
+            let unblurred = render_scene_at_scale(renderer, compositor, surface, reference, scale);
+            let mut foreground = control_order_scene(&$frame);
+            foreground.clear_color = Color::TRANSPARENT;
+            foreground.root = foreground_part(&scene.root, true);
+            let glyphs = render_scene_at_scale(renderer, compositor, surface, foreground, scale);
+            let mut backdrop = control_order_scene(&$frame);
+            backdrop.clear_color = scene.clear_color;
+            backdrop.root = foreground_part(&scene.root, false);
+            let backdrop = render_scene_at_scale(renderer, compositor, surface, backdrop, scale);
+            let actual = render_scene_at_scale(renderer, compositor, surface, scene, scale);
+            let width = (200.0 * scale) as u32;
+            let rect: RectF = $rect;
+            let y = ((rect.y + 3.0) * scale).round() as u32;
+            let xs = ((rect.x + 20.0) * scale).round() as u32
+                ..((rect.right() - 20.0) * scale).round() as u32;
+            let blurred: Vec<_> = xs
+                .clone()
+                .map(|x| pixel_at(&actual, width, x, y)[0])
+                .collect();
+            let sharp: Vec<_> = xs.map(|x| pixel_at(&unblurred, width, x, y)[0]).collect();
+            assert!(
+                sharp.iter().max().unwrap() - sharp.iter().min().unwrap() > 80,
+                "reference must contain real high-frequency backdrop"
+            );
+            assert!(
+                blurred.iter().max().unwrap() - blurred.iter().min().unwrap() < 12,
+                "positive native backdrop blur required, not alpha-only tint: {blurred:?}"
+            );
+            // Reuse HAL385's foreground OVER oracle: native LCD alpha is the
+            // maximum channel coverage, not proof that all RGB channels are
+            // opaque when their encoded values happen to equal the ink color.
+            let mut cores = 0;
+            for ((glyph, base), output) in glyphs
+                .chunks_exact(4)
+                .zip(backdrop.chunks_exact(4))
+                .zip(actual.chunks_exact(4))
+            {
+                let alpha_lo = ((f64::from(glyph[3]) - 0.5) / 255.0).max(0.0);
+                let alpha_hi = ((f64::from(glyph[3]) + 0.5) / 255.0).min(1.0);
+                for ch in 0..3 {
+                    let low = frost_decode(((f64::from(glyph[ch]) - 0.5) / 255.0).max(0.0));
+                    let high = frost_decode(((f64::from(glyph[ch]) + 0.5) / 255.0).min(1.0));
+                    let b = frost_decode(f64::from(base[ch]) / 255.0);
+                    let lower = frost_encode((low + b * (1.0 - alpha_hi)).clamp(0.0, 1.0)) * 255.0;
+                    let upper = frost_encode((high + b * (1.0 - alpha_lo)).clamp(0.0, 1.0)) * 255.0;
+                    assert!(
+                        f64::from(output[ch]) + 1.0 >= lower
+                            && f64::from(output[ch]) - 1.0 <= upper,
+                        "sharp foreground OVER, not blurred ink: glyph={glyph:?} base={base:?} output={output:?} channel={ch} interval={lower}..{upper}"
+                    );
+                }
+                if glyph[3] == 255 {
+                    cores += 1;
+                }
+            }
+            assert!(
+                cores >= (8.0 * scale) as usize,
+                "actual glyph/icon cores are required"
+            );
+            let mut ppm = format!("P6\n{width} {}\n255\n", (160.0 * scale) as u32).into_bytes();
+            for p in actual.chunks_exact(4) {
+                ppm.extend_from_slice(&p[..3]);
+            }
+            std::fs::write(directory.join(format!("glass-{}-{scale}.ppm", $name)), ppm).unwrap();
+        }};
+    }
+    let closed = frame!(0.0);
+    let rect = tree.get_absolute_paint_rect(node).unwrap();
+    assert_eq!((rect.width, rect.height), (88.0, 38.0));
+    assert_eq!(
+        leaves(&harness.local_fragment(owner).unwrap())
+            .iter()
+            .filter(|n| matches!(n, SceneNode::FrostedGlass(_)))
+            .count(),
+        1
+    );
+    render!(closed, "closed", rect);
+    let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
+    for event in [
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: arrow,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        },
+        FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: arrow,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        },
+    ] {
+        route!(event);
+    }
+    let opening = frame!(0.010);
+    assert!(
+        leaves(&harness.local_fragment(owner).unwrap())
+            .iter()
+            .all(|n| !matches!(n, SceneNode::FrostedGlass(_) | SceneNode::Text(_)))
+    );
+    assert_eq!(
+        leaves(&harness.overlay_fragment(owner).unwrap())
+            .iter()
+            .filter(|n| matches!(n, SceneNode::FrostedGlass(_)))
+            .count(),
+        1,
+        "the first opening frame must keep one glass body and crisp foreground"
+    );
+    render!(opening, "opening", rect);
+    let open = frame!(0.050);
+    let overlay = harness.overlay_fragment(owner).unwrap();
+    let nodes = leaves(&overlay);
+    let bodies: Vec<_> = nodes
+        .iter()
+        .filter_map(|n| {
+            if let SceneNode::FrostedGlass(n) = n {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        bodies.len(),
+        1,
+        "one common glass, not two overlapping captures"
+    );
+    let body = bodies[0].rect();
+    assert_eq!((body.x, body.width), (rect.x, rect.width));
+    assert!(body.height > rect.height);
+    render!(open, "open", body);
+    for key_code in [KeyCode::Home, KeyCode::Down, KeyCode::Enter] {
+        route!(FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code,
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+            reservation: None,
+            modifiers: Modifiers::default(),
+            repeat: false
+        });
+    }
+    assert_eq!(calls.get(), 1);
+    assert_eq!(
+        tree.node(node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ComboBox>()
+            .unwrap()
+            .input_text(),
+        "EN"
+    );
+    frame!(0.060);
+    let closing = frame!(0.070);
+    render!(closing, "closing", rect);
+    let settled = frame!(0.120);
+    assert_eq!(
+        leaves(&harness.local_fragment(owner).unwrap())
+            .iter()
+            .filter(|n| matches!(n, SceneNode::FrostedGlass(_)))
+            .count(),
+        1
+    );
+    render!(settled, "committed-closed", rect);
 }
 
 #[test]

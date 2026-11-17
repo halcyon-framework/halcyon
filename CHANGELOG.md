@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Frosted ComboBox display** — Attach the existing checked same-surface backdrop material to a standalone display-mode MatchTrigger ComboBox. One joined glass body precedes its crisp parent-owned foreground; aligned row tints share its outline without a hard Path underlay or doubled base opacity. Preserve ordinary defaults and resolver/input ownership.
+
 - **Joined ComboBox material coverage** — Use the actual common outer rounded clip for an aligned selected trigger/popup, retaining full coverage at their internal junction. Preserve allocated geometry, gradient mapping, popup clips, default controls and input behavior.
 
 - **Independent ComboBox open surface** — Add `InputSurfaceAppearance::with_open_surface` for the genuine trigger while the popup opens/closes, independently of closed Hover/Focus/Capture materials. Preserve the previous Active fallback, popup palette, defaults, resolver and input authority.

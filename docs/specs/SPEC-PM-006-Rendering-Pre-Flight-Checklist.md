@@ -148,6 +148,10 @@ two fading pixel rows despite identical opaque materials and absent borders.
 Use the existing joined outer geometry for that clip while keeping primitives
 and popup content bounded. Test junction rows, not only interior color samples.
 
+A hard-clipped Path under soft-clipped row quads can still expose a wider side
+silhouette. Cover each selected fill region once under the same exterior law;
+check both lateral profiles and the full browser popup before geometry acceptance.
+
 ---
 
 # 6. Enforcement

@@ -259,3 +259,31 @@ The resolver is the sole authority on commit meaning. The widget can be audited 
 See SPEC-HAL-202 for derived composition analysis when ComboBox is embedded as an editor widget inside ListView, TreeView, or PropertyEditor.
 
 Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
+
+## 13. JC-scoped per-instance frosted display — 2026-11-17
+
+JC directly requests genuine HAL385 backdrop glass for the existing language
+ComboBox. The initial component profile is standalone, text input disabled and
+MatchTrigger, with an explicitly selected InputSurfaceAppearance. Other
+profiles are not silently admitted. A checked attachment consumes the existing
+FrostedGlassAppearance; it changes no resolver, input, layout or semantic value.
+
+Closed presentation requests glass before its foreground. During an open or
+closing popup, one aligned joined body is requested in the existing same-surface
+overlay scope, before the parent's display label, icon, caret and option text.
+The first zero-height opening sample still presents the control. There is no
+second glass capture over its foreground and no transfer of a tree-owned editor
+child into host paint. Editing-mode attachment is explicitly refused.
+
+Existing surface values remain finite state tints/chrome; the popup's common
+tint is applied once, with its highlight composed over it in linear RGBA before
+one exterior coverage application. Trigger and row fills share the joined outer
+silhouette; text and scrollbar content keep their popup/reveal clip. All ordinary
+defaults and unsupported-mode safeguards remain intact.
+
+HAL385's same-surface, exclusive-order, geometry, inherited-clip, budget and typed
+renderer-refusal rules remain binding. This profile does not admit another
+SurfaceId, generic child layer transport, a new blur pipeline or a consumer
+backplate. Existing control-subtree ordering may qualify the source interval.
+Source implementation, native pixels, real browser output and JC optical
+acceptance are distinct evidence gates.
