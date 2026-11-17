@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Input appearance and popup policy** — Allow product-selected Focus/Capture colors for TextField and ComboBox, with a shared per-instance popup width policy. Keep standard defaults and resolver behavior; remove the rounded-clip tangent coverage seam in the existing Rect, Image and Gradient paths.
+
 - **Transparent selected ComboBox** — Omit explicitly transparent surface, border, inner edge and affordance paints per instance. Keep real content, popup, selection and authoritative Focus/Capture cues; preserve ordinary defaults.
 
 - **Selected ComboBox surface and leading icon (HAL012/HAL201)** — Consume the checked input surface for the real gradient shell, affordance and popup; reserve a normal leading icon inside the same control, including the built-in globe. Preserve default chrome, resolver commits, real editor delegation and framework Focus/Capture.

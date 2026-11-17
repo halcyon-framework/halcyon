@@ -4042,7 +4042,9 @@ fn paint_selected_input_surface(
     let border = if state == ControlChromeState::Idle {
         appearance.border()
     } else {
-        style.chrome.border_color
+        appearance
+            .focus_border(state)
+            .unwrap_or(style.chrome.border_color)
     };
 
     // The real material is first. Subsequent outlines have transparent interiors,

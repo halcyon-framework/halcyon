@@ -4,6 +4,33 @@
 
 use crate::core::math::RectF;
 
+/// Width negotiation shared by popup-hosting widgets. It is independent of
+/// application keyboard authority and of the popup's visual appearance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PopupWidthPolicy {
+    /// Keep the owner's preferred content width, at least as wide as the trigger.
+    #[default]
+    Content,
+    /// Use the exact allocated trigger width, including its existing text clip.
+    MatchTrigger,
+}
+
+/// Construction-time popup interaction/geometry rules. The widget still owns
+/// its anchor, viewport placement, input routing and resolver transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PopupInteractionPolicy {
+    pub width: PopupWidthPolicy,
+}
+
+impl PopupInteractionPolicy {
+    pub fn resolve_width(self, trigger_width: f32, preferred_content_width: f32) -> f32 {
+        match self.width {
+            PopupWidthPolicy::Content => trigger_width.max(preferred_content_width),
+            PopupWidthPolicy::MatchTrigger => trigger_width,
+        }
+    }
+}
+
 /// Compute the best popup position given an anchor rect,
 /// popup size, and available viewport bounds.
 ///

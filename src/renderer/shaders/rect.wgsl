@@ -116,7 +116,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             let center = vec2<f32>(tl_r, tl_r);
             let dist = distance(local, center);
             if (dist > tl_r + aa) { discard; }
-            coverage = min(coverage, 1.0 - smoothstep(tl_r, tl_r + aa, dist));
+            // Match the inward straight-edge AA band at the tangent.
+            coverage = min(coverage, 1.0 - smoothstep(tl_r - aa, tl_r, dist));
         } else {
             // Sharp corner (radius=0): use max of edge distances
             let edge_dist = max(-local.x, -local.y);
@@ -129,7 +130,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             let center = vec2<f32>(rect_size.x - tr_r, tr_r);
             let dist = distance(local, center);
             if (dist > tr_r + aa) { discard; }
-            coverage = min(coverage, 1.0 - smoothstep(tr_r, tr_r + aa, dist));
+            coverage = min(coverage, 1.0 - smoothstep(tr_r - aa, tr_r, dist));
         } else {
             let edge_dist = max(local.x - rect_size.x, -local.y);
             coverage = min(coverage, 1.0 - smoothstep(0.0, aa, edge_dist));
@@ -141,7 +142,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             let center = vec2<f32>(bl_r, rect_size.y - bl_r);
             let dist = distance(local, center);
             if (dist > bl_r + aa) { discard; }
-            coverage = min(coverage, 1.0 - smoothstep(bl_r, bl_r + aa, dist));
+            coverage = min(coverage, 1.0 - smoothstep(bl_r - aa, bl_r, dist));
         } else {
             let edge_dist = max(-local.x, local.y - rect_size.y);
             coverage = min(coverage, 1.0 - smoothstep(0.0, aa, edge_dist));
@@ -153,7 +154,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             let center = vec2<f32>(rect_size.x - br_r, rect_size.y - br_r);
             let dist = distance(local, center);
             if (dist > br_r + aa) { discard; }
-            coverage = min(coverage, 1.0 - smoothstep(br_r, br_r + aa, dist));
+            coverage = min(coverage, 1.0 - smoothstep(br_r - aa, br_r, dist));
         } else {
             let edge_dist = max(local.x - rect_size.x, local.y - rect_size.y);
             coverage = min(coverage, 1.0 - smoothstep(0.0, aa, edge_dist));

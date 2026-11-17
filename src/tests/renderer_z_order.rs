@@ -5187,6 +5187,323 @@ fn surface_material_gradient_respects_current_rounded_clip_in_main_and_overlay()
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn combo_product_policy_and_contour_real_metal() {
+    use crate::core::appearance::InputSurfaceAppearance;
+    use crate::core::event::{InteractionDomains, KeyboardAuthorityMode};
+    use crate::core::layout::EdgeInsets;
+    use crate::core::paint::{
+        Color as PaintColor, ColorStop, GradientDef, GradientKind, PaintSink, SurfaceFill,
+        SurfaceGradient, SurfaceImage,
+    };
+    use crate::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
+    use crate::core::scene::RoundedCorners;
+    use crate::widgets::text_field::TextField;
+
+    fn has_border(nodes: &[SceneNode], color: Color) -> bool {
+        nodes.iter().any(|node| match node {
+            SceneNode::BorderRect(border) => border.border_color == color,
+            SceneNode::RetainedFragment(fragment) => has_border(&fragment.children, color),
+            SceneNode::Clip(clip) => has_border(&clip.children, color),
+            SceneNode::Scroll(scroll) => has_border(&scroll.children, color),
+            SceneNode::Layer(layer) => has_border(&layer.children, color),
+            _ => false,
+        })
+    }
+    fn save(directory: &std::path::Path, name: &str, pixels: &[u8], width: u32) {
+        let height = pixels.len() / 4 / width as usize;
+        let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
+        for pixel in pixels.chunks_exact(4) {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
+        std::fs::write(directory.join(format!("{name}.ppm")), ppm).unwrap();
+    }
+    fn assert_smooth_tangents(pixels: &[u8], width: u32, rect: RectF, radius: f32, scale: f32) {
+        let left = (rect.x * scale).round() as u32;
+        let top = (rect.y * scale).round() as u32;
+        let right = (rect.right() * scale).round() as u32 - 1;
+        let bottom = (rect.bottom() * scale).round() as u32 - 1;
+        let horizontal = ((radius + 1.0) * scale).ceil() as u32;
+        // The pill's vertical tangent is at its midpoint. Stop before crossing it.
+        let vertical = horizontal.min((bottom - top) / 2);
+        for (x, y, dx, dy, length) in [
+            (left, top, 1_i32, 0_i32, horizontal),
+            (right, top, -1, 0, horizontal),
+            (left, bottom, 1, 0, horizontal),
+            (right, bottom, -1, 0, horizontal),
+            (left, top, 0, 1, vertical),
+            (right, top, 0, 1, vertical),
+            (left, bottom, 0, -1, vertical),
+            (right, bottom, 0, -1, vertical),
+        ] {
+            let mut previous = 255_u8;
+            for step in 0..=length {
+                let px = (x as i32 + dx * step as i32) as u32;
+                let py = (y as i32 + dy * step as i32) as u32;
+                let red = pixel_at(pixels, width, px, py)[0];
+                // Dark on white must gain coverage continuously toward the flat
+                // edge. The former outside-corner/inside-edge AA jumped upward.
+                assert!(
+                    red <= previous.saturating_add(2),
+                    "tangent coverage bump at {px},{py}, scale {scale}: {previous} -> {red}"
+                );
+                previous = red;
+            }
+        }
+        assert!(
+            pixel_at(
+                pixels,
+                width,
+                (left + right) / 2,
+                top + (2.0 * scale) as u32
+            )[0] < 80,
+            "an opaque dark face, not an empty clip"
+        );
+    }
+
+    let directory = std::path::PathBuf::from(format!(
+        "target/evidence/combo-product-policy/metal-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let face = PaintColor::from_hex(0x171E25);
+    let focused = PaintColor::from_hex(0x9A958E);
+    let captured = PaintColor::from_hex(0xE2D5BF);
+    let gradient = GradientDef {
+        kind: GradientKind::Linear,
+        stops: vec![
+            ColorStop {
+                offset: 0.0,
+                color: face,
+            },
+            ColorStop {
+                offset: 1.0,
+                color: face,
+            },
+        ],
+        p0: (0.0, 0.0),
+        p1: (0.0, 1.0),
+    };
+    let appearance = InputSurfaceAppearance::try_new(
+        SurfaceGradient::new(gradient.clone()).unwrap(),
+        PaintColor::TRANSPARENT,
+        PaintColor::TRANSPARENT,
+        PaintColor::TRANSPARENT,
+        face,
+        PaintColor::from_hex(0x3B444B),
+        14.0,
+    )
+    .unwrap()
+    .try_with_focus_colors(focused, captured)
+    .unwrap();
+    let mut receipts = Vec::new();
+    for scale in [2.0_f32, 1.64] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(200, 200, scale).expect("real Metal required");
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        renderer.text_engine_mut().set_scale(scale);
+        let width = (200.0 * scale) as u32;
+        let mut combo = ComboBox::simple(vec!["RU".into(), "EN".into()])
+            .with_input_surface_appearance(appearance.clone())
+            .with_interaction_policy(PopupInteractionPolicy {
+                width: PopupWidthPolicy::MatchTrigger,
+            })
+            .with_leading_icon(IconId::GLOBE);
+        combo.set_input_text("RU".into()).unwrap();
+        combo.set_text_input_enabled(false);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets {
+                left: 8.0,
+                top: 8.0,
+                right: 96.0,
+                bottom: 0.0,
+            })),
+            None,
+            0,
+        );
+        let combo_node = tree.add_child(root, Box::new(combo), None, 0);
+        let field = tree.add_child(
+            root,
+            Box::new(TextField::new().with_input_surface_appearance(appearance.clone())),
+            None,
+            1,
+        );
+        let field_owner = tree.node(field).unwrap().id;
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let target = renderer.custom_render_target_snapshot(surface).unwrap();
+        macro_rules! frame {
+            () => {
+                harness.frame_with_optional_custom_render_target(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(200.0, 200.0)),
+                    &Theme::light(),
+                    renderer.text_engine_mut(),
+                    &builtin_registry(),
+                    Some(target),
+                    Some((&domains, WindowId::PRIMARY)),
+                )
+            };
+        }
+        let idle = frame!();
+        let rect = tree.get_absolute_paint_rect(combo_node).unwrap();
+        assert_eq!(rect.width, 96.0);
+        let mut scene = control_order_scene(&idle);
+        scene.clear_color = Color::WHITE;
+        let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+        save(&directory, &format!("combo-idle-{scale}"), &pixels, width);
+        assert_smooth_tangents(&pixels, width, rect, 14.0_f32.min(rect.height * 0.5), scale);
+
+        // The same HAL012 colors project actual Focus/Capture in TextField too.
+        router.request_focus_for_widget(&mut tree, field_owner, domains.primary_state_mut());
+        frame!();
+        assert!(has_border(
+            &harness.local_fragment(field_owner).unwrap(),
+            focused.into()
+        ));
+        let field_rect = tree.get_absolute_paint_rect(field).unwrap();
+        let pos = Point::new(
+            field_rect.x + field_rect.width * 0.5,
+            field_rect.y + field_rect.height * 0.5,
+        );
+        for event in [
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+        ] {
+            router.route_input_event(
+                &mut tree,
+                event,
+                Some(root),
+                renderer.text_engine_mut(),
+                Some(harness.animation_context()),
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+        }
+        let frame = frame!();
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        assert!(has_border(
+            &harness.local_fragment(field_owner).unwrap(),
+            captured.into()
+        ));
+        let pixels = render_scene_at_scale(
+            &mut renderer,
+            &compositor,
+            surface,
+            control_order_scene(&frame),
+            scale,
+        );
+        save(
+            &directory,
+            &format!("textfield-captured-{scale}"),
+            &pixels,
+            width,
+        );
+
+        // All three existing rounded-clip consumers must use the same law.
+        let gpu = renderer.gpu_resources();
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rounded clip contour regression"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[23, 30, 37, 255],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        renderer.register_image_from_view(
+            263_041,
+            texture.create_view(&wgpu::TextureViewDescriptor::default()),
+        );
+        let clip = RectF::new(8.0, 80.0, 96.0, 28.0);
+        let mut reference: Option<Vec<u8>> = None;
+        for (kind, name) in ["rect", "gradient", "image"].into_iter().enumerate() {
+            let mut scene = SceneBuilder::new();
+            scene.begin_clip(clip, Some(RoundedCorners::uniform(14.0)));
+            match kind {
+                0 => scene.push_rect(clip, face.into(), 1, None),
+                1 => scene.push_gradient_rect(clip, 0.0, gradient.clone(), 1, None),
+                _ => scene.push_surface_fill(
+                    clip,
+                    &SurfaceFill::Image(SurfaceImage {
+                        source: 263_041,
+                        uv_rect: RectF::new(0.0, 0.0, 1.0, 1.0),
+                        tint: PaintColor::WHITE,
+                    }),
+                    1,
+                    None,
+                ),
+            }
+            scene.end_clip();
+            let mut scene = scene.build();
+            scene.clear_color = Color::WHITE;
+            let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+            save(&directory, &format!("clip-{name}-{scale}"), &pixels, width);
+            assert_smooth_tangents(&pixels, width, clip, 14.0, scale);
+            if let Some(reference) = &reference {
+                for (index, (actual, expected)) in pixels.iter().zip(reference).enumerate() {
+                    assert!(
+                        actual.abs_diff(*expected) <= 2,
+                        "{name} coverage differs at {index}, scale {scale}"
+                    );
+                }
+            } else {
+                reference = Some(pixels);
+            }
+        }
+        receipts.push(format!("scale={scale} backend=Metal trigger={rect:?} native_text=Complete contour=PASS shared_TextField_focus_capture=PASS"));
+    }
+    std::fs::write(directory.join("receipt.txt"), receipts.join("\n")).unwrap();
+}
+
 #[test]
 fn gradient_stop_endpoints_preserve_admitted_colors_without_extrapolation() {
     use crate::core::paint::{

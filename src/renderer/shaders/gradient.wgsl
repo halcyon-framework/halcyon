@@ -158,7 +158,8 @@ fn rounded_clip_coverage(frag_position: vec4<f32>) -> f32 {
         center = size - vec2(br);
     }
     if radius > 0.0 {
-        return 1.0 - smoothstep(radius, radius + aa, distance(local, center));
+        // Same inward AA band as the adjoining straight edge: no tangent seam.
+        return 1.0 - smoothstep(radius - aa, radius, distance(local, center));
     }
     var coverage = 1.0;
     if local.x < aa { coverage = min(coverage, smoothstep(0.0, aa, local.x)); }

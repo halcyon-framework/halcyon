@@ -27,6 +27,7 @@ use crate::core::paint::{
     LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan, ZIndex,
 };
 use crate::core::paragraph::TextAlign;
+use crate::core::popup::PopupInteractionPolicy;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState};
 use crate::core::widget::{
@@ -505,6 +506,7 @@ pub struct ComboBox {
     text_input_enabled: bool,
     input_surface_appearance: Option<InputSurfaceAppearance>,
     leading_icon: Option<IconId>,
+    interaction_policy: PopupInteractionPolicy,
     // Index of the first visible item in the popup (row-aligned, integer only)
     popup_scroll_row: usize,
     // Scrollbar state (SPEC-HAL-086/110: existing ScrollbarV infrastructure)
@@ -561,6 +563,13 @@ pub(crate) enum CompositeComboContinuation {
 }
 
 impl ComboBox {
+    /// Select per-instance popup behavior/geometry without changing application
+    /// UiInteractionPolicy, keyboard authority or resolver semantics.
+    pub fn with_interaction_policy(mut self, policy: PopupInteractionPolicy) -> Self {
+        self.interaction_policy = policy;
+        self
+    }
+
     /// Select a checked surface for this ComboBox and its existing popup.
     /// Actual Focus/Capture cues and cell-owned exterior chrome remain authoritative.
     /// Omitting this value preserves the ordinary theme paint path.
@@ -775,10 +784,11 @@ impl ComboBox {
             return None;
         }
         let progress = self.popup_presentation.reveal;
-        let width = rect
-            .width
-            .max(cx.theme.geometry.text_field.padding_x * 2.0 + self.widest_option_px.get())
-            .max(150.0);
+        let preferred_width =
+            (cx.theme.geometry.text_field.padding_x * 2.0 + self.widest_option_px.get()).max(150.0);
+        let width = self
+            .interaction_policy
+            .resolve_width(rect.width, preferred_width);
         Some(PopupGeometry::new(
             rect,
             cx.cumulative_scroll_offset_for_paint(),
@@ -798,6 +808,7 @@ impl ComboBox {
             text_field,
             input_surface_appearance: None,
             leading_icon: None,
+            interaction_policy: PopupInteractionPolicy::default(),
             highlighted_id: None,
             popup_open: Cell::new(false),
             focus_zone: PopupFocusZone::TextInput,
@@ -1750,7 +1761,9 @@ impl Widget for ComboBox {
             cx.scene.push_rect(snapped, bg_color, 4, None);
         } else if let Some(value) = selected {
             let border = if cx.has_capture() || cx.has_focus_cue() {
-                chrome.border_color
+                value
+                    .focus_border(chrome_state)
+                    .unwrap_or(chrome.border_color)
             } else {
                 value.border()
             };
@@ -2199,7 +2212,9 @@ impl Widget for ComboBox {
         let popup_highlight =
             selected.map_or(style.affordance, InputSurfaceAppearance::popup_highlight);
         let border = if cx.has_capture() || cx.has_focus_cue() {
-            chrome.border_color
+            selected
+                .and_then(|value| value.focus_border(chrome_state))
+                .unwrap_or(chrome.border_color)
         } else {
             selected.map_or(chrome.border_color, InputSurfaceAppearance::border)
         };
@@ -3284,9 +3299,14 @@ mod text_z_order_tests {
         check_input_surface_appearance(false);
     }
 
-    fn check_common_input_surface(face: crate::core::paint::Color, radius: f32) {
+    fn check_common_input_surface(
+        face: crate::core::paint::Color,
+        radius: f32,
+        product_policy: bool,
+    ) {
         use crate::core::event::{
-            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerDevice, WindowId,
+            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice,
+            WindowId,
         };
         use crate::core::event_router::EventRouter;
         use crate::core::icons::builtin_registry;
@@ -3298,7 +3318,7 @@ mod text_z_order_tests {
         use std::{rc::Rc, time::Instant};
 
         let clear = Color::TRANSPARENT;
-        let appearance = InputSurfaceAppearance::try_new(
+        let mut appearance = InputSurfaceAppearance::try_new(
             SurfaceGradient::new(GradientDef {
                 kind: GradientKind::Linear,
                 stops: vec![
@@ -3323,11 +3343,44 @@ mod text_z_order_tests {
             radius,
         )
         .unwrap();
+        let focused_color = Color::from_hex(0x9A958E);
+        let captured_color = Color::from_hex(0xE2D5BF);
+        if product_policy {
+            assert!(
+                appearance
+                    .clone()
+                    .try_with_focus_colors(clear, captured_color)
+                    .is_err()
+            );
+            assert!(
+                appearance
+                    .clone()
+                    .try_with_focus_colors(focused_color, focused_color)
+                    .is_err()
+            );
+            assert!(
+                appearance
+                    .clone()
+                    .try_with_focus_colors(
+                        Color::from_linear(f32::NAN, 0.0, 0.0, 1.0),
+                        captured_color
+                    )
+                    .is_err()
+            );
+            appearance = appearance
+                .try_with_focus_colors(focused_color, captured_color)
+                .unwrap();
+        }
         let commits = Rc::new(Cell::new(0));
         let count = commits.clone();
         let mut combo = ComboBox::simple(vec!["RU".into(), "EN".into()])
             .with_input_surface_appearance(appearance)
             .with_leading_icon(IconId::GLOBE);
+        if product_policy {
+            combo = combo.with_interaction_policy(PopupInteractionPolicy {
+                width: crate::core::popup::PopupWidthPolicy::MatchTrigger,
+            });
+        }
         combo.set_input_text("RU".into()).unwrap();
         combo.set_text_input_enabled(false);
         combo.set_on_committed(move |_| count.set(count.get() + 1));
@@ -3462,7 +3515,15 @@ mod text_z_order_tests {
         frame!(0.005);
         let focused = harness.local_fragment(owner).unwrap();
         check_content(&focused, "RU");
-        assert!(surface_nodes(&focused).iter().any(|n| matches!(n, SceneNode::BorderRect(b) if b.z_index == LAYER_FOCUS + 1 && b.border_color == theme.input_chrome(ControlChromeState::Focused).chrome.border_color.into())));
+        let focus_border = if product_policy {
+            focused_color
+        } else {
+            theme
+                .input_chrome(ControlChromeState::Focused)
+                .chrome
+                .border_color
+        };
+        assert!(surface_nodes(&focused).iter().any(|n| matches!(n, SceneNode::BorderRect(b) if b.z_index == LAYER_FOCUS + 1 && b.border_color == focus_border.into())));
         let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
         click!(arrow);
         assert_eq!(
@@ -3473,9 +3534,19 @@ mod text_z_order_tests {
         frame!(0.060);
         let captured = harness.local_fragment(owner).unwrap();
         check_content(&captured, "RU");
-        assert!(surface_nodes(&captured).iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_FOCUS + 1 && p.color == theme.input_chrome(ControlChromeState::Captured).chrome.border_color.into())));
+        let capture_border = if product_policy {
+            captured_color
+        } else {
+            theme
+                .input_chrome(ControlChromeState::Captured)
+                .chrome
+                .border_color
+        };
+        assert!(surface_nodes(&captured).iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_FOCUS + 1 && p.color == capture_border.into())));
         let popup = combo!().popup_local_rect.get();
         assert_eq!(popup.y, rect.height);
+        assert_eq!(popup.x, 0.0);
+        assert_eq!(popup.width, if product_policy { rect.width } else { 150.0 });
         let overlay = harness.overlay_fragment(owner).unwrap();
         let popup_nodes = surface_nodes(&overlay);
         assert!(
@@ -3484,6 +3555,7 @@ mod text_z_order_tests {
                 .any(|n| matches!(n, SceneNode::Text(t) if t.text == "EN"))
         );
         assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == POPUP_SURFACE_LAYER && p.color == Color::from_hex(0x181A1C).into())));
+        assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == POPUP_BORDER_LAYER && p.color == capture_border.into())));
         click!(Point::new(
             rect.x + popup.x + 15.0,
             rect.y + popup.y + ROW_HEIGHT * 1.5
@@ -3496,16 +3568,51 @@ mod text_z_order_tests {
         check_content(&harness.local_fragment(owner).unwrap(), "EN");
         assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
         assert_eq!(combo!().text_field.child, child);
+        if product_policy {
+            click!(arrow);
+            for key_code in [KeyCode::Home, KeyCode::Down, KeyCode::Enter] {
+                router.route_input_event(
+                    &mut tree,
+                    FusedInputEvent::KeyDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        key_code,
+                        physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                        reservation: None,
+                        modifiers: Modifiers::default(),
+                        repeat: false,
+                    },
+                    Some(root),
+                    &mut engine,
+                    Some(harness.animation_context()),
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                );
+            }
+            assert_eq!(
+                commits.get(),
+                2,
+                "one callback for each real pointer/keyboard commit"
+            );
+            assert_eq!(combo!().input_text(), "EN");
+            assert!(!combo!().popup_open.get());
+        }
     }
 
     #[test]
     fn combo_input_surface_appearance_transparent_preserves_content_popup_and_capture() {
-        check_common_input_surface(crate::core::paint::Color::TRANSPARENT, 0.0);
+        check_common_input_surface(crate::core::paint::Color::TRANSPARENT, 0.0, false);
     }
 
     #[test]
     fn combo_input_surface_appearance_common_dark_face_preserves_content_popup_and_capture() {
-        check_common_input_surface(crate::core::paint::Color::from_hex(0x202224), 14.0);
+        check_common_input_surface(crate::core::paint::Color::from_hex(0x202224), 14.0, false);
+    }
+
+    #[test]
+    fn combo_product_policy_width_focus_and_default_compatibility() {
+        check_common_input_surface(crate::core::paint::Color::from_hex(0x171E25), 14.0, true);
+        check_input_surface_appearance(false);
     }
 
     #[test]

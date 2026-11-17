@@ -29,12 +29,14 @@ pub struct InputSurfaceAppearance {
     popup_surface: Color,
     popup_highlight: Color,
     radius: f32,
+    focus_colors: Option<(Color, Color)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputSurfaceAppearanceError {
     InvalidColor,
     InvalidRadius,
+    InvalidFocusColors,
 }
 
 impl std::fmt::Display for InputSurfaceAppearanceError {
@@ -45,6 +47,10 @@ impl std::fmt::Display for InputSurfaceAppearanceError {
                 "input surface colors must be finite linear RGBA in 0..=1"
             ),
             Self::InvalidRadius => write!(f, "input surface radius must be finite and in 0..=64"),
+            Self::InvalidFocusColors => write!(
+                f,
+                "focus and capture borders must be distinct nontransparent finite colors"
+            ),
         }
     }
 }
@@ -84,7 +90,44 @@ impl InputSurfaceAppearance {
             popup_surface,
             popup_highlight,
             radius,
+            focus_colors: None,
         })
+    }
+
+    /// Select the visual projection of actual framework Focus and Capture.
+    /// Distinct nontransparent colors preserve a visible state distinction;
+    /// products must also maintain contrast against their chosen surface.
+    pub fn try_with_focus_colors(
+        mut self,
+        focused: Color,
+        captured: Color,
+    ) -> Result<Self, InputSurfaceAppearanceError> {
+        if !valid_color(focused)
+            || !valid_color(captured)
+            || focused.a <= 0.0
+            || captured.a <= 0.0
+            || focused == captured
+        {
+            return Err(InputSurfaceAppearanceError::InvalidFocusColors);
+        }
+        self.focus_colors = Some((focused, captured));
+        Ok(self)
+    }
+
+    pub fn focus_colors(&self) -> Option<(Color, Color)> {
+        self.focus_colors
+    }
+
+    pub(crate) fn focus_border(
+        &self,
+        state: crate::core::theme::ControlChromeState,
+    ) -> Option<Color> {
+        let (focused, captured) = self.focus_colors?;
+        match state {
+            crate::core::theme::ControlChromeState::Focused => Some(focused),
+            crate::core::theme::ControlChromeState::Captured => Some(captured),
+            _ => None,
+        }
     }
 
     pub fn surface(&self) -> &SurfaceGradient {
