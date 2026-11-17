@@ -1,6 +1,7 @@
 //! Pure appearance values for SPEC-HAL-012 and the paired SPEC-HAL-328 amendment.
 //!
-//! This first contract covers Button values only. Semantic resolution and batch
+//! Button resolution and checked per-instance input surfaces are pure values.
+//! Semantic resolution and batch
 //! preparation do not publish a configuration or admit renderer/resource use.
 //! No value here creates a widget, member, input target, geometry or lifecycle.
 
@@ -9,9 +10,106 @@ use crate::core::event::{
 };
 use crate::core::focus_authority::FocusDomainId;
 use crate::core::layout::Padding;
-use crate::core::paint::Color;
+use crate::core::paint::{Color, SurfaceGradient};
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
+
+/// Immutable product-selected input colors and corner geometry (HAL012).
+///
+/// Standalone `TextField` consumes the surface, border, inner edge and radius.
+/// Affordance and popup roles remain data only until a consuming control admits
+/// them; this value does not itself add ComboBox appearance support.
+/// Framework Focus/Capture and qualified cell/composite presentation retain
+/// their existing authority. No value changes layout, hit regions or editing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputSurfaceAppearance {
+    surface: SurfaceGradient,
+    border: Color,
+    inner_edge: Color,
+    affordance: Color,
+    popup_surface: Color,
+    popup_highlight: Color,
+    radius: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputSurfaceAppearanceError {
+    InvalidColor,
+    InvalidRadius,
+}
+
+impl std::fmt::Display for InputSurfaceAppearanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidColor => write!(
+                f,
+                "input surface colors must be finite linear RGBA in 0..=1"
+            ),
+            Self::InvalidRadius => write!(f, "input surface radius must be finite and in 0..=64"),
+        }
+    }
+}
+
+impl std::error::Error for InputSurfaceAppearanceError {}
+
+impl InputSurfaceAppearance {
+    pub fn try_new(
+        surface: SurfaceGradient,
+        border: Color,
+        inner_edge: Color,
+        affordance: Color,
+        popup_surface: Color,
+        popup_highlight: Color,
+        radius: f32,
+    ) -> Result<Self, InputSurfaceAppearanceError> {
+        if ![
+            border,
+            inner_edge,
+            affordance,
+            popup_surface,
+            popup_highlight,
+        ]
+        .into_iter()
+        .all(valid_color)
+        {
+            return Err(InputSurfaceAppearanceError::InvalidColor);
+        }
+        if !radius.is_finite() || !(0.0..=64.0).contains(&radius) {
+            return Err(InputSurfaceAppearanceError::InvalidRadius);
+        }
+        Ok(Self {
+            surface,
+            border,
+            inner_edge,
+            affordance,
+            popup_surface,
+            popup_highlight,
+            radius,
+        })
+    }
+
+    pub fn surface(&self) -> &SurfaceGradient {
+        &self.surface
+    }
+    pub fn border(&self) -> Color {
+        self.border
+    }
+    pub fn inner_edge(&self) -> Color {
+        self.inner_edge
+    }
+    pub fn affordance(&self) -> Color {
+        self.affordance
+    }
+    pub fn popup_surface(&self) -> Color {
+        self.popup_surface
+    }
+    pub fn popup_highlight(&self) -> Color {
+        self.popup_highlight
+    }
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+}
 
 /// HAL391: a qualified embedding role, never an application feature switch.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

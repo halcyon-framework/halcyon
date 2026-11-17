@@ -27,7 +27,7 @@
 // ============================================================================
 
 use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
-use crate::core::appearance::FrameworkAppearanceFacts;
+use crate::core::appearance::{FrameworkAppearanceFacts, InputSurfaceAppearance};
 
 // Above input chrome; the separate caret uses the reserved system-overlay band.
 const TEXT_FIELD_TEXT_LAYER: crate::core::paint::ZIndex = LAYER_CONTENT + 3;
@@ -250,6 +250,8 @@ pub struct TextField {
     last_layout_width: f32,
     // When true, skip painting background/border (hosted inside ComboBox or similar)
     embedded: bool,
+    /// Construction-time selected standalone chrome; never an editing policy.
+    input_surface_appearance: Option<InputSurfaceAppearance>,
     /// A real, protected WidgetTree child; never an independently focused editor.
     composite_role: bool,
     composite_input_palette: bool,
@@ -422,6 +424,16 @@ impl TextField {
         self
     }
 
+    /// Select this standalone field's checked gradient and corner geometry.
+    ///
+    /// Default chrome is unchanged when absent. Qualified cell and composite
+    /// hosts retain their own exterior presentation; this does not skin them.
+    /// Focus/Capture cues, content padding and all editing semantics are unchanged.
+    pub fn with_input_surface_appearance(mut self, value: InputSurfaceAppearance) -> Self {
+        self.input_surface_appearance = Some(value);
+        self
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.config.is_enabled
     }
@@ -489,6 +501,7 @@ impl TextField {
             padding_x: 6.0, // Default Regular density padding_x, synced from theme in layout()
             last_layout_width: Self::SINGLE_LINE_LAYOUT_WIDTH, // INV-TEXT-GEOM-PHASE
             embedded: false,
+            input_surface_appearance: None,
             composite_role: false,
             composite_input_palette: false,
             composite_delegation: None,
@@ -2763,7 +2776,14 @@ impl TextField {
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
             let emphasized = cx.has_focus_cue() || self.text_capture(cx);
-            paint_input_surface(cx, rect, &style, emphasized);
+            if let Some(appearance) = &self.input_surface_appearance
+                && cx.cell_editor_presentation()
+                    == crate::core::appearance::CellEditorPresentation::Standalone
+            {
+                paint_selected_input_surface(cx, rect, appearance, &style, chrome_state);
+            } else {
+                paint_input_surface(cx, rect, &style, emphasized);
+            }
         }
 
         let padding_x = geom.padding_x;
@@ -3989,6 +4009,78 @@ pub(crate) fn paint_input_surface(
             None,
         );
     }
+}
+
+/// Selected standalone chrome only; shared numeric/composite chrome stays intact.
+fn paint_selected_input_surface(
+    cx: &mut PaintContext,
+    rect: RectF,
+    appearance: &InputSurfaceAppearance,
+    style: &crate::core::theme::InputChrome,
+    state: ControlChromeState,
+) {
+    let scale = cx.scale_factor;
+    let bx = snap_to_physical(rect.x, scale);
+    let by = snap_to_physical(rect.y, scale);
+    let br = snap_to_physical(rect.right(), scale);
+    let bb = snap_to_physical(rect.bottom(), scale);
+    let (width, height) = (br - bx, bb - by);
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let face = RectF::new(bx, by, width, height);
+    let radius = appearance.radius().min(width * 0.5).min(height * 0.5);
+    let emphasized = matches!(
+        state,
+        ControlChromeState::Focused | ControlChromeState::Captured
+    );
+    let edge = if emphasized {
+        (style.chrome.border_width * scale).round().max(1.0) / scale
+    } else {
+        cx.one_px()
+    };
+    let border = if state == ControlChromeState::Idle {
+        appearance.border()
+    } else {
+        style.chrome.border_color
+    };
+
+    // The real material is first. Subsequent outlines have transparent interiors,
+    // preserving both gradient interpolation and its authored alpha.
+    cx.scene.push_gradient_rect(
+        face,
+        radius,
+        appearance.surface().definition(),
+        LAYER_CONTENT,
+        None,
+    );
+    if width > edge * 2.0 && height > edge * 2.0 {
+        cx.scene.push_border_rounded_rect(
+            RectF::new(
+                bx + edge,
+                by + edge,
+                width - edge * 2.0,
+                height - edge * 2.0,
+            ),
+            appearance.inner_edge(),
+            cx.one_px(),
+            RoundedCorners::uniform((radius - edge).max(0.0)),
+            LAYER_CONTENT + 1,
+            cx.scene_key,
+        );
+    }
+    cx.scene.push_border_rounded_rect(
+        face,
+        border,
+        edge,
+        RoundedCorners::uniform(radius),
+        if emphasized {
+            crate::core::paint::LAYER_FOCUS + 1
+        } else {
+            LAYER_CONTENT + 2
+        },
+        None,
+    );
 }
 
 impl Default for TextField {
@@ -5579,6 +5671,25 @@ mod smooth_caret_tests {
         }
 
         fn with_widget_and_text(widget: Box<dyn Widget>, text: FontManagerTextEngine) -> Self {
+            let mut result = Self::unfocused_widget_and_text(widget, text);
+            result.router.request_focus_for_widget(
+                &mut result.tree,
+                result.owner,
+                result.domains.primary_state_mut(),
+            );
+            assert!(result.router.handle_engine_action(
+                &mut result.tree,
+                ActionId::ENTER_WIDGET,
+                Some(result.root),
+                result.domains.primary_state_mut(),
+                &mut result.text,
+                None,
+            ));
+            result.tick(0.001);
+            result
+        }
+
+        fn unfocused_widget_and_text(widget: Box<dyn Widget>, text: FontManagerTextEngine) -> Self {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
             let field = tree.add_child(root, widget, None, 0);
@@ -5601,20 +5712,6 @@ mod smooth_caret_tests {
                 width: 360.0,
             };
             result.tick(0.0);
-            result.router.request_focus_for_widget(
-                &mut result.tree,
-                owner,
-                result.domains.primary_state_mut(),
-            );
-            assert!(result.router.handle_engine_action(
-                &mut result.tree,
-                ActionId::ENTER_WIDGET,
-                Some(root),
-                result.domains.primary_state_mut(),
-                &mut result.text,
-                None,
-            ));
-            result.tick(0.001);
             result
         }
 
@@ -5714,6 +5811,418 @@ mod smooth_caret_tests {
         fn canonical_x(&self) -> f32 {
             self.field()
                 .caret_x_from_boundaries(self.field().state.cursor.pos)
+        }
+    }
+
+    fn selected_input_surface(radius: f32) -> InputSurfaceAppearance {
+        use crate::core::paint::{ColorStop, GradientDef, GradientKind, SurfaceGradient};
+        let surface = SurfaceGradient::new(GradientDef {
+            kind: GradientKind::Linear,
+            stops: vec![
+                ColorStop {
+                    offset: 0.0,
+                    color: Color::from_hex(0x303234).with_alpha(0.7),
+                },
+                ColorStop {
+                    offset: 1.0,
+                    color: Color::from_hex(0x101214).with_alpha(0.4),
+                },
+            ],
+            p0: (0.0, 0.0),
+            p1: (0.0, 1.0),
+        })
+        .unwrap();
+        InputSurfaceAppearance::try_new(
+            surface,
+            Color::from_hex(0x63676b),
+            Color::from_hex(0x41464b),
+            Color::from_hex(0x33383d),
+            Color::from_hex(0x22272c),
+            Color::from_hex(0x454a4f),
+            radius,
+        )
+        .unwrap()
+    }
+
+    fn input_surface_frame(f: &mut Fixture, now: f64, scale: f32) {
+        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
+        use crate::renderer::pixel_coverage::PhysicalExtent;
+        f.now = now;
+        f.text.set_scale(scale);
+        f.harness.advance_transition_time(now);
+        let target = CustomRenderTargetSnapshot::new(
+            crate::compositor::SurfaceId::test_id(1),
+            PhysicalExtent::new((360.0 * scale) as u32, (90.0 * scale) as u32),
+            scale,
+        )
+        .unwrap();
+        f.harness.frame_with_optional_custom_render_target(
+            &mut f.tree,
+            f.root,
+            Constraints::tight(Size::new(f.width, 90.0)),
+            &f.theme,
+            &mut f.text,
+            &builtin_registry(),
+            Some(target),
+            Some((&f.domains, WindowId::PRIMARY)),
+        );
+    }
+
+    fn input_surface_leaves(nodes: &[SceneNode]) -> Vec<&SceneNode> {
+        let mut leaves = Vec::new();
+        for node in nodes {
+            match node {
+                SceneNode::Clip(clip) => leaves.extend(input_surface_leaves(&clip.children)),
+                SceneNode::RetainedFragment(fragment) => {
+                    leaves.extend(input_surface_leaves(&fragment.children))
+                }
+                SceneNode::Layer(layer) => leaves.extend(input_surface_leaves(&layer.children)),
+                SceneNode::Scroll(scroll) => leaves.extend(input_surface_leaves(&scroll.children)),
+                _ => leaves.push(node),
+            }
+        }
+        leaves
+    }
+
+    #[test]
+    fn input_surface_appearance_validates_colors_radius_and_immutable_value() {
+        use crate::core::appearance::InputSurfaceAppearanceError;
+        let a = selected_input_surface(64.0);
+        assert_eq!(a.clone(), a);
+        assert_eq!(a.radius(), 64.0);
+        assert_eq!(selected_input_surface(0.0).radius(), 0.0);
+        for invalid in [f32::NAN, f32::INFINITY, -0.001, 64.001] {
+            assert_eq!(
+                InputSurfaceAppearance::try_new(
+                    a.surface().clone(),
+                    a.border(),
+                    a.inner_edge(),
+                    a.affordance(),
+                    a.popup_surface(),
+                    a.popup_highlight(),
+                    invalid
+                ),
+                Err(InputSurfaceAppearanceError::InvalidRadius)
+            );
+        }
+        for index in 0..5 {
+            for invalid in [f32::NAN, f32::INFINITY, -0.001, 1.001] {
+                let mut colors = [
+                    a.border(),
+                    a.inner_edge(),
+                    a.affordance(),
+                    a.popup_surface(),
+                    a.popup_highlight(),
+                ];
+                colors[index].a = invalid;
+                assert_eq!(
+                    InputSurfaceAppearance::try_new(
+                        a.surface().clone(),
+                        colors[0],
+                        colors[1],
+                        colors[2],
+                        colors[3],
+                        colors[4],
+                        a.radius()
+                    ),
+                    Err(InputSurfaceAppearanceError::InvalidColor)
+                );
+            }
+        }
+        for channel in 0..3 {
+            let mut invalid = a.border();
+            match channel {
+                0 => invalid.r = f32::NAN,
+                1 => invalid.g = -0.001,
+                _ => invalid.b = 1.001,
+            }
+            assert_eq!(
+                InputSurfaceAppearance::try_new(
+                    a.surface().clone(),
+                    invalid,
+                    a.inner_edge(),
+                    a.affordance(),
+                    a.popup_surface(),
+                    a.popup_highlight(),
+                    a.radius()
+                ),
+                Err(InputSurfaceAppearanceError::InvalidColor)
+            );
+        }
+    }
+
+    #[test]
+    fn input_surface_appearance_real_gradient_keeps_default_content_and_geometry_1x_2x() {
+        for scale in [1.0, 2.0] {
+            let appearance = selected_input_surface(64.0);
+            let mut f = Fixture::with_field(
+                TextField::new()
+                    .with_text("abc")
+                    .with_input_surface_appearance(appearance.clone()),
+            );
+            let mut plain = Fixture::with_field(TextField::new().with_text("abc"));
+            input_surface_frame(&mut f, 0.010, scale);
+            input_surface_frame(&mut plain, 0.010, scale);
+            let local = f.harness.local_fragment(f.owner).unwrap();
+            let default = plain.harness.local_fragment(plain.owner).unwrap();
+            let nodes = input_surface_leaves(&local);
+            let old = input_surface_leaves(&default);
+            let gradients: Vec<_> = nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::GradientRect(g) => Some(g),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(gradients.len(), 1);
+            assert!(
+                !old.iter()
+                    .any(|node| matches!(node, SceneNode::GradientRect(_)))
+            );
+            let g = gradients[0];
+            let old_face = old
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::RoundedRect(r) if r.z_index == LAYER_CONTENT => Some(r),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(g.rect, old_face.rect);
+            assert_eq!(old_face.radius, 2.0);
+            assert_eq!(
+                g.radius,
+                64.0_f32.min(g.rect.width * 0.5).min(g.rect.height * 0.5)
+            );
+            assert!(g.radius > 2.0);
+            assert_eq!(&g.gradient, appearance.surface().definition());
+            let borders: Vec<_> = nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::BorderRect(b) => Some(b),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(borders.len(), 2);
+            assert!(borders.iter().all(|b| b.fill_color.a == 0.0));
+            let inner = borders
+                .iter()
+                .find(|b| b.border_color == appearance.inner_edge().into())
+                .unwrap();
+            assert_eq!(inner.border_width, 1.0 / scale);
+            assert!(inner.z_index > g.z_index && inner.z_index < TEXT_FIELD_TEXT_LAYER);
+            let outer = borders.iter().find(|b| b.rect == g.rect).unwrap();
+            assert_eq!(
+                outer.border_color,
+                f.theme
+                    .input_chrome(ControlChromeState::Captured)
+                    .chrome
+                    .border_color
+                    .into()
+            );
+            assert_eq!(outer.z_index, crate::core::paint::LAYER_FOCUS + 1);
+            assert!(
+                !nodes
+                    .iter()
+                    .any(|node| matches!(node, SceneNode::RoundedRect(_)))
+            );
+            assert!(!nodes.iter().any(|node| matches!(node, SceneNode::Rect(r) if r.z_index < TEXT_FIELD_TEXT_LAYER && r.color.a != 0.0)));
+            let value = |nodes: &[&SceneNode]| {
+                nodes
+                    .iter()
+                    .find_map(|node| match node {
+                        SceneNode::Text(t) if t.text == "abc" => {
+                            Some((t.text.clone(), t.position, t.font_size))
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert_eq!(value(&nodes), value(&old));
+            assert_eq!(f.field().state.cursor, plain.field().state.cursor);
+            assert_eq!(f.field().state.selection, plain.field().state.selection);
+            assert_eq!(f.field().last_layout_width, plain.field().last_layout_width);
+            assert_eq!(
+                (f.field().ascent, f.field().descent, f.field().padding_x),
+                (
+                    plain.field().ascent,
+                    plain.field().descent,
+                    plain.field().padding_x
+                )
+            );
+            assert!(plain.field().input_surface_appearance.is_none());
+        }
+    }
+
+    #[test]
+    fn input_surface_appearance_keeps_original_edit_history_and_authoritative_cues() {
+        let appearance = selected_input_surface(14.0);
+        let mut f = Fixture::with_field(
+            TextField::new()
+                .with_text("abc")
+                .with_input_surface_appearance(appearance.clone()),
+        );
+        let mut plain = Fixture::with_field(TextField::new().with_text("abc"));
+        let command = Modifiers {
+            meta: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        for target in [&mut f, &mut plain] {
+            target.insert("Привет e\u{301}");
+            assert_eq!(target.field().text(), "abcПривет e\u{301}");
+            target.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: target.time,
+                text: "a".into(),
+                modifiers: command,
+            });
+            assert!(!target.field().state.selection.is_empty());
+            target.insert("мир");
+            assert_eq!(target.field().text(), "мир");
+            target.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: target.time,
+                text: "z".into(),
+                modifiers: command,
+            });
+            assert_eq!(target.field().text(), "abcПривет e\u{301}");
+            target.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: target.time,
+                text: "z".into(),
+                modifiers: Modifiers {
+                    shift: true,
+                    ..command
+                },
+            });
+            assert_eq!(target.field().text(), "мир");
+        }
+        assert_eq!(f.field().state.cursor, plain.field().state.cursor);
+        assert_eq!(f.field().state.selection, plain.field().state.selection);
+        assert!(f.router.handle_engine_action(
+            &mut f.tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(f.root),
+            f.domains.primary_state_mut(),
+            &mut f.text,
+            None,
+        ));
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        input_surface_frame(&mut f, 0.100, 1.0);
+        let local = f.harness.local_fragment(f.owner).unwrap();
+        let nodes = input_surface_leaves(&local);
+        let focus = nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::BorderRect(b) if b.z_index == crate::core::paint::LAYER_FOCUS + 1 => {
+                    Some(b)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            focus.border_color,
+            f.theme
+                .input_chrome(ControlChromeState::Focused)
+                .chrome
+                .border_color
+                .into()
+        );
+        assert_ne!(
+            focus.border_color,
+            f.theme
+                .input_chrome(ControlChromeState::Captured)
+                .chrome
+                .border_color
+                .into()
+        );
+    }
+
+    #[test]
+    fn input_surface_appearance_idle_disabled_and_clean_retained_output() {
+        for enabled in [true, false] {
+            let appearance = selected_input_surface(14.0);
+            let field = TextField::new()
+                .with_text("abc")
+                .with_enabled(enabled)
+                .with_input_surface_appearance(appearance.clone());
+            let mut f =
+                Fixture::unfocused_widget_and_text(Box::new(field), FontManagerTextEngine::new());
+            input_surface_frame(&mut f, 0.010, 1.0);
+            let local = f.harness.local_fragment(f.owner).unwrap();
+            let peer = f.harness.local_fragment(f.peer).unwrap();
+            let nodes = input_surface_leaves(&local);
+            let gradient = nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::GradientRect(g) => Some(g),
+                    _ => None,
+                })
+                .unwrap();
+            let outer = nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::BorderRect(b) if b.rect == gradient.rect => Some(b),
+                    _ => None,
+                })
+                .unwrap();
+            let expected = if enabled {
+                appearance.border()
+            } else {
+                f.theme
+                    .input_chrome(ControlChromeState::Disabled)
+                    .chrome
+                    .border_color
+            };
+            assert_eq!(
+                outer.border_color,
+                crate::core::scene::Color::from(expected)
+            );
+            assert!(outer.z_index < TEXT_FIELD_TEXT_LAYER);
+            assert_eq!(f.field().text(), "abc");
+            assert_eq!(f.field().is_enabled(), enabled);
+            assert!(!f.field().needs_animation());
+            input_surface_frame(&mut f, 0.020, 1.0);
+            assert!(Arc::ptr_eq(
+                &local,
+                &f.harness.local_fragment(f.owner).unwrap()
+            ));
+            assert!(Arc::ptr_eq(
+                &peer,
+                &f.harness.local_fragment(f.peer).unwrap()
+            ));
+        }
+    }
+
+    #[test]
+    fn input_surface_appearance_zero_and_narrow_extents_do_not_invent_geometry() {
+        for scale in [1.0, 2.0] {
+            for width in [0.0, 1.0] {
+                let field =
+                    TextField::new().with_input_surface_appearance(selected_input_surface(64.0));
+                let mut f = Fixture::unfocused_widget_and_text(
+                    Box::new(field),
+                    FontManagerTextEngine::new(),
+                );
+                f.width = width;
+                input_surface_frame(&mut f, 0.010, scale);
+                let local = f.harness.local_fragment(f.owner).unwrap();
+                let nodes = input_surface_leaves(&local);
+                let gradient = nodes.iter().find_map(|node| match node {
+                    SceneNode::GradientRect(g) => Some(g),
+                    _ => None,
+                });
+                if width == 0.0 {
+                    assert!(gradient.is_none());
+                } else {
+                    let g = gradient.unwrap();
+                    assert_eq!(g.rect.width, width);
+                    assert_eq!(g.radius, width * 0.5);
+                }
+            }
         }
     }
 

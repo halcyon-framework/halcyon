@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Selected standalone TextField appearance (HAL012)** — Add a checked per-instance gradient surface, border, inner edge and radius through the ordinary TextField paint path. Preserve authored alpha, authoritative Focus/Capture cues, default control chrome, editing and the shared SpinBox/Slider surface.
+
 - **Cell-integrated editor chrome (HAL391)** — Reuse one qualified presentation role across ListView resident controls and PropertyEditor/TreeView edit sessions. Fill the exact cell allocation, retain normal editor content and popup behavior, and draw one cell-owned edge from current mount-qualified Focus/Capture and availability. Preserve standalone controls, factory signatures and editing/history semantics.
 
 - **TextField Unicode end-edit retargeting** — Keep P6 motion when complete shaped runs preserve the same bound prefix glyphs and positions while terminal kerning changes their advances. Preserve exact source verification and canonical snapping for an incompatible contextual retarget.
