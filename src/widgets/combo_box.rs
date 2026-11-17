@@ -3284,8 +3284,7 @@ mod text_z_order_tests {
         check_input_surface_appearance(false);
     }
 
-    #[test]
-    fn combo_input_surface_appearance_transparent_preserves_content_popup_and_capture() {
+    fn check_common_input_surface(face: crate::core::paint::Color, radius: f32) {
         use crate::core::event::{
             FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerDevice, WindowId,
         };
@@ -3305,11 +3304,11 @@ mod text_z_order_tests {
                 stops: vec![
                     ColorStop {
                         offset: 0.0,
-                        color: clear,
+                        color: face,
                     },
                     ColorStop {
                         offset: 1.0,
-                        color: clear,
+                        color: face,
                     },
                 ],
                 p0: (0.0, 0.0),
@@ -3321,7 +3320,7 @@ mod text_z_order_tests {
             clear,
             Color::from_hex(0x181A1C),
             Color::from_hex(0x454749),
-            0.0,
+            radius,
         )
         .unwrap();
         let commits = Rc::new(Cell::new(0));
@@ -3409,12 +3408,23 @@ mod text_z_order_tests {
         let check_content = |nodes: &[SceneNode], label: &str| {
             let leaves = surface_nodes(nodes);
             assert!(
-                !leaves.iter().any(|n| matches!(
-                    n,
-                    SceneNode::Rect(_) | SceneNode::RoundedRect(_) | SceneNode::GradientRect(_)
-                )),
-                "no surface, inner fill, separator or affordance paint"
+                !leaves
+                    .iter()
+                    .any(|n| matches!(n, SceneNode::Rect(_) | SceneNode::RoundedRect(_))),
+                "no internal fill, separator or separate affordance paint"
             );
+            let surfaces: Vec<_> = leaves
+                .iter()
+                .filter_map(|n| match n {
+                    SceneNode::GradientRect(g) => Some(g),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(surfaces.len(), if face.a > 0.0 { 1 } else { 0 });
+            for surface in surfaces {
+                assert!(surface.gradient.stops.iter().all(|stop| stop.color == face));
+            }
+            assert!(leaves.iter().all(|n| !matches!(n, SceneNode::BorderRect(b) if b.z_index != LAYER_FOCUS + 1 || b.fill_color.a != 0.0)), "only the authoritative exterior focus cue may remain");
             assert!(
                 leaves
                     .iter()
@@ -3435,6 +3445,18 @@ mod text_z_order_tests {
         let child = combo!().text_field.child;
         let local = harness.local_fragment(owner).unwrap();
         check_content(&local, "RU");
+        if face.a > 0.0 {
+            let nodes = surface_nodes(&local);
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| matches!(n, SceneNode::GradientRect(g) if g.rect == rect)),
+                "one dark face covers the complete common shell"
+            );
+            let r = radius.min(rect.width * 0.5).min(rect.height * 0.5);
+            assert!(r > 2.0);
+            assert!(nodes.iter().any(|n| matches!(n, SceneNode::Clip(c) if c.rect == rect && c.rounded.is_some_and(|corners| corners.tl == r && corners.tr == r && corners.bl == r && corners.br == r))), "the complete common face is rounded");
+        }
         assert!(!surface_nodes(&local).iter().any(|n| matches!(n, SceneNode::BorderRect(_)) || matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index != LAYER_CONTENT + 4)));
         router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
         frame!(0.005);
@@ -3474,6 +3496,16 @@ mod text_z_order_tests {
         check_content(&harness.local_fragment(owner).unwrap(), "EN");
         assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
         assert_eq!(combo!().text_field.child, child);
+    }
+
+    #[test]
+    fn combo_input_surface_appearance_transparent_preserves_content_popup_and_capture() {
+        check_common_input_surface(crate::core::paint::Color::TRANSPARENT, 0.0);
+    }
+
+    #[test]
+    fn combo_input_surface_appearance_common_dark_face_preserves_content_popup_and_capture() {
+        check_common_input_surface(crate::core::paint::Color::from_hex(0x202224), 14.0);
     }
 
     #[test]
