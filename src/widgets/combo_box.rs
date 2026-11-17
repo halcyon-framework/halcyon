@@ -323,6 +323,39 @@ impl PopupGeometry {
         )
     }
 
+    fn control_surface_clip(self, radius: f32, width: f32) -> (RectF, RoundedCorners) {
+        let control = self.corners(self.control, radius, width);
+        if self.control.x == self.popup.x && self.control.width == self.popup.width {
+            let popup = self.corners(self.popup, radius, width);
+            // A full-width attachment has one rounded outer silhouette. Clipping
+            // the bounded trigger primitive at its own rounded rect would apply
+            // inward AA to the internal join and reveal the underlying page.
+            if self.popup.y == self.control.bottom() {
+                return (
+                    RectF::new(
+                        self.control.x,
+                        self.control.y,
+                        self.control.width,
+                        self.popup.bottom() - self.control.y,
+                    ),
+                    RoundedCorners::new(control.tl, control.tr, popup.bl, popup.br),
+                );
+            }
+            if self.popup.bottom() == self.control.y {
+                return (
+                    RectF::new(
+                        self.control.x,
+                        self.popup.y,
+                        self.control.width,
+                        self.control.bottom() - self.popup.y,
+                    ),
+                    RoundedCorners::new(popup.tl, popup.tr, control.bl, control.br),
+                );
+            }
+        }
+        (self.control, control)
+    }
+
     /// One union boundary, partitioned only by the existing main/overlay clips.
     pub(super) fn outline(self, radius: f32, width: f32) -> Path {
         let corners: Vec<_> = self
@@ -1790,7 +1823,11 @@ impl Widget for ComboBox {
                 .iter()
                 .any(|stop| stop.color.a > 0.0)
             {
-                cx.scene.begin_clip(snapped, Some(surface_corners));
+                let (clip_rect, clip_corners) = joined.map_or(
+                    (snapped, surface_corners),
+                    |geometry| geometry.control_surface_clip(radius, edge_thick),
+                );
+                cx.scene.begin_clip(clip_rect, Some(clip_corners));
                 if matches!(
                     self.input_background_state(),
                     InputBgState::Default | InputBgState::Browsing

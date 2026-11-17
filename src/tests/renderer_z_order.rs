@@ -6199,6 +6199,21 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
                 && trigger_pixel(&focused_pixels)[0] > open_trigger[0],
             "Idle, Hover, closed Focus and Open must have independent real pixels"
         );
+        let join_y = (popup.y * scale).round() as u32;
+        for y in join_y - 2..join_y + 2 {
+            for x in ((rect.x + 2.0) * scale).ceil() as u32
+                ..((rect.right() - 2.0) * scale).floor() as u32
+            {
+                let actual = pixel_at(&open_pixels, width, x, y);
+                assert!(
+                    actual
+                        .iter()
+                        .zip(open_trigger)
+                        .all(|(a, b)| a.abs_diff(b) <= 1),
+                    "internal join must retain opaque material at DPR{scale}, ({x},{y}): {actual:?} vs {open_trigger:?}"
+                );
+            }
+        }
         for x in [popup.x + 0.5, popup.right() - 0.5] {
             let pixel = pixel_at(
                 &open_pixels,

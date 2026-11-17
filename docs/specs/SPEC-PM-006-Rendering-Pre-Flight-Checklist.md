@@ -140,6 +140,14 @@ showed unwanted filled ink from compound contours in the simple Path fill.
 Author that icon with supported simple-contour layers and test real interior
 pixels; do not infer an outline from nonempty bounds or total ink alone.
 
+### Mistake: soft-clipping an internal joined edge
+
+Rounded-clip inward antialiasing belongs to the exterior silhouette. A selected
+ComboBox clipped its trigger at the popup junction and exposed the page through
+two fading pixel rows despite identical opaque materials and absent borders.
+Use the existing joined outer geometry for that clip while keeping primitives
+and popup content bounded. Test junction rows, not only interior color samples.
+
 ---
 
 # 6. Enforcement
