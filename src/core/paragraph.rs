@@ -1108,14 +1108,6 @@ impl ParagraphLayoutEngine {
             } else {
                 0.0
             };
-            let start = run.range.start + range.start;
-            if text
-                .get(start..)
-                .and_then(|s| s.chars().next())
-                .is_some_and(|ch| ch == ' ' || ch == '\t')
-            {
-                soft = Some(run.range.start + range.end);
-            }
             if width - terminal_gap > available_width {
                 let at = soft?;
                 if at == run.range.end {
@@ -1125,6 +1117,17 @@ impl ParagraphLayoutEngine {
                     Self::slice_run(run, run.range.start..at),
                     Self::slice_run(run, at..run.range.end),
                 ));
+            }
+            // A soft boundary includes its separator's actual advance. Never
+            // select an overflowing separator: reshaping that over-wide prefix
+            // would otherwise force the separator onto a line of its own.
+            let start = run.range.start + range.start;
+            if text
+                .get(start..)
+                .and_then(|s| s.chars().next())
+                .is_some_and(|ch| ch == ' ' || ch == '\t')
+            {
+                soft = Some(run.range.start + range.end);
             }
         }
         None
@@ -1265,6 +1268,287 @@ mod tests {
     use crate::core::text_engine::TextEngine;
     use crate::platform::font_manager::FontWeight as FmFontWeight;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    const SOFT_WRAP_CASES: [(&str, f32, f32); 3] = [
+        ("Получите ранний доступ к платформе", 22.0, 270.0),
+        ("ИИ-арбитраж и маржа для дилеров", 17.0, 216.0),
+        (
+            "One platform bringing together vehicle listings from sellers across the EU. For dealers, importers, exporters and businesses.",
+            20.0,
+            296.0,
+        ),
+    ];
+
+    #[test]
+    fn paragraph_soft_wrap_catalog_keeps_spaces_with_content_and_source() {
+        let (fonts, font_id) = make_test_font_manager().expect("existing registered Inter asset");
+        let catalog = fonts.face_catalog();
+        let face = catalog.get(font_id).unwrap();
+        let parsed = ttf_parser::Face::parse(face.binding.data(), 0).unwrap();
+        let mut failures = Vec::new();
+        for (source, size, width) in SOFT_WRAP_CASES {
+            assert!(!source.contains('\n'));
+            let paragraph = Paragraph::new(source, TextStyle::default().with_size(size));
+            for scale in [1.0, 2.0] {
+                let unit = size / f32::from(parsed.units_per_em());
+                let ascent = f32::from(parsed.ascender()) * unit;
+                let descent = -f32::from(parsed.descender()) * unit;
+                let gap = f32::from(parsed.line_gap()) * unit;
+                let params = LayoutParams {
+                    max_width: width,
+                    scale,
+                    canonical_metrics: TextMetrics {
+                        ascent,
+                        descent,
+                        line_gap: gap,
+                        line_height: ascent + descent + gap,
+                    },
+                };
+                let lines = ParagraphLayoutEngine::try_layout_with_catalog(
+                    &paragraph, &catalog, font_id, &params,
+                )
+                .unwrap();
+                let describe = |lines: &[Line]| {
+                    lines
+                        .iter()
+                        .map(|line| {
+                            (
+                                line.runs
+                                    .iter()
+                                    .map(|run| &source[run.range.clone()])
+                                    .collect::<String>(),
+                                line.width,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let actual = describe(&lines);
+                if actual.iter().any(|(text, _)| text.trim().is_empty()) {
+                    failures.push(format!(
+                        "source={source:?}, scale={scale}, max={width}, lines={actual:?}"
+                    ));
+                }
+                assert_eq!(
+                    actual
+                        .iter()
+                        .map(|(text, _)| text.as_str())
+                        .collect::<String>(),
+                    source
+                );
+                let mut end = 0;
+                for line in &lines {
+                    assert!(line.width <= width);
+                    assert_eq!(line.height, ascent + descent);
+                    assert_eq!(line.baseline, ascent);
+                    for run in &line.runs {
+                        assert_eq!(run.range.start, end);
+                        assert_eq!(run.font_id, font_id);
+                        let shaped = face
+                            .shaper
+                            .shape_with_gap(
+                                &source[run.range.clone()],
+                                size,
+                                scale,
+                                run.style.cluster_gap,
+                            )
+                            .unwrap();
+                        assert_eq!(run.width, shaped.width);
+                        assert_eq!(run.glyphs.len(), shaped.glyphs.len());
+                        for (actual, expected) in run.glyphs.iter().zip(&shaped.glyphs) {
+                            assert_ne!(actual.glyph_id, 0);
+                            assert_eq!(actual.glyph_id, expected.glyph_id);
+                            assert_eq!(actual.cluster, expected.cluster);
+                            assert_eq!(actual.advance, expected.advance_phys / scale);
+                        }
+                        end = run.range.end;
+                    }
+                }
+                assert_eq!(end, source.len());
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn paragraph_soft_wrap_preserves_real_hard_break_empty_lines() {
+        let (fonts, font_id) = make_test_font_manager().expect("existing registered Inter asset");
+        let catalog = fonts.face_catalog();
+        let mut engine =
+            FontManagerTextEngine::with_face_catalog(catalog.clone(), font_id).unwrap();
+        for scale in [1.0, 2.0] {
+            engine.set_scale(scale);
+            for (source, expected) in [
+                (
+                    "\nПолучите ранний доступ к платформе\n\nTail\n",
+                    vec!["", "Получите ранний ", "доступ к платформе", "", "Tail", ""],
+                ),
+                ("a\n \nb\n\n", vec!["a", " ", "b", "", ""]),
+            ] {
+                let params = LayoutParams {
+                    max_width: 270.0,
+                    scale,
+                    canonical_metrics: engine.metrics("", 22.0),
+                };
+                let paragraph = Paragraph::new(source, TextStyle::default().with_size(22.0));
+                let lines = ParagraphLayoutEngine::try_layout_with_catalog(
+                    &paragraph, &catalog, font_id, &params,
+                )
+                .unwrap();
+                let actual: Vec<_> = lines
+                    .iter()
+                    .map(|line| {
+                        line.runs
+                            .iter()
+                            .map(|run| &source[run.range.clone()])
+                            .collect::<String>()
+                    })
+                    .collect();
+                assert_eq!(actual, expected);
+                let mut covered = vec![false; source.len()];
+                for line in &lines {
+                    assert_eq!(
+                        line.height,
+                        params.canonical_metrics.ascent + params.canonical_metrics.descent
+                    );
+                    assert_eq!(line.baseline, params.canonical_metrics.ascent);
+                    assert!(line.width <= params.max_width);
+                    for run in &line.runs {
+                        for byte in &mut covered[run.range.clone()] {
+                            assert!(!*byte, "no duplicate source span");
+                            *byte = true;
+                        }
+                    }
+                }
+                for (covered, byte) in covered.into_iter().zip(source.bytes()) {
+                    assert_eq!(covered, byte != b'\n');
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn paragraph_soft_wrap_reaches_textblock_scene_at_exact_measured_height() {
+        use crate::core::animation::Timeline;
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::core::icon::IconRegistry;
+        use crate::core::layout::Constraints;
+        use crate::core::layout_transition::InterpolatedVisualRects;
+        use crate::core::math::RectF;
+        use crate::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard};
+        use crate::core::scene::{SceneBuilder, SceneNode};
+        use crate::core::theme::Theme;
+        use crate::core::widget::{LayoutContext, PaintContext, Widget};
+        use crate::core::widget_tree::WidgetTree;
+        use crate::widgets::text_block::TextBlock;
+
+        let (fonts, font_id) = make_test_font_manager().expect("existing registered Inter asset");
+        let catalog = fonts.face_catalog();
+        for scale in [1.0, 2.0] {
+            for (source, size, width) in SOFT_WRAP_CASES {
+                let mut engine =
+                    FontManagerTextEngine::with_face_catalog(catalog.clone(), font_id).unwrap();
+                engine.set_scale(scale);
+                let mut block = TextBlock::new(source).with_size(size);
+                let mut tree = WidgetTree::new();
+                let theme = Theme::dark();
+                let measured = {
+                    let _layout = LayoutAuthorityGuard::enter();
+                    block
+                        .layout(
+                            &mut LayoutContext::new(&mut tree, &mut engine, &theme),
+                            Constraints::new(0.0, width, 0.0, f32::INFINITY),
+                            &[],
+                        )
+                        .size
+                };
+                let params = LayoutParams {
+                    max_width: width,
+                    scale: 1.0,
+                    canonical_metrics: engine.metrics("", size),
+                };
+                let paragraph = Paragraph::new(source, TextStyle::default().with_size(size));
+                let lines = ParagraphLayoutEngine::try_layout_with_catalog(
+                    &paragraph, &catalog, font_id, &params,
+                )
+                .unwrap();
+                assert!(lines.len() > 1);
+                assert_eq!(measured.width, width);
+                assert_eq!(
+                    measured.height,
+                    lines.iter().map(|line| line.height).sum::<f32>()
+                );
+                let first_line = lines[0]
+                    .runs
+                    .iter()
+                    .map(|run| &source[run.range.clone()])
+                    .collect::<String>();
+                for (height, expected) in [
+                    (measured.height, source),
+                    (lines[0].height, first_line.as_str()),
+                    (0.0, ""),
+                ] {
+                    let icons = IconRegistry::new(&[]);
+                    let timeline = Timeline::default();
+                    let transitions = InterpolatedVisualRects::default();
+                    let mut scene = SceneBuilder::with_scale_factor(scale);
+                    let mut overlays = Vec::new();
+                    let mut tooltips = Vec::new();
+                    {
+                        let _paint = PaintAuthorityGuard::enter();
+                        block.paint(
+                            &mut PaintContext::new(
+                                &tree,
+                                &mut scene,
+                                &theme,
+                                &mut engine,
+                                &icons,
+                                0,
+                                &timeline,
+                                &transitions,
+                                &mut overlays,
+                                &mut tooltips,
+                                scale,
+                                None,
+                                KeyboardAuthorityMode::Navigation,
+                            ),
+                            RectF::new(7.25, 3.5, measured.width, height),
+                            &[],
+                        );
+                    }
+                    let nodes: Vec<_> = scene
+                        .build()
+                        .root
+                        .into_iter()
+                        .filter_map(|node| match node {
+                            SceneNode::Text(text) => Some(text),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(
+                        nodes
+                            .iter()
+                            .map(|node| node.text.as_str())
+                            .collect::<String>(),
+                        expected,
+                        "complete real TextBlock output at scale={scale}, height={height}"
+                    );
+                    assert!(nodes.iter().all(|node| !node.text.trim().is_empty()));
+                    assert!(nodes.iter().all(|node| {
+                        node.binding.as_ref().unwrap().face().font_id() == font_id
+                    }));
+                    let mut line_top = 0.0;
+                    for (line, node) in lines.iter().zip(&nodes) {
+                        let shaped = engine.shape(&node.text, size);
+                        assert_eq!(
+                            node.position.y,
+                            3.5 + line_top + line.baseline - shaped.ascent
+                        );
+                        line_top += line.height;
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn ui_typography_wrapped_line_has_no_terminal_gap() {
