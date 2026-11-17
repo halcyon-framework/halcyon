@@ -319,12 +319,29 @@ fn def_globe() -> IconDefinition {
 }
 
 fn def_mail() -> IconDefinition {
+    // Keep each layer a simple contour: the current fill path does not carry holes.
     IconBuilder::new(24.0)
-        .polygon(&[(3.0, 5.0), (21.0, 5.0), (21.0, 19.0), (3.0, 19.0)])
-        // Opposite winding leaves the envelope interior transparent.
-        .polygon(&[(4.5, 6.5), (4.5, 17.5), (19.5, 17.5), (19.5, 6.5)])
+        .polygon(&[
+            (3.0, 5.0),
+            (4.5, 5.0),
+            (4.5, 17.5),
+            (19.5, 17.5),
+            (19.5, 5.0),
+            (21.0, 5.0),
+            (21.0, 19.0),
+            (3.0, 19.0),
+        ])
         .layer(LayerRole::Base)
-        .polyline(&[(3.5, 6.0), (12.0, 12.5), (20.5, 6.0)], 1.5)
+        .rect(4.5, 5.0, 15.0, 1.5)
+        .layer(LayerRole::Base)
+        .polygon(&[
+            (4.5, 6.5),
+            (12.0, 12.0),
+            (19.5, 6.5),
+            (19.5, 8.25),
+            (12.0, 13.75),
+            (4.5, 8.25),
+        ])
         .build(IconId::MAIL, "mail", IconRole::Entity, IconRenderMode::Fill)
 }
 

@@ -132,6 +132,14 @@ Do not encode a popup or widget surface as `TextBackgroundSpan` merely because
 the content contains text. Paint the panel with its owner-correct primitive and
 use strict Z.
 
+### Mistake: assuming icon fill metadata creates a cutout
+
+An inner polygon is not an eraser unless the active primitive's tessellation
+actually consumes its contour and fill-rule semantics. The MAIL regression
+showed unwanted filled ink from compound contours in the simple Path fill.
+Author that icon with supported simple-contour layers and test real interior
+pixels; do not infer an outline from nonempty bounds or total ink alone.
+
 ---
 
 # 6. Enforcement

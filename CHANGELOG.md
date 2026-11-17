@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Mail outline geometry** — Draw the native envelope with supported simple contours, keeping its interior clear at 1×/2× and the real TextField caret separate. Preserve IconId::MAIL and the existing leading-icon API.
+
 - **Selected ComboBox perimeter and popup corners** — Admit explicitly transparent Focus/Capture borders per instance, retaining distinct truthful cues on the existing caret. Clip row and match fills through native rounded primitives instead of rectangular text backgrounds; preserve default chrome, popup width and resolver behavior.
 
 - **Mail input icon** — Register the reusable native `IconId::MAIL` envelope for the genuine in-field TextField adornment; retain every existing icon identity.

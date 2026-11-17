@@ -5189,6 +5189,197 @@ fn surface_material_gradient_respects_current_rounded_clip_in_main_and_overlay()
 
 #[cfg(target_os = "macos")]
 #[test]
+fn mail_outline_real_textfield_metal_1x_2x() {
+    use crate::core::event::{InteractionDomains, KeyboardAuthorityMode};
+    use crate::widgets::text_field::TextField;
+
+    fn carets(nodes: &[SceneNode], out: &mut Vec<RectF>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(n) => out.extend(n.backgrounds.iter().map(|span| {
+                    RectF::new(
+                        n.position.x + span.x_offset,
+                        n.position.y + span.y_offset,
+                        span.width,
+                        span.height,
+                    )
+                })),
+                SceneNode::Clip(n) => carets(&n.children, out),
+                SceneNode::RetainedFragment(n) => carets(&n.children, out),
+                _ => {}
+            }
+        }
+    }
+    let directory = std::path::PathBuf::from(format!(
+        "target/evidence/mail-outline/metal-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    for scale in [1.0_f32, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(256, 64, scale).unwrap();
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        renderer.text_engine_mut().set_scale(scale);
+        let theme = Theme::dark();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(
+                TextField::new()
+                    .with_placeholder("Your email")
+                    .with_leading_icon(IconId::MAIL),
+            ),
+            None,
+            0,
+        );
+        let owner = tree.node(root).unwrap().id;
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let target = renderer.custom_render_target_snapshot(surface).unwrap();
+        macro_rules! frame {
+            () => {
+                harness.frame_with_optional_custom_render_target(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(256.0, 64.0)),
+                    &theme,
+                    renderer.text_engine_mut(),
+                    &builtin_registry(),
+                    Some(target),
+                    Some((&domains, WindowId::PRIMARY)),
+                )
+            };
+        }
+        frame!();
+        let rect = tree.get_absolute_paint_rect(root).unwrap();
+        let size = theme.typography.input_font_size;
+        let left = crate::core::math::snap_to_physical(
+            rect.x + theme.geometry.text_field.padding_x,
+            scale,
+        );
+        let top = crate::core::math::snap_to_physical(rect.y + (rect.height - size) * 0.5, scale);
+        let icon_center = Point::new(left + size * 0.5, top + size * 0.5);
+        assert_eq!(
+            tree.hit_test(icon_center.x, icon_center.y)
+                .unwrap()
+                .widget_id,
+            owner
+        );
+        for event in [
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: icon_center,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: icon_center,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+        ] {
+            router.route_input_event(
+                &mut tree,
+                event,
+                Some(root),
+                renderer.text_engine_mut(),
+                Some(harness.animation_context()),
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+        }
+        harness.advance_transition_time(0.010);
+        let frame = frame!();
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        let mut caret = Vec::new();
+        carets(&frame.scene_root, &mut caret);
+        assert_eq!(caret.len(), 1, "one genuine caret in the empty field");
+        assert!(
+            caret[0].x >= left + size + theme.geometry.text_field.padding_x - 1.0 / scale,
+            "MAIL must not touch the real text viewport/caret: {caret:?}"
+        );
+        let pixels = render_scene_at_scale(
+            &mut renderer,
+            &compositor,
+            surface,
+            control_order_scene(&frame),
+            scale,
+        );
+        let width = (256.0 * scale) as u32;
+        let mut ppm = format!("P6\n{width} {}\n255\n", (64.0 * scale) as u32).into_bytes();
+        for pixel in pixels.chunks_exact(4) {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
+        std::fs::write(directory.join(format!("captured-{scale}.ppm")), ppm).unwrap();
+        let sample = |x: f32, y: f32| {
+            pixel_at(
+                &pixels,
+                width,
+                ((left + x * size / 24.0) * scale) as u32,
+                ((top + y * size / 24.0) * scale) as u32,
+            )
+        };
+        for (x, y) in [(7.5, 15.0), (12.0, 16.0), (16.5, 15.0), (12.0, 8.0)] {
+            let actual = sample(x, y);
+            let expected = pixel_at(
+                &pixels,
+                width,
+                ((rect.right() - 10.0) * scale) as u32,
+                ((top + y * size / 24.0) * scale) as u32,
+            );
+            assert!(
+                actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2),
+                "MAIL interior is filled at ({x},{y}), DPR{scale}: actual={actual:?} face={expected:?}; captures={directory:?}"
+            );
+        }
+        for (x0, y0, x1, y1) in [
+            (3.0, 7.0, 5.0, 17.0),
+            (19.0, 7.0, 21.0, 17.0),
+            (5.0, 17.0, 19.0, 19.0),
+            (7.0, 8.0, 17.0, 14.0),
+        ] {
+            let mut ink = 0;
+            for y in ((top + y0 * size / 24.0) * scale).floor() as u32
+                ..((top + y1 * size / 24.0) * scale).ceil() as u32
+            {
+                for x in ((left + x0 * size / 24.0) * scale).floor() as u32
+                    ..((left + x1 * size / 24.0) * scale).ceil() as u32
+                {
+                    ink += usize::from(pixel_at(&pixels, width, x, y)[0] > 180);
+                }
+            }
+            assert!(
+                ink > 0,
+                "missing frame/flap ink at DPR{scale}, region ({x0},{y0},{x1},{y1})"
+            );
+        }
+        let caret_pixel = pixel_at(
+            &pixels,
+            width,
+            (caret[0].x * scale).round() as u32,
+            ((caret[0].y + caret[0].height * 0.5) * scale).round() as u32,
+        );
+        assert!(
+            caret_pixel[0] > 180,
+            "the original separate caret must remain visible"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn input_adornment_states_and_icons_real_metal_1x_2x() {
     use crate::core::appearance::InputSurfaceAppearance;
     use crate::core::event::{InteractionDomains, PointerButtonsState};
