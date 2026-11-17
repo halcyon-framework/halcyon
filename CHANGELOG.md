@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Transparent selected ComboBox** — Omit explicitly transparent surface, border, inner edge and affordance paints per instance. Keep real content, popup, selection and authoritative Focus/Capture cues; preserve ordinary defaults.
+
 - **Selected ComboBox surface and leading icon (HAL012/HAL201)** — Consume the checked input surface for the real gradient shell, affordance and popup; reserve a normal leading icon inside the same control, including the built-in globe. Preserve default chrome, resolver commits, real editor delegation and framework Focus/Capture.
 
 - **Selected standalone TextField appearance (HAL012)** — Add a checked per-instance gradient surface, border, inner edge and radius through the ordinary TextField paint path. Preserve authored alpha, authoritative Focus/Capture cues, default control chrome, editing and the shared SpinBox/Slider surface.

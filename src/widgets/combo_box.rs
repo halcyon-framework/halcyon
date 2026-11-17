@@ -564,6 +564,8 @@ impl ComboBox {
     /// Select a checked surface for this ComboBox and its existing popup.
     /// Actual Focus/Capture cues and cell-owned exterior chrome remain authoritative.
     /// Omitting this value preserves the ordinary theme paint path.
+    /// Fully transparent surface stops, border, inner edge and affordance omit
+    /// those decorative paints; the label, icon, caret, popup and active cue remain.
     pub fn with_input_surface_appearance(mut self, value: InputSurfaceAppearance) -> Self {
         self.input_surface_appearance = Some(value);
         self
@@ -1757,49 +1759,61 @@ impl Widget for ComboBox {
             } else {
                 LAYER_CONTENT + 4
             };
-            cx.scene.begin_clip(snapped, Some(surface_corners));
-            if matches!(
-                self.input_background_state(),
-                InputBgState::Default | InputBgState::Browsing
-            ) {
-                cx.scene.push_gradient_rect(
-                    snapped,
-                    0.0,
-                    value.surface().definition(),
-                    LAYER_CONTENT,
-                    cx.scene_key,
-                );
-            } else {
-                // Validation/loading feedback retains its original semantic fill.
-                cx.scene
-                    .push_rect(snapped, bg_color, LAYER_CONTENT, cx.scene_key);
+            if value
+                .surface()
+                .definition()
+                .stops
+                .iter()
+                .any(|stop| stop.color.a > 0.0)
+            {
+                cx.scene.begin_clip(snapped, Some(surface_corners));
+                if matches!(
+                    self.input_background_state(),
+                    InputBgState::Default | InputBgState::Browsing
+                ) {
+                    cx.scene.push_gradient_rect(
+                        snapped,
+                        0.0,
+                        value.surface().definition(),
+                        LAYER_CONTENT,
+                        cx.scene_key,
+                    );
+                } else {
+                    // A present surface retains validation/loading feedback.
+                    cx.scene
+                        .push_rect(snapped, bg_color, LAYER_CONTENT, cx.scene_key);
+                }
+                cx.scene.end_clip();
             }
-            cx.scene.end_clip();
             if let Some(geometry) = joined {
                 cx.scene.begin_clip(snapped, None);
-                cx.scene.push_stroked_path(
-                    geometry.outline(radius, edge_thick * 2.0 + one_px),
-                    StrokeParams {
-                        width: one_px.min(bh),
-                        ..Default::default()
-                    },
-                    value.inner_edge(),
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-                cx.scene.push_stroked_path(
-                    geometry.outline(radius, edge_thick),
-                    StrokeParams {
-                        width: edge_thick.min(geometry.popup.height),
-                        ..Default::default()
-                    },
-                    border,
-                    border_layer,
-                    None,
-                );
-                if let Some(divider) = geometry.input_divider(edge_thick, one_px) {
-                    cx.scene
-                        .push_rect(divider, value.inner_edge(), LAYER_CONTENT + 1, None);
+                if value.inner_edge().a > 0.0 {
+                    cx.scene.push_stroked_path(
+                        geometry.outline(radius, edge_thick * 2.0 + one_px),
+                        StrokeParams {
+                            width: one_px.min(bh),
+                            ..Default::default()
+                        },
+                        value.inner_edge(),
+                        LAYER_CONTENT + 1,
+                        None,
+                    );
+                    if let Some(divider) = geometry.input_divider(edge_thick, one_px) {
+                        cx.scene
+                            .push_rect(divider, value.inner_edge(), LAYER_CONTENT + 1, None);
+                    }
+                }
+                if border.a > 0.0 {
+                    cx.scene.push_stroked_path(
+                        geometry.outline(radius, edge_thick),
+                        StrokeParams {
+                            width: edge_thick.min(geometry.popup.height),
+                            ..Default::default()
+                        },
+                        border,
+                        border_layer,
+                        None,
+                    );
                 }
                 cx.scene.end_clip();
             } else {
@@ -1809,22 +1823,26 @@ impl Widget for ComboBox {
                     (bw - edge_thick * 2.0).max(0.0),
                     (bh - edge_thick * 2.0).max(0.0),
                 );
-                cx.scene.push_border_rounded_rect(
-                    inner,
-                    value.inner_edge(),
-                    one_px,
-                    RoundedCorners::uniform((radius - edge_thick).max(0.0)),
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-                cx.scene.push_border_rounded_rect(
-                    snapped,
-                    border,
-                    edge_thick,
-                    RoundedCorners::uniform(radius),
-                    border_layer,
-                    None,
-                );
+                if value.inner_edge().a > 0.0 {
+                    cx.scene.push_border_rounded_rect(
+                        inner,
+                        value.inner_edge(),
+                        one_px,
+                        RoundedCorners::uniform((radius - edge_thick).max(0.0)),
+                        LAYER_CONTENT + 1,
+                        None,
+                    );
+                }
+                if border.a > 0.0 {
+                    cx.scene.push_border_rounded_rect(
+                        snapped,
+                        border,
+                        edge_thick,
+                        RoundedCorners::uniform(radius),
+                        border_layer,
+                        None,
+                    );
+                }
             }
         } else if let Some(geometry) = joined {
             cx.scene.begin_clip(snapped, None);
@@ -1901,22 +1919,24 @@ impl Widget for ComboBox {
             (bh - 2.0 * inset).max(0.0),
         );
         if let Some(value) = selected {
-            let inner = RectF::new(
-                bx + inset,
-                by + inset,
-                (bw - inset * 2.0).max(0.0),
-                (bh - inset * 2.0).max(0.0),
-            );
-            let corners = RoundedCorners {
-                tl: (surface_corners.tl - inset).max(0.0),
-                tr: (surface_corners.tr - inset).max(0.0),
-                bl: (surface_corners.bl - inset).max(0.0),
-                br: (surface_corners.br - inset).max(0.0),
-            };
-            cx.scene.begin_clip(inner, Some(corners));
-            cx.scene
-                .push_rect(affordance, value.affordance(), LAYER_CONTENT + 3, None);
-            cx.scene.end_clip();
+            if value.affordance().a > 0.0 {
+                let inner = RectF::new(
+                    bx + inset,
+                    by + inset,
+                    (bw - inset * 2.0).max(0.0),
+                    (bh - inset * 2.0).max(0.0),
+                );
+                let corners = RoundedCorners {
+                    tl: (surface_corners.tl - inset).max(0.0),
+                    tr: (surface_corners.tr - inset).max(0.0),
+                    bl: (surface_corners.bl - inset).max(0.0),
+                    br: (surface_corners.br - inset).max(0.0),
+                };
+                cx.scene.begin_clip(inner, Some(corners));
+                cx.scene
+                    .push_rect(affordance, value.affordance(), LAYER_CONTENT + 3, None);
+                cx.scene.end_clip();
+            }
         } else {
             // Clip the supported uniform rounding to keep the joined left seam flush.
             cx.scene.begin_clip(affordance, None);
@@ -2036,13 +2056,16 @@ impl Widget for ComboBox {
         let sep_inset = edge_thick + 2.0 * one_px;
         let sep_top = by + sep_inset;
         let sep_bottom = bb - sep_inset;
-        cx.scene.push_rounded_rect(
-            RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
-            selected.map_or(style.inner_edge, InputSurfaceAppearance::inner_edge),
-            RoundedCorners::uniform(0.5),
-            affordance_layer,
-            None,
-        );
+        let separator = selected.map_or(style.inner_edge, InputSurfaceAppearance::inner_edge);
+        if selected.is_none() || separator.a > 0.0 {
+            cx.scene.push_rounded_rect(
+                RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
+                separator,
+                RoundedCorners::uniform(0.5),
+                affordance_layer,
+                None,
+            );
+        }
 
         // 4. Affordance indicator (rect-drawn for pixel-perfect centering)
         let aff_rect = RectF {
@@ -3259,6 +3282,198 @@ mod text_z_order_tests {
     #[test]
     fn combo_input_surface_appearance_absent_preserves_standard_control() {
         check_input_surface_appearance(false);
+    }
+
+    #[test]
+    fn combo_input_surface_appearance_transparent_preserves_content_popup_and_capture() {
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerDevice, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::icons::builtin_registry;
+        use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
+        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
+        use crate::renderer::pixel_coverage::PhysicalExtent;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::flex::Flex;
+        use std::{rc::Rc, time::Instant};
+
+        let clear = Color::TRANSPARENT;
+        let appearance = InputSurfaceAppearance::try_new(
+            SurfaceGradient::new(GradientDef {
+                kind: GradientKind::Linear,
+                stops: vec![
+                    ColorStop {
+                        offset: 0.0,
+                        color: clear,
+                    },
+                    ColorStop {
+                        offset: 1.0,
+                        color: clear,
+                    },
+                ],
+                p0: (0.0, 0.0),
+                p1: (0.0, 1.0),
+            })
+            .unwrap(),
+            clear,
+            clear,
+            clear,
+            Color::from_hex(0x181A1C),
+            Color::from_hex(0x454749),
+            0.0,
+        )
+        .unwrap();
+        let commits = Rc::new(Cell::new(0));
+        let count = commits.clone();
+        let mut combo = ComboBox::simple(vec!["RU".into(), "EN".into()])
+            .with_input_surface_appearance(appearance)
+            .with_leading_icon(IconId::GLOBE);
+        combo.set_input_text("RU".into()).unwrap();
+        combo.set_text_input_enabled(false);
+        combo.set_on_committed(move |_| count.set(count.get() + 1));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let node = tree.add_child(root, Box::new(combo), None, 0);
+        let owner = tree.node(node).unwrap().id;
+        let mut engine = FontManagerTextEngine::new();
+        engine.set_scale(2.0);
+        let mut harness = RetainedSceneTestHarness::new();
+        let theme = Theme::dark();
+        let icons = builtin_registry();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let target = CustomRenderTargetSnapshot::new(
+            crate::compositor::SurfaceId::test_id(1),
+            PhysicalExtent::new(240, 560),
+            2.0,
+        )
+        .unwrap();
+        macro_rules! frame {
+            ($time:expr) => {{
+                harness.advance_transition_time($time);
+                harness.frame_with_optional_custom_render_target(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(120.0, 280.0)),
+                    &theme,
+                    &mut engine,
+                    &icons,
+                    Some(target),
+                    Some((&domains, WindowId::PRIMARY)),
+                )
+            }};
+        }
+        macro_rules! combo {
+            () => {
+                tree.node(node)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<ComboBox>()
+                    .unwrap()
+            };
+        }
+        macro_rules! click {
+            ($pos:expr) => {
+                for event in [
+                    FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos: $pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    },
+                    FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos: $pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    },
+                ] {
+                    router.route_input_event(
+                        &mut tree,
+                        event,
+                        Some(root),
+                        &mut engine,
+                        Some(harness.animation_context()),
+                        domains.primary_state_mut(),
+                        &mut bindings,
+                    );
+                }
+            };
+        }
+        let check_content = |nodes: &[SceneNode], label: &str| {
+            let leaves = surface_nodes(nodes);
+            assert!(
+                !leaves.iter().any(|n| matches!(
+                    n,
+                    SceneNode::Rect(_) | SceneNode::RoundedRect(_) | SceneNode::GradientRect(_)
+                )),
+                "no surface, inner fill, separator or affordance paint"
+            );
+            assert!(
+                leaves
+                    .iter()
+                    .any(|n| matches!(n, SceneNode::Text(t) if t.text == label))
+            );
+            assert_eq!(
+                leaves
+                    .iter()
+                    .filter(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke))
+                    .count(),
+                icons.get(IconId::GLOBE).unwrap().layers.len(),
+                "only the real globe contributes filled paths"
+            );
+            assert!(leaves.iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_CONTENT + 4)), "real caret remains");
+        };
+        frame!(0.0);
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
+        let child = combo!().text_field.child;
+        let local = harness.local_fragment(owner).unwrap();
+        check_content(&local, "RU");
+        assert!(!surface_nodes(&local).iter().any(|n| matches!(n, SceneNode::BorderRect(_)) || matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index != LAYER_CONTENT + 4)));
+        router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+        frame!(0.005);
+        let focused = harness.local_fragment(owner).unwrap();
+        check_content(&focused, "RU");
+        assert!(surface_nodes(&focused).iter().any(|n| matches!(n, SceneNode::BorderRect(b) if b.z_index == LAYER_FOCUS + 1 && b.border_color == theme.input_chrome(ControlChromeState::Focused).chrome.border_color.into())));
+        let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
+        click!(arrow);
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        frame!(0.010);
+        frame!(0.060);
+        let captured = harness.local_fragment(owner).unwrap();
+        check_content(&captured, "RU");
+        assert!(surface_nodes(&captured).iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_FOCUS + 1 && p.color == theme.input_chrome(ControlChromeState::Captured).chrome.border_color.into())));
+        let popup = combo!().popup_local_rect.get();
+        assert_eq!(popup.y, rect.height);
+        let overlay = harness.overlay_fragment(owner).unwrap();
+        let popup_nodes = surface_nodes(&overlay);
+        assert!(
+            popup_nodes
+                .iter()
+                .any(|n| matches!(n, SceneNode::Text(t) if t.text == "EN"))
+        );
+        assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == POPUP_SURFACE_LAYER && p.color == Color::from_hex(0x181A1C).into())));
+        click!(Point::new(
+            rect.x + popup.x + 15.0,
+            rect.y + popup.y + ROW_HEIGHT * 1.5
+        ));
+        assert_eq!(combo!().input_text(), "EN");
+        assert_eq!(commits.get(), 1);
+        assert!(!combo!().popup_open.get());
+        frame!(0.100);
+        frame!(0.150);
+        check_content(&harness.local_fragment(owner).unwrap(), "EN");
+        assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
+        assert_eq!(combo!().text_field.child, child);
     }
 
     #[test]
