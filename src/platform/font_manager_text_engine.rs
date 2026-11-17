@@ -19,8 +19,9 @@ use crate::core::text_engine::{
     TextMetrics, bound_glyph_run,
 };
 use crate::core::text_shaper::TextShaper;
-use crate::platform::font_manager::FontFaceCatalog;
-use crate::platform::font_manager::FontWeight;
+use crate::platform::font_manager::{
+    FontAsset, FontFaceCatalog, FontLoadError, FontManager, FontWeight,
+};
 use crate::platform::system_font_provider;
 use crate::renderer::glyph_atlas::GlyphKey;
 use std::collections::{HashMap, VecDeque};
@@ -319,8 +320,27 @@ impl FontManagerTextEngine {
         // Compute font_id using generic compute_font_id (SPEC-HAL-103 Stage 2)
         let font_id = compute_font_id(&identity, &font_data);
 
+        let mut manager = FontManager::new();
+        let registered = manager
+            .register_font_asset(FontAsset {
+                family_name: identity.family_name.clone(),
+                weight: identity.weight,
+                italic: identity.italic,
+                data: font_data.clone(),
+            })
+            .expect("embedded Regular face must be admitted");
+        assert_eq!(
+            registered, font_id,
+            "embedded Regular identity remains unchanged"
+        );
+        for descriptor in system_font_provider::load_legacy_embedded_inter_styles() {
+            manager
+                .load_font_memory(descriptor.data, Some(descriptor.family_name))
+                .expect("embedded style face must be admitted");
+        }
+
         Self {
-            catalog: Self::catalog_for(font_data.clone(), &identity),
+            catalog: manager.face_catalog(),
             shaper,
             font_data,
             units_per_em,
@@ -377,6 +397,26 @@ impl FontManagerTextEngine {
 
         // 2. Fallback — legacy Inter
         Self::new()
+    }
+
+    /// Preserve every admitted bootstrap face when constructing the renderer's
+    /// existing manager. Copying only the primary face silently loses styles.
+    pub(crate) fn bootstrap_font_manager(&self) -> Result<FontManager, FontLoadError> {
+        let mut manager = FontManager::new();
+        for face in self.catalog.faces() {
+            let id = manager.register_font_asset(FontAsset {
+                family_name: face.binding.family_name().to_string(),
+                weight: face.binding.weight(),
+                italic: face.binding.italic(),
+                data: face.binding.data().clone(),
+            })?;
+            assert_eq!(
+                id,
+                face.binding.font_id(),
+                "bootstrap face identity remains unchanged"
+            );
+        }
+        Ok(manager)
     }
 
     /// Extract PostScript name from font data.
@@ -747,6 +787,98 @@ mod tests {
     use super::*;
     use crate::core::scene::{SceneBuilder, SceneNode};
     use crate::platform::font_manager::FontManager;
+
+    #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
+    #[test]
+    fn wasm_font_bootstrap_resolves_real_weight_and_slant() {
+        use crate::platform::backend_text_engine::BackendTextEngine;
+        use crate::platform::native_font_backend::NativeFontBackend;
+        #[cfg(target_arch = "wasm32")]
+        use crate::platform::native_font_backend_glyphon::GlyphonBackend as BootstrapRasterizer;
+        #[cfg(target_os = "macos")]
+        use crate::platform::native_font_backend_coretext::CoreTextBackend as BootstrapRasterizer;
+
+        // WASM has no OS font discovery. Native execution qualifies that same
+        // ordinary embedded fallback, without substituting fonts or a renderer.
+        #[cfg(target_arch = "wasm32")]
+        let mut bootstrap = FontManagerTextEngine::new_with_system_ui();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut bootstrap = FontManagerTextEngine::new();
+        let legacy = system_font_provider::load_legacy_embedded_inter();
+        assert_eq!(bootstrap.font_data().as_slice(), legacy.data.as_slice());
+        assert_eq!(
+            bootstrap.font_id(),
+            compute_font_id(bootstrap.identity(), &legacy.data)
+        );
+
+        // This is the exact manager handoff used by WgpuRenderer bootstrap.
+        let manager = bootstrap.bootstrap_font_manager().unwrap();
+        let catalog = manager.face_catalog();
+        assert_eq!(catalog.faces().count(), 4);
+        let backend =
+            BootstrapRasterizer::from_font_data(bootstrap.font_data().clone(), bootstrap.font_id())
+                .unwrap();
+        let mut engine = BackendTextEngine::new(backend);
+        engine.set_shaper(
+            Arc::new(TextShaper::from_data(legacy.data.clone()).unwrap()),
+            bootstrap.font_id(),
+        );
+        engine.admit_face_catalog(catalog).unwrap();
+
+        let caption = "AV Получить доступ";
+        let mut original =
+            FontManagerTextEngine::with_font_id(legacy.data, bootstrap.font_id()).unwrap();
+        let original_regular = original.shape(caption, 24.0);
+        let current_regular = bootstrap.shape(caption, 24.0);
+        assert_eq!(original_regular.width, current_regular.width);
+        assert_eq!(original_regular.height, current_regular.height);
+        let mut ids = std::collections::HashSet::new();
+        let mut bitmaps = Vec::new();
+        for (weight, italic) in [
+            (FontWeight::Regular, false),
+            (FontWeight::Bold, false),
+            (FontWeight::Regular, true),
+            (FontWeight::Bold, true),
+        ] {
+            let style = TextStyle {
+                font_size: 24.0,
+                weight,
+                italic,
+                ..TextStyle::default()
+            };
+            let resolved = engine.resolve_text_style(&style).unwrap();
+            let face = resolved.binding.face();
+            assert_eq!(face.weight(), weight);
+            assert_eq!(face.italic(), italic);
+            let parsed = ttf_parser::Face::parse(face.data(), 0).unwrap();
+            assert_eq!(parsed.weight().to_number(), weight.to_value());
+            assert_eq!(parsed.is_italic(), italic);
+            assert!(
+                ids.insert(face.font_id()),
+                "real faces have distinct identities"
+            );
+            if weight == FontWeight::Regular && !italic {
+                assert_eq!(face.font_id(), bootstrap.font_id());
+                assert_eq!(face.data().as_slice(), bootstrap.font_data().as_slice());
+            }
+            let run = engine.shape_styled(caption, Some(&style), 13.0).unwrap();
+            assert_eq!(run.binding.as_ref().unwrap().face(), face);
+            let (_, keys) = engine
+                .shape_bound_with_keys(caption, 24.0, &resolved.binding)
+                .unwrap();
+            assert!(!keys.is_empty() && keys.iter().all(|key| key.glyph_id != 0));
+            let bitmap = engine.rasterize_bound_glyph(&keys[0], 1.0).unwrap();
+            assert!(bitmap.metrics.width > 0 && bitmap.metrics.height > 0);
+            assert!(bitmap.pixels.iter().any(|value| *value > 0));
+            bitmaps.push((bitmap.metrics.width, bitmap.metrics.height, bitmap.pixels));
+        }
+        for variant in &bitmaps[1..] {
+            assert_ne!(
+                variant, &bitmaps[0],
+                "requested style must produce actual different ink"
+            );
+        }
+    }
 
     #[test]
     fn ui_typography_catalog_preserves_default_and_reports_actual_weight() {

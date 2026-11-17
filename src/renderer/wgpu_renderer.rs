@@ -1960,19 +1960,9 @@ impl WgpuRenderer {
             crate::platform::font_manager_text_engine::FontManagerTextEngine::new_with_system_ui();
         let font_data = bootstrap_engine.font_data().clone();
         let font_id = bootstrap_engine.font_id();
-        let mut font_manager = crate::platform::font_manager::FontManager::new();
-        let registered_id = font_manager
-            .register_font_asset(crate::platform::font_manager::FontAsset {
-                family_name: bootstrap_engine.identity().family_name.clone(),
-                weight: bootstrap_engine.identity().weight,
-                italic: bootstrap_engine.identity().italic,
-                data: font_data.clone(),
-            })
-            .expect("SystemUI bootstrap must be admitted");
-        assert_eq!(
-            registered_id, font_id,
-            "SystemUI bootstrap identity must remain unchanged"
-        );
+        let font_manager = bootstrap_engine
+            .bootstrap_font_manager()
+            .expect("complete bootstrap font catalog must be admitted");
 
         // Create TextShaper from the same font data (rustybuzz)
         let shaper = crate::core::text_shaper::TextShaper::from_data(font_data.clone())

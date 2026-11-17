@@ -333,6 +333,34 @@ pub fn load_legacy_embedded_inter() -> SystemFontDescriptor {
     }
 }
 
+/// Real style companions for the embedded fallback, admitted only at bootstrap.
+/// Static faces carry their actual outlines/metrics; no synthetic weight or slant.
+pub(crate) fn load_legacy_embedded_inter_styles() -> [SystemFontDescriptor; 3] {
+    [
+        (
+            FontWeight::Bold,
+            false,
+            include_bytes!("../../assets/fonts/Inter-Bold.ttf").as_slice(),
+        ),
+        (
+            FontWeight::Regular,
+            true,
+            include_bytes!("../../assets/fonts/Inter-Italic.ttf").as_slice(),
+        ),
+        (
+            FontWeight::Bold,
+            true,
+            include_bytes!("../../assets/fonts/Inter-BoldItalic.ttf").as_slice(),
+        ),
+    ]
+    .map(|(weight, italic, data)| SystemFontDescriptor {
+        family_name: "Inter".to_string(),
+        weight,
+        italic,
+        data: Arc::new(data.to_vec()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
