@@ -196,7 +196,7 @@ impl TextBlock {
 
     /// Hit-test: map (local_x, local_y) to a byte offset in self.text.
     ///
-    /// Walks cached lines with the same cumulative-Y-rounding as paint
+    /// Walks the same cached logical line heights as layout and paint
     /// to ensure hit positions match rendered positions.
     fn hit_test_position(
         &self,
@@ -209,7 +209,6 @@ impl TextBlock {
         for line in &self.lines {
             let line_top = cumulative_y;
             cumulative_y += line.height;
-            cumulative_y = cumulative_y.round();
             let line_bottom = cumulative_y;
 
             if local_y < line_bottom || std::ptr::eq(line, self.lines.last().unwrap()) {
@@ -446,8 +445,8 @@ impl Widget for TextBlock {
                 run_x += face_run.width;
             }
 
+            // Preserve layout's fractional line-height sum; Compile owns pixel snapping.
             cumulative_y += line.height;
-            cumulative_y = cumulative_y.round();
         }
     }
 
@@ -744,7 +743,7 @@ mod line_sequence_tests {
                     x += run.width;
                 }
                 assert!((x - line.width).abs() < 0.001);
-                line_y = (line_y + line.height).round();
+                line_y += line.height;
             }
             ranges.sort_by_key(|range| range.start);
             let covered: String = ranges.iter().map(|range| &text[range.clone()]).collect();
@@ -827,6 +826,237 @@ mod line_sequence_tests {
                 _ => {}
             }
         }
+    }
+
+    fn measure_block(
+        block: &mut TextBlock,
+        engine: &mut FontManagerTextEngine,
+        width: f32,
+    ) -> Size {
+        let mut tree = WidgetTree::new();
+        let theme = Theme::dark();
+        let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+        block
+            .layout(
+                &mut LayoutContext::new(&mut tree, engine, &theme),
+                Constraints::new(0.0, width, 0.0, f32::INFINITY),
+                &[],
+            )
+            .size
+    }
+
+    fn paint_block(
+        block: &TextBlock,
+        engine: &mut FontManagerTextEngine,
+        rect: RectF,
+        scale: f32,
+    ) -> Vec<TextNode> {
+        use crate::core::animation::Timeline;
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::core::layout_transition::InterpolatedVisualRects;
+        use crate::core::rect_authority::PaintAuthorityGuard;
+        use crate::core::scene::SceneBuilder;
+
+        let tree = WidgetTree::new();
+        let theme = Theme::dark();
+        let icons = IconRegistry::new(&[]);
+        let timeline = Timeline::default();
+        let transitions = InterpolatedVisualRects::default();
+        let mut scene = SceneBuilder::with_scale_factor(scale);
+        let mut overlays = Vec::new();
+        let mut tooltips = Vec::new();
+        {
+            let _paint = PaintAuthorityGuard::enter();
+            block.paint(
+                &mut PaintContext::new(
+                    &tree,
+                    &mut scene,
+                    &theme,
+                    engine,
+                    &icons,
+                    0,
+                    &timeline,
+                    &transitions,
+                    &mut overlays,
+                    &mut tooltips,
+                    scale,
+                    None,
+                    KeyboardAuthorityMode::Navigation,
+                ),
+                rect,
+                &[],
+            );
+        }
+        scene
+            .build()
+            .root
+            .into_iter()
+            .filter_map(|node| match node {
+                SceneNode::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const FRACTIONAL_TEXT: &str = "Дробные метрики сохраняют каждую строку текста при переносе.";
+
+    #[test]
+    fn fractional_wrapped_lines_paint_at_exact_measured_height() {
+        for scale in [1.0, 1.5, 2.0] {
+            let mut engine = FontManagerTextEngine::new();
+            engine.set_scale(scale);
+            let mut block = TextBlock::new(FRACTIONAL_TEXT).with_size(22.0);
+            let measured = measure_block(&mut block, &mut engine, 180.0);
+            assert!(block.lines.len() >= 3);
+            assert!(block.lines.iter().all(|line| line.height.fract() > 0.5));
+            assert_eq!(
+                measured.height,
+                block.lines.iter().map(|l| l.height).sum::<f32>()
+            );
+            let rect = RectF::new(7.25, 3.5, measured.width, measured.height);
+            let texts = paint_block(&block, &mut engine, rect, scale);
+            assert_eq!(
+                texts
+                    .iter()
+                    .map(|node| node.text.as_str())
+                    .collect::<String>(),
+                FRACTIONAL_TEXT,
+                "every measured line must reach Scene at scale {scale}"
+            );
+            let mut nodes = texts.iter();
+            let mut line_top = 0.0;
+            for line in &block.lines {
+                let mut run_x = rect.x;
+                for face_run in &line.runs {
+                    let node = nodes.next().expect("measured run must be painted");
+                    let shaped = block.shape_laid_out_run(face_run, &mut engine).unwrap();
+                    assert!(shaped.glyphs.iter().all(|glyph| glyph.id != 0));
+                    assert_eq!(node.text, FRACTIONAL_TEXT[face_run.range.clone()]);
+                    assert_eq!(node.binding, shaped.binding);
+                    assert_eq!(node.position.x, run_x);
+                    assert_eq!(
+                        node.position.y,
+                        rect.y + line_top + line.baseline - shaped.ascent
+                    );
+                    assert!(node.backgrounds.is_empty());
+                    run_x += face_run.width;
+                }
+                line_top += line.height;
+            }
+            assert!(nodes.next().is_none());
+        }
+    }
+
+    #[test]
+    fn fractional_wrapped_lines_preserve_constrained_height_truncation() {
+        let mut engine = FontManagerTextEngine::new();
+        let mut block = TextBlock::new(FRACTIONAL_TEXT).with_size(22.0);
+        let measured = measure_block(&mut block, &mut engine, 180.0);
+        assert!(block.lines.len() >= 3);
+        let first_two: f32 = block.lines[..2].iter().map(|line| line.height).sum();
+        for (height, count) in [
+            (0.0, 0),
+            (block.lines[0].height - 1.0, 0),
+            (first_two, 2),
+            (measured.height - 1.0, block.lines.len() - 1),
+        ] {
+            let expected = block.lines[..count]
+                .iter()
+                .flat_map(|line| &line.runs)
+                .map(|run| &FRACTIONAL_TEXT[run.range.clone()])
+                .collect::<String>();
+            let texts = paint_block(
+                &block,
+                &mut engine,
+                RectF::new(0.0, 0.0, measured.width, height),
+                1.0,
+            );
+            assert_eq!(
+                texts
+                    .iter()
+                    .map(|node| node.text.as_str())
+                    .collect::<String>(),
+                expected,
+                "only complete lines may paint at height {height}"
+            );
+        }
+    }
+
+    #[test]
+    fn fractional_line_hits_and_selection_backgrounds_use_measured_boundaries() {
+        let mut engine = FontManagerTextEngine::new();
+        let mut block = TextBlock::new(FRACTIONAL_TEXT)
+            .with_size(22.0)
+            .with_align(TextAlign::Center)
+            .with_selection_policy(TextSelectionPolicy::Enabled);
+        let measured = measure_block(&mut block, &mut engine, 180.0);
+        block.text_selection.as_mut().unwrap().select_all();
+        let mut boundary = 0.0;
+        for pair in block.lines.windows(2) {
+            boundary += pair[0].height;
+            let next_line_x = block.align.offset(pair[1].width, measured.width);
+            assert_eq!(
+                block.hit_test_position(next_line_x, boundary, &mut engine),
+                pair[1].runs[0].range.start,
+                "hit at a measured line boundary must enter the next line"
+            );
+        }
+        let rect = RectF::new(7.25, 3.5, measured.width, measured.height);
+        let texts = paint_block(&block, &mut engine, rect, 1.0);
+        let mut nodes = texts.iter();
+        let mut line_top = 0.0;
+        for line in &block.lines {
+            let mut run_x = rect.x + block.align.offset(line.width, rect.width);
+            for run in &line.runs {
+                let node = nodes.next().expect("selected line must be painted");
+                assert_eq!(node.text, FRACTIONAL_TEXT[run.range.clone()]);
+                assert_eq!(node.position.x, run_x);
+                assert!(!node.backgrounds.is_empty());
+                for background in &node.backgrounds {
+                    assert_eq!(node.position.y + background.y_offset, rect.y + line_top);
+                    assert_eq!(background.height, line.height);
+                    assert_eq!(background.color.a, Theme::dark().typography.selection_alpha);
+                }
+                run_x += run.width;
+            }
+            line_top += line.height;
+        }
+        assert!(nodes.next().is_none());
+        assert_eq!(
+            block
+                .text_selection
+                .as_ref()
+                .unwrap()
+                .copy_to_clipboard()
+                .as_deref(),
+            Some(FRACTIONAL_TEXT)
+        );
+    }
+
+    #[test]
+    fn fractional_text_keeps_natural_width_and_finite_wrap_allocation() {
+        let mut engine = FontManagerTextEngine::new();
+        let mut block = TextBlock::new(FRACTIONAL_TEXT).with_size(22.0);
+        let natural = measure_block(&mut block, &mut engine, f32::INFINITY);
+        assert_eq!(block.lines.len(), 1);
+        assert_eq!(natural.width, block.lines[0].width);
+        assert_eq!(natural.height, block.lines[0].height);
+        let wrapped = measure_block(&mut block, &mut engine, 180.0);
+        assert_eq!(wrapped.width, 180.0);
+        assert!(wrapped.height > natural.height);
+        block = block.with_wrap(false);
+        let unwrapped = measure_block(&mut block, &mut engine, 180.0);
+        assert_eq!(unwrapped.width, 180.0);
+        assert_eq!(unwrapped.height, natural.height);
+        assert_eq!(block.lines.len(), 1);
+        let texts = paint_block(
+            &block,
+            &mut engine,
+            RectF::new(0.0, 0.0, unwrapped.width, unwrapped.height),
+            1.0,
+        );
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].text, FRACTIONAL_TEXT);
     }
 
     #[test]
