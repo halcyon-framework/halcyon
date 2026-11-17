@@ -23,9 +23,7 @@ use crate::core::composite_text_edit::{
     CompositeEditOperation, CompositeEditOutcome, CompositeEditReply, CompositeEditorId,
 };
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{
-    LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan, ZIndex,
-};
+use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, RoundedCorners, ZIndex};
 use crate::core::paragraph::TextAlign;
 use crate::core::popup::PopupInteractionPolicy;
 use crate::core::text_engine::compute_control_text_baseline_y;
@@ -55,9 +53,24 @@ use std::cell::Cell;
 const ROW_HEIGHT: f32 = 24.0;
 const POPUP_REVEAL_SECS: f32 = 0.025;
 const POPUP_SURFACE_LAYER: ZIndex = LAYER_OVERLAY + 1;
-const POPUP_TEXT_LAYER: ZIndex = LAYER_OVERLAY + 2;
-const POPUP_CHROME_LAYER: ZIndex = LAYER_OVERLAY + 3;
-const POPUP_BORDER_LAYER: ZIndex = LAYER_OVERLAY + 4;
+const POPUP_ROW_LAYER: ZIndex = LAYER_OVERLAY + 2;
+const POPUP_MATCH_LAYER: ZIndex = LAYER_OVERLAY + 3;
+const POPUP_TEXT_LAYER: ZIndex = LAYER_OVERLAY + 4;
+const POPUP_CHROME_LAYER: ZIndex = LAYER_OVERLAY + 5;
+const POPUP_BORDER_LAYER: ZIndex = LAYER_OVERLAY + 6;
+
+fn selected_border(
+    appearance: &InputSurfaceAppearance,
+    state: ControlChromeState,
+    fallback: crate::core::paint::Color,
+) -> crate::core::paint::Color {
+    match (state, appearance.focus_colors()) {
+        (ControlChromeState::Focused, Some((focused, _))) => focused,
+        (ControlChromeState::Captured, Some((_, captured))) => captured,
+        (ControlChromeState::Focused | ControlChromeState::Captured, None) => fallback,
+        _ => appearance.border(),
+    }
+}
 
 #[derive(Default)]
 struct PopupPresentation {
@@ -1766,13 +1779,7 @@ impl Widget for ComboBox {
                     || self.popup_open.get()
                     || self.popup_presentation.reveal > 0.0,
             );
-            let border = if cx.has_capture() || cx.has_focus_cue() {
-                value
-                    .focus_border(chrome_state)
-                    .unwrap_or(chrome.border_color)
-            } else {
-                value.border()
-            };
+            let border = selected_border(value, chrome_state, chrome.border_color);
             let border_layer = if cx.has_capture() || cx.has_focus_cue() {
                 LAYER_FOCUS + 1
             } else {
@@ -2096,6 +2103,22 @@ impl Widget for ComboBox {
         let center_x = aff_rect.x + aff_rect.width * 0.5;
         let center_y = aff_rect.y + aff_rect.height * 0.5;
         let direction = if self.popup_open.get() { -1.0 } else { 1.0 };
+        // An explicitly absent perimeter uses the existing caret as the one
+        // current-owner cue. It never clears or mirrors framework authority.
+        let borderless_cue = !cell_integrated
+            && selected.is_some_and(|value| {
+                value.focus_colors().is_some()
+                    && selected_border(value, chrome_state, chrome.border_color).a == 0.0
+            });
+        let indicator_width = if borderless_cue {
+            match chrome_state {
+                ControlChromeState::Focused => 1.875,
+                ControlChromeState::Captured => 2.5,
+                _ => 1.25,
+            }
+        } else {
+            1.25
+        };
         let mut arrow = Path::new();
         arrow.move_to(center_x - 3.0, center_y - direction * 1.5);
         arrow.line_to(center_x, center_y + direction * 1.5);
@@ -2103,7 +2126,7 @@ impl Widget for ComboBox {
         cx.scene.push_stroked_path(
             arrow,
             StrokeParams {
-                width: 1.25,
+                width: indicator_width,
                 ..Default::default()
             },
             indicator_color,
@@ -2111,8 +2134,7 @@ impl Widget for ComboBox {
             None,
         );
 
-        // Focus/capture is already represented by the recessed shell border
-        // above via ControlChrome::BorderShift.
+        // The selected perimeter or caret above is the complete owner cue.
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
@@ -2216,13 +2238,9 @@ impl Widget for ComboBox {
         );
         let popup_highlight =
             selected.map_or(style.affordance, InputSurfaceAppearance::popup_highlight);
-        let border = if cx.has_capture() || cx.has_focus_cue() {
-            selected
-                .and_then(|value| value.focus_border(chrome_state))
-                .unwrap_or(chrome.border_color)
-        } else {
-            selected.map_or(chrome.border_color, InputSurfaceAppearance::border)
-        };
+        let border = selected.map_or(chrome.border_color, |value| {
+            selected_border(value, chrome_state, chrome.border_color)
+        });
         let edge = if cx.has_capture() || cx.has_focus_cue() {
             (chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
         } else {
@@ -2259,19 +2277,20 @@ impl Widget for ComboBox {
             let remaining_height = (popup_rect.y + popup_height) - row_y;
             let row_bg_height = ROW_HEIGHT.min(remaining_height);
 
-            // Row background as TextBackgroundSpan (rendered in text pass, before glyphs)
+            // Text-background quads currently carry only rectangular scissors.
+            // Row and match fills use the existing rounded-clip-capable rect
+            // path, with explicit strict ordering below the original text.
             let bg_color = if self.highlighted_id == Some(*id) {
                 popup_highlight
             } else {
                 popup_surface
             };
-            let mut backgrounds = vec![TextBackgroundSpan {
-                x_offset: -text_padding,
-                y_offset: -(text_y - row_y),
-                width: popup_rect.width,
-                height: row_bg_height,
-                color: bg_color,
-            }];
+            cx.scene.push_rect(
+                RectF::new(popup_rect.x, row_y, popup_rect.width, row_bg_height),
+                bg_color,
+                POPUP_ROW_LAYER,
+                None,
+            );
 
             // Match highlight: background span on the matched substring
             if item_index < self.snapshot.match_ranges.len() {
@@ -2285,13 +2304,17 @@ impl Widget for ComboBox {
                     let match_run = cx
                         .text_engine
                         .shape(&label[m_off..m_off + m_len], font_size);
-                    backgrounds.push(TextBackgroundSpan {
-                        x_offset: prefix_run.width,
-                        y_offset: -(text_y - row_y),
-                        width: match_run.width,
-                        height: ROW_HEIGHT,
-                        color: style.selection.with_alpha(0.25),
-                    });
+                    cx.scene.push_rect(
+                        RectF::new(
+                            text_x + prefix_run.width,
+                            row_y,
+                            match_run.width,
+                            row_bg_height,
+                        ),
+                        style.selection.with_alpha(0.25),
+                        POPUP_MATCH_LAYER,
+                        None,
+                    );
                 }
             }
 
@@ -2300,7 +2323,7 @@ impl Widget for ComboBox {
                 text_x,
                 text_y,
                 list_colors.text,
-                backgrounds,
+                vec![],
                 POPUP_TEXT_LAYER,
                 None,
             );
@@ -2348,18 +2371,20 @@ impl Widget for ComboBox {
             );
         }
         cx.scene.end_clip();
-        cx.scene.begin_clip(popup_rect, None);
-        cx.scene.push_stroked_path(
-            geometry.outline(radius, edge),
-            StrokeParams {
-                width: edge.min(popup_rect.height),
-                ..Default::default()
-            },
-            border,
-            POPUP_BORDER_LAYER,
-            None,
-        );
-        cx.scene.end_clip();
+        if border.a > 0.0 {
+            cx.scene.begin_clip(popup_rect, None);
+            cx.scene.push_stroked_path(
+                geometry.outline(radius, edge),
+                StrokeParams {
+                    width: edge.min(popup_rect.height),
+                    ..Default::default()
+                },
+                border,
+                POPUP_BORDER_LAYER,
+                None,
+            );
+            cx.scene.end_clip();
+        }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -3263,7 +3288,13 @@ mod text_z_order_tests {
                 if let SceneNode::Text(t) = n {
                     if t.z_index == POPUP_TEXT_LAYER {
                         let expected = if t.text == "RU" { highlight } else { normal };
-                        assert_eq!(t.backgrounds[0].color, expected.into());
+                        assert!(t.backgrounds.is_empty());
+                        assert!(popup_nodes.iter().any(|node| matches!(node,
+                            SceneNode::Rect(row) if row.z_index == POPUP_ROW_LAYER
+                                && row.rect.y <= t.position.y
+                                && row.rect.bottom() > t.position.y
+                                && row.color == expected.into()
+                        )));
                     }
                 }
             }
@@ -3386,7 +3417,7 @@ mod text_z_order_tests {
                 appearance
                     .clone()
                     .try_with_focus_colors(clear, captured_color)
-                    .is_err()
+                    .is_ok()
             );
             assert!(
                 appearance

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Selected ComboBox perimeter and popup corners** — Admit explicitly transparent Focus/Capture borders per instance, retaining distinct truthful cues on the existing caret. Clip row and match fills through native rounded primitives instead of rectangular text backgrounds; preserve default chrome, popup width and resolver behavior.
+
 - **Mail input icon** — Register the reusable native `IconId::MAIL` envelope for the genuine in-field TextField adornment; retain every existing icon identity.
 
 - **Input adornments and state surfaces** — Add a genuine leading icon to TextField with shared text/caret/hit geometry, smooth the built-in globe meridians, and let ComboBox instances select Idle/Hover/Active materials through InputSurfaceAppearance. Preserve default controls, real focus/capture, popup commits and registered font styles.

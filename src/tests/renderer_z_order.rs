@@ -5680,6 +5680,360 @@ fn combo_product_policy_and_contour_real_metal() {
     std::fs::write(directory.join("receipt.txt"), receipts.join("\n")).unwrap();
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
+    use crate::core::appearance::InputSurfaceAppearance;
+    use crate::core::event::{InteractionDomains, KeyboardAuthorityMode};
+    use crate::core::layout::EdgeInsets;
+    use crate::core::paint::{
+        Color as PaintColor, ColorStop, GradientDef, GradientKind, SurfaceGradient,
+    };
+    use crate::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
+    use std::{cell::Cell, rc::Rc, sync::Arc};
+
+    fn leaves(nodes: &[SceneNode]) -> Vec<&SceneNode> {
+        let mut out = Vec::new();
+        for node in nodes {
+            out.push(node);
+            match node {
+                SceneNode::RetainedFragment(n) => out.extend(leaves(&n.children)),
+                SceneNode::Clip(n) => out.extend(leaves(&n.children)),
+                SceneNode::Scroll(n) => out.extend(leaves(&n.children)),
+                SceneNode::Layer(n) => out.extend(leaves(&n.children)),
+                _ => {}
+            }
+        }
+        out
+    }
+    fn no_perimeter(nodes: &[SceneNode], overlay: bool) {
+        assert!(
+            !leaves(nodes).iter().any(|node| match node {
+                SceneNode::BorderRect(n) => n.border_color.a > 0.0,
+                SceneNode::Path(n) if n.is_stroke =>
+                    overlay || n.z_index != crate::core::paint::LAYER_CONTENT + 4,
+                _ => false,
+            }),
+            "the selected instance must not borrow a default perimeter"
+        );
+    }
+    fn caret_extent(nodes: &[SceneNode]) -> f32 {
+        leaves(nodes)
+            .into_iter()
+            .find_map(|node| match node {
+                SceneNode::Path(n)
+                    if n.is_stroke && n.z_index == crate::core::paint::LAYER_CONTENT + 4 =>
+                {
+                    n.mesh.as_ref().map(|mesh| mesh.bounds.height)
+                }
+                _ => None,
+            })
+            .expect("the original path caret has real stroke geometry")
+    }
+    fn save(directory: &std::path::Path, name: &str, pixels: &[u8], width: u32) {
+        let height = pixels.len() / 4 / width as usize;
+        let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
+        for pixel in pixels.chunks_exact(4) {
+            ppm.extend_from_slice(&pixel[..3]);
+        }
+        std::fs::write(directory.join(format!("{name}.ppm")), ppm).unwrap();
+    }
+    let gradient = |color| {
+        SurfaceGradient::new(GradientDef {
+            kind: GradientKind::Linear,
+            stops: vec![
+                ColorStop { offset: 0.0, color },
+                ColorStop { offset: 1.0, color },
+            ],
+            p0: (0.0, 0.0),
+            p1: (0.0, 1.0),
+        })
+        .unwrap()
+    };
+    let clear = PaintColor::TRANSPARENT;
+    let face = PaintColor::from_hex(0x171E25);
+    let appearance = InputSurfaceAppearance::try_new(
+        gradient(clear),
+        clear,
+        clear,
+        clear,
+        face,
+        PaintColor::from_hex(0x455449),
+        14.0,
+    )
+    .unwrap()
+    .with_state_surfaces(
+        gradient(face.with_alpha(0.4)),
+        gradient(face.with_alpha(0.8)),
+    )
+    .try_with_focus_colors(clear, clear)
+    .unwrap();
+    // The shared value cannot make the TextField's required fallback disappear.
+    assert!(
+        appearance
+            .focus_border(crate::core::theme::ControlChromeState::Focused)
+            .is_none()
+    );
+    let directory = std::path::PathBuf::from(format!(
+        "target/evidence/combo-borderless/metal-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    for scale in [1.0_f32, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(200, 160, scale).unwrap();
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        renderer.text_engine_mut().set_scale(scale);
+        let calls = Rc::new(Cell::new(0));
+        let count = calls.clone();
+        let mut combo = ComboBox::simple(vec!["RU".into(), "EN".into()])
+            .with_input_surface_appearance(appearance.clone())
+            .with_leading_icon(IconId::GLOBE)
+            .with_interaction_policy(PopupInteractionPolicy {
+                width: PopupWidthPolicy::MatchTrigger,
+            });
+        combo.set_text_input_enabled(false);
+        combo.set_input_text("RU".into()).unwrap();
+        combo.set_on_committed(move |_| count.set(count.get() + 1));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets {
+                left: 8.0,
+                top: 8.0,
+                right: 96.0,
+                bottom: 0.0,
+            })),
+            None,
+            0,
+        );
+        let node = tree.add_child(root, Box::new(combo), None, 0);
+        let peer = tree.add_child(
+            root,
+            Box::new(ComboBox::simple(vec!["Default".into()])),
+            None,
+            1,
+        );
+        let owner = tree.node(node).unwrap().id;
+        let peer_owner = tree.node(peer).unwrap().id;
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let target = renderer.custom_render_target_snapshot(surface).unwrap();
+        let theme = Theme::light();
+        macro_rules! frame {
+            ($time:expr) => {{
+                harness.advance_transition_time($time);
+                harness.frame_with_optional_custom_render_target(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(200.0, 160.0)),
+                    &theme,
+                    renderer.text_engine_mut(),
+                    &builtin_registry(),
+                    Some(target),
+                    Some((&domains, WindowId::PRIMARY)),
+                )
+            }};
+        }
+        macro_rules! route {
+            ($event:expr) => {
+                router.route_input_event(
+                    &mut tree,
+                    $event,
+                    Some(root),
+                    renderer.text_engine_mut(),
+                    Some(harness.animation_context()),
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                )
+            };
+        }
+        macro_rules! click {
+            ($pos:expr) => {
+                route!(FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos: $pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: 1
+                });
+                route!(FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos: $pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary
+                });
+            };
+        }
+        let key = |key_code| FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code,
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+            reservation: None,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        };
+        macro_rules! pixels {
+            ($frame:expr, $name:expr) => {{
+                let mut scene = control_order_scene(&$frame);
+                scene.clear_color = Color::WHITE;
+                let pixels =
+                    render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+                save(
+                    &directory,
+                    &format!("{}-{scale}", $name),
+                    &pixels,
+                    (200.0 * scale) as u32,
+                );
+                pixels
+            }};
+        }
+        let idle = frame!(0.0);
+        no_perimeter(&harness.local_fragment(owner).unwrap(), false);
+        pixels!(idle, "idle");
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
+        assert_eq!(rect.width, 96.0);
+        let peer_fragment = harness.local_fragment(peer_owner).unwrap();
+        assert!(leaves(&peer_fragment).iter().any(|node| matches!(node,
+            SceneNode::RoundedRect(n) if n.radius == 2.0
+                && n.color == theme.input_chrome(crate::core::theme::ControlChromeState::Idle).chrome.border_color.into())));
+        router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+        let focused = frame!(0.010);
+        no_perimeter(&harness.local_fragment(owner).unwrap(), false);
+        let focused_caret = caret_extent(&harness.local_fragment(owner).unwrap());
+        let focused_pixels = pixels!(focused, "focused");
+        let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
+        click!(arrow);
+        route!(key(KeyCode::Home));
+        route!(key(KeyCode::Down));
+        frame!(0.020);
+        let open = frame!(0.060);
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        no_perimeter(&harness.local_fragment(owner).unwrap(), false);
+        assert!(
+            caret_extent(&harness.local_fragment(owner).unwrap()) > focused_caret,
+            "the captured caret must have a distinct real stroke extent"
+        );
+        let overlay = harness.overlay_fragment(owner).unwrap();
+        no_perimeter(&overlay, true);
+        assert!(
+            leaves(&overlay)
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Text(n) => Some(n),
+                    _ => None,
+                })
+                .all(|text| text.backgrounds.is_empty())
+        );
+        let popup = tree
+            .node(node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ComboBox>()
+            .unwrap()
+            .test_popup_local_rect();
+        assert_eq!(popup.width, rect.width);
+        let popup = RectF::new(
+            rect.x + popup.x,
+            rect.y + popup.y,
+            popup.width,
+            popup.height,
+        );
+        let open_pixels = pixels!(open, "open-last-row-highlight");
+        let width = (200.0 * scale) as u32;
+        for x in [popup.x + 0.5, popup.right() - 0.5] {
+            let pixel = pixel_at(
+                &open_pixels,
+                width,
+                (x * scale) as u32,
+                ((popup.bottom() - 0.5) * scale) as u32,
+            );
+            assert_eq!(
+                pixel,
+                [255, 255, 255, 255],
+                "row fill escaped the real lower rounded clip"
+            );
+        }
+        let middle = pixel_at(
+            &open_pixels,
+            width,
+            ((popup.x + popup.width * 0.5) * scale) as u32,
+            ((popup.bottom() - 2.0) * scale) as u32,
+        );
+        assert!(
+            middle[0] < 150,
+            "the clipped last-row fill must still be present"
+        );
+        // The original commit releases Capture and preserves focus. The selected
+        // appearance must follow that transition without retaining a perimeter.
+        click!(Point::new(popup.x + 20.0, popup.y + 12.0));
+        assert_eq!(calls.get(), 1);
+        frame!(0.100);
+        let closed = frame!(0.150);
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        no_perimeter(&harness.local_fragment(owner).unwrap(), false);
+        let closed_pixels = pixels!(closed, "committed-closed");
+        assert_eq!(
+            closed_pixels, focused_pixels,
+            "the original focus-only pixels must return after Capture ends"
+        );
+        let mut cue_difference = 0;
+        for y in ((rect.y + 5.0) * scale) as u32..((rect.bottom() - 5.0) * scale) as u32 {
+            for x in ((rect.right() - 20.0) * scale) as u32..((rect.right() - 4.0) * scale) as u32 {
+                cue_difference += usize::from(
+                    pixel_at(&focused_pixels, width, x, y) != pixel_at(&open_pixels, width, x, y),
+                );
+            }
+        }
+        assert!(
+            cue_difference > 0,
+            "borderless Focus and Capture must remain visibly distinct on the real caret"
+        );
+        click!(arrow);
+        for code in [KeyCode::Home, KeyCode::Down, KeyCode::Enter] {
+            route!(key(code));
+        }
+        assert_eq!(calls.get(), 2);
+        assert_eq!(
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .unwrap()
+                .input_text(),
+            "EN"
+        );
+        frame!(0.200);
+        let final_frame = frame!(0.250);
+        no_perimeter(&harness.local_fragment(owner).unwrap(), false);
+        pixels!(final_frame, "keyboard-commit-closed");
+        let quiet = harness.local_fragment(owner).unwrap();
+        let quiet_peer = harness.local_fragment(peer_owner).unwrap();
+        frame!(0.260);
+        assert!(Arc::ptr_eq(&quiet, &harness.local_fragment(owner).unwrap()));
+        assert!(Arc::ptr_eq(
+            &quiet_peer,
+            &harness.local_fragment(peer_owner).unwrap()
+        ));
+    }
+}
 #[test]
 fn gradient_stop_endpoints_preserve_admitted_colors_without_extrapolation() {
     use crate::core::paint::{

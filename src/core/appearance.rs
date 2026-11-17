@@ -50,7 +50,7 @@ impl std::fmt::Display for InputSurfaceAppearanceError {
             Self::InvalidRadius => write!(f, "input surface radius must be finite and in 0..=64"),
             Self::InvalidFocusColors => write!(
                 f,
-                "focus and capture borders must be distinct nontransparent finite colors"
+                "focus and capture borders must be finite colors, distinct when both are visible"
             ),
         }
     }
@@ -97,8 +97,9 @@ impl InputSurfaceAppearance {
     }
 
     /// Select the visual projection of actual framework Focus and Capture.
-    /// Distinct nontransparent colors preserve a visible state distinction;
-    /// products must also maintain contrast against their chosen surface.
+    /// Visible colors must differ. An explicit zero-alpha color omits that
+    /// ComboBox perimeter; its existing caret then distinguishes Focus/Capture.
+    /// TextField retains its required border fallback for an absent perimeter.
     pub fn try_with_focus_colors(
         mut self,
         focused: Color,
@@ -106,9 +107,7 @@ impl InputSurfaceAppearance {
     ) -> Result<Self, InputSurfaceAppearanceError> {
         if !valid_color(focused)
             || !valid_color(captured)
-            || focused.a <= 0.0
-            || captured.a <= 0.0
-            || focused == captured
+            || (focused.a > 0.0 && captured.a > 0.0 && focused == captured)
         {
             return Err(InputSurfaceAppearanceError::InvalidFocusColors);
         }
@@ -125,11 +124,12 @@ impl InputSurfaceAppearance {
         state: crate::core::theme::ControlChromeState,
     ) -> Option<Color> {
         let (focused, captured) = self.focus_colors?;
-        match state {
+        let color = match state {
             crate::core::theme::ControlChromeState::Focused => Some(focused),
             crate::core::theme::ControlChromeState::Captured => Some(captured),
             _ => None,
-        }
+        };
+        color.filter(|color| color.a > 0.0)
     }
 
     pub fn surface(&self) -> &SurfaceGradient {
