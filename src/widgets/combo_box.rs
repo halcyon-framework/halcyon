@@ -12,7 +12,9 @@
 //! option data. The widget stores an internal OptionSnapshot and never interprets labels.
 
 use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
+use crate::core::appearance::InputSurfaceAppearance;
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 
 // Existing empty-input minimum; alignment measurement is independent of the query.
@@ -22,7 +24,7 @@ use crate::core::composite_text_edit::{
 };
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{
-    LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan, ZIndex,
+    LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan, ZIndex,
 };
 use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
@@ -501,6 +503,8 @@ pub struct ComboBox {
     // When false, the input surface displays the current value without caret,
     // selection, or text editing. Popup selection remains active.
     text_input_enabled: bool,
+    input_surface_appearance: Option<InputSurfaceAppearance>,
+    leading_icon: Option<IconId>,
     // Index of the first visible item in the popup (row-aligned, integer only)
     popup_scroll_row: usize,
     // Scrollbar state (SPEC-HAL-086/110: existing ScrollbarV infrastructure)
@@ -557,6 +561,30 @@ pub(crate) enum CompositeComboContinuation {
 }
 
 impl ComboBox {
+    /// Select a checked surface for this ComboBox and its existing popup.
+    /// Actual Focus/Capture cues and cell-owned exterior chrome remain authoritative.
+    /// Omitting this value preserves the ordinary theme paint path.
+    pub fn with_input_surface_appearance(mut self, value: InputSurfaceAppearance) -> Self {
+        self.input_surface_appearance = Some(value);
+        self
+    }
+
+    /// Place a registered, noninteractive icon inside the existing input shell.
+    /// Its size follows the input font; the same layout owner reserves its space
+    /// before positioning the real editor child. `IconId::GLOBE` is built in.
+    pub fn with_leading_icon(mut self, icon: IconId) -> Self {
+        self.leading_icon = Some(icon);
+        self
+    }
+
+    fn leading_width(&self, padding: f32, font_size: f32) -> f32 {
+        if self.leading_icon.is_some() {
+            font_size + padding
+        } else {
+            0.0
+        }
+    }
+
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts { disabled: false, hovered: self.cell_hovered }
     }
@@ -766,6 +794,8 @@ impl ComboBox {
             snapshot: OptionSnapshot::empty(),
             resolver,
             text_field,
+            input_surface_appearance: None,
+            leading_icon: None,
             highlighted_id: None,
             popup_open: Cell::new(false),
             focus_zone: PopupFocusZone::TextInput,
@@ -1537,6 +1567,10 @@ impl Widget for ComboBox {
         _children: &[NodeId],
     ) -> LayoutResult {
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
+        let leading_width = self.leading_width(
+            cx.theme.geometry.text_field.padding_x,
+            cx.theme.typography.input_font_size,
+        );
         if cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
             let geom = cx.theme.geometry.text_field;
             let metrics = cx
@@ -1550,7 +1584,7 @@ impl Widget for ComboBox {
             let req = crate::core::layout::ControlPartsRequirements {
                 leading: Default::default(),
                 trailing: Default::default(),
-                body_width: geom.padding_x * 2.0 + MIN_TEXT_AREA + affordance_width,
+                body_width: geom.padding_x * 2.0 + MIN_TEXT_AREA + affordance_width + leading_width,
                 height: geom.padding_y * 2.0 + line_height,
             };
             cx.report_control_parts(req);
@@ -1559,10 +1593,12 @@ impl Widget for ComboBox {
         self.affordance_width = affordance_width;
         self.input_font_size = cx.theme.typography.input_font_size;
         let text_constraints = Constraints {
-            max_width: (constraints.max_width - affordance_width).max(0.0),
+            max_width: (constraints.max_width - affordance_width - leading_width).max(0.0),
             ..constraints
         };
-        let result = self.text_field.layout(cx, text_constraints, 0.0, 0.0);
+        let result = self
+            .text_field
+            .layout(cx, text_constraints, leading_width, 0.0);
         self.control_height = result.size.height;
 
         // ComboBox natural width: measure widest option to determine
@@ -1607,7 +1643,7 @@ impl Widget for ComboBox {
         // Filling also keeps the control width stable across popup open/close
         // and focus changes, instead of collapsing to content between states.
         let text_area = content_width.max(MIN_TEXT_AREA);
-        let intrinsic_width = text_padding * 2.0 + text_area + affordance_width;
+        let intrinsic_width = text_padding * 2.0 + text_area + affordance_width + leading_width;
         let natural_width = if constraints.max_width.is_finite() {
             constraints.max_width.max(constraints.min_width)
         } else {
@@ -1620,9 +1656,10 @@ impl Widget for ComboBox {
         // paint area. Ensures the TextField's layout cache is rebuilt at
         // the exact width paint will use, so geometry reads in paint
         // (boundaries, content_width, etc.) cannot find a stale cache.
-        let field_width = (natural_width - affordance_width).max(0.0);
+        let field_width = (natural_width - affordance_width - leading_width).max(0.0);
         let field_constraints = Constraints::tight(Size::new(field_width, result.size.height));
-        self.text_field.layout(cx, field_constraints, 0.0, 0.0);
+        self.text_field
+            .layout(cx, field_constraints, leading_width, 0.0);
 
         // Sync scrollbar config from theme (INV-SCROLLBAR-GEOM-1: canonical sync point)
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
@@ -1647,11 +1684,12 @@ impl Widget for ComboBox {
         self.last_layout_width.set(rect.width);
         let t = cx.theme;
         let aw = self.affordance_width;
-        let radius = t.chrome_radius(
-            ControlChromeCategory::RecessedEditable,
-            t.geometry.combo_box.radius,
-            false,
-        );
+        let cell_integrated = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let selected = self
+            .input_surface_appearance
+            .as_ref()
+            .filter(|_| !cell_integrated);
         let chrome_state = if cx.has_capture() {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
@@ -1683,6 +1721,16 @@ impl Widget for ComboBox {
         let bw = br - bx;
         let bh = bb - by;
         let snapped = RectF::new(bx, by, bw, bh);
+        let radius = selected.map_or_else(
+            || {
+                t.chrome_radius(
+                    ControlChromeCategory::RecessedEditable,
+                    t.geometry.combo_box.radius,
+                    false,
+                )
+            },
+            |value| value.radius().min(bw.max(0.0) * 0.5).min(bh.max(0.0) * 0.5),
+        );
         let edge_thick = if cx.has_capture() || cx.has_focus_cue() {
             (chrome.border_width * scale).round().max(1.0) / scale
         } else {
@@ -1693,10 +1741,91 @@ impl Widget for ComboBox {
             .popup_geometry(cx, rect)
             .map(|geometry| geometry.snapped(scale))
             .filter(|geometry| geometry.popup.height > 0.0);
-        let cell_integrated = cx.cell_editor_presentation()
-            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let surface_corners = joined.map_or(RoundedCorners::uniform(radius), |geometry| {
+            geometry.corners(snapped, radius, edge_thick)
+        });
         if cell_integrated {
             cx.scene.push_rect(snapped, bg_color, 4, None);
+        } else if let Some(value) = selected {
+            let border = if cx.has_capture() || cx.has_focus_cue() {
+                chrome.border_color
+            } else {
+                value.border()
+            };
+            let border_layer = if cx.has_capture() || cx.has_focus_cue() {
+                LAYER_FOCUS + 1
+            } else {
+                LAYER_CONTENT + 4
+            };
+            cx.scene.begin_clip(snapped, Some(surface_corners));
+            if matches!(
+                self.input_background_state(),
+                InputBgState::Default | InputBgState::Browsing
+            ) {
+                cx.scene.push_gradient_rect(
+                    snapped,
+                    0.0,
+                    value.surface().definition(),
+                    LAYER_CONTENT,
+                    cx.scene_key,
+                );
+            } else {
+                // Validation/loading feedback retains its original semantic fill.
+                cx.scene
+                    .push_rect(snapped, bg_color, LAYER_CONTENT, cx.scene_key);
+            }
+            cx.scene.end_clip();
+            if let Some(geometry) = joined {
+                cx.scene.begin_clip(snapped, None);
+                cx.scene.push_stroked_path(
+                    geometry.outline(radius, edge_thick * 2.0 + one_px),
+                    StrokeParams {
+                        width: one_px.min(bh),
+                        ..Default::default()
+                    },
+                    value.inner_edge(),
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+                cx.scene.push_stroked_path(
+                    geometry.outline(radius, edge_thick),
+                    StrokeParams {
+                        width: edge_thick.min(geometry.popup.height),
+                        ..Default::default()
+                    },
+                    border,
+                    border_layer,
+                    None,
+                );
+                if let Some(divider) = geometry.input_divider(edge_thick, one_px) {
+                    cx.scene
+                        .push_rect(divider, value.inner_edge(), LAYER_CONTENT + 1, None);
+                }
+                cx.scene.end_clip();
+            } else {
+                let inner = RectF::new(
+                    bx + edge_thick,
+                    by + edge_thick,
+                    (bw - edge_thick * 2.0).max(0.0),
+                    (bh - edge_thick * 2.0).max(0.0),
+                );
+                cx.scene.push_border_rounded_rect(
+                    inner,
+                    value.inner_edge(),
+                    one_px,
+                    RoundedCorners::uniform((radius - edge_thick).max(0.0)),
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+                cx.scene.push_border_rounded_rect(
+                    snapped,
+                    border,
+                    edge_thick,
+                    RoundedCorners::uniform(radius),
+                    border_layer,
+                    None,
+                );
+            }
         } else if let Some(geometry) = joined {
             cx.scene.begin_clip(snapped, None);
             cx.scene.push_path(
@@ -1771,27 +1900,70 @@ impl Widget for ComboBox {
             (br - inset - left).max(0.0),
             (bh - 2.0 * inset).max(0.0),
         );
-        // Clip the supported uniform rounding to keep the joined left seam flush.
-        cx.scene.begin_clip(affordance, None);
-        cx.scene.push_rounded_rect(
-            RectF::new(
-                left - inner_radius,
+        if let Some(value) = selected {
+            let inner = RectF::new(
+                bx + inset,
                 by + inset,
-                affordance.width + inner_radius,
-                (bh - 2.0 * inset).max(0.0),
-            ),
-            style.affordance,
-            RoundedCorners::uniform(inner_radius),
-            LAYER_CONTENT + 3,
-            None,
-        );
-        cx.scene.end_clip();
+                (bw - inset * 2.0).max(0.0),
+                (bh - inset * 2.0).max(0.0),
+            );
+            let corners = RoundedCorners {
+                tl: (surface_corners.tl - inset).max(0.0),
+                tr: (surface_corners.tr - inset).max(0.0),
+                bl: (surface_corners.bl - inset).max(0.0),
+                br: (surface_corners.br - inset).max(0.0),
+            };
+            cx.scene.begin_clip(inner, Some(corners));
+            cx.scene
+                .push_rect(affordance, value.affordance(), LAYER_CONTENT + 3, None);
+            cx.scene.end_clip();
+        } else {
+            // Clip the supported uniform rounding to keep the joined left seam flush.
+            cx.scene.begin_clip(affordance, None);
+            cx.scene.push_rounded_rect(
+                RectF::new(
+                    left - inner_radius,
+                    by + inset,
+                    affordance.width + inner_radius,
+                    (bh - 2.0 * inset).max(0.0),
+                ),
+                style.affordance,
+                RoundedCorners::uniform(inner_radius),
+                LAYER_CONTENT + 3,
+                None,
+            );
+            cx.scene.end_clip();
+        }
 
         // 2. Text area.
-        let text_rect = RectF {
-            width: (rect.width - aw).max(0.0),
-            ..rect
-        };
+        let leading_width = self.leading_width(
+            t.geometry.text_field.padding_x,
+            t.typography.input_font_size,
+        );
+        let text_rect = RectF::new(
+            rect.x + leading_width,
+            rect.y,
+            (rect.width - aw - leading_width).max(0.0),
+            rect.height,
+        );
+        if let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id)) {
+            let padding = t.geometry.text_field.padding_x;
+            let size = t
+                .typography
+                .input_font_size
+                .min((rect.height - t.geometry.text_field.padding_y * 2.0).max(0.0))
+                .min((rect.width - aw - padding * 2.0).max(0.0));
+            if size > 0.0 {
+                cx.scene.push_icon(
+                    definition,
+                    snap_to_physical(rect.x + padding, scale),
+                    snap_to_physical(rect.y + (rect.height - size) * 0.5, scale),
+                    size,
+                    t.colors.typography.primary,
+                    LAYER_CONTENT + 2,
+                );
+            }
+        }
         if !self.text_input_enabled {
             let padding_x = t.geometry.text_field.padding_x;
             let text_viewport = RectF::new(
@@ -1837,7 +2009,7 @@ impl Widget for ComboBox {
                 let text_padding = t.geometry.text_field.padding_x;
                 let input_run = cx.text_engine.shape(self.text_field.text(), font_size);
                 let ghost_run = cx.text_engine.shape(ghost, font_size);
-                let ghost_x = rect.x + text_padding + input_run.width;
+                let ghost_x = text_rect.x + text_padding + input_run.width;
                 let ghost_y = rect.y + (rect.height - ghost_run.height) / 2.0;
                 cx.scene.push_text_with_backgrounds(
                     &ghost_run,
@@ -1866,7 +2038,7 @@ impl Widget for ComboBox {
         let sep_bottom = bb - sep_inset;
         cx.scene.push_rounded_rect(
             RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
-            style.inner_edge,
+            selected.map_or(style.inner_edge, InputSurfaceAppearance::inner_edge),
             RoundedCorners::uniform(0.5),
             affordance_layer,
             None,
@@ -1972,10 +2144,21 @@ impl Widget for ComboBox {
         if geometry.popup.height <= 0.0 {
             return;
         }
-        let radius = cx.theme.chrome_radius(
-            ControlChromeCategory::RecessedEditable,
-            cx.theme.geometry.combo_box.radius,
-            false,
+        let selected = self.input_surface_appearance.as_ref();
+        let radius = selected.map_or_else(
+            || {
+                cx.theme.chrome_radius(
+                    ControlChromeCategory::RecessedEditable,
+                    cx.theme.geometry.combo_box.radius,
+                    false,
+                )
+            },
+            |value| {
+                value
+                    .radius()
+                    .min(geometry.control.width.max(0.0) * 0.5)
+                    .min(geometry.control.height.max(0.0) * 0.5)
+            },
         );
         let chrome_state = if cx.has_capture() {
             ControlChromeState::Captured
@@ -1986,6 +2169,17 @@ impl Widget for ComboBox {
         };
         let style = cx.theme.input_chrome(chrome_state);
         let chrome = style.chrome;
+        let popup_surface = selected.map_or(
+            cx.theme.colors.surfaces.content,
+            InputSurfaceAppearance::popup_surface,
+        );
+        let popup_highlight =
+            selected.map_or(style.affordance, InputSurfaceAppearance::popup_highlight);
+        let border = if cx.has_capture() || cx.has_focus_cue() {
+            chrome.border_color
+        } else {
+            selected.map_or(chrome.border_color, InputSurfaceAppearance::border)
+        };
         let edge = if cx.has_capture() || cx.has_focus_cue() {
             (chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
         } else {
@@ -1997,7 +2191,7 @@ impl Widget for ComboBox {
         cx.scene.begin_clip(popup_rect, Some(corners));
         cx.scene.push_path(
             geometry.fill_outline(radius, edge),
-            cx.theme.colors.surfaces.content,
+            popup_surface,
             POPUP_SURFACE_LAYER,
             None,
         );
@@ -2024,9 +2218,9 @@ impl Widget for ComboBox {
 
             // Row background as TextBackgroundSpan (rendered in text pass, before glyphs)
             let bg_color = if self.highlighted_id == Some(*id) {
-                style.affordance
+                popup_highlight
             } else {
-                cx.theme.colors.surfaces.content
+                popup_surface
             };
             let mut backgrounds = vec![TextBackgroundSpan {
                 x_offset: -text_padding,
@@ -2118,7 +2312,7 @@ impl Widget for ComboBox {
                 width: edge.min(popup_rect.height),
                 ..Default::default()
             },
-            chrome.border_color,
+            border,
             POPUP_BORDER_LAYER,
             None,
         );
@@ -2738,6 +2932,334 @@ mod text_z_order_tests {
     use crate::core::theme::Theme;
     use crate::core::widget_tree::WidgetTree;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    fn surface_nodes(nodes: &[SceneNode]) -> Vec<&SceneNode> {
+        let mut result = Vec::new();
+        for node in nodes {
+            result.push(node);
+            let children: Option<&[SceneNode]> = match node {
+                SceneNode::Clip(n) => Some(&n.children),
+                SceneNode::Layer(n) => Some(&n.children),
+                SceneNode::Scroll(n) => Some(&n.children),
+                SceneNode::RetainedFragment(n) => Some(&n.children),
+                _ => None,
+            };
+            if let Some(children) = children {
+                result.extend(surface_nodes(children));
+            }
+        }
+        result
+    }
+
+    fn check_input_surface_appearance(selected: bool) {
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
+            PointerDevice, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::icons::builtin_registry;
+        use crate::core::layout::EdgeInsets;
+        use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
+        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
+        use crate::renderer::pixel_coverage::PhysicalExtent;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::flex::Flex;
+        use std::{rc::Rc, sync::Arc, time::Instant};
+
+        let value = InputSurfaceAppearance::try_new(
+            SurfaceGradient::new(GradientDef {
+                kind: GradientKind::Linear,
+                p0: (0.0, 0.0),
+                p1: (0.0, 1.0),
+                stops: vec![
+                    ColorStop {
+                        offset: 0.0,
+                        color: Color::from_hex(0x303234).with_alpha(0.8),
+                    },
+                    ColorStop {
+                        offset: 1.0,
+                        color: Color::from_hex(0x101214).with_alpha(0.6),
+                    },
+                ],
+            })
+            .unwrap(),
+            Color::from_hex(0x515355),
+            Color::from_hex(0x383A3C),
+            Color::from_hex(0x232527),
+            Color::from_hex(0x181A1C),
+            Color::from_hex(0x454749),
+            14.0,
+        )
+        .unwrap();
+        for (scale, editable) in [(1.0, false), (2.0, false), (1.0, true)] {
+            let theme = Theme::dark();
+            let icons = builtin_registry();
+            crate::core::icon::validate_icon(icons.get(IconId::GLOBE).unwrap()).unwrap();
+            let commits = Rc::new(Cell::new(0));
+            let count = commits.clone();
+            let mut control = ComboBox::simple_with_values(vec![
+                ("RU".into(), "ru".into()),
+                ("EN".into(), "en".into()),
+            ]);
+            control.set_input_text("RU".into()).unwrap();
+            control.set_text_input_enabled(editable);
+            control.set_on_committed(move |_| count.set(count.get() + 1));
+            if selected {
+                control = control
+                    .with_input_surface_appearance(value.clone())
+                    .with_leading_icon(IconId::GLOBE);
+            }
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Flex::column().with_padding(EdgeInsets {
+                    left: 20.0,
+                    right: 220.0,
+                    top: 12.0,
+                    bottom: 0.0,
+                })),
+                None,
+                0,
+            );
+            let node = tree.add_child(root, Box::new(control), None, 0);
+            let peer = tree.add_child(
+                root,
+                Box::new(crate::widgets::label::Label::new("Peer")),
+                None,
+                1,
+            );
+            let owner = tree.node(node).unwrap().id;
+            let peer_owner = tree.node(peer).unwrap().id;
+            let mut engine = FontManagerTextEngine::new();
+            engine.set_scale(scale);
+            let mut harness = RetainedSceneTestHarness::new();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut bindings = BindingRegistry::new();
+            let target = CustomRenderTargetSnapshot::new(
+                crate::compositor::SurfaceId::test_id(1),
+                PhysicalExtent::new((360.0 * scale) as u32, (280.0 * scale) as u32),
+                scale,
+            )
+            .unwrap();
+            macro_rules! frame {
+                ($time:expr) => {{
+                    harness.advance_transition_time($time);
+                    harness.frame_with_optional_custom_render_target(
+                        &mut tree,
+                        root,
+                        Constraints::tight(Size::new(360.0, 280.0)),
+                        &theme,
+                        &mut engine,
+                        &icons,
+                        Some(target),
+                        Some((&domains, WindowId::PRIMARY)),
+                    )
+                }};
+            }
+            macro_rules! route {
+                ($event:expr) => {
+                    router.route_input_event(
+                        &mut tree,
+                        $event,
+                        Some(root),
+                        &mut engine,
+                        Some(harness.animation_context()),
+                        domains.primary_state_mut(),
+                        &mut bindings,
+                    )
+                };
+            }
+            macro_rules! combo {
+                () => {
+                    tree.node(node)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<ComboBox>()
+                        .unwrap()
+                };
+            }
+            let pointer = |down, pos| {
+                if down {
+                    FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    }
+                } else {
+                    FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    }
+                }
+            };
+            let key = |key_code| FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            };
+            frame!(0.0);
+            let rect = tree.get_absolute_paint_rect(node).unwrap();
+            assert_eq!(rect.width, 120.0);
+            let child = combo!().text_field.child.unwrap();
+            let child_rect = tree.get_absolute_paint_rect(child).unwrap();
+            let leading = if selected {
+                theme.typography.input_font_size + theme.geometry.text_field.padding_x
+            } else {
+                0.0
+            };
+            assert_eq!(child_rect.x, rect.x + leading);
+            assert_eq!(
+                child_rect.width,
+                rect.width - combo!().affordance_width - leading
+            );
+            let peer_rect = tree.get_absolute_paint_rect(peer).unwrap();
+            let local = harness.local_fragment(owner).unwrap();
+            let nodes = surface_nodes(&local);
+            let gradients: Vec<_> = nodes
+                .iter()
+                .filter_map(|node| {
+                    if let SceneNode::GradientRect(n) = node {
+                        Some(n)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert!(nodes.iter().any(
+                |n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_CONTENT + 4)
+            ));
+            if !editable {
+                assert!(nodes.iter().any(|n| matches!(n, SceneNode::Text(t) if t.text == "RU" && t.position.x == rect.x + leading + theme.geometry.text_field.padding_x)));
+            }
+            if selected {
+                assert_eq!(gradients.len(), 1);
+                assert_eq!(gradients[0].rect, rect);
+                assert_eq!(&gradients[0].gradient, value.surface().definition());
+                assert!(nodes.iter().any(|n| matches!(n, SceneNode::Clip(c) if c.rect == rect && c.rounded.is_some_and(|r| r.tl == value.radius().min(rect.height * 0.5)))));
+                assert!(nodes.iter().any(|n| matches!(n, SceneNode::BorderRect(b) if b.rect == rect && b.border_color == value.border().into() && b.fill_color.a == 0.0)));
+                assert!(nodes.iter().any(|n| matches!(n, SceneNode::BorderRect(b) if b.border_color == value.inner_edge().into() && b.fill_color.a == 0.0)));
+                assert!(nodes.iter().any(|n| matches!(n, SceneNode::Rect(r) if r.color == value.affordance().into() && r.z_index == LAYER_CONTENT + 3)));
+                let icon_layers = nodes.iter().filter(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == LAYER_CONTENT + 2)).count();
+                assert_eq!(icon_layers, icons.get(IconId::GLOBE).unwrap().layers.len());
+                let icon_point = Point::new(
+                    rect.x
+                        + theme.geometry.text_field.padding_x
+                        + theme.typography.input_font_size * 0.5,
+                    rect.y + rect.height * 0.5,
+                );
+                assert_eq!(
+                    tree.hit_test(icon_point.x, icon_point.y).unwrap().widget_id,
+                    owner
+                );
+                assert!(
+                    !nodes
+                        .iter()
+                        .any(|n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect))
+                );
+            } else {
+                assert!(gradients.is_empty());
+                assert!(nodes.iter().any(|n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect && r.radius == 2.0 && r.color == theme.input_chrome(ControlChromeState::Idle).chrome.border_color.into())));
+                assert!(!nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == LAYER_CONTENT + 2)));
+            }
+            let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
+            route!(pointer(true, arrow));
+            route!(pointer(false, arrow));
+            assert!(combo!().popup_open.get());
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Capture
+            );
+            route!(key(KeyCode::Home));
+            frame!(0.010);
+            frame!(0.060);
+            let popup = combo!().popup_local_rect.get();
+            assert_eq!(popup.y, rect.height);
+            assert_eq!(popup.x, 0.0);
+            assert_eq!(popup.width, 150.0);
+            assert_eq!(popup.height, ROW_HEIGHT * 2.0);
+            let overlay = harness.overlay_fragment(owner).unwrap();
+            let popup_nodes = surface_nodes(&overlay);
+            let normal = if selected {
+                value.popup_surface()
+            } else {
+                theme.colors.surfaces.content
+            };
+            let highlight = if selected {
+                value.popup_highlight()
+            } else {
+                theme.input_chrome(ControlChromeState::Captured).affordance
+            };
+            assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == POPUP_SURFACE_LAYER && p.color == normal.into())));
+            for n in &popup_nodes {
+                if let SceneNode::Text(t) = n {
+                    if t.z_index == POPUP_TEXT_LAYER {
+                        let expected = if t.text == "RU" { highlight } else { normal };
+                        assert_eq!(t.backgrounds[0].color, expected.into());
+                    }
+                }
+            }
+            assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == POPUP_BORDER_LAYER && p.color == theme.input_chrome(ControlChromeState::Captured).chrome.border_color.into())));
+            let joined_local = harness.local_fragment(owner).unwrap();
+            if selected {
+                assert!(surface_nodes(&joined_local).iter().any(|n| matches!(n, SceneNode::GradientRect(g) if g.gradient == *value.surface().definition())));
+            }
+            let option = Point::new(rect.x + popup.x + 15.0, rect.y + popup.y + ROW_HEIGHT * 1.5);
+            route!(pointer(true, option));
+            route!(pointer(false, option));
+            assert_eq!(combo!().committed_value_string().as_deref(), Some("en"));
+            assert_eq!(combo!().input_text(), "EN");
+            assert_eq!(commits.get(), 1);
+            assert!(!combo!().popup_open.get());
+            frame!(0.100);
+            route!(pointer(true, arrow));
+            route!(pointer(false, arrow));
+            route!(key(KeyCode::Home));
+            route!(key(KeyCode::Down));
+            route!(key(KeyCode::Enter));
+            assert_eq!(commits.get(), 2);
+            assert_eq!(combo!().committed_value_string().as_deref(), Some("en"));
+            frame!(0.150);
+            frame!(0.200); // Original 25 ms closing presentation has settled.
+            assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
+            assert_eq!(tree.get_absolute_paint_rect(peer).unwrap(), peer_rect);
+            assert_eq!(combo!().text_field.child, Some(child));
+            let peer_local = harness.local_fragment(peer_owner).unwrap();
+            let settled = harness.local_fragment(owner).unwrap();
+            frame!(0.210);
+            assert!(Arc::ptr_eq(
+                &peer_local,
+                &harness.local_fragment(peer_owner).unwrap()
+            ));
+            if !editable {
+                assert!(Arc::ptr_eq(
+                    &settled,
+                    &harness.local_fragment(owner).unwrap()
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn combo_input_surface_appearance_shell_popup_and_leading_icon() {
+        check_input_surface_appearance(true);
+    }
+
+    #[test]
+    fn combo_input_surface_appearance_absent_preserves_standard_control() {
+        check_input_surface_appearance(false);
+    }
 
     #[test]
     fn dropdown_pointer_bounds_combo_hover_and_captured_release() {

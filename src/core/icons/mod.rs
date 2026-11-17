@@ -296,11 +296,28 @@ fn def_settings() -> IconDefinition {
     )
 }
 
+fn def_globe() -> IconDefinition {
+    IconBuilder::new(24.0)
+        .ring(12.0, 12.0, 8.5, 10.0)
+        .layer(LayerRole::Base)
+        .polyline(&[(12.0, 2.0), (8.0, 7.0), (8.0, 17.0), (12.0, 22.0)], 1.5)
+        .layer(LayerRole::Base)
+        .polyline(&[(12.0, 2.0), (16.0, 7.0), (16.0, 17.0), (12.0, 22.0)], 1.5)
+        .layer(LayerRole::Base)
+        .line(2.0, 12.0, 22.0, 12.0, 1.5)
+        .build(
+            IconId::GLOBE,
+            "globe",
+            IconRole::Status,
+            IconRenderMode::Fill,
+        )
+}
+
 // ============================================================================
 // Registry
 // ============================================================================
 
-/// Construct the built-in icon registry containing all 17 core icons.
+/// Construct the built-in icon registry containing all 18 core icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
     let defs: &'static [IconDefinition] = Box::leak(Box::new([
@@ -321,6 +338,7 @@ pub fn builtin_registry() -> IconRegistry {
         def_select_all(),
         def_clear_all(),
         def_settings(),
+        def_globe(),
     ]));
     IconRegistry::new(defs)
 }

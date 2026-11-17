@@ -28,6 +28,7 @@ impl IconId {
     pub const SELECT_ALL: IconId = IconId(15);
     pub const CLEAR_ALL: IconId = IconId(16);
     pub const SETTINGS: IconId = IconId(17);
+    pub const GLOBE: IconId = IconId(18);
 }
 
 /// Semantic color role for a single layer within a multi-layer icon.

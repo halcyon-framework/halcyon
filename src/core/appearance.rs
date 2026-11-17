@@ -17,8 +17,7 @@ use crate::utils::id::TreeWidgetId;
 /// Immutable product-selected input colors and corner geometry (HAL012).
 ///
 /// Standalone `TextField` consumes the surface, border, inner edge and radius.
-/// Affordance and popup roles remain data only until a consuming control admits
-/// them; this value does not itself add ComboBox appearance support.
+/// `ComboBox` also consumes the affordance and popup surface/highlight roles.
 /// Framework Focus/Capture and qualified cell/composite presentation retain
 /// their existing authority. No value changes layout, hit regions or editing.
 #[derive(Debug, Clone, PartialEq)]
