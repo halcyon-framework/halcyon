@@ -297,12 +297,17 @@ fn def_settings() -> IconDefinition {
 }
 
 fn def_globe() -> IconDefinition {
+    // Smooth circular meridians through (12,3), (8,12), (12,21),
+    // mirrored on the right. Their end caps stay inside the existing rim.
+    let radius = (9.0_f32 * 9.0 + 4.0 * 4.0) / (2.0 * 4.0);
+    let center = 8.0 + radius;
+    let angle = 9.0_f32.atan2(radius - 4.0).to_degrees();
     IconBuilder::new(24.0)
         .ring(12.0, 12.0, 8.5, 10.0)
         .layer(LayerRole::Base)
-        .polyline(&[(12.0, 2.0), (8.0, 7.0), (8.0, 17.0), (12.0, 22.0)], 1.5)
+        .arc_stroke(center, 12.0, radius, 180.0 - angle, 180.0 + angle, 1.5)
         .layer(LayerRole::Base)
-        .polyline(&[(12.0, 2.0), (16.0, 7.0), (16.0, 17.0), (12.0, 22.0)], 1.5)
+        .arc_stroke(24.0 - center, 12.0, radius, -angle, angle, 1.5)
         .layer(LayerRole::Base)
         .line(2.0, 12.0, 22.0, 12.0, 1.5)
         .build(
@@ -341,4 +346,48 @@ pub fn builtin_registry() -> IconRegistry {
         def_globe(),
     ]));
     IconRegistry::new(defs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::path::PathCommand;
+
+    #[test]
+    fn input_adornment_globe_uses_smooth_meridians_inside_the_rim() {
+        let registry = builtin_registry();
+        let globe = registry.get(IconId::GLOBE).unwrap();
+        assert_eq!(globe.name, "globe");
+        assert_eq!((globe.viewbox_width, globe.viewbox_height), (24.0, 24.0));
+        assert_eq!(globe.default_mode, IconRenderMode::Fill);
+        assert_eq!(globe.layers.len(), 4);
+        for layer in &globe.layers[1..3] {
+            assert_eq!(
+                layer
+                    .path
+                    .commands
+                    .iter()
+                    .filter(|c| matches!(c, PathCommand::CubicTo(..)))
+                    .count(),
+                4
+            );
+            assert_eq!(
+                layer
+                    .path
+                    .commands
+                    .iter()
+                    .filter(|c| matches!(c, PathCommand::LineTo(..)))
+                    .count(),
+                1,
+                "one end cap, no angular meridian segments"
+            );
+            let bounds = layer.path.bounds();
+            assert!(
+                bounds.x >= 2.0
+                    && bounds.y >= 2.0
+                    && bounds.right() <= 22.0
+                    && bounds.bottom() <= 22.0
+            );
+        }
+    }
 }

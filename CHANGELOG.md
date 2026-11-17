@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Input adornments and state surfaces** — Add a genuine leading icon to TextField with shared text/caret/hit geometry, smooth the built-in globe meridians, and let ComboBox instances select Idle/Hover/Active materials through InputSurfaceAppearance. Preserve default controls, real focus/capture, popup commits and registered font styles.
+
 - **Browser caption font styles** — Admit real bundled Inter Bold, Italic and Bold Italic faces through the ordinary embedded bootstrap and preserve the complete catalog in renderer registration. Keep Regular bytes/identity and native SystemUI selection unchanged; no synthetic weight or slant.
 
 - **Input appearance and popup policy** — Allow product-selected Focus/Capture colors for TextField and ComboBox, with a shared per-instance popup width policy. Keep standard defaults and resolver behavior; remove the rounded-clip tangent coverage seam in the existing Rect, Image and Gradient paths.

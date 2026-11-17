@@ -40,6 +40,7 @@ use crate::core::event::{
     Event, EventPhase, ImeEvent, KeyCode, KeyEvent, KeyboardAuthorityMode, PointerButton,
     PointerEventKind,
 };
+use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners, TextBackgroundSpan};
@@ -252,6 +253,9 @@ pub struct TextField {
     embedded: bool,
     /// Construction-time selected standalone chrome; never an editing policy.
     input_surface_appearance: Option<InputSurfaceAppearance>,
+    leading_icon: Option<IconId>,
+    /// Layout-published icon plus content gap, consumed by paint and hit testing.
+    leading_width: f32,
     /// A real, protected WidgetTree child; never an independently focused editor.
     composite_role: bool,
     composite_input_palette: bool,
@@ -315,6 +319,7 @@ struct SmoothCaretSpace {
     facts: FrameworkAppearanceFacts,
     delegation: Option<(u64, u64, u64)>,
     metrics: [f32; 10],
+    leading_width: f32,
     mask_advance: Option<f32>,
     mask_font_id: Option<u64>,
     typography_revision: u64,
@@ -434,6 +439,31 @@ impl TextField {
         self
     }
 
+    /// Place a registered icon inside this field's existing input shell.
+    /// It is content, not another widget or input target (HAL101/HAL012).
+    pub fn with_leading_icon(mut self, icon: IconId) -> Self {
+        self.leading_icon = Some(icon);
+        self
+    }
+
+    fn leading_width_for(
+        &self,
+        width: f32,
+        height: f32,
+        padding_x: f32,
+        padding_y: f32,
+        font_size: f32,
+        caret: f32,
+    ) -> f32 {
+        if self.leading_icon.is_none() {
+            return 0.0;
+        }
+        let size = font_size
+            .min((height - padding_y * 2.0).max(0.0))
+            .min((width - padding_x * 3.0 - caret).max(0.0));
+        if size > 0.0 { size + padding_x } else { 0.0 }
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.config.is_enabled
     }
@@ -502,6 +532,8 @@ impl TextField {
             last_layout_width: Self::SINGLE_LINE_LAYOUT_WIDTH, // INV-TEXT-GEOM-PHASE
             embedded: false,
             input_surface_appearance: None,
+            leading_icon: None,
+            leading_width: 0.0,
             composite_role: false,
             composite_input_palette: false,
             composite_delegation: None,
@@ -916,6 +948,7 @@ impl TextField {
             || self.state.layout_cache.font_size() != typography.input_font_size
             || self.state.layout_cache.caret_thickness() != typography.caret_thickness
             || self.padding_x != geom.padding_x
+            || !self.leading_width.is_finite()
         {
             return None;
         }
@@ -927,6 +960,7 @@ impl TextField {
                 .composite_delegation
                 .map(|facts| (facts.relation, facts.session, facts.presentation_revision)),
             metrics,
+            leading_width: self.leading_width,
             mask_advance: self
                 .config
                 .is_password
@@ -1947,7 +1981,9 @@ impl TextField {
             self.state.document.text(),
             self.state.layout_cache.font_size(),
         );
-        let viewport_width = static_origin.space.geometry.rect.width - 2.0 * self.padding_x;
+        let viewport_width = static_origin.space.geometry.rect.width
+            - 2.0 * self.padding_x
+            - static_origin.space.leading_width;
         let joins = Self::range_runs_match(
             &old_run,
             &new_run,
@@ -2794,6 +2830,21 @@ impl TextField {
         let descent = self.descent;
 
         let text_viewport = self.text_viewport(rect, padding_x, padding_y);
+        if self.leading_width > 0.0
+            && let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id))
+        {
+            let size = self.leading_width - self.padding_x;
+            cx.scene.begin_clip(rect, None);
+            cx.scene.push_icon(
+                definition,
+                snap_to_physical(rect.x + self.padding_x, cx.scale_factor),
+                snap_to_physical(rect.y + (rect.height - size) * 0.5, cx.scale_factor),
+                size,
+                t.colors.typography.primary,
+                LAYER_CONTENT + 2,
+            );
+            cx.scene.end_clip();
+        }
         // SPEC-HAL-092 Section 8A: Use baseline-anchored text placement
         // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
         // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
@@ -3607,7 +3658,7 @@ impl TextField {
         if rect_width <= 0.0 {
             return 0.0;
         }
-        let viewport_width = (rect_width - self.padding_x * 2.0).max(0.0);
+        let viewport_width = (rect_width - self.padding_x * 2.0 - self.leading_width).max(0.0);
         let text_width = self.text_width_from_boundaries();
         if text_width > viewport_width {
             return 0.0; // overflow — scroll mode, no alignment offset
@@ -3751,11 +3802,20 @@ impl TextField {
 
     /// Compute text viewport rect from widget rect and padding
     fn text_viewport(&self, rect: RectF, padding_x: f32, padding_y: f32) -> RectF {
+        let width = rect.width - padding_x * 2.0 - self.leading_width;
         RectF::new(
-            rect.x + padding_x,
+            rect.x + padding_x + self.leading_width,
             rect.y + padding_y,
-            rect.width - padding_x * 2.0,
-            rect.height - padding_y * 2.0,
+            if self.leading_icon.is_some() {
+                width.max(0.0)
+            } else {
+                width
+            },
+            if self.leading_icon.is_some() {
+                (rect.height - padding_y * 2.0).max(0.0)
+            } else {
+                rect.height - padding_y * 2.0
+            },
         )
     }
 
@@ -4124,9 +4184,18 @@ impl Widget for TextField {
                 leading: Default::default(),
                 trailing: Default::default(),
                 // A flexible editor reserves a usable minimum, never the edited string.
-                body_width: geom
-                    .min_hit_size
-                    .max(geom.padding_x * 2.0 + cx.theme.typography.caret_thickness),
+                body_width: geom.min_hit_size.max(
+                    geom.padding_x * 2.0
+                        + cx.theme.typography.caret_thickness
+                        + self.leading_width_for(
+                            f32::INFINITY,
+                            geom.padding_y * 2.0 + line_height,
+                            geom.padding_x,
+                            geom.padding_y,
+                            cx.theme.typography.input_font_size,
+                            cx.theme.typography.caret_thickness,
+                        ),
+                ),
                 height: geom.padding_y * 2.0 + line_height,
             };
             cx.report_control_parts(req);
@@ -4184,7 +4253,17 @@ impl Widget for TextField {
 
         // Text viewport width (inside padding)
         let max_width = constraints.max_width;
-        let text_width = (max_width - padding_x * 2.0).max(0.0);
+        let height =
+            (padding_y * 2.0 + line_height).clamp(constraints.min_height, constraints.max_height);
+        self.leading_width = self.leading_width_for(
+            max_width,
+            height,
+            padding_x,
+            padding_y,
+            font_size,
+            cx.theme.typography.caret_thickness,
+        );
+        let text_width = (max_width - padding_x * 2.0 - self.leading_width).max(0.0);
 
         let doc = &self.state.document;
         let doc_version = doc.version();
@@ -4235,8 +4314,6 @@ impl Widget for TextField {
             "TextLayoutCache: no lines for TextField"
         );
 
-        let height =
-            (padding_y * 2.0 + line_height).clamp(constraints.min_height, constraints.max_height);
         let width = constraints.max_width;
         // Embedded editors can receive their first click before their first Paint.
         if width.is_finite() {
@@ -4246,7 +4323,7 @@ impl Widget for TextField {
         // SPEC-HAL-141: Compute scroll visibility in layout phase (not paint).
         // This ensures scroll_x is set before paint reads it.
         let text_viewport = RectF::new(
-            padding_x,
+            padding_x + self.leading_width,
             padding_y,
             text_width,
             (height - padding_y * 2.0).max(0.0),
@@ -4370,7 +4447,7 @@ impl Widget for TextField {
         match event {
             Event::Pointer(pe) => {
                 // Use cached padding_x (synced from theme in layout)
-                let padding_x = self.padding_x;
+                let padding_x = self.padding_x + self.leading_width;
 
                 match pe.kind {
                     PointerEventKind::Down => {
@@ -5884,6 +5961,175 @@ mod smooth_caret_tests {
             }
         }
         leaves
+    }
+
+    #[test]
+    fn input_adornment_textfield_layout_hit_and_history() {
+        use crate::core::event::{KeyboardAuthorityMode, PointerDevice};
+        let command = Modifiers {
+            meta: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        for scale in [1.0, 2.0] {
+            let mut f = Fixture::with_field(
+                TextField::new()
+                    .with_text("abc")
+                    .with_leading_icon(IconId::GLOBE),
+            );
+            let mut plain = Fixture::with_field(TextField::new().with_text("abc"));
+            input_surface_frame(&mut f, 0.010, scale);
+            input_surface_frame(&mut plain, 0.010, scale);
+            let rect = f.tree.get_absolute_paint_rect(f.field).unwrap();
+            assert_eq!(
+                rect,
+                plain.tree.get_absolute_paint_rect(plain.field).unwrap()
+            );
+            assert_eq!(plain.field().leading_width, 0.0);
+            let local = f.harness.local_fragment(f.owner).unwrap();
+            let original = plain.harness.local_fragment(plain.owner).unwrap();
+            let nodes = input_surface_leaves(&local);
+            let old = input_surface_leaves(&original);
+            let text_position = |nodes: &[&SceneNode]| {
+                nodes
+                    .iter()
+                    .find_map(|n| match n {
+                        SceneNode::Text(t) if t.text == "abc" => Some(t.position),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert_eq!(
+                text_position(&nodes).x - text_position(&old).x,
+                f.field().leading_width
+            );
+            assert_eq!(text_position(&nodes).y, text_position(&old).y);
+            assert_eq!(
+                nodes
+                    .iter()
+                    .filter(|n| matches!(n, SceneNode::Path(_)))
+                    .count(),
+                builtin_registry().get(IconId::GLOBE).unwrap().layers.len()
+            );
+            assert!(!old.iter().any(|n| matches!(n, SceneNode::Path(_))));
+            let peer = f.harness.local_fragment(f.peer).unwrap();
+            let plain_peer = plain.harness.local_fragment(plain.peer).unwrap();
+            let icon_point = crate::core::math::Point::new(
+                rect.x + f.field().padding_x + 1.0,
+                rect.y + rect.height * 0.5,
+            );
+            for target in [&mut f, &mut plain] {
+                for event in [
+                    FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: target.time,
+                        pos: icon_point,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    },
+                    FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: target.time,
+                        pos: icon_point,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    },
+                ] {
+                    target.route(event);
+                }
+                assert_eq!(
+                    target.field().state.cursor.pos,
+                    0,
+                    "icon uses the same field hit target"
+                );
+                assert_eq!(
+                    target.domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Capture
+                );
+                target.insert("Почта");
+                assert_eq!(target.field().text(), "Почтаabc");
+                for (modifiers, expected) in [
+                    (command, "abc"),
+                    (
+                        Modifiers {
+                            shift: true,
+                            ..command
+                        },
+                        "Почтаabc",
+                    ),
+                ] {
+                    target.route(FusedInputEvent::TextInput {
+                        window_id: WindowId::PRIMARY,
+                        time: target.time,
+                        text: "z".into(),
+                        modifiers,
+                    });
+                    assert_eq!(target.field().text(), expected);
+                }
+                target.route(FusedInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: target.time,
+                    text: "a".into(),
+                    modifiers: command,
+                });
+                assert!(!target.field().state.selection.is_empty());
+                let long = "Ж".repeat(60);
+                target.insert(&long);
+                assert_eq!(target.field().text(), long);
+            }
+            let long = "Ж".repeat(60);
+            input_surface_frame(&mut f, 0.100, scale);
+            input_surface_frame(&mut plain, 0.100, scale);
+            assert!(f.field().state.scroll_x > 0.0);
+            let viewport = f.field().text_viewport(
+                rect,
+                f.field().padding_x,
+                f.theme.geometry.text_field.padding_y,
+            );
+            assert_eq!(
+                viewport.x,
+                rect.x + f.field().padding_x + f.field().leading_width
+            );
+            assert_eq!(viewport.right(), rect.right() - f.field().padding_x);
+            f.key(KeyCode::Home, Modifiers::default());
+            plain.key(KeyCode::Home, Modifiers::default());
+            input_surface_frame(&mut f, 0.200, scale);
+            input_surface_frame(&mut plain, 0.200, scale);
+            assert_eq!(f.field().state.scroll_x, 0.0);
+            assert_eq!(f.field().state.cursor.pos, 0);
+            assert_eq!(
+                Arc::ptr_eq(&peer, &f.harness.local_fragment(f.peer).unwrap()),
+                Arc::ptr_eq(
+                    &plain_peer,
+                    &plain.harness.local_fragment(plain.peer).unwrap()
+                ),
+                "ordinary edit/Layout invalidations match the unadorned control"
+            );
+            input_surface_frame(&mut f, 0.300, scale);
+            let settled_peer = f.harness.local_fragment(f.peer).unwrap();
+            input_surface_frame(&mut f, 0.310, scale);
+            assert!(Arc::ptr_eq(
+                &settled_peer,
+                &f.harness.local_fragment(f.peer).unwrap()
+            ));
+            for (time, width) in [(0.400, 32.0), (0.500, 0.0)] {
+                f.width = width;
+                f.tick(time);
+                let actual = f.tree.get_absolute_paint_rect(f.field).unwrap();
+                let viewport = f.field().text_viewport(
+                    actual,
+                    f.field().padding_x,
+                    f.theme.geometry.text_field.padding_y,
+                );
+                assert!(viewport.width.is_finite() && viewport.width >= 0.0);
+                assert!(f.field().leading_width.is_finite() && f.field().leading_width >= 0.0);
+                if width == 0.0 {
+                    assert_eq!(f.field().leading_width, 0.0);
+                }
+                assert_eq!(f.field().text(), long);
+            }
+        }
     }
 
     #[test]

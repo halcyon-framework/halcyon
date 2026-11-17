@@ -17,7 +17,7 @@ use crate::utils::id::TreeWidgetId;
 /// Immutable product-selected input colors and corner geometry (HAL012).
 ///
 /// Standalone `TextField` consumes the surface, border, inner edge and radius.
-/// `ComboBox` also consumes the affordance and popup surface/highlight roles.
+/// `ComboBox` also consumes the affordance, interaction surfaces and popup roles.
 /// Framework Focus/Capture and qualified cell/composite presentation retain
 /// their existing authority. No value changes layout, hit regions or editing.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +30,7 @@ pub struct InputSurfaceAppearance {
     popup_highlight: Color,
     radius: f32,
     focus_colors: Option<(Color, Color)>,
+    state_surfaces: Option<(SurfaceGradient, SurfaceGradient)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +92,7 @@ impl InputSurfaceAppearance {
             popup_highlight,
             radius,
             focus_colors: None,
+            state_surfaces: None,
         })
     }
 
@@ -132,6 +134,27 @@ impl InputSurfaceAppearance {
 
     pub fn surface(&self) -> &SurfaceGradient {
         &self.surface
+    }
+
+    /// Select ComboBox Hover and Active materials; `surface()` remains Idle.
+    /// Active is the owner's current focus/capture or open/closing popup. This
+    /// changes only its common face, never input authority or popup row colors.
+    /// Omission keeps the original single material in every interaction state.
+    pub fn with_state_surfaces(mut self, hover: SurfaceGradient, active: SurfaceGradient) -> Self {
+        self.state_surfaces = Some((hover, active));
+        self
+    }
+
+    pub(crate) fn has_state_surfaces(&self) -> bool {
+        self.state_surfaces.is_some()
+    }
+
+    pub(crate) fn surface_for_interaction(&self, hovered: bool, active: bool) -> &SurfaceGradient {
+        match &self.state_surfaces {
+            Some((_, surface)) if active => surface,
+            Some((surface, _)) if hovered => surface,
+            _ => &self.surface,
+        }
     }
     pub fn border(&self) -> Color {
         self.border

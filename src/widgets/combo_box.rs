@@ -1760,6 +1760,12 @@ impl Widget for ComboBox {
         if cell_integrated {
             cx.scene.push_rect(snapped, bg_color, 4, None);
         } else if let Some(value) = selected {
+            let surface = value.surface_for_interaction(
+                self.cell_hovered,
+                chrome_state != ControlChromeState::Idle
+                    || self.popup_open.get()
+                    || self.popup_presentation.reveal > 0.0,
+            );
             let border = if cx.has_capture() || cx.has_focus_cue() {
                 value
                     .focus_border(chrome_state)
@@ -1772,8 +1778,7 @@ impl Widget for ComboBox {
             } else {
                 LAYER_CONTENT + 4
             };
-            if value
-                .surface()
+            if surface
                 .definition()
                 .stops
                 .iter()
@@ -1787,7 +1792,7 @@ impl Widget for ComboBox {
                     cx.scene.push_gradient_rect(
                         snapped,
                         0.0,
-                        value.surface().definition(),
+                        surface.definition(),
                         LAYER_CONTENT,
                         cx.scene_key,
                     );
@@ -2873,12 +2878,26 @@ impl Widget for ComboBox {
         }
     }
 
-    fn on_hover_enter(&mut self, _cx: &mut EventContext) {
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
         self.cell_hovered = true;
+        if self
+            .input_surface_appearance
+            .as_ref()
+            .is_some_and(InputSurfaceAppearance::has_state_surfaces)
+        {
+            cx.invalidate_paint();
+        }
     }
 
-    fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.cell_hovered = false;
+        if self
+            .input_surface_appearance
+            .as_ref()
+            .is_some_and(InputSurfaceAppearance::has_state_surfaces)
+        {
+            cx.invalidate_paint();
+        }
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
@@ -3303,6 +3322,7 @@ mod text_z_order_tests {
         face: crate::core::paint::Color,
         radius: f32,
         product_policy: bool,
+        states: Option<(crate::core::paint::Color, crate::core::paint::Color)>,
     ) {
         use crate::core::event::{
             FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice,
@@ -3343,6 +3363,22 @@ mod text_z_order_tests {
             radius,
         )
         .unwrap();
+        if let Some((hover, active)) = states {
+            let surface = |color| {
+                SurfaceGradient::new(GradientDef {
+                    kind: GradientKind::Linear,
+                    stops: vec![
+                        ColorStop { offset: 0.0, color },
+                        ColorStop { offset: 1.0, color },
+                    ],
+                    p0: (0.0, 0.0),
+                    p1: (0.0, 1.0),
+                })
+                .unwrap()
+            };
+            appearance = appearance.with_state_surfaces(surface(hover), surface(active));
+        }
+        let active_face = states.map_or(face, |(_, active)| active);
         let focused_color = Color::from_hex(0x9A958E);
         let captured_color = Color::from_hex(0xE2D5BF);
         if product_policy {
@@ -3458,7 +3494,7 @@ mod text_z_order_tests {
                 }
             };
         }
-        let check_content = |nodes: &[SceneNode], label: &str| {
+        let check_content = |nodes: &[SceneNode], label: &str, expected_face: Color| {
             let leaves = surface_nodes(nodes);
             assert!(
                 !leaves
@@ -3473,9 +3509,15 @@ mod text_z_order_tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(surfaces.len(), if face.a > 0.0 { 1 } else { 0 });
+            assert_eq!(surfaces.len(), if expected_face.a > 0.0 { 1 } else { 0 });
             for surface in surfaces {
-                assert!(surface.gradient.stops.iter().all(|stop| stop.color == face));
+                assert!(
+                    surface
+                        .gradient
+                        .stops
+                        .iter()
+                        .all(|stop| stop.color == expected_face)
+                );
             }
             assert!(leaves.iter().all(|n| !matches!(n, SceneNode::BorderRect(b) if b.z_index != LAYER_FOCUS + 1 || b.fill_color.a != 0.0)), "only the authoritative exterior focus cue may remain");
             assert!(
@@ -3497,7 +3539,7 @@ mod text_z_order_tests {
         let rect = tree.get_absolute_paint_rect(node).unwrap();
         let child = combo!().text_field.child;
         let local = harness.local_fragment(owner).unwrap();
-        check_content(&local, "RU");
+        check_content(&local, "RU", face);
         if face.a > 0.0 {
             let nodes = surface_nodes(&local);
             assert!(
@@ -3511,10 +3553,46 @@ mod text_z_order_tests {
             assert!(nodes.iter().any(|n| matches!(n, SceneNode::Clip(c) if c.rect == rect && c.rounded.is_some_and(|corners| corners.tl == r && corners.tr == r && corners.bl == r && corners.br == r))), "the complete common face is rounded");
         }
         assert!(!surface_nodes(&local).iter().any(|n| matches!(n, SceneNode::BorderRect(_)) || matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index != LAYER_CONTENT + 4)));
+        if let Some((hover, _)) = states {
+            for (time, pos, expected) in [
+                (
+                    0.001,
+                    Point::new(rect.x + 4.0, rect.y + rect.height * 0.5),
+                    hover,
+                ),
+                (0.003, Point::new(rect.x + 4.0, rect.bottom() + 30.0), face),
+            ] {
+                router.route_input_event(
+                    &mut tree,
+                    FusedInputEvent::PointerMove {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        delta: (0.0, 0.0),
+                        device: PointerDevice::Mouse,
+                        buttons: crate::core::event::PointerButtonsState::default(),
+                    },
+                    Some(root),
+                    &mut engine,
+                    Some(harness.animation_context()),
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                );
+                frame!(time);
+                let state = harness.local_fragment(owner).unwrap();
+                check_content(&state, "RU", expected);
+                frame!(time + 0.0005);
+                assert!(
+                    std::sync::Arc::ptr_eq(&state, &harness.local_fragment(owner).unwrap()),
+                    "settled state reuses the original local fragment"
+                );
+                assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
+            }
+        }
         router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
         frame!(0.005);
         let focused = harness.local_fragment(owner).unwrap();
-        check_content(&focused, "RU");
+        check_content(&focused, "RU", active_face);
         let focus_border = if product_policy {
             focused_color
         } else {
@@ -3533,7 +3611,7 @@ mod text_z_order_tests {
         frame!(0.010);
         frame!(0.060);
         let captured = harness.local_fragment(owner).unwrap();
-        check_content(&captured, "RU");
+        check_content(&captured, "RU", active_face);
         let capture_border = if product_policy {
             captured_color
         } else {
@@ -3565,7 +3643,7 @@ mod text_z_order_tests {
         assert!(!combo!().popup_open.get());
         frame!(0.100);
         frame!(0.150);
-        check_content(&harness.local_fragment(owner).unwrap(), "EN");
+        check_content(&harness.local_fragment(owner).unwrap(), "EN", active_face);
         assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), rect);
         assert_eq!(combo!().text_field.child, child);
         if product_policy {
@@ -3601,17 +3679,42 @@ mod text_z_order_tests {
 
     #[test]
     fn combo_input_surface_appearance_transparent_preserves_content_popup_and_capture() {
-        check_common_input_surface(crate::core::paint::Color::TRANSPARENT, 0.0, false);
+        check_common_input_surface(crate::core::paint::Color::TRANSPARENT, 0.0, false, None);
     }
 
     #[test]
     fn combo_input_surface_appearance_common_dark_face_preserves_content_popup_and_capture() {
-        check_common_input_surface(crate::core::paint::Color::from_hex(0x202224), 14.0, false);
+        check_common_input_surface(
+            crate::core::paint::Color::from_hex(0x202224),
+            14.0,
+            false,
+            None,
+        );
     }
 
     #[test]
     fn combo_product_policy_width_focus_and_default_compatibility() {
-        check_common_input_surface(crate::core::paint::Color::from_hex(0x171E25), 14.0, true);
+        check_common_input_surface(
+            crate::core::paint::Color::from_hex(0x171E25),
+            14.0,
+            true,
+            None,
+        );
+        check_input_surface_appearance(false);
+    }
+
+    #[test]
+    fn input_adornment_combo_idle_hover_active_preserves_real_popup_and_default() {
+        use crate::core::paint::Color;
+        check_common_input_surface(
+            Color::TRANSPARENT,
+            14.0,
+            true,
+            Some((
+                Color::from_hex(0x181A1C).with_alpha(0.4),
+                Color::from_hex(0x181A1C).with_alpha(0.8),
+            )),
+        );
         check_input_surface_appearance(false);
     }
 

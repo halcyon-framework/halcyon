@@ -5189,6 +5189,162 @@ fn surface_material_gradient_respects_current_rounded_clip_in_main_and_overlay()
 
 #[cfg(target_os = "macos")]
 #[test]
+fn input_adornment_states_and_icons_real_metal_1x_2x() {
+    use crate::core::appearance::InputSurfaceAppearance;
+    use crate::core::event::{InteractionDomains, PointerButtonsState};
+    use crate::core::layout::EdgeInsets;
+    use crate::core::paint::{
+        Color as PaintColor, ColorStop, GradientDef, GradientKind, SurfaceGradient,
+    };
+    use crate::widgets::text_field::TextField;
+
+    let gradient = |color| {
+        SurfaceGradient::new(GradientDef {
+            kind: GradientKind::Linear,
+            stops: vec![
+                ColorStop { offset: 0.0, color },
+                ColorStop { offset: 1.0, color },
+            ],
+            p0: (0.0, 0.0),
+            p1: (0.0, 1.0),
+        })
+        .unwrap()
+    };
+    let clear = PaintColor::TRANSPARENT;
+    let face = PaintColor::from_hex(0x181A1C);
+    let appearance = InputSurfaceAppearance::try_new(
+        gradient(clear),
+        clear,
+        clear,
+        clear,
+        face,
+        PaintColor::from_hex(0x454749),
+        14.0,
+    )
+    .unwrap()
+    .with_state_surfaces(
+        gradient(face.with_alpha(0.4)),
+        gradient(face.with_alpha(0.8)),
+    );
+    let directory = std::path::PathBuf::from(format!(
+        "target/evidence/input-adornment/metal-{}",
+        std::process::id(),
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(200, 120, scale).unwrap();
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        renderer.text_engine_mut().set_scale(scale);
+        let mut combo = ComboBox::simple(vec!["RU".into(), "EN".into()])
+            .with_input_surface_appearance(appearance.clone())
+            .with_leading_icon(IconId::GLOBE);
+        combo.set_input_text("RU".into()).unwrap();
+        combo.set_text_input_enabled(false);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets::all(8.0))),
+            None,
+            0,
+        );
+        let combo = tree.add_child(root, Box::new(combo), None, 0);
+        let field = tree.add_child(
+            root,
+            Box::new(
+                TextField::new()
+                    .with_text("Почта")
+                    .with_leading_icon(IconId::GLOBE),
+            ),
+            None,
+            1,
+        );
+        let field_owner = tree.node(field).unwrap().id;
+        let combo_owner = tree.node(combo).unwrap().id;
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let target = renderer.custom_render_target_snapshot(surface).unwrap();
+        let mut samples = Vec::new();
+        let mut unchanged_field = None;
+        for state in ["idle", "hover", "active"] {
+            if state == "hover" {
+                let rect = tree.get_absolute_paint_rect(combo).unwrap();
+                router.route_input_event(
+                    &mut tree,
+                    FusedInputEvent::PointerMove {
+                        window_id: WindowId::PRIMARY,
+                        time: std::time::Instant::now(),
+                        pos: crate::core::math::Point::new(
+                            rect.x + rect.width * 0.5,
+                            rect.y + rect.height * 0.5,
+                        ),
+                        delta: (0.0, 0.0),
+                        device: PointerDevice::Mouse,
+                        buttons: PointerButtonsState::default(),
+                    },
+                    Some(root),
+                    renderer.text_engine_mut(),
+                    Some(harness.animation_context()),
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                );
+            } else if state == "active" {
+                router.request_focus_for_widget(
+                    &mut tree,
+                    combo_owner,
+                    domains.primary_state_mut(),
+                );
+            }
+            let frame = harness.frame_with_optional_custom_render_target(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(200.0, 120.0)),
+                &Theme::light(),
+                renderer.text_engine_mut(),
+                &builtin_registry(),
+                Some(target),
+                Some((&domains, WindowId::PRIMARY)),
+            );
+            let field_local = harness.local_fragment(field_owner).unwrap();
+            if let Some(previous) = &unchanged_field {
+                assert!(std::sync::Arc::ptr_eq(previous, &field_local));
+            } else {
+                unchanged_field = Some(field_local);
+            }
+            let mut scene = control_order_scene(&frame);
+            scene.clear_color = Color::WHITE;
+            let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+            let width = (200.0 * scale) as u32;
+            let rect = tree.get_absolute_paint_rect(combo).unwrap();
+            samples.push(
+                pixel_at(
+                    &pixels,
+                    width,
+                    ((rect.x + rect.width * 0.5) * scale) as u32,
+                    ((rect.y + 3.0) * scale) as u32,
+                )[0],
+            );
+            let mut ppm = format!("P6\n{width} {}\n255\n", (120.0 * scale) as u32).into_bytes();
+            for pixel in pixels.chunks_exact(4) {
+                ppm.extend_from_slice(&pixel[..3]);
+            }
+            std::fs::write(directory.join(format!("{state}-{scale}.ppm")), ppm).unwrap();
+        }
+        assert_eq!(samples[0], 255, "idle alpha reveals the real backdrop");
+        assert!(
+            samples[0] > samples[1] && samples[1] > samples[2],
+            "actual Metal state surfaces: {samples:?}"
+        );
+    }
+    eprintln!("input-adornment Metal readbacks: {}", directory.display());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn combo_product_policy_and_contour_real_metal() {
     use crate::core::appearance::InputSurfaceAppearance;
     use crate::core::event::{InteractionDomains, KeyboardAuthorityMode};
