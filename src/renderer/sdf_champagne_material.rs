@@ -49,9 +49,9 @@ impl ChampagneMaterial {
         }
         let (sheen, rim, dim, valley) = match (basis, hovered, pressed) {
             (ChampagneV4Basis::Enabled, false, false) => (0.10, 0.40, 0.0, 0.0),
-            (ChampagneV4Basis::Enabled, true, false) => (0.31, 0.76, 0.0, 0.0),
-            (ChampagneV4Basis::Enabled, false, true) => (0.035, 0.19, 0.032, 0.16),
-            (ChampagneV4Basis::Enabled, true, true) => (0.065, 0.24, 0.032, 0.16),
+            (ChampagneV4Basis::Enabled, true, false) => (0.31, 0.76, -0.08, 0.0),
+            (ChampagneV4Basis::Enabled, false, true) => (0.035, 0.19, 0.10, 0.20),
+            (ChampagneV4Basis::Enabled, true, true) => (0.065, 0.24, 0.10, 0.20),
             (ChampagneV4Basis::Disabled, false, false) => (0.025, 0.16, 0.075, 0.0),
             (ChampagneV4Basis::Disabled, _, _) => {
                 return Err("disabled ChampagneV4 has only a static cell");

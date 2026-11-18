@@ -276,10 +276,20 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
         assert!(hover_request.revision > rest_request.revision);
         let hover_pixels = save_frame(&mut trial, &rest, &directory, "hover", rect, position);
         assert!(pixel(&hover_pixels, 43.0, 24.0)[1] > pixel(&rest_pixels, 43.0, 24.0)[1] + 3);
-        assert_eq!(
-            pixel(&hover_pixels, 117.0, 24.0),
-            pixel(&rest_pixels, 117.0, 24.0)
-        );
+        // Sample every physical pixel in the middle 80% of the face, away from the rim.
+        let width = (240.0 * scale) as usize;
+        let middle = || {
+            ((23.0 * scale) as usize..(47.0 * scale) as usize).flat_map(|y| {
+                ((32.0 * scale) as usize..(128.0 * scale) as usize).map(move |x| y * width + x)
+            })
+        };
+        let middle_count = middle().count();
+        let luma =
+            |[r, g, b, _]: [u8; 4]| 2126 * u32::from(r) + 7152 * u32::from(g) + 722 * u32::from(b);
+        let brighter = middle()
+            .filter(|&i| luma(hover_pixels[i]) > luma(rest_pixels[i]))
+            .count();
+        assert!(brighter * 5 > middle_count * 4, "{scale}x Hover body");
 
         // Match the 166 captured frames and 18 crossings in the consumer
         // witness. Read back the first frame after every change and all
@@ -299,6 +309,9 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
             assert_eq!(trial.request().hovered, hovered);
             assert_eq!(preparations(&trial), warm_count);
             let pixels = read_frame(&mut trial, &rest, "hover transition", rect, position);
+            if frame == 9 {
+                assert!(pixels == rest_pixels, "{scale}x first Rest frame changed");
+            }
             let expected = if hovered { &hover_pixels } else { &rest_pixels };
             for (x, y) in [(43.0, 24.0), (117.0, 35.0)] {
                 assert_eq!(pixel(&pixels, x, y), pixel(expected, x, y), "frame {frame}");
@@ -332,6 +345,12 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
         );
         let pressed_pixels = save_frame(&mut trial, &rest, &directory, "pressed", rect, position);
         assert!(pixel(&pressed_pixels, 117.0, 46.0)[0] + 8 < pixel(&hover_pixels, 117.0, 46.0)[0]);
+        let held_deltas =
+            middle().map(|i| luma(hover_pixels[i]) as i32 - luma(pressed_pixels[i]) as i32);
+        let darker = held_deltas.clone().filter(|&delta| delta > 0).count();
+        let darker_by_15 = held_deltas.filter(|&delta| delta >= 15 * 10_000).count();
+        assert!(darker * 5 > middle_count * 4, "{scale}x Held body");
+        assert!(darker_by_15 * 2 >= middle_count, "{scale}x Held contrast");
         trial.pointer(false);
         trial.frame();
         assert_eq!(trial.image().image.unwrap().uv.x, 0.0);
@@ -678,21 +697,25 @@ fn canonical_button_sdf_champagne_v4_fractional_coverage_and_disabled_cta() {
         let pixel = |pixels: &[[u8; 4]], x: f32, y: f32| {
             pixels[(y * scale) as usize * width + (x * scale) as usize]
         };
-        let rest = read(&mut trial, &binding);
+        let hover = read(&mut trial, &binding);
         let inset = 1.0 / scale;
         assert_eq!(
-            pixel(&rest, face.left() + inset * 0.25, face.top() + inset * 0.25),
+            pixel(
+                &hover,
+                face.left() + inset * 0.25,
+                face.top() + inset * 0.25
+            ),
             [0; 4]
         );
         assert_eq!(
             pixel(
-                &rest,
+                &hover,
                 face.right() - inset * 0.25,
                 face.top() + inset * 0.25
             ),
             [0; 4]
         );
-        assert_eq!(pixel(&rest, face.left() + 8.0, face.top() + 6.0)[3], 255);
+        assert_eq!(pixel(&hover, face.left() + 8.0, face.top() + 6.0)[3], 255);
 
         // Four flat sections must reach F and leave alpha at zero outside E.
         let scans = [
@@ -707,9 +730,9 @@ fn canonical_button_sdf_champagne_v4_fractional_coverage_and_disabled_cta() {
                 let pos = (edge * scale).floor() + offset as f32 + 0.5;
                 let distance = (pos - edge * scale) * outward;
                 let p = if horizontal {
-                    pixel(&rest, pos / scale, along)
+                    pixel(&hover, pos / scale, along)
                 } else {
-                    pixel(&rest, along, pos / scale)
+                    pixel(&hover, along, pos / scale)
                 };
                 if distance >= 1.0 {
                     assert_eq!(p, [0; 4], "{scale}x outside E at {distance}");
@@ -734,7 +757,7 @@ fn canonical_button_sdf_champagne_v4_fractional_coverage_and_disabled_cta() {
 
         let x = face.right() - 20.0;
         let y = face.top() + face.height * 0.43;
-        let body = pixel(&rest, x, y);
+        let body = pixel(&hover, x, y);
         let sample_y = ((y * scale).floor() + 0.5) / scale;
         let t = ((sample_y - face.y) / face.height - 0.22) / (0.66 - 0.22);
         assert_eq!(body[3], 255);
@@ -745,14 +768,14 @@ fn canonical_button_sdf_champagne_v4_fractional_coverage_and_disabled_cta() {
             .zip(body)
         {
             assert!(
-                (linear(value) - (a + (b - a) * t)).abs() <= 0.018,
-                "{scale}x linear gold"
+                (linear(value) - (a + (b - a) * t) * 1.08).abs() <= 0.018,
+                "{scale}x linear gold with Hover lift"
             );
         }
         let rim = (-2..=1)
             .map(|i| {
                 let px = ((face.right() * scale).floor() + i as f32 + 0.5) / scale;
-                pixel(&rest, px, y)
+                pixel(&hover, px, y)
             })
             .filter(|p| p[3] > 32)
             .map(|p| linear(p[1]) / (f32::from(p[3]) / 255.0))
