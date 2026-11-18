@@ -305,9 +305,10 @@ acceptance are distinct evidence gates.
 ## 14. Per-instance popup scrollbar display — 2026-11-18
 
 An overflowing popup shows its scrollbar by default. JC admits an opt-in
-AutoHide policy for the existing popup. It presents the track and thumb on
-gutter hover, actual row scrolling, and thumb drag. It hides them after the
-existing overlay scrollbar inactivity delay once hover and drag end.
+AutoHide policy for the existing popup. Each opening with actual overflow shows
+the track and thumb at full opacity, as do gutter hover, actual row scrolling,
+and thumb drag. Once hover and drag end, the scrollbar holds at full opacity
+for the existing 1.5-second inactivity delay, then fades to zero over 0.3 seconds.
 
 HAL-086 and HAL-110 retain scroll and geometry authority. Overflow determines
 whether the popup can consume wheel scrolling. Transient scrollbar presentation

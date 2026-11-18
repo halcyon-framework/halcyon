@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ComboBox scrollbar opening hint** — AutoHide briefly shows an overflowing popup's scrollbar on open, then fades it away after inactivity.
+
 - **Keyboard-only Button focus cue** — Let a Button keep normal pointer focus and activation while showing its navigation outline after keyboard navigation or activation.
 
 - **ChampagneV4 hover continuity** — Keep one admitted four-state gold face and its dark caption through hover and press changes. Match the independent focus outline to the face's radius of 8 logical pixels.
