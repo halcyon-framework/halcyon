@@ -34,7 +34,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-const SIZE: Size = Size::new(390.0, 80.0);
+const SIZE: Size = Size::new(390.0, 120.0);
 const TEXT: &str = "AV    NETTO    office";
 const FONT_SIZE: f32 = 36.0;
 const ORIGIN: Point = Point::new(12.0, 10.0);
@@ -415,13 +415,14 @@ fn ink_bounds(pixels: &[u8], stride: usize, channel: usize) -> (usize, usize, us
     (left, top, right, bottom, count)
 }
 
-fn fallback_scenes(
+fn wrapped_fallback_scenes(
     engine: &mut dyn TextEngine,
     style: &TextStyle,
     scale: f32,
-) -> (SceneGraph, SceneGraph) {
-    let text = "AV ЖЖ NETTO";
-    let selected = range(text, "V ЖЖ");
+) -> (SceneGraph, SceneGraph, f32) {
+    let prefix = "NNNNNNNNNN ";
+    let paragraph = Paragraph::new(format!("{prefix}AV ЖЖ NETTO"), style.clone());
+    let selected = range(&paragraph.text, "V ЖЖ");
     let style_id = engine
         .resolve_text_style(style)
         .unwrap()
@@ -429,58 +430,94 @@ fn fallback_scenes(
         .face()
         .font_id();
     let catalog = engine.font_face_catalog().unwrap();
+    let max_width = engine
+        .shape_styled(prefix, Some(style), FONT_SIZE)
+        .unwrap()
+        .width
+        + 0.05;
     let params = LayoutParams {
-        max_width: SIZE.width,
+        max_width,
         scale,
         canonical_metrics: engine.metrics_styled(Some(style), FONT_SIZE).unwrap(),
     };
-    let paragraph = Paragraph::new(text, style.clone());
     let lines =
         ParagraphLayoutEngine::try_layout_with_catalog(&paragraph, &catalog, style_id, &params)
             .unwrap();
-    assert_eq!(lines.len(), 1);
-    let line = &lines[0];
-    assert!(line.runs.len() >= 3);
-    assert!(line.runs.iter().any(|run| run.font_id != style_id));
-    let mut plain = SceneBuilder::new();
-    let mut stained = SceneBuilder::new();
-    let mut pen = ORIGIN.x;
-    for original in &line.runs {
-        let run = engine
-            .shape_laid_out_paragraph_run(&paragraph, original)
-            .unwrap();
-        assert_eq!(
-            run.binding.as_ref().unwrap().face().font_id(),
-            original.font_id
-        );
-        assert_eq!(run.width, original.width);
-        assert_eq!(
-            run.glyphs.iter().map(|glyph| glyph.id).collect::<Vec<_>>(),
-            original
-                .glyphs
-                .iter()
-                .map(|glyph| glyph.glyph_id)
-                .collect::<Vec<_>>()
-        );
-        let origin = Point::new(pen, ORIGIN.y + line.baseline - run.ascent);
-        let start = selected.start.max(original.range.start);
-        let end = selected.end.min(original.range.end);
-        let mut effects = Vec::new();
-        if start < end {
-            let local = (start - original.range.start)..(end - original.range.start);
-            let geometry = engine.qualify_source_range(&run, local.clone()).unwrap();
-            assert_eq!(geometry.source(), local);
-            assert!(geometry.ink_bounds().is_some());
-            effects.push(effect(
-                local,
-                if original.font_id == style_id {
-                    RED
-                } else {
-                    GREEN
-                },
-                1.0,
-            ));
+    assert_eq!(
+        lines.len(),
+        2,
+        "the term must be on a genuinely wrapped second line"
+    );
+    let second_top = ORIGIN.y + lines[0].height;
+    let mut prepared = Vec::new();
+    let mut covered = Vec::new();
+    let mut affected_faces = std::collections::HashSet::new();
+    let mut line_top = ORIGIN.y;
+    for (line_index, line) in lines.iter().enumerate() {
+        let mut pen = ORIGIN.x;
+        for original in &line.runs {
+            let run =
+                ParagraphLayoutEngine::shape_laid_out_run(&paragraph, original, engine).unwrap();
+            let binding = run.binding.as_ref().unwrap();
+            assert_eq!(binding.face().font_id(), original.font_id);
+            assert_eq!(binding.cluster_gap(), original.style.cluster_gap);
+            assert_eq!(run.text, &paragraph.text[original.range.clone()]);
+            assert_eq!(run.width, original.width);
+            for (glyph, original) in run.glyphs.iter().zip(&original.glyphs) {
+                assert_eq!(glyph.id, original.glyph_id);
+                assert_eq!(glyph.advance, original.advance);
+            }
+            assert!(
+                run.clusters
+                    .iter()
+                    .all(|cluster| cluster.direction == TextDirection::LeftToRight)
+            );
+            let origin = Point::new(pen, line_top + line.baseline - run.ascent);
+            assert!((origin.y + run.ascent - (line_top + line.baseline)).abs() < 0.0001);
+            let start = selected.start.max(original.range.start);
+            let end = selected.end.min(original.range.end);
+            let decoration = if start < end {
+                assert_eq!(line_index, 1);
+                let local = (start - original.range.start)..(end - original.range.start);
+                let geometry = engine.qualify_source_range(&run, local.clone()).unwrap();
+                assert_eq!(geometry.source(), local);
+                assert!(geometry.ink_bounds().is_some());
+                covered.push(start..end);
+                affected_faces.insert(original.font_id);
+                Some(effect(
+                    local,
+                    if original.font_id == style_id {
+                        RED
+                    } else {
+                        GREEN
+                    },
+                    1.05,
+                ))
+            } else {
+                None
+            };
+            prepared.push((run, origin, decoration));
+            pen += original.width;
         }
+        assert!((pen - (ORIGIN.x + line.width)).abs() < 0.0001);
+        assert!(line.width <= max_width + 0.001);
+        line_top += line.height;
+    }
+    assert!(affected_faces.contains(&style_id) && affected_faces.len() >= 2);
+    covered.sort_by_key(|r| r.start);
+    let mut frontier = selected.start;
+    for piece in covered {
+        assert_eq!(piece.start, frontier);
+        frontier = piece.end;
+    }
+    assert_eq!(
+        frontier, selected.end,
+        "qualify the entire annotation before painting"
+    );
+
+    let mut plain = SceneBuilder::new();
+    let mut decorated = SceneBuilder::new();
+    for (run, origin, effect) in prepared {
         engine.draw(
             &run,
             origin.x,
@@ -495,17 +532,18 @@ fn fallback_scenes(
                 origin,
                 Color::WHITE,
                 LAYER_CONTENT,
-                &effects,
-                &mut stained,
+                effect.as_slice(),
+                &mut decorated,
             )
             .unwrap();
-        pen += original.width;
     }
-    assert!((pen - (ORIGIN.x + line.width)).abs() < 0.0001);
-    let (plain, stained) = (plain.build(), stained.build());
+    let (plain, decorated) = (plain.build(), decorated.build());
     let original = ui_typography_texts(&plain.root);
-    let affected = ui_typography_texts(&stained.root);
-    assert_eq!(original.len(), line.runs.len());
+    let affected = ui_typography_texts(&decorated.root);
+    assert_eq!(
+        original.len(),
+        lines.iter().map(|line| line.runs.len()).sum::<usize>()
+    );
     assert_eq!(original.len(), affected.len());
     for (before, after) in original.iter().zip(&affected) {
         assert_eq!(before.text, after.text);
@@ -513,10 +551,10 @@ fn fallback_scenes(
         assert_eq!(before.font_size, after.font_size);
         assert_eq!(
             before.binding.as_ref().unwrap().face(),
-            after.binding.as_ref().unwrap().face(),
+            after.binding.as_ref().unwrap().face()
         );
     }
-    (plain, stained)
+    (plain, decorated, second_top)
 }
 
 #[test]
@@ -565,10 +603,11 @@ fn text_source_range_native_ink_1x_2x() {
         let rtl_red = ink_bounds(&rtl_pixels, stride, 0);
         let rtl_green = ink_bounds(&rtl_pixels, stride, 1);
         assert!(rtl_red.4 > 40 && rtl_green.4 > 40 && rtl_red.0 > rtl_green.2);
-        let (fallback_plain, fallback_decorated) =
-            fallback_scenes(renderer.text_engine_mut(), &latin, scale);
+        let (fallback_plain, fallback_decorated, second_top) =
+            wrapped_fallback_scenes(renderer.text_engine_mut(), &latin, scale);
         let compiled_plain = compile(&mut renderer, &compositor, surface, scale, fallback_plain);
         let plain_fallback_quads = compiled_plain.surface_data[&surface].text_quads.clone();
+        let first_line_pixels = read_compiled_surface(&renderer, &compiled_plain, surface).unwrap();
         let compiled_fallback = compile(
             &mut renderer,
             &compositor,
@@ -586,13 +625,29 @@ fn text_source_range_native_ink_1x_2x() {
         let fallback_quads = &compiled_fallback.surface_data[&surface].text_quads;
         assert_eq!(plain_fallback_quads.len(), fallback_quads.len());
         for (plain, colored) in plain_fallback_quads.iter().zip(fallback_quads) {
-            assert_eq!(plain.pos, colored.pos);
+            if plain.color == colored.color {
+                assert_eq!(plain.pos, colored.pos, "neighboring quad is identical");
+            } else {
+                assert!((plain.pos.width * 1.05 - colored.pos.width).abs() < 0.0001);
+                assert!((plain.pos.height * 1.05 - colored.pos.height).abs() < 0.0001);
+            }
             assert_eq!(plain.uv, colored.uv);
+            assert_eq!(plain.clip_rect, colored.clip_rect);
         }
         let fallback_pixels =
             read_compiled_surface(&renderer, &compiled_fallback, surface).unwrap();
-        assert!(ink_bounds(&fallback_pixels, stride, 0).4 > 30);
-        assert!(ink_bounds(&fallback_pixels, stride, 1).4 > 50);
+        let primary = ink_bounds(&fallback_pixels, stride, 0);
+        let fallback = ink_bounds(&fallback_pixels, stride, 1);
+        assert!(primary.4 > 30 && fallback.4 > 50);
+        let first_rows = ((second_top - 1.0) * scale).floor() as usize * stride * 4;
+        assert_eq!(
+            &fallback_pixels[..first_rows],
+            &first_line_pixels[..first_rows]
+        );
+        println!(
+            "wrapped fallback Metal {scale}x: second-line selected pixels primary={} fallback={}",
+            primary.4, fallback.4,
+        );
 
         let layout_calls = Rc::new(Cell::new(0));
         let mut tree = WidgetTree::new();

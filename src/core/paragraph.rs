@@ -23,7 +23,7 @@ use crate::core::text_engine::{
 };
 use crate::core::text_shaper::{ShapedCluster, TextDirection, TextShaper};
 use crate::platform::font_manager::{
-    FontFamily as FmFontFamily, FontManager, FontStack, FontWeight,
+    CatalogFace, FontFaceCatalog, FontFamily as FmFontFamily, FontManager, FontStack, FontWeight,
 };
 use crate::platform::font_resolver::FontResolver;
 use std::ops::Range;
@@ -424,6 +424,21 @@ impl ParagraphLayoutEngine {
         Self::try_layout_catalog(paragraph, catalog, Some(default_font_id), params)
     }
 
+    /// Reproduce one final face run from catalog layout.
+    ///
+    /// Use the original paragraph and a final `Run` from its layout. The
+    /// text engine must admit the recorded face and reproduce the run at its
+    /// current scale. Keep the original line's width, baseline, and visual run
+    /// order. Paint at the original run X and
+    /// `line_top + line.baseline - glyph_run.ascent`.
+    pub fn shape_laid_out_run(
+        paragraph: &Paragraph,
+        run: &Run,
+        text_engine: &mut dyn TextEngine,
+    ) -> Result<GlyphRun, TextInputError> {
+        text_engine.shape_laid_out_paragraph_run(paragraph, run)
+    }
+
     /// Resolve the same whole face run admitted by canonical paragraph layout.
     pub(crate) fn reconstruct_bound_run(
         paragraph: &Paragraph,
@@ -435,28 +450,47 @@ impl ParagraphLayoutEngine {
         let origin = Self::originating_span(&spans, &original.range)
             .filter(|span| span.style.same_as(&original.style))
             .ok_or(TextInputError::UnsupportedTypography)?;
-        let source = paragraph.text.get(original.range.clone())
+        let source = paragraph
+            .text
+            .get(original.range.clone())
             .filter(|text| !text.is_empty())
             .ok_or(TextInputError::PositionOverflow)?;
         let direction = TextDirection::detect(&paragraph.text[origin.range.clone()]);
-        let catalog = engine.font_face_catalog().ok_or(TextInputError::FontUnavailable)?;
-        let face = catalog.get(original.font_id).ok_or(TextInputError::FontUnavailable)?;
+        let catalog = engine
+            .font_face_catalog()
+            .ok_or(TextInputError::FontUnavailable)?;
+        let (face, binding) = Self::bind_catalog_run(&catalog, original, direction)?;
         let style = ResolvedTextStyle {
-            binding: TextBinding::new(face.binding.clone(), original.style.cluster_gap)
-                .with_direction(direction),
+            binding,
             font_size: original.style.font_size,
         };
         let shaped = face.shaper.shape_with_gap_direction(
-            source, style.font_size, scale, original.style.cluster_gap, direction,
+            source,
+            style.font_size,
+            scale,
+            original.style.cluster_gap,
+            direction,
         )?;
         Self::catalog_shape_ranges(source, &shaped)?;
-        if shaped.width != original.width || shaped.glyphs.len() != original.glyphs.len()
-            || shaped.glyphs.iter().zip(&original.glyphs).any(|(glyph, expected)| {
-                let actual = ShapedGlyph::from_cluster(glyph, scale);
-                actual.glyph_id != expected.glyph_id || actual.cluster != expected.cluster
-                    || actual.x_offset != expected.x_offset || actual.y_offset != expected.y_offset
-                    || actual.advance != expected.advance
-            })
+        let design = Self::catalog_run_metrics(face, style.font_size)?;
+        if shaped.width != original.width
+            || design.ascent != original.metrics.ascent
+            || design.descent != original.metrics.descent
+            || design.line_gap != original.metrics.line_gap
+            || design.line_height != original.metrics.line_height
+            || shaped.glyphs.len() != original.glyphs.len()
+            || shaped
+                .glyphs
+                .iter()
+                .zip(&original.glyphs)
+                .any(|(glyph, expected)| {
+                    let actual = ShapedGlyph::from_cluster(glyph, scale);
+                    actual.glyph_id != expected.glyph_id
+                        || actual.cluster != expected.cluster
+                        || actual.x_offset != expected.x_offset
+                        || actual.y_offset != expected.y_offset
+                        || actual.advance != expected.advance
+                })
         {
             return Err(TextInputError::UnsupportedTypography);
         }
@@ -464,6 +498,37 @@ impl ParagraphLayoutEngine {
         // bound run. The caller still places it on the original line baseline.
         let metrics = engine.metrics_bound_text(style.font_size, &style.binding)?;
         bound_glyph_run_from_shape(source, &style, shaped, metrics, scale)
+    }
+
+    fn bind_catalog_run<'a>(
+        catalog: &'a FontFaceCatalog,
+        run: &Run,
+        direction: TextDirection,
+    ) -> Result<(&'a CatalogFace, TextBinding), TextInputError> {
+        let face = catalog
+            .get(run.font_id)
+            .ok_or(TextInputError::FontUnavailable)?;
+        let binding =
+            TextBinding::new(face.binding.clone(), run.style.cluster_gap).with_direction(direction);
+        Ok((face, binding))
+    }
+
+    /// Bind the existing uniform widget paragraph to its cached catalog.
+    /// Widget layout owns logical geometry and the engine owns paint resampling.
+    pub(crate) fn shape_uniform_run(
+        text: &str,
+        run: &Run,
+        catalog: Option<&FontFaceCatalog>,
+        engine: &mut dyn TextEngine,
+    ) -> Result<GlyphRun, TextInputError> {
+        let source = text
+            .get(run.range.clone())
+            .ok_or(TextInputError::PositionOverflow)?;
+        let Some(catalog) = catalog else {
+            return Ok(engine.shape(source, run.style.font_size));
+        };
+        let (_, binding) = Self::bind_catalog_run(catalog, run, TextDirection::detect(text))?;
+        engine.shape_bound_text(source, run.style.font_size, &binding)
     }
 
     fn try_layout_catalog(
@@ -742,12 +807,6 @@ impl ParagraphLayoutEngine {
             direction,
         )?;
         Self::catalog_shape_ranges(source, &shape)?;
-        let parsed = ttf_parser::Face::parse(face.binding.data(), 0)
-            .map_err(|_| TextInputError::FontUnavailable)?;
-        let unit = style.font_size / f32::from(parsed.units_per_em());
-        let ascent = f32::from(parsed.ascender()) * unit;
-        let descent = -f32::from(parsed.descender()) * unit;
-        let gap = f32::from(parsed.line_gap()) * unit;
         Ok(Run {
             range,
             style: style.clone(),
@@ -757,13 +816,23 @@ impl ParagraphLayoutEngine {
                 .iter()
                 .map(|g| ShapedGlyph::from_cluster(g, params.scale))
                 .collect(),
-            metrics: TextMetrics {
-                ascent,
-                descent,
-                line_gap: gap,
-                line_height: ascent + descent + gap,
-            },
+            metrics: Self::catalog_run_metrics(face, style.font_size)?,
             width: shape.width,
+        })
+    }
+
+    fn catalog_run_metrics(face: &CatalogFace, font_size: f32) -> Result<TextMetrics, TextInputError> {
+        let parsed = ttf_parser::Face::parse(face.binding.data(), 0)
+            .map_err(|_| TextInputError::FontUnavailable)?;
+        let unit = font_size / f32::from(parsed.units_per_em());
+        let ascent = f32::from(parsed.ascender()) * unit;
+        let descent = -f32::from(parsed.descender()) * unit;
+        let line_gap = f32::from(parsed.line_gap()) * unit;
+        Ok(TextMetrics {
+            ascent,
+            descent,
+            line_gap,
+            line_height: ascent + descent + line_gap,
         })
     }
 

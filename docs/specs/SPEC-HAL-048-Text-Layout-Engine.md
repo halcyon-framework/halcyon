@@ -144,14 +144,15 @@ clip, Z and input geometry are preserved. The logical scene payload carries
 only the effect values and full-run provenance. It retains no glyphs, layout
 data, native handles or ink boxes.
 
-For a final registered paragraph run, `TextEngine::shape_laid_out_paragraph_run`
+For a final registered paragraph run, `ParagraphLayoutEngine::shape_laid_out_run`
 reproduces its complete source, admitted face, inherited span direction, glyph
-positions and advances from the original paragraph and current engine. A
-reproduction mismatch fails. Intersect a paragraph-level range with the
-original per-face run source ranges and convert each covered part to that
-run's byte offsets. Keep the original line baseline, visual run order and
-layout metrics. Empty effect lists use ordinary drawing. The existing HAL-360
-marker policy stays in force for unaffected ordinary text.
+positions, advances and design metrics from the original paragraph and current
+engine. A reproduction mismatch is a typed error. Intersect a paragraph-level
+range with the original per-face run source ranges and convert each covered
+part to that run's byte offsets. Qualify every covered part before emitting the
+effect. Keep the original line baseline, visual run order and layout metrics.
+Empty effect lists use ordinary drawing. The existing HAL-360 marker policy
+stays in force for unaffected ordinary text.
 
 Status: Implemented
 Author: JC

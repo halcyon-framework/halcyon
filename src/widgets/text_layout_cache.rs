@@ -418,19 +418,7 @@ impl TextLayoutCache {
         run: &Run,
         engine: &mut dyn TextEngine,
     ) -> Result<GlyphRun, TextInputError> {
-        let source = text
-            .get(run.range.clone())
-            .ok_or(TextInputError::PositionOverflow)?;
-        if let Some(catalog) = &self.cached_catalog {
-            let face = catalog
-                .get(run.font_id)
-                .ok_or(TextInputError::FontUnavailable)?;
-            let binding = TextBinding::new(face.binding.clone(), run.style.cluster_gap)
-                .with_direction(crate::core::text_shaper::TextDirection::detect(text));
-            engine.shape_bound_text(source, run.style.font_size, &binding)
-        } else {
-            Ok(engine.shape(source, run.style.font_size))
-        }
+        ParagraphLayoutEngine::shape_uniform_run(text, run, self.cached_catalog.as_ref(), engine)
     }
 
     /// The existing whole-string content-motion painter cannot represent mixed

@@ -579,11 +579,8 @@ pub trait TextEngine {
         Err(TextInputError::UnsupportedTypography)
     }
 
-    /// Reproduce one original placed face run from registered paragraph layout.
-    ///
-    /// Supply the original paragraph and a final run returned by
-    /// `ParagraphLayoutEngine::try_layout_with_catalog` at this engine's current
-    /// scale. Keep the line's original baseline, advance and face run order.
+    /// Engine implementation of `ParagraphLayoutEngine::shape_laid_out_run`
+    /// with access to the current shaping scale.
     fn shape_laid_out_paragraph_run(
         &mut self,
         _paragraph: &crate::core::paragraph::Paragraph,

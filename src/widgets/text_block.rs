@@ -178,20 +178,7 @@ impl TextBlock {
         run: &Run,
         engine: &mut dyn TextEngine,
     ) -> Result<GlyphRun, TextInputError> {
-        let source = self
-            .text
-            .get(run.range.clone())
-            .ok_or(TextInputError::PositionOverflow)?;
-        if let Some(catalog) = &self.cached_catalog {
-            let face = catalog
-                .get(run.font_id)
-                .ok_or(TextInputError::FontUnavailable)?;
-            let binding = TextBinding::new(face.binding.clone(), run.style.cluster_gap)
-                .with_direction(crate::core::text_shaper::TextDirection::detect(&self.text));
-            engine.shape_bound_text(source, run.style.font_size, &binding)
-        } else {
-            Ok(engine.shape(source, run.style.font_size))
-        }
+        ParagraphLayoutEngine::shape_uniform_run(&self.text, run, self.cached_catalog.as_ref(), engine)
     }
 
     /// Hit-test: map (local_x, local_y) to a byte offset in self.text.

@@ -539,6 +539,14 @@ per-run geometries and original byte ranges; do not fix paint while leaving
 selection on default-font whole-line measurements. Alignment, wrapping, clipping,
 DPR and optional selection must remain supported.
 
+`ParagraphLayoutEngine::shape_laid_out_run` is the public reconstruction
+entry point for a final catalog-laid-out run. It uses the original paragraph's
+merged span direction and the run's admitted face, reproduces the recorded
+glyphs, advances and design metrics at the current engine scale, and obtains
+the same bound paint metrics used for baseline alignment. A missing face or a
+reproduction mismatch returns a typed error. Consumers retain the original
+line and visual run geometry. This operation adds no face resolution policy.
+
 ### 15.4 Admission and regression boundary
 
 Application assembly selects supplemental assets before the first screen
