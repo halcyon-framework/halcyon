@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ComboBox type-to-select** — Let non-editing popups delegate typed prefix matching to a per-instance adapter. Typing moves the highlight within the current projection. Explicit selection still commits through the resolver.
+
 - **ComboBox popup scrollbar** — Add an opt-in AutoHide policy. The native scrollbar appears for gutter hover, scrolling, or dragging. Hidden gutter space stays available to the rows.
 
 - **ComboBox leading icon size** — Allow a per-instance logical size for the registered icon. The existing label and editor use the fitted leading slot, and the default size follows the input font.

@@ -301,3 +301,20 @@ determines whether its gutter is reserved for text and whether its published
 track and thumb can take a press. While hidden the gutter remains available to
 the rows. Hover may observe the existing scrollbar hit projection to reveal it.
 Row height, popup allocation, option order, and resolver semantics stay fixed.
+
+## 15. Adapter-backed type-to-select — 2026-11-18
+
+JC admits a per-instance type-to-select callback for the open popup of a
+non-editing ComboBox in keyboard Capture. Plain and Shift-modified typing uses
+the original routed text event verbatim. The callback borrows this instance's
+current ordered option IDs and localized display labels and may return one ID.
+The adapter owns prefix matching. ComboBox accepts only an ID present in that
+projection, moves the highlight, and brings its row into view.
+
+While this route is active, printable text including j/k/i goes to the adapter.
+The paired key event leaves delivery of typable text to the existing router.
+Escape retains its normal cancel behavior, and Enter or a row click still
+commits only through the existing resolver. A missing or invalid match leaves
+the highlight and selection alone. The callback changes neither option order
+nor the selected value. Editing mode and instances without the callback retain
+their current input behavior.

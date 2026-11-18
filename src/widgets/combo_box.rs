@@ -536,7 +536,16 @@ impl OptionSnapshot {
             max_visible_rows: 8,
         }
     }
+
+    fn entries(&self) -> Vec<OptionEntry<'_>> {
+        self.items
+            .iter()
+            .map(|(id, label)| OptionEntry { id: *id, label })
+            .collect()
+    }
 }
+
+type TypeToSelectMatcher = dyn Fn(&str, &[OptionEntry<'_>]) -> Option<OptionId>;
 
 /// SPEC-HAL-201: ComboBox widget.
 ///
@@ -591,6 +600,7 @@ pub struct ComboBox {
     // When false, the input surface displays the current value without caret,
     // selection, or text editing. Popup selection remains active.
     text_input_enabled: bool,
+    type_to_select_matcher: Option<Box<TypeToSelectMatcher>>,
     input_surface_appearance: Option<InputSurfaceAppearance>,
     frosted_glass: Option<FrostedGlassAppearance>,
     leading_icon: Option<IconId>,
@@ -657,6 +667,28 @@ pub(crate) enum CompositeComboContinuation {
 }
 
 impl ComboBox {
+    /// Install the adapter's prefix matcher for this non-editing popup.
+    ///
+    /// With text input disabled and the popup open in keyboard Capture, the
+    /// adapter receives plain and Shift-modified text verbatim and borrows the
+    /// current option IDs and display labels in popup order. A current ID moves the
+    /// highlight into view. Enter or a row click still delegates commit to the
+    /// selection resolver.
+    pub fn with_type_to_select(
+        mut self,
+        match_prefix: impl Fn(&str, &[OptionEntry<'_>]) -> Option<OptionId> + 'static,
+    ) -> Self {
+        self.type_to_select_matcher = Some(Box::new(match_prefix));
+        self
+    }
+
+    fn active_type_to_select(&self) -> Option<&TypeToSelectMatcher> {
+        if self.text_input_enabled || !self.popup_open.get() {
+            return None;
+        }
+        self.type_to_select_matcher.as_deref()
+    }
+
     /// Select how this ComboBox presents its overflow scrollbar.
     ///
     /// AutoHide keeps hidden gutter space available to the options. Scrolling
@@ -1028,6 +1060,7 @@ impl ComboBox {
             match_mode: MatchMode::default(),
             allow_custom_value: false,
             text_input_enabled: true,
+            type_to_select_matcher: None,
             popup_scroll_row: 0,
             scrollbar_v: ScrollbarV::new(),
             popup_scrollbar_policy: PopupScrollbarPolicy::default(),
@@ -1411,15 +1444,7 @@ impl ComboBox {
 
     fn resolve_commit(&mut self, source: CommitSource, cx: &mut EventContext) -> CompositeHostStep {
         let decision = {
-            let entries: Vec<OptionEntry<'_>> = self
-                .snapshot
-                .items
-                .iter()
-                .map(|(id, label)| OptionEntry {
-                    id: *id,
-                    label: label.as_str(),
-                })
-                .collect();
+            let entries = self.snapshot.entries();
 
             let text = self.text_field.text();
             let input = ResolverInput {
@@ -1627,6 +1652,10 @@ impl ComboBox {
         else {
             return;
         };
+        self.ensure_popup_row_visible(idx, cx);
+    }
+
+    fn ensure_popup_row_visible(&mut self, idx: usize, cx: &mut EventContext) {
         let visible_rows = self.visible_rows();
         if idx < self.popup_scroll_row {
             self.scroll_popup_to(idx, cx);
@@ -3038,6 +3067,16 @@ impl Widget for ComboBox {
                         self.ensure_highlight_visible(cx);
                         true
                     }
+                    KeyCode::Character(_) | KeyCode::Space | KeyCode::Unknown
+                        if !ke.modifiers.ctrl
+                            && !ke.modifiers.alt
+                            && !ke.modifiers.meta
+                            && self.active_type_to_select().is_some() =>
+                    {
+                        // Consuming this key would suppress the platform's
+                        // paired TextInput, which carries the actual text.
+                        false
+                    }
                     // Forward all other key-down events to TextField
                     _ => {
                         if !self.text_input_enabled {
@@ -3050,6 +3089,29 @@ impl Widget for ComboBox {
             Event::Text(te) => {
                 if cx.keyboard_mode != crate::core::event::KeyboardAuthorityMode::Capture {
                     return false;
+                }
+
+                if let Some(match_prefix) = self.active_type_to_select() {
+                    if te.text.is_empty()
+                        || te.modifiers.ctrl
+                        || te.modifiers.alt
+                        || te.modifiers.meta
+                    {
+                        return false;
+                    }
+                    let Some(id) = match_prefix(&te.text, &self.snapshot.entries()) else {
+                        return false;
+                    };
+                    let Some(idx) = self.snapshot.items.iter().position(|(option, _)| *option == id)
+                    else {
+                        return false;
+                    };
+                    let previous = (self.highlighted_id, self.popup_scroll_row);
+                    self.highlighted_id = Some(id);
+                    self.highlight_from_hover = false;
+                    self.focus_zone = PopupFocusZone::OptionList;
+                    self.ensure_popup_row_visible(idx, cx);
+                    return previous != (self.highlighted_id, self.popup_scroll_row);
                 }
 
                 // When browsing popup options, translate hjkl to navigation.
@@ -4456,6 +4518,258 @@ mod text_z_order_tests {
         assert!(POPUP_SURFACE_LAYER < POPUP_TEXT_LAYER);
         assert!(POPUP_TEXT_LAYER < POPUP_CHROME_LAYER);
         assert!(POPUP_CHROME_LAYER < POPUP_BORDER_LAYER);
+    }
+
+    #[test]
+    fn combo_type_to_select_routes_current_labels_and_preserves_commit_authority() {
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
+            PointerDevice, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::layout::EdgeInsets;
+        use crate::model::selection_resolver::{RejectionReason, SelectionResolver};
+        use crate::runtime::actions::ActionId;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::flex::Flex;
+        use std::{cell::RefCell, rc::Rc, time::Instant};
+
+        struct Resolver(Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>);
+        impl SelectionResolver for Resolver {
+            fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
+                self.0
+                    .borrow_mut()
+                    .push((input.commit_source, input.highlighted_id));
+                match (input.commit_source, input.highlighted_id) {
+                    (CommitSource::Selection, Some(id)) => {
+                        ResolverDecision::Commit(CommittedValue::ExistingOption(id))
+                    }
+                    _ => ResolverDecision::Reject(RejectionReason::NoMatch),
+                }
+            }
+        }
+
+        let options: Vec<_> = ["Norway", "Canada", "Japan", "Italy", "Kenya", "Sweden", "Сербия"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| (OptionId::from_raw(100 + index as u64 * 7), label))
+            .collect();
+        for opted_in in [false, true] {
+            let commits = Rc::new(RefCell::new(Vec::new()));
+            let typed = Rc::new(RefCell::new(Vec::new()));
+            let mut combo = ComboBox::new(ResolverHandle::new(Resolver(commits.clone())))
+                .with_popup_scrollbar_policy(PopupScrollbarPolicy::AutoHide);
+            if opted_in {
+                let expected = options.clone();
+                let typed = typed.clone();
+                combo = combo.with_type_to_select(move |prefix, entries| {
+                    assert!(
+                        entries
+                            .iter()
+                            .map(|entry| (entry.id, entry.label))
+                            .eq(expected.iter().copied())
+                    );
+                    typed.borrow_mut().push(prefix.to_owned());
+                    if prefix == "x" {
+                        return Some(OptionId::from_raw(999));
+                    }
+                    let prefix = prefix.to_lowercase();
+                    entries
+                        .iter()
+                        .find(|entry| entry.label.to_lowercase().starts_with(&prefix))
+                        .map(|entry| entry.id)
+                });
+            }
+            combo.set_text_input_enabled(false);
+            combo.set_type_to_search(false);
+            combo.set_projection(&options, None, 0, 4);
+            combo.set_input_text("Norway".into()).unwrap();
+
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
+                None,
+                0,
+            );
+            let node = tree.add_child(root, Box::new(combo), None, 0);
+            let owner = tree.node(node).unwrap().id;
+            let mut harness = RetainedSceneTestHarness::new();
+            let mut engine = FontManagerTextEngine::new();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut bindings = BindingRegistry::new();
+            let theme = Theme::light();
+            let icons = IconRegistry::new(&[]);
+            macro_rules! combo {
+                () => {
+                    tree.node(node)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<ComboBox>()
+                        .unwrap()
+                };
+            }
+            macro_rules! frame {
+                ($time:expr) => {{
+                    harness.advance_transition_time($time);
+                    harness.frame_with_appearance(
+                        &mut tree,
+                        root,
+                        Constraints::tight(Size::new(240.0, 180.0)),
+                        &theme,
+                        &mut engine,
+                        &icons,
+                        &domains,
+                        WindowId::PRIMARY,
+                    );
+                }};
+            }
+            macro_rules! route {
+                ($event:expr) => {
+                    router.route_input_event(
+                        &mut tree,
+                        $event,
+                        Some(root),
+                        &mut engine,
+                        Some(harness.animation_context()),
+                        domains.primary_state_mut(),
+                        &mut bindings,
+                    )
+                };
+            }
+            let key = |time, key_code, physical_key, modifiers| FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time,
+                key_code,
+                physical_key,
+                reservation: None,
+                modifiers,
+                repeat: false,
+            };
+            let text = |time, text: &str, modifiers| FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time,
+                text: text.into(),
+                modifiers,
+            };
+            macro_rules! type_key {
+                ($logical:expr, $physical:expr, $text:expr, $shift:expr) => {{
+                    let time = Instant::now();
+                    let modifiers = Modifiers {
+                        shift: $shift,
+                        ..Modifiers::default()
+                    };
+                    route!(key(time, KeyCode::Character($logical), $physical, modifiers));
+                    route!(text(time, $text, modifiers));
+                }};
+            }
+
+            frame!(0.0);
+            let rect = tree.get_absolute_paint_rect(node).unwrap();
+            let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
+            macro_rules! open_popup {
+                () => {{
+                    route!(FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos: arrow,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    });
+                    route!(FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos: arrow,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    });
+                    assert!(combo!().popup_open.get());
+                    assert_eq!(
+                        domains.primary_state().keyboard_mode,
+                        KeyboardAuthorityMode::Capture
+                    );
+                }};
+            }
+            open_popup!();
+            frame!(0.01);
+            frame!(0.06);
+            type_key!('s', PhysicalKeyCode::KeyS, "S", true);
+            if !opted_in {
+                assert_eq!(combo!().highlighted_id, None);
+                for (character, expected) in [("j", "Norway"), ("j", "Canada"), ("k", "Norway")] {
+                    route!(text(Instant::now(), character, Modifiers::default()));
+                    assert_eq!(combo!().test_highlighted_label(), Some(expected));
+                }
+                route!(text(Instant::now(), "i", Modifiers::default()));
+                assert_eq!(
+                    &*commits.borrow(),
+                    &[(CommitSource::Selection, Some(options[0].0))]
+                );
+                assert_eq!(combo!().committed_value_string().as_deref(), Some("Norway"));
+                continue;
+            }
+
+            assert_eq!(combo!().test_highlighted_label(), Some("Sweden"));
+            assert_eq!(combo!().popup_scroll_row, 2);
+            type_key!('j', PhysicalKeyCode::KeyJ, "j", false);
+            assert_eq!(combo!().test_highlighted_label(), Some("Japan"));
+            type_key!('k', PhysicalKeyCode::KeyK, "k", false);
+            assert_eq!(combo!().test_highlighted_label(), Some("Kenya"));
+            type_key!('i', PhysicalKeyCode::KeyI, "i", false);
+            assert_eq!(combo!().test_highlighted_label(), Some("Italy"));
+            // The physical-key fallback is ASCII while composed text is Cyrillic.
+            type_key!('c', PhysicalKeyCode::KeyC, "С", true);
+            assert_eq!(combo!().test_highlighted_label(), Some("Сербия"));
+            assert_eq!(combo!().popup_scroll_row, 3);
+            frame!(0.07);
+            let overlay = harness.overlay_fragment(owner).expect("open popup");
+            let painted = surface_nodes(&overlay);
+            assert!(painted.iter().any(|node| matches!(node, SceneNode::Text(text)
+                if text.text == "Сербия" && text.z_index == POPUP_TEXT_LAYER)));
+            assert!(painted.iter().any(|node| matches!(node, SceneNode::Rect(rect)
+                if rect.z_index == POPUP_CHROME_LAYER)));
+
+            type_key!('z', PhysicalKeyCode::KeyZ, "z", false);
+            type_key!('x', PhysicalKeyCode::KeyX, "x", false);
+            assert_eq!(&*typed.borrow(), &["S", "j", "k", "i", "С", "z", "x"]);
+            assert_eq!(combo!().test_highlighted_label(), Some("Сербия"));
+            assert_eq!(combo!().input_text(), "Norway");
+            assert!(combo!().committed_latch.is_none());
+            assert!(commits.borrow().is_empty());
+            assert!(combo!().popup_open.get());
+            assert!(router.handle_engine_action(
+                &mut tree,
+                ActionId::RELEASE_CAPTURE,
+                Some(root),
+                domains.primary_state_mut(),
+                &mut engine,
+                Some(harness.animation_context()),
+            ));
+            assert!(!combo!().popup_open.get());
+            assert_eq!(combo!().highlighted_id, None);
+            assert_eq!(combo!().input_text(), "Norway");
+            assert!(commits.borrow().is_empty());
+            frame!(0.08);
+            frame!(0.12);
+
+            open_popup!();
+            type_key!('c', PhysicalKeyCode::KeyC, "С", true);
+            route!(key(
+                Instant::now(),
+                KeyCode::Enter,
+                PhysicalKeyCode::Enter,
+                Modifiers::default(),
+            ));
+            assert_eq!(
+                &*commits.borrow(),
+                &[(CommitSource::Selection, Some(options[6].0))]
+            );
+            assert_eq!(combo!().committed_value_string().as_deref(), Some("Сербия"));
+            assert_eq!(combo!().input_text(), "Сербия");
+            assert!(!combo!().popup_open.get());
+        }
     }
 
     #[test]
