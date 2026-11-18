@@ -12,8 +12,10 @@ use crate::renderer::image_binding::ImageBindingIdentity;
 use crate::renderer::pixel_coverage::{
     PhysicalRect, PhysicalTargetMetrics, PixelCoverageError, physical_render_extent,
 };
+use crate::renderer::sdf_champagne_material::{ChampagneMaterial, ChampagnePipeline};
 use crate::renderer::sdf_material_status::{
-    SdfMaterialKey, SdfMaterialPublication, SdfMaterialStatus, SdfMaterialUnavailableCause,
+    SdfMaterialKey, SdfMaterialPublication, SdfMaterialSource, SdfMaterialStatus,
+    SdfMaterialUnavailableCause,
 };
 use crate::renderer::sdf_static_material::{
     OUTSETS_1X, OUTSETS_2X, StaticSdfMaterial, StaticSdfPipelines,
@@ -25,21 +27,36 @@ use wgpu::util::DeviceExt;
 pub(crate) struct SdfMaterialFrameInput {
     pub(crate) key: SdfMaterialKey,
     pub(crate) request_revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
-    pub(crate) dark: bool,
-    pub(crate) v2: bool,
-    pub(crate) v3: bool,
+    pub(crate) source: SdfMaterialSource,
     pub(crate) pressed: bool,
 }
 
 impl PartialEq for SdfMaterialFrameInput {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key
-            && self.dark == other.dark
-            && self.v2 == other.v2
-            && self.v3 == other.v3
-            && (self.v3
+        self.key == other.key && self.same_material(other)
+    }
+}
+
+impl SdfMaterialFrameInput {
+    fn same_material(&self, other: &Self) -> bool {
+        self.source == other.source
+            && (self.source.uses_basis_revision()
                 || (self.pressed == other.pressed
                     && self.request_revision == other.request_revision))
+    }
+}
+
+enum MaterialParameters {
+    Classic(StaticSdfMaterial),
+    Champagne(ChampagneMaterial),
+}
+
+impl MaterialParameters {
+    fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Classic(material) => material.as_bytes(),
+            Self::Champagne(material) => material.as_bytes(),
+        }
     }
 }
 
@@ -48,8 +65,8 @@ struct MaterialMapping {
     coverage: RectF,
     uv: RectF,
     extent: PhysicalRect,
-    material: StaticSdfMaterial,
-    pressed_material: Option<StaticSdfMaterial>,
+    material: MaterialParameters,
+    pressed_material: Option<MaterialParameters>,
     cell_width: u32,
 }
 
@@ -71,11 +88,15 @@ impl MaterialMapping {
     fn new(input: &SdfMaterialFrameInput) -> Result<Self, PreparationError> {
         let metrics = input.key.metrics();
         let scale = metrics.scale_factor;
-        let [left, right, top, bottom] = match scale {
+        let mut outsets = match scale {
             1.0 => OUTSETS_1X,
             2.0 => OUTSETS_2X,
             _ => return Err(PreparationError::UnsupportedScale),
         };
+        if matches!(input.source, SdfMaterialSource::ChampagneV4(_)) {
+            outsets = [1.0 / scale; 4];
+        }
+        let [left, right, top, bottom] = outsets;
         let face = metrics.final_logical_rect;
         let coverage = RectF::new(
             face.x - left,
@@ -111,7 +132,8 @@ impl MaterialMapping {
             contain(extent.width, coverage.width).ok_or(PreparationError::InvalidCoverage)?;
         // Match the original cell's 2x2 derivative-quad alignment in both cells.
         // Extra source storage is excluded by UVs and does not enlarge E.
-        let width = if input.v3 {
+        let paired = input.source.has_pressed_cell();
+        let width = if paired {
             contained_width
                 .checked_add(contained_width & 1)
                 .ok_or(PreparationError::InvalidCoverage)?
@@ -120,7 +142,7 @@ impl MaterialMapping {
         };
         let height =
             contain(extent.height, coverage.height).ok_or(PreparationError::InvalidCoverage)?;
-        let texture_width = if input.v3 {
+        let texture_width = if paired {
             width
                 .checked_mul(2)
                 .ok_or(PreparationError::InvalidCoverage)?
@@ -135,28 +157,31 @@ impl MaterialMapping {
         );
         let half_size = [face.width * 0.5, face.height * 0.5];
         let center = [left + half_size[0], top + half_size[1]];
-        let material = if input.v3 {
-            StaticSdfMaterial::v3(input.dark, scale, half_size, center, false)
-        } else if input.v2 {
-            StaticSdfMaterial::v2(input.dark, scale, half_size, center, input.pressed)
-        } else {
-            StaticSdfMaterial::resting(input.dark, scale, half_size, center)
-        }
-        .map_err(PreparationError::Material)?;
-        let pressed_material = if input.v3 {
-            Some(
-                StaticSdfMaterial::v3(
-                    input.dark,
-                    scale,
-                    half_size,
-                    [center[0] + width as f32 / scale, center[1]],
-                    true,
-                )
-                .map_err(PreparationError::Material)?,
-            )
-        } else {
-            None
+        let parameters = |center, pressed| {
+            match input.source {
+                SdfMaterialSource::V1 { dark } => {
+                    StaticSdfMaterial::resting(dark, scale, half_size, center)
+                        .map(MaterialParameters::Classic)
+                }
+                SdfMaterialSource::V2 { dark } => {
+                    StaticSdfMaterial::v2(dark, scale, half_size, center, input.pressed)
+                        .map(MaterialParameters::Classic)
+                }
+                SdfMaterialSource::V3 { dark } => {
+                    StaticSdfMaterial::v3(dark, scale, half_size, center, pressed)
+                        .map(MaterialParameters::Classic)
+                }
+                SdfMaterialSource::ChampagneV4(basis) => {
+                    ChampagneMaterial::new(basis, scale, half_size, center, pressed)
+                        .map(MaterialParameters::Champagne)
+                }
+            }
+            .map_err(PreparationError::Material)
         };
+        let material = parameters(center, false)?;
+        let pressed_material = paired
+            .then(|| parameters([center[0] + width as f32 / scale, center[1]], true))
+            .transpose()?;
         Ok(Self {
             coverage,
             uv,
@@ -176,11 +201,11 @@ impl MaterialMapping {
             && self
                 .pressed_material
                 .as_ref()
-                .map(StaticSdfMaterial::as_bytes)
+                .map(MaterialParameters::as_bytes)
                 == other
                     .pressed_material
                     .as_ref()
-                    .map(StaticSdfMaterial::as_bytes)
+                    .map(MaterialParameters::as_bytes)
     }
 }
 
@@ -220,8 +245,18 @@ enum StagingFailure {
 }
 
 impl StagingFailure {
-    fn unavailable_cause(&self) -> Option<SdfMaterialUnavailableCause> {
+    fn unavailable_cause(&self, source: SdfMaterialSource) -> Option<SdfMaterialUnavailableCause> {
         match self {
+            Self::Preparation(PreparationError::UnsupportedScale)
+                if matches!(source, SdfMaterialSource::ChampagneV4(_)) =>
+            {
+                Some(SdfMaterialUnavailableCause::UnsupportedScale)
+            }
+            Self::Preparation(PreparationError::InvalidCoverage | PreparationError::Material(_))
+                if matches!(source, SdfMaterialSource::ChampagneV4(_)) =>
+            {
+                Some(SdfMaterialUnavailableCause::UnsupportedGeometry)
+            }
             Self::Preparation(PreparationError::Producer(_))
             | Self::Completion(
                 UnadmittedPreparationError::Uncertified | UnadmittedPreparationError::PollFailed,
@@ -295,12 +330,7 @@ impl StagedMaterial {
         let Some(mapping) = &self.mapping else { return };
         let Some(input) = current.iter().find(|input| {
             self.input.key.same_content_geometry_basis(&input.key)
-                && self.input.dark == input.dark
-                && self.input.v2 == input.v2
-                && self.input.v3 == input.v3
-                && (input.v3
-                    || (self.input.pressed == input.pressed
-                        && self.input.request_revision == input.request_revision))
+                && self.input.same_material(input)
         }) else {
             return;
         };
@@ -384,6 +414,7 @@ pub(crate) struct SdfMaterialStaging {
     pipelines: Option<StaticSdfPipelines>,
     v2_pipelines: Option<StaticSdfPipelines>,
     v3_pipelines: Option<StaticSdfPipelines>,
+    champagne_pipeline: Option<ChampagnePipeline>,
     materials: Vec<StagedMaterial>,
     preparation: Arc<()>,
     #[cfg(test)]
@@ -401,11 +432,9 @@ impl SdfMaterialStaging {
             !material.retirement_started
                 && !material.requires_eligibility
                 && &material.input.key == selected
-                && (prospective.v2 || prospective.v3)
-                && prospective.v2 == material.input.v2
-                && prospective.v3 == material.input.v3
-                && prospective.dark == material.input.dark
-                && (!prospective.v3 || prospective.key == *selected)
+                && prospective.source == material.input.source
+                && !matches!(prospective.source, SdfMaterialSource::V1 { .. })
+                && (!prospective.source.uses_basis_revision() || prospective.key == *selected)
                 && prospective.key.same_owner_target(selected)
         })
     }
@@ -559,7 +588,7 @@ impl SdfMaterialStaging {
             } else if let Some(cause) = material
                 .failure
                 .as_ref()
-                .and_then(StagingFailure::unavailable_cause)
+                .and_then(|failure| failure.unavailable_cause(input.source))
             {
                 SdfMaterialPublication::new(
                     &input.key,
@@ -615,7 +644,7 @@ impl SdfMaterialStaging {
             // attempt's fresh admission merely because resource K repeats.
             let obsolete_replacement = matches!(material.front, StagedFront::Unadmitted(_))
                 && current.iter().any(|input| {
-                    input.v3
+                    input.source.has_pressed_cell()
                         && Self::current_eligible_key(input, eligible_keys)
                         && material.matches_input(input, &self.preparation)
                 });
@@ -647,7 +676,7 @@ impl SdfMaterialStaging {
             {
                 continue;
             }
-            if !(input.v2 || input.v3) && obsolete {
+            if matches!(input.source, SdfMaterialSource::V1 { .. }) && obsolete {
                 continue;
             }
             // One selected front plus one preparing/retiring generation. Rapid
@@ -698,15 +727,25 @@ impl SdfMaterialStaging {
                     Ok(reservation) => {
                         front.reservation = Some(reservation);
                         let gpu = renderer.gpu_resources();
-                        let pipelines = if input.v3 {
-                            self.v3_pipelines
-                                .get_or_insert_with(|| StaticSdfPipelines::new_v3(&gpu))
-                        } else if input.v2 {
-                            self.v2_pipelines
-                                .get_or_insert_with(|| StaticSdfPipelines::new_v2(&gpu))
+                        let legacy = match input.source {
+                            SdfMaterialSource::V1 { .. } => Some(
+                                self.pipelines.get_or_insert_with(|| StaticSdfPipelines::new(&gpu)),
+                            ),
+                            SdfMaterialSource::V2 { .. } => Some(
+                                self.v2_pipelines.get_or_insert_with(|| StaticSdfPipelines::new_v2(&gpu)),
+                            ),
+                            SdfMaterialSource::V3 { .. } => Some(
+                                self.v3_pipelines.get_or_insert_with(|| StaticSdfPipelines::new_v3(&gpu)),
+                            ),
+                            SdfMaterialSource::ChampagneV4(_) => None,
+                        };
+                        let (bindings, face, shadow) = if let Some(pipelines) = legacy {
+                            (&pipelines.bindings, &pipelines.face, Some(&pipelines.shadow))
                         } else {
-                            self.pipelines
-                                .get_or_insert_with(|| StaticSdfPipelines::new(&gpu))
+                            let pipeline = self
+                                .champagne_pipeline
+                                .get_or_insert_with(|| ChampagnePipeline::new(&gpu));
+                            (&pipeline.bindings, &pipeline.face, None)
                         };
                         let mapping = material.mapping.as_ref().expect("validated mapping");
                         let prepared = (|| {
@@ -732,7 +771,7 @@ impl SdfMaterialStaging {
                                     });
                             let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                                 label: Some("4E Frame A material binding"),
-                                layout: &pipelines.bindings,
+                                 layout: bindings,
                                 entries: &[wgpu::BindGroupEntry {
                                     binding: 0,
                                     resource: uniform.as_entire_binding(),
@@ -748,7 +787,7 @@ impl SdfMaterialStaging {
                                 );
                                 gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                                     label: Some("4E Pressed endpoint binding"),
-                                    layout: &pipelines.bindings,
+                                     layout: bindings,
                                     entries: &[wgpu::BindGroupEntry {
                                         binding: 0,
                                         resource: uniform.as_entire_binding(),
@@ -796,9 +835,11 @@ impl SdfMaterialStaging {
                                     );
                                 }
                                 pass.set_bind_group(0, &group, &[]);
-                                pass.set_pipeline(&pipelines.shadow);
-                                pass.draw(0..3, 0..1);
-                                pass.set_pipeline(&pipelines.face);
+                                 if let Some(shadow) = shadow {
+                                     pass.set_pipeline(shadow);
+                                     pass.draw(0..3, 0..1);
+                                 }
+                                 pass.set_pipeline(face);
                                 pass.draw(0..3, 0..1);
                                 if let Some(group) = &pressed_group {
                                     pass.set_viewport(
@@ -816,9 +857,11 @@ impl SdfMaterialStaging {
                                         mapping.extent.height,
                                     );
                                     pass.set_bind_group(0, group, &[]);
-                                    pass.set_pipeline(&pipelines.shadow);
-                                    pass.draw(0..3, 0..1);
-                                    pass.set_pipeline(&pipelines.face);
+                                     if let Some(shadow) = shadow {
+                                         pass.set_pipeline(shadow);
+                                         pass.draw(0..3, 0..1);
+                                     }
+                                     pass.set_pipeline(face);
                                     pass.draw(0..3, 0..1);
                                 }
                             }
@@ -860,7 +903,7 @@ impl SdfMaterialStaging {
         let mut changed = false;
         for material in &mut self.materials {
             let Some(input) = current.iter().find(|input| {
-                input.v3
+                input.source.has_pressed_cell()
                     && Self::current_eligible_key(input, eligible_keys)
                     && material.input == **input
                     && material.input.key.metrics() == input.key.metrics()
@@ -915,7 +958,7 @@ impl SdfMaterialStaging {
         current: &SdfMaterialFrameInput,
         eligible_keys: &[SdfMaterialKey],
     ) -> bool {
-        current.v3
+        current.source.has_pressed_cell()
             && Self::current_eligible_key(current, eligible_keys)
             && !self
                 .publications_before_paint(renderer, std::slice::from_ref(current))
@@ -1053,9 +1096,7 @@ mod window_eligibility_tests {
                 )
                 .unwrap(),
                 request_revision: SdfMaterialRevision::initial(),
-                dark: false,
-                v2: false,
-                v3: true,
+                source: SdfMaterialSource::V3 { dark: false },
                 pressed: false,
             }
         };
@@ -1072,7 +1113,7 @@ mod window_eligibility_tests {
         let mapping = MaterialMapping::new(&a).unwrap();
         assert!(mapping.same_content(&MaterialMapping::new(&b).unwrap()));
         let mut changed_material = b.clone();
-        changed_material.dark = true;
+        changed_material.source = SdfMaterialSource::V3 { dark: true };
         assert!(!mapping.same_content(&MaterialMapping::new(&changed_material).unwrap()));
         let metrics = b.key.metrics();
         for (face, viewport) in [

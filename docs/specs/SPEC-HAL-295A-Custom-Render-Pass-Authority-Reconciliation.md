@@ -273,6 +273,11 @@ withdrawal or revocation prevents stale projection and follows existing admissio
 and certified whole-texture retirement, protecting old compiled uses and bounded
 overlap. Registrar protection, exact writer/CPU/sampling settlement, failure/late-Compile checks and resource ownership remain unchanged. Only SPEC-HAL-266A section 4's already-admitted explicit-request F-size replacement and coupled temporary pending-output gate qualify phase order; initial optional A/B admission is unchanged. No generic shader/cache API, new default/state/scale/caller capability or native visual/latency claim follows.
 
+**ChampagneV4 (HAL-012 §7.1).** The same private producer and registrar admit
+one immutable texture for the current basis. Enabled bases use the existing
+two-cell representation. Disabled uses a single static face. Both follow
+the same original admission, current eligibility and exact generation custody.
+
 ### 3.4 Rebuildable GPU State
 
 Rebuildable GPU state includes pipelines, bind groups, buffers, textures,

@@ -3,6 +3,9 @@ use crate::core::event::*;
 use crate::renderer::sdf_frame_custody::SdfFramePlan;
 use crate::runtime::binding_registry::BindingRegistry;
 
+#[path = "sdf_button_v4_gpu_tests.rs"]
+mod champagne_v4;
+
 struct ReferenceETrial {
     renderer: WgpuRenderer,
     compositor: Compositor,

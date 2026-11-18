@@ -197,6 +197,24 @@ capture semantics, Timeline handle or continuous animation follows. Hover and
 required focus remain independently truthful. Equivalent input must not churn
 resources or request revisions merely because another frame occurs.
 
+**ChampagneV4 — Adopted / Binding, 2026-11-18.** JC's delegated owner decision
+admits `ButtonSdfRestingProfile::ChampagneV4` through the existing explicit
+Button request, subordinate to prepared appearance. The renderer owns one
+private fixed gold source with linear-light interpolation of the sRGB stops
+`#F1D1A0` at 0.00, `#EBC597` at 0.22, `#D3A776` at 0.66 and `#C69662` at 1.00.
+The face has a localized upper-left sheen and a warm inset edge. The Button
+draws its caption in `#0A1117` over the admitted face. The existing focus cue
+remains independent of the material and above content.
+
+Update selects a discrete Rest, Hover or Disabled material basis from real
+availability and hover. Each enabled basis has an immutable Rest/Pressed pair.
+Actual press selects the matching UV endpoint without changing that basis.
+The Pressed cell has a darker lower valley and a shallower rim. Disabled
+uses a single softer face and preserves HAL-112 inertness. Basis changes use
+ordinary staged admission. Pending or unavailable ChampagneV4 projects no
+substitute face and retains ordinary legible content and the focus cue. No
+animation sample participates in the material key or producer work.
+
 **Prepared material endpoints.**
 
 These endpoint-pair requirements apply only where the existing mechanism is
@@ -400,6 +418,12 @@ scopes, with strict shadow < face < content < focus order, including internal
 shadow/face order in a baked material Image. Replacement/removal SHALL account
 for old and new E in existing retained/culling/damage paths. No global dirtiness,
 clip escape, new layout extent or OS partial-damage guarantee is inferred.
+
+ChampagneV4 uses an 8-logical-unit rounded distance field on F for face coverage
+and its inset edge. Its finite E carries one physical pixel of antialias support
+around F. The profile admits DPR 1 and 2 and a face large enough for radius 8.
+Unsupported scale or geometry is an explicit material refusal. No decorative
+shadow, layout change or new clip capability is required.
 
 ## 10. Focus/capture appearance under the paired 328 amendment
 

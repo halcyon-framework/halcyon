@@ -4911,10 +4911,8 @@ impl RetainedSceneCache {
             };
             let old = &basis.input;
             let metrics = input.key.metrics();
-            let same_request = input.v3
-                && old.v3
-                && input.dark == old.dark
-                && input.v2 == old.v2
+            let same_request = input.source.has_pressed_cell()
+                && input.source == old.source
                 && input.key.tree_lifetime() == old.key.tree_lifetime()
                 && input.key.metrics().surface_id == old.key.metrics().surface_id
                 && input.key.revision() == old.key.revision()
@@ -5011,9 +5009,7 @@ impl RetainedSceneCache {
             output.push(crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
                 key: qualified.key.clone(),
                 request_revision: request.revision,
-                dark: request.profile.is_dark(),
-                v2: request.profile.is_v2(),
-                v3: request.profile.is_v3(),
+                source: request.source,
                 pressed: request.pressed,
             });
         }
@@ -5262,16 +5258,15 @@ impl RetainedSceneCache {
             .iter()
             .flat_map(|requests| requests.iter())
             .filter(|qualified| tree.is_current_button_sdf_request(&qualified.request))
-            .map(
-                |qualified| crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
+            .map(|qualified| {
+                let request = qualified.request.request();
+                crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
                     key: qualified.key.clone(),
-                    request_revision: qualified.request.request().revision,
-                    dark: qualified.request.request().profile.is_dark(),
-                    v2: qualified.request.request().profile.is_v2(),
-                    v3: qualified.request.request().profile.is_v3(),
-                    pressed: qualified.request.request().pressed,
-                },
-            )
+                    request_revision: request.revision,
+                    source: request.source,
+                    pressed: request.pressed,
+                }
+            })
             .collect()
     }
 
@@ -5332,7 +5327,7 @@ impl RetainedSceneCache {
                 request.tree_lifetime().clone(),
                 request.owner(),
                 metrics.surface_id,
-                if request.request().profile.is_v3() {
+                if request.request().source.uses_basis_revision() {
                     request.request().basis_revision
                 } else {
                     request.request().revision

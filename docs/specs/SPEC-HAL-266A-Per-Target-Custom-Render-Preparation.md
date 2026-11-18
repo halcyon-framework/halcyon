@@ -336,6 +336,13 @@ frame advancement are not substitutes for that certificate. The post-Paint
 registration drain SHALL NOT revoke a generation under either custody.
 
 Except for the coupled already-admitted explicit-request F-size replacement and temporary dependent-output gate above, existing phase order and staged publication remain unchanged. No second Update, Paint-time resource poll or additional execution admission follows.
+
+**ChampagneV4 (HAL-012 §7.1).** The discrete material basis belongs to C and its
+checked basis revision in K. The warm press bit belongs to the separate
+interaction revision. Already-admitted enabled pairs use the same-basis
+F-size replacement and Pending rules above. Basis changes and the static
+Disabled front use ordinary staged publication. No earlier basis can certify
+the current selection.
 Uncertified old-front swap, failure transport, integration or bounded shutdown
 retirement cannot be reported complete.
 

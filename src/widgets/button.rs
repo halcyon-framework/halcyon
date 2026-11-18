@@ -18,7 +18,7 @@ use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, SurfaceFill, ZIndex};
+use crate::core::paint::{Color, LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, SurfaceFill, ZIndex};
 use crate::core::paragraph::TextAlign;
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{
@@ -32,6 +32,7 @@ use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::renderer::image_binding::{
     ImageBindingFailure, ImageBindingIdentity, ImageBindingSampling,
 };
+use crate::renderer::sdf_material_status::{ChampagneV4Basis, SdfMaterialRevision, SdfMaterialSource};
 use crate::utils::id::WidgetInternalId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,7 +145,7 @@ fn appearance_layer_z_index(role: AppearanceRole) -> ZIndex {
     }
 }
 
-/// Explicit SDF profile; V2/V3 follow the existing pressed lifetime.
+/// Explicit SDF appearance selected through [`Button::request_sdf_material`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonSdfRestingProfile {
     Light,
@@ -153,23 +154,22 @@ pub enum ButtonSdfRestingProfile {
     DarkV2,
     LightV3,
     DarkV3,
+    /// Rounded gold face with discrete hover and disabled bases.
+    /// Supported at 1× and 2× for faces at least 16 logical units on each axis.
+    ChampagneV4,
 }
 
 impl ButtonSdfRestingProfile {
-    pub(crate) fn is_dark(self) -> bool {
-        matches!(self, Self::Dark | Self::DarkV2 | Self::DarkV3)
-    }
-
-    pub(crate) fn is_v2(self) -> bool {
-        matches!(self, Self::LightV2 | Self::DarkV2)
-    }
-
-    pub(crate) fn is_v3(self) -> bool {
+    fn is_v3(self) -> bool {
         matches!(self, Self::LightV3 | Self::DarkV3)
     }
 
+    fn uses_basis_revision(self) -> bool {
+        self.is_v3() || self == Self::ChampagneV4
+    }
+
     fn follows_press(self) -> bool {
-        self.is_v2() || self.is_v3()
+        !matches!(self, Self::Light | Self::Dark)
     }
 }
 
@@ -191,19 +191,21 @@ impl std::error::Error for ButtonSdfRequestError {}
 pub(crate) struct ButtonSdfRequestSnapshot {
     pub(crate) profile: ButtonSdfRestingProfile,
     pub(crate) pressed: bool,
-    pub(crate) revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
-    pub(crate) basis_revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
+    pub(crate) revision: SdfMaterialRevision,
+    pub(crate) basis_revision: SdfMaterialRevision,
+    pub(crate) source: SdfMaterialSource,
 }
 
 #[derive(Default)]
 struct ButtonSdfRequestState {
     prospective: Option<ButtonSdfRestingProfile>,
     published: Option<ButtonSdfRestingProfile>,
+    published_basis: Option<ChampagneV4Basis>,
     published_pressed: bool,
-    revision: Option<crate::renderer::sdf_material_status::SdfMaterialRevision>,
-    basis_revision: Option<crate::renderer::sdf_material_status::SdfMaterialRevision>,
+    revision: Option<SdfMaterialRevision>,
+    basis_revision: Option<SdfMaterialRevision>,
     pending: bool,
-    prepared_style_controls: bool,
+    suppressed: bool,
 }
 
 impl ButtonSdfRequestState {
@@ -221,8 +223,8 @@ impl ButtonSdfRequestState {
                     .checked_increment()
                     .map_err(|_| ButtonSdfRequestError::RevisionOverflow)?;
             }
-            if profile.is_some_and(ButtonSdfRestingProfile::is_v3)
-                || self.published.is_some_and(ButtonSdfRestingProfile::is_v3)
+            if profile.is_some_and(ButtonSdfRestingProfile::uses_basis_revision)
+                || self.published.is_some_and(ButtonSdfRestingProfile::uses_basis_revision)
             {
                 if let Some(basis) = self.basis_revision {
                     basis
@@ -236,23 +238,39 @@ impl ButtonSdfRequestState {
         Ok(())
     }
 
-    fn publish_with_press(
+    fn publish(
         &mut self,
         prepared_style_controls: bool,
-        pressed: bool,
+        facts: ButtonAppearanceFacts,
     ) -> Result<(), ButtonSdfRequestError> {
-        let v3 = self.prospective.is_some_and(ButtonSdfRestingProfile::is_v3)
-            || self.published.is_some_and(ButtonSdfRestingProfile::is_v3);
-        let basis_changed = v3
+        let champagne = self.prospective == Some(ButtonSdfRestingProfile::ChampagneV4);
+        let basis = champagne.then(|| {
+            if !facts.enabled {
+                ChampagneV4Basis::Disabled
+            } else if facts.hovered {
+                ChampagneV4Basis::Hover
+            } else {
+                ChampagneV4Basis::Rest
+            }
+        });
+        let suppressed = prepared_style_controls || (!facts.enabled && !champagne);
+        let stable_basis = self
+            .prospective
+            .is_some_and(ButtonSdfRestingProfile::uses_basis_revision)
+            || self
+                .published
+                .is_some_and(ButtonSdfRestingProfile::uses_basis_revision);
+        let basis_changed = stable_basis
             && (self.prospective != self.published
-                || prepared_style_controls != self.prepared_style_controls);
-        self.prepared_style_controls = prepared_style_controls;
-        let pressed = !prepared_style_controls
+                || suppressed != self.suppressed
+                || basis != self.published_basis);
+        let pressed = !suppressed && facts.enabled
             && self
                 .prospective
                 .is_some_and(ButtonSdfRestingProfile::follows_press)
-            && pressed;
+            && facts.pressed;
         if !self.pending && pressed == self.published_pressed && !basis_changed {
+            self.suppressed = suppressed;
             return Ok(());
         }
         if self.prospective != self.published || pressed != self.published_pressed || basis_changed
@@ -261,7 +279,7 @@ impl ButtonSdfRequestState {
                 Some(revision) => revision
                     .checked_increment()
                     .map_err(|_| ButtonSdfRequestError::RevisionOverflow),
-                None => Ok(crate::renderer::sdf_material_status::SdfMaterialRevision::initial()),
+                None => Ok(SdfMaterialRevision::initial()),
             };
             let revision = match revision {
                 Ok(revision) => revision,
@@ -271,13 +289,13 @@ impl ButtonSdfRequestState {
                     return Err(error);
                 }
             };
-            let basis_revision = if v3 {
+            let basis_revision = if stable_basis {
                 match self.basis_revision {
                     Some(basis) if !basis_changed => basis,
                     Some(basis) => basis
                         .checked_increment()
                         .map_err(|_| ButtonSdfRequestError::RevisionOverflow)?,
-                    None => crate::renderer::sdf_material_status::SdfMaterialRevision::initial(),
+                    None => SdfMaterialRevision::initial(),
                 }
             } else {
                 revision
@@ -285,21 +303,39 @@ impl ButtonSdfRequestState {
             self.revision = Some(revision);
             self.basis_revision = Some(basis_revision);
             self.published = self.prospective;
+            self.published_basis = basis;
             self.published_pressed = pressed;
         }
+        self.suppressed = suppressed;
         self.pending = false;
         Ok(())
     }
 
     fn snapshot(&self) -> Option<ButtonSdfRequestSnapshot> {
-        if self.prepared_style_controls {
+        if self.suppressed {
             return None;
         }
+        let profile = self.published?;
+        let source = match profile {
+            ButtonSdfRestingProfile::Light | ButtonSdfRestingProfile::Dark => SdfMaterialSource::V1 {
+                dark: profile == ButtonSdfRestingProfile::Dark,
+            },
+            ButtonSdfRestingProfile::LightV2 | ButtonSdfRestingProfile::DarkV2 => SdfMaterialSource::V2 {
+                dark: profile == ButtonSdfRestingProfile::DarkV2,
+            },
+            ButtonSdfRestingProfile::LightV3 | ButtonSdfRestingProfile::DarkV3 => SdfMaterialSource::V3 {
+                dark: profile == ButtonSdfRestingProfile::DarkV3,
+            },
+            ButtonSdfRestingProfile::ChampagneV4 => SdfMaterialSource::ChampagneV4(
+                self.published_basis.expect("published ChampagneV4 basis"),
+            ),
+        };
         Some(ButtonSdfRequestSnapshot {
-            profile: self.published?,
+            profile,
             pressed: self.published_pressed,
             revision: self.revision?,
             basis_revision: self.basis_revision?,
+            source,
         })
     }
 }
@@ -889,11 +925,8 @@ impl WidgetDowncast for Button {
 impl Widget for Button {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         let previous_sdf = self.sdf_request.snapshot();
-        let pressed = self.appearance_facts().pressed;
-        if let Err(error) = self.sdf_request.publish_with_press(
-            self.requested_appearance.is_some() || !self.enabled,
-            pressed,
-        ) {
+        let facts = self.appearance_facts();
+        if let Err(error) = self.sdf_request.publish(self.requested_appearance.is_some(), facts) {
             tracing::error!(
                 ?error,
                 "Button SDF prospective request rejected; prior request retained"
@@ -1088,11 +1121,12 @@ impl Widget for Button {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let sdf = self
-            .sdf_request_snapshot()
+        let request = self.sdf_request_snapshot();
+        let champagne = request.is_some_and(|r| r.profile == ButtonSdfRestingProfile::ChampagneV4);
+        let sdf = request
             .and_then(|request| cx.button_sdf_material(request.revision))
             .cloned();
-        let projection = if sdf.is_none() {
+        let projection = if sdf.is_none() && !champagne {
             self.pending_ordinary_appearance
                 .as_deref()
                 .unwrap_or(&self.resolved_appearance)
@@ -1108,7 +1142,7 @@ impl Widget for Button {
             Some(appearance.request().input.framework()),
             "Button paint must consume its update's framework publication"
         );
-        let default_relief = sdf.is_none()
+        let default_relief = !champagne && sdf.is_none()
             && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
         let radius = if default_relief {
             appearance
@@ -1135,39 +1169,41 @@ impl Widget for Button {
             0.0
         };
         let key = SceneNodeKey::from(self.id.0);
-        let outline_radius = if sdf.is_some()
-            && self
-                .sdf_request_snapshot()
-                .is_some_and(|request| request.profile.is_v3())
-        {
+        let outline_radius = if sdf.is_some() && request.is_some_and(|r| r.profile.is_v3()) {
             3.0
         } else {
             radius
+        };
+        let material_image = sdf
+            .as_ref()
+            .filter(|input| input.key.metrics().final_logical_rect == rect)
+            .and_then(|input| input.image.as_ref());
+        let content_color = if champagne && material_image.is_some() {
+            Color::from_hex(0x0A1117)
+        } else {
+            appearance.content_color()
         };
         cx.with_scene_key(key, |cx| {
             // All five roles occupy distinct ordinary-paint Z values. Text stays
             // at its existing layer; decoration cannot enter overlay scope.
             for layer in appearance.composition() {
                 let z = appearance_layer_z_index(layer.role);
-                if layer.role == AppearanceRole::Surface {
-                    if let Some(input) = &sdf {
-                        // The one admitted image already contains shadow below
-                        // face. Other roles/content keep their existing ordering.
-                        if input.key.metrics().final_logical_rect == rect {
-                            if let Some(image) = &input.image {
-                                cx.scene.push_admitted_image(
-                                    image.coverage,
-                                    &image.binding,
-                                    image.uv,
-                                    crate::core::paint::Color::from_hex(0xFFFFFF),
-                                    z,
-                                    Some(key),
-                                );
-                            }
-                        }
-                        // Active unavailable/pending material emits no fallback.
-                        continue;
+                if layer.role == AppearanceRole::Surface && (champagne || sdf.is_some()) {
+                    if let Some(image) = material_image {
+                        cx.scene.push_admitted_image(
+                            image.coverage,
+                            &image.binding,
+                            image.uv,
+                            Color::from_hex(0xFFFFFF),
+                            z,
+                            Some(key),
+                        );
                     }
+                    continue;
+                }
+                if champagne && layer.role == AppearanceRole::Border {
+                    // ChampagneV4's inset edge is part of the SDF face.
+                    continue;
                 }
                 // Only the framework default exposes its underlay as a bevel.
                 // Prepared product surfaces and material images retain their full face.
@@ -1305,7 +1341,7 @@ impl Widget for Button {
                     &run,
                     label_x,
                     label_y,
-                    appearance.content_color(),
+                    content_color,
                     BUTTON_CONTENT_Z_INDEX,
                     cx.scene,
                 );

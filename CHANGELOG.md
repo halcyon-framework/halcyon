@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ChampagneV4 Button material** — Opt into a radius-8 gold SDF Button face at 1× or 2× through `request_sdf_material`. The renderer produces distinct Rest, Hover, Pressed and Disabled appearances. A warm press selects the prepared endpoint immediately and the Button keeps its own caption and focus cue.
+
 - **ComboBox search preview** — Move prefix highlighting and ghost suffix matching into the model. Keep the existing option order, editing, and explicit resolver commits.
 
 - **ComboBox popup hit geometry** — Publish scrollbar hit geometry with the retained overlay. During reveal, pressing the visible track pages and pressing the visible thumb starts a drag. Preserve the full legal row area.

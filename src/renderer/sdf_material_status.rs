@@ -11,6 +11,36 @@ use super::image_binding::{
     ImageAdmissionError, ImageBinding, ImageBindingFailure, ImageBindingIdentity,
 };
 
+/// The availability and hover inputs to ChampagneV4's immutable content.
+/// Actual press is a separate interaction input selecting an existing cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChampagneV4Basis {
+    Rest,
+    Hover,
+    Disabled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SdfMaterialSource {
+    V1 { dark: bool },
+    V2 { dark: bool },
+    V3 { dark: bool },
+    ChampagneV4(ChampagneV4Basis),
+}
+
+impl SdfMaterialSource {
+    pub(crate) fn uses_basis_revision(self) -> bool {
+        matches!(self, Self::V3 { .. } | Self::ChampagneV4(_))
+    }
+
+    pub(crate) fn has_pressed_cell(self) -> bool {
+        matches!(
+            self,
+            Self::V3 { .. } | Self::ChampagneV4(ChampagneV4Basis::Rest | ChampagneV4Basis::Hover)
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SdfMaterialRevision(NonZeroU64);
 
@@ -123,6 +153,8 @@ impl SdfMaterialKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SdfMaterialUnavailableCause {
     ProducerPreparationFailed,
+    UnsupportedScale,
+    UnsupportedGeometry,
     BindingAdmissionFailed(ImageAdmissionError),
     BindingRevoked {
         withdrawn: ImageBindingIdentity,
