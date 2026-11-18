@@ -8170,7 +8170,18 @@ impl WgpuRenderer {
             for (glyph_index, (glyph, key)) in
                 run.glyph_run.glyphs.iter().zip(&run.keys).enumerate()
             {
-                if run.suppressed.get(glyph_index)==Some(&true) || demand.no_ink.contains(key) {
+                let ink = run.ink.get(glyph_index).copied().flatten();
+                if run.suppressed.get(glyph_index) == Some(&true) {
+                    continue;
+                }
+                if demand.no_ink.contains(key) {
+                    if ink.is_some() {
+                        return Err(TextRealizationFailure {
+                            primitive_index: run.primitive_index,
+                            glyph_index: Some(glyph_index),
+                            reason: TextRealizationFailureReason::InvalidBitmap,
+                        });
+                    }
                     continue;
                 }
                 let failure = TextRealizationFailure {
@@ -8180,10 +8191,26 @@ impl WgpuRenderer {
                 };
                 let entry = self.glyph_atlas.get(key).ok_or(failure)?;
                 let quad = build_quad_from_glyph(glyph, &entry, &quad_params).ok_or(failure)?;
+                let mut rect = RectF::new(quad.x, quad.y, quad.width, quad.height);
+                let mut foreground = *color;
+                if let Some(ink) = ink {
+                    let origin = crate::core::math::Point::new(
+                        quad_params.origin_phys_x / scale_factor,
+                        quad_params.origin_phys_y / scale_factor,
+                    );
+                    rect = ink.project(rect, origin).ok_or(TextRealizationFailure {
+                        primitive_index: run.primitive_index,
+                        glyph_index: Some(glyph_index),
+                        reason: TextRealizationFailureReason::InvalidTypographyInput(
+                            crate::core::text_engine::TextInputError::PositionOverflow,
+                        ),
+                    })?;
+                    foreground = ink.color.into();
+                }
                 text_quads.push(TextQuad {
-                    pos: RectF::new(quad.x, quad.y, quad.width, quad.height),
+                    pos: rect,
                     uv: entry.uv_rect,
-                    color: *color,
+                    color: foreground,
                     clip_rect: current_clip,
                     downsample_u: quad.downsample_u,
                 });
@@ -8745,6 +8772,11 @@ impl WgpuRenderer {
     #[cfg(test)]
     pub(crate) fn text_atlas_size_for_test(&self) -> (u32, u32) {
         self.glyph_atlas.dimensions_for_test()
+    }
+
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn text_rasterizations_for_test(&self) -> u32 {
+        self.rasterization_count.get()
     }
 
     #[cfg(test)]

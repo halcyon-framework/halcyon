@@ -671,6 +671,15 @@ impl TextEngine for FontManagerTextEngine {
         Some(self.catalog.clone())
     }
 
+    fn source_ink_geometry<'run>(
+        &mut self,
+        run: &'run GlyphRun,
+        range: std::ops::Range<usize>,
+    ) -> Result<crate::core::text_engine::SourceInkGeometry<'run>, crate::core::text_engine::SourceInkError> {
+        let scale = self.scale;
+        crate::core::text_engine::SourceInkGeometry::qualify(self, run, range, scale)
+    }
+
     fn shape_bound_text(
         &mut self,
         text: &str,
@@ -680,7 +689,7 @@ impl TextEngine for FontManagerTextEngine {
         self.shape_bound(
             text,
             &ResolvedTextStyle {
-                binding: binding.clone(),
+                binding: binding.shape_binding().into_owned(),
                 font_size,
             },
         )

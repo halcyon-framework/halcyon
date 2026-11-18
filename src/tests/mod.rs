@@ -122,6 +122,8 @@ mod renderer_staging;
 mod renderer_text_index_width;
 mod renderer_text_metrics;
 mod renderer_z_order;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod source_ink;
 mod retained_value_updates;
 mod route_geometry;
 mod scene_text_ownership;

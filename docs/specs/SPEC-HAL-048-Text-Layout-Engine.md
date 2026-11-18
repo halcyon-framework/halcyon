@@ -117,6 +117,31 @@ Attribution — 2026-10-29: the exact coordinated HAL-101 editing-range addition
 
 The existing crate-private ephemeral whole-string glyph-to-source qualification helper may additionally serve only the source-qualified composite text-entry presentation admitted by HAL-101 section 8.4.6. Its complete-string shaping, exact face/backing/configuration reproduction, actual immutable source-cluster attribution and refusal conditions remain unchanged. No retained glyph/source buffer, public text schema, substring shaping or renderer change is admitted. This permission is unavailable until the lawful editing ownership and session lifetime required by section 8.4.6 are expressly admitted.
 
+### Scoped non-editing source-range ink presentation
+
+JC's delegated Daedalus decision on 2026-11-18 additionally admits read-only
+ink geometry and foreground effects for one current, fully shaped non-editing
+run. The existing whole-string qualification helper verifies the exact admitted
+face, shaped glyphs and source clusters. An explicit UTF-8 byte range must
+cover whole extended graphemes and shaped source clusters. The immutable
+geometry borrows the supplied run, is qualified to the current font catalog,
+and supplies local outline boxes in visual order. Unsupported attribution,
+missing ink or a stale qualification returns a typed refusal. This does not
+change editor, selection, layout, wrapping, activation or accessibility policy.
+
+One normal logical text node may carry disjoint logical source ranges with
+checked foreground colors and a finite ink scale in `1.0..=1.10`. It retains
+the original source, size, face, placement, clip and Z. Compile independently
+verifies the same source and bound face with whole-run shaping before applying
+any effect. Only ink assigned to covered clusters changes. Scaling pivots
+around the selected outlines' shared ink centroid, using the existing
+oversampled atlas coverage and the same text pass. Effect values never change
+atlas keys, line metrics, advances or other glyph positions. There are no
+retained glyphs, bounds, cluster pointers or native handles in the effect
+payload. The ordinary text path and the existing missing-glyph marker policy
+remain intact. Extended-grapheme validation reuses the Unicode segmentation
+package already locked for the existing backends.
+
 Status: Implemented
 Author: JC
 Amended: 2026-09-13 — SPEC-HAL-359 requires explicit producer-owned Z on every visible draw.

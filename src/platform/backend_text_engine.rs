@@ -7,7 +7,9 @@
 use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
 use crate::core::paragraph::TextStyle;
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
-use crate::core::text_engine::{ResolvedTextStyle, TextBinding, TextInputError, bound_glyph_run};
+use crate::core::text_engine::{
+    ResolvedTextStyle, SourceInkError, SourceInkGeometry, TextBinding, TextInputError, bound_glyph_run,
+};
 use crate::core::text_shaper::TextShaper;
 use crate::platform::font_manager::FontFaceCatalog;
 use crate::platform::native_font_backend::NativeFontBackend;
@@ -159,6 +161,8 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         font_size: f32,
         binding: &TextBinding,
     ) -> Result<(GlyphRun, Vec<GlyphKey>), TextInputError> {
+        let binding = binding.shape_binding();
+        let binding = binding.as_ref();
         let face = self
             .catalog
             .as_ref()
@@ -455,6 +459,15 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
 impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
     fn font_face_catalog(&self) -> Option<FontFaceCatalog> {
         self.catalog.clone()
+    }
+
+    fn source_ink_geometry<'run>(
+        &mut self,
+        run: &'run GlyphRun,
+        range: std::ops::Range<usize>,
+    ) -> Result<SourceInkGeometry<'run>, SourceInkError> {
+        let scale = self.scale;
+        SourceInkGeometry::qualify(self, run, range, scale)
     }
 
     fn shape_bound_text(

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Source-range text ink** — Query the outline boxes of whole clusters in one non-editable run and give selected ranges a foreground color and up to 10% ink enlargement. Preserve whole-run shaping, layout, and existing glyph-atlas keys.
+
 - **ChampagneV4 Button material** — Opt into a radius-8 gold SDF Button face at 1× or 2× through `request_sdf_material`. The renderer produces distinct Rest, Hover, Pressed and Disabled appearances. A warm press selects the prepared endpoint immediately and the Button keeps its own caption and focus cue.
 
 - **ComboBox search preview** — Move prefix highlighting and ghost suffix matching into the model. Keep the existing option order, editing, and explicit resolver commits.

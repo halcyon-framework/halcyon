@@ -1,8 +1,10 @@
-use crate::core::math::RectF;
+use crate::core::math::{Point, RectF};
 use crate::core::paint::{Color, PaintSink, TextBackgroundSpan, ZIndex};
 use crate::core::text_shaper::TextShaper;
 use std::sync::Arc;
 
+pub(crate) mod source_ink;
+pub use source_ink::{SourceInkEffect, SourceInkError, SourceInkGeometry};
 pub use crate::core::text_shaper::{ClusterGap, SourceCluster, TextInputError};
 
 /// An admitted immutable face, without native handles or shaped text.
@@ -80,6 +82,8 @@ pub struct TextBinding {
     gap: ClusterGap,
     // HAL049 §15: inherited paragraph direction, opaque outside the text owner.
     rtl: Option<bool>,
+    // Immutable foreground values for the logical scene run. Shaping ignores them.
+    source_ink: Option<Arc<source_ink::SourceInkPaint>>,
 }
 
 impl TextBinding {
@@ -88,6 +92,7 @@ impl TextBinding {
             face,
             gap,
             rtl: None,
+            source_ink: None,
         }
     }
     pub(crate) fn with_direction(
@@ -110,6 +115,19 @@ impl TextBinding {
     }
     pub fn cluster_gap(&self) -> ClusterGap {
         self.gap
+    }
+
+    pub(crate) fn source_ink(&self) -> Option<&source_ink::SourceInkPaint> {
+        self.source_ink.as_deref()
+    }
+
+    pub(crate) fn shape_binding(&self) -> std::borrow::Cow<'_, Self> {
+        if self.source_ink.is_none() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut binding = self.clone();
+        binding.source_ink = None;
+        std::borrow::Cow::Owned(binding)
     }
 }
 
@@ -614,6 +632,44 @@ pub trait TextEngine {
         z_index: ZIndex,
         sink: &mut dyn PaintSink,
     );
+
+    /// Qualify whole source clusters in a current, already shaped non-editable run.
+    /// Boxes are local to the same top-left text origin accepted by `draw`.
+    fn source_ink_geometry<'run>(
+        &mut self,
+        _run: &'run GlyphRun,
+        _range: std::ops::Range<usize>,
+    ) -> Result<SourceInkGeometry<'run>, SourceInkError> {
+        Err(SourceInkError::UnsupportedEngine)
+    }
+
+    /// Draw one complete run with optional checked, disjoint foreground effects.
+    /// An empty effect list uses the ordinary draw path. Failure emits no text node.
+    fn draw_with_source_ink(
+        &mut self,
+        run: &GlyphRun,
+        origin: Point,
+        color: Color,
+        z_index: ZIndex,
+        effects: &[SourceInkEffect<'_>],
+        sink: &mut dyn PaintSink,
+    ) -> Result<(), SourceInkError> {
+        if effects.is_empty() {
+            self.draw(run, origin.x, origin.y, color, z_index, sink);
+            return Ok(());
+        }
+        if !origin.x.is_finite() || !origin.y.is_finite() {
+            return Err(SourceInkError::InvalidGeometry);
+        }
+        let catalog = self
+            .font_face_catalog()
+            .ok_or(SourceInkError::UnsupportedEngine)?;
+        let paint = source_ink::SourceInkPaint::new(run, &catalog, effects)?;
+        let mut bound = run.clone();
+        bound.binding.as_mut().expect("qualified run").source_ink = Some(Arc::new(paint));
+        self.draw(&bound, origin.x, origin.y, color, z_index, sink);
+        Ok(())
+    }
 
     /// SPEC-EXIT-A1: Draw a shaped glyph run with background spans.
     ///

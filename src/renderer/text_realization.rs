@@ -107,6 +107,7 @@ pub(crate) struct TextRunDemand {
     pub glyph_run: GlyphRun,
     pub keys: Vec<GlyphKey>,
     pub metrics: TextMetrics,
+    pub ink: Vec<Option<crate::core::text_engine::source_ink::GlyphInk>>,
     /// Compile-local only; never changes keys, source bytes or advances.
     pub suppressed: Vec<bool>,
     pub markers: Vec<(f32, f32)>,
@@ -283,6 +284,37 @@ impl SurfaceTextDemand {
                 );
                 break;
             }
+            let ink = match binding.as_ref().and_then(|binding| binding.source_ink()) {
+                Some(paint) => {
+                    use crate::core::text_engine::{SourceInkError, TextEngine};
+                    match engine
+                        .font_face_catalog()
+                        .ok_or(SourceInkError::UnqualifiedRun)
+                        .and_then(|catalog| paint.realize(&glyph_run, &catalog, scale))
+                    {
+                        Ok(ink) => ink,
+                        Err(reason) => {
+                            use crate::core::text_engine::TextInputError;
+                            let reason = match reason {
+                                SourceInkError::MissingGlyph => TextRealizationFailureReason::MissingGlyph,
+                                SourceInkError::InvalidGeometry => TextRealizationFailureReason::InvalidTypographyInput(
+                                    TextInputError::PositionOverflow,
+                                ),
+                                _ => TextRealizationFailureReason::InvalidTypographyInput(
+                                    TextInputError::UnsupportedTypography,
+                                ),
+                            };
+                            demand.fail(
+                                primitive_index,
+                                None,
+                                reason,
+                            );
+                            break;
+                        }
+                    }
+                }
+                None => Vec::new(),
+            };
             let mut suppressed = Vec::new();
             let mut markers = Vec::new();
             if let Some(glyph_index) = keys.iter().position(|key| key.glyph_id == 0) {
@@ -344,6 +376,7 @@ impl SurfaceTextDemand {
                 glyph_run,
                 keys,
                 metrics,
+                ink,
                 suppressed,
                 markers,
             });
@@ -620,6 +653,7 @@ mod tests {
                 },
                 keys: vec![key],
                 metrics: backend.font_metrics(16.0, 1.0),
+                ink: Vec::new(),
                 suppressed: Vec::new(),
                 markers: Vec::new(),
             }],

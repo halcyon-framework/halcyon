@@ -12,7 +12,7 @@ use crate::core::text_engine::FontFaceBinding;
 use crate::core::text_shaper::TextShaper;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CatalogFace {
@@ -97,6 +97,11 @@ impl FontFaceCatalog {
 
     pub(crate) fn same_generation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.faces, &other.faces) && Arc::ptr_eq(&self.families, &other.families)
+    }
+
+    /// A source-ink qualification can identify this catalog without keeping its faces alive.
+    pub(crate) fn weak_faces(&self) -> Weak<HashMap<u64, CatalogFace>> {
+        Arc::downgrade(&self.faces)
     }
 
     pub(crate) fn find(
