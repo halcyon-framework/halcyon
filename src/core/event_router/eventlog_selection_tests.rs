@@ -1,14 +1,16 @@
 use super::EventRouter;
-use crate::core::app::RetainedSceneTestHarness;
+use crate::core::app::{RetainedSceneTestHarness, next_qualified_widget_input};
 use crate::core::event::{
     FusedInputEvent, InteractionDomainState, Modifiers, PointerButton, PointerButtonsState,
-    PointerDevice, PointerId, WindowId,
+    PointerDevice, PointerId, RawButtonState, RawInputEvent, WindowId,
 };
 use crate::core::icons::builtin_registry;
+use crate::core::input_fusion::InputFusion;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scene::{SceneNode, TextNode};
 use crate::core::text_engine::TextEngine;
+use crate::core::text_selection::x_for_offset;
 use crate::core::theme::Theme;
 use crate::core::widget_tree::WidgetTree;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
@@ -285,6 +287,202 @@ fn eventlog_expanded_detail_select_copy_routes_to_textblock() {
         router.clipboard.as_mut().unwrap().get_text().as_deref(),
         Some(DETAIL)
     );
+
+    // Keep the same physical press through every line transition, then retrace it.
+    let first_run = wrapped_runs[0];
+    let first_wrap = first_run.text.len();
+    let hard_break = "alpha\n".len();
+    assert!(first_run.text.starts_with("al") && first_wrap < "alpha".len());
+    let beta_run_index = wrapped_runs
+        .iter()
+        .position(|run| run.text.starts_with('β'))
+        .unwrap();
+    let beta_run = wrapped_runs[beta_run_index];
+    let beta_line = ((beta_run.position.y - first_run.position.y) / line_height).round() as usize;
+    assert!(beta_line >= 3, "two wrapped lines must precede the blank");
+    let blank_line = beta_line - 1;
+    let line_count = (wrapped_rect.height / line_height).round() as usize;
+    let offsets = |tree: &WidgetTree| {
+        tree.node(detail)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<TextBlock>()
+            .unwrap()
+            .test_selection_offsets()
+            .unwrap()
+    };
+    let start = Point::new(
+        wrapped_rect.x + text_engine.shape("a", 13.0).width * 0.75,
+        wrapped_rect.y + line_height * 0.25,
+    );
+    assert_eq!(tree.hit_test(start.x, start.y).unwrap().widget_id, owner);
+
+    let mut fusion = InputFusion::new();
+    let mut saw_pointer_move = false;
+    let mut saw_drag_update = false;
+    macro_rules! route_raw {
+        ($raw:expr) => {{
+            let mut pending = Vec::new();
+            let input_domain = domain.focus_manager.interaction_domain_id();
+            fusion.process_raw_with_gesture_sessions(
+                $raw,
+                input_domain,
+                &mut domain.gesture_registry,
+                &tree,
+                None,
+                &mut pending,
+            );
+            fusion.flush_with_gesture_sessions(&mut pending);
+            let mut intake = pending.into_iter();
+            let mut deferred = Vec::new();
+            while let Some(input) = next_qualified_widget_input(&tree, &mut intake, &mut deferred) {
+                saw_pointer_move |= matches!(input.event(), FusedInputEvent::PointerMove { .. });
+                saw_drag_update |= matches!(input.event(), FusedInputEvent::DragUpdate { .. });
+                router.route_session_input_event(
+                    &mut tree,
+                    input,
+                    Some(root),
+                    &mut text_engine,
+                    None,
+                    &mut domain,
+                    &mut bindings,
+                );
+            }
+            assert!(deferred.is_empty());
+        }};
+    }
+    let button = |position, state| RawInputEvent::PointerButton {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        state,
+        position,
+    };
+    let motion = |from: Point, position: Point| RawInputEvent::PointerMoved {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        device: PointerDevice::Mouse,
+        position,
+        delta: (position.x - from.x, position.y - from.y),
+    };
+
+    route_raw!(button(start, RawButtonState::Pressed));
+    let anchor = 1;
+    assert_eq!(offsets(&tree), (anchor, anchor));
+    let first_move = Point::new(start.x, start.y + 1.0);
+    route_raw!(motion(start, first_move));
+    assert_eq!(offsets(&tree), (anchor, anchor));
+    let mut downward = vec![(start, anchor), (first_move, anchor)];
+    let shaped_first = text_engine
+        .shape_bound_text(
+            &first_run.text,
+            first_run.font_size,
+            first_run.binding.as_ref().unwrap(),
+        )
+        .unwrap();
+    let anchor_x = x_for_offset(&shaped_first, anchor);
+    assert!(anchor_x > 0.0);
+    for quarter in 2..line_count * 4 {
+        let (previous, previous_head) = *downward.last().unwrap();
+        let position = Point::new(
+            start.x,
+            wrapped_rect.y + line_height * (quarter as f32 / 4.0),
+        );
+        assert!(position.y > previous.y);
+        route_raw!(motion(previous, position));
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(owner)
+        );
+        let (actual_anchor, head) = offsets(&tree);
+        assert_eq!(actual_anchor, anchor);
+        assert!(DETAIL.is_char_boundary(head));
+        assert!(
+            head >= previous_head,
+            "downward sample {quarter} moved the selection head back from {previous_head} to {head}"
+        );
+        if quarter == 6 {
+            assert!((first_wrap..hard_break).contains(&head), "first soft wrap");
+        }
+        if quarter == blank_line * 4 + 2 {
+            assert_eq!(
+                head, hard_break,
+                "blank line's insertion after the first LF"
+            );
+            frame!(49.0);
+            let fragment = frames.local_fragment(owner).unwrap();
+            let mut at_blank = Vec::new();
+            gather_text(&fragment, &mut at_blank);
+            assert!((at_blank[0].backgrounds[0].x_offset - anchor_x).abs() < 0.001);
+            assert!(
+                at_blank[..beta_run_index]
+                    .iter()
+                    .all(|run| !run.backgrounds.is_empty())
+            );
+            assert!(
+                at_blank[beta_run_index..]
+                    .iter()
+                    .all(|run| run.backgrounds.is_empty())
+            );
+        }
+        if quarter == beta_line * 4 + 2 {
+            assert!(head > hard_break, "first nonempty line after the blank");
+        }
+        downward.push((position, head));
+    }
+
+    let mut position = downward.last().unwrap().0;
+    let end = Point::new(wrapped_rect.right() - 0.5, position.y + line_height * 0.125);
+    route_raw!(motion(position, end));
+    position = end;
+    assert_eq!(offsets(&tree), (anchor, DETAIL.len()));
+    route!(copy());
+    assert_eq!(
+        router.clipboard.as_mut().unwrap().get_text().as_deref(),
+        Some(&DETAIL[anchor..])
+    );
+    frame!(49.0);
+    let fragment = frames.local_fragment(owner).unwrap();
+    let mut selected = Vec::new();
+    gather_text(&fragment, &mut selected);
+    assert!((selected[0].backgrounds[0].x_offset - anchor_x).abs() < 0.001);
+    assert!(selected.iter().all(|run| !run.backgrounds.is_empty()));
+
+    for (previous, expected) in downward.into_iter().rev() {
+        route_raw!(motion(position, previous));
+        assert_eq!(offsets(&tree), (anchor, expected));
+        position = previous;
+    }
+    let above_anchor = Point::new(wrapped_rect.x + 0.1, wrapped_rect.y + line_height * 0.125);
+    route_raw!(motion(position, above_anchor));
+    assert_eq!(offsets(&tree), (anchor, 0));
+    route_raw!(button(above_anchor, RawButtonState::Released));
+    assert!(saw_pointer_move && saw_drag_update);
+    assert_eq!(
+        domain
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    route!(copy());
+    assert_eq!(
+        router.clipboard.as_mut().unwrap().get_text().as_deref(),
+        Some(&DETAIL[..anchor])
+    );
+    frame!(49.0);
+    let fragment = frames.local_fragment(owner).unwrap();
+    let mut reversed = Vec::new();
+    gather_text(&fragment, &mut reversed);
+    let highlight = &reversed[0].backgrounds[0];
+    assert_eq!(highlight.x_offset, 0.0);
+    assert!((highlight.width - anchor_x).abs() < 0.001);
+    assert!(reversed[1..].iter().all(|run| run.backgrounds.is_empty()));
+    assert_eq!(list_core.borrow().focused_row(), Some(row));
+    assert!(list_core.borrow().is_selected(row));
 
     frame!(420.0);
     route!(down(header, 1));

@@ -162,6 +162,12 @@ impl TextBlock {
         self.text_selection.is_some()
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32"), not(target_os = "ios")))]
+    pub(crate) fn test_selection_offsets(&self) -> Option<(usize, usize)> {
+        let selection = self.text_selection.as_ref()?.selection();
+        Some((selection.anchor, selection.head))
+    }
+
     fn shape_laid_out_run(
         &self,
         run: &Run,
@@ -651,6 +657,7 @@ mod line_sequence_tests {
         }
         let mut engine =
             FontManagerTextEngine::with_face_catalog(catalog.clone(), primary_id).unwrap();
+        let mut crossed_fallback_boundary = false;
         for text in [
             "Latin Привет 看 龍 한글\nSecond ffi e\u{301}",
             "אבג 看龍 דהו",
@@ -677,7 +684,24 @@ mod line_sequence_tests {
             for entry in &block.lines {
                 let line = &entry.line;
                 let mut x = 0.0;
-                for run in &line.runs {
+                for (index, run) in line.runs.iter().enumerate() {
+                    if index > 0 && text.starts_with("Latin") {
+                        let previous = &line.runs[index - 1];
+                        if previous.font_id != run.font_id {
+                            assert_eq!(previous.range.end, run.range.start);
+                            for side in [-0.01, 0.01] {
+                                assert_eq!(
+                                    block.hit_test_position(
+                                        x + side,
+                                        line_y + line.height * 0.5,
+                                        &mut engine
+                                    ),
+                                    run.range.start
+                                );
+                            }
+                            crossed_fallback_boundary = true;
+                        }
+                    }
                     ranges.push(run.range.clone());
                     let shaped = block.shape_laid_out_run(run, &mut engine).unwrap();
                     assert_eq!(shaped.text, text[run.range.clone()]);
@@ -729,6 +753,7 @@ mod line_sequence_tests {
             selection.select_all();
             assert_eq!(selection.copy_to_clipboard().as_deref(), Some(text));
         }
+        assert!(crossed_fallback_boundary);
         let unsupported = Paragraph::new("a\u{10ffff}b", TextStyle::default());
         let collapsed = ParagraphLayoutEngine::try_layout_with_catalog(
             &unsupported,
