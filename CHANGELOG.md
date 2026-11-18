@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Procedural Button visibility after scroll** — Prepare the SDF face when its scrolled position enters the viewport and certify current placement when reusing an already-admitted material.
+
 - **Paragraph shaping scale** — Read the live shaping scale through `LayoutContext::text_engine` to reproduce bound paragraph runs for source-range effects at fractional and integer scales.
 
 - **Fractional ChampagneV4 Button scale** — Keep the rounded gold face, inset edge and prepared press cell at the actual target scale from 0.5× through 4×.

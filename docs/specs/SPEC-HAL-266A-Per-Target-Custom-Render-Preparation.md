@@ -289,6 +289,16 @@ WidgetTree targets and are not swept by this callback.
 
 **Button material publication and commitment.**
 
+For an explicit procedural Button request, final-layout App qualification
+projects F through the actual scene root's ancestor scroll scopes. Each child
+clip is projected with its enclosing offsets before its owner's own ScrollNode
+offset is added. The renderer derives activity and physical composition coverage
+from the resulting footprint and current target bounds. K includes the composed
+face and clipped logical footprint, including fractional placement. The
+canonical unscrolled F still owns material allocation, expanded geometry E and
+Paint. Scene traversal applies the scroll and full clip stack to the emitted
+Image. An offscreen face has no current material eligibility.
+
 Existing registration draining remains after retained Paint. Frame A's ordinary
 Update supplies prospective material inputs; authorized final-target preparation
 queues a front and admission request. Paint A SHALL NOT consume queued evidence
@@ -397,9 +407,10 @@ sufficient. C is neither an ImageBinding identity/generation nor K, and cannot
 serve as an admission or target-eligibility credential.
 
 Only changes confined to logical and physical window extent, translation of the
-canonical face F without changing its size, and the consuming final logical
-viewport may qualify under this extension. These are current placement and
-visibility changes, never equality of old and current K. At the existing
+canonical face F without changing its size, and the consuming viewport or
+ancestor scroll placement described above may qualify under this extension.
+These are current placement and visibility changes, never equality of old and
+current K. At the existing
 authorized post-layout, pre-Paint preparation boundary, the engine/resource owner
 obtains and validates the consuming attempt's fresh complete renderer-owned
 target snapshot.

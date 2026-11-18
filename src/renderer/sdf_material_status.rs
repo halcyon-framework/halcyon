@@ -68,6 +68,9 @@ pub(crate) struct SdfMaterialKey {
     surface: SurfaceId,
     revision: SdfMaterialRevision,
     metrics: CustomRenderTargetMetrics,
+    // Scene placement and clipped logical bounds remain exact even when two
+    // fractional placements cover the same physical pixels.
+    composited_placement: Option<(crate::core::math::RectF, crate::core::math::RectF)>,
 }
 
 impl PartialEq for SdfMaterialKey {
@@ -81,6 +84,7 @@ impl PartialEq for SdfMaterialKey {
             && self.owner == other.owner
             && self.surface == other.surface
             && self.revision == other.revision
+            && self.composited_placement == other.composited_placement
             && left == right
     }
 }
@@ -130,7 +134,17 @@ impl SdfMaterialKey {
             surface,
             revision,
             metrics,
+            composited_placement: None,
         })
+    }
+
+    pub(crate) fn with_composited_placement(
+        mut self,
+        face: crate::core::math::RectF,
+        visible: crate::core::math::RectF,
+    ) -> Self {
+        self.composited_placement = Some((face, visible));
+        self
     }
 
     pub(crate) fn tree_lifetime(&self) -> &WidgetTreeLifetimeToken {

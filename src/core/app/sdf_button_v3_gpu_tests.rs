@@ -278,6 +278,16 @@ impl ReferenceETrial {
     }
 
     fn pixels(&mut self, binding: &ImageBinding) -> Vec<[u8; 4]> {
+        let bounds = self
+            .compositor
+            .snapshot_multi()
+            .get(self.surface)
+            .unwrap()
+            .bounds;
+        self.pixels_in_clip(binding, bounds)
+    }
+
+    fn pixels_in_clip(&mut self, binding: &ImageBinding, clip: RectF) -> Vec<[u8; 4]> {
         assert!(
             !self.last_material_pending,
             "Pending attempt has no current output"
@@ -300,12 +310,6 @@ impl ReferenceETrial {
             .unwrap()
             .expect_ready("native Compile must be ready");
         let data = compiled.plan().surface_compiled_data(self.surface).unwrap();
-        let bounds = self
-            .compositor
-            .snapshot_multi()
-            .get(self.surface)
-            .unwrap()
-            .bounds;
         let image_batch = data
             .frame_batches
             .batches
@@ -318,8 +322,8 @@ impl ReferenceETrial {
             .expect("current admitted SDF Image batch");
         assert_eq!(
             image_batch.clip_state.rect,
-            bounds,
-            "expanded E keeps the actual inherited root clip"
+            clip,
+            "expanded E keeps the actual inherited clip"
         );
         let gpu = self.renderer.gpu_resources();
         let (width, height) = compiled

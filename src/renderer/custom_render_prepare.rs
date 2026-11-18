@@ -518,6 +518,21 @@ impl CustomRenderTargetSnapshot {
         final_logical_rect: RectF,
         final_logical_viewport: RectF,
     ) -> Result<CustomRenderTargetMetrics, PixelCoverageError> {
+        self.metrics_for_visible_rect(
+            final_logical_rect,
+            final_logical_viewport,
+            final_logical_rect.intersection(&final_logical_viewport),
+        )
+    }
+
+    /// Convert an engine-qualified composition footprint using this target.
+    /// The authored rect still determines the complete offscreen render extent.
+    pub(crate) fn metrics_for_visible_rect(
+        self,
+        final_logical_rect: RectF,
+        final_logical_viewport: RectF,
+        visible: Option<RectF>,
+    ) -> Result<CustomRenderTargetMetrics, PixelCoverageError> {
         #[cfg(test)]
         audit::record_metrics_snapshot();
         let render_extent = physical_render_extent(final_logical_rect.size(), self.target)?;
@@ -527,9 +542,7 @@ impl CustomRenderTargetSnapshot {
             self.target.logical_extent().width,
             self.target.logical_extent().height,
         );
-        let visible = final_logical_rect
-            .intersection(&final_logical_viewport)
-            .and_then(|rect| rect.intersection(&target_bounds));
+        let visible = visible.and_then(|rect| rect.intersection(&target_bounds));
         let coverage = match visible {
             Some(rect) => physical_composition_coverage(rect, self.target)?,
             None => None,

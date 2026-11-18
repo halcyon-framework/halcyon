@@ -4,6 +4,9 @@ use crate::renderer::sdf_material_status::{
     ChampagneV4Basis, SdfMaterialSource, SdfMaterialStatus, SdfMaterialUnavailableCause,
 };
 
+#[path = "sdf_button_scroll_gpu_tests.rs"]
+mod scroll;
+
 fn preparations(trial: &ReferenceETrial) -> u64 {
     trial
         .harness

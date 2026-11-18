@@ -3451,7 +3451,7 @@ fn prepare_scene_paint(
         )
         // TransitionAuthorityGuard drops here - before paint begins
     };
-    retained_cache.qualify_sdf_requests_after_layout(widget_tree, custom_render_target);
+    retained_cache.qualify_sdf_requests_after_layout(widget_tree, root, custom_render_target);
     widget_tree.prepare_cell_edges(root, appearance.as_ref());
     let custom_render_outcome = custom_render_target
         .map_or_else(
@@ -4889,6 +4889,59 @@ struct TargetQualifiedButtonSdfRequest {
     metrics: crate::renderer::custom_render_prepare::CustomRenderTargetMetrics,
 }
 
+/// Read the same enclosing scopes as retained composition, starting at the
+/// subtree being painted. The Button's own child clip and scroll do not apply
+/// to its local face. Both returned rects are in composed logical coordinates.
+fn button_sdf_composition_placement(
+    tree: &WidgetTree,
+    root: NodeId,
+    owner: NodeId,
+    face: RectF,
+) -> Option<(RectF, RectF)> {
+    let mut ancestors = Vec::new();
+    let mut id = owner;
+    loop {
+        let node = tree.node(id)?;
+        if !tree.composite_child_presentation_visible(node.id) {
+            return None;
+        }
+        if id == root {
+            break;
+        }
+        id = node.parent?;
+        ancestors.push(id);
+    }
+
+    let mut clip: Option<RectF> = None;
+    let mut scroll = (0.0, 0.0);
+    for id in ancestors.into_iter().rev() {
+        let node = tree.node(id)?;
+        let allocation = tree.get_absolute_paint_rect(id)?;
+        let widget_clip = node
+            .widget
+            .clip_bounds()
+            .map(|local| local.translate(allocation.x, allocation.y));
+        for source in [tree.child_clip_source(id), widget_clip].into_iter().flatten() {
+            let projected = source.translate(-scroll.0, -scroll.1);
+            clip = Some(match clip {
+                Some(enclosing) => enclosing.intersection(&projected)?,
+                None => projected,
+            });
+        }
+        // An owner's scrollport is fixed in the enclosing scope. Its offset
+        // shifts only subsequent descendants, in the scene's outer-to-inner order.
+        if let Some((x, y)) = node.widget.scroll_offset() {
+            scroll = (scroll.0 + x, scroll.1 + y);
+        }
+    }
+    let composed = face.translate(-scroll.0, -scroll.1);
+    let visible = match clip {
+        Some(clip) => composed.intersection(&clip)?,
+        None => composed,
+    };
+    Some((composed, visible))
+}
+
 impl RetainedSceneCache {
     fn active_sdf_size_replacement_keys(
         &mut self,
@@ -5297,6 +5350,7 @@ impl RetainedSceneCache {
     fn qualify_sdf_requests_after_layout(
         &mut self,
         tree: &WidgetTree,
+        root: NodeId,
         target: Option<CustomRenderTargetSnapshot>,
     ) {
         let Some(target) = target else {
@@ -5320,7 +5374,13 @@ impl RetainedSceneCache {
             ) else {
                 continue;
             };
-            let Ok(metrics) = target.metrics_for(rect, viewport) else {
+            let Some((composed, visible)) =
+                button_sdf_composition_placement(tree, root, node_id, rect)
+            else {
+                continue;
+            };
+            let Ok(metrics) = target.metrics_for_visible_rect(rect, viewport, Some(visible))
+            else {
                 continue;
             };
             let Ok(key) = crate::renderer::sdf_material_status::SdfMaterialKey::new(
@@ -5338,7 +5398,7 @@ impl RetainedSceneCache {
             };
             qualified.push(TargetQualifiedButtonSdfRequest {
                 request,
-                key,
+                key: key.with_composited_placement(composed, visible),
                 metrics,
             });
         }
@@ -5476,6 +5536,7 @@ mod sdf_target_qualification_tests {
                 metrics,
             )
             .unwrap()
+            .with_composited_placement(metrics.final_logical_rect, metrics.final_logical_rect)
         );
 
         let geometry = |tree: &WidgetTree| {
