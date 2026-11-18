@@ -20,7 +20,9 @@ use crate::core::scene_identity::SceneNodeKey;
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
-use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
+use crate::core::widget_tree::{
+    ComboPopupInputGeometry, OverlayHitEntry, OverlayHitRegion, WidgetTree,
+};
 use crate::model::signal_store::{SignalHandle, SignalStore};
 use crate::model::tooltip::{TooltipPayload, TooltipPlacement, TooltipTrigger};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -884,6 +886,11 @@ pub(crate) struct ButtonSdfPaintImage {
     pub(crate) uv: RectF,
 }
 
+pub(crate) enum OverlayHitOutput<'a> {
+    Regions(&'a mut Vec<OverlayHitRegion>),
+    Retained(&'a mut Vec<OverlayHitEntry>),
+}
+
 /// Context provided during paint phase
 pub struct PaintContext<'a> {
     pub tree: &'a WidgetTree,
@@ -901,7 +908,7 @@ pub struct PaintContext<'a> {
     interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
     /// Overlay hit regions collected during paint (scrollbars, etc.)
     /// Widgets register these directly instead of extracting from scene.
-    overlay_hit_regions: &'a mut Vec<OverlayHitRegion>,
+    overlay_hit_regions: OverlayHitOutput<'a>,
     // ========================================================================
     // SPEC-HAL-083 Phase-2/10: Identity Plumbing (FROZEN)
     //
@@ -949,6 +956,38 @@ impl<'a> PaintContext<'a> {
         timeline: &'a crate::core::animation::Timeline,
         interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
         overlay_hit_regions: &'a mut Vec<OverlayHitRegion>,
+        tooltip_triggers: &'a mut Vec<TooltipTrigger>,
+        scale_factor: f32,
+        focused_widget: Option<TreeWidgetId>,
+        keyboard_mode: KeyboardAuthorityMode,
+    ) -> Self {
+        Self::new_with_overlay_output(
+            tree,
+            scene,
+            theme,
+            text_engine,
+            icon_registry,
+            frame_time_ms,
+            timeline,
+            interpolated_rects,
+            OverlayHitOutput::Regions(overlay_hit_regions),
+            tooltip_triggers,
+            scale_factor,
+            focused_widget,
+            keyboard_mode,
+        )
+    }
+
+    pub(crate) fn new_with_overlay_output(
+        tree: &'a WidgetTree,
+        scene: &'a mut dyn PaintSink,
+        theme: &'a Theme,
+        text_engine: &'a mut dyn TextEngine,
+        icon_registry: &'a IconRegistry,
+        frame_time_ms: u64,
+        timeline: &'a crate::core::animation::Timeline,
+        interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
+        overlay_hit_regions: OverlayHitOutput<'a>,
         tooltip_triggers: &'a mut Vec<TooltipTrigger>,
         scale_factor: f32,
         focused_widget: Option<TreeWidgetId>,
@@ -1340,7 +1379,29 @@ impl<'a> PaintContext<'a> {
     /// Widgets call this to register hit-testable overlays directly,
     /// avoiding scene→widget_tree backflow.
     pub fn register_overlay_hit_region(&mut self, region: OverlayHitRegion) {
-        self.overlay_hit_regions.push(region);
+        match &mut self.overlay_hit_regions {
+            OverlayHitOutput::Regions(regions) => regions.push(region),
+            OverlayHitOutput::Retained(entries) => entries.push(region.into()),
+        }
+    }
+
+    pub(crate) fn register_combo_popup_hit(
+        &mut self,
+        region: OverlayHitRegion,
+        popup_revision: u64,
+        geometry: ComboPopupInputGeometry,
+    ) {
+        let viewport = self.viewport_size();
+        match &mut self.overlay_hit_regions {
+            OverlayHitOutput::Regions(regions) => regions.push(region),
+            OverlayHitOutput::Retained(entries) => entries.push(self.tree.combo_popup_hit_entry(
+                region,
+                popup_revision,
+                viewport,
+                self.scale_factor,
+                geometry,
+            )),
+        }
     }
 
     /// SPEC-HAL-226A: Register a tooltip for the given trigger rect.
@@ -1896,6 +1957,7 @@ pub struct EventContext<'a> {
     /// Overlay routes remain logically parented in the widget tree, but ancestors
     /// must not reinterpret their coordinates as underlay interaction.
     pointer_route_origin: crate::core::event::PointerRouteOrigin,
+    combo_popup_hit: Option<ComboPopupInputGeometry>,
 
     /// Stage 42G: Request continuous redraws.
     ///
@@ -1975,6 +2037,7 @@ impl<'a> EventContext<'a> {
             // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
             has_pointer_capture,
             pointer_route_origin: crate::core::event::PointerRouteOrigin::Regular,
+            combo_popup_hit: None,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -2038,6 +2101,7 @@ impl<'a> EventContext<'a> {
             // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
             has_pointer_capture,
             pointer_route_origin: crate::core::event::PointerRouteOrigin::Regular,
+            combo_popup_hit: None,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -2350,6 +2414,14 @@ impl<'a> EventContext<'a> {
         origin: crate::core::event::PointerRouteOrigin,
     ) {
         self.pointer_route_origin = origin;
+    }
+
+    pub(crate) fn set_combo_popup_hit(&mut self, hit: Option<ComboPopupInputGeometry>) {
+        self.combo_popup_hit = hit;
+    }
+
+    pub(crate) fn combo_popup_hit(&self) -> Option<ComboPopupInputGeometry> {
+        self.combo_popup_hit
     }
 
     /// SPEC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)

@@ -503,6 +503,60 @@ pub struct OverlayHitRegion {
     pub widget_id: TreeWidgetId,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ComboPopupScrollbar {
+    /// The original ScrollbarV layout in scene coordinates.
+    pub(crate) layout: crate::widgets::scrollbar::ScrollbarLayout,
+    pub(crate) drawn: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ComboPopupInputGeometry {
+    /// The full legal row area in control-local coordinates.
+    pub(crate) rows: RectF,
+    pub(crate) scrollbar: Option<ComboPopupScrollbar>,
+    pub(crate) scroll_offset: (f32, f32),
+}
+
+impl ComboPopupInputGeometry {
+    pub(crate) fn drawn_scrollbar(self) -> Option<crate::widgets::scrollbar::ScrollbarLayout> {
+        self.scrollbar.filter(|bar| bar.drawn).map(|bar| bar.layout)
+    }
+
+    pub(crate) fn scrollbar_point(self, screen: (f32, f32)) -> Point {
+        Point::new(
+            screen.0 + self.scroll_offset.0,
+            screen.1 + self.scroll_offset.1,
+        )
+    }
+}
+
+#[derive(Debug)]
+struct MountedComboPopupHit {
+    tree_lifetime: WidgetTreeLifetimeToken,
+    mount_generation: u64,
+    popup_revision: u64,
+    viewport: (f32, f32),
+    scale: f32,
+    geometry: ComboPopupInputGeometry,
+}
+
+/// Retained alongside the scene fragment that emitted the region.
+#[derive(Clone, Debug)]
+pub(crate) struct OverlayHitEntry {
+    pub(crate) region: OverlayHitRegion,
+    combo_popup: Option<Arc<MountedComboPopupHit>>,
+}
+
+impl From<OverlayHitRegion> for OverlayHitEntry {
+    fn from(region: OverlayHitRegion) -> Self {
+        Self {
+            region,
+            combo_popup: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TextHandoffOwner {
     TextField,
@@ -561,7 +615,7 @@ pub struct WidgetTree {
     control_subtree_affordances: HashMap<NodeId, ControlSubtreeAffordances>,
     /// SPEC-HAL-086 Stage 8: Overlay hit regions (scrollbars) for hit-testing
     /// Populated from SceneGraph after paint, checked first in hit_test()
-    overlay_hit_regions: Vec<OverlayHitRegion>,
+    overlay_hit_regions: Vec<OverlayHitEntry>,
     /// SPEC-HAL-018 Stage 16: Track root creation count for debugging.
     /// Calling create_root() multiple times indicates improper tree setup.
     root_creation_count: usize,
@@ -3403,16 +3457,99 @@ impl WidgetTree {
     /// Called after paint_tree() with regions collected during paint.
     /// Widgets register these via PaintContext::register_overlay_hit_region().
     pub fn set_overlay_hit_regions(&mut self, regions: Vec<OverlayHitRegion>) {
+        self.publish_overlay_hit_entries(regions.into_iter().map(OverlayHitEntry::from).collect());
+    }
+
+    pub(crate) fn publish_overlay_hit_entries(&mut self, regions: Vec<OverlayHitEntry>) {
         self.overlay_hit_regions = regions;
 
         // SPEC-HAL-087 Stage 2: Verify all overlay regions have valid tree IDs
         #[cfg(debug_assertions)]
-        for region in &self.overlay_hit_regions {
-            if !self.verify_tree_widget_id(region.widget_id) {
+        for entry in &self.overlay_hit_regions {
+            if !self.verify_tree_widget_id(entry.region.widget_id) {
                 Self::identity_violation(&format!(
                     "Overlay region contains invalid TreeWidgetId({})",
-                    region.widget_id.0
+                    entry.region.widget_id.0
                 ));
+            }
+        }
+    }
+
+    pub(crate) fn combo_popup_hit_entry(
+        &self,
+        region: OverlayHitRegion,
+        popup_revision: u64,
+        viewport: (f32, f32),
+        scale: f32,
+        geometry: ComboPopupInputGeometry,
+    ) -> OverlayHitEntry {
+        let node = self
+            .find_by_id(region.widget_id)
+            .and_then(|node| self.node(node))
+            .expect("popup hit publication requires its mounted owner");
+        OverlayHitEntry {
+            region,
+            combo_popup: Some(Arc::new(MountedComboPopupHit {
+                tree_lifetime: self.tree_lifetime.clone(),
+                mount_generation: node.concrete_mount.generation,
+                popup_revision,
+                viewport,
+                scale,
+                geometry,
+            })),
+        }
+    }
+
+    fn qualified_combo_popup(&self, entry: &OverlayHitEntry) -> Option<ComboPopupInputGeometry> {
+        let popup = entry.combo_popup.as_deref()?;
+        let id = self.find_by_id(entry.region.widget_id)?;
+        let node = self.node(id)?;
+        let combo = node
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::combo_box::ComboBox>()?;
+        if self.tree_lifetime != popup.tree_lifetime
+            || node.concrete_mount.generation != popup.mount_generation
+            || combo.popup_input_revision() != Some(popup.popup_revision)
+            || self
+                .geometry_root_allocation
+                .is_some_and(|(_, _, scale)| scale != popup.scale)
+        {
+            return None;
+        }
+        let viewport = self.root.and_then(|root| self.get_rect(root));
+        let viewport = viewport.map_or((0.0, 0.0), |rect| (rect.width, rect.height));
+        let scroll = self.cumulative_scroll_offset(id);
+        (viewport == popup.viewport
+            && scroll == popup.geometry.scroll_offset
+            && node.absolute_paint_rect.translate(-scroll.0, -scroll.1)
+                == entry.region.owner_abs_rect)
+            .then_some(popup.geometry)
+    }
+
+    pub(crate) fn combo_popup_input_geometry(
+        &self,
+        owner: TreeWidgetId,
+    ) -> Option<ComboPopupInputGeometry> {
+        self.overlay_hit_regions
+            .iter()
+            .rev()
+            .filter(|entry| entry.region.widget_id == owner)
+            .find_map(|entry| self.qualified_combo_popup(entry))
+    }
+
+    fn current_overlay_hit_region(&self, entry: &OverlayHitEntry) -> Option<OverlayHitRegion> {
+        (entry.combo_popup.is_none() || self.qualified_combo_popup(entry).is_some())
+            .then_some(entry.region)
+    }
+
+    /// A clean fragment can be reused only while the overlay's placement basis
+    /// still matches. Scroll and viewport changes need not move its layout rect.
+    pub(crate) fn invalidate_changed_combo_popup_hits(&mut self) {
+        for index in 0..self.overlay_hit_regions.len() {
+            let entry = &self.overlay_hit_regions[index];
+            if entry.combo_popup.is_some() && self.qualified_combo_popup(entry).is_none() {
+                self.mark_paint_dirty_by_widget_id(entry.region.widget_id);
             }
         }
     }
@@ -3420,6 +3557,7 @@ impl WidgetTree {
     pub(crate) fn has_blocking_overlay_hit_region(&self) -> bool {
         self.overlay_hit_regions
             .iter()
+            .map(|entry| entry.region)
             .any(|region| region.abs_rect.width >= 100_000.0 || region.abs_rect.height >= 100_000.0)
     }
 
@@ -3431,7 +3569,10 @@ impl WidgetTree {
         // Follow the same order as overlay hit testing. A covering region
         // already owns this point, including an existing modal backdrop.
         for index in (0..self.overlay_hit_regions.len()).rev() {
-            let region = self.overlay_hit_regions[index];
+            let Some(region) = self.current_overlay_hit_region(&self.overlay_hit_regions[index])
+            else {
+                continue;
+            };
             if region.abs_rect.contains(point) {
                 break;
             }
@@ -3447,7 +3588,7 @@ impl WidgetTree {
                 // A closing visual tail has no input authority, even if the
                 // pointer moves or releases before the next paint.
                 self.overlay_hit_regions
-                    .retain(|region_on_tree| region_on_tree.widget_id != region.widget_id);
+                    .retain(|entry| entry.region.widget_id != region.widget_id);
                 self.mark_paint_dirty(owner);
                 break;
             }
@@ -3879,7 +4020,12 @@ impl WidgetTree {
     fn hit_test_overlay(&self, x: f32, y: f32) -> Option<HitTestResult> {
         // SPEC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
         // Overlays are rendered on top and should intercept hits before content
-        for overlay in self.overlay_hit_regions.iter().rev() {
+        for overlay in self
+            .overlay_hit_regions
+            .iter()
+            .rev()
+            .filter_map(|entry| self.current_overlay_hit_region(entry))
+        {
             if overlay.abs_rect.contains(Point::new(x, y)) {
                 // Local coords must be *widget-local*, not track-local
                 let local_x = x - overlay.owner_abs_rect.x;
@@ -4603,7 +4749,7 @@ impl WidgetTree {
         let overlay_ids: HashSet<TreeWidgetId> = self
             .overlay_hit_regions
             .iter()
-            .map(|r| r.widget_id)
+            .map(|entry| entry.region.widget_id)
             .collect();
 
         // SPEC-HAL-078B CONFLICT-4: Build set of NodeIds for scroll containers with pending anchor resolution.

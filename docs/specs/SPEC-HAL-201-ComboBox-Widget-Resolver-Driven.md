@@ -313,7 +313,12 @@ HAL-086 and HAL-110 retain scroll and geometry authority. Overflow determines
 whether the popup can consume wheel scrolling. Transient scrollbar presentation
 determines whether its gutter is reserved for text and whether its published
 track and thumb can take a press. While hidden the gutter remains available to
-the rows. Hover may observe the existing scrollbar hit projection to reveal it.
+the rows. Hover may observe that gutter only to reveal the scrollbar.
+The retained overlay hit entry carries the full legal row bounds and the
+exact ScrollbarV layout of the current paint sample. During reveal the drawn
+track and thumb govern scrollbar presses, including page versus drag. A
+hidden scrollbar does not intercept presses. Popup placement and row bounds
+continue to follow their existing layout and reveal contract.
 Row height, popup allocation, option order, and resolver semantics stay fixed.
 
 ## 15. Adapter-backed type-to-select — 2026-11-18

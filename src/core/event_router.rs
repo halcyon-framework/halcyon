@@ -1670,6 +1670,11 @@ impl EventRouter {
             .current_capture(pointer_id)
             == Some(widget_id)
             || (is_scroll && domain_state.scroll_capture_owner == Some(widget_id));
+        let combo_popup_hit = if phase == EventPhase::Target && matches!(event, Event::Pointer(_)) {
+            tree.combo_popup_input_geometry(widget_id)
+        } else {
+            None
+        };
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard = self.clipboard_ptr();
         // End the complete host context and Widget borrow before child lookup.
@@ -1695,6 +1700,7 @@ impl EventRouter {
                 domain_state.keyboard_mode,
             );
             cx.set_pointer_route_origin(route_origin);
+            cx.set_combo_popup_hit(combo_popup_hit);
             let handled = node.widget.handle_event(&mut cx, event, phase);
             (
                 handled,

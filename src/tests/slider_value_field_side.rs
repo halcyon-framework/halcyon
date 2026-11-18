@@ -1568,14 +1568,7 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
     );
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
     assert_eq!(tree.get_absolute_paint_rect(combo).unwrap(), combo_rect);
-    let popup = tree
-        .node(combo)
-        .unwrap()
-        .widget
-        .as_any()
-        .downcast_ref::<ComboBox>()
-        .unwrap()
-        .test_popup_local_rect();
+    let popup = ComboBox::test_popup_local_rect(&tree, combo);
     let popup_point = Point::new(
         combo_rect.x + popup.x + popup.width * 0.5,
         combo_rect.y + popup.y + popup.height * 0.25,

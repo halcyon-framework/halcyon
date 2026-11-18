@@ -47,8 +47,10 @@ use crate::core::scroll_link::ScrollLinkCoordinator;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::transition::TransitionLayer;
-use crate::core::widget::{LayoutContext, PaintContext, ScrollSyncInvalidation, UpdateContext};
-use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
+use crate::core::widget::{
+    LayoutContext, OverlayHitOutput, PaintContext, ScrollSyncInvalidation, UpdateContext,
+};
+use crate::core::widget_tree::{NodeId, OverflowMode, OverlayHitEntry, WidgetDirty, WidgetTree};
 use crate::model::navigation_host::{NavigationHost, NavigationNodeId};
 use crate::model::notification::{
     NotificationAction, NotificationHandle, NotificationLevel, NotificationManager,
@@ -3567,7 +3569,7 @@ fn resume_scene_paint(
     retained_cache.finish_sdf_scene_paint(paint_outcome.scene.as_ref());
 
     // SPEC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
-    widget_tree.set_overlay_hit_regions(paint_outcome.overlay_hit_regions);
+    widget_tree.publish_overlay_hit_entries(paint_outcome.overlay_hit_regions);
     let presentation_changed = presentation.as_ref().is_some_and(|runtime| runtime.changed);
     retained_cache.presentation = presentation;
 
@@ -4661,7 +4663,9 @@ fn paint_tree_fresh(
             "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root"
         );
         scene_builder.push_retained_fragment(fragment.composed);
-        overlay_hit_regions.extend(fragment.overlay_hit_regions);
+        overlay_hit_regions.extend(
+            fragment.overlay_hit_regions.into_iter().map(|entry| entry.region),
+        );
         tooltip_triggers.extend(fragment.tooltip_triggers);
         #[cfg(debug_assertions)]
         scene_builder.extend_retained_key_widget_map(&fragment.key_widget_map);
@@ -4733,11 +4737,11 @@ struct RetainedWidgetScene {
     local: Arc<[SceneNode]>,
     overlay: Arc<[SceneNode]>,
     overlay_eligibility: MainAffordanceEligibility,
-    own_overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
+    own_overlay_hit_regions: Vec<OverlayHitEntry>,
     own_tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
     composed: Arc<[SceneNode]>,
     main_affordances: Vec<MainAffordanceExport>,
-    overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
+    overlay_hit_regions: Vec<OverlayHitEntry>,
     tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
     #[cfg(debug_assertions)]
     own_key_widget_map: HashMap<SceneNodeKey, u64>,
@@ -4749,7 +4753,7 @@ struct PaintedLocalFragments {
     local: Arc<[SceneNode]>,
     overlay: Arc<[SceneNode]>,
     overlay_eligibility: MainAffordanceEligibility,
-    overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
+    overlay_hit_regions: Vec<OverlayHitEntry>,
     tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
     #[cfg(debug_assertions)]
     key_widget_map: HashMap<SceneNodeKey, u64>,
@@ -5835,7 +5839,7 @@ impl RetainedDragState {
 
 struct RetainedPaintOutcome {
     scene: Option<SceneGraph>,
-    overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
+    overlay_hit_regions: Vec<OverlayHitEntry>,
     visual_changed: bool,
 }
 
@@ -5991,7 +5995,7 @@ impl RetainedPaintEnvironment<'_> {
                         });
                     }
                 }
-                overlay_hit_regions.extend(child.overlay_hit_regions.iter().copied());
+                overlay_hit_regions.extend(child.overlay_hit_regions);
                 tooltip_triggers.extend(child.tooltip_triggers.iter().cloned());
                 #[cfg(debug_assertions)]
                 merge_retained_key_widget_map(&mut key_widget_map, &child.key_widget_map);
@@ -6061,7 +6065,7 @@ impl RetainedPaintEnvironment<'_> {
         let mut local_overlay_hit_regions = Vec::new();
         let mut local_tooltip_triggers = Vec::new();
         {
-            let mut cx = PaintContext::new(
+            let mut cx = PaintContext::new_with_overlay_output(
                 self.tree,
                 &mut local_builder,
                 self.theme,
@@ -6070,7 +6074,7 @@ impl RetainedPaintEnvironment<'_> {
                 self.frame_time_ms,
                 self.timeline,
                 self.interpolated_rects,
-                &mut local_overlay_hit_regions,
+                OverlayHitOutput::Retained(&mut local_overlay_hit_regions),
                 &mut local_tooltip_triggers,
                 self.scale_factor,
                 self.focused_widget,
@@ -6104,7 +6108,7 @@ impl RetainedPaintEnvironment<'_> {
         let mut overlay_hit_regions = Vec::new();
         let mut overlay_tooltip_triggers = Vec::new();
         {
-            let mut cx = PaintContext::new(
+            let mut cx = PaintContext::new_with_overlay_output(
                 self.tree,
                 &mut overlay_builder,
                 self.theme,
@@ -6113,7 +6117,7 @@ impl RetainedPaintEnvironment<'_> {
                 self.frame_time_ms,
                 self.timeline,
                 self.interpolated_rects,
-                &mut overlay_hit_regions,
+                OverlayHitOutput::Retained(&mut overlay_hit_regions),
                 &mut overlay_tooltip_triggers,
                 self.scale_factor,
                 self.focused_widget,
@@ -6311,6 +6315,7 @@ fn paint_tree_reusing(
     retained_cache
         .interpolated_rects
         .clone_from(interpolated_rects);
+    tree.invalidate_changed_combo_popup_hits();
 
     let drag_state = active_drag.cloned();
 
@@ -6406,7 +6411,7 @@ fn paint_tree_reusing(
     scene_builder.extend_retained_key_widget_map(&root_scene.key_widget_map);
 
     {
-        let mut cx = PaintContext::new(
+        let mut cx = PaintContext::new_with_overlay_output(
             tree,
             &mut scene_builder,
             theme,
@@ -6415,7 +6420,7 @@ fn paint_tree_reusing(
             frame_time_ms,
             timeline,
             interpolated_rects,
-            &mut overlay_hit_regions,
+            OverlayHitOutput::Retained(&mut overlay_hit_regions),
             tooltip_triggers,
             scale_factor,
             focused_widget,

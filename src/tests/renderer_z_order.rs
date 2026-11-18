@@ -6105,7 +6105,7 @@ fn combo_leading_icon_size_preserves_layout_and_real_metal_ink() {
                 .as_any()
                 .downcast_ref::<ComboBox>()
                 .unwrap();
-            (widget.test_popup_local_rect(), widget.committed_value_string())
+            (ComboBox::test_popup_local_rect(tree, node), widget.committed_value_string())
         };
         click!(Point::new(rect.right() - affordance * 0.5, rect.y + 19.0));
         frame!(0.010);
@@ -6384,7 +6384,7 @@ fn input_icon_offset_and_chevron_match_reference_at_2x() {
             .as_any()
             .downcast_ref::<ComboBox>()
             .unwrap();
-        assert_eq!(combo.test_popup_local_rect().width, rect.width);
+        assert_eq!(ComboBox::test_popup_local_rect(&tree, compact).width, rect.width);
         assert_eq!(combo.committed_value_string(), None);
     }
 }
@@ -6698,14 +6698,7 @@ fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
                 })
                 .all(|text| text.backgrounds.is_empty())
         );
-        let popup = tree
-            .node(node)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<ComboBox>()
-            .unwrap()
-            .test_popup_local_rect();
+        let popup = ComboBox::test_popup_local_rect(&tree, node);
         assert_eq!(popup.width, rect.width);
         let popup = RectF::new(
             rect.x + popup.x,
@@ -8337,8 +8330,7 @@ mod cell_integrated_chrome_tests {
             let opened = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
             assert_eq!(domains.primary_state().focus_manager.focused(), Some(tree.node(editors[0]).unwrap().id));
             assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
-            let combo = tree.node(editors[0]).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap();
-            let popup = combo.test_popup_local_rect();
+            let popup = ComboBox::test_popup_local_rect(&tree, editors[0]);
             assert!(popup.height > 0.0, "real arrow click opens original overlay");
             assert_eq!(rounded_shell_count(&h.local_fragment(tree.node(editors[0]).unwrap().id).unwrap(), rect), 0,
                 "joined-popup host shell also suppressed");
@@ -9074,14 +9066,7 @@ fn combo_joined_capture_perimeter_gpu_preserves_contact_and_ledges() {
                 assert_eq!(domains.primary_state().focus_manager.focused(), None);
                 initial
             };
-            let local_popup = tree
-                .node(combo_node)
-                .unwrap()
-                .widget
-                .as_any()
-                .downcast_ref::<ComboBox>()
-                .unwrap()
-                .test_popup_local_rect();
+            let local_popup = ComboBox::test_popup_local_rect(&tree, combo_node);
             let popup = RectF::new(
                 rect.x + local_popup.x,
                 rect.y + local_popup.y,
@@ -9256,11 +9241,7 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
         &icons,
     );
 
-    let popup_rect = tree
-        .node(combo_node)
-        .and_then(|node| node.widget.as_any().downcast_ref::<ComboBox>())
-        .expect("ListView ComboBox")
-        .test_popup_local_rect();
+    let popup_rect = ComboBox::test_popup_local_rect(&tree, combo_node);
     let popup_row_height = popup_rect.height / 4.0;
     let beta_point = Point::new(
         combo_rect.x + popup_rect.x + popup_rect.width * 0.5,
