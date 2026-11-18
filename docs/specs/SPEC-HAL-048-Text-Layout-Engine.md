@@ -119,28 +119,39 @@ The existing crate-private ephemeral whole-string glyph-to-source qualification 
 
 ### Scoped non-editing source-range ink presentation
 
-JC's delegated Daedalus decision on 2026-11-18 additionally admits read-only
-ink geometry and foreground effects for one current, fully shaped non-editing
-run. The existing whole-string qualification helper verifies the exact admitted
-face, shaped glyphs and source clusters. An explicit UTF-8 byte range must
-cover whole extended graphemes and shaped source clusters. The immutable
-geometry borrows the supplied run, is qualified to the current font catalog,
-and supplies local outline boxes in visual order. Unsupported attribution,
-missing ink or a stale qualification returns a typed refusal. This does not
-change editor, selection, layout, wrapping, activation or accessibility policy.
+JC's delegated Daedalus decision on 2026-11-18 admits
+`TextEngine::qualify_source_range` for current, fully shaped, bound non-editing
+text. This is a separate public range operation. The HAL-101 private
+glyph-attribution clauses above retain their existing scope. Both owners may
+reuse whole-run shape verification internally. The public result exposes
+only the exact requested UTF-8 range and its complete clusters in visual
+order, each with its original source range and optional run-local outline
+ink rectangle. A zero-ink cluster has no rectangle. Both endpoints must be
+extended-grapheme and shaped-cluster boundaries. Incomplete source coverage,
+unavailable face or outlines, and incompatible run metrics are typed refusal.
+The geometry is unscaled, owned and scoped to the qualification that produced
+it. It conveys no glyph identity or authority to change placement or input.
 
-One normal logical text node may carry disjoint logical source ranges with
-checked foreground colors and a finite ink scale in `1.0..=1.10`. It retains
-the original source, size, face, placement, clip and Z. Compile independently
-verifies the same source and bound face with whole-run shaping before applying
-any effect. Only ink assigned to covered clusters changes. Scaling pivots
-around the selected outlines' shared ink centroid, using the existing
-oversampled atlas coverage and the same text pass. Effect values never change
-atlas keys, line metrics, advances or other glyph positions. There are no
-retained glyphs, bounds, cluster pointers or native handles in the effect
-payload. The ordinary text path and the existing missing-glyph marker policy
-remain intact. Extended-grapheme validation reuses the Unicode segmentation
-package already locked for the existing backends.
+`TextEngine::draw_with_source_range_effects` checks disjoint
+`TextSourceRangeEffect` values for the same complete run before emitting one
+logical TextNode. Each value contains a source range, checked foreground and a
+finite scale in `0.90..=1.15`. A non-unit scale requires ink. Its pivot is the
+geometric center of the union of original selected ink rectangles. Compile
+independently reproduces the binding, full source and actual clusters, then
+changes only the covered glyph quads in the same text pass using the existing
+oversampled atlas coverage. Advances, line extents, other glyphs, baselines,
+clip, Z and input geometry are preserved. The logical scene payload carries
+only the effect values and full-run provenance. It retains no glyphs, layout
+data, native handles or ink boxes.
+
+For a final registered paragraph run, `TextEngine::shape_laid_out_paragraph_run`
+reproduces its complete source, admitted face, inherited span direction, glyph
+positions and advances from the original paragraph and current engine. A
+reproduction mismatch fails. Intersect a paragraph-level range with the
+original per-face run source ranges and convert each covered part to that
+run's byte offsets. Keep the original line baseline, visual run order and
+layout metrics. Empty effect lists use ordinary drawing. The existing HAL-360
+marker policy stays in force for unaffected ordinary text.
 
 Status: Implemented
 Author: JC

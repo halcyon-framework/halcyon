@@ -4,7 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
-- **Source-range text ink** — Query the outline boxes of whole clusters in one non-editable run and give selected ranges a foreground color and up to 10% ink enlargement. Preserve whole-run shaping, layout, and existing glyph-atlas keys.
+- **Source-range text ink** — Qualify a UTF-8 range for per-cluster ink rectangles and paint a selected foreground and 0.90–1.15 ink scale around the selection's geometric center. Preserve whole-run shaping, line metrics, neighboring glyphs and existing atlas keys.
 
 - **ChampagneV4 Button material** — Opt into a radius-8 gold SDF Button face at 1× or 2× through `request_sdf_material`. The renderer produces distinct Rest, Hover, Pressed and Disabled appearances. A warm press selects the prepared endpoint immediately and the Button keeps its own caption and focus cue.
 

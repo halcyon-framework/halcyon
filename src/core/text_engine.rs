@@ -1,10 +1,14 @@
 use crate::core::math::{Point, RectF};
 use crate::core::paint::{Color, PaintSink, TextBackgroundSpan, ZIndex};
-use crate::core::text_shaper::TextShaper;
+use crate::core::text_shaper::{SpacedShape, TextShaper};
 use std::sync::Arc;
 
 pub(crate) mod source_ink;
-pub use source_ink::{SourceInkEffect, SourceInkError, SourceInkGeometry};
+pub use source_ink::TextRangeEffectError as SourceInkError;
+pub use source_ink::{
+    QualifiedTextClusterRange, SourceInkEffect, SourceInkGeometry, TextRangeEffectError,
+    TextSourceClusterInk, TextSourceRangeEffect,
+};
 pub use crate::core::text_shaper::{ClusterGap, SourceCluster, TextInputError};
 
 /// An admitted immutable face, without native handles or shaped text.
@@ -152,6 +156,16 @@ pub(crate) fn bound_glyph_run(
         style.binding.cluster_gap(),
         style.binding.direction_for(text),
     )?;
+    bound_glyph_run_from_shape(text, style, shaped, metrics, scale)
+}
+
+pub(crate) fn bound_glyph_run_from_shape(
+    text: &str,
+    style: &ResolvedTextStyle,
+    shaped: SpacedShape,
+    metrics: TextMetrics,
+    scale: f32,
+) -> Result<GlyphRun, TextInputError> {
     if ![
         metrics.ascent,
         metrics.descent,
@@ -198,8 +212,16 @@ pub(crate) fn glyph_source_ranges(
     shaper: Option<&TextShaper>,
     scale: f32,
 ) -> Option<Vec<std::ops::Range<usize>>> {
+    verify_run_source_ranges(run, shaper?, scale)
+}
+
+/// Internal whole-run verifier shared by the existing and scoped range owners.
+fn verify_run_source_ranges(
+    run: &GlyphRun,
+    shaper: &TextShaper,
+    scale: f32,
+) -> Option<Vec<std::ops::Range<usize>>> {
     let binding = run.binding.as_ref()?;
-    let shaper = shaper?;
     if ![
         run.font_size,
         run.width,
@@ -557,6 +579,19 @@ pub trait TextEngine {
         Err(TextInputError::UnsupportedTypography)
     }
 
+    /// Reproduce one original placed face run from registered paragraph layout.
+    ///
+    /// Supply the original paragraph and a final run returned by
+    /// `ParagraphLayoutEngine::try_layout_with_catalog` at this engine's current
+    /// scale. Keep the line's original baseline, advance and face run order.
+    fn shape_laid_out_paragraph_run(
+        &mut self,
+        _paragraph: &crate::core::paragraph::Paragraph,
+        _run: &crate::core::paragraph::Run,
+    ) -> Result<GlyphRun, TextInputError> {
+        Err(TextInputError::UnsupportedTypography)
+    }
+
     fn metrics_bound_text(
         &mut self,
         _font_size: f32,
@@ -633,6 +668,35 @@ pub trait TextEngine {
         sink: &mut dyn PaintSink,
     );
 
+    /// Qualify a UTF-8 range against the complete current bound run. Each
+    /// returned cluster has its original source range and optional unscaled ink.
+    fn qualify_source_range(
+        &mut self,
+        _run: &GlyphRun,
+        _utf8: std::ops::Range<usize>,
+    ) -> Result<QualifiedTextClusterRange, TextRangeEffectError> {
+        Err(TextRangeEffectError::UnsupportedEngine)
+    }
+
+    /// Validate and paint one complete bound run with disjoint source effects.
+    /// Positions and advances come from the original run. An empty effect list
+    /// uses ordinary drawing. A rejected request emits no text node.
+    fn draw_with_source_range_effects(
+        &mut self,
+        run: &GlyphRun,
+        origin: Point,
+        color: Color,
+        z_index: ZIndex,
+        effects: &[TextSourceRangeEffect],
+        sink: &mut dyn PaintSink,
+    ) -> Result<(), TextRangeEffectError> {
+        if effects.is_empty() {
+            self.draw(run, origin.x, origin.y, color, z_index, sink);
+            return Ok(());
+        }
+        Err(TextRangeEffectError::UnsupportedEngine)
+    }
+
     /// Qualify whole source clusters in a current, already shaped non-editable run.
     /// Boxes are local to the same top-left text origin accepted by `draw`.
     fn source_ink_geometry<'run>(
@@ -664,11 +728,11 @@ pub trait TextEngine {
         let catalog = self
             .font_face_catalog()
             .ok_or(SourceInkError::UnsupportedEngine)?;
-        let paint = source_ink::SourceInkPaint::new(run, &catalog, effects)?;
-        let mut bound = run.clone();
-        bound.binding.as_mut().expect("qualified run").source_ink = Some(Arc::new(paint));
-        self.draw(&bound, origin.x, origin.y, color, z_index, sink);
-        Ok(())
+        let effects = effects
+            .iter()
+            .map(|effect| effect.for_run(run, &catalog))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.draw_with_source_range_effects(run, origin, color, z_index, &effects, sink)
     }
 
     /// SPEC-EXIT-A1: Draw a shaped glyph run with background spans.

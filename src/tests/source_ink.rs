@@ -11,12 +11,17 @@ use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
-use crate::core::paragraph::TextStyle;
+use crate::core::paragraph::{LayoutParams, Paragraph, ParagraphLayoutEngine, TextStyle};
 use crate::core::scene::{SceneBuilder, SceneGraph, SceneNode};
-use crate::core::text_engine::{GlyphRun, SourceInkEffect, SourceInkError, TextEngine};
+use crate::core::text_engine::{
+    GlyphRun, SourceInkEffect, TextEngine, TextRangeEffectError, TextSourceRangeEffect,
+};
+use crate::core::text_shaper::TextDirection;
 use crate::core::theme::Theme;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetTree};
+use crate::platform::font_manager::FontAsset;
+use crate::platform::font_manager_text_engine::FontIdentity;
 use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::renderer::{DrawPlanBuilder, MultiTargetDrawPlan, TextRealizationOutcome};
@@ -26,6 +31,7 @@ use std::any::Any;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 const SIZE: Size = Size::new(390.0, 80.0);
@@ -39,6 +45,26 @@ const GREEN: Color = Color::from_linear(0.0, 1.0, 0.0, 1.0);
 fn range(text: &str, part: &str) -> Range<usize> {
     let start = text.find(part).unwrap();
     start..start + part.len()
+}
+
+fn effect(source: Range<usize>, foreground: Color, scale: f32) -> TextSourceRangeEffect {
+    TextSourceRangeEffect {
+        source,
+        foreground,
+        scale,
+    }
+}
+
+fn latin_ligature_font() -> FontAsset {
+    let data =
+        Arc::new(std::fs::read("/System/Library/Fonts/Supplemental/Apple Chancery.ttf").unwrap());
+    let identity = FontIdentity::from_font_data(&data, "Apple Chancery");
+    FontAsset {
+        family_name: identity.family_name,
+        weight: identity.weight,
+        italic: identity.italic,
+        data,
+    }
 }
 
 struct InkTitle {
@@ -93,30 +119,29 @@ impl Widget for InkTitle {
         let origin = Point::new(rect.x + ORIGIN.x, rect.y + ORIGIN.y);
         cx.scene.begin_clip(CLIP, None);
         if let Some(scale) = self.hovered {
-            let netto = cx
-                .text_engine
-                .source_ink_geometry(&run, range(TEXT, "NETTO"))
-                .unwrap();
-            let office = cx
-                .text_engine
-                .source_ink_geometry(&run, range(TEXT, "office"))
-                .unwrap();
             cx.text_engine
-                .draw_with_source_ink(
+                .draw_with_source_range_effects(
                     &run,
                     origin,
                     Color::WHITE,
                     LAYER_CONTENT,
                     &[
-                        SourceInkEffect::try_new(&netto, RED, scale).unwrap(),
-                        SourceInkEffect::try_new(&office, GREEN, 1.0).unwrap(),
+                        effect(range(TEXT, "NETTO"), RED, scale),
+                        effect(range(TEXT, "office"), GREEN, 1.0),
                     ],
                     cx.scene,
                 )
                 .unwrap();
         } else {
             cx.text_engine
-                .draw_with_source_ink(&run, origin, Color::WHITE, LAYER_CONTENT, &[], cx.scene)
+                .draw_with_source_range_effects(
+                    &run,
+                    origin,
+                    Color::WHITE,
+                    LAYER_CONTENT,
+                    &[],
+                    cx.scene,
+                )
                 .unwrap();
         }
         cx.scene.end_clip();
@@ -130,17 +155,17 @@ impl Widget for InkTitle {
             let engine = cx.text_engine();
             let run = self.shape(engine);
             let geometry = engine
-                .source_ink_geometry(&run, range(TEXT, "NETTO"))
+                .qualify_source_range(&run, range(TEXT, "NETTO"))
                 .unwrap();
             let hit = Point::new(
                 pointer.local_pos.0 - ORIGIN.x,
                 pointer.local_pos.1 - ORIGIN.y,
             );
             let sample = geometry
-                .ink_boxes()
+                .clusters()
                 .iter()
-                .position(|rect| rect.contains(hit));
-            self.set_hover(sample.map(|index| [1.0, 1.05, 1.08, 1.08, 1.08][index]), cx);
+                .position(|cluster| cluster.ink_bounds().is_some_and(|rect| rect.contains(hit)));
+            self.set_hover(sample.map(|index| [1.0, 1.05, 0.90, 1.15, 1.15][index]), cx);
         }
         false
     }
@@ -178,11 +203,16 @@ fn scene(frame: &RetainedSceneTestFrame) -> SceneGraph {
     builder.build()
 }
 
-fn qualified_rtl_scene(engine: &mut dyn TextEngine, style: &TextStyle) -> SceneGraph {
+fn qualified_rtl_scene(
+    engine: &mut dyn TextEngine,
+    style: &TextStyle,
+    latin_style: &TextStyle,
+) -> SceneGraph {
     let mut shape = |text| engine.shape_styled(text, Some(style), FONT_SIZE).unwrap();
-    let combining = shape("e\u{301}r");
+    let combining = shape("Я\u{301}ё");
     let rtl = shape("سلام AV");
     let emoji = shape("A👩\u{200d}🔧B");
+    let space = shape(" ");
     let kerned = shape("AV");
     let separate = shape("A").width + shape("V").width;
     assert!(
@@ -190,20 +220,36 @@ fn qualified_rtl_scene(engine: &mut dyn TextEngine, style: &TextStyle) -> SceneG
         "chosen face must supply real pair kerning"
     );
     assert_eq!(
-        engine.source_ink_geometry(&combining, 0..1).unwrap_err(),
-        SourceInkError::SplitCluster
+        engine.qualify_source_range(&combining, 0..2).unwrap_err(),
+        TextRangeEffectError::SplitCluster
     );
     assert_eq!(
-        engine.source_ink_geometry(&combining, 0..2).unwrap_err(),
-        SourceInkError::InvalidRange
+        engine.qualify_source_range(&combining, 0..1).unwrap_err(),
+        TextRangeEffectError::InvalidRange
     );
+    let accent = engine.qualify_source_range(&combining, 0..4).unwrap();
+    assert_eq!(accent.clusters().len(), 1);
+    assert_eq!(accent.clusters()[0].source(), 0..4);
+    assert!(accent.clusters()[0].ink_bounds().is_some());
+
+    let latin = engine
+        .shape_styled("office", Some(latin_style), FONT_SIZE)
+        .unwrap();
     assert!(
-        !engine
-            .source_ink_geometry(&combining, 0..3)
-            .unwrap()
-            .ink_boxes()
-            .is_empty()
+        latin
+            .clusters
+            .iter()
+            .any(|cluster| cluster.source == (1..4))
     );
+    assert_eq!(
+        engine.qualify_source_range(&latin, 2..4).unwrap_err(),
+        TextRangeEffectError::SplitCluster,
+    );
+    let complete_ligature = engine.qualify_source_range(&latin, 1..4).unwrap();
+    assert_eq!(complete_ligature.clusters().len(), 1);
+    assert_eq!(complete_ligature.clusters()[0].source(), 1..4);
+    assert!(complete_ligature.ink_bounds().is_some());
+
     let ligature = range(&rtl.text, "لا");
     assert!(
         rtl.clusters
@@ -212,72 +258,139 @@ fn qualified_rtl_scene(engine: &mut dyn TextEngine, style: &TextStyle) -> SceneG
     );
     assert_eq!(
         engine
-            .source_ink_geometry(&rtl, ligature.start..ligature.start + "ل".len())
+            .qualify_source_range(&rtl, ligature.start..ligature.start + "ل".len())
             .unwrap_err(),
-        SourceInkError::SplitCluster,
+        TextRangeEffectError::SplitCluster,
     );
-    let geometry = engine.source_ink_geometry(&rtl, ligature).unwrap();
-    let later = engine
-        .source_ink_geometry(&rtl, range(&rtl.text, "AV"))
+    let geometry = engine
+        .qualify_source_range(&rtl, 0..rtl.text.len())
         .unwrap();
-    assert!(
-        geometry.ink_boxes()[0].x > later.ink_boxes()[0].x,
-        "RTL ink follows actual visual order"
+    assert_eq!(
+        geometry
+            .clusters()
+            .iter()
+            .map(|cluster| cluster.source())
+            .collect::<Vec<_>>(),
+        rtl.clusters
+            .iter()
+            .map(|cluster| cluster.source.clone())
+            .collect::<Vec<_>>(),
+        "bound mixed-script visual order is preserved"
     );
+    let later_source = range(&rtl.text, "AV");
+    let ligature_ink = engine.qualify_source_range(&rtl, ligature.clone()).unwrap();
+    let later = engine
+        .qualify_source_range(&rtl, later_source.clone())
+        .unwrap();
+    assert!(ligature_ink.ink_bounds().unwrap().x > later.ink_bounds().unwrap().x);
     let joined = range(&emoji.text, "👩\u{200d}🔧");
     assert_eq!(
         engine
-            .source_ink_geometry(&emoji, joined.start..joined.start + "👩".len())
+            .qualify_source_range(&emoji, joined.start..joined.start + "👩".len())
             .unwrap_err(),
-        SourceInkError::MissingGlyph,
+        TextRangeEffectError::MissingGlyph,
     );
+    let blank = engine.qualify_source_range(&space, 0..1).unwrap();
+    assert_eq!(blank.source(), 0..1);
+    assert_eq!(blank.clusters()[0].source(), 0..1);
+    assert_eq!(blank.clusters()[0].ink_bounds(), None);
+    assert_eq!(blank.ink_bounds(), None);
+    assert_eq!(blank.pivot(), None);
+
     let mut builder = SceneBuilder::new();
-    let effect = SourceInkEffect::try_new(&geometry, RED, 1.05).unwrap();
-    let copy = rtl.clone();
+    let mut unbound = rtl.clone();
+    unbound.binding = None;
     assert_eq!(
-        engine.draw_with_source_ink(
-            &copy,
-            ORIGIN,
-            Color::WHITE,
-            LAYER_CONTENT,
-            &[effect],
-            &mut builder
-        ),
-        Err(SourceInkError::StaleGeometry),
+        engine
+            .qualify_source_range(&unbound, ligature.clone())
+            .unwrap_err(),
+        TextRangeEffectError::UnqualifiedRun,
     );
+    let mut misplaced = rtl.clone();
+    misplaced.glyphs[0].x += 1.0;
+    assert_eq!(
+        engine
+            .qualify_source_range(&misplaced, ligature.clone())
+            .unwrap_err(),
+        TextRangeEffectError::UnqualifiedRun,
+    );
+    let legacy = engine.source_ink_geometry(&rtl, ligature.clone()).unwrap();
     assert_eq!(
         engine.draw_with_source_ink(
-            &rtl,
+            &rtl.clone(),
             ORIGIN,
             Color::WHITE,
             LAYER_CONTENT,
-            &[
-                SourceInkEffect::try_new(&geometry, RED, 1.05).unwrap(),
-                SourceInkEffect::try_new(&geometry, GREEN, 1.0).unwrap(),
-            ],
+            &[SourceInkEffect::try_new(&legacy, RED, 1.05).unwrap()],
             &mut builder,
         ),
-        Err(SourceInkError::OverlappingRanges),
+        Err(TextRangeEffectError::StaleGeometry),
+    );
+    let bad = [
+        (
+            vec![
+                effect(ligature.clone(), RED, 1.05),
+                effect(ligature.clone(), GREEN, 1.0),
+            ],
+            TextRangeEffectError::OverlappingRanges,
+        ),
+        (
+            vec![effect(ligature.clone(), RED, f32::NAN)],
+            TextRangeEffectError::InvalidScale,
+        ),
+        (
+            vec![effect(ligature.clone(), RED, f32::INFINITY)],
+            TextRangeEffectError::InvalidScale,
+        ),
+        (
+            vec![effect(ligature.clone(), RED, 0.89)],
+            TextRangeEffectError::InvalidScale,
+        ),
+        (
+            vec![effect(ligature.clone(), RED, 1.16)],
+            TextRangeEffectError::InvalidScale,
+        ),
+        (
+            vec![effect(ligature.clone(), RED.with_alpha(-0.25), 1.0)],
+            TextRangeEffectError::InvalidColor,
+        ),
+    ];
+    for (effects, error) in bad {
+        assert_eq!(
+            engine.draw_with_source_range_effects(
+                &rtl,
+                ORIGIN,
+                Color::WHITE,
+                LAYER_CONTENT,
+                &effects,
+                &mut builder,
+            ),
+            Err(error),
+        );
+    }
+    assert_eq!(
+        engine.draw_with_source_range_effects(
+            &space,
+            ORIGIN,
+            Color::WHITE,
+            LAYER_CONTENT,
+            &[effect(0..1, RED, 0.90)],
+            &mut builder,
+        ),
+        Err(TextRangeEffectError::NoInk),
     );
     assert!(builder.build().root.is_empty(), "refusal is atomic");
-    assert!(matches!(
-        SourceInkEffect::try_new(&geometry, RED, f32::NAN),
-        Err(SourceInkError::InvalidScale)
-    ));
-    assert!(matches!(
-        SourceInkEffect::try_new(&geometry, RED.with_alpha(-0.25), 1.0),
-        Err(SourceInkError::InvalidColor)
-    ));
+
     let mut builder = SceneBuilder::new();
     engine
-        .draw_with_source_ink(
+        .draw_with_source_range_effects(
             &rtl,
             ORIGIN,
             Color::WHITE,
             LAYER_CONTENT,
             &[
-                SourceInkEffect::try_new(&geometry, RED, 1.05).unwrap(),
-                SourceInkEffect::try_new(&later, GREEN, 1.0).unwrap(),
+                effect(ligature, RED, 1.05),
+                effect(later_source, GREEN, 1.0),
             ],
             &mut builder,
         )
@@ -302,8 +415,112 @@ fn ink_bounds(pixels: &[u8], stride: usize, channel: usize) -> (usize, usize, us
     (left, top, right, bottom, count)
 }
 
+fn fallback_scenes(
+    engine: &mut dyn TextEngine,
+    style: &TextStyle,
+    scale: f32,
+) -> (SceneGraph, SceneGraph) {
+    let text = "AV ЖЖ NETTO";
+    let selected = range(text, "V ЖЖ");
+    let style_id = engine
+        .resolve_text_style(style)
+        .unwrap()
+        .binding
+        .face()
+        .font_id();
+    let catalog = engine.font_face_catalog().unwrap();
+    let params = LayoutParams {
+        max_width: SIZE.width,
+        scale,
+        canonical_metrics: engine.metrics_styled(Some(style), FONT_SIZE).unwrap(),
+    };
+    let paragraph = Paragraph::new(text, style.clone());
+    let lines =
+        ParagraphLayoutEngine::try_layout_with_catalog(&paragraph, &catalog, style_id, &params)
+            .unwrap();
+    assert_eq!(lines.len(), 1);
+    let line = &lines[0];
+    assert!(line.runs.len() >= 3);
+    assert!(line.runs.iter().any(|run| run.font_id != style_id));
+    let mut plain = SceneBuilder::new();
+    let mut stained = SceneBuilder::new();
+    let mut pen = ORIGIN.x;
+    for original in &line.runs {
+        let run = engine
+            .shape_laid_out_paragraph_run(&paragraph, original)
+            .unwrap();
+        assert_eq!(
+            run.binding.as_ref().unwrap().face().font_id(),
+            original.font_id
+        );
+        assert_eq!(run.width, original.width);
+        assert_eq!(
+            run.glyphs.iter().map(|glyph| glyph.id).collect::<Vec<_>>(),
+            original
+                .glyphs
+                .iter()
+                .map(|glyph| glyph.glyph_id)
+                .collect::<Vec<_>>()
+        );
+        let origin = Point::new(pen, ORIGIN.y + line.baseline - run.ascent);
+        let start = selected.start.max(original.range.start);
+        let end = selected.end.min(original.range.end);
+        let mut effects = Vec::new();
+        if start < end {
+            let local = (start - original.range.start)..(end - original.range.start);
+            let geometry = engine.qualify_source_range(&run, local.clone()).unwrap();
+            assert_eq!(geometry.source(), local);
+            assert!(geometry.ink_bounds().is_some());
+            effects.push(effect(
+                local,
+                if original.font_id == style_id {
+                    RED
+                } else {
+                    GREEN
+                },
+                1.0,
+            ));
+        }
+        engine.draw(
+            &run,
+            origin.x,
+            origin.y,
+            Color::WHITE,
+            LAYER_CONTENT,
+            &mut plain,
+        );
+        engine
+            .draw_with_source_range_effects(
+                &run,
+                origin,
+                Color::WHITE,
+                LAYER_CONTENT,
+                &effects,
+                &mut stained,
+            )
+            .unwrap();
+        pen += original.width;
+    }
+    assert!((pen - (ORIGIN.x + line.width)).abs() < 0.0001);
+    let (plain, stained) = (plain.build(), stained.build());
+    let original = ui_typography_texts(&plain.root);
+    let affected = ui_typography_texts(&stained.root);
+    assert_eq!(original.len(), line.runs.len());
+    assert_eq!(original.len(), affected.len());
+    for (before, after) in original.iter().zip(&affected) {
+        assert_eq!(before.text, after.text);
+        assert_eq!(before.position, after.position);
+        assert_eq!(before.font_size, after.font_size);
+        assert_eq!(
+            before.binding.as_ref().unwrap().face(),
+            after.binding.as_ref().unwrap().face(),
+        );
+    }
+    (plain, stained)
+}
+
 #[test]
-fn source_ink_gpu_qualifies_and_paints_a_single_run_at_1x_2x() {
+fn text_source_range_native_ink_1x_2x() {
     for scale in [1.0, 2.0] {
         let (mut renderer, compositor, surface) =
             setup_with_size_and_scale(SIZE.width as u32, SIZE.height as u32, scale)
@@ -312,13 +529,29 @@ fn source_ink_gpu_qualifies_and_paints_a_single_run_at_1x_2x() {
             renderer.gpu_resources().adapter.get_info().backend,
             wgpu::Backend::Metal
         );
-        let assets = ui_typography_font_assets();
-        renderer.admit_font_assets(&assets[..1]).unwrap();
+        let assets = [ui_typography_font_assets().remove(0), latin_ligature_font()];
+        renderer.admit_font_assets(&assets).unwrap();
         renderer.text_engine_mut().set_scale(scale);
         let style = TextStyle::default()
             .with_family(assets[0].family_name.clone())
             .with_size(FONT_SIZE);
-        let rtl = qualified_rtl_scene(renderer.text_engine_mut(), &style);
+        let latin = TextStyle::default()
+            .with_family(assets[1].family_name.clone())
+            .with_weight(assets[1].weight)
+            .with_italic(assets[1].italic)
+            .with_size(FONT_SIZE);
+        assert_eq!(
+            renderer
+                .text_engine_mut()
+                .resolve_text_style(&latin)
+                .unwrap()
+                .binding
+                .face()
+                .data(),
+            &assets[1].data,
+            "the ligature fixture must use the admitted native face",
+        );
+        let rtl = qualified_rtl_scene(renderer.text_engine_mut(), &style, &latin);
         let compiled_rtl = compile(&mut renderer, &compositor, surface, scale, rtl);
         assert!(
             compiled_rtl
@@ -332,6 +565,34 @@ fn source_ink_gpu_qualifies_and_paints_a_single_run_at_1x_2x() {
         let rtl_red = ink_bounds(&rtl_pixels, stride, 0);
         let rtl_green = ink_bounds(&rtl_pixels, stride, 1);
         assert!(rtl_red.4 > 40 && rtl_green.4 > 40 && rtl_red.0 > rtl_green.2);
+        let (fallback_plain, fallback_decorated) =
+            fallback_scenes(renderer.text_engine_mut(), &latin, scale);
+        let compiled_plain = compile(&mut renderer, &compositor, surface, scale, fallback_plain);
+        let plain_fallback_quads = compiled_plain.surface_data[&surface].text_quads.clone();
+        let compiled_fallback = compile(
+            &mut renderer,
+            &compositor,
+            surface,
+            scale,
+            fallback_decorated,
+        );
+        assert!(
+            compiled_fallback
+                .text_realization(surface)
+                .unwrap()
+                .outcome()
+                .is_complete()
+        );
+        let fallback_quads = &compiled_fallback.surface_data[&surface].text_quads;
+        assert_eq!(plain_fallback_quads.len(), fallback_quads.len());
+        for (plain, colored) in plain_fallback_quads.iter().zip(fallback_quads) {
+            assert_eq!(plain.pos, colored.pos);
+            assert_eq!(plain.uv, colored.uv);
+        }
+        let fallback_pixels =
+            read_compiled_surface(&renderer, &compiled_fallback, surface).unwrap();
+        assert!(ink_bounds(&fallback_pixels, stride, 0).4 > 30);
+        assert!(ink_bounds(&fallback_pixels, stride, 1).4 > 50);
 
         let layout_calls = Rc::new(Cell::new(0));
         let mut tree = WidgetTree::new();
@@ -391,11 +652,20 @@ fn source_ink_gpu_qualifies_and_paints_a_single_run_at_1x_2x() {
         let engine = renderer.text_engine_mut();
         let run = engine.shape_styled(TEXT, Some(&style), FONT_SIZE).unwrap();
         let picked = engine
-            .source_ink_geometry(&run, range(TEXT, "NETTO"))
+            .qualify_source_range(&run, range(TEXT, "NETTO"))
             .unwrap();
-        assert_eq!(picked.ink_boxes().len(), 5);
+        assert_eq!(picked.clusters().len(), 5);
+        let outline_bounds = picked.ink_bounds().unwrap();
+        let pivot = picked.pivot().unwrap();
+        assert_eq!(
+            pivot,
+            Point::new(
+                outline_bounds.x + outline_bounds.width * 0.5,
+                outline_bounds.y + outline_bounds.height * 0.5,
+            )
+        );
         let hit = |index: usize| {
-            let b = picked.ink_boxes()[index];
+            let b = picked.clusters()[index].ink_bounds().unwrap();
             Point::new(
                 ORIGIN.x + b.x + b.width / 2.0,
                 ORIGIN.y + b.y + b.height / 2.0,
@@ -456,6 +726,14 @@ fn source_ink_gpu_qualifies_and_paints_a_single_run_at_1x_2x() {
             assert_eq!(colored.clip_rect, enlarged.clip_rect);
             assert_eq!(colored.color, enlarged.color);
             if colored.color.r == 1.0 && colored.color.g == 0.0 {
+                let pivot_x = ORIGIN.x + pivot.x;
+                let pivot_y = ORIGIN.y + pivot.y;
+                assert!(
+                    (pivot_x + (colored.pos.x - pivot_x) * 1.05 - enlarged.pos.x).abs() < 0.0001
+                );
+                assert!(
+                    (pivot_y + (colored.pos.y - pivot_y) * 1.05 - enlarged.pos.y).abs() < 0.0001
+                );
                 assert!((colored.pos.width * 1.05 - enlarged.pos.width).abs() < 0.0001);
                 assert!((colored.pos.height * 1.05 - enlarged.pos.height).abs() < 0.0001);
             } else {
@@ -470,7 +748,7 @@ fn source_ink_gpu_qualifies_and_paints_a_single_run_at_1x_2x() {
             .enumerate()
         {
             let x = (index % stride) as f32 / scale;
-            if x < ORIGIN.x + picked.ink_boxes()[0].x - 6.0 {
+            if x < ORIGIN.x + outline_bounds.x - 6.0 {
                 assert_eq!(
                     before, after,
                     "the neighboring AV and its clipped edge remain exact"
@@ -485,11 +763,15 @@ fn source_ink_gpu_qualifies_and_paints_a_single_run_at_1x_2x() {
         let another_sample = frame(&mut renderer, &mut tree, &mut harness);
         let warm = renderer.text_rasterizations_for_test();
         let (_, another_pixels) = draw(&mut renderer, &another_sample);
-        assert_ne!(another_pixels, grown_pixels);
+        assert!(ink_bounds(&another_pixels, stride, 0).4 < red.4);
         assert_eq!(
             renderer.text_rasterizations_for_test() - warm,
             ordinary_rasters
         );
+        route(&mut renderer, &mut tree, hit(3));
+        let maximum_scale = frame(&mut renderer, &mut tree, &mut harness);
+        let (_, maximum_pixels) = draw(&mut renderer, &maximum_scale);
+        assert!(ink_bounds(&maximum_pixels, stride, 0).4 > larger_red.4);
         assert!(!frame(&mut renderer, &mut tree, &mut harness).scene_built);
 
         route(&mut renderer, &mut tree, Point::new(SIZE.width + 1.0, 20.0));
@@ -501,16 +783,23 @@ fn source_ink_gpu_qualifies_and_paints_a_single_run_at_1x_2x() {
 
         // Compile must independently reject the selected binding if the node's
         // text is replaced, even when the new text has valid byte boundaries.
-        let mut tampered = SceneGraph::new();
         let mut foreign_text = texts[0].clone();
         foreign_text.text = TEXT.replace("NETTO", "OTHER");
-        tampered.root.push(SceneNode::Text(foreign_text));
-        let rejected = compile(&mut renderer, &compositor, surface, scale, tampered);
-        assert!(matches!(
-            rejected.text_realization(surface).unwrap().outcome(),
-            TextRealizationOutcome::Unavailable(_)
-        ));
-        assert!(read_compiled_surface(&renderer, &rejected, surface).is_none());
+        let mut foreign_direction = texts[0].clone();
+        foreign_direction.binding = foreign_direction
+            .binding
+            .take()
+            .map(|binding| binding.with_direction(TextDirection::RightToLeft));
+        for tampered_text in [foreign_text, foreign_direction] {
+            let mut tampered = SceneGraph::new();
+            tampered.root.push(SceneNode::Text(tampered_text));
+            let rejected = compile(&mut renderer, &compositor, surface, scale, tampered);
+            assert!(matches!(
+                rejected.text_realization(surface).unwrap().outcome(),
+                TextRealizationOutcome::Unavailable(_)
+            ));
+            assert!(read_compiled_surface(&renderer, &rejected, surface).is_none());
+        }
         println!(
             "source ink Metal {scale}x: NETTO red {} -> {} pixels, office green {}, no extra rasterizations",
             red.4, larger_red.4, green.4

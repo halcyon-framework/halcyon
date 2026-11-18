@@ -286,29 +286,28 @@ impl SurfaceTextDemand {
             }
             let ink = match binding.as_ref().and_then(|binding| binding.source_ink()) {
                 Some(paint) => {
-                    use crate::core::text_engine::{SourceInkError, TextEngine};
+                    use crate::core::text_engine::{TextEngine, TextInputError, TextRangeEffectError};
                     match engine
                         .font_face_catalog()
-                        .ok_or(SourceInkError::UnqualifiedRun)
+                        .ok_or(TextRangeEffectError::UnqualifiedRun)
                         .and_then(|catalog| paint.realize(&glyph_run, &catalog, scale))
                     {
                         Ok(ink) => ink,
                         Err(reason) => {
-                            use crate::core::text_engine::TextInputError;
                             let reason = match reason {
-                                SourceInkError::MissingGlyph => TextRealizationFailureReason::MissingGlyph,
-                                SourceInkError::InvalidGeometry => TextRealizationFailureReason::InvalidTypographyInput(
-                                    TextInputError::PositionOverflow,
-                                ),
+                                TextRangeEffectError::MissingGlyph => {
+                                    TextRealizationFailureReason::MissingGlyph
+                                }
+                                TextRangeEffectError::InvalidGeometry => {
+                                    TextRealizationFailureReason::InvalidTypographyInput(
+                                        TextInputError::PositionOverflow,
+                                    )
+                                }
                                 _ => TextRealizationFailureReason::InvalidTypographyInput(
                                     TextInputError::UnsupportedTypography,
                                 ),
                             };
-                            demand.fail(
-                                primitive_index,
-                                None,
-                                reason,
-                            );
+                            demand.fail(primitive_index, None, reason);
                             break;
                         }
                     }

@@ -17,8 +17,11 @@
 //! is deprecated.
 
 use crate::core::paint::Color;
-use crate::core::text_engine::TextMetrics;
-use crate::core::text_shaper::{ShapedCluster, TextShaper};
+use crate::core::text_engine::{
+    GlyphRun, ResolvedTextStyle, TextBinding, TextEngine, TextInputError, TextMetrics,
+    bound_glyph_run_from_shape,
+};
+use crate::core::text_shaper::{ShapedCluster, TextDirection, TextShaper};
 use crate::platform::font_manager::{
     FontFamily as FmFontFamily, FontManager, FontStack, FontWeight,
 };
@@ -421,6 +424,48 @@ impl ParagraphLayoutEngine {
         Self::try_layout_catalog(paragraph, catalog, Some(default_font_id), params)
     }
 
+    /// Resolve the same whole face run admitted by canonical paragraph layout.
+    pub(crate) fn reconstruct_bound_run(
+        paragraph: &Paragraph,
+        original: &Run,
+        engine: &mut dyn TextEngine,
+        scale: f32,
+    ) -> Result<GlyphRun, TextInputError> {
+        let spans = Self::catalog_spans(paragraph)?;
+        let origin = Self::originating_span(&spans, &original.range)
+            .filter(|span| span.style.same_as(&original.style))
+            .ok_or(TextInputError::UnsupportedTypography)?;
+        let source = paragraph.text.get(original.range.clone())
+            .filter(|text| !text.is_empty())
+            .ok_or(TextInputError::PositionOverflow)?;
+        let direction = TextDirection::detect(&paragraph.text[origin.range.clone()]);
+        let catalog = engine.font_face_catalog().ok_or(TextInputError::FontUnavailable)?;
+        let face = catalog.get(original.font_id).ok_or(TextInputError::FontUnavailable)?;
+        let style = ResolvedTextStyle {
+            binding: TextBinding::new(face.binding.clone(), original.style.cluster_gap)
+                .with_direction(direction),
+            font_size: original.style.font_size,
+        };
+        let shaped = face.shaper.shape_with_gap_direction(
+            source, style.font_size, scale, original.style.cluster_gap, direction,
+        )?;
+        Self::catalog_shape_ranges(source, &shaped)?;
+        if shaped.width != original.width || shaped.glyphs.len() != original.glyphs.len()
+            || shaped.glyphs.iter().zip(&original.glyphs).any(|(glyph, expected)| {
+                let actual = ShapedGlyph::from_cluster(glyph, scale);
+                actual.glyph_id != expected.glyph_id || actual.cluster != expected.cluster
+                    || actual.x_offset != expected.x_offset || actual.y_offset != expected.y_offset
+                    || actual.advance != expected.advance
+            })
+        {
+            return Err(TextInputError::UnsupportedTypography);
+        }
+        // Use the same paint ascent and other native metrics as an ordinary
+        // bound run. The caller still places it on the original line baseline.
+        let metrics = engine.metrics_bound_text(style.font_size, &style.binding)?;
+        bound_glyph_run_from_shape(source, &style, shaped, metrics, scale)
+    }
+
     fn try_layout_catalog(
         paragraph: &Paragraph,
         catalog: &crate::platform::font_manager::FontFaceCatalog,
@@ -444,26 +489,13 @@ impl ParagraphLayoutEngine {
         {
             return Err(TextInputError::PositionOverflow);
         }
-        let mut spans = paragraph.spans.clone();
-        spans.sort_by_key(|span| span.range.start);
-        let mut end = 0;
-        for span in &spans {
-            span.style.validate()?;
-            if span.range.start != end || paragraph.text.get(span.range.clone()).is_none() {
-                return Err(TextInputError::PositionOverflow);
-            }
-            end = span.range.end;
-        }
-        if end != paragraph.text.len() {
-            return Err(TextInputError::PositionOverflow);
-        }
+        let spans = Self::catalog_spans(paragraph)?;
         if paragraph.text.is_empty() {
             return Ok(vec![Line::empty(params.canonical_metrics)]);
         }
         if let Some(id) = default_font_id {
             catalog.get(id).ok_or(TextInputError::FontUnavailable)?;
         }
-        let spans = Self::merge_spans(&spans);
         let runs = Self::catalog_runs(
             &paragraph.text,
             &spans,
@@ -524,6 +556,28 @@ impl ParagraphLayoutEngine {
             lines = output;
         }
         Err(TextInputError::PositionOverflow)
+    }
+
+    fn catalog_spans(paragraph: &Paragraph) -> Result<Vec<Span>, TextInputError> {
+        let mut spans = paragraph.spans.clone();
+        spans.sort_by_key(|span| span.range.start);
+        let mut end = 0;
+        for span in &spans {
+            span.style.validate()?;
+            if span.range.start != end || paragraph.text.get(span.range.clone()).is_none() {
+                return Err(TextInputError::PositionOverflow);
+            }
+            end = span.range.end;
+        }
+        if end != paragraph.text.len() {
+            return Err(TextInputError::PositionOverflow);
+        }
+        Ok(Self::merge_spans(&spans))
+    }
+
+    fn originating_span<'a>(spans: &'a [Span], range: &Range<usize>) -> Option<&'a Span> {
+        spans.get(spans.partition_point(|span| span.range.end <= range.start))
+            .filter(|span| span.range.start <= range.start && span.range.end >= range.end)
     }
 
     /// Layout a paragraph into lines (legacy API using TextShaper directly).
@@ -733,11 +787,7 @@ impl ParagraphLayoutEngine {
             if source.is_empty() {
                 continue;
             }
-            let original = origins
-                .get(origins.partition_point(|origin| origin.range.end <= span.range.start))
-                .filter(|origin| {
-                    origin.range.start <= span.range.start && origin.range.end >= span.range.end
-                })
+            let original = Self::originating_span(origins, &span.range)
                 .ok_or(TextInputError::PositionOverflow)?;
             let direction =
                 crate::core::text_shaper::TextDirection::detect(&text[original.range.clone()]);

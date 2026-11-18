@@ -4,11 +4,13 @@
 //! Per SPEC-HAL-065, shaping is handled by TextShaper (rustybuzz), not the backend.
 //! Widgets and layout code continue using `TextEngine` unchanged.
 
-use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
-use crate::core::paragraph::TextStyle;
+use crate::core::math::Point;
+use crate::core::paint::{Color, PaintSink, TextBackgroundSpan, ZIndex};
+use crate::core::paragraph::{Paragraph, ParagraphLayoutEngine, Run, TextStyle};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::core::text_engine::{
-    ResolvedTextStyle, SourceInkError, SourceInkGeometry, TextBinding, TextInputError, bound_glyph_run,
+    QualifiedTextClusterRange, ResolvedTextStyle, SourceInkError, SourceInkGeometry, TextBinding,
+    TextInputError, TextRangeEffectError, TextSourceRangeEffect, bound_glyph_run, source_ink,
 };
 use crate::core::text_shaper::TextShaper;
 use crate::platform::font_manager::FontFaceCatalog;
@@ -459,6 +461,37 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
 impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
     fn font_face_catalog(&self) -> Option<FontFaceCatalog> {
         self.catalog.clone()
+    }
+
+    fn shape_laid_out_paragraph_run(
+        &mut self,
+        paragraph: &Paragraph,
+        run: &Run,
+    ) -> Result<GlyphRun, TextInputError> {
+        let scale = self.scale;
+        ParagraphLayoutEngine::reconstruct_bound_run(paragraph, run, self, scale)
+    }
+
+    fn qualify_source_range(
+        &mut self,
+        run: &GlyphRun,
+        utf8: std::ops::Range<usize>,
+    ) -> Result<QualifiedTextClusterRange, TextRangeEffectError> {
+        let scale = self.scale;
+        source_ink::qualify_source_range(self, run, utf8, scale)
+    }
+
+    fn draw_with_source_range_effects(
+        &mut self,
+        run: &GlyphRun,
+        origin: Point,
+        color: Color,
+        z_index: ZIndex,
+        effects: &[TextSourceRangeEffect],
+        sink: &mut dyn PaintSink,
+    ) -> Result<(), TextRangeEffectError> {
+        let scale = self.scale;
+        source_ink::draw_source_range_effects(self, run, origin, color, z_index, effects, sink, scale)
     }
 
     fn source_ink_geometry<'run>(
