@@ -421,9 +421,13 @@ clip escape, new layout extent or OS partial-damage guarantee is inferred.
 
 ChampagneV4 uses an 8-logical-unit rounded distance field on F for face coverage
 and its inset edge. Its finite E carries one physical pixel of antialias support
-around F. The profile admits DPR 1 and 2 and a face large enough for radius 8.
-Unsupported scale or geometry is an explicit material refusal. No decorative
-shadow, layout change or new clip capability is required.
+around F. The profile admits every finite effective target scale in the inclusive
+range 0.5 through 4.0 and a face large enough for radius 8. The exact target ratio
+governs the SDF, physical storage and UV crop. Whole-pixel storage padding and
+paired-cell alignment leave F and E at their original logical positions.
+Unsupported scale or geometry is an explicit material refusal before GPU
+allocation. The V1, V2 and V3 profiles retain their existing 1x and 2x admission.
+No decorative shadow, layout change or new clip capability is required.
 
 ## 10. Focus/capture appearance under the paired 328 amendment
 

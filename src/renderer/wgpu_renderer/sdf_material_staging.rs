@@ -72,8 +72,8 @@ struct MaterialMapping {
 
 #[derive(Debug, thiserror::Error)]
 enum PreparationError {
-    #[error("only the admitted 1x and 2x static profiles are supported")]
-    UnsupportedScale,
+    #[error("{0}")]
+    UnsupportedScale(&'static str),
     #[error("invalid derived SDF coverage")]
     InvalidCoverage,
     #[error(transparent)]
@@ -88,14 +88,25 @@ impl MaterialMapping {
     fn new(input: &SdfMaterialFrameInput) -> Result<Self, PreparationError> {
         let metrics = input.key.metrics();
         let scale = metrics.scale_factor;
-        let mut outsets = match scale {
-            1.0 => OUTSETS_1X,
-            2.0 => OUTSETS_2X,
-            _ => return Err(PreparationError::UnsupportedScale),
+        let outsets = match input.source {
+            SdfMaterialSource::ChampagneV4(_) if ChampagneMaterial::supports_scale(scale) => {
+                [1.0 / scale; 4]
+            }
+            SdfMaterialSource::ChampagneV4(_) => {
+                return Err(PreparationError::UnsupportedScale(
+                    "ChampagneV4 requires a finite target scale from 0.5 through 4",
+                ));
+            }
+            _ => match scale {
+                1.0 => OUTSETS_1X,
+                2.0 => OUTSETS_2X,
+                _ => {
+                    return Err(PreparationError::UnsupportedScale(
+                        "only the admitted 1x and 2x static profiles are supported",
+                    ));
+                }
+            },
         };
-        if matches!(input.source, SdfMaterialSource::ChampagneV4(_)) {
-            outsets = [1.0 / scale; 4];
-        }
         let [left, right, top, bottom] = outsets;
         let face = metrics.final_logical_rect;
         let coverage = RectF::new(
@@ -247,7 +258,7 @@ enum StagingFailure {
 impl StagingFailure {
     fn unavailable_cause(&self, source: SdfMaterialSource) -> Option<SdfMaterialUnavailableCause> {
         match self {
-            Self::Preparation(PreparationError::UnsupportedScale)
+            Self::Preparation(PreparationError::UnsupportedScale(_))
                 if matches!(source, SdfMaterialSource::ChampagneV4(_)) =>
             {
                 Some(SdfMaterialUnavailableCause::UnsupportedScale)
@@ -1103,6 +1114,102 @@ mod window_eligibility_tests {
         let a = input(320);
         let b = input(360);
         (tree, a, b)
+    }
+
+    #[test]
+    fn champagne_v4_fractional_mapping_contains_each_cell_at_the_exact_scale() {
+        use crate::renderer::sdf_material_status::ChampagneV4Basis;
+        let (_tree, base, _) = inputs();
+        let face = RectF::new(13.375, 17.25, 290.375, 38.25);
+        let viewport = RectF::new(0.0, 0.0, 320.0, 100.0);
+        let original = base.key.metrics();
+        let with_metrics = |metrics, source| SdfMaterialFrameInput {
+            key: SdfMaterialKey::new(
+                base.key.tree_lifetime().clone(),
+                base.key.owner(),
+                original.surface_id,
+                base.key.revision(),
+                metrics,
+            )
+            .unwrap(),
+            request_revision: base.request_revision,
+            source,
+            pressed: false,
+        };
+        for scale in [0.5_f32, 0.73, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0] {
+            let metrics = CustomRenderTargetSnapshot::new(
+                original.surface_id,
+                PhysicalExtent::new(
+                    (320.0 * scale).round() as u32,
+                    (100.0 * scale).round() as u32,
+                ),
+                scale,
+            )
+            .unwrap()
+            .metrics_for(face, viewport)
+            .unwrap();
+            for basis in [
+                ChampagneV4Basis::Rest,
+                ChampagneV4Basis::Hover,
+                ChampagneV4Basis::Disabled,
+            ] {
+                let input = with_metrics(metrics, SdfMaterialSource::ChampagneV4(basis));
+                let m = MaterialMapping::new(&input).unwrap();
+                let e = m.coverage;
+                let paired = basis != ChampagneV4Basis::Disabled;
+                for gap in [
+                    face.x - e.x,
+                    face.y - e.y,
+                    e.right() - face.right(),
+                    e.bottom() - face.bottom(),
+                ] {
+                    assert!((gap * scale - 1.0).abs() < 0.0002, "{scale}x gap={gap}");
+                }
+                assert_eq!(m.extent.width, m.cell_width * if paired { 2 } else { 1 });
+                assert_eq!(m.pressed_material.is_some(), paired);
+                assert!((m.cell_width as f32) >= e.width * scale);
+                assert!((m.extent.height as f32) >= e.height * scale);
+                assert_eq!((m.uv.x, m.uv.y), (0.0, 0.0));
+                assert!(m.uv.width <= if paired { 0.5 } else { 1.0 });
+                assert!(m.uv.height <= 1.0);
+                assert!((m.uv.width * m.extent.width as f32 - e.width * scale).abs() < 0.0002);
+                assert!((m.uv.height * m.extent.height as f32 - e.height * scale).abs() < 0.0002);
+                if paired {
+                    assert_eq!(
+                        m.cell_width % 2,
+                        0,
+                        "derivative quads do not straddle cells"
+                    );
+                }
+            }
+            for source in [
+                SdfMaterialSource::V1 { dark: false },
+                SdfMaterialSource::V2 { dark: false },
+                SdfMaterialSource::V3 { dark: false },
+            ] {
+                let input = with_metrics(metrics, source);
+                assert_eq!(
+                    MaterialMapping::new(&input).is_ok(),
+                    matches!(scale, 1.0 | 2.0)
+                );
+            }
+        }
+        for scale in [0.49, 4.01, f32::NAN, f32::INFINITY, -0.5] {
+            // Exercise the material boundary too, independently of earlier
+            // physical target validation for malformed scale values.
+            let mut metrics = original;
+            metrics.scale_factor = scale;
+            let source = SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Disabled);
+            let input = with_metrics(metrics, source);
+            let Err(error @ PreparationError::UnsupportedScale(_)) = MaterialMapping::new(&input)
+            else {
+                panic!("unsupported {scale}x must stop before a material mapping");
+            };
+            assert_eq!(
+                StagingFailure::Preparation(error).unavailable_cause(source),
+                Some(SdfMaterialUnavailableCause::UnsupportedScale)
+            );
+        }
     }
 
     #[test]

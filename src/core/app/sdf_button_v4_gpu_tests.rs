@@ -396,9 +396,45 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
             .unwrap();
         trial.scale = 1.5;
         trial.frame();
+        if !trial.last_material_pending {
+            assert_ne!(
+                trial
+                    .image()
+                    .image
+                    .as_ref()
+                    .map(|image| image.binding.identity()),
+                Some(remounted.identity())
+            );
+        }
+        let fractional = trial.settle(false);
+        assert_ne!(fractional.identity(), remounted.identity());
+        assert_eq!(trial.image().key.metrics().scale_factor, 1.5);
+        assert_eq!(trial.image().key.revision(), trial.request().basis_revision);
+        trial.pixels(&fractional);
+        let count = preparations(&trial);
+        trial.frame();
+        assert_eq!(trial.image().image.unwrap().binding, fractional);
+        assert_eq!(preparations(&trial), count);
+
+        trial
+            .renderer
+            .unregister_render_target(trial.surface)
+            .unwrap();
+        trial
+            .renderer
+            .register_headless_render_target(trial.surface, (1020, 425), 4.25)
+            .unwrap();
+        trial.scale = 4.25;
+        let textures = crate::renderer::custom_render_pass::audit::snapshot().custom_textures;
+        trial.frame();
         let fallback = trial.image();
-        assert_eq!(fallback.key.metrics().scale_factor, 1.5);
+        assert_eq!(fallback.key.metrics().scale_factor, 4.25);
         assert!(fallback.image.is_none());
+        assert_eq!(preparations(&trial), count);
+        assert_eq!(
+            crate::renderer::custom_render_pass::audit::snapshot().custom_textures,
+            textures
+        );
         assert!(matches!(
             trial.harness.cache.selected_sdf_materials.as_ref().unwrap()[&trial.owner]
                 .as_ref()
@@ -423,4 +459,283 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
                 .any(|node| matches!(node, SceneNode::Image(_) | SceneNode::GradientRect(_)))
         );
     }
+}
+
+#[test]
+fn canonical_button_sdf_champagne_v4_fractional_coverage_and_disabled_cta() {
+    let viewport = RectF::new(0.0, 0.0, 320.0, 112.0);
+    let face = RectF::new(13.375, 17.25, 290.375, 38.25);
+    let center = Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
+    let (mut trial, clicks, _) = ReferenceETrial::new(true, 1.0, face.width, false);
+    let adapter = trial.renderer.headless_adapter_for_test();
+    #[cfg(target_os = "macos")]
+    assert_eq!(adapter.backend, wgpu::Backend::Metal);
+    assert_ne!(adapter.device_type, wgpu::DeviceType::Cpu);
+    let holder = trial.tree.children(trial.root)[0];
+    crate::replace_widget!(
+        trial.tree,
+        trial.root,
+        Flex::column()
+            .with_padding(EdgeInsets::new(face.y, 12.0, 12.0, face.x))
+            .with_spacing(16.0)
+            .with_align_items(Alignment::Start)
+            .with_background(Color::TRANSPARENT)
+    );
+    crate::replace_widget!(
+        trial.tree,
+        holder,
+        Container::empty()
+            .with_width(face.width)
+            .with_height(face.height)
+    );
+    trial.tree.mark_layout_dirty(trial.root);
+    trial.compositor.set_surface_bounds(trial.surface, viewport);
+    trial
+        .tree
+        .node_mut(trial.button)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<Button>()
+        .unwrap()
+        .request_sdf_material(Some(ButtonSdfRestingProfile::ChampagneV4))
+        .unwrap();
+
+    let target = |trial: &mut ReferenceETrial, scale: f32| {
+        trial
+            .renderer
+            .unregister_render_target(trial.surface)
+            .unwrap();
+        trial
+            .renderer
+            .register_headless_render_target(
+                trial.surface,
+                (
+                    (viewport.width * scale) as u32,
+                    (viewport.height * scale) as u32,
+                ),
+                scale,
+            )
+            .unwrap();
+        trial.scale = scale;
+    };
+    let read = |trial: &mut ReferenceETrial, binding: &ImageBinding| {
+        trial.scenes.get_mut(&trial.surface).unwrap().clear_color =
+            crate::core::scene::Color::TRANSPARENT;
+        trial.pixels(binding)
+    };
+    let srgb = trial.renderer.gpu_resources().format.is_srgb();
+    let linear = |v: u8| {
+        let value = f32::from(v) / 255.0;
+        if srgb {
+            crate::core::paint::srgb_to_linear(value)
+        } else {
+            value
+        }
+    };
+    let mut previous = None;
+    for scale in [0.5_f32, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0] {
+        target(&mut trial, scale);
+        trial.frame();
+        trial.hover_at(center);
+        let binding = trial.settle(false);
+        let input = trial.image();
+        let metrics = input.key.metrics();
+        assert_eq!(metrics.scale_factor, scale);
+        assert_eq!(metrics.final_logical_rect, face);
+        if let Some((key, identity)) = previous.replace((input.key.clone(), binding.identity())) {
+            assert_ne!(key, input.key);
+            assert_ne!(identity, binding.identity());
+            assert_eq!(key.revision(), input.key.revision());
+        }
+        let image = input.image.unwrap();
+        let pad = 1.0 / scale;
+        let coverage = RectF::new(
+            face.left() - pad,
+            face.top() - pad,
+            face.width + pad + pad,
+            face.height + pad + pad,
+        );
+        assert_eq!(image.coverage, coverage);
+        let width = (viewport.width * scale) as usize;
+        let pixel = |pixels: &[[u8; 4]], x: f32, y: f32| {
+            pixels[(y * scale) as usize * width + (x * scale) as usize]
+        };
+        let rest = read(&mut trial, &binding);
+        let inset = 1.0 / scale;
+        assert_eq!(
+            pixel(&rest, face.left() + inset * 0.25, face.top() + inset * 0.25),
+            [0; 4]
+        );
+        assert_eq!(
+            pixel(
+                &rest,
+                face.right() - inset * 0.25,
+                face.top() + inset * 0.25
+            ),
+            [0; 4]
+        );
+        assert_eq!(pixel(&rest, face.left() + 8.0, face.top() + 6.0)[3], 255);
+
+        // Four flat sections must reach F and leave alpha at zero outside E.
+        let scans = [
+            (true, face.left(), center.y, -1.0),
+            (true, face.right(), center.y, 1.0),
+            (false, face.top(), face.right() - 20.0, -1.0),
+            (false, face.bottom(), face.right() - 20.0, 1.0),
+        ];
+        let mut translucent = 0;
+        for (horizontal, edge, along, outward) in scans {
+            for offset in -3..=3 {
+                let pos = (edge * scale).floor() + offset as f32 + 0.5;
+                let distance = (pos - edge * scale) * outward;
+                let p = if horizontal {
+                    pixel(&rest, pos / scale, along)
+                } else {
+                    pixel(&rest, along, pos / scale)
+                };
+                if distance >= 1.0 {
+                    assert_eq!(p, [0; 4], "{scale}x outside E at {distance}");
+                } else if distance <= -1.0 {
+                    assert_eq!(p[3], 255, "{scale}x inside F at {distance}");
+                }
+                if p[3] > 0 && p[3] < 255 {
+                    translucent += 1;
+                    let alpha = f32::from(p[3]) / 255.0;
+                    assert!(
+                        p[..3]
+                            .iter()
+                            .all(|&channel| linear(channel) <= alpha + 0.012)
+                    );
+                }
+            }
+        }
+        assert!(
+            translucent > 0,
+            "{scale}x must have real premultiplied edge coverage"
+        );
+
+        let x = face.right() - 20.0;
+        let y = face.top() + face.height * 0.43;
+        let body = pixel(&rest, x, y);
+        let sample_y = ((y * scale).floor() + 0.5) / scale;
+        let t = ((sample_y - face.y) / face.height - 0.22) / (0.66 - 0.22);
+        assert_eq!(body[3], 255);
+        let light = Color::from_hex(0xEBC597);
+        let dark = Color::from_hex(0xD3A776);
+        for ((a, b), value) in [(light.r, dark.r), (light.g, dark.g), (light.b, dark.b)]
+            .into_iter()
+            .zip(body)
+        {
+            assert!(
+                (linear(value) - (a + (b - a) * t)).abs() <= 0.018,
+                "{scale}x linear gold"
+            );
+        }
+        let rim = (-2..=1)
+            .map(|i| {
+                let px = ((face.right() * scale).floor() + i as f32 + 0.5) / scale;
+                pixel(&rest, px, y)
+            })
+            .filter(|p| p[3] > 32)
+            .map(|p| linear(p[1]) / (f32::from(p[3]) / 255.0))
+            .fold(0.0_f32, f32::max);
+        assert!(
+            rim > linear(body[1]) + 0.025,
+            "{scale}x inset edge remains visible"
+        );
+
+        let count = preparations(&trial);
+        trial.frame();
+        assert_eq!(trial.image().image.unwrap().binding, binding);
+        assert_eq!(preparations(&trial), count);
+        // Keep the actual focus cue equal on both sides of the cell switch.
+        trial.router.request_focus_for_widget(
+            &mut trial.tree,
+            trial.owner,
+            trial.domains.primary_state_mut(),
+        );
+        trial.frame();
+        assert_eq!(trial.image().image.unwrap().binding, binding);
+        let focused_pixels = read(&mut trial, &binding);
+        trial.pointer_at(true, center);
+        trial.frame();
+        let pressed = trial.image().image.unwrap();
+        assert_eq!(
+            (pressed.binding.identity(), pressed.uv.x),
+            (binding.identity(), 0.5)
+        );
+        assert_eq!(
+            (pressed.coverage, pressed.uv.size()),
+            (coverage, image.uv.size())
+        );
+        let pressed_pixels = read(&mut trial, &binding);
+        let lower_y = face.top() + face.height * 0.79;
+        assert!(pixel(&pressed_pixels, x, lower_y)[0] + 6 < pixel(&focused_pixels, x, lower_y)[0]);
+        for x in [
+            face.left() - inset,
+            face.right() + inset,
+            face.left() + inset * 0.75,
+            face.right() - inset * 0.75,
+        ] {
+            let before = pixel(&focused_pixels, x, y);
+            let after = pixel(&pressed_pixels, x, y);
+            assert!(
+                before[3].abs_diff(after[3]) <= 1,
+                "{scale}x at x={x}: {before:?} -> {after:?}"
+            );
+        }
+        trial.pointer_at(false, center);
+        // Scope the edge scans to the material. The independent focus border
+        // is proved by the routed keyboard/pointer fixture above.
+        trial
+            .router
+            .clear_focus(&mut trial.tree, trial.domains.primary_state_mut());
+        trial.frame();
+        assert_eq!(trial.image().image.unwrap().uv.x, 0.0);
+        assert_eq!(preparations(&trial), count);
+        eprintln!(
+            "ChampagneV4 fractional {scale}x: exact F/E, {translucent} edge samples, Hover/Pressed"
+        );
+    }
+
+    target(&mut trial, 1.25);
+    set_enabled(&mut trial, false);
+    let disabled = trial.settle(false);
+    let disabled_input = trial.image();
+    assert_eq!(
+        disabled_input.key.metrics().target_logical_extent,
+        viewport.size()
+    );
+    assert_eq!(
+        trial.request().source,
+        SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Disabled)
+    );
+    assert_eq!(disabled_input.image.unwrap().uv.x, 0.0);
+    let count = clicks.get();
+    trial.pointer_at(true, center);
+    trial.pointer_at(false, center);
+    enter_key(&mut trial, true, false);
+    enter_key(&mut trial, false, false);
+    trial.frame();
+    assert_eq!(clicks.get(), count);
+    assert_eq!(trial.image().image.unwrap().binding, disabled);
+    assert_eq!(
+        trial
+            .domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    let pixels = read(&mut trial, &disabled);
+    let p = pixels[(center.y * 1.25) as usize * 400 + ((face.right() - 20.0) * 1.25) as usize];
+    assert!(p[0] > p[1] && p[1] > p[2] && p[3] == 255);
+    let local = leaves(&trial.harness.local_fragment(trial.owner).unwrap());
+    assert!(
+        local
+            .iter()
+            .any(|node| matches!(node, SceneNode::Text(text) if
+        text.text == "Stage" && text.color == Color::from_hex(0x0A1117).into()))
+    );
 }

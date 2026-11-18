@@ -26,6 +26,10 @@ pub(super) struct ChampagneMaterial {
 }
 
 impl ChampagneMaterial {
+    pub(super) fn supports_scale(scale: f32) -> bool {
+        (0.5..=4.0).contains(&scale)
+    }
+
     pub(super) fn new(
         basis: ChampagneV4Basis,
         scale: f32,
@@ -37,9 +41,9 @@ impl ChampagneMaterial {
             .iter()
             .any(|&side| !side.is_finite() || side < RADIUS)
             || center.iter().any(|&axis| !axis.is_finite())
-            || !matches!(scale, 1.0 | 2.0)
+            || !Self::supports_scale(scale)
         {
-            return Err("ChampagneV4 needs finite face geometry at radius 8 and 1x or 2x");
+            return Err("ChampagneV4 needs finite face geometry at radius 8 and scale 0.5 through 4");
         }
         let (sheen, rim, dim, valley) = match (basis, pressed) {
             (ChampagneV4Basis::Rest, false) => (0.10, 0.40, 0.0, 0.0),

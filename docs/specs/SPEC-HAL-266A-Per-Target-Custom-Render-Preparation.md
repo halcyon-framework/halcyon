@@ -342,7 +342,12 @@ checked basis revision in K. The warm press bit belongs to the separate
 interaction revision. Already-admitted enabled pairs use the same-basis
 F-size replacement and Pending rules above. Basis changes and the static
 Disabled front use ordinary staged publication. No earlier basis can certify
-the current selection.
+the current selection. ChampagneV4 uses the current K's exact finite target
+ratio from 0.5 through 4.0 for its one-physical-pixel outset, SDF and per-cell
+UV crop. A changed ratio requires current eligibility and a new material source
+generation. Reject ratios outside that range before allocating material
+resources. The prior 1x and 2x profiles keep their existing admission and
+mapping.
 Uncertified old-front swap, failure transport, integration or bounded shutdown
 retirement cannot be reported complete.
 

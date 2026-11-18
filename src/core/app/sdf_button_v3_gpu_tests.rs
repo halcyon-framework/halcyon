@@ -300,6 +300,12 @@ impl ReferenceETrial {
             .unwrap()
             .expect_ready("native Compile must be ready");
         let data = compiled.plan().surface_compiled_data(self.surface).unwrap();
+        let bounds = self
+            .compositor
+            .snapshot_multi()
+            .get(self.surface)
+            .unwrap()
+            .bounds;
         let image_batch = data
             .frame_batches
             .batches
@@ -312,11 +318,15 @@ impl ReferenceETrial {
             .expect("current admitted SDF Image batch");
         assert_eq!(
             image_batch.clip_state.rect,
-            RectF::new(0.0, 0.0, 240.0, 100.0),
+            bounds,
             "expanded E keeps the actual inherited root clip"
         );
         let gpu = self.renderer.gpu_resources();
-        let (width, height) = ((240.0 * self.scale) as u32, (100.0 * self.scale) as u32);
+        let (width, height) = compiled
+            .plan()
+            .get_target(self.surface)
+            .unwrap()
+            .physical_size;
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("reference-E canonical Button pixels"),
             size: wgpu::Extent3d {
