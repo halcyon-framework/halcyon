@@ -8622,3 +8622,7 @@ mod tests {
 #[cfg(test)]
 #[path = "event_router/availability_atomic_tests.rs"]
 mod availability_atomic_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32"), not(target_os = "ios")))]
+#[path = "event_router/eventlog_selection_tests.rs"]
+mod eventlog_selection_tests;

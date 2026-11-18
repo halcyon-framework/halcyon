@@ -348,6 +348,25 @@ impl Line {
     }
 }
 
+/// A line box and its first logical source insertion position.
+pub(crate) struct LineWithSource {
+    pub line: Line,
+    pub source_start: usize,
+}
+
+impl LineWithSource {
+    pub(crate) fn empty(metrics: TextMetrics, source_start: usize) -> Self {
+        Self {
+            line: Line::empty(metrics),
+            source_start,
+        }
+    }
+
+    fn into_lines(lines: Vec<Self>) -> Vec<Line> {
+        lines.into_iter().map(|layout| layout.line).collect()
+    }
+}
+
 // ============================================================================
 // Layout Parameters
 // ============================================================================
@@ -411,6 +430,7 @@ impl ParagraphLayoutEngine {
         params: &LayoutParams,
     ) -> Vec<Line> {
         Self::try_layout_catalog(paragraph, &font_manager.face_catalog(), None, params)
+            .map(LineWithSource::into_lines)
             .expect("UI-TYPOGRAPHY-INPUT: registered paragraph layout failed")
     }
 
@@ -422,6 +442,7 @@ impl ParagraphLayoutEngine {
         params: &LayoutParams,
     ) -> Result<Vec<Line>, crate::core::text_engine::TextInputError> {
         Self::try_layout_catalog(paragraph, catalog, Some(default_font_id), params)
+            .map(LineWithSource::into_lines)
     }
 
     /// Reproduce one final face run from catalog layout.
@@ -531,12 +552,12 @@ impl ParagraphLayoutEngine {
         engine.shape_bound_text(source, run.style.font_size, &binding)
     }
 
-    fn try_layout_catalog(
+    pub(crate) fn try_layout_catalog(
         paragraph: &Paragraph,
         catalog: &crate::platform::font_manager::FontFaceCatalog,
         default_font_id: Option<u64>,
         params: &LayoutParams,
-    ) -> Result<Vec<Line>, crate::core::text_engine::TextInputError> {
+    ) -> Result<Vec<LineWithSource>, crate::core::text_engine::TextInputError> {
         use crate::core::text_engine::TextInputError;
         if !params.scale.is_finite() || params.scale <= 0.0 {
             return Err(TextInputError::InvalidScale);
@@ -556,7 +577,7 @@ impl ParagraphLayoutEngine {
         }
         let spans = Self::catalog_spans(paragraph)?;
         if paragraph.text.is_empty() {
-            return Ok(vec![Line::empty(params.canonical_metrics)]);
+            return Ok(vec![LineWithSource::empty(params.canonical_metrics, 0)]);
         }
         if let Some(id) = default_font_id {
             catalog.get(id).ok_or(TextInputError::FontUnavailable)?;
@@ -577,12 +598,12 @@ impl ParagraphLayoutEngine {
         for _ in 0..=paragraph.text.chars().count() {
             let mut output = Vec::new();
             let mut added_cut = false;
-            for line in lines {
-                let Some(start) = line.runs.iter().map(|run| run.range.start).min() else {
-                    output.push(line);
+            for layout in lines {
+                let start = layout.source_start;
+                let Some(finish) = layout.line.runs.iter().map(|run| run.range.end).max() else {
+                    output.push(layout);
                     continue;
                 };
-                let finish = line.runs.iter().map(|run| run.range.end).max().unwrap();
                 let first = spans.partition_point(|span| span.range.end <= start);
                 let pieces: Vec<_> = spans[first..]
                     .iter()
@@ -602,9 +623,13 @@ impl ParagraphLayoutEngine {
                     params,
                     true,
                 )?;
-                let final_line = Self::assemble_line(runs, params.canonical_metrics);
-                if final_line.width > params.max_width {
-                    let mut logical = final_line.runs.clone();
+                let final_line = if runs.is_empty() {
+                    LineWithSource::empty(params.canonical_metrics, start)
+                } else {
+                    Self::assemble_line(runs, params.canonical_metrics)
+                };
+                if final_line.line.width > params.max_width {
+                    let mut logical = final_line.line.runs.clone();
                     logical.sort_by_key(|run| run.range.start);
                     let split = Self::break_and_assemble(&paragraph.text, logical, params);
                     if split.len() > 1 {
@@ -664,11 +689,19 @@ impl ParagraphLayoutEngine {
         shaper: &TextShaper,
         params: &LayoutParams,
     ) -> Result<Vec<Line>, crate::core::text_engine::TextInputError> {
+        Self::try_layout_with_line_sources(paragraph, shaper, params).map(LineWithSource::into_lines)
+    }
+
+    pub(crate) fn try_layout_with_line_sources(
+        paragraph: &Paragraph,
+        shaper: &TextShaper,
+        params: &LayoutParams,
+    ) -> Result<Vec<LineWithSource>, crate::core::text_engine::TextInputError> {
         for span in &paragraph.spans {
             span.style.validate()?;
         }
         if paragraph.text.is_empty() {
-            return Ok(vec![Line::empty(params.canonical_metrics)]);
+            return Ok(vec![LineWithSource::empty(params.canonical_metrics, 0)]);
         }
 
         // Stage 1: Merge adjacent spans with identical style
@@ -1009,15 +1042,16 @@ impl ParagraphLayoutEngine {
     }
 
     /// Stage 3 & 4: Break runs into lines (cluster-aware) and assemble.
-    fn break_and_assemble(text: &str, runs: Vec<Run>, params: &LayoutParams) -> Vec<Line> {
+    fn break_and_assemble(text: &str, runs: Vec<Run>, params: &LayoutParams) -> Vec<LineWithSource> {
         if runs.is_empty() {
-            return vec![Line::empty(params.canonical_metrics)];
+            return vec![LineWithSource::empty(params.canonical_metrics, 0)];
         }
 
-        let mut lines: Vec<Line> = Vec::new();
+        let mut lines = Vec::new();
         let mut current_line_runs: Vec<Run> = Vec::new();
         // A hard break opens a following logical line even when it has no runs yet.
         let mut current_line_open = false;
+        let mut open_line_start = runs[0].range.start;
         let mut current_line_width: f32 = 0.0;
         let mut last_break_opportunity: Option<BreakOpportunity> = None;
 
@@ -1063,13 +1097,18 @@ impl ParagraphLayoutEngine {
                             // Retain only the last line so a following run can
                             // still join it when space remains.
                             lines.extend(remaining_lines);
-                            current_line_runs.extend(last.runs);
+                            open_line_start = last.source_start;
+                            current_line_runs.extend(last.line.runs);
                             current_line_width = current_line_runs.iter().map(|r| r.width).sum();
                             current_line_open = true;
                         }
                     }
                 }
-                RunLineResult::HardBreak(before_break, after_break) => {
+                RunLineResult::HardBreak {
+                    before: before_break,
+                    newline,
+                    after: after_break,
+                } => {
                     // Content before the newline may exceed max_width.
                     // Recursively process it through break_and_assemble so
                     // it gets soft-broken at whitespace if needed.
@@ -1095,9 +1134,10 @@ impl ParagraphLayoutEngine {
                     } else {
                         // L2.INV1: Empty content before newline still needs
                         // a visual line box.
-                        lines.push(Line::empty(params.canonical_metrics));
+                        lines.push(LineWithSource::empty(params.canonical_metrics, newline));
                     }
                     current_line_open = false;
+                    open_line_start = newline + 1;
                     current_line_width = 0.0;
                     last_break_opportunity = None;
 
@@ -1110,7 +1150,8 @@ impl ParagraphLayoutEngine {
                             Self::break_and_assemble(text, remaining_runs, params);
                         if let Some(last) = remaining_lines.pop() {
                             lines.extend(remaining_lines);
-                            current_line_runs.extend(last.runs);
+                            open_line_start = last.source_start;
+                            current_line_runs.extend(last.line.runs);
                             current_line_width = current_line_runs.iter().map(|r| r.width).sum();
                             current_line_open = true;
                         }
@@ -1124,16 +1165,18 @@ impl ParagraphLayoutEngine {
         }
 
         // Emit final line
-        if current_line_open || !current_line_runs.is_empty() {
+        if !current_line_runs.is_empty() {
             lines.push(Self::assemble_line(
                 current_line_runs,
                 params.canonical_metrics,
             ));
+        } else if current_line_open {
+            lines.push(LineWithSource::empty(params.canonical_metrics, open_line_start));
         }
 
         // Ensure at least one line
         if lines.is_empty() {
-            lines.push(Line::empty(params.canonical_metrics));
+            lines.push(LineWithSource::empty(params.canonical_metrics, open_line_start));
         }
 
         lines
@@ -1167,7 +1210,11 @@ impl ParagraphLayoutEngine {
                 None
             };
 
-            return RunLineResult::HardBreak(before, after);
+            return RunLineResult::HardBreak {
+                before,
+                newline: byte_offset,
+                after,
+            };
         }
 
         // Check if run fits entirely
@@ -1332,23 +1379,23 @@ impl ParagraphLayoutEngine {
     ///
     /// L2.INV1-3: Uses canonical metrics for height/baseline, not glyph-derived.
     /// This ensures empty and non-empty lines have identical vertical metrics.
-    fn assemble_line(runs: Vec<Run>, canonical: TextMetrics) -> Line {
-        if runs.is_empty() {
-            return Line::empty(canonical);
-        }
-
+    fn assemble_line(runs: Vec<Run>, canonical: TextMetrics) -> LineWithSource {
+        let source_start = runs.iter().map(|run| run.range.start).min().unwrap();
         // L2.INV2: Line height = canonical.ascent + canonical.descent
         // L2.INV3: Baseline = canonical.ascent
         // Glyph-derived metrics are stored but do NOT affect line box height.
         let width = runs.iter().map(|r| r.width).sum();
 
-        Line {
-            runs,
-            width,
-            ascent: canonical.ascent,
-            descent: canonical.descent,
-            height: canonical.ascent + canonical.descent,
-            baseline: canonical.ascent,
+        LineWithSource {
+            source_start,
+            line: Line {
+                runs,
+                width,
+                ascent: canonical.ascent,
+                descent: canonical.descent,
+                height: canonical.ascent + canonical.descent,
+                baseline: canonical.ascent,
+            },
         }
     }
 }
@@ -1373,8 +1420,12 @@ enum RunLineResult {
     FitsEntirely(Run),
     /// Run needs soft break: (content before break, content after break)
     NeedsBreak(Option<Run>, Option<Run>),
-    /// Hard break (newline): (content before, content after)
-    HardBreak(Option<Run>, Option<Run>),
+    /// The consumed LF and the content on either side of it.
+    HardBreak {
+        before: Option<Run>,
+        newline: usize,
+        after: Option<Run>,
+    },
 }
 
 // ============================================================================

@@ -155,7 +155,9 @@ When `ExpandedHeightPolicy::Cap(cap)` is in effect and the child's natural heigh
 
 ### Hit-Testing and Event Routing
 
-Standard tree traversal — expanded widgets are real children with real rects.
+Standard tree traversal routes input to the mounted detail child using its
+own geometry. The row owner handles row selection. An opted-in detail
+TextBlock handles its own routed character selection and copy under HAL315.
 
 ## 3.5 Widget Layer
 
@@ -194,7 +196,8 @@ list_view
   - Background: `theme.colors.surface.subtle`.
   - Top divider (1px): `theme.colors.separator.default`.
   - Left indent for child layout: 24px.
-  - No selection overlay.
+  - The row selection overlay ends at the collapsed strip. The detail
+    child may paint its own text selection.
 - **Child widget paints over the detail background.** Consumer styles their own content.
 
 ---
@@ -247,7 +250,7 @@ No invisible widget subtrees persist in the tree.
 
 - **FORBID-313-DIRECT-KEYCODE-1**: `handle_keyboard` / `handle_event` in ListView, TreeView, or their bodies MUST NOT match on `KeyCode::Enter`, `KeyCode::Space`, `KeyCode::Character('h'|'l'|'i'|'j'|'k')` directly. All key handling goes through `IntentPolicy::interpret`.
 - **FORBID-313-WIDGET-FACTORY-IN-MODEL-1**: `RowExpansion` MUST NOT hold the widget factory, NodeIds, or any widget reference.
-- **FORBID-313-SELECTION-OVERLAY-BLEED-1**: Selection highlight painting MUST clip to the collapsed-strip rect. It MUST NOT paint over the expanded region.
+- **FORBID-313-SELECTION-OVERLAY-BLEED-1**: The row selection highlight MUST clip to the collapsed-strip rect. The detail child owns its own text highlights.
 - **FORBID-313-CONSUMER-STATE-1**: EventLog post-313 MUST NOT contain `HashSet<RowId>`, `toggle_expansion`, `expanded_height`, or any direct expansion-state field. All expansion concerns are delegated to the substrate via `set_expansion_policy` + `set_row_widget_factory`.
 
 ---

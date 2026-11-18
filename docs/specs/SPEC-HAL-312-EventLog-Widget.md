@@ -175,15 +175,18 @@ selection infrastructure:
 
 ## 6.3 Copy
 
-- **Ctrl+C:** Copy selected rows as structured text.
-  Format: `[timestamp] [level] [source] message\ndetail`
-  One row per line. Multi-select copies multiple lines.
+When the row owner handles a copy command, it passes selected row IDs
+to `EventLog::format_rows_for_copy`. The formatter emits
+`[timestamp] [LEVEL] [source] message` for each row in display order.
+The current formatter is available to callers and installs no shortcut.
+When the mounted detail TextBlock holds focus, its selection copy returns
+the exact selected text under HAL315 §14.
 
 ## 6.4 Expansion
 
-Rows with `detail: Some(...)` are expandable. Click or Enter
-toggles a detail panel below the row. The detail panel shows
-the full detail text in a read-only, scrollable text area.
+HAL313 governs expansion and mounts the detail panel below the row.
+EventLog's default detail is a selectable read-only TextBlock containing
+the detail text when present and the message otherwise.
 
 Expansion changes the row's visual height. This is handled by
 the variable-height virtualization infrastructure.
@@ -259,7 +262,7 @@ pub enum EventLogPolicy {
     /// no keyboard navigation, no actions.
     DisplayOnly,
     /// Row selection via click/shift-click/ctrl-click.
-    /// Ctrl+C structured copy. Keyboard row navigation
+    /// Structured formatting for caller-owned copy. Keyboard row navigation
     /// (↑↓, Home, End, PgUp/PgDn).
     Selectable,
     /// Full interactive: selection + expand/collapse +
@@ -277,7 +280,7 @@ allowing any interaction.
 | Scroll | ✓ | ✓ | ✓ |
 | Row selection | | ✓ | ✓ |
 | Keyboard navigation | | ✓ | ✓ |
-| Ctrl+C copy | | ✓ | ✓ |
+| Structured row formatting for copy | | ✓ | ✓ |
 | Expand/collapse | | | ✓ |
 | Filter bar | | | ✓ |
 | Context actions | | | ✓ |
@@ -351,9 +354,9 @@ pub enum EventLogEvent {
 parallel implementation. It configures ListView with log-entry
 columns and a custom cell painter.
 
-**INV-312-2:** Selection is row-level via OrderedSelectionState.
-No character-level text selection. For text selection, use
-Console (SPEC-HAL-305).
+**INV-312-2:** EventLog row selection remains row-level via
+OrderedSelectionState. The separately mounted detail TextBlock owns
+its character selection.
 
 **INV-312-3:** Filtering produces a `sorted_indices` view. The
 underlying data source is not modified by filters.
@@ -361,8 +364,8 @@ underlying data source is not modified by filters.
 **INV-312-4:** Expansion changes row height. Handled by
 variable-height virtualization (RowHeights).
 
-**INV-312-5:** Copy is structured (timestamp + level + message),
-not raw text.
+**INV-312-5:** Row copy uses the structured format in §6.3.
+The detail TextBlock's copy is independent.
 
 **INV-312-6:** Data source capacity is consumer responsibility.
 EventLog does not own unbounded storage.
@@ -371,8 +374,8 @@ EventLog does not own unbounded storage.
 
 # 13. Forbidden Behaviors
 
-**FORBID-312-1:** EventLog must NOT implement character-level
-text selection. That is Console territory.
+**FORBID-312-1:** EventLog must not implement character-level
+selection on behalf of the mounted detail TextBlock.
 
 **FORBID-312-2:** EventLog must NOT reimplement ListView column
 mechanics. Use TabularSubstrate.
@@ -389,7 +392,7 @@ provides a DataSource implementation.
 
 **Phase 1:** Basic EventLog over ListView. Fixed columns
 (severity, timestamp, source, message). Row selection.
-Keyboard navigation. Ctrl+C copy.
+Keyboard navigation. Structured row formatting for copy.
 
 **Phase 2:** Expansion (detail panel). Variable-height rows.
 Acknowledge action.

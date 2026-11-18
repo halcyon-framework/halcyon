@@ -15,14 +15,9 @@
 
 # 1. Purpose
 
-Halcyon has no mechanism for selecting text in non-editable contexts. Labels,
-expansion regions, cell text, tree view node labels, status bars, tooltips —
-all render text that the user cannot select or copy.
-
-TextField and TextArea own editable text with full selection, cursor, undo,
-and IME support via `core/editing.rs`. Console implements its own ad-hoc
-text selection with `ConsoleTextPosition`, `ConsoleTextSelection`, and
-per-widget `byte_offset_at_x` / `x_offset_for_byte` functions.
+Halcyon widgets such as TextBlock and Label can opt into shared read-only
+text selection. TextField and TextArea own editable text with selection,
+cursor, undo, and IME support via `core/editing.rs`.
 
 This SPEC defines a reusable, policy-governed, read-only text selection
 subsystem that any widget can opt into. It covers single-run and multi-run
@@ -126,15 +121,12 @@ impl Default for TextSelectionPolicy {
 /// SPEC-HAL-315 §4.2
 ///
 /// Reuses `core::editing::Selection` (anchor/head byte offsets).
-/// The text string is NOT owned — the widget provides it at
-/// query time. This struct holds only positional state.
+/// The widget supplies the current source text for clipboard extraction.
 ///
-/// INV-315-1: anchor and head are always valid byte offsets
-///            within the widget's text. The widget enforces this
-///            by clamping on text changes.
+/// INV-315-1: anchor and head are UTF-8 boundaries in the stored text.
 pub struct ReadOnlyTextSelection {
     /// Current selection range (may be empty: anchor == head).
-    pub selection: Selection,
+    selection: Selection,
 
     /// The text content this selection refers to.
     /// Stored for clipboard extraction. Updated by the widget
@@ -173,74 +165,44 @@ enum SelectionDrag {
 
 ---
 
-# 5. Text Engine Extensions
+# 5. Bound Run Geometry
 
 ## 5.1 Hit-Test: Pixel → Byte Offset
 
-Add to `TextEngine` trait:
+The free functions in `core::text_selection` read the current bound
+`GlyphRun`.
 
 ```rust
-    /// Map a pixel X offset within a shaped run to a byte offset in the
-    /// original text.
-    ///
-    /// Returns the byte offset of the character boundary nearest to `x`.
-    /// If `x` is past the end of the run, returns `text.len()`.
-    ///
-    /// SPEC-HAL-315 §5.1
-    fn hit_test_run(&self, run: &GlyphRun, x: f32) -> usize;
+pub fn hit_test_run(run: &GlyphRun, target_x: f32) -> usize;
 ```
 
-Default implementation uses the proven algorithm from Console's
-`byte_offset_at_x`: iterate glyph advances, find the midpoint of each
-glyph, return the byte offset of the glyph whose midpoint `x` exceeds.
+With source clusters available, the hit uses the nearest visual cluster
+edge and its direction to return the corresponding logical byte offset.
 
 ## 5.2 Reverse Map: Byte Offset → Pixel X
 
-Add to `TextEngine` trait:
-
 ```rust
-    /// Map a byte offset within the original text to a pixel X offset
-    /// from the run's origin.
-    ///
-    /// Returns 0.0 for offset 0, run.width for offset >= text.len().
-    ///
-    /// SPEC-HAL-315 §5.2
-    fn x_for_offset(&self, run: &GlyphRun, byte_offset: usize) -> f32;
+pub fn x_for_offset(run: &GlyphRun, byte_offset: usize) -> f32;
 ```
 
-Default implementation uses the proven algorithm from Console's
-`x_offset_for_byte`: iterate glyph advances, accumulate X until the
-glyph's byte offset >= target.
+The result is relative to the run origin and uses the bound cluster's
+direction when available.
 
 ## 5.3 Selection Rects
 
-Add to `TextEngine` trait:
-
 ```rust
-    /// Compute highlight rects for a selection range within a shaped run.
-    ///
-    /// Returns TextBackgroundSpan(s) covering the selected characters.
-    /// Single contiguous span for LTR text. Multiple spans possible for
-    /// BiDi text (future).
-    ///
-    /// `line_height` determines the span height. `y_offset` is 0.0 for
-    /// single-line text; for multi-run layouts, the caller provides the
-    /// run's Y position relative to the text origin.
-    ///
-    /// SPEC-HAL-315 §5.3
-    fn selection_spans(
-        &self,
-        run: &GlyphRun,
-        start: usize,
-        end: usize,
-        line_height: f32,
-        y_offset: f32,
-        color: Color,
-    ) -> Vec<TextBackgroundSpan>;
+pub fn selection_spans(
+    run: &GlyphRun,
+    start: usize,
+    end: usize,
+    line_height: f32,
+    y_offset: f32,
+    color: Color,
+) -> Vec<TextBackgroundSpan>;
 ```
 
-Default implementation: compute `x_for_offset(start)` and
-`x_for_offset(end)`, emit one `TextBackgroundSpan` covering that range.
+The function covers the selected clusters with one or more background
+spans in visual order. It uses the caller's line height and offset.
 
 ---
 
@@ -253,8 +215,7 @@ impl ReadOnlyTextSelection {
     /// Create with the given policy and initial text.
     pub fn new(policy: TextSelectionPolicy, text: String) -> Self;
 
-    /// Update the text content. Clamps selection to new length.
-    /// INV-315-1 enforced here.
+    /// Update the text content and clear the selection if its bytes change.
     pub fn set_text(&mut self, text: String);
 
     /// Set policy. Clears selection if new policy disallows it.
@@ -310,19 +271,7 @@ impl ReadOnlyTextSelection {
     /// Get the selection range (start, end) in byte offsets.
     pub fn range(&self) -> (usize, usize);
 
-    /// Get highlight spans for rendering. Caller provides the text
-    /// engine and shaped run(s).
-    pub fn highlight_spans(
-        &self,
-        text_engine: &dyn TextEngine,
-        run: &GlyphRun,
-        line_height: f32,
-        y_offset: f32,
-        color: Color,
-    ) -> Vec<TextBackgroundSpan>;
-
-    /// Copy selected text to clipboard. Returns the copied string
-    /// or None if selection is empty.
+    /// Return the selected substring for the caller's clipboard write.
     pub fn copy_to_clipboard(&self) -> Option<String>;
 }
 ```
@@ -345,10 +294,10 @@ impl Widget for MyWidget {
         let text_x = rect.x + padding;
         let text_y = rect.y + ...;
 
-        // If selection exists, draw with highlight backgrounds.
-        if self.text_selection.has_selection() {
-            let spans = self.text_selection.highlight_spans(
-                cx.text_engine, &run, run.height, 0.0,
+        let (start, end) = self.text_selection.range();
+        if start < end {
+            let spans = selection_spans(
+                &run, start, end, run.height, 0.0,
                 cx.theme.colors.selection.background,
             );
             cx.text_engine.draw_with_backgrounds(
@@ -363,18 +312,18 @@ impl Widget for MyWidget {
         if let Event::Pointer(pe) = event {
             match pe.kind {
                 PointerEventKind::Down => {
-                    // Hit-test using text engine extension.
+                    // Hit-test against the current bound run.
                     let local_x = pe.local_pos.0 - padding;
                     let run = ...; // cached or re-shaped
-                    let offset = text_engine.hit_test_run(&run, local_x);
+                    let offset = hit_test_run(&run, local_x);
                     let shift = pe.modifiers.shift;
                     let click_count = ...; // from PointerDown/DoubleClick/TripleClick
                     return self.text_selection.pointer_down(
-                        offset, click_count, shift, self.in_capture,
+                        offset, click_count, shift, self.in_capture, shift,
                     );
                 }
                 PointerEventKind::Move if self.text_selection.is_dragging() => {
-                    let offset = text_engine.hit_test_run(&run, local_x);
+                    let offset = hit_test_run(&run, local_x);
                     self.text_selection.pointer_move(offset);
                     return true;
                 }
@@ -385,13 +334,17 @@ impl Widget for MyWidget {
                 _ => {}
             }
         }
-        // Ctrl+C
-        if let Event::Key(ke) = event {
-            if ke.is_down && (ke.modifiers.ctrl || ke.modifiers.meta)
-                && ke.key_code == KeyCode::Character('c')
+        // Cmd+C on macOS, Ctrl+C on other platforms.
+        if let Event::Text(te) = event {
+            let copy_modifier = if cfg!(target_os = "macos") {
+                te.modifiers.meta
+            } else {
+                te.modifiers.ctrl
+            };
+            if phase == EventPhase::Target && copy_modifier && matches!(te.text.as_str(), "c" | "C")
             {
                 if let Some(text) = self.text_selection.copy_to_clipboard() {
-                    cx.set_clipboard(text);
+                    cx.clipboard_set_text(&text);
                     return true;
                 }
             }
@@ -401,16 +354,16 @@ impl Widget for MyWidget {
 }
 ```
 
-The widget owns the shaped run caching, the text content, and the
-coordinate mapping. `ReadOnlyTextSelection` owns only the selection
-state, policy enforcement, and gesture interpretation.
+The widget owns the text content and maps positions using current layout
+and bound runs. `ReadOnlyTextSelection` owns selection state, policy
+enforcement, and gesture interpretation.
 
 ---
 
 # 8. Invariants
 
-**INV-315-1:** `selection.anchor` and `selection.head` are always valid
-byte offsets within the current text. Enforced by `set_text()` clamping.
+**INV-315-1:** `selection.anchor` and `selection.head` lie on UTF-8 scalar
+boundaries in the current text. See §14 for gesture offset normalization.
 
 **INV-315-2:** Selection state is never modified during layout or paint
 phases. Gesture handling occurs in event phase only. Paint reads selection
@@ -421,9 +374,8 @@ the policy does not permit selection in the current state, the gesture
 is rejected (returns false). No partial selection can start under a
 disallowed policy.
 
-**INV-315-4:** Selection is cleared when the text content changes
-(via `set_text`). Stale byte offsets into changed text are never
-rendered.
+**INV-315-4:** A change to the source bytes via `set_text` clears the
+selection and ends the drag. Replacing identical bytes preserves both.
 
 **INV-315-5:** The subsystem does not store references to GlyphRun,
 TextEngine, or PaintSink. All rendering queries accept these as
@@ -466,8 +418,8 @@ implementation.
 
 Migration steps:
 1. Replace `ConsoleTextSelection` with `ReadOnlyTextSelection`
-2. Replace `byte_offset_at_x` calls with `text_engine.hit_test_run`
-3. Replace `x_offset_for_byte` calls with `text_engine.x_for_offset`
+2. Replace `byte_offset_at_x` calls with `core::text_selection::hit_test_run`
+3. Replace `x_offset_for_byte` calls with `core::text_selection::x_for_offset`
 4. Replace `find_word_boundaries` calls with `core::editing::find_word_at`
 5. Remove Console-local selection types and free functions
 
@@ -512,15 +464,38 @@ blocks, cells and code-tab visual segments into that one logical string.
 No cross-widget/global coordinator, rich editor, cut/paste, IME or undo is
 admitted. Default remains Disabled; the consumer explicitly selects Enabled.
 
-The source state holder's existing length clamping is not a UTF-8/cluster
-validator. The new view must supply verified safe indices from its actual
-geometry. Selection changes occur only through the existing routed interaction
-owner, not layout/paint. Same-mounted-document resize retains logical
-anchor/head; a different document or actual remount resets selection.
+The view supplies offsets from its actual cluster geometry. The state
+holder enforces the UTF-8 safety rules in §14. The existing routed interaction
+owner changes selection. Same-mounted-document resize retains logical
+anchor/head. A different document or actual remount resets selection.
 
-Cmd/Ctrl+C and Cmd/Ctrl+A follow the actual current Event::Text route, not the
-older illustrative Key handler above. Cmd/Ctrl+Shift+C on this eligible view
+Cmd/Ctrl+C and Cmd/Ctrl+A follow the current `Event::Text` route.
+Cmd/Ctrl+Shift+C on this eligible view
 copies its entire exact Markdown source. Ordinary selection copy returns
 decoded reading text with no soft-wrap breaks or geometry markers. Both use
 the existing EventContext clipboard write; no implicit clipboard read.
 HAL390 section14 controls these precise copy meanings and phase boundaries.
+
+## 14. Scoped TextBlock line positions and UTF-8 selection safety
+
+**Status: ACTIVE for this correction.** Sections outside this correction
+and the existing HAL390 adoption retain their prior status.
+
+- Paragraph layout supplies a logical source insertion position for every
+  visual line from the same wrap and hard-break computation that produces
+  its line box. A zero-run line terminated by LF maps to that LF's byte
+  position. An empty line after a trailing LF maps to the end of the source.
+- TextBlock reads that position for an empty line in its current layout.
+  On nonempty lines, TextBlock uses the bound run's cluster hit testing.
+  Rewrapping updates the line positions and preserves selection offsets
+  into unchanged source.
+- ReadOnlyTextSelection bounds offered gesture offsets to the source and
+  floors interior UTF-8 offsets to the preceding scalar boundary. Widget hit
+  testing supplies the actual cluster boundaries. Changed source bytes clear
+  stale offsets and cancel the drag before any slice or highlight is read.
+- The mounted TextBlock handles selection and copy through ordinary routed
+  pointer events and the focused platform copy chord. It copies the exact
+  selected source substring, including original LF bytes across blank lines.
+  Soft wrapping introduces no copy characters. Paint reads selection for
+  text highlights. EventLog row selection and structured row formatting
+  remain with the parent under HAL312 and HAL313.

@@ -82,8 +82,7 @@ enum SelectionDrag {
 /// The text content is stored for clipboard extraction. Updated
 /// by the widget whenever the underlying text changes.
 ///
-/// INV-315-1: anchor and head are always valid byte offsets
-///            within the stored text. Enforced by set_text() clamping.
+/// INV-315-1: anchor and head are always UTF-8 boundaries in the stored text.
 pub struct ReadOnlyTextSelection {
     /// Current selection range (may be empty: anchor == head).
     selection: Selection,
@@ -114,14 +113,12 @@ impl ReadOnlyTextSelection {
         Self::new(TextSelectionPolicy::Disabled, String::new())
     }
 
-    /// Update the text content. Clamps selection to new length.
-    /// INV-315-1 enforced here.
+    /// Clear the selection and end the drag when the source bytes change.
     pub fn set_text(&mut self, text: String) {
-        let len = text.len();
-        self.text = text;
-        // Clamp selection to valid range.
-        self.selection.anchor = self.selection.anchor.min(len);
-        self.selection.head = self.selection.head.min(len);
+        if self.text != text {
+            self.text = text;
+            self.clear();
+        }
     }
 
     /// Set policy. Clears selection if new policy is Disabled.
@@ -162,7 +159,7 @@ impl ReadOnlyTextSelection {
             return false;
         }
 
-        let offset = byte_offset.min(self.text.len());
+        let offset = self.text.floor_char_boundary(byte_offset);
 
         match click_count {
             1 => {
@@ -199,7 +196,7 @@ impl ReadOnlyTextSelection {
     /// Pointer move during drag. Extends selection.
     /// `byte_offset`: current hit-tested position.
     pub fn pointer_move(&mut self, byte_offset: usize) {
-        let offset = byte_offset.min(self.text.len());
+        let offset = self.text.floor_char_boundary(byte_offset);
 
         match self.drag {
             SelectionDrag::Idle => {}
@@ -277,16 +274,11 @@ impl ReadOnlyTextSelection {
     /// Get the selected text substring.
     /// Returns empty string if no selection.
     pub fn selected_text(&self) -> &str {
-        if self.selection.is_empty() {
-            return "";
-        }
-        let start = self.selection.start();
-        let end = self.selection.end().min(self.text.len());
-        &self.text[start..end]
+        &self.text[self.selection.start()..self.selection.end()]
     }
 
     /// Get the selection range (start, end) in byte offsets.
-    /// start <= end always. Both 0 if no selection.
+    /// A collapsed range gives the current insertion position.
     pub fn range(&self) -> (usize, usize) {
         (self.selection.start(), self.selection.end())
     }
@@ -713,14 +705,31 @@ mod tests {
     }
 
     #[test]
-    fn set_text_clamps_selection() {
+    fn readonly_selection_replacement_preserves_utf8_boundaries() {
         let mut sel =
-            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "hello world".into());
-        sel.select_all();
-        assert_eq!(sel.range(), (0, 11));
-        sel.set_text("hi".into());
-        assert_eq!(sel.range(), (0, 2));
-        assert_eq!(sel.selected_text(), "hi");
+            ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, "aβ long".into());
+        assert!(sel.pointer_down(1, 1, false, false, false));
+        sel.pointer_move(usize::MAX);
+        assert_eq!(sel.selected_text(), "β long");
+
+        sel.set_text("aβ long".into());
+        assert_eq!(sel.range(), (1, 8));
+        assert!(sel.is_dragging());
+
+        sel.set_text("γ界".into());
+        assert_eq!(sel.range(), (0, 0));
+        assert!(!sel.is_dragging());
+        assert_eq!(sel.copy_to_clipboard(), None);
+        sel.pointer_move(usize::MAX);
+        assert_eq!(sel.selected_text(), "");
+
+        assert!(sel.pointer_down(3, 1, false, false, false));
+        assert_eq!(sel.range(), (2, 2));
+        sel.pointer_move(1);
+        assert_eq!(sel.selected_text(), "γ");
+        sel.pointer_move(usize::MAX);
+        sel.pointer_up();
+        assert_eq!(sel.copy_to_clipboard().as_deref(), Some("界"));
     }
 
     #[test]

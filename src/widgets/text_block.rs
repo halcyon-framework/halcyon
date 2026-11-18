@@ -6,7 +6,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::Color;
 use crate::core::paragraph::{
-    LayoutParams, Line, Paragraph, ParagraphLayoutEngine, Run, TextAlign, TextStyle,
+    LayoutParams, LineWithSource, Paragraph, ParagraphLayoutEngine, Run, TextAlign, TextStyle,
 };
 use crate::core::text_engine::{GlyphRun, TextBinding, TextEngine, TextInputError};
 use crate::core::text_selection::{
@@ -29,8 +29,7 @@ pub struct TextBlock {
     color: Option<Color>,
     align: TextAlign,
     wrap: bool,
-    // Internal cache (SPEC-048: uses paragraph::Line instead of LineModel)
-    lines: Vec<Line>,
+    lines: Vec<LineWithSource>,
     cached_width: f32,
     cached_size: Size,
     cached_catalog: Option<FontFaceCatalog>,
@@ -112,7 +111,7 @@ impl TextBlock {
         self.invalidate_cache();
         // SPEC-HAL-158 INV-DIRTY-1: Automatic tree invalidation (enforced, not caller-responsible)
         cx.tree.mark_layout_dirty(node_id);
-        // INV-315-1: Sync selection text, clamp offsets.
+        // INV-315-4: A replacement retires the old source selection.
         if let Some(ref mut sel) = self.text_selection {
             sel.set_text(self.text.clone());
         }
@@ -163,16 +162,6 @@ impl TextBlock {
         self.text_selection.is_some()
     }
 
-    /// Compute the byte range of a line from its runs.
-    fn line_byte_range(line: &Line) -> (usize, usize) {
-        if line.runs.is_empty() {
-            return (0, 0);
-        }
-        let start = line.runs.iter().map(|run| run.range.start).min().unwrap();
-        let end = line.runs.iter().map(|run| run.range.end).max().unwrap();
-        (start, end)
-    }
-
     fn shape_laid_out_run(
         &self,
         run: &Run,
@@ -193,12 +182,11 @@ impl TextBlock {
     ) -> usize {
         let mut cumulative_y = 0.0_f32;
 
-        for line in &self.lines {
-            let line_top = cumulative_y;
+        for (index, layout) in self.lines.iter().enumerate() {
+            let line = &layout.line;
             cumulative_y += line.height;
-            let line_bottom = cumulative_y;
 
-            if local_y < line_bottom || std::ptr::eq(line, self.lines.last().unwrap()) {
+            if local_y < cumulative_y || index + 1 == self.lines.len() {
                 // This is the target line (or last line if Y is past all lines).
                 let mut x = self.align.offset(
                     line.width,
@@ -213,9 +201,8 @@ impl TextBlock {
                     }
                     x += face_run.width;
                 }
-                return Self::line_byte_range(line).0;
+                return layout.source_start;
             }
-            let _ = line_top;
         }
         self.text.len()
     }
@@ -311,31 +298,32 @@ impl Widget for TextBlock {
 
             // Use ParagraphLayoutEngine with the TextEngine's shaper
             self.lines = if let Some(catalog) = &catalog {
-                ParagraphLayoutEngine::try_layout_with_catalog(
+                ParagraphLayoutEngine::try_layout_catalog(
                     &paragraph,
                     catalog,
-                    primary.as_ref().unwrap().face().font_id(),
+                    Some(primary.as_ref().unwrap().face().font_id()),
                     &params,
                 )
                 .expect("UI-TYPOGRAPHY-INPUT: TextBlock registered layout failed")
             } else if let Some(shaper) = cx.text_engine.shaper() {
-                ParagraphLayoutEngine::layout(&paragraph, shaper, &params)
+                ParagraphLayoutEngine::try_layout_with_line_sources(&paragraph, shaper, &params)
+                    .expect("UI-TYPOGRAPHY-INPUT: paragraph layout failed")
             } else {
                 // TODO: TextEngine without shaper - fallback to empty line
                 // This should not happen with FontManagerTextEngine
-                vec![Line::empty(canonical_metrics)]
+                vec![LineWithSource::empty(canonical_metrics, 0)]
             };
 
             // Compute natural extent from paragraph line metrics. A finite
             // parent width is a fill-width allocation; an unbounded measurement
             // must report shaped text width, never the infinity sentinel.
-            let natural_width = self.lines.iter().map(|line| line.width).fold(0.0, f32::max);
+            let natural_width = self.lines.iter().map(|entry| entry.line.width).fold(0.0, f32::max);
             let resolved_width = if max_width.is_finite() {
                 max_width
             } else {
                 natural_width
             };
-            let total_height: f32 = self.lines.iter().map(|l| l.height).sum();
+            let total_height: f32 = self.lines.iter().map(|entry| entry.line.height).sum();
 
             self.cached_width = max_width;
             self.cached_size = Size::new(resolved_width, total_height);
@@ -377,7 +365,8 @@ impl Widget for TextBlock {
 
         let available_h = rect.height;
 
-        for line in &self.lines {
+        for entry in &self.lines {
+            let line = &entry.line;
             // Truncate: if this line's bottom exceeds available height, stop.
             if cumulative_y + line.height > available_h + 0.5 {
                 break;
@@ -671,10 +660,10 @@ mod line_sequence_tests {
                 .with_size(18.0)
                 .with_selection_policy(TextSelectionPolicy::Enabled);
             let paragraph = Paragraph::new(text, TextStyle::default().with_size(18.0));
-            block.lines = ParagraphLayoutEngine::try_layout_with_catalog(
+            block.lines = ParagraphLayoutEngine::try_layout_catalog(
                 &paragraph,
                 &catalog,
-                primary_id,
+                Some(primary_id),
                 &LayoutParams {
                     max_width: 110.0,
                     ..Default::default()
@@ -685,7 +674,8 @@ mod line_sequence_tests {
             block.cached_size = Size::new(110.0, 500.0);
             let mut ranges = Vec::new();
             let mut line_y = 0.0f32;
-            for line in &block.lines {
+            for entry in &block.lines {
+                let line = &entry.line;
                 let mut x = 0.0;
                 for run in &line.runs {
                     ranges.push(run.range.clone());
@@ -832,6 +822,54 @@ mod line_sequence_tests {
             .size
     }
 
+    #[test]
+    fn textblock_hardbreak_selection_maps_actual_source() {
+        let mut engine = FontManagerTextEngine::new();
+        let text = "alpha\n\nβeta\nγ";
+        let mut block = TextBlock::new(text)
+            .with_size(13.0)
+            .with_selection_policy(TextSelectionPolicy::Enabled);
+
+        for width in [120.0, 24.0] {
+            measure_block(&mut block, &mut engine, width);
+            assert_eq!(block.lines.len() > 4, width == 24.0);
+            let blank = block
+                .lines
+                .iter()
+                .position(|line| line.line.runs.is_empty())
+                .unwrap();
+            let blank_y = block.lines[..blank]
+                .iter()
+                .map(|line| line.line.height)
+                .sum::<f32>()
+                + block.lines[blank].line.height * 0.5;
+            let insertion = block.hit_test_position(7.0, blank_y, &mut engine);
+            assert_eq!(insertion, "alpha\n".len());
+            let end = block.hit_test_position(100.0, f32::INFINITY, &mut engine);
+            let selection = block.text_selection.as_mut().unwrap();
+            assert!(selection.pointer_down(insertion, 1, false, false, false));
+            selection.pointer_move(end);
+            selection.pointer_up();
+            assert_eq!(selection.selected_text(), "\nβeta\nγ");
+        }
+
+        let mut edge_lines = TextBlock::new("\nβ\n\nγ\n");
+        measure_block(&mut edge_lines, &mut engine, 120.0);
+        let mut y = 0.0;
+        let mut insertions = Vec::new();
+        for entry in &edge_lines.lines {
+            if entry.line.runs.is_empty() {
+                insertions.push(edge_lines.hit_test_position(
+                    15.0,
+                    y + entry.line.height * 0.5,
+                    &mut engine,
+                ));
+            }
+            y += entry.line.height;
+        }
+        assert_eq!(insertions, [0, "\nβ\n".len(), edge_lines.text().len()]);
+    }
+
     fn paint_block(
         block: &TextBlock,
         engine: &mut FontManagerTextEngine,
@@ -895,10 +933,10 @@ mod line_sequence_tests {
             let mut block = TextBlock::new(FRACTIONAL_TEXT).with_size(22.0);
             let measured = measure_block(&mut block, &mut engine, 180.0);
             assert!(block.lines.len() >= 3);
-            assert!(block.lines.iter().all(|line| line.height.fract() > 0.5));
+            assert!(block.lines.iter().all(|entry| entry.line.height.fract() > 0.5));
             assert_eq!(
                 measured.height,
-                block.lines.iter().map(|l| l.height).sum::<f32>()
+                block.lines.iter().map(|entry| entry.line.height).sum::<f32>()
             );
             let rect = RectF::new(7.25, 3.5, measured.width, measured.height);
             let texts = paint_block(&block, &mut engine, rect, scale);
@@ -912,7 +950,8 @@ mod line_sequence_tests {
             );
             let mut nodes = texts.iter();
             let mut line_top = 0.0;
-            for line in &block.lines {
+            for entry in &block.lines {
+                let line = &entry.line;
                 let mut run_x = rect.x;
                 for face_run in &line.runs {
                     let node = nodes.next().expect("measured run must be painted");
@@ -940,16 +979,16 @@ mod line_sequence_tests {
         let mut block = TextBlock::new(FRACTIONAL_TEXT).with_size(22.0);
         let measured = measure_block(&mut block, &mut engine, 180.0);
         assert!(block.lines.len() >= 3);
-        let first_two: f32 = block.lines[..2].iter().map(|line| line.height).sum();
+        let first_two: f32 = block.lines[..2].iter().map(|entry| entry.line.height).sum();
         for (height, count) in [
             (0.0, 0),
-            (block.lines[0].height - 1.0, 0),
+            (block.lines[0].line.height - 1.0, 0),
             (first_two, 2),
             (measured.height - 1.0, block.lines.len() - 1),
         ] {
             let expected = block.lines[..count]
                 .iter()
-                .flat_map(|line| &line.runs)
+                .flat_map(|entry| &entry.line.runs)
                 .map(|run| &FRACTIONAL_TEXT[run.range.clone()])
                 .collect::<String>();
             let texts = paint_block(
@@ -980,11 +1019,11 @@ mod line_sequence_tests {
         block.text_selection.as_mut().unwrap().select_all();
         let mut boundary = 0.0;
         for pair in block.lines.windows(2) {
-            boundary += pair[0].height;
-            let next_line_x = block.align.offset(pair[1].width, measured.width);
+            boundary += pair[0].line.height;
+            let next_line_x = block.align.offset(pair[1].line.width, measured.width);
             assert_eq!(
                 block.hit_test_position(next_line_x, boundary, &mut engine),
-                pair[1].runs[0].range.start,
+                pair[1].line.runs[0].range.start,
                 "hit at a measured line boundary must enter the next line"
             );
         }
@@ -992,7 +1031,8 @@ mod line_sequence_tests {
         let texts = paint_block(&block, &mut engine, rect, 1.0);
         let mut nodes = texts.iter();
         let mut line_top = 0.0;
-        for line in &block.lines {
+        for entry in &block.lines {
+            let line = &entry.line;
             let mut run_x = rect.x + block.align.offset(line.width, rect.width);
             for run in &line.runs {
                 let node = nodes.next().expect("selected line must be painted");
@@ -1026,8 +1066,8 @@ mod line_sequence_tests {
         let mut block = TextBlock::new(FRACTIONAL_TEXT).with_size(22.0);
         let natural = measure_block(&mut block, &mut engine, f32::INFINITY);
         assert_eq!(block.lines.len(), 1);
-        assert_eq!(natural.width, block.lines[0].width);
-        assert_eq!(natural.height, block.lines[0].height);
+        assert_eq!(natural.width, block.lines[0].line.width);
+        assert_eq!(natural.height, block.lines[0].line.height);
         let wrapped = measure_block(&mut block, &mut engine, 180.0);
         assert_eq!(wrapped.width, 180.0);
         assert!(wrapped.height > natural.height);
