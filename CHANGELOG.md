@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ComboBox popup scrollbar** — Add an opt-in AutoHide policy. The native scrollbar appears for gutter hover, scrolling, or dragging. Hidden gutter space stays available to the rows.
+
 - **ComboBox leading icon size** — Allow a per-instance logical size for the registered icon. The existing label and editor use the fitted leading slot, and the default size follows the input font.
 
 - **TextField hover surface** — Honor the existing input appearance state surfaces on standalone TextField, with Active ahead of Hover and the base surface when idle or disabled.

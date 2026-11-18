@@ -13,7 +13,9 @@
 
 use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
 use crate::core::appearance::InputSurfaceAppearance;
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::event::{
+    Event, EventPhase, KeyCode, PointerButton, PointerEvent, PointerEventKind, PointerType,
+};
 use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 
@@ -49,7 +51,9 @@ use crate::widgets::composite_edit_host::{
     CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation,
     CompositeHostStep,
 };
-use crate::widgets::scrollbar::ScrollbarV;
+use crate::widgets::scrollbar::{
+    OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, ScrollbarLayout, ScrollbarState, ScrollbarV,
+};
 use std::cell::Cell;
 
 // Popup geometry constants.
@@ -89,6 +93,24 @@ impl std::fmt::Display for ComboBoxGlassError {
     }
 }
 impl std::error::Error for ComboBoxGlassError {}
+
+/// Per-instance display policy for an overflowing ComboBox popup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PopupScrollbarPolicy {
+    /// Keep the existing scrollbar visible whenever the popup overflows.
+    #[default]
+    WhenOverflowing,
+    /// Reveal on gutter hover, actual scrolling, or thumb drag.
+    AutoHide,
+}
+
+#[derive(Clone, Copy)]
+struct PopupScrollbarHit {
+    /// The popup's painted ScrollbarV geometry in control-local coordinates.
+    layout: ScrollbarLayout,
+    /// Only a published, drawn scrollbar can win a press over a row.
+    drawn: bool,
+}
 
 #[derive(Default)]
 struct PopupPresentation {
@@ -580,6 +602,9 @@ pub struct ComboBox {
     popup_scroll_row: usize,
     // Scrollbar state (SPEC-HAL-086/110: existing ScrollbarV infrastructure)
     scrollbar_v: ScrollbarV,
+    popup_scrollbar_policy: PopupScrollbarPolicy,
+    scrollbar_hold_remaining: f32,
+    popup_scrollbar_hit: Cell<Option<PopupScrollbarHit>>,
     // Option row press active — commit deferred to PointerUp (Button press/release semantics)
     option_press_active: bool,
     // Ghost completion suffix (visual only, not part of actual text).
@@ -632,6 +657,15 @@ pub(crate) enum CompositeComboContinuation {
 }
 
 impl ComboBox {
+    /// Select how this ComboBox presents its overflow scrollbar.
+    ///
+    /// AutoHide keeps hidden gutter space available to the options. Scrolling
+    /// and scrollbar hover reveal the same native track and thumb.
+    pub fn with_popup_scrollbar_policy(mut self, policy: PopupScrollbarPolicy) -> Self {
+        self.popup_scrollbar_policy = policy;
+        self
+    }
+
     /// Select per-instance popup behavior/geometry without changing application
     /// UiInteractionPolicy, keyboard authority or resolver semantics.
     pub fn with_interaction_policy(mut self, policy: PopupInteractionPolicy) -> Self {
@@ -912,7 +946,7 @@ impl ComboBox {
                         query: self.text_field.text().to_owned(),
                         origin: SearchIntentOrigin::KeyAction,
                     });
-                    self.ensure_highlight_visible();
+                    self.ensure_highlight_visible(cx);
                 }
                 CompositeHostStep::Done {
                     handled: reply.handled,
@@ -933,6 +967,9 @@ impl ComboBox {
         let open = open && self.enabled;
         if self.popup_open.replace(open) != open {
             self.popup_presentation.snap_requested = !animated;
+            if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide {
+                self.reset_popup_scrollbar();
+            }
         }
     }
 
@@ -993,6 +1030,9 @@ impl ComboBox {
             text_input_enabled: true,
             popup_scroll_row: 0,
             scrollbar_v: ScrollbarV::new(),
+            popup_scrollbar_policy: PopupScrollbarPolicy::default(),
+            scrollbar_hold_remaining: 0.0,
+            popup_scrollbar_hit: Cell::new(None),
             option_press_active: false,
             ghost_completion: None,
             ghost_source: None,
@@ -1212,7 +1252,7 @@ impl ComboBox {
         self.highlighted_id = None;
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
-        self.scrollbar_v = ScrollbarV::new();
+        self.reset_popup_scrollbar();
         self.set_ghost_completion(None);
         // Apply data-layer highlight hint if present
         if let Some(id) = hint {
@@ -1428,7 +1468,7 @@ impl ComboBox {
         self.highlighted_id = None;
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
-        self.scrollbar_v = ScrollbarV::new();
+        self.reset_popup_scrollbar();
         self.option_press_active = false;
         self.set_ghost_completion(None);
         // SPEC-HAL-328 §3.8: widget-initiated capture release on commit.
@@ -1466,7 +1506,7 @@ impl ComboBox {
         self.highlighted_id = None; // popup-transient, cleared
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
-        self.scrollbar_v = ScrollbarV::new();
+        self.reset_popup_scrollbar();
         self.option_press_active = false;
         self.set_ghost_completion(None);
         // TextField text PRESERVED (control-surface state, not popup-transient)
@@ -1575,7 +1615,7 @@ impl ComboBox {
     }
 
     /// Ensure the highlighted item is within the visible scroll window.
-    fn ensure_highlight_visible(&mut self) {
+    fn ensure_highlight_visible(&mut self, cx: &mut EventContext) {
         let Some(id) = self.highlighted_id else {
             return;
         };
@@ -1589,15 +1629,139 @@ impl ComboBox {
         };
         let visible_rows = self.visible_rows();
         if idx < self.popup_scroll_row {
-            self.popup_scroll_row = idx;
+            self.scroll_popup_to(idx, cx);
         } else if idx >= self.popup_scroll_row + visible_rows {
-            self.popup_scroll_row = idx + 1 - visible_rows;
+            self.scroll_popup_to(idx + 1 - visible_rows, cx);
         }
     }
 
-    /// Whether the scrollbar should be displayed.
+    /// Scroll eligibility is determined by overflow.
     fn needs_scrollbar(&self) -> bool {
         self.snapshot.items.len() > self.visible_rows()
+    }
+
+    fn reset_popup_scrollbar(&mut self) {
+        if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide {
+            self.scrollbar_v.end_drag();
+            self.scrollbar_hold_remaining = 0.0;
+            self.popup_scrollbar_hit.set(None);
+            self.option_press_active = false;
+        } else {
+            self.scrollbar_v = ScrollbarV::new();
+        }
+    }
+
+    /// Keep the existing popup border inset and ScrollbarV's geometry authority.
+    fn popup_scrollbar_layout(&self, popup: RectF) -> Option<ScrollbarLayout> {
+        const BORDER: f32 = 1.0;
+        let width = popup.width - BORDER;
+        let height = popup.height - BORDER * 2.0;
+        if !self.needs_scrollbar() || width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide
+            && width < self.scrollbar_v.config.thickness
+        {
+            return None;
+        }
+        Some(
+            self.scrollbar_v
+                .layout(
+                    RectF::new(0.0, 0.0, width, height),
+                    height,
+                    self.snapshot.items.len() as f32 * ROW_HEIGHT,
+                    self.visible_rows() as f32 * ROW_HEIGHT,
+                    self.popup_scroll_row as f32 * ROW_HEIGHT,
+                )
+                .translated(popup.x, popup.y + BORDER),
+        )
+    }
+
+    fn drawn_popup_scrollbar(&self) -> Option<ScrollbarLayout> {
+        self.popup_scrollbar_hit
+            .get()
+            .filter(|hit| hit.drawn)
+            .map(|hit| hit.layout)
+    }
+
+    fn hold_popup_scrollbar(&mut self, cx: &mut EventContext) {
+        if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide
+            && self.popup_open.get()
+            && self.needs_scrollbar()
+        {
+            self.scrollbar_hold_remaining = OVERLAY_SCROLLBAR_HIDE_DELAY_SECS;
+            cx.invalidate_paint();
+        }
+    }
+
+    fn scroll_popup_to(&mut self, row: usize, cx: &mut EventContext) {
+        if self.popup_scroll_row != row {
+            self.popup_scroll_row = row;
+            self.hold_popup_scrollbar(cx);
+        }
+    }
+
+    fn set_popup_scrollbar_hovered(&mut self, hovered: bool, cx: &mut EventContext) {
+        if self.popup_scrollbar_policy != PopupScrollbarPolicy::AutoHide
+            || self.scrollbar_v.dragging
+        {
+            return;
+        }
+        let state = if hovered {
+            ScrollbarState::Hovered
+        } else {
+            ScrollbarState::Normal
+        };
+        if self.scrollbar_v.state != state {
+            self.scrollbar_v.state = state;
+            self.hold_popup_scrollbar(cx);
+        }
+    }
+
+    fn update_popup_scrollbar_hover(&mut self, pe: &PointerEvent, cx: &mut EventContext) {
+        if pe.pointer_type != PointerType::Touch && !self.option_press_active {
+            let point = Point::new(pe.local_pos.0, pe.local_pos.1);
+            let hovered = self
+                .popup_scrollbar_hit
+                .get()
+                .is_some_and(|hit| hit.layout.hit_rect.contains(point));
+            self.set_popup_scrollbar_hovered(hovered, cx);
+        }
+    }
+
+    fn press_popup_scrollbar(
+        &mut self,
+        layout: ScrollbarLayout,
+        pe: &PointerEvent,
+        cx: &mut EventContext,
+    ) -> bool {
+        let point = Point::new(pe.local_pos.0, pe.local_pos.1);
+        if !layout.hit_rect.contains(point) {
+            return false;
+        }
+        let visible = self.visible_rows();
+        let max_scroll_rows = self.snapshot.items.len().saturating_sub(visible);
+        if layout.thumb.contains(point) {
+            let screen_y = pe.global_pos.1 - point.y;
+            self.scrollbar_v.begin_drag(
+                pe.global_pos.1,
+                self.popup_scroll_row as f32 * ROW_HEIGHT,
+                screen_y + layout.track.y,
+                screen_y + layout.track.bottom(),
+                layout.thumb.height,
+                max_scroll_rows as f32 * ROW_HEIGHT,
+            );
+            cx.capture_pointer(PointerButton::Primary);
+            self.hold_popup_scrollbar(cx);
+        } else {
+            let row = if point.y < layout.thumb.y {
+                self.popup_scroll_row.saturating_sub(visible)
+            } else {
+                (self.popup_scroll_row + visible).min(max_scroll_rows)
+            };
+            self.scroll_popup_to(row, cx);
+        }
+        true
     }
 
     /// Compute which item index the pointer is over, if any. The position is in
@@ -1611,6 +1775,12 @@ impl ComboBox {
             && local_x < popup_rect.right()
             && local_y >= popup_rect.y
             && local_y < popup_rect.bottom())
+        {
+            return None;
+        }
+        if self
+            .drawn_popup_scrollbar()
+            .is_some_and(|layout| layout.hit_rect.contains(Point::new(local_x, local_y)))
         {
             return None;
         }
@@ -2416,6 +2586,30 @@ impl Widget for ComboBox {
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let list_colors = &cx.theme.colors.list;
+        let auto_hide = self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide;
+        let scrollbar = self.popup_scrollbar_layout(popup_rect);
+        let draw_scrollbar = !auto_hide
+            || (self.popup_open.get()
+                && (self.scrollbar_v.state != ScrollbarState::Normal
+                    || self.scrollbar_hold_remaining > 0.0));
+        if auto_hide {
+            // Publish the same geometry used by Paint. Hidden geometry is
+            // available to hover only, including before the first reveal frame.
+            self.popup_scrollbar_hit.set(scrollbar.map(|layout| PopupScrollbarHit {
+                layout: layout.translated(-rect.x, -rect.y),
+                drawn: draw_scrollbar,
+            }));
+        }
+        let scrollbar = scrollbar.filter(|_| draw_scrollbar);
+        let text_viewport = auto_hide.then(|| {
+            let right = scrollbar.map_or(popup_rect.right(), |layout| layout.track.x);
+            RectF::new(
+                popup_rect.x + text_padding,
+                popup_rect.y,
+                (right - popup_rect.x - 2.0 * text_padding).max(0.0),
+                popup_height,
+            )
+        });
 
         // Record popup geometry in control-local space for the pointer model.
         // Full (un-animated) height so rows are hittable as soon as the popup is
@@ -2577,13 +2771,12 @@ impl Widget for ComboBox {
                     let match_run = cx
                         .text_engine
                         .shape(&label[m_off..m_off + m_len], font_size);
+                    let match_x = text_x + prefix_run.width;
+                    let match_width = text_viewport.map_or(match_run.width, |viewport| {
+                        match_run.width.min((viewport.right() - match_x).max(0.0))
+                    });
                     cx.scene.push_rect(
-                        RectF::new(
-                            text_x + prefix_run.width,
-                            row_y,
-                            match_run.width,
-                            row_bg_height,
-                        ),
+                        RectF::new(match_x, row_y, match_width, row_bg_height),
                         style.selection.with_alpha(0.25),
                         POPUP_MATCH_LAYER,
                         None,
@@ -2597,6 +2790,9 @@ impl Widget for ComboBox {
                 cx.scene.end_clip();
                 cx.scene.begin_clip(popup_rect, Some(corners));
             }
+            if let Some(viewport) = text_viewport {
+                cx.scene.begin_clip(viewport, None);
+            }
             cx.scene.push_text_with_backgrounds(
                 &run,
                 text_x,
@@ -2606,6 +2802,9 @@ impl Widget for ComboBox {
                 POPUP_TEXT_LAYER,
                 None,
             );
+            if text_viewport.is_some() {
+                cx.scene.end_clip();
+            }
             if joined_fill_clip.is_some() {
                 cx.scene.end_clip();
                 cx.scene.begin_clip(fill_rect, Some(fill_corners));
@@ -2616,42 +2815,16 @@ impl Widget for ComboBox {
             cx.scene.end_clip();
             cx.scene.begin_clip(popup_rect, Some(corners));
         }
-        // Scrollbar (only when items exceed visible rows)
-        // Uses ScrollbarV infrastructure (SPEC-HAL-086/110) for geometry.
-        if self.needs_scrollbar() {
-            let content = self.snapshot.items.len() as f32 * ROW_HEIGHT;
-            let viewport = visible_rows as f32 * ROW_HEIGHT;
-            let scroll_px = self.popup_scroll_row as f32 * ROW_HEIGHT;
-            // Inset by popup border (1px) so scrollbar sits inside the shell
-            let border = 1.0;
-            let inset_w = popup_rect.width - border;
-            let inset_h = popup_height - 2.0 * border;
-            let local_rect = RectF::new(0.0, 0.0, inset_w, inset_h);
-            let sb_layout = self
-                .scrollbar_v
-                .layout(local_rect, inset_h, content, viewport, scroll_px);
-
-            // Track (translate from inset-local to absolute, accounting for border offset)
+        if let Some(layout) = scrollbar {
             cx.scene.push_rect(
-                RectF::new(
-                    popup_rect.x + sb_layout.track.x,
-                    popup_rect.y + border + sb_layout.track.y,
-                    sb_layout.track.width,
-                    sb_layout.track.height,
-                ),
+                layout.track,
                 cx.theme.colors.scrollbars.track,
                 POPUP_CHROME_LAYER,
                 None,
             );
 
-            // Thumb
             cx.scene.push_rect(
-                RectF::new(
-                    popup_rect.x + sb_layout.thumb.x,
-                    popup_rect.y + border + sb_layout.thumb.y,
-                    sb_layout.thumb.width,
-                    sb_layout.thumb.height,
-                ),
+                layout.thumb,
                 self.scrollbar_v.thumb_color(&cx.theme.colors),
                 POPUP_CHROME_LAYER,
                 None,
@@ -2691,15 +2864,18 @@ impl Widget for ComboBox {
                             .items
                             .len()
                             .saturating_sub(self.visible_rows());
-                        self.popup_scroll_row = (scroll_px / ROW_HEIGHT)
+                        let row = (scroll_px / ROW_HEIGHT)
                             .round()
                             .max(0.0)
                             .min(max_scroll_rows as f32)
                             as usize;
+                        self.scroll_popup_to(row, cx);
                         return true;
                     }
                     PointerEventKind::Up => {
                         self.scrollbar_v.end_drag();
+                        self.hold_popup_scrollbar(cx);
+                        self.update_popup_scrollbar_hover(pe, cx);
                         return true;
                     }
                     _ => {}
@@ -2783,7 +2959,7 @@ impl Widget for ComboBox {
                             true
                         } else {
                             self.highlight_next();
-                            self.ensure_highlight_visible();
+                            self.ensure_highlight_visible(cx);
                             self.focus_zone = PopupFocusZone::OptionList;
                             true
                         }
@@ -2791,7 +2967,7 @@ impl Widget for ComboBox {
                     KeyCode::Up => {
                         if self.popup_open.get() {
                             self.highlight_prev();
-                            self.ensure_highlight_visible();
+                            self.ensure_highlight_visible(cx);
                             self.focus_zone = PopupFocusZone::OptionList;
                             true
                         } else {
@@ -2817,7 +2993,7 @@ impl Widget for ComboBox {
                         let target = (idx + visible).min(last);
                         self.highlighted_id = Some(self.snapshot.items[target].0);
                         self.focus_zone = PopupFocusZone::OptionList;
-                        self.ensure_highlight_visible();
+                        self.ensure_highlight_visible(cx);
                         true
                     }
                     KeyCode::PageUp if self.popup_open.get() => {
@@ -2838,7 +3014,7 @@ impl Widget for ComboBox {
                         let target = idx.saturating_sub(visible);
                         self.highlighted_id = Some(self.snapshot.items[target].0);
                         self.focus_zone = PopupFocusZone::OptionList;
-                        self.ensure_highlight_visible();
+                        self.ensure_highlight_visible(cx);
                         true
                     }
                     KeyCode::Home if self.popup_open.get() => {
@@ -2848,7 +3024,7 @@ impl Widget for ComboBox {
                         self.highlight_from_hover = false;
                         self.highlighted_id = Some(self.snapshot.items[0].0);
                         self.focus_zone = PopupFocusZone::OptionList;
-                        self.ensure_highlight_visible();
+                        self.ensure_highlight_visible(cx);
                         true
                     }
                     KeyCode::End if self.popup_open.get() => {
@@ -2859,7 +3035,7 @@ impl Widget for ComboBox {
                         let last = self.snapshot.items.len() - 1;
                         self.highlighted_id = Some(self.snapshot.items[last].0);
                         self.focus_zone = PopupFocusZone::OptionList;
-                        self.ensure_highlight_visible();
+                        self.ensure_highlight_visible(cx);
                         true
                     }
                     // Forward all other key-down events to TextField
@@ -2882,14 +3058,14 @@ impl Widget for ComboBox {
                     match te.text.as_str() {
                         "j" => {
                             self.highlight_next();
-                            self.ensure_highlight_visible();
+                            self.ensure_highlight_visible(cx);
                             self.focus_zone = PopupFocusZone::OptionList;
                             cx.request_continuous_frames();
                             return true;
                         }
                         "k" => {
                             self.highlight_prev();
-                            self.ensure_highlight_visible();
+                            self.ensure_highlight_visible(cx);
                             self.focus_zone = PopupFocusZone::OptionList;
                             cx.request_continuous_frames();
                             return true;
@@ -2923,6 +3099,12 @@ impl Widget for ComboBox {
                 PointerEventKind::Down => {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
+                    }
+                    if self.popup_open.get()
+                        && let Some(layout) = self.drawn_popup_scrollbar()
+                        && self.press_popup_scrollbar(layout, pe, cx)
+                    {
+                        return true;
                     }
                     let (local_x, local_y) = pe.local_pos;
 
@@ -2992,61 +3174,11 @@ impl Widget for ComboBox {
                         }
                         true
                     } else if over_popup {
-                        // Scrollbar hit check (before row hit) — ScrollbarV infrastructure.
-                        // Geometry is popup-relative (popup_rect), matching paint_overlay.
-                        if self.needs_scrollbar() {
-                            let visible = self.visible_rows();
-                            let content = self.snapshot.items.len() as f32 * ROW_HEIGHT;
-                            let viewport = visible as f32 * ROW_HEIGHT;
-                            let scroll_px = self.popup_scroll_row as f32 * ROW_HEIGHT;
-                            let popup_height = viewport;
-                            // Same border inset as paint_overlay
-                            let border = 1.0;
-                            let inset_w = popup_rect.width - border;
-                            let inset_h = popup_height - 2.0 * border;
-                            let local_rect = RectF::new(0.0, 0.0, inset_w, inset_h);
-                            let sb_layout = self
-                                .scrollbar_v
-                                .layout(local_rect, inset_h, content, viewport, scroll_px);
-                            // Point relative to the popup top-left, offset by border
-                            let popup_local =
-                                Point::new(local_x - popup_rect.x, local_y - popup_rect.y - border);
-
-                            if sb_layout.hit_rect.contains(popup_local) {
-                                let max_scroll_rows =
-                                    self.snapshot.items.len().saturating_sub(visible);
-                                let max_scroll_px = content - viewport;
-
-                                if sb_layout.thumb.contains(popup_local) {
-                                    // Thumb drag start — capture pointer for reliable drag
-                                    let widget_screen_y = pe.global_pos.1 - pe.local_pos.1;
-                                    let popup_global_y = widget_screen_y + popup_rect.y + border;
-                                    let track_top = popup_global_y + sb_layout.track.y;
-                                    let track_bottom = track_top + sb_layout.track.height;
-                                    let (_, global_y) = pe.global_pos;
-                                    self.scrollbar_v.begin_drag(
-                                        global_y,
-                                        scroll_px,
-                                        track_top,
-                                        track_bottom,
-                                        sb_layout.thumb.height,
-                                        max_scroll_px,
-                                    );
-                                    if let Some(button) = pe.button {
-                                        cx.capture_pointer(button);
-                                    }
-                                } else {
-                                    // Track click — page scroll
-                                    if popup_local.y < sb_layout.thumb.y {
-                                        self.popup_scroll_row =
-                                            self.popup_scroll_row.saturating_sub(visible);
-                                    } else {
-                                        self.popup_scroll_row =
-                                            (self.popup_scroll_row + visible).min(max_scroll_rows);
-                                    }
-                                }
-                                return true;
-                            }
+                        if self.popup_scrollbar_policy == PopupScrollbarPolicy::WhenOverflowing
+                            && let Some(layout) = self.popup_scrollbar_layout(popup_rect)
+                            && self.press_popup_scrollbar(layout, pe, cx)
+                        {
+                            return true;
                         }
                         if let Some(row_index) = self.popup_row_hit(local_x, local_y) {
                             // Press on option row — highlight only, commit deferred to PointerUp
@@ -3069,6 +3201,7 @@ impl Widget for ComboBox {
                     if !self.popup_open.get() {
                         return false;
                     }
+                    self.update_popup_scrollbar_hover(pe, cx);
                     let (local_x, local_y) = pe.local_pos;
                     if let Some(row_index) = self.popup_row_hit(local_x, local_y) {
                         let new_id = self.snapshot.items[row_index].0;
@@ -3083,7 +3216,7 @@ impl Widget for ComboBox {
                         self.highlighted_id = None;
                         true
                     } else {
-                        false
+                        self.scrollbar_v.state == ScrollbarState::Hovered
                     }
                 }
                 PointerEventKind::Scroll { delta_y, .. } => {
@@ -3098,11 +3231,19 @@ impl Widget for ComboBox {
                     } else {
                         rows
                     };
-                    self.popup_scroll_row = (self.popup_scroll_row as isize + rows)
+                    let previous = self.popup_scroll_row;
+                    let row = (previous as isize + rows)
                         .max(0)
                         .min(max_scroll as isize)
                         as usize;
-                    true
+                    self.scroll_popup_to(row, cx);
+                    if row != previous {
+                        // A wheel event can be the first pointer sample since
+                        // opening the popup with the keyboard.
+                        self.update_popup_scrollbar_hover(pe, cx);
+                    }
+                    self.popup_scrollbar_policy == PopupScrollbarPolicy::WhenOverflowing
+                        || row != previous
                 }
                 PointerEventKind::Up => {
                     if !self.option_press_active {
@@ -3174,6 +3315,8 @@ impl Widget for ComboBox {
 
     fn wants_scroll(&self) -> bool {
         self.popup_open.get()
+            && (self.popup_scrollbar_policy == PopupScrollbarPolicy::WhenOverflowing
+                || self.needs_scrollbar())
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
@@ -3207,6 +3350,7 @@ impl Widget for ComboBox {
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.cell_hovered = false;
+        self.set_popup_scrollbar_hovered(false, cx);
         if self
             .input_surface_appearance
             .as_ref()
@@ -3243,10 +3387,20 @@ impl Widget for ComboBox {
         (self.enabled && self.loading)
             || self.popup_presentation.animation.is_some()
             || self.popup_presentation.target_open != self.popup_open.get()
+            || (self.scrollbar_hold_remaining > 0.0
+                && self.scrollbar_v.state == ScrollbarState::Normal)
     }
 
-    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+    fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         self.popup_presentation.update(self.popup_open.get(), cx);
+        if self.scrollbar_hold_remaining > 0.0
+            && self.scrollbar_v.state == ScrollbarState::Normal
+        {
+            self.scrollbar_hold_remaining = (self.scrollbar_hold_remaining - dt).max(0.0);
+            if self.scrollbar_hold_remaining == 0.0 {
+                cx.invalidate_paint();
+            }
+        }
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -3292,6 +3446,21 @@ impl Widget for ComboBox {
         );
         if self.popup_open.get() {
             self.close_without_commit();
+        }
+    }
+
+    fn on_pointer_capture_cancel(
+        &mut self,
+        cx: &mut EventContext,
+        _pointer_id: crate::core::event::PointerId,
+        _reason: crate::core::event::CancellationReason,
+    ) {
+        if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide {
+            self.option_press_active = false;
+            if self.scrollbar_v.dragging {
+                self.scrollbar_v.end_drag();
+                self.hold_popup_scrollbar(cx);
+            }
         }
     }
 }
@@ -4288,6 +4457,299 @@ mod text_z_order_tests {
         assert!(POPUP_TEXT_LAYER < POPUP_CHROME_LAYER);
         assert!(POPUP_CHROME_LAYER < POPUP_BORDER_LAYER);
     }
+
+    #[test]
+    fn combo_popup_scrollbar_auto_hide_preserves_scroll_and_row_hits() {
+        use crate::core::app::{FrameReason, FrameTime, test_begin_frame_layout_tracking};
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, Modifiers, PhysicalKeyCode, PointerButtonsState,
+            PointerDevice, PointerId, ScrollSource, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::input_fusion::InputFusion;
+        use crate::core::layout::EdgeInsets;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::flex::Flex;
+        use std::time::{Duration, Instant};
+
+        for auto_hide in [false, true] {
+            let mut combo =
+                ComboBox::simple((0..22).map(|index| format!("Option {index}")).collect())
+                    .with_interaction_policy(PopupInteractionPolicy {
+                        width: PopupWidthPolicy::MatchTrigger,
+                    });
+            if auto_hide {
+                combo = combo.with_popup_scrollbar_policy(PopupScrollbarPolicy::AutoHide);
+            }
+            combo.set_text_input_enabled(false);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
+                None,
+                0,
+            );
+            let node = tree.add_child(root, Box::new(combo), None, 0);
+            let owner = tree.node(node).unwrap().id;
+            macro_rules! combo {
+                () => {
+                    tree.node(node)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<ComboBox>()
+                        .unwrap()
+                };
+            }
+            let mut harness = RetainedSceneTestHarness::new();
+            let mut engine = FontManagerTextEngine::new();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut fusion = InputFusion::new();
+            let mut bindings = BindingRegistry::new();
+            let theme = Theme::light();
+            let icons = IconRegistry::new(&[]);
+            let mut time = FrameTime {
+                now: Instant::now(),
+                dt: Duration::ZERO,
+                frame_index: 0,
+                reason: FrameReason::Animation,
+            };
+            macro_rules! frame {
+                ($secs:expr) => {{
+                    time.dt = Duration::from_secs_f32($secs);
+                    time.now += time.dt;
+                    time.frame_index += 1;
+                    test_begin_frame_layout_tracking();
+                    harness.frame_with_gesture_sessions(
+                        &mut tree,
+                        root,
+                        Constraints::tight(Size::new(172.0, 280.0)),
+                        &theme,
+                        &mut engine,
+                        &icons,
+                        &time,
+                        None,
+                        &mut domains,
+                        WindowId::PRIMARY,
+                        &mut router,
+                        &mut fusion,
+                    )
+                }};
+            }
+            macro_rules! route {
+                ($event:expr) => {
+                    router.route_input_event(
+                        &mut tree,
+                        $event,
+                        Some(root),
+                        &mut engine,
+                        Some(harness.animation_context()),
+                        domains.primary_state_mut(),
+                        &mut bindings,
+                    )
+                };
+            }
+            let down = |pos| FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            };
+            let up = |pos| FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            };
+            let movement = |pos, primary| FusedInputEvent::PointerMove {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                delta: (0.0, 0.0),
+                device: PointerDevice::Mouse,
+                buttons: PointerButtonsState {
+                    primary,
+                    ..Default::default()
+                },
+            };
+            let key = |key_code, physical_key| FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                physical_key,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            };
+            let painted_scrollbar = |harness: &RetainedSceneTestHarness| {
+                let overlay = harness.overlay_fragment(owner).expect("open popup overlay");
+                surface_nodes(&overlay)
+                    .iter()
+                    .filter_map(|n| match n {
+                        SceneNode::Rect(rect) if rect.z_index == POPUP_CHROME_LAYER => {
+                            Some(rect.rect)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            frame!(0.0);
+            let rect = tree.get_absolute_paint_rect(node).unwrap();
+            let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
+            route!(down(arrow));
+            route!(up(arrow));
+            frame!(0.001);
+            frame!(0.050);
+            let popup = combo!().popup_local_rect.get().translate(rect.x, rect.y);
+            assert_eq!(popup.width, rect.width);
+            let popup = PopupGeometry::from_rects(rect, popup).snapped(1.0).popup;
+            let bar = combo!().popup_scrollbar_layout(popup).unwrap();
+            if !auto_hide {
+                assert_eq!(painted_scrollbar(&harness), [bar.track, bar.thumb]);
+                frame!(2.0);
+                assert_eq!(painted_scrollbar(&harness), [bar.track, bar.thumb]);
+                continue;
+            }
+
+            let assert_text_clip = |harness: &RetainedSceneTestHarness, right| {
+                let overlay = harness.overlay_fragment(owner).unwrap();
+                let pad = theme.geometry.text_field.padding_x;
+                assert!(surface_nodes(&overlay).iter().any(|node| matches!(node,
+                    SceneNode::Clip(clip) if clip.rect.x == popup.x + pad
+                        && clip.rect.right() == right - pad
+                        && clip.rect.height == popup.height
+                )));
+            };
+            let row = Point::new(popup.x + 16.0, popup.y + ROW_HEIGHT * 1.5);
+            assert!(painted_scrollbar(&harness).is_empty());
+            assert_text_clip(&harness, popup.right());
+            route!(movement(row, false));
+            frame!(0.0);
+            assert!(painted_scrollbar(&harness).is_empty());
+            assert_eq!(combo!().test_highlighted_label(), Some("Option 1"));
+
+            let gutter = Point::new(bar.hit_rect.x + 1.0, row.y);
+            route!(movement(gutter, false));
+            assert!(combo!().drawn_popup_scrollbar().is_none());
+            frame!(0.0);
+            assert_eq!(painted_scrollbar(&harness), [bar.track, bar.thumb]);
+            assert_text_clip(&harness, bar.track.x);
+            frame!(2.0);
+            assert_eq!(painted_scrollbar(&harness), [bar.track, bar.thumb]);
+
+            route!(movement(row, false));
+            frame!(0.25);
+            assert_eq!(painted_scrollbar(&harness), [bar.track, bar.thumb]);
+            frame!(2.0);
+            assert!(painted_scrollbar(&harness).is_empty());
+            assert_text_clip(&harness, popup.right());
+            assert!(!combo!().needs_animation());
+
+            route!(FusedInputEvent::Scroll {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: row,
+                delta: (0.0, -2.0 * ROW_HEIGHT),
+                source: ScrollSource::Wheel,
+            });
+            frame!(0.0);
+            assert_eq!(combo!().popup_scroll_row, 2);
+            let scroll = painted_scrollbar(&harness);
+            assert_eq!(scroll.len(), 2);
+            assert!(scroll[1].y > bar.thumb.y);
+            let end_of_track = Point::new(bar.track.right() - 1.0, bar.track.bottom() - 1.0);
+            route!(down(end_of_track));
+            route!(up(end_of_track));
+            frame!(0.0);
+            let visible = combo!().visible_rows();
+            assert_eq!(combo!().popup_scroll_row, 2 + visible);
+            let thumb = painted_scrollbar(&harness)[1];
+            let grab = Point::new(thumb.x + thumb.width * 0.5, thumb.y + thumb.height * 0.5);
+            route!(down(grab));
+            assert!(combo!().scrollbar_v.dragging);
+            let outside = Point::new(popup.x - 2.0, popup.bottom() + ROW_HEIGHT);
+            route!(movement(outside, true));
+            frame!(2.0);
+            assert_eq!(combo!().popup_scroll_row, 22 - visible);
+            assert_eq!(
+                painted_scrollbar(&harness)[1],
+                combo!().popup_scrollbar_layout(popup).unwrap().thumb
+            );
+            route!(up(outside));
+            assert!(!combo!().scrollbar_v.dragging);
+            assert!(combo!().committed_value_string().is_none());
+            frame!(2.0);
+            assert!(painted_scrollbar(&harness).is_empty());
+
+            route!(key(KeyCode::Home, PhysicalKeyCode::Home));
+            frame!(0.0);
+            assert_eq!(combo!().popup_scroll_row, 0);
+            assert_eq!(painted_scrollbar(&harness), [bar.track, bar.thumb]);
+            route!(key(KeyCode::End, PhysicalKeyCode::End));
+            frame!(0.0);
+            assert_eq!(combo!().test_highlighted_label(), Some("Option 21"));
+            assert_eq!(combo!().popup_scroll_row, 22 - visible);
+            frame!(2.0);
+            assert!(painted_scrollbar(&harness).is_empty());
+
+            // The final row remains selectable even within the hidden track.
+            let last = Point::new(bar.track.right() - 1.0, popup.bottom() - ROW_HEIGHT * 0.5);
+            route!(down(last));
+            route!(up(last));
+            assert_eq!(
+                combo!().committed_value_string().as_deref(),
+                Some("Option 21")
+            );
+
+            route!(down(arrow));
+            route!(up(arrow));
+            frame!(0.001);
+            frame!(0.050);
+            assert!(painted_scrollbar(&harness).is_empty());
+            // Both policies retain ComboBox's existing raw-touch admission.
+            assert!(!combo!().accepts_touch_pointer_input());
+            let touch = Point::new(last.x, row.y);
+            route!(FusedInputEvent::TouchDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pointer_id: PointerId(1),
+                pos: touch,
+                button: PointerButton::Primary,
+                click_count: 1,
+            });
+            route!(FusedInputEvent::TouchUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pointer_id: PointerId(1),
+                pos: touch,
+                button: PointerButton::Primary,
+            });
+            assert_eq!(
+                combo!().committed_value_string().as_deref(),
+                Some("Option 21")
+            );
+            assert!(!combo!().option_press_active);
+            route!(FusedInputEvent::Scroll {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: touch,
+                delta: (0.0, -ROW_HEIGHT),
+                source: ScrollSource::Touchpad,
+            });
+            frame!(0.0);
+            assert_eq!(combo!().popup_scroll_row, 1);
+            frame!(2.0);
+            assert_eq!(painted_scrollbar(&harness).len(), 2);
+            route!(movement(row, false));
+            frame!(2.0);
+            assert!(painted_scrollbar(&harness).is_empty());
+        }
+    }
+
     fn chrome_paths(nodes: &[SceneNode]) -> Vec<&PathNode> {
         let mut texts = Vec::new();
         let mut rects = Vec::new();

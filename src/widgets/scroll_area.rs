@@ -47,7 +47,9 @@ use crate::core::widget::{
 };
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::scrollbar::{ScrollbarH, ScrollbarState, ScrollbarV};
+use crate::widgets::scrollbar::{
+    OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, ScrollbarH, ScrollbarState, ScrollbarV,
+};
 
 /// Separator hit zone half-width for PointerDown forwarding geometry filter.
 /// Duplicated from ListView to avoid coupling.
@@ -2479,13 +2481,12 @@ impl Widget for ScrollArea {
     fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
         self.publish_vertical_scroll_position();
 
-        const HIDE_DELAY: f32 = 1.5;
         const FADE_DURATION: f32 = 0.3;
 
         // Reset timer on activity.
         if self.scrollbar_activity {
             self.scrollbar_activity = false;
-            self.scrollbar_hide_timer = HIDE_DELAY;
+            self.scrollbar_hide_timer = OVERLAY_SCROLLBAR_HIDE_DELAY_SECS;
             self.scrollbar_fade_alpha = 1.0;
             return;
         }
@@ -2496,7 +2497,7 @@ impl Widget for ScrollArea {
             || self.scrollbar_v.dragging
             || self.scrollbar_h.dragging
         {
-            self.scrollbar_hide_timer = HIDE_DELAY;
+            self.scrollbar_hide_timer = OVERLAY_SCROLLBAR_HIDE_DELAY_SECS;
             self.scrollbar_fade_alpha = 1.0;
             return;
         }

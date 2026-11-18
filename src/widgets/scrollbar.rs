@@ -215,6 +215,18 @@ pub struct ScrollbarLayout {
     pub hit_rect: RectF,
 }
 
+impl ScrollbarLayout {
+    pub(super) fn translated(self, x: f32, y: f32) -> Self {
+        Self {
+            track: self.track.translate(x, y),
+            thumb: self.thumb.translate(x, y),
+            hit_rect: self.hit_rect.translate(x, y),
+        }
+    }
+}
+
+pub(super) const OVERLAY_SCROLLBAR_HIDE_DELAY_SECS: f32 = 1.5;
+
 /// Vertical scrollbar state
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarV {

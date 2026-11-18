@@ -287,3 +287,17 @@ SurfaceId, generic child layer transport, a new blur pipeline or a consumer
 backplate. Existing control-subtree ordering may qualify the source interval.
 Source implementation, native pixels, real browser output and JC optical
 acceptance are distinct evidence gates.
+
+## 14. Per-instance popup scrollbar display — 2026-11-18
+
+An overflowing popup shows its scrollbar by default. JC admits an opt-in
+AutoHide policy for the existing popup. It presents the track and thumb on
+gutter hover, actual row scrolling, and thumb drag. It hides them after the
+existing overlay scrollbar inactivity delay once hover and drag end.
+
+HAL-086 and HAL-110 retain scroll and geometry authority. Overflow determines
+whether the popup can consume wheel scrolling. Transient scrollbar presentation
+determines whether its gutter is reserved for text and whether its published
+track and thumb can take a press. While hidden the gutter remains available to
+the rows. Hover may observe the existing scrollbar hit projection to reveal it.
+Row height, popup allocation, option order, and resolver semantics stay fixed.
