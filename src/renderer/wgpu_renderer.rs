@@ -6990,6 +6990,18 @@ impl WgpuRenderer {
 
         // SPEC-HAL-081B: Ensure globals slab can hold all targets from snapshot.
         // No fixed upper bound - grows dynamically to any size until alloc fails.
+        for visible in draw_plan.surface_stack.iter()
+            .filter(|surface| surface.is_visible() && surfaces.is_none_or(|ids| ids.contains(&surface.id)))
+        {
+            if let Some(bloom) = draw_plan.surface_data.get(&visible.id).and_then(|scene| scene.bloom.as_ref()) {
+                if self.multi_targets.configured_size_px(visible.id).is_none() {
+                    return Err(bloom.error(crate::renderer::BloomCompileRefusal::TargetUnavailable));
+                }
+                if !self.multi_targets.has_active_extent(visible.id) {
+                    return Err(bloom.error(crate::renderer::BloomCompileRefusal::InvalidTarget));
+                }
+            }
+        }
         let output_surfaces: Vec<_> = draw_plan
             .surface_stack
             .iter()
@@ -7361,6 +7373,7 @@ impl WgpuRenderer {
                             material,
                             ancestor,
                             ordinal,
+                            ..
                         } = &primitive.data
                         else {
                             continue;
@@ -7798,48 +7811,88 @@ impl WgpuRenderer {
                 build_surface_draw_commands(&surface_compiled.frame_batches, text_commands);
         }
 
-        // HAL385: first close every CPU topology and the complete-plan budget;
-        // no frost physical allocation precedes admission of all target plans.
-        let mut frosted_surfaces=HashMap::new();
-        let mut frost_bytes=0u64;
+        // Close every optical topology and the combined plan budget before
+        // reserving any shared HAL385/395 physical backing.
+        use crate::renderer::{
+            BloomCompileRefusal, bloom::BloomPlan,
+            frosted_glass::{self, FrostedGlassCompileRefusal as Refusal},
+        };
+        let mut frosted_surfaces = HashMap::new();
+        let mut optical_bytes = 0_u64;
         for target in &target_descriptors {
-            let Some(scene)=draw_plan.surface_data.get(&target.surface_id) else {continue};
-            if !scene.primitives.iter().any(|p|matches!(p.data,PrimitiveData::FrostedGlass{..})) {continue;}
-            use crate::renderer::frosted_glass::{self,FrostedGlassCompileRefusal as Refusal};
-            let surface=surface_data.get_mut(&target.surface_id).unwrap();
+            let id = target.surface_id;
+            let Some(scene) = draw_plan.surface_data.get(&id) else { continue };
+            let has_frost = scene.primitives.iter().any(|p| matches!(p.data, PrimitiveData::FrostedGlass { .. }));
+            if !has_frost && scene.bloom.is_none() { continue; }
+            let surface = surface_data.get_mut(&id).expect("current compiled surface");
             if !surface.text_realization().is_prepared_for_output() {
-                return Err(frosted_glass::error(target.surface_id,None,Refusal::IncompletePrefix));
+                return Err(if has_frost {
+                    frosted_glass::error(id, None, Refusal::IncompletePrefix)
+                } else {
+                    scene.bloom.as_ref().unwrap().error(BloomCompileRefusal::MissingCompiledSource)
+                });
             }
-            if !frosted_glass::parameters::supported_format(self.surface_format) {
-                return Err(frosted_glass::error(target.surface_id,None,Refusal::UnsupportedFormat));
+            let mut occurrences = Vec::new();
+            if has_frost {
+                if !frosted_glass::parameters::supported_format(self.surface_format) {
+                    return Err(frosted_glass::error(id, None, Refusal::UnsupportedFormat));
+                }
+                let features = self.adapter.get_texture_format_features(self.surface_format);
+                let half = self.adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
+                let sampled_attachment = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
+                if !features.allowed_usages.contains(sampled_attachment | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::COPY_DST) || !half.allowed_usages.contains(sampled_attachment)
+                {
+                    return Err(frosted_glass::error(id, None, Refusal::UnsupportedFormat));
+                }
+                let clear = surface.clear_color;
+                if ![clear.r, clear.g, clear.b, clear.a].into_iter().all(|v| (0.0..=1.0).contains(&v))
+                    || [clear.r, clear.g, clear.b].into_iter().any(|v| v > clear.a)
+                {
+                    return Err(frosted_glass::error(id, None, Refusal::NonPremultipliedClear));
+                }
+                for p in &scene.primitives {
+                    let node_key = match &p.data { PrimitiveData::FrostedGlass { node_key, .. } => *node_key, _ => None };
+                    if let Some(o) = frosted_glass::parameters::occurrence(p, target, self.rounded_clip_aa_radius)
+                        .map_err(|reason| frosted_glass::error(id, node_key, reason))?
+                    {
+                        occurrences.push(o);
+                    }
+                }
+                surface.draw_commands.retain(|cmd| match cmd {
+                    SurfaceDrawCommand::FrostedGlass { ordinal, .. } => occurrences.iter().any(|o| o.ordinal == *ordinal),
+                    _ => true,
+                });
             }
-            let features=self.adapter.get_texture_format_features(self.surface_format);
-            let half=self.adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
-            if !features.allowed_usages.contains(wgpu::TextureUsages::COPY_SRC|wgpu::TextureUsages::COPY_DST|wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::RENDER_ATTACHMENT)
-                || !half.allowed_usages.contains(wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::RENDER_ATTACHMENT) {
-                return Err(frosted_glass::error(target.surface_id,None,Refusal::UnsupportedFormat));
+            let bloom = if let Some(source) = &scene.bloom {
+                Some(BloomPlan::qualify(source, scene, surface, target, self.surface_format,
+                    &self.adapter, &self.device.limits(), self.rounded_clip_aa_radius)
+                    .map_err(|reason| source.error(reason))?)
+            } else {
+                None
+            };
+            if occurrences.is_empty() && bloom.is_none() { continue; }
+            let optical_error = |reason| {
+                if let Some(source) = &scene.bloom {
+                    match reason {
+                        Refusal::ResourceBudget { required_bytes, limit_bytes } =>
+                            return source.error(BloomCompileRefusal::ResourceBudget { required_bytes, limit_bytes }),
+                        Refusal::Graph(error) => return source.error(BloomCompileRefusal::Graph(error)),
+                        _ => {}
+                    }
+                }
+                frosted_glass::error(id, None, reason)
+            };
+            let plan = frosted_glass::FrostedSurfacePlan::new(
+                draw_plan, &surface.draw_commands, occurrences, bloom, target.physical_size, self.surface_format,
+            ).map_err(&optical_error)?;
+            optical_bytes = optical_bytes.saturating_add(plan.bytes);
+            if optical_bytes > frosted_glass::PLAN_BUDGET {
+                return Err(optical_error(Refusal::ResourceBudget {
+                    required_bytes: optical_bytes, limit_bytes: frosted_glass::PLAN_BUDGET,
+                }));
             }
-            let clear=surface.clear_color;
-            if ![clear.r,clear.g,clear.b,clear.a].into_iter().all(|v|v.is_finite() && v>=0.0 && v<=1.0)
-                || [clear.r,clear.g,clear.b].into_iter().any(|v|v>clear.a) {
-                return Err(frosted_glass::error(target.surface_id,None,Refusal::NonPremultipliedClear));
-            }
-            let mut occurrences=Vec::new();
-            for p in &scene.primitives {
-                let node_key=match &p.data {PrimitiveData::FrostedGlass{node_key,..}=>*node_key,_=>None};
-                if let Some(o)=frosted_glass::parameters::occurrence(p,target,self.rounded_clip_aa_radius)
-                    .map_err(|reason|frosted_glass::error(target.surface_id,node_key,reason))? {occurrences.push(o);}
-            }
-            surface.draw_commands.retain(|c|match c {
-                SurfaceDrawCommand::FrostedGlass{ordinal,..}=>occurrences.iter().any(|o|o.ordinal==*ordinal),_=>true});
-            if occurrences.is_empty() {continue;}
-            let plan=frosted_glass::FrostedSurfacePlan::new(draw_plan,&surface.draw_commands,occurrences,target.physical_size,self.surface_format)
-                .map_err(|reason|frosted_glass::error(target.surface_id,None,reason))?;
-            frost_bytes=frost_bytes.checked_add(plan.bytes).unwrap_or(u64::MAX);
-            if frost_bytes>frosted_glass::PLAN_BUDGET {
-                return Err(frosted_glass::error(target.surface_id,plan.occurrences.first().and_then(|o|o.node_key),Refusal::ResourceBudget{required_bytes:frost_bytes,limit_bytes:frosted_glass::PLAN_BUDGET}));
-            }
-            frosted_surfaces.insert(target.surface_id,plan);
+            frosted_surfaces.insert(id, plan);
         }
         #[cfg(target_arch = "wasm32")]
         if !frosted_surfaces.is_empty() {
@@ -7847,8 +7900,13 @@ impl WgpuRenderer {
         }
         for target in &target_descriptors {
             if let Some(plan)=frosted_surfaces.get(&target.surface_id) {
-                self.frosted_glass.prepare(&self.device,&self.queue,&self.rect_globals_layout,target.surface_id,plan,
-                    self.preparation_gate.as_ref())?;
+                if let Err(error) = self.frosted_glass.prepare(
+                    &self.device, &self.queue, &self.rect_globals_layout, target.surface_id, plan,
+                    self.preparation_gate.as_ref(),
+                ) {
+                    self.invalidate_compile_preparation();
+                    return Err(error);
+                }
             }
         }
 
@@ -8423,6 +8481,10 @@ impl WgpuRenderer {
     pub(crate) fn frosted_pool_for_test(&mut self)->(u64,u64) {
         self.frosted_glass.maintain();
         (self.frosted_glass.allocations,self.frosted_glass.resident_bytes())
+    }
+    #[cfg(test)]
+    pub(crate) fn bloom_textures_for_test(&self, surface: SurfaceId) -> Option<[wgpu::Texture; 3]> {
+        self.frosted_glass.bloom_textures(surface)
     }
     #[cfg(test)]
     pub(crate) fn frosted_pool_states_for_test(&self)->[usize;8] {

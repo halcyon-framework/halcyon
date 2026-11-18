@@ -1613,6 +1613,222 @@ fn glass_material_lab_crossing_matches_the_metal_coating_reference_1x_2x() {
 }
 
 #[cfg(target_os = "macos")]
+fn bloom_read_hdr(gpu: &crate::renderer::wgpu_renderer::GpuResources, texture: &wgpu::Texture) -> Vec<[f64; 4]> {
+    let row = texture.width() * 8;
+    let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("HAL395 test readback"),
+        size: u64::from(padded) * u64::from(texture.height()),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut copy = gpu.device.create_command_encoder(&Default::default());
+    copy.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(texture.height()),
+            },
+        },
+        texture.size(),
+    );
+    let submission = gpu.queue.submit([copy.finish()]);
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    slice.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+    gpu.device.poll(wgpu::PollType::wait_for(submission)).unwrap();
+    rx.recv().unwrap().unwrap();
+    let data = slice.get_mapped_range();
+    data.chunks_exact(padded as usize).flat_map(|line| {
+        line[..row as usize].chunks_exact(8).map(|rgba| [0, 1, 2, 3].map(|channel| {
+            let bits = u16::from_le_bytes([rgba[channel * 2], rgba[channel * 2 + 1]]);
+            let fraction = f64::from(bits & 1023) / 1024.0;
+            let exp = i32::from(bits >> 10);
+            assert!(exp < 31, "HDR premultiplied data stays nonnegative and finite");
+            if exp == 0 { fraction * 2_f64.powi(-14) } else { (1.0 + fraction) * 2_f64.powi(exp - 15) }
+        }))
+    }).collect()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn bloom_metal_matches_source_gaussian_and_screen_at_1x_2x() {
+    use crate::core::paint::{Color as PaintColor, FrostedGlassAppearance, RoundedCorners as PaintCorners};
+    use crate::core::text_engine::TextEngine;
+    use crate::renderer::bloom::tests::{crossing, extraction};
+    use crate::renderer::pipelines::analytic_surface::tests::distance;
+    use crate::renderer::{BloomCompileRefusal, RendererCompileError};
+
+    let rect = RectF::new(1.0, 6.0, 64.0, 44.0);
+    let corners = PaintCorners::uniform(9.0);
+    let body = glass_material_lab_producer::neutral_smoked_glass();
+    for scale in [1.0_f32, 2.0] {
+        let (mut renderer, compositor, id) = setup_with_size_and_scale(92, 68, scale).expect("HAL395 Metal");
+        let gpu = renderer.gpu_resources();
+        assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
+        assert!(gpu.format.is_srgb());
+        renderer.text_engine_mut().set_scale(scale);
+        let run = renderer.text_engine_mut().shape("A", 15.0);
+        let dimensions = [(92.0 * scale) as u32, (68.0 * scale) as u32];
+        let [width, height] = dimensions;
+        for frosted in [false, true] {
+            let clear = if frosted { Color::from_linear(0.55, 0.55, 0.55, 1.0) }
+                else { Color::from_linear(0.03, 0.04, 0.05, 1.0) };
+            let render = |phase: f32, mix: f32, clear: Color, renderer: &mut WgpuRenderer| {
+                let optics = crossing(phase, 4.0, mix);
+                let mut scene = SceneBuilder::new();
+                scene.push_rect(RectF::new(1.0, 3.0, 80.0, 57.0), Color::from_linear(0.12, 0.16, 0.18, 0.4), 1, None);
+                if frosted {
+                    let appearance = FrostedGlassAppearance::try_new(1.5, PaintColor::TRANSPARENT, 1.0)
+                        .unwrap().try_with_optics(Some(optics), 0.0, 0.75).unwrap();
+                    scene.push_frosted_glass(rect, corners, &appearance, 5, None).unwrap();
+                } else {
+                    scene.push_analytic_surface(rect, corners, &body.clone().with_glass_optics(Some(optics)), 5, None).unwrap();
+                }
+                renderer.text_engine_mut().draw(&run, 37.0, 22.0, PaintColor::BLACK, 12, &mut scene);
+                scene.push_rect(RectF::new(22.0, 26.0, 2.0, 6.0), Color::BLACK, 14, None);
+                let mut scene = scene.build();
+                scene.clear_color = clear;
+                let plan = DrawPlanBuilder::new().build_multi(
+                    &HashMap::from([(id, scene)]), compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0,
+                ).unwrap();
+                assert_eq!(plan.surface_data[&id].bloom.is_some(), mix > 0.0);
+                renderer.compile_multi(&plan)
+            };
+            let absent = render(0.5, 0.0, clear, &mut renderer).unwrap().expect_ready("baseline");
+            assert_eq!(absent.frosted_surfaces.keys().len(), usize::from(frosted));
+            let base = read_compiled_surface(&renderer, &absent, id).unwrap();
+            assert!(renderer.bloom_textures_for_test(id).is_none());
+            let ready = render(0.5, 1.0, clear, &mut renderer).unwrap().expect_ready("combined optical graph");
+            let plan = &ready.frosted_surfaces[&id];
+            let selected = plan.bloom.as_ref().unwrap();
+            let names: Vec<_> = plan.topology.passes_in_order().map(|node| node.name).collect();
+            let start = names.iter().position(|&name| name == "bloom_source").unwrap();
+            assert_eq!(&names[start..start+4], &["bloom_source", "bloom_horizontal", "bloom_vertical", "bloom_composite"]);
+            assert_eq!(names.last(), Some(&"frost_terminal"));
+            if frosted { assert_eq!(names[start - 1], "frost_replace_0"); }
+            let bloom = read_compiled_surface(&renderer, &ready, id).unwrap();
+            let textures = renderer.bloom_textures_for_test(id).unwrap();
+            let gpu_stages = textures.each_ref().map(|texture| bloom_read_hdr(&gpu, texture));
+            let [v, h, b] = selected.regions();
+            assert_eq!(v[0], 0, "source touches the real target edge");
+            assert_eq!(h[1..2], v[1..2]);
+            let texel = |region: [u32; 4], x: u32, y: u32| ((y - region[1]) * region[2] + x - region[0]) as usize;
+            let run_region = |region: [u32; 4], f: &mut dyn FnMut(u32, u32) -> [f64; 4]| -> Vec<[f64; 4]> {
+                let [x0, y0, w, h] = region;
+                let mut pixels = Vec::with_capacity((w * h) as usize);
+                for y in y0..y0+h { for x in x0..x0+w { pixels.push(f(x, y)); } }
+                pixels
+            };
+            let optics = crossing(0.5, 4.0, 1.0);
+            let sample_distance = |x: u32, y: u32| distance(rect, corners,
+                Point::new((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale));
+            let expected_source = run_region(v, &mut |x, y| {
+                let (d, n) = sample_distance(x, y);
+                let dx = (sample_distance(x & !1, y).0 - sample_distance((x & !1) + 1, y).0).abs();
+                let dy = (sample_distance(x, y & !1).0 - sample_distance(x, (y & !1) + 1).0).abs();
+                let aa = (dx + dy).max(0.5 / f64::from(scale));
+                let a = ((aa - d)/(2.0 * aa)).clamp(0.0, 1.0);
+                let coverage = a * a * (3.0 - 2.0 * a);
+                let uv = [
+                    f64::from(((x as f32 + 0.5)/scale - rect.x)/rect.width),
+                    f64::from(((y as f32 + 0.5)/scale - rect.y)/rect.height),
+                ];
+                let (_, rgb) = extraction(&optics, uv, d, n);
+                [rgb[0]*coverage, rgb[1]*coverage, rgb[2]*coverage, coverage].map(frost_half)
+            });
+            let radius = (12.0 * scale) as i32;
+            let filter = |input: &[[f64; 4]], from: [u32; 4], to: [u32; 4], horizontal: bool| {
+                run_region(to, &mut |x, y| {
+                    let mut total = 0.0;
+                    let mut sum = [0.0; 4];
+                    for k in -radius..=radius {
+                        let xx = x as i32 + if horizontal { k } else { 0 };
+                        let yy = y as i32 + if horizontal { 0 } else { k };
+                        if xx < 0 || yy < 0 || xx >= width as i32 || yy >= height as i32 { continue; }
+                        let weight = f64::from((-0.5 * (f64::from(k)/(4.0*f64::from(scale))).powi(2)).exp() as f32);
+                        total += weight;
+                        let (xx, yy) = (xx as u32, yy as u32);
+                        if (from[0]..from[0]+from[2]).contains(&xx) && (from[1]..from[1]+from[3]).contains(&yy) {
+                            for (value, sample) in sum.iter_mut().zip(input[texel(from, xx, yy)]) {
+                                *value += weight * sample;
+                            }
+                        }
+                    }
+                    sum.map(|value| frost_half(value/total))
+                })
+            };
+            let expected_h = filter(&expected_source, v, h, true);
+            let expected_g = filter(&expected_h, h, b, false);
+            for (index, (actual, expected)) in gpu_stages.iter().zip([&expected_source, &expected_h, &expected_g]).enumerate() {
+                assert_eq!(actual.len(), expected.len());
+                for (actual, expected) in actual.iter().zip(expected) {
+                    for (&actual, &expected) in actual[..3].iter().zip(&expected[..3]) {
+                        assert!((actual - expected).abs() <= 0.002, "{scale}× frost={frosted} stage={index} {actual} != {expected}");
+                    }
+                }
+            }
+            let x = (33.0 * scale) as u32;
+            let y = (30.0 * scale) as u32;
+            let i = ((y * width + x) * 4) as usize;
+            let g = expected_g[texel(b, x, y)];
+            let dst = base[i..i + 3].iter().map(|&value| frost_decode(f64::from(value) / 255.0));
+            let expected: Vec<_> = g.into_iter().zip(dst).map(|(light, dst)| {
+                let screen = light / (1.0 + light);
+                (frost_encode(screen + (1.0 - screen) * dst) * 255.0).round() as u8
+            }).collect();
+            for (&actual, expected) in bloom[i..i+3].iter().zip(expected) {
+                assert!(actual.abs_diff(expected) <= 2, "{scale}× screen blend {actual} != {expected}");
+            }
+            assert_eq!(bloom[i+3], 255);
+            assert!(bloom[i..i+3].iter().zip(&base[i..i+3]).all(|(a, b)| a > b));
+            let focus = (((28.0 * scale) as u32 * width + (23.0 * scale) as u32) * 4) as usize;
+            assert_eq!(&bloom[focus..focus+4], &[0, 0, 0, 255]);
+            let allocations = renderer.frosted_pool_for_test().0;
+            let end_with_bloom = render(1.0, 1.0, clear, &mut renderer).unwrap().expect_ready("settled");
+            let ended = read_compiled_surface(&renderer, &end_with_bloom, id).unwrap();
+            assert_eq!(renderer.frosted_pool_for_test().0, allocations);
+            let end_plain = render(1.0, 0.0, clear, &mut renderer).unwrap().expect_ready("plain endpoint");
+            let plain = read_compiled_surface(&renderer, &end_plain, id).unwrap();
+            assert!(ended == plain, "separated light has exact zero contribution");
+            assert!(matches!(render(0.5, 1.0, Color::TRANSPARENT, &mut renderer),
+                Err(RendererCompileError::Bloom { reason: BloomCompileRefusal::NonOpaqueClear, .. })));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn bloom_refuses_stale_source_and_shared_plan_overflow_before_backing() {
+    use crate::core::paint::{Color as PaintColor, FrostedGlassAppearance, RoundedCorners as PaintCorners};
+    use crate::renderer::{BloomCompileRefusal as Refusal, RendererCompileError};
+    let (mut renderer, compositor, id) =
+        setup_with_size_and_scale(4096, 3072, 1.0).expect("target for Bloom budget admission");
+    let optics = crate::renderer::bloom::tests::crossing(0.5, 16.0, 1.0);
+    let glass = FrostedGlassAppearance::try_new(5.0, PaintColor::TRANSPARENT, 1.0)
+        .unwrap().try_with_optics(Some(optics), 0.0, 1.0).unwrap();
+    let mut scene = SceneBuilder::new();
+    scene.push_frosted_glass(
+        RectF::new(2.0, 2.0, 4092.0, 3068.0), PaintCorners::uniform(4.0), &glass, 10, None,
+    ).unwrap();
+    let mut plan = DrawPlanBuilder::new().build_multi(&HashMap::from([(id, scene.build())]),
+        compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0).unwrap();
+    let before = renderer.frosted_pool_for_test();
+    assert!(matches!(renderer.compile_multi(&plan), Err(RendererCompileError::Bloom {
+        reason: Refusal::ResourceBudget { limit_bytes: 268_435_456, .. }, ..
+    })));
+    assert_eq!(renderer.frosted_pool_for_test(), before);
+    plan.surface_data.get_mut(&id).unwrap().bloom.as_mut().unwrap().ordinal += 1;
+    assert!(matches!(renderer.compile_multi(&plan), Err(RendererCompileError::Bloom {
+        reason: Refusal::MissingCompiledSource, ..
+    })));
+    assert_eq!(renderer.frosted_pool_for_test(), before);
+}
+
+#[cfg(target_os = "macos")]
 fn thin_film_pixel_error(pixel: [u8; 4], expected: [f64; 4]) -> u8 {
     let rgb = [0, 1, 2].map(|channel| (frost_encode(expected[channel]) * 255.0).round() as u8);
     let alpha = (expected[3] * 255.0).round() as u8;

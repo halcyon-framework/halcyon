@@ -175,6 +175,7 @@ impl GradientVertex {
 /// - Surface-owned data never crosses into another surface's plan
 #[derive(Debug, Clone)]
 pub struct SurfaceSceneData {
+    pub(crate) bloom: Option<crate::renderer::bloom::BloomOccurrence>,
     /// Flattened primitives from this surface's scene.
     pub(crate) primitives: Vec<FlatPrimitive>,
     /// Path draws for this surface.

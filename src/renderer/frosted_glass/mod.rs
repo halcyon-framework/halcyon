@@ -181,6 +181,11 @@ pub enum RendererCompileError {
         node_key: Option<SceneNodeKey>,
         reason: FrostedGlassCompileRefusal,
     },
+    Bloom {
+        surface_id: SurfaceId,
+        node_key: Option<SceneNodeKey>,
+        reason: crate::renderer::BloomCompileRefusal,
+    },
 }
 impl std::fmt::Display for RendererCompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -194,6 +199,10 @@ impl std::fmt::Display for RendererCompileError {
                 f,
                 "HAL385 Compile refused surface={surface_id:?} key={node_key:?}: {reason:?}"
             ),
+            Self::Bloom { surface_id, node_key, reason } => write!(
+                f,
+                "HAL395 Compile refused surface={surface_id:?} key={node_key:?}: {reason:?}"
+            ),
         }
     }
 }
@@ -203,6 +212,9 @@ impl std::error::Error for RendererCompileError {
             Self::Surface(e) => Some(e),
             Self::FrostedGlass {
                 reason: FrostedGlassCompileRefusal::Graph(e),
+                ..
+            } | Self::Bloom {
+                reason: crate::renderer::BloomCompileRefusal::Graph(e),
                 ..
             } => Some(e),
             _ => None,

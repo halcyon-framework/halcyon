@@ -558,6 +558,7 @@ pub enum PrimitiveData {
         material: crate::core::paint::SurfaceAnalytic,
         ancestor: Option<(RectF, [f32; 4])>,
         ordinal: u64,
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
     },
     LocalAmbientGlow {
         rect: RectF,
@@ -868,6 +869,8 @@ pub(super) enum AnalyticSurfaceRefusal {
 /// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
+    has_bloom: bool,
+    bloom_refusal: Option<(Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::BloomBuildRefusal)>,
     frosted_glass_refusal: Option<(Option<crate::core::scene_identity::SceneNodeKey>,crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)>,
     frosted_glass_count: usize,
     analytic_surface_refusal: Option<AnalyticSurfaceRefusal>,
@@ -925,6 +928,8 @@ impl Batcher {
     /// Only `DrawPlanBuilder` within the renderer crate should create batchers.
     pub(crate) fn new() -> Self {
         Self {
+            has_bloom: false,
+            bloom_refusal: None,
             frosted_glass_refusal: None,
             frosted_glass_count: 0,
             control_subtree_order: None,
@@ -980,6 +985,8 @@ impl Batcher {
     /// (within the renderer module) can drive the batcher lifecycle.
     /// External code must go through the compositor → DrawPlanBuilder path.
     pub(super) fn begin_frame(&mut self, scene_key: SceneKey) {
+        self.has_bloom = false;
+        self.bloom_refusal = None;
         self.frosted_glass_refusal=None;
         self.frosted_glass_count=0;
         self.analytic_surface_refusal = None;
@@ -1727,148 +1734,169 @@ impl Batcher {
         self.analytic_surface_count
     }
 
+    // Capture the same original ancestor for normal glass and the optional optical source.
+    fn optical_ancestor(&self, check_rectangular: bool)
+        -> Result<Option<(RectF, [f32; 4])>, crate::renderer::BloomBuildRefusal>
+    {
+        use crate::renderer::BloomBuildRefusal;
+        let mut ancestor = None;
+        for (i, entry) in self.clip_stack.iter().enumerate() {
+            if !check_rectangular && entry.rounded.is_none() {
+                continue;
+            }
+            let raw = entry.source_rect;
+            let radii = entry.rounded.map(|r| [r.tl, r.tr, r.bl, r.br]).unwrap_or([0.0; 4]);
+            let positive = radii.iter().any(|r| *r > 0.0);
+            if ![raw.x, raw.y, raw.width, raw.height, raw.right(), raw.bottom()]
+                .into_iter().all(|v| v.is_finite() && v.abs() <= 1_048_576.0)
+                || radii.iter().any(|v| !v.is_finite() || *v < 0.0)
+                || (positive && (raw.width <= 0.0 || raw.height <= 0.0
+                    || radii.iter().any(|v| *v > raw.width.min(raw.height) * 0.5)))
+            {
+                return Err(BloomBuildRefusal::InvalidClip { depth: i + 1 });
+            }
+            if positive && ancestor.replace((raw, radii)).is_some() {
+                return Err(BloomBuildRefusal::UnsupportedClip { depth: i + 1 });
+            }
+        }
+        Ok(ancestor)
+    }
+
+    pub(super) fn bloom_admission(&self, surface: crate::compositor::SurfaceId, scale: f32)
+        -> Result<Option<crate::renderer::bloom::BloomOccurrence>,
+            (Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::BloomBuildRefusal)>
+    {
+        if let Some(ref refusal) = self.bloom_refusal {
+            return Err(refusal.clone());
+        }
+        if !self.has_bloom {
+            return Ok(None);
+        }
+        crate::renderer::bloom::admit(surface, scale, &self.primitives, &self.path_draws, &self.path_clip_rects)
+    }
+
     fn add_analytic_surface(&mut self, node: &crate::core::scene::AnalyticSurfaceNode, scale: f32) {
+        use crate::renderer::BloomBuildRefusal as Bloom;
         let key = node.key();
         let rect = self.apply_scroll_to_rect(node.rect());
-        if matches!(node.material().validate_geometry(rect, node.corners()), Ok(false)) { return; }
+        let has_bloom = node.material().glass_optics().and_then(|o| o.bloom()).is_some();
+        self.has_bloom |= has_bloom;
+        let geometry = node.material().validate_geometry(rect, node.corners());
+        if geometry == Ok(false) { return; }
         let margin = node.material().halo_extent() + 2.0 / scale;
         let invalid_target = !scale.is_finite()
             || !(0.25..=8.0).contains(&scale)
-            || node
-                .material()
-                .validate_geometry(rect, node.corners())
-                .is_err()
-            || [
-                rect.x - margin,
-                rect.y - margin,
-                rect.x + rect.width + margin,
-                rect.y + rect.height + margin,
-            ]
-            .into_iter()
-            .any(|v| !v.is_finite() || v.abs() > 1048576.0);
+            || geometry.is_err()
+            || [rect.x - margin, rect.y - margin, rect.right() + margin, rect.bottom() + margin]
+                .into_iter().any(|v| !v.is_finite() || v.abs() > 1_048_576.0);
         if invalid_target {
-            self.analytic_surface_refusal
-                .get_or_insert(AnalyticSurfaceRefusal::InvalidTarget { node_key: key });
+            if has_bloom {
+                let reason = if geometry == Err(crate::core::paint::AnalyticSurfaceError::UnsupportedBloomOpacity) {
+                    Bloom::UnsupportedBodyOpacity
+                } else {
+                    Bloom::InvalidGeometry
+                };
+                self.bloom_refusal.get_or_insert((key, reason));
+            } else {
+                self.analytic_surface_refusal
+                    .get_or_insert(AnalyticSurfaceRefusal::InvalidTarget { node_key: key });
+            }
             return;
         }
-        let mut ancestor = None;
-        for (i, entry) in self.clip_stack.iter().enumerate() {
-            let Some(r) = entry.rounded else { continue };
-            let radii = [r.tl, r.tr, r.bl, r.br];
-            let raw = entry.source_rect;
-            let positive = radii.iter().any(|v| *v > 0.0);
-            let invalid = radii.iter().any(|v| !v.is_finite() || *v < 0.0)
-                || ![
-                    raw.x,
-                    raw.y,
-                    raw.width,
-                    raw.height,
-                    raw.x + raw.width,
-                    raw.y + raw.height,
-                ]
-                .into_iter()
-                .all(|v| v.is_finite() && v.abs() <= 1048576.0)
-                || (positive
-                    && (raw.width <= 0.0
-                        || raw.height <= 0.0
-                        || radii.iter().any(|v| *v > raw.width.min(raw.height) * 0.5)));
-            if invalid {
-                self.analytic_surface_refusal
-                    .get_or_insert(AnalyticSurfaceRefusal::InvalidClip {
-                        node_key: key,
-                        depth: i + 1,
-                    });
+        let ancestor = match self.optical_ancestor(has_bloom) {
+            Ok(ancestor) => ancestor,
+            Err(reason) if has_bloom => {
+                self.bloom_refusal.get_or_insert((key, reason));
                 return;
             }
-            if positive {
-                if ancestor.is_some() {
-                    self.analytic_surface_refusal.get_or_insert(
-                        AnalyticSurfaceRefusal::UnsupportedClip {
-                            node_key: key,
-                            depth: i + 1,
-                        },
-                    );
-                    return;
-                }
-                ancestor = Some((raw, radii));
+            Err(reason) => {
+                self.analytic_surface_refusal.get_or_insert(match reason {
+                    Bloom::InvalidClip { depth } => AnalyticSurfaceRefusal::InvalidClip { node_key: key, depth },
+                    Bloom::UnsupportedClip { depth } => AnalyticSurfaceRefusal::UnsupportedClip { node_key: key, depth },
+                    _ => unreachable!("optical ancestor refusal"),
+                });
+                return;
             }
-        }
-        if self
-            .current_clip()
-            .is_some_and(|c| c.width <= 0.0 || c.height <= 0.0)
-        {
+        };
+        if self.current_clip().is_some_and(|c| c.width <= 0.0 || c.height <= 0.0) {
+            if has_bloom { self.bloom_refusal.get_or_insert((key, Bloom::InvalidGeometry)); }
             return;
         }
-        // Bound both the ordinal and counter even while rejecting a larger input scene.
-        if self.analytic_surface_count > 512 {
-            return;
-        }
+        // Bound both the ordinal and counter even while rejecting a larger scene.
+        if self.analytic_surface_count > 512 { return; }
         self.analytic_surface_count += 1;
-        if self.analytic_surface_count > 512 {
-            return;
-        }
+        if self.analytic_surface_count > 512 { return; }
         let ordinal = self.analytic_surface_count as u64;
         let clip_state = self.clip_state();
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
-            key: DrawBatchKey::new(
-                PipelineId::AnalyticSurface,
-                clip_state.hash,
-                Some(ordinal),
-                node.z_index(),
-            ),
+            key: DrawBatchKey::new(PipelineId::AnalyticSurface, clip_state.hash, Some(ordinal), node.z_index()),
             data: PrimitiveData::AnalyticSurface {
                 rect,
                 corners: node.corners(),
                 material: node.material().clone(),
                 ancestor,
                 ordinal,
+                node_key: key,
             },
             clip_state,
             order_key,
         });
     }
 
-    fn add_frosted_glass(&mut self, node:&crate::core::scene::FrostedGlassNode) {
+    fn add_frosted_glass(&mut self, node: &crate::core::scene::FrostedGlassNode) {
         use crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal as Refusal;
-        let rect=self.apply_scroll_to_rect(node.rect());
-        let key=node.key();
-        if matches!(node.appearance().validate_geometry(rect,node.corners()),Ok(false)) {return;}
-        if node.appearance().validate_geometry(rect,node.corners()).is_err() {
-            self.frosted_glass_refusal.get_or_insert((key,Refusal::InvalidGeometry));
+        use crate::renderer::BloomBuildRefusal as Bloom;
+        let rect = self.apply_scroll_to_rect(node.rect());
+        let key = node.key();
+        let has_bloom = node.appearance().glass_optics().and_then(|o| o.bloom()).is_some();
+        self.has_bloom |= has_bloom;
+        let geometry = node.appearance().validate_geometry(rect, node.corners());
+        if geometry == Ok(false) { return; }
+        if geometry.is_err() {
+            if has_bloom {
+                let reason = if geometry == Err(crate::core::paint::FrostedGlassError::UnsupportedBloomOpacity) {
+                    Bloom::UnsupportedBodyOpacity
+                } else {
+                    Bloom::InvalidGeometry
+                };
+                self.bloom_refusal.get_or_insert((key, reason));
+            } else {
+                self.frosted_glass_refusal.get_or_insert((key, Refusal::InvalidGeometry));
+            }
             return;
         }
-        let mut ancestor=None;
-        for (i,entry) in self.clip_stack.iter().enumerate() {
-            let raw=entry.source_rect;
-            let radii=entry.rounded.map(|r|[r.tl,r.tr,r.bl,r.br]).unwrap_or([0.0;4]);
-            let positive=radii.iter().any(|v|*v>0.0);
-            if ![raw.x,raw.y,raw.width,raw.height,raw.x+raw.width,raw.y+raw.height]
-                .into_iter().all(|v|v.is_finite() && v.abs()<=1_048_576.0)
-                || radii.iter().any(|v|!v.is_finite() || *v<0.0)
-                || (positive && (raw.width<=0.0 || raw.height<=0.0
-                    || radii.iter().any(|v|*v>raw.width.min(raw.height)*0.5))) {
-                self.frosted_glass_refusal.get_or_insert((key,Refusal::InvalidClip{depth:i+1}));
+        let ancestor = match self.optical_ancestor(true) {
+            Ok(ancestor) => ancestor,
+            Err(reason) if has_bloom => {
+                self.bloom_refusal.get_or_insert((key, reason));
                 return;
             }
-            if positive {
-                if ancestor.is_some() {
-                    self.frosted_glass_refusal.get_or_insert((key,Refusal::UnsupportedClip{depth:i+1}));
-                    return;
-                }
-                ancestor=Some((raw,radii));
+            Err(reason) => {
+                self.frosted_glass_refusal.get_or_insert((key, match reason {
+                    Bloom::InvalidClip { depth } => Refusal::InvalidClip { depth },
+                    Bloom::UnsupportedClip { depth } => Refusal::UnsupportedClip { depth },
+                    _ => unreachable!("optical ancestor refusal"),
+                }));
+                return;
             }
+        };
+        if self.current_clip().is_some_and(|r| r.width <= 0.0 || r.height <= 0.0) {
+            if has_bloom { self.bloom_refusal.get_or_insert((key, Bloom::InvalidGeometry)); }
+            return;
         }
-        if self.current_clip().is_some_and(|r|r.width<=0.0 || r.height<=0.0) {return;}
-        self.frosted_glass_count=self.frosted_glass_count.saturating_add(1).min(17);
-        if self.frosted_glass_count>16 {return;}
-        let ordinal=self.frosted_glass_count as u64;
-        let clip_state=self.clip_state();
-        let order_key=self.next_order_key();
+        self.frosted_glass_count = self.frosted_glass_count.saturating_add(1).min(17);
+        if self.frosted_glass_count > 16 { return; }
+        let ordinal = self.frosted_glass_count as u64;
+        let clip_state = self.clip_state();
+        let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
-            key:DrawBatchKey::new(PipelineId::FrostedGlass,clip_state.hash,Some(ordinal),node.z_index()),
-            data:PrimitiveData::FrostedGlass {rect,corners:node.corners(),appearance:node.appearance().clone(),ancestor,ordinal,node_key:key},
-            clip_state,order_key,
+            key: DrawBatchKey::new(PipelineId::FrostedGlass, clip_state.hash, Some(ordinal), node.z_index()),
+            data: PrimitiveData::FrostedGlass {
+                rect, corners: node.corners(), appearance: node.appearance().clone(), ancestor, ordinal, node_key: key,
+            },
+            clip_state,
+            order_key,
         });
     }
 

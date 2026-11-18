@@ -1,5 +1,6 @@
 use super::{FrostedGlassCompileRefusal as Refusal, Occurrence};
 use crate::renderer::{
+    bloom::{BloomPlan, BloomStage, HDR_FORMAT},
     compiled_draw_plan::SurfaceDrawCommand,
     render_graph::{
         AttachmentDesc, AttachmentHandle, AttachmentSize, BufferDesc, BufferHandle, GraphError,
@@ -9,7 +10,7 @@ use crate::renderer::{
 };
 use std::{collections::HashMap, ops::Range};
 
-const SEGMENTS: [&str; 18] = [
+const SEGMENTS: [&str; 19] = [
     "frost_segment_0",
     "frost_segment_1",
     "frost_segment_2",
@@ -28,6 +29,7 @@ const SEGMENTS: [&str; 18] = [
     "frost_segment_15",
     "frost_segment_16",
     "frost_segment_17",
+    "frost_segment_18",
 ];
 const COPIES: [&str; 16] = [
     "frost_copy_0",
@@ -108,6 +110,7 @@ pub(super) enum PhysicalRole {
     Snapshot(usize),
     Horizontal(usize),
     Filtered(usize),
+    Bloom(usize),
     Terminal,
 }
 #[derive(Debug, Clone, Copy)]
@@ -116,6 +119,7 @@ pub(super) enum Filter {
     Vertical,
     Replace,
     Terminal,
+    Bloom(BloomStage),
 }
 
 /// CPU only. Each accumulator version has a distinct single writer; the full
@@ -124,6 +128,7 @@ pub(crate) struct FrostedSurfacePlan {
     pub topology: RenderGraphTopology,
     pub output: AttachmentHandle,
     pub occurrences: Vec<Occurrence>,
+    pub(crate) bloom: Option<BloomPlan>,
     pub(super) roles: HashMap<AttachmentHandle, PhysicalRole>,
     pub(super) groups: Vec<(BufferHandle, Filter, usize)>,
     pub size: (u32, u32),
@@ -161,6 +166,7 @@ impl FrostedSurfacePlan {
         draw_plan: &crate::renderer::draw_plan::DrawPlan<P>,
         commands: &[SurfaceDrawCommand],
         occurrences: Vec<Occurrence>,
+        bloom: Option<BloomPlan>,
         size: (u32, u32),
         format: wgpu::TextureFormat,
     ) -> Result<Self, Refusal> {
@@ -183,6 +189,11 @@ impl FrostedSurfacePlan {
                     limit_bytes: super::PLAN_BUDGET,
                 })?;
         }
+        if let Some(bloom) = &bloom {
+            bytes = bloom.bytes().and_then(|charge| bytes.checked_add(charge)).ok_or(
+                Refusal::ResourceBudget { required_bytes: u64::MAX, limit_bytes: super::PLAN_BUDGET },
+            )?;
+        }
         let mut b = RenderGraphBuilder::new();
         let mut roles = HashMap::new();
         let mut groups = Vec::new();
@@ -198,21 +209,24 @@ impl FrostedSurfacePlan {
                     if !scope.contains_z(c.z_index()) {
                         return None;
                     }
-                    let SurfaceDrawCommand::FrostedGlass { ordinal, .. } = c else {
-                        return None;
+                    let frost = match c {
+                        SurfaceDrawCommand::FrostedGlass { ordinal, .. } => {
+                            occurrences.iter().position(|o| o.ordinal == *ordinal)
+                        }
+                        _ => None,
                     };
-                    occurrences
-                        .iter()
-                        .position(|o| o.ordinal == *ordinal)
-                        .map(|n| (i, n))
+                    let blooms = bloom.as_ref().is_some_and(|b| b.command == i);
+                    (frost.is_some() || blooms).then_some((i, frost, blooms))
                 })
                 .collect();
-            for (end, index) in markers
+            for (at, index, blooms) in markers
                 .iter()
                 .copied()
-                .map(|(i, n)| (i, Some(n)))
-                .chain(std::iter::once((commands.len(), None)))
+                .chain(std::iter::once((commands.len(), None, false)))
             {
+                // An analytic source is drawn by the normal range. A Frosted
+                // source is instead completed by its replacement below.
+                let end = at + usize::from(blooms && index.is_none());
                 let out = attachment(&mut b, format, size);
                 roles.insert(out, PhysicalRole::Accumulator);
                 let first = version.is_none();
@@ -235,7 +249,7 @@ impl FrostedSurfacePlan {
                 previous = Some(b.add_pass(pass));
                 version = Some(out);
                 segment += 1;
-                let Some(n) = index else { break };
+                if let Some(n) = index {
                 let p = &occurrences[n].params;
                 let s = (p.snapshot[2], p.snapshot[3]);
                 let v = (p.filtered_domain[2], p.filtered_domain[3]);
@@ -268,6 +282,7 @@ impl FrostedSurfacePlan {
                             group: hgroup,
                             filter: Filter::Horizontal,
                             viewport: [0, 0, s.0, s.1],
+                            scissor: None,
                         }),
                     )
                     .read(ResourceRef::Attachment(snapshot))
@@ -285,6 +300,7 @@ impl FrostedSurfacePlan {
                             group: vgroup,
                             filter: Filter::Vertical,
                             viewport: [0, 0, v.0, v.1],
+                            scissor: None,
                         }),
                     )
                     .read(ResourceRef::Attachment(hx))
@@ -305,6 +321,7 @@ impl FrostedSurfacePlan {
                                 group: rgroup,
                                 filter: Filter::Replace,
                                 viewport: p.visible,
+                                 scissor: None,
                             }),
                         )
                         .read(ResourceRef::Attachment(snapshot))
@@ -316,7 +333,54 @@ impl FrostedSurfacePlan {
                     ),
                 );
                 version = Some(replaced);
-                start = end + 1;
+                }
+                if blooms {
+                    let selected = bloom.as_ref().expect("qualified Bloom marker");
+                    let regions = selected.regions();
+                    let mut input = None;
+                    let old = version.unwrap();
+                    for stage in BloomStage::ALL {
+                        let i = stage as usize;
+                        let composite = stage == BloomStage::Composite;
+                        let (output, viewport) = if composite {
+                            let output = attachment(&mut b, format, size);
+                            roles.insert(output, PhysicalRole::Accumulator);
+                            (output, selected.composite.output_roi)
+                        } else {
+                            let [_, _, w, h] = regions[i];
+                            let output = attachment(&mut b, HDR_FORMAT, (w, h));
+                            roles.insert(output, PhysicalRole::Bloom(i));
+                            (output, [0, 0, w, h])
+                        };
+                        let group = b.declare_buffer(BufferDesc {
+                            label: stage.name(),
+                            size: if stage == BloomStage::Source { selected.source_stride } else { stage.uniform_size() },
+                            usage: wgpu::BufferUsages::UNIFORM,
+                        });
+                        let filter = Filter::Bloom(stage);
+                        groups.push((group, filter, 0));
+                        let mut pass = RenderPassNode::new(stage.name(), Box::new(FilterPass {
+                            output, group, filter, viewport,
+                            scissor: composite.then_some(selected.scissor),
+                        }))
+                        .read(ResourceRef::Buffer(group))
+                        .write(ResourceRef::Attachment(output))
+                        .depends_on(previous.unwrap());
+                        if let Some(input) = input {
+                            pass = pass.read(ResourceRef::Attachment(input));
+                        }
+                        if composite {
+                            // The previous physical A is loaded as an attachment.
+                            // This dependency does not bind it as a shader input.
+                            pass = pass.read(ResourceRef::Attachment(old));
+                            version = Some(output);
+                        }
+                        previous = Some(b.add_pass(pass));
+                        input = Some(output);
+                    }
+                }
+                if at == commands.len() { break; }
+                start = at + 1;
             }
         }
         let output = attachment(&mut b, format, size);
@@ -331,6 +395,7 @@ impl FrostedSurfacePlan {
                     group,
                     filter: Filter::Terminal,
                     viewport: [0, 0, size.0, size.1],
+                    scissor: None,
                 }),
             )
             .read(ResourceRef::Attachment(version.unwrap()))
@@ -341,7 +406,7 @@ impl FrostedSurfacePlan {
         let topology = b.build(draw_plan).map_err(Refusal::Graph)?;
         // Every pass is in the unique dependency chain. Aliasing A never changes
         // graph writer identity or introduces a future-writer dependency cycle.
-        if topology.passes_in_order().count() != segment + occurrences.len() * 4 + 1 {
+        if topology.passes_in_order().count() != segment + (occurrences.len() + usize::from(bloom.is_some())) * 4 + 1 {
             return Err(Refusal::Graph(GraphError::DuplicatePassName {
                 name: "frost chain",
             }));
@@ -351,6 +416,7 @@ impl FrostedSurfacePlan {
             topology,
             output,
             occurrences,
+            bloom,
             roles,
             groups,
             size,
@@ -505,6 +571,7 @@ struct FilterPass {
     group: BufferHandle,
     filter: Filter,
     viewport: [u32; 4],
+    scissor: Option<[u32; 4]>,
 }
 impl PassExecutor for FilterPass {
     fn execute(&self, c: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
@@ -525,6 +592,9 @@ impl PassExecutor for FilterPass {
             Filter::Vertical => &r.pipelines.vertical,
             Filter::Replace => &r.pipelines.replace,
             Filter::Terminal => &r.pipelines.terminal,
+            Filter::Bloom(stage) => r.bloom.as_ref()
+                .ok_or(PassExecutionError::missing_buffer(c.pass_name, self.group))?
+                .get(stage),
         };
         let mut p = c.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(c.pass_name),
@@ -532,7 +602,7 @@ impl PassExecutor for FilterPass {
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: if matches!(self.filter, Filter::Replace) {
+                    load: if matches!(self.filter, Filter::Replace | Filter::Bloom(BloomStage::Composite)) {
                         wgpu::LoadOp::Load
                     } else {
                         wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
@@ -550,10 +620,12 @@ impl PassExecutor for FilterPass {
             c.render_resources.rect_globals_bind_group,
             &[c.draw_data.target.globals_offset],
         );
-        p.set_bind_group(1, group, &[]);
+        let offsets: &[u32] = if matches!(self.filter, Filter::Bloom(BloomStage::Source)) { &[0] } else { &[] };
+        p.set_bind_group(1, group, offsets);
         let v = self.viewport;
         p.set_viewport(v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32, 0.0, 1.0);
-        p.set_scissor_rect(v[0], v[1], v[2], v[3]);
+        let [x, y, w, h] = self.scissor.unwrap_or(v);
+        p.set_scissor_rect(x, y, w, h);
         p.draw(0..3, 0..1);
         Ok(())
     }

@@ -48,6 +48,11 @@ pub enum FrostedGlassBuildRefusal {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DrawPlanBuildError {
+    Bloom {
+        surface_id: SurfaceId,
+        node_key: Option<crate::core::scene_identity::SceneNodeKey>,
+        reason: crate::renderer::BloomBuildRefusal,
+    },
     FrostedGlass {
         surface_id:SurfaceId,
         node_key:Option<crate::core::scene_identity::SceneNodeKey>,
@@ -235,6 +240,9 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         current_frame,
                     );
                 }
+                let bloom = self.batcher.bloom_admission(surface_id, scale_factor).map_err(|(node_key, reason)| {
+                    DrawPlanBuildError::Bloom { surface_id, node_key, reason }
+                })?;
                 if let Some(refusal) = self.batcher.local_ambient_glow_refusal() {
                     return Err(DrawPlanBuildError::UnsupportedLocalAmbientGlowClip {
                         surface_id,
@@ -288,6 +296,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                 surface_data.insert(
                     surface_id,
                     SurfaceSceneData {
+                        bloom,
                         primitives,
                         path_draws: frame_batches.paths.clone(),
                         path_clips: frame_batches.path_clips.clone(),
@@ -304,6 +313,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                 surface_data.insert(
                     surface_id,
                     SurfaceSceneData {
+                        bloom: None,
                         primitives: Vec::new(),
                         path_draws: Vec::new(),
                         path_clips: Vec::new(),

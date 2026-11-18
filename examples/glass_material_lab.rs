@@ -9,7 +9,7 @@ use lab_framework::core::{
         AnalyticSurfaceLight, Color, ColorStop, FrostedGlassAppearance, GlassSurfaceOptics,
         GlassSurfaceOpticsParameters, GradientDef, GradientKind, RoundedCorners,
         SmokedGlassParameters, SurfaceAnalytic, SurfaceEmission, SurfaceEmissionParameters,
-        SurfaceGradient, SurfaceMicrograin, ThinFilmParams,
+        SurfaceBloom, SurfaceGradient, SurfaceMicrograin, ThinFilmParams,
     },
     widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
     widget_tree::{NodeId, OverflowMode, WidgetTree},
@@ -528,9 +528,10 @@ macro_rules! downcast {
 }
 const CROSSING_FACE: Size = Size::new(320.0, 160.0);
 const CROSSING_CAPTION: f32 = 32.0;
+const CROSSING_COMPARISON: Size = Size::new(864.0, 296.0);
 const THIN_FILM_COMPARISON: Size = Size::new(292.0, 104.0);
 const THIN_FILM_SWAP_CONTROL: Size = Size::new(132.0, 28.0);
-const STATUS_TOP: f32 = 704.0;
+const STATUS_TOP: f32 = 800.0;
 const CANVAS: Size = Size::new(888.0, STATUS_TOP + 840.0);
 
 /// Ordinary layout only. Background and surface keep separate retained fragments.
@@ -563,10 +564,10 @@ impl Widget for Canvas {
                 7 => RectF::new(0.0, 520.0, CANVAS.width, 116.0),
                 8 => RectF::new(0.0, STATUS_TOP, CANVAS.width, CANVAS.height - STATUS_TOP),
                 9 => RectF::new(
-                    CANVAS.width - CROSSING_FACE.width - 12.0,
+                    12.0,
                     496.0,
-                    CROSSING_FACE.width,
-                    CROSSING_FACE.height + CROSSING_CAPTION,
+                    CROSSING_COMPARISON.width,
+                    CROSSING_COMPARISON.height,
                 ),
                 10 => RectF::new(12.0, 496.0, THIN_FILM_COMPARISON.width, THIN_FILM_COMPARISON.height),
                 _ => unreachable!("unexpected glass lab canvas child"),
@@ -1079,6 +1080,7 @@ enum CrossingPlayback {
 struct CrossingReflections {
     id: WidgetInternalId,
     material: SurfaceAnalytic,
+    bloom_material: SurfaceAnalytic,
     playback: CrossingPlayback,
 }
 
@@ -1122,12 +1124,14 @@ pub(crate) fn neutral_smoked_glass() -> SurfaceAnalytic {
 
 impl CrossingReflections {
     fn new() -> Self {
-        let material = neutral_smoked_glass().with_glass_optics(Some(
-            crossing_optics(CROSSING_START).expect("HAL-393 first pair"),
-        ));
+        let optics = crossing_optics(CROSSING_START).expect("HAL-393 first pair");
+        let bloom = SurfaceBloom::try_new(8.0, 16.0, 1.0).expect("HAL-395 fixture Bloom");
+        let material = neutral_smoked_glass().with_glass_optics(Some(optics));
+        let bloom_material = material.clone().with_glass_optics(Some(optics.with_bloom(Some(bloom))));
         Self {
             id: WidgetInternalId::new(),
             material,
+            bloom_material,
             playback: CrossingPlayback::Pending,
         }
     }
@@ -1149,11 +1153,15 @@ impl CrossingReflections {
 
     fn face(rect: RectF) -> RectF {
         RectF::new(
-            rect.x,
+            rect.right() - CROSSING_FACE.width,
             rect.y + CROSSING_CAPTION,
             CROSSING_FACE.width,
             CROSSING_FACE.height,
         )
+    }
+
+    fn bloom_face(rect: RectF) -> RectF {
+        RectF::new(rect.x, rect.y + 160.0, CROSSING_FACE.width, 136.0)
     }
 }
 
@@ -1207,6 +1215,9 @@ impl Widget for CrossingReflections {
         if centers != self.optics().lights().map(AnalyticSurfaceLight::center_uv) {
             match crossing_optics(centers) {
                 Ok(optics) => {
+                    let bloom = self.bloom_material.glass_optics().and_then(GlassSurfaceOptics::bloom);
+                    self.bloom_material = self.bloom_material.clone()
+                        .with_glass_optics(Some(optics.with_bloom(bloom)));
                     self.material = self.material.clone().with_glass_optics(Some(optics));
                     cx.invalidate_paint();
                 }
@@ -1223,10 +1234,7 @@ impl Widget for CrossingReflections {
     }
 
     fn layout(&mut self, _: &mut LayoutContext, k: Constraints, _: &[NodeId]) -> LayoutResult {
-        LayoutResult::fit(k.constrain(Size::new(
-            CROSSING_FACE.width,
-            CROSSING_FACE.height + CROSSING_CAPTION,
-        )))
+        LayoutResult::fit(k.constrain(CROSSING_COMPARISON))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
@@ -1244,7 +1252,14 @@ impl Widget for CrossingReflections {
         } else {
             "Crossing reflections · 2.4 s"
         };
-        text(cx, label, rect.x, rect.y + 5.0, 16.0, Color::WHITE);
+        text(cx, label, Self::face(rect).x, rect.y + 5.0, 16.0, Color::WHITE);
+        let bloom = Self::bloom_face(rect);
+        if let Err(error) = cx.scene.push_analytic_surface(
+            bloom, RoundedCorners::uniform(12.0), &self.bloom_material, 41, None,
+        ) {
+            eprintln!("HAL-395 comparison surface refused: {error}");
+        }
+        text(cx, "Selective Bloom", bloom.x + 12.0, bloom.y + 9.0, 16.0, Color::WHITE);
     }
 }
 

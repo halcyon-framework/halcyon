@@ -1014,6 +1014,7 @@ pub enum AnalyticSurfaceError {
     InvalidRim,
     InvalidGeometry,
     UnsupportedPaintSink,
+    UnsupportedBloomOpacity,
 }
 impl fmt::Display for AnalyticSurfaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1232,6 +1233,51 @@ impl fmt::Display for GlassSurfaceOpticsError {
 }
 impl std::error::Error for GlassSurfaceOpticsError {}
 
+/// HAL395's checked local HDR extraction and SDR Bloom selection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceBloom {
+    gain: f32,
+    sigma_logical: f32,
+    mix: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceBloomError {
+    NonFiniteInput,
+    InvalidParameters,
+}
+
+impl fmt::Display for SurfaceBloomError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HAL395 surface Bloom refused: {self:?}")
+    }
+}
+
+impl std::error::Error for SurfaceBloomError {}
+
+impl SurfaceBloom {
+    pub fn try_new(gain: f32, sigma_logical: f32, mix: f32) -> Result<Self, SurfaceBloomError> {
+        if ![gain, sigma_logical, mix].into_iter().all(f32::is_finite) {
+            return Err(SurfaceBloomError::NonFiniteInput);
+        }
+        if !(0.0..=8.0).contains(&gain)
+            || !(sigma_logical == 0.0 || (1.0..=16.0).contains(&sigma_logical))
+            || !(0.0..=1.0).contains(&mix)
+        {
+            return Err(SurfaceBloomError::InvalidParameters);
+        }
+        Ok(Self { gain, sigma_logical, mix })
+    }
+
+    pub const fn gain(&self) -> f32 { self.gain }
+    pub const fn sigma_logical(&self) -> f32 { self.sigma_logical }
+    pub const fn mix(&self) -> f32 { self.mix }
+
+    fn is_effective(&self) -> bool {
+        self.gain > 0.0 && self.sigma_logical > 0.0 && self.mix > 0.0
+    }
+}
+
 /// Checked parameters for HAL394's angular thin-film RGB coating.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThinFilmParams {
@@ -1271,6 +1317,7 @@ pub struct GlassSurfaceOptics {
     reflection_tint: Color,
     rim_tint: Color,
     thin_film: Option<ThinFilmParams>,
+    bloom: Option<SurfaceBloom>,
 }
 impl GlassSurfaceOptics {
     pub fn try_new(
@@ -1300,7 +1347,7 @@ impl GlassSurfaceOptics {
             || (p.rim_strength > 0.0 && (p.bevel_width == 0.0 || p.bevel_slope == 0.0)) {
             return Err(GlassSurfaceOpticsError::InvalidParameters);
         }
-        Ok(Self { parameters, lights, reflection_tint, rim_tint, thin_film: None })
+        Ok(Self { parameters, lights, reflection_tint, rim_tint, thin_film: None, bloom: None })
     }
     /// Select a checked coating. Zero strength is identical to removing the film.
     pub fn try_with_thin_film(
@@ -1316,6 +1363,14 @@ impl GlassSurfaceOptics {
     pub const fn reflection_tint(&self) -> Color { self.reflection_tint }
     pub const fn rim_tint(&self) -> Color { self.rim_tint }
     pub const fn thin_film(&self) -> Option<ThinFilmParams> { self.thin_film }
+
+    /// Zero gain, radius or mix removes the optical selection.
+    pub fn with_bloom(mut self, bloom: Option<SurfaceBloom>) -> Self {
+        self.bloom = bloom.filter(SurfaceBloom::is_effective);
+        self
+    }
+
+    pub const fn bloom(&self) -> Option<SurfaceBloom> { self.bloom }
 
     pub(crate) fn is_effective(&self) -> bool {
         let p = self.parameters;
@@ -1512,6 +1567,10 @@ impl SurfaceAnalytic {
         rect: RectF,
         corners: RoundedCorners,
     ) -> Result<bool, AnalyticSurfaceError> {
+        let has_bloom = self.glass_optics.as_ref().and_then(GlassSurfaceOptics::bloom).is_some();
+        if has_bloom && self.parameters.opacity == 0.0 {
+            return Err(AnalyticSurfaceError::UnsupportedBloomOpacity);
+        }
         let values = [
             rect.x,
             rect.y,
@@ -1536,7 +1595,7 @@ impl SurfaceAnalytic {
         }
         if rect.width <= 0.0 || rect.height <= 0.0
             || (self.parameters.opacity == 0.0 && self.surface_emission.is_none()) {
-            return Ok(false);
+            return if has_bloom { Err(AnalyticSurfaceError::InvalidGeometry) } else { Ok(false) };
         }
         let half = rect.width.min(rect.height) * 0.5;
         if rect.width < 1.0
@@ -2594,6 +2653,7 @@ pub enum FrostedGlassError {
     InvalidOpacity,
     InvalidGeometry,
     UnsupportedPaintSink,
+    UnsupportedBloomOpacity,
 }
 impl std::fmt::Display for FrostedGlassError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2636,6 +2696,9 @@ impl FrostedGlassAppearance {
         if !(0.0..=1.0).contains(&coverage_opacity) {
             return Err(FrostedGlassError::InvalidOpacity);
         }
+        if coverage_opacity == 0.0 && optics.as_ref().and_then(GlassSurfaceOptics::bloom).is_some() {
+            return Err(FrostedGlassError::UnsupportedBloomOpacity);
+        }
         if refraction_logical != 0.0 && !optics.as_ref().is_some_and(|v| v.parameters.bevel_width > 0.0) {
             return Err(FrostedGlassError::InvalidOptics);
         }
@@ -2657,12 +2720,18 @@ impl FrostedGlassAppearance {
     pub(crate) fn validate_geometry(&self, rect:RectF, c:RoundedCorners)
         ->Result<bool,FrostedGlassError>
     {
+        let has_bloom = self.glass_optics.as_ref().and_then(GlassSurfaceOptics::bloom).is_some();
+        if has_bloom && self.coverage_opacity == 0.0 {
+            return Err(FrostedGlassError::UnsupportedBloomOpacity);
+        }
         let fields=[rect.x,rect.y,rect.width,rect.height,rect.x+rect.width,rect.y+rect.height];
         if !fields.into_iter().all(|v|v.is_finite() && v.abs()<=1_048_576.0)
             || ![c.tl,c.tr,c.bl,c.br].into_iter().all(|v|v.is_finite() && v>=0.0) {
             return Err(FrostedGlassError::InvalidGeometry);
         }
-        if rect.width<=0.0 || rect.height<=0.0 { return Ok(false); }
+        if rect.width<=0.0 || rect.height<=0.0 {
+            return if has_bloom { Err(FrostedGlassError::InvalidGeometry) } else { Ok(false) };
+        }
         let half=rect.width.min(rect.height)*0.5;
         if rect.width<1.0 || rect.height<1.0
             || self.glass_optics.as_ref().is_some_and(|v|v.parameters.bevel_width>half)
@@ -2677,7 +2746,7 @@ impl FrostedGlassAppearance {
             return Err(FrostedGlassError::InvalidGeometry);
         }
         if self.coverage_opacity==0.0 && self.surface_emission.is_none() {return Ok(false);}
-        Ok(self.sigma_logical!=0.0 || self.transmission!=1.0 || self.refraction_logical!=0.0
+        Ok(has_bloom || self.sigma_logical!=0.0 || self.transmission!=1.0 || self.refraction_logical!=0.0
             || self.glass_optics.as_ref().is_some_and(GlassSurfaceOptics::is_effective)
             || self.surface_emission.is_some())
     }

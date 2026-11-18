@@ -86,6 +86,31 @@ impl Comparison {
             milestone: 0,
         }
     }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn with_probe_bloom(mut self) -> Self {
+        use halcyon::core::paint::{GlassSurfaceOptics, GlassSurfaceOpticsParameters, SurfaceBloom};
+
+        let lights = [
+            Color::from_linear(1.0, 0.25, 0.10, 1.0),
+            Color::from_linear(0.08, 0.35, 1.0, 1.0),
+        ].map(|color| {
+            AnalyticSurfaceLight::try_new(
+                [0.0, 0.0, 1.0], color, 0.40, Point::new(0.5, 0.5),
+                Point::new(0.2, 0.25), Point::new(1.0, 0.0),
+            ).expect("checked browser Bloom source")
+        });
+        let optics = GlassSurfaceOptics::try_new(
+            GlassSurfaceOpticsParameters {
+                bevel_width: 1.75, bevel_slope: 0.94, roughness: 0.28,
+                normal_reflectance: 0.5, reflection_strength: 1.0, rim_strength: 0.0, rim_falloff: 1.5,
+            }, lights, Color::WHITE, Color::WHITE,
+        ).expect("checked browser coating")
+            .with_bloom(Some(SurfaceBloom::try_new(8.0, 8.0, 1.0).expect("checked browser Bloom")));
+        self.frost = self.frost.try_with_optics(Some(optics), 0.0, 1.0)
+            .expect("browser Frosted and Bloom uses positive opacity");
+        self
+    }
 }
 impl WidgetDowncast for Comparison {
     fn as_any(&self) -> &dyn std::any::Any {
@@ -234,12 +259,17 @@ impl Widget for Comparison {
                 30,
             );
             c.scene.end_clip();
+            let frosted_label = if self.frost.glass_optics().and_then(|optics| optics.bloom()).is_some() {
+                "FROSTED + BLOOM"
+            } else {
+                "FROSTED / sigma 7"
+            };
             text(
                 c,
                 [
                     "SMOKED / no blur",
                     "SIGMA ZERO / identity",
-                    "FROSTED / sigma 7",
+                    frosted_label,
                 ][i],
                 face.x,
                 face.y - 35.0,

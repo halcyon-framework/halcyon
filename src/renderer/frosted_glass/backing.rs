@@ -308,6 +308,7 @@ impl FrostedPipelines {
 /// Frozen Compile bindings, exposed only to constrained pass execution.
 pub(crate) struct FrostedPassResources {
     pub pipelines: Arc<FrostedPipelines>,
+    pub bloom: Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
     pub textures: HashMap<AttachmentHandle, wgpu::Texture>,
     pub views: HashMap<AttachmentHandle, wgpu::TextureView>,
     pub uniforms: HashMap<BufferHandle, wgpu::Buffer>,
@@ -324,6 +325,9 @@ struct Backing {
     occurrence_groups: Vec<[wgpu::BindGroup; 3]>,
     terminal_group: wgpu::BindGroup,
     uniforms: Vec<wgpu::Buffer>,
+    pipelines: Arc<FrostedPipelines>,
+    bloom_pipelines: Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
+    bloom: Option<crate::renderer::bloom::pipelines::BloomBacking>,
     frozen: Option<FrostedPassResources>,
     // This allocation may be used only after its own error scope completes.
     qualification: Arc<AtomicU8>,
@@ -336,17 +340,27 @@ struct Key {
     size: (u32, u32),
     format: wgpu::TextureFormat,
     rois: Vec<([u32; 2], [u32; 2])>,
+    bloom: Option<[(u32, u32); 3]>,
 }
 #[derive(Default)]
 pub(crate) struct FrostPool {
     entries: Vec<Backing>,
     prepared: HashMap<SurfaceId, usize>,
     pipelines: Option<Arc<FrostedPipelines>>,
+    bloom_pipelines: Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
     pipeline_fault: Arc<std::sync::atomic::AtomicBool>,
     pub allocations: u64,
 }
 impl FrostPool {
     pub fn begin_preparation(&mut self) {
+        // A superseded browser scope cannot qualify new bindings for another
+        // generation. Ready entries retain the pipelines that built their groups.
+        if self.prepared.values().any(|&index|
+            self.entries[index].qualification.load(Ordering::Acquire) == SCOPE_PENDING
+        ) {
+            self.pipelines = None;
+            self.bloom_pipelines = None;
+        }
         for &index in self.prepared.values() {
             let _ = self.entries[index].state.compare_exchange(
                 PREPARED,
@@ -361,10 +375,11 @@ impl FrostPool {
     pub fn maintain(&mut self) {
         if self.pipeline_fault.swap(false, Ordering::AcqRel) {
             self.pipelines = None;
+            self.bloom_pipelines = None;
         }
         for b in &mut self.entries {
             let state = b.state.load(Ordering::Acquire);
-            if state == COMPLETE || state == CANCELLED {
+            if state == COMPLETE || (state == CANCELLED && b.qualification.load(Ordering::Acquire) != SCOPE_PENDING) {
                 b.frozen = None;
                 b.state.store(FREE, Ordering::Release);
             }
@@ -380,6 +395,10 @@ impl FrostPool {
             result[entry.state.load(Ordering::Acquire) as usize] += 1;
         }
         result
+    }
+    #[cfg(test)]
+    pub(crate) fn bloom_textures(&self, surface: SurfaceId) -> Option<[wgpu::Texture; 3]> {
+        self.entries[*self.prepared.get(&surface)?].bloom.as_ref().map(|b| b.textures.clone())
     }
     pub fn retire_surface(&mut self, surface: SurfaceId) {
         if let Some(index) = self.prepared.remove(&surface) {
@@ -407,6 +426,7 @@ impl FrostPool {
         let result = self.prepare_inner(device, queue, globals, surface, plan, preparation);
         if pollster::block_on(device.pop_error_scope()).is_some() {
             self.pipelines = None;
+            self.bloom_pipelines = None;
             if let Some(&index) = self.prepared.get(&surface) {
                 self.entries[index].qualification.store(SCOPE_OOM, Ordering::Release);
             }
@@ -426,6 +446,8 @@ impl FrostPool {
         plan: &FrostedSurfacePlan,
         _preparation: Option<&super::RendererPreparationIdentity>,
     ) -> Result<(), RendererCompileError> {
+        use crate::renderer::bloom::pipelines::{BloomBacking, BloomPipelines};
+        use crate::renderer::BloomCompileRefusal;
         let key = Key {
             size: plan.size,
             format: plan.format,
@@ -439,13 +461,18 @@ impl FrostPool {
                     )
                 })
                 .collect(),
+            bloom: plan.bloom.as_ref().map(|b| b.regions().map(|[_, _, w, h]| (w, h))),
         };
         let limit = device.limits();
         if plan.size.0 > limit.max_texture_dimension_2d
             || plan.size.1 > limit.max_texture_dimension_2d
             || (limit.max_uniform_buffer_binding_size as usize) < std::mem::size_of::<super::FrostedGlassParams>()
         {
-            return Err(super::error(surface, None, Refusal::InvalidTarget));
+            return Err(if let Some(bloom) = &plan.bloom {
+                RendererCompileError::Bloom { surface_id: surface, node_key: bloom.node_key, reason: BloomCompileRefusal::InvalidTarget }
+            } else {
+                super::error(surface, None, Refusal::InvalidTarget)
+            });
         }
         self.maintain();
         let matching = self
@@ -479,14 +506,16 @@ impl FrostPool {
                 .checked_add(plan.bytes)
                 .is_none_or(|v| v > super::RESIDENT_BUDGET)
             {
-                return Err(super::error(
-                    surface,
-                    None,
-                    Refusal::ResourceBudget {
-                        required_bytes: self.resident_bytes().saturating_add(plan.bytes),
-                        limit_bytes: super::RESIDENT_BUDGET,
-                    },
-                ));
+                let required_bytes = self.resident_bytes().saturating_add(plan.bytes);
+                let limit_bytes = super::RESIDENT_BUDGET;
+                return Err(if let Some(bloom) = &plan.bloom {
+                    RendererCompileError::Bloom {
+                        surface_id: surface, node_key: bloom.node_key,
+                        reason: BloomCompileRefusal::ResourceBudget { required_bytes, limit_bytes },
+                    }
+                } else {
+                    super::error(surface, None, Refusal::ResourceBudget { required_bytes, limit_bytes })
+                });
             }
             #[cfg(target_arch = "wasm32")]
             device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -565,7 +594,7 @@ impl FrostPool {
                     ]
                 })
                 .collect();
-            let pipelines = self.pipelines.as_ref().unwrap();
+            let pipelines = self.pipelines.as_ref().unwrap().clone();
             let occurrence_groups = occurrence_views
                 .iter()
                 .enumerate()
@@ -583,6 +612,13 @@ impl FrostPool {
                 &accumulator_view,
                 &accumulator_view,
             );
+            let bloom_pipelines = plan.bloom.as_ref().map(|_| {
+                self.bloom_pipelines.get_or_insert_with(|| {
+                    Arc::new(BloomPipelines::new(device, globals, plan.format))
+                }).clone()
+            });
+            let bloom = plan.bloom.as_ref().zip(bloom_pipelines.as_deref())
+                .map(|(plan, pipelines)| BloomBacking::new(device, pipelines, plan, &texture));
             let qualification = Arc::new(AtomicU8::new(SCOPE_READY));
             #[cfg(target_arch = "wasm32")]
             {
@@ -614,15 +650,20 @@ impl FrostPool {
                 occurrence_groups,
                 terminal_group,
                 uniforms,
+                pipelines,
+                bloom_pipelines,
+                bloom,
                 frozen: None,
                 qualification,
             });
             self.allocations += 1;
             self.entries.len() - 1
         };
-        let pipelines = self.pipelines.as_ref().unwrap().clone();
         let b = &mut self.entries[index];
         b.state = Arc::new(AtomicU8::new(PREPARED));
+        if let Some(bloom) = &plan.bloom {
+            b.bloom.as_ref().expect("matched Bloom backing").write(queue, bloom);
+        }
         for (i, o) in plan.occurrences.iter().enumerate() {
             queue.write_buffer(&b.uniforms[i], 0, bytemuck::bytes_of(&o.params));
         }
@@ -639,6 +680,10 @@ impl FrostPool {
                 PhysicalRole::Snapshot(i) => (&b.occurrences[i][0], &b.occurrence_views[i][0]),
                 PhysicalRole::Horizontal(i) => (&b.occurrences[i][1], &b.occurrence_views[i][1]),
                 PhysicalRole::Filtered(i) => (&b.occurrences[i][2], &b.occurrence_views[i][2]),
+                PhysicalRole::Bloom(i) => {
+                    let bloom = b.bloom.as_ref().expect("matched Bloom backing");
+                    (&bloom.textures[i], &bloom.views[i])
+                }
                 PhysicalRole::Terminal => continue,
             };
             textures.insert(handle, texture.clone());
@@ -652,12 +697,17 @@ impl FrostPool {
                 Filter::Vertical => (&b.uniforms[i], &b.occurrence_groups[i][1]),
                 Filter::Replace => (&b.uniforms[i], &b.occurrence_groups[i][2]),
                 Filter::Terminal => (b.uniforms.last().unwrap(), &b.terminal_group),
+                Filter::Bloom(stage) => {
+                    let bloom = b.bloom.as_ref().expect("matched Bloom backing");
+                    (&bloom.uniforms[stage as usize], &bloom.groups[stage as usize])
+                }
             };
             uniforms.insert(handle, uniform.clone());
             groups.insert(handle, group.clone());
         }
         b.frozen = Some(FrostedPassResources {
-            pipelines,
+            pipelines: b.pipelines.clone(),
+            bloom: b.bloom_pipelines.clone(),
             textures,
             views,
             uniforms,
@@ -683,6 +733,7 @@ impl FrostPool {
         resources.buffers.extend(frozen.uniforms.clone());
         resources.frosted = Some(FrostedPassResources {
             pipelines: frozen.pipelines.clone(),
+            bloom: frozen.bloom.clone(),
             textures: frozen.textures.clone(),
             views: frozen.views.clone(),
             uniforms: frozen.uniforms.clone(),

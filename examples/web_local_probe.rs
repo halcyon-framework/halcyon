@@ -82,8 +82,10 @@ impl Screen for LocalProbe {
             None,
             5,
         );
-        cx.tree
-            .add_child(glass, Box::new(frosted_glass::Comparison::new()), None, 0);
+        let comparison = frosted_glass::Comparison::new();
+        #[cfg(target_arch = "wasm32")]
+        let comparison = comparison.with_probe_bloom();
+        cx.tree.add_child(glass, Box::new(comparison), None, 0);
         let order = cx.tree.children(root).to_vec();
         cx.tree.set_control_subtree_order(
             root, &order, ControlSubtreePlacement::Main { z_index: 0 },

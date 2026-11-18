@@ -214,6 +214,9 @@ impl WgpuRenderer {
     ) -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         for record in bindings.recorded(self.frame_counter()) {
             if !surfaces.is_none_or(|ids|ids.contains(&record.surface)) {continue;}
+            if let Some(bloom) = frame.plan.surface_data.get(&record.surface).and_then(|scene| scene.bloom.as_ref()) {
+                return Err(bloom.error(crate::renderer::BloomCompileRefusal::UnsupportedCompanionGraph));
+            }
             let Some(size)=self.multi_targets.configured_size_px(record.surface) else {continue};
             if !self.multi_targets.has_active_extent(record.surface) {continue;}
             let Some(scale)=self.multi_targets.scale_factor(record.surface) else {continue};

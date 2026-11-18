@@ -1,5 +1,7 @@
 mod authority_firewall_guard;
 pub mod batcher;
+pub(crate) mod bloom;
+pub use bloom::{BloomBuildRefusal, BloomCompileRefusal};
 pub mod compiled_draw_plan;
 pub mod custom_render_pass;
 pub mod custom_render_prepare;
