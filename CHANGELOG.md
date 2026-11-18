@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Keyboard-only Button focus cue** — Let a Button keep normal pointer focus and activation while showing its navigation outline after keyboard navigation or activation.
+
 - **ChampagneV4 hover continuity** — Keep one admitted four-state gold face and its dark caption through hover and press changes. Match the independent focus outline to the face's radius of 8 logical pixels.
 
 - **Mounted text after scale changes** — Refresh paragraph layout, source ink and retained paint when the shaping scale changes at equal logical bounds. Keep auxiliary output scales independent of the primary tree's shaping input.

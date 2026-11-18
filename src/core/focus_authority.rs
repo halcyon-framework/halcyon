@@ -163,8 +163,8 @@ impl PreparedFocusState<'_> {
             "focus commit capability changed after preparation"
         );
         self.manager.focus_domains = self.focus_domains;
-        self.manager.active_focus_domain = self.active_focus_domain;
-        self.manager.focused = self.focused;
+        self.manager
+            .commit_focus_domain(self.active_focus_domain, self.focused);
         self.manager.restoration_stack = self.restoration_stack;
         self.manager.next_restoration_generation = self.next_restoration_generation;
     }
@@ -970,8 +970,7 @@ impl FocusResolver {
             "focus restoration stack changed after complete retirement preparation"
         );
         manager.focus_domains.clear();
-        manager.active_focus_domain = None;
-        manager.focused = None;
+        manager.commit_focus_domain(None, None);
         manager.restoration_stack.clear();
         manager.next_restoration_generation = prepared.next_restoration_generation;
     }

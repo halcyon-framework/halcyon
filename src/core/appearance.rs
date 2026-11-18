@@ -414,6 +414,7 @@ pub struct FrameworkAppearanceFacts {
     pub(crate) interaction_domain_active: bool,
     pub(crate) focused: bool,
     pub(crate) navigation_cue_eligible: bool,
+    keyboard_focus_cue: bool,
     pub(crate) keyboard_captured: bool,
     pub(crate) pointer_captured: bool,
     pub(crate) scroll_captured: bool,
@@ -475,6 +476,7 @@ impl FrameworkAppearanceFacts {
             interaction_domain_active: true,
             focused,
             navigation_cue_eligible: true,
+            keyboard_focus_cue: false,
             keyboard_captured,
             pointer_captured,
             scroll_captured,
@@ -495,6 +497,7 @@ pub(crate) struct FrameworkAppearanceSnapshot {
     focused_owner: Option<TreeWidgetId>,
     keyboard_mode: KeyboardAuthorityMode,
     navigation_cue_eligible: bool,
+    keyboard_focus_cue: bool,
     pointer_capture_owners: Vec<TreeWidgetId>,
     scroll_capture_owner: Option<TreeWidgetId>,
 }
@@ -534,6 +537,7 @@ impl FrameworkAppearanceSnapshot {
             keyboard_mode: state.keyboard_mode,
             navigation_cue_eligible: state.ui_interaction_policy()
                 == crate::core::event::UiInteractionPolicy::NavigationAndCapture,
+            keyboard_focus_cue: state.focus_manager.keyboard_focus_cue(tree),
             pointer_capture_owners,
             scroll_capture_owner: state
                 .scroll_capture_owner
@@ -566,6 +570,7 @@ impl FrameworkAppearanceSnapshot {
                 == Some(self.interaction_domain),
             focused,
             navigation_cue_eligible: self.navigation_cue_eligible,
+            keyboard_focus_cue: focused && self.keyboard_focus_cue,
             keyboard_captured: focused && self.keyboard_mode == KeyboardAuthorityMode::Capture,
             pointer_captured: active && self.pointer_capture_owners.contains(&owner),
             scroll_captured: active && self.scroll_capture_owner == Some(owner),
@@ -604,6 +609,16 @@ pub struct ProductSelectionFact {
     pub selected: bool,
 }
 
+/// Per-Button presentation of the navigation focus cue.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FocusCueModality {
+    /// Show the cue whenever navigation focus is eligible.
+    #[default]
+    Default,
+    /// Require accepted keyboard navigation or activation for the current focus owner.
+    KeyboardOnly,
+}
+
 /// Immutable resolution input copied from separate owners for one request.
 /// This is neither persistent interaction/presentation state nor a reducer;
 /// resolved values retain it only as read-only provenance.
@@ -612,6 +627,7 @@ pub struct AppearanceResolutionInput {
     framework: FrameworkAppearanceFacts,
     button: ButtonAppearanceFacts,
     selection: Option<ProductSelectionFact>,
+    focus_cue_modality: FocusCueModality,
 }
 
 impl AppearanceResolutionInput {
@@ -624,7 +640,13 @@ impl AppearanceResolutionInput {
             framework,
             button,
             selection,
+            focus_cue_modality: FocusCueModality::Default,
         }
+    }
+
+    pub(crate) fn with_focus_cue_modality(mut self, modality: FocusCueModality) -> Self {
+        self.focus_cue_modality = modality;
+        self
     }
 
     pub fn framework(&self) -> FrameworkAppearanceFacts {
@@ -1349,7 +1371,11 @@ fn resolve_values(
             optional_absences.push(role);
         }
     }
-    if request.input.framework.focus_cue_visible() {
+    let framework = request.input.framework;
+    let modality_allows_cue = request.input.focus_cue_modality == FocusCueModality::Default
+        || framework.keyboard_focus_cue
+        || framework.keyboard_captured;
+    if framework.focus_cue_visible() && modality_allows_cue {
         composition.push(AppearanceLayer {
             role: AppearanceRole::FocusCue,
             primitive: AppearancePrimitive::Stroke(focus),

@@ -10,8 +10,9 @@ use crate::core::appearance::{
     AppearancePrimitive, AppearanceProblem, AppearanceResolutionInput, AppearanceRole,
     AppearanceSelector, AppearanceSurface, AppearanceValueResolution,
     ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition,
-    ButtonAppearanceFacts, ButtonAppearanceMetrics, ButtonInstanceAppearance, PreparedButtonStyle,
-    ProductSelectionFact, ResolvedButtonAppearance, UnresolvedAppearance, UnresolvedButtonStyle,
+    ButtonAppearanceFacts, ButtonAppearanceMetrics, ButtonInstanceAppearance, FocusCueModality,
+    PreparedButtonStyle, ProductSelectionFact, ResolvedButtonAppearance, UnresolvedAppearance,
+    UnresolvedButtonStyle,
 };
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{
@@ -394,6 +395,7 @@ pub struct Button {
     pending_hover_animation: Option<(Animation<f32>, bool)>,
     pending_pressed_animation: Option<(Animation<f32>, bool)>,
     requested_appearance: Option<(PreparedButtonStyle, Option<ProductSelectionFact>)>,
+    focus_cue_modality: FocusCueModality,
     sdf_request: ButtonSdfRequestState,
     appearance_pending: bool,
     /// Padding published before layout, with no interaction facts.
@@ -442,6 +444,13 @@ impl Button {
 
     pub fn with_caption_alignment(mut self, alignment: TextAlign) -> Self {
         self.caption_alignment = alignment;
+        self
+    }
+
+    /// Select how this Button shows its navigation focus cue.
+    /// Pointer and keyboard activation still use the normal focus lifecycle.
+    pub fn with_focus_cue_modality(mut self, modality: FocusCueModality) -> Self {
+        self.focus_cue_modality = modality;
         self
     }
 
@@ -511,6 +520,7 @@ impl Button {
             pending_hover_animation: None,
             pending_pressed_animation: None,
             requested_appearance: None,
+            focus_cue_modality: FocusCueModality::Default,
             sdf_request: ButtonSdfRequestState::default(),
             appearance_pending: true,
             appearance_metrics: None,
@@ -547,6 +557,7 @@ impl Button {
             pending_hover_animation: None,
             pending_pressed_animation: None,
             requested_appearance: None,
+            focus_cue_modality: FocusCueModality::Default,
             sdf_request: ButtonSdfRequestState::default(),
             appearance_pending: true,
             appearance_metrics: None,
@@ -966,7 +977,8 @@ impl Widget for Button {
                     .as_ref()
                     .and_then(|(_, selection)| *selection);
                 let input =
-                    AppearanceResolutionInput::new(framework, self.appearance_facts(), selection);
+                    AppearanceResolutionInput::new(framework, self.appearance_facts(), selection)
+                        .with_focus_cue_modality(self.focus_cue_modality);
                 match style.resolve(input) {
                     AppearanceValueResolution::Resolved(value) => Ok(value),
                     AppearanceValueResolution::Unresolved(failure) => {

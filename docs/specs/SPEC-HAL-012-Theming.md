@@ -450,6 +450,11 @@ Under the paired SPEC-HAL-328 amendment, a selected skin MAY modulate existing p
 
 SPEC-HAL-328 remains the sole policy boundary for truthful focus/capture projection. The framework supplies authoritative domain-qualified ownership/mode facts and lifecycle transitions; the component supplies only its already-authorized internal target and geometry. The selected skin supplies visual values and composition, not ownership.
 
+`Button::with_focus_cue_modality(FocusCueModality::KeyboardOnly)` applies the
+per-Button navigation cue rule from HAL-328 §12.4. Resolution uses the current
+framework keyboard qualification with the same admitted stroke and geometry.
+The default Button continues to show the cue whenever navigation focus is eligible.
+
 The complete effect is one coordinated projection through the component's declared paint path, optionally using shared helpers. The framework MUST NOT append an independent default indicator over that complete projection. Multiple primitives are not multiple semantic owners.
 
 The current focused owner MUST remain visibly identifiable where 328 requires indication, and current capture MUST remain distinguishable from focus-only indication. Simultaneous error, hover, press or selection cannot suppress those guarantees. Required labeled-control enclosure covers indicator, label and gap subject to 208 INV-D3 and 328, including JC's 2026-10-24 default-selector exception.

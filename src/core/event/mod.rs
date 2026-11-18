@@ -8,7 +8,7 @@ use crate::core::relative_pointer::{
     PointerMotionPolicy, RelativeLogicalDelta, RelativePointerLeaseId,
     RelativePointerNormalizationEpoch,
 };
-use crate::core::widget_tree::NodeId;
+use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -914,6 +914,7 @@ pub(crate) enum PointerRouteOrigin {
 #[derive(Debug)]
 pub struct FocusManager {
     pub(crate) focused: Option<TreeWidgetId>,
+    keyboard_focus_cue: Option<WidgetMountToken>,
     pub(crate) interaction_domain_id: InteractionDomainId,
     pub(crate) focus_domains: HashMap<FocusDomainId, FocusDomainRecord>,
     pub(crate) active_focus_domain: Option<FocusDomainId>,
@@ -940,6 +941,7 @@ impl FocusManager {
     pub(crate) fn new_for_domain(interaction_domain_id: InteractionDomainId) -> Self {
         Self {
             focused: None,
+            keyboard_focus_cue: None,
             interaction_domain_id,
             focus_domains: HashMap::new(),
             active_focus_domain: None,
@@ -957,11 +959,51 @@ impl FocusManager {
         self.focused
     }
 
+    pub(crate) fn focused_mount(&self, tree: &WidgetTree) -> Option<WidgetMountToken> {
+        tree.concrete_mount(self.focused?)
+    }
+
+    pub(crate) fn keyboard_focus_cue(&self, tree: &WidgetTree) -> bool {
+        self.keyboard_focus_cue.as_ref().is_some_and(|mount| {
+            self.is_focused(mount.owner()) && mount.is_live() && tree.owns_mount_tree(mount)
+        })
+    }
+
+    /// Input routing can change the cue without transferring semantic focus.
+    pub(crate) fn note_keyboard_focus_cue(&mut self, mount: Option<WidgetMountToken>) -> bool {
+        let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live())
+        else {
+            return false;
+        };
+        if self.keyboard_focus_cue.as_ref() == Some(&mount) {
+            return false;
+        }
+        self.keyboard_focus_cue = Some(mount);
+        true
+    }
+
+    pub(crate) fn clear_keyboard_focus_cue(&mut self) -> bool {
+        self.keyboard_focus_cue.take().is_some()
+    }
+
+    pub(crate) fn commit_focus_domain(
+        &mut self,
+        domain: Option<FocusDomainId>,
+        owner: Option<TreeWidgetId>,
+    ) {
+        if self.active_focus_domain != domain || self.focused != owner {
+            self.keyboard_focus_cue = None;
+        }
+        self.active_focus_domain = domain;
+        self.focused = owner;
+    }
+
     pub fn set_focus(&mut self, new_focus: Option<TreeWidgetId>) {
         if new_focus.is_some() {
             self.availability_cleared_focus = None;
         }
         self.focused = new_focus;
+        self.keyboard_focus_cue = None;
     }
 
     /// SPEC-HAL-038: Check if a specific widget is currently focused.
@@ -987,6 +1029,7 @@ impl FocusManager {
         } else {
             let old = self.focused;
             self.focused = Some(id);
+            self.keyboard_focus_cue = None;
             self.last_user_focused = Some(id);
             (old, Some(id))
         }
@@ -997,6 +1040,7 @@ impl FocusManager {
     /// Returns the previously focused widget ID (if any) so caller can handle lifecycle.
     /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
     pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
+        self.keyboard_focus_cue = None;
         self.focused.take()
     }
 
@@ -1147,7 +1191,7 @@ impl FocusManager {
         // If current focused widget is no longer in chain, clear focus
         if let Some(focused_id) = self.focused {
             if !self.focus_chain.contains(&focused_id) {
-                self.focused = None;
+                self.clear_focus();
             }
         }
     }

@@ -7093,14 +7093,32 @@ fn dispatch_engine_action(
                     // (ACTIVATE, ENTER_WIDGET, ESCAPE, etc.) consume
                     // here.
                     Some(id) if id.is_engine_action() && !id.is_spatial_navigation() => {
-                        event_router.handle_engine_action(
+                        use crate::runtime::actions::ActionId;
+
+                        let activating = !*repeat
+                            && matches!(id, ActionId::ACTIVATE | ActionId::ENTER_WIDGET);
+                        let activation_mount = if activating {
+                            domain_state.focus_manager.focused_mount(widget_tree)
+                        } else {
+                            None
+                        };
+                        let handled = event_router.handle_engine_action(
                             widget_tree,
                             id,
                             Some(active_root),
                             domain_state,
                             text_engine,
                             animation,
-                        )
+                        );
+                        if handled {
+                            let mount = if matches!(id, ActionId::FOCUS_NEXT | ActionId::FOCUS_PREV) {
+                                domain_state.focus_manager.focused_mount(widget_tree)
+                            } else {
+                                activation_mount
+                            };
+                            event_router.note_keyboard_focus_cue(mount, domain_state);
+                        }
+                        handled
                     }
                     _ => false,
                 }

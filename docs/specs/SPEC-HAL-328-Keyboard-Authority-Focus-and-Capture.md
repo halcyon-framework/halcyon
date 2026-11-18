@@ -951,6 +951,14 @@ Retained replacement and any existing culling/damage calculation MUST include ac
 
 **INV-FC-2:** When navigation cues are eligible, the current Navigation-mode focused widget MUST have a visible focus indication wherever its accepted contract requires indication. A composite's current internal target MUST be identifiable while the composite holds framework focus, subject to 208 INV-D3's 2026-10-24 default-selector exception for Checkbox, RadioButton/RadioGroup options and Switch. That exception requires no substitute navigation-focus ornament and does not equate selection with focus or change the actual internal target. PointerDriven suppresses navigation cues without falsifying focus.
 
+A Button may opt into `FocusCueModality::KeyboardOnly`. Its navigation cue also
+requires accepted keyboard focus navigation or activation for the same current
+mount in the active focus domain. An ordinary pointer focus assignment clears
+that qualification even when the owner stays focused. Programmatic focus
+acquisition supplies no keyboard qualification. Focus or domain retirement and
+mount replacement end the qualification. This per-Button projection leaves
+application policy, semantic focus, activation and required Capture indications intact.
+
 **INV-FC-3:** In Capture mode, the current keyboard-capture owner MUST have a visible indication distinguishable from that same owner's focus-only state. A skin may choose admitted color, width, material, intensity or decoration differences; the distinction is no longer restricted to one color and width modulation.
 
 An indication must remain effective on the actual content/background of the supported skin and through simultaneous error, hover, pressed or selected states. The only current-owner cue MUST NOT begin at invisible alpha, be deferred until an animation completes, or disappear at a pulse's minimum.

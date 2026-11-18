@@ -220,6 +220,203 @@ impl Fixture {
 }
 
 #[test]
+fn pointer_driven_button_keyboard_only_focus_cue_tracks_the_current_mount() {
+    use crate::core::appearance::{
+        AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy,
+        ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition,
+        FocusCueModality, ProductAppearanceOwner,
+    };
+    use crate::core::paint::{Color, LAYER_FOCUS};
+    use crate::core::scene::SceneNode;
+
+    let mut f = Fixture::new(UiInteractionPolicy::NavigationAndCapture);
+    let contract = ButtonAppearanceContract::standard();
+    let selector = contract.selectors()[0].clone();
+    let mut values = Theme::dark().button_appearance_values(&contract);
+    for paint in [
+        &mut values.resting,
+        &mut values.hovered,
+        &mut values.pressed,
+        &mut values.disabled,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        paint.radius = 6.0;
+    }
+    let gold = Color::from_hex(0xEBC597);
+    values.focus.as_mut().unwrap().color = gold;
+    let style = ButtonAppearanceConfiguration::new(
+        AppearanceConfigurationId {
+            owner: AppearanceConfigurationOwner::Product(ProductAppearanceOwner(42)),
+            generation: 1,
+        },
+        contract,
+        vec![ButtonAppearanceDefinition {
+            selector: selector.clone(),
+            values,
+        }],
+        vec![],
+    )
+    .unwrap()
+    .prepare_style(selector, AppearanceFallbackPolicy::Reject)
+    .unwrap();
+    let clicks = Rc::clone(&f.clicks);
+    let logo = || {
+        let clicks = Rc::clone(&clicks);
+        let mut button = Button::with_text("Home")
+            .with_focus_cue_modality(FocusCueModality::KeyboardOnly)
+            .on_click(move || clicks.set(clicks.get() + 1));
+        button.set_appearance(style.clone(), None).unwrap();
+        Box::new(button)
+    };
+    f.tree.replace_widget_only(f.nodes[0], logo());
+    f.frame();
+    let owner = f.owner(0);
+    let rect = f.tree.get_absolute_paint_rect(f.nodes[0]).unwrap();
+    let cue = |f: &Fixture, node| {
+        f.retained
+            .local_fragment(f.owner(node))
+            .unwrap()
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::BorderRect(ring) if ring.z_index == LAYER_FOCUS + 1 => {
+                    Some((ring.rect, ring.radius, ring.border_color))
+                }
+                _ => None,
+            })
+    };
+    let gold_ring = Some((rect, 6.0, gold.into()));
+    let key = |f: &mut Fixture, key_code, physical_key, state, shift| {
+        f.raw(RawInputEvent::Key {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code,
+            physical_key,
+            reservation: None,
+            state,
+            repeat: false,
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
+        });
+    };
+    let tab = |f: &mut Fixture, shift| {
+        for state in [KeyState::Down, KeyState::Up] {
+            key(f, KeyCode::Tab, PhysicalKeyCode::Tab, state, shift);
+        }
+        f.frame();
+    };
+    let off = Point::new(480.0, 480.0);
+    let leave = |f: &mut Fixture| {
+        f.raw(RawInputEvent::PointerMoved {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            device: PointerDevice::Mouse,
+            position: off,
+            delta: (400.0, 400.0),
+        });
+    };
+
+    tab(&mut f, false);
+    assert!(f.facts(0).focused());
+    assert_eq!(cue(&f, 0), gold_ring);
+    f.click(0);
+    leave(&mut f);
+    f.frame();
+    assert_eq!(clicks.get(), 1);
+    assert!(f.facts(0).focused());
+    assert!(!f.facts(0).pointer_captured());
+    assert_eq!(cue(&f, 0), None);
+
+    tab(&mut f, false);
+    assert!(f.facts(1).focused());
+    f.click(1);
+    f.frame();
+    assert!(
+        cue(&f, 1).is_some(),
+        "default Button cue still shows after a click"
+    );
+    tab(&mut f, true);
+    assert!(f.facts(0).focused());
+    assert_eq!(cue(&f, 0), gold_ring);
+
+    f.button_event(0, RawButtonState::Pressed);
+    leave(&mut f);
+    f.raw(RawInputEvent::PointerButton {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        state: RawButtonState::Released,
+        position: off,
+    });
+    f.frame();
+    assert_eq!(clicks.get(), 1, "release outside cancels activation");
+    assert!(f.facts(0).focused());
+    assert!(!f.facts(0).pointer_captured());
+    assert_eq!(cue(&f, 0), None);
+
+    for (code, physical) in [
+        (KeyCode::Enter, PhysicalKeyCode::Enter),
+        (KeyCode::Space, PhysicalKeyCode::Space),
+    ] {
+        assert_eq!(cue(&f, 0), None);
+        let before = clicks.get();
+        key(&mut f, code, physical, KeyState::Down, false);
+        f.frame();
+        assert_eq!(clicks.get(), before);
+        assert_eq!(f.owner(0), owner);
+        assert_eq!(
+            cue(&f, 0),
+            gold_ring,
+            "keyboard cue appears on the same focused owner"
+        );
+        key(&mut f, code, physical, KeyState::Up, false);
+        f.frame();
+        assert_eq!(clicks.get(), before + 1);
+        assert_eq!(cue(&f, 0), gold_ring);
+        if code == KeyCode::Enter {
+            f.click(0);
+            leave(&mut f);
+            f.frame();
+        }
+    }
+
+    // Replacing the concrete mount retains the logical owner and focus.
+    f.tree.replace_widget_only(f.nodes[0], logo());
+    f.frame();
+    assert_eq!(f.owner(0), owner);
+    assert!(f.facts(0).focused());
+    assert_eq!(cue(&f, 0), None, "the new mount cannot inherit the old cue");
+    tab(&mut f, false);
+    tab(&mut f, true);
+    assert_eq!(cue(&f, 0), gold_ring);
+    for active in [false, true] {
+        crate::core::app::handle_window_focus_changed(
+            &mut f.domains,
+            &mut f.router,
+            &mut f.tree,
+            WindowId::PRIMARY,
+            active,
+            &mut f.text,
+        );
+        f.frame();
+        assert_eq!(cue(&f, 0), None);
+    }
+    f.router
+        .request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+    f.frame();
+    assert!(f.facts(0).focused());
+    assert_eq!(
+        cue(&f, 0),
+        None,
+        "programmatic focus has no keyboard provenance"
+    );
+}
+
+#[test]
 fn pointer_driven_button_pointer_lifecycle_and_keyboard_boundary() {
     let mut fixture = Fixture::new(UiInteractionPolicy::PointerDriven);
     let rect = fixture

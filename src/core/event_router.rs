@@ -32,7 +32,7 @@ use crate::core::relative_pointer::{
 use crate::core::relative_pointer_authority::{
     RelativePointerAdmissionFacts, RelativePointerHardCaptureFacts,
 };
-use crate::core::widget_tree::{NodeId, WidgetTree};
+use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
 
@@ -3606,6 +3606,15 @@ impl EventRouter {
         self.request_focus_with_text_engine(tree, widget_id, domain_state, None);
     }
 
+    pub(crate) fn note_keyboard_focus_cue(
+        &mut self,
+        mount: Option<WidgetMountToken>,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        self.continuous_frames_requested |=
+            domain_state.focus_manager.note_keyboard_focus_cue(mount);
+    }
+
     pub(crate) fn request_focus_with_text_engine(
         &mut self,
         tree: &mut WidgetTree,
@@ -5912,6 +5921,10 @@ impl EventRouter {
                             domain_state,
                             Some(text_engine),
                         );
+                        if domain_state.focus_manager.is_focused(widget_id) {
+                            self.continuous_frames_requested |=
+                                domain_state.focus_manager.clear_keyboard_focus_cue();
+                        }
                     }
                 }
 
@@ -6826,6 +6839,12 @@ impl EventRouter {
                 // SPEC-HAL-107: If there's a focused widget, dispatch to it first.
                 // If it handles the key, skip all fallback logic.
                 if let Some(focused_id) = domain_state.focus_manager.focused() {
+                    let activation_mount =
+                        if !repeat && matches!(translated_key, KeyCode::Enter | KeyCode::Space) {
+                            tree.concrete_mount(focused_id)
+                        } else {
+                            None
+                        };
                     let handled = self.dispatch_to_widget(
                         tree,
                         focused_id,
@@ -6836,6 +6855,7 @@ impl EventRouter {
                         None,
                     );
                     if handled {
+                        self.note_keyboard_focus_cue(activation_mount, domain_state);
                         if let Some((_, outcome)) = captured_app.as_mut() {
                             **outcome = CapturedAppKeyOutcome::WidgetHandled;
                         }
@@ -6969,7 +6989,9 @@ impl EventRouter {
                         }
                     }
 
+                    let mount = domain_state.focus_manager.focused_mount(tree);
                     if self.activate_focused_widget(tree, domain_state, animation.take()) {
+                        self.note_keyboard_focus_cue(mount, domain_state);
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                         self.complete_remaining_phases(
                             InputPipelinePhase::Routing,
@@ -6986,7 +7008,12 @@ impl EventRouter {
                 {
                     if let Some(root_id) = root {
                         let reverse = modifiers.shift;
-                        self.handle_tab_navigation(tree, root_id, reverse, domain_state);
+                        if self.handle_tab_navigation(tree, root_id, reverse, domain_state) {
+                            self.note_keyboard_focus_cue(
+                                domain_state.focus_manager.focused_mount(tree),
+                                domain_state,
+                            );
+                        }
 
                         // SPEC-HAL-328 §3.7: Tab auto-capture chain. If Tab
                         // came from Capture mode and the new target is
@@ -7047,6 +7074,7 @@ impl EventRouter {
                                 direction,
                                 domain_state,
                             );
+                            self.note_keyboard_focus_cue(tree.concrete_mount(target), domain_state);
                             self.complete_remaining_phases(
                                 InputPipelinePhase::Routing,
                                 pointer_id,
@@ -7199,6 +7227,10 @@ impl EventRouter {
                                     direction,
                                     domain_state,
                                 );
+                                self.note_keyboard_focus_cue(
+                                    tree.concrete_mount(target),
+                                    domain_state,
+                                );
                                 self.complete_remaining_phases(
                                     InputPipelinePhase::Routing,
                                     pointer_id,
@@ -7214,6 +7246,10 @@ impl EventRouter {
                                         direction,
                                         domain_state,
                                     ) {
+                                        self.note_keyboard_focus_cue(
+                                            domain_state.focus_manager.focused_mount(tree),
+                                            domain_state,
+                                        );
                                         self.complete_remaining_phases(
                                             InputPipelinePhase::Routing,
                                             pointer_id,
@@ -7225,6 +7261,10 @@ impl EventRouter {
                             }
                         } else if let Some(root_id) = root {
                             if self.navigate_directional(tree, root_id, direction, domain_state) {
+                                self.note_keyboard_focus_cue(
+                                    domain_state.focus_manager.focused_mount(tree),
+                                    domain_state,
+                                );
                                 self.complete_remaining_phases(
                                     InputPipelinePhase::Routing,
                                     pointer_id,
@@ -7251,6 +7291,10 @@ impl EventRouter {
                                     direction,
                                     domain_state,
                                 );
+                                self.note_keyboard_focus_cue(
+                                    tree.concrete_mount(target),
+                                    domain_state,
+                                );
                                 self.complete_remaining_phases(
                                     InputPipelinePhase::Routing,
                                     pointer_id,
@@ -7262,6 +7306,10 @@ impl EventRouter {
                         // Geometric fallback for Up/Down only
                         if let Some(root_id) = root {
                             if self.navigate_directional(tree, root_id, direction, domain_state) {
+                                self.note_keyboard_focus_cue(
+                                    domain_state.focus_manager.focused_mount(tree),
+                                    domain_state,
+                                );
                                 self.complete_remaining_phases(
                                     InputPipelinePhase::Routing,
                                     pointer_id,
