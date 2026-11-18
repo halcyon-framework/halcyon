@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Thin-film glass coating** — Opt into direction-dependent reflection and rim colors on Smoked and Frosted glass. Glass Material Lab compares 5° and 80° light elevations on the same coating.
+
 - **Crossing reflections in Glass Material Lab** — Watch two surface reflections approach, merge, cross, and settle over one 2.4-second Timeline playback.
 
 - **ComboBox scrollbar opening hint** — AutoHide briefly shows an overflowing popup's scrollbar on open, then fades it away after inactivity.

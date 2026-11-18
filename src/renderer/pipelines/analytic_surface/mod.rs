@@ -1,4 +1,4 @@
-//! HAL386/389/388: HAL085A 688-byte ABI, unchanged 416-byte S1 prefix.
+//! HAL386/389/388/394: HAL085A 704-byte ABI, unchanged 688-byte prefix.
 use crate::core::math::RectF;
 use crate::core::paint::{AnalyticSurfaceLight, GlassSurfaceOptics, RoundedCorners,
     SurfaceAnalytic, SurfaceEmission};
@@ -39,6 +39,12 @@ impl GlassSurfaceOpticsParams {
             rim_tint: [rim.r, rim.g, rim.b, rim.a],
             lights: value.lights().map(light_params),
         }
+    }
+
+    pub(crate) fn film_tail(value: &GlassSurfaceOptics) -> [f32; 4] {
+        value.thin_film().map_or([0.0; 4], |film| {
+            [film.strength(), film.thickness_nm(), film.film_ior(), 0.0]
+        })
     }
 }
 
@@ -89,6 +95,7 @@ pub(crate) struct AnalyticSurfaceParams {
     pub extensions: [u32; 4],
     pub glass_optics: GlassSurfaceOpticsParams,
     pub emission: SurfaceEmissionParams,
+    pub film: [f32; 4],
 }
 impl AnalyticSurfaceParams {
     pub(crate) fn new(
@@ -144,6 +151,7 @@ impl AnalyticSurfaceParams {
         if let Some(optics) = material.glass_optics() {
             value.extensions[0] = 1;
             value.glass_optics = GlassSurfaceOpticsParams::new(optics);
+            value.film = GlassSurfaceOpticsParams::film_tail(optics);
         }
         if let Some(emission) = material.surface_emission() {
             value.extensions[1] = 1;
@@ -273,7 +281,7 @@ pub(crate) mod tests {
 
     #[test]
     fn analytic_surface_uniform_abi_is_exact_and_reserved_lanes_zero() {
-        assert_eq!(std::mem::size_of::<AnalyticSurfaceParams>(), 688);
+        assert_eq!(std::mem::size_of::<AnalyticSurfaceParams>(), 704);
         assert_eq!(std::mem::size_of::<GlassSurfaceOpticsParams>(), 192);
         assert_eq!(std::mem::size_of::<SurfaceEmissionParams>(), 64);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, gradient), 16);
@@ -293,6 +301,7 @@ pub(crate) mod tests {
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, extensions), 416);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, glass_optics), 432);
         assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, emission), 624);
+        assert_eq!(std::mem::offset_of!(AnalyticSurfaceParams, film), 688);
         assert_eq!(
             std::mem::offset_of!(AnalyticSurfaceParams, micrograin_seed),
             400
@@ -496,6 +505,65 @@ pub(crate) mod tests {
     }
 
     /// Independent f64 equations from checked public values, not shader packing.
+    pub(crate) fn thin_film_reflectance_reference(
+        ci: f64,
+        thickness_nm: f64,
+        film_ior: f64,
+    ) -> [f64; 3] {
+        let substrate_ior = 1.8;
+        let sin2 = 1.0 - ci.powi(2);
+        let cf = (1.0 - sin2 / film_ior.powi(2)).sqrt();
+        let cs = (1.0 - sin2 / (substrate_ior * substrate_ior)).sqrt();
+        let r01 = (ci - film_ior * cf) / (ci + film_ior * cf);
+        let r12 = (film_ior * cf - substrate_ior * cs) / (film_ior * cf + substrate_ior * cs);
+        let optical_path = 4.0 * std::f64::consts::PI * film_ior * thickness_nm * cf;
+        [650.0, 530.0, 460.0].map(|wavelength| {
+            let interference = 2.0 * r01 * r12 * (optical_path / wavelength).cos();
+            (r01.powi(2) + r12.powi(2) + interference) / (1.0 + (r01 * r12).powi(2) + interference)
+        })
+    }
+
+    fn thin_film_hue(reflectance: [f64; 3]) -> [f64; 3] {
+        let peak = reflectance.into_iter().fold(0.0_f64, f64::max);
+        if peak > 0.0 { reflectance.map(|r| r / peak) } else { [0.0; 3] }
+    }
+
+    #[test]
+    fn analytic_surface_thin_film_matches_reference_and_only_appends_a_tail() {
+        use crate::core::paint::{ThinFilmParams, analytic_surface_tests::coating};
+
+        for (elevation, reflectance, hue) in [
+            (5.0_f64, [0.10326, 0.01061, 0.06586], [1.0, 0.103, 0.638]),
+            (80.0, [0.01436, 0.02811, 0.08006], [0.179, 0.351, 1.0]),
+        ] {
+            let ci = ((1.0 + elevation.to_radians().sin()) * 0.5).sqrt();
+            let rgb = thin_film_reflectance_reference(ci, 320.0, 1.4);
+            for (actual, reference) in rgb.into_iter().zip(reflectance) {
+                assert!((actual - reference).abs() <= 5.1e-6, "{elevation}° {rgb:?}");
+            }
+            for (actual, reference) in thin_film_hue(rgb).into_iter().zip(hue) {
+                assert!((actual - reference).abs() < 0.001, "{elevation}° {rgb:?}");
+            }
+            assert_ne!(rgb, thin_film_reflectance_reference(ci, 360.0, 1.4));
+            assert_ne!(rgb, thin_film_reflectance_reference(ci, 320.0, 1.6));
+        }
+        assert_eq!(thin_film_hue([0.0; 3]), [0.0; 3]);
+
+        let opaque = coating(0.6);
+        let [absent, zero, active] = [None, Some(0.0), Some(0.5)].map(|strength| {
+            let film = strength.map(|s| ThinFilmParams::try_new(s, 320.0, 1.4).unwrap());
+            let material = fixture(0.5, 0.2, 0.6)
+                .with_glass_optics(Some(opaque.try_with_thin_film(film).unwrap()));
+            AnalyticSurfaceParams::new(
+                RectF::new(1.0, 2.0, 80.0, 60.0), RoundedCorners::uniform(12.0), &material, None, 1.0,
+            )
+        });
+        assert_eq!(bytemuck::bytes_of(&absent), bytemuck::bytes_of(&zero));
+        assert_eq!(absent.film, [0.0; 4]);
+        assert_eq!(active.film, [0.5, 320.0, 1.4, 0.0]);
+        assert_eq!(&bytemuck::bytes_of(&absent)[..688], &bytemuck::bytes_of(&active)[..688]);
+    }
+
     pub(crate) fn coating_reference(value: &GlassSurfaceOptics, uv: [f64; 2], d: f64,
         gradient: [f64; 2], body: [f64; 4]) -> [f64; 4] {
         let p = value.parameters();
@@ -517,7 +585,16 @@ pub(crate) mod tests {
             let dot=n.iter().zip(h).map(|(a,b)|a*b).sum::<f64>().clamp(0.0,1.0);
             let a=envelope*dot.powf(4.0+124.0*(1.0-f64::from(p.roughness)).powi(2));
             let r=envelope*(n[0]*l[0]+n[1]*l[1]).max(0.0).powi(2);
-            let color=light.color();let rgb=[color.r as f64,color.g as f64,color.b as f64];
+            let color=light.color();let mut rgb=[color.r as f64,color.g as f64,color.b as f64];
+            if let Some(film) = value.thin_film() {
+                let hue = thin_film_hue(thin_film_reflectance_reference(
+                    h[2].clamp(0.0, 1.0), film.thickness_nm().into(), film.film_ior().into(),
+                ));
+                let strength = f64::from(film.strength());
+                for (channel, hue) in rgb.iter_mut().zip(hue) {
+                    *channel *= (1.0 - strength) + strength * hue;
+                }
+            }
             let peak=rgb.into_iter().fold(0.0_f64,f64::max);a_sum+=a*peak;r_sum+=r*peak;
             for i in 0..3 {reflected[i]+=a*rgb[i];rim[i]+=r*rgb[i];}
         }
@@ -561,10 +638,13 @@ pub(crate) mod tests {
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).unwrap();
         let ty=module.types.iter().find(|(_,t)|t.name.as_deref()==Some("AnalyticSurfaceParams")).unwrap().1;
         let naga::TypeInner::Struct{members,span}= &ty.inner else {panic!("analytic uniform")};
-        assert_eq!(*span,688);assert_eq!(&members.iter().map(|v|v.offset).collect::<Vec<_>>()[members.len()-3..],&[416,432,624]);
+        assert_eq!(*span, 704);
+        assert_eq!(members.iter().map(|member| member.offset).collect::<Vec<_>>(),
+            [0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 224, 288, 304, 384, 400,
+                416, 432, 624, 688]);
         for alignment in [16_u64,64,256,512] {
-            let stride=688_u64.div_ceil(alignment)*alignment;
-            assert!(stride>=688);assert_eq!(stride%alignment,0);
+            let stride=704_u64.div_ceil(alignment)*alignment;
+            assert!(stride>=704);assert_eq!(stride%alignment,0);
             if alignment==256 {assert_eq!(stride,768);}
         }
         use crate::core::paint::analytic_surface_tests::{coating,emission};

@@ -9,7 +9,7 @@ use lab_framework::core::{
         AnalyticSurfaceLight, Color, ColorStop, FrostedGlassAppearance, GlassSurfaceOptics,
         GlassSurfaceOpticsParameters, GradientDef, GradientKind, RoundedCorners,
         SmokedGlassParameters, SurfaceAnalytic, SurfaceEmission, SurfaceEmissionParameters,
-        SurfaceGradient, SurfaceMicrograin,
+        SurfaceGradient, SurfaceMicrograin, ThinFilmParams,
     },
     widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
     widget_tree::{NodeId, OverflowMode, WidgetTree},
@@ -528,6 +528,8 @@ macro_rules! downcast {
 }
 const CROSSING_FACE: Size = Size::new(320.0, 160.0);
 const CROSSING_CAPTION: f32 = 32.0;
+const THIN_FILM_COMPARISON: Size = Size::new(292.0, 104.0);
+const THIN_FILM_SWAP_CONTROL: Size = Size::new(132.0, 28.0);
 const STATUS_TOP: f32 = 704.0;
 const CANVAS: Size = Size::new(888.0, STATUS_TOP + 840.0);
 
@@ -566,7 +568,8 @@ impl Widget for Canvas {
                     CROSSING_FACE.width,
                     CROSSING_FACE.height + CROSSING_CAPTION,
                 ),
-                _ => unreachable!("Canvas owns six cells, header, action, status and crossing"),
+                10 => RectF::new(12.0, 496.0, THIN_FILM_COMPARISON.width, THIN_FILM_COMPARISON.height),
+                _ => unreachable!("unexpected glass lab canvas child"),
             };
             c.layout_child(
                 child,
@@ -1079,47 +1082,47 @@ struct CrossingReflections {
     playback: CrossingPlayback,
 }
 
+pub(crate) fn neutral_smoked_glass() -> SurfaceAnalytic {
+    let neutral = Color::from_linear(0.08, 0.08, 0.08, 1.0);
+    let body = SurfaceGradient::new(GradientDef {
+        kind: GradientKind::Linear,
+        p0: (0.0, 0.0),
+        p1: (1.0, 0.0),
+        stops: [0.0, 0.30, 1.0]
+            .map(|offset| ColorStop { offset, color: neutral })
+            .into(),
+    })
+    .expect("neutral glass body");
+    let unlit = AnalyticSurfaceLight::try_new(
+        [0.0, 0.0, 1.0],
+        Color::WHITE,
+        0.0,
+        Point::new(0.50, 0.50),
+        Point::new(0.20, 0.25),
+        Point::new(1.0, 0.0),
+    )
+    .expect("unlit glass body source");
+    SurfaceAnalytic::try_smoked_glass(
+        body,
+        [unlit; 2],
+        SmokedGlassParameters {
+            opacity: 1.0,
+            bevel_width: 2.0,
+            bevel_slope: 0.5,
+            roughness: 0.28,
+            ambient_strength: 0.0,
+            diffuse_strength: 0.0,
+            specular_strength: 0.0,
+            max_interior_uplift: 0.0,
+        },
+        None,
+    )
+    .expect("neutral smoked-glass body")
+}
+
 impl CrossingReflections {
     fn new() -> Self {
-        let neutral = Color::from_linear(0.08, 0.08, 0.08, 1.0);
-        let body = SurfaceGradient::new(GradientDef {
-            kind: GradientKind::Linear,
-            p0: (0.0, 0.0),
-            p1: (1.0, 0.0),
-            stops: [0.0, 0.30, 1.0]
-                .map(|offset| ColorStop {
-                    offset,
-                    color: neutral,
-                })
-                .into(),
-        })
-        .expect("HAL-393 neutral body");
-        let unlit = AnalyticSurfaceLight::try_new(
-            [0.0, 0.0, 1.0],
-            Color::WHITE,
-            0.0,
-            Point::new(0.50, 0.50),
-            Point::new(0.20, 0.25),
-            Point::new(1.0, 0.0),
-        )
-        .expect("HAL-393 unlit body");
-        let material = SurfaceAnalytic::try_smoked_glass(
-            body,
-            [unlit; 2],
-            SmokedGlassParameters {
-                opacity: 1.0,
-                bevel_width: 2.0,
-                bevel_slope: 0.5,
-                roughness: 0.28,
-                ambient_strength: 0.0,
-                diffuse_strength: 0.0,
-                specular_strength: 0.0,
-                max_interior_uplift: 0.0,
-            },
-            None,
-        )
-        .expect("HAL-393 smoked-glass body")
-        .with_glass_optics(Some(
+        let material = neutral_smoked_glass().with_glass_optics(Some(
             crossing_optics(CROSSING_START).expect("HAL-393 first pair"),
         ));
         Self {
@@ -1245,6 +1248,107 @@ impl Widget for CrossingReflections {
     }
 }
 
+struct ThinFilmComparison {
+    id: WidgetInternalId,
+    materials: [SurfaceAnalytic; 2],
+    swapped: bool,
+}
+
+impl ThinFilmComparison {
+    fn new() -> Self {
+        let body = neutral_smoked_glass();
+        let film = ThinFilmParams::try_new(1.0, 320.0, 1.4).expect("HAL-394 fixture film");
+        let materials = [5.0_f64, 80.0].map(|elevation| {
+            let (z, x) = elevation.to_radians().sin_cos();
+            let light = AnalyticSurfaceLight::try_new(
+                [x as f32, 0.0, z as f32],
+                Color::WHITE,
+                1.0,
+                Point::new(0.5, 0.5),
+                Point::new(0.35, 0.38),
+                Point::new(1.0, 0.0),
+            )
+            .expect("HAL-394 white incident source");
+            let optics = GlassSurfaceOptics::try_new(
+                GlassSurfaceOpticsParameters {
+                    bevel_width: 6.0,
+                    bevel_slope: 0.55,
+                    roughness: 1.0,
+                    normal_reflectance: 0.5,
+                    reflection_strength: 1.0,
+                    rim_strength: 0.0,
+                    rim_falloff: 1.5,
+                },
+                [light, body.lights()[1]],
+                Color::WHITE,
+                Color::WHITE,
+            )
+            .expect("HAL-394 angular comparison coating")
+            .try_with_thin_film(Some(film))
+            .expect("HAL-394 checked film selection");
+            body.clone().with_glass_optics(Some(optics))
+        });
+        Self { id: WidgetInternalId::new(), materials, swapped: false }
+    }
+
+    fn faces(rect: RectF) -> [RectF; 2] {
+        let width = (rect.width - 12.0) * 0.5;
+        [rect.x, rect.x + width + 12.0]
+            .map(|x| RectF::new(x, rect.y + 32.0, width, rect.height - 32.0))
+    }
+}
+
+impl WidgetDowncast for ThinFilmComparison {
+    downcast!();
+}
+
+impl Widget for ThinFilmComparison {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn layout(&mut self, cx: &mut LayoutContext, k: Constraints, children: &[NodeId]) -> LayoutResult {
+        let size = k.constrain(THIN_FILM_COMPARISON);
+        let control = THIN_FILM_SWAP_CONTROL;
+        for &child in children {
+            cx.layout_child(child, Constraints::tight(control));
+            cx.set_child_rect(child, RectF::new(size.width - control.width, 0.0, control.width, control.height));
+        }
+        LayoutResult::fit(size)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+        text(cx, "Thin-film glass", rect.x, rect.y + 5.0, 16.0, Color::WHITE);
+        let control = THIN_FILM_SWAP_CONTROL;
+        // The native checkbox uses the theme's text color, so give it the matching surface.
+        cx.scene.push_rounded_rect(
+            RectF::new(
+                rect.x + rect.width - control.width - 6.0,
+                rect.y,
+                control.width + 6.0,
+                control.height,
+            ),
+            cx.theme.colors.surfaces.base0,
+            RoundedCorners::uniform(4.0),
+            0,
+            None,
+        );
+        let order = if self.swapped { [1, 0] } else { [0, 1] };
+        for (face, index) in Self::faces(rect).into_iter().zip(order) {
+            if let Err(error) = cx.scene.push_analytic_surface(
+                face, RoundedCorners::uniform(12.0), &self.materials[index], 40, None,
+            ) {
+                eprintln!("HAL-394 comparison surface refused: {error}");
+            }
+            text(cx, ["5°", "80°"][index], face.x + 12.0, face.y + face.height - 22.0, 14.0, Color::WHITE);
+        }
+    }
+}
+
 struct StatusView {
     id: WidgetInternalId,
     value: Presentation,
@@ -1352,6 +1456,8 @@ struct Lab {
     preview: Option<TreeWidgetId>,
     backgrounds: [Option<TreeWidgetId>; 6],
     status: Option<TreeWidgetId>,
+    thin_film_comparison: Option<TreeWidgetId>,
+    pending_film_swap: Option<bool>,
     publication_failed: bool,
 }
 impl Lab {
@@ -1366,6 +1472,8 @@ impl Lab {
             preview: None,
             backgrounds: [None; 6],
             status: None,
+            thin_film_comparison: None,
+            pending_film_swap: None,
             publication_failed: false,
         }
     }
@@ -1554,6 +1662,11 @@ impl Screen for Lab {
         self.status = Some(cx.tree.node(status).expect("new status mount").id());
         cx.tree
             .add_child(canvas, Box::new(CrossingReflections::new()), None, 9);
+        let film = cx.tree.add_child(canvas, Box::new(ThinFilmComparison::new()), None, 10);
+        self.thin_film_comparison = Some(cx.tree.node(film).expect("thin-film comparison mount").id());
+        let mut swap = Checkbox::checked(false).with_label("Swap angles");
+        swap.set_binding("swap_film_angles", self.binder.writer());
+        cx.tree.add_child(film, Box::new(swap), None, 0);
         &mut self.placeholder
     }
     fn take_rebuild_flag(&mut self) -> bool {
@@ -1587,6 +1700,9 @@ impl Screen for Lab {
                 changed |= self.request.emission != v;
                 self.request.emission = v;
             }
+            if let Some(swapped) = b.bool("swap_film_angles").take() {
+                self.pending_film_swap = Some(swapped);
+            }
         });
         if changed {
             let checked = self.request.checked();
@@ -1602,6 +1718,15 @@ impl Screen for Lab {
         }
     }
     fn update(&mut self, tree: &mut WidgetTree) {
+        if let Some(swapped) = self.pending_film_swap.take()
+            && let Some(node) = self.thin_film_comparison.and_then(|id| tree.find_by_id(id))
+            && let Some(comparison) = tree.node_mut(node)
+                .and_then(|n| n.widget_mut().as_any_mut().downcast_mut::<ThinFilmComparison>())
+            && comparison.swapped != swapped
+        {
+            comparison.swapped = swapped;
+            tree.mark_paint_dirty(node);
+        }
         let Some(value) = self.pending.as_ref() else {
             return;
         };
@@ -2093,11 +2218,68 @@ pub(crate) mod tests {
         frames
     }
 
+    pub(crate) fn thin_film_frames(
+        scale: f32,
+        text: &mut dyn lab_framework::core::text_engine::TextEngine,
+    ) -> ([SceneGraph; 2], [RectF; 2], [GlassSurfaceOptics; 2]) {
+        let mut f = Fixture::new();
+        let first = f.frame_at_scale(0, Some(&mut *text), scale, None);
+        let comparison = f.tree.children(f.canvas)[10];
+        let rect = f.tree.get_absolute_paint_rect(comparison).unwrap();
+        let faces = ThinFilmComparison::faces(rect);
+        let widget = f.tree.node(comparison).unwrap().widget();
+        assert!(!widget.needs_update() && !widget.needs_animation());
+        let optics = widget.as_any().downcast_ref::<ThinFilmComparison>().unwrap()
+            .materials.each_ref().map(|material| *material.glass_optics().unwrap());
+        let unaffected = f.cells().into_iter().map(|cell| f.tree.children(cell)[1]).collect::<Vec<_>>();
+
+        let writer = f.lab.binder.writer();
+        writer.set_bool(writer.intern("swap_film_angles"), true);
+        f.flush();
+        f.lab.update(&mut f.tree);
+        assert!(f.tree.node(comparison).unwrap().dirty_paint);
+        assert!(unaffected.iter().all(|&id| !f.tree.node(id).unwrap().dirty_paint));
+        let swapped = f.frame_at_scale(16, Some(&mut *text), scale, None);
+        assert_eq!(f.tree.get_absolute_paint_rect(comparison), Some(rect));
+        writer.set_bool(writer.intern("swap_film_angles"), true);
+        f.flush();
+        f.lab.update(&mut f.tree);
+        assert!(!f.tree.node(comparison).unwrap().dirty_paint);
+
+        for (frame, order) in [(&first, [0, 1]), (&swapped, [1, 0])] {
+            let mut seen = [false; 2];
+            let mut labels = 0;
+            walk(&frame.root, &mut Vec::new(), (0.0, 0.0), &mut |node, clips, offset| {
+                match node {
+                    SceneNode::AnalyticSurface(surface) => {
+                        if let Some(index) = faces.iter().position(|face| *face == surface.rect()) {
+                            let face = faces[index];
+                            assert_eq!(offset, (0.0, 0.0));
+                            assert!(clips.iter().any(|clip| clip.contains(Point::new(face.x, face.y))));
+                            assert_eq!(surface.corners(), RoundedCorners::uniform(12.0));
+                            assert_eq!(surface.material().glass_optics(), Some(&optics[order[index]]));
+                            assert!(!seen[index]);
+                            seen[index] = true;
+                        }
+                    }
+                    SceneNode::Text(text) if ["5°", "80°"].contains(&text.text.as_str()) => {
+                        assert!(text.z_index > 40);
+                        labels += 1;
+                    }
+                    _ => {}
+                }
+            });
+            assert_eq!(seen, [true; 2]);
+            assert_eq!(labels, 2);
+        }
+        ([first, swapped], faces, optics)
+    }
+
     #[test]
     fn glass_material_lab_traversal_owns_six_cell_clips_and_scroll_once() {
         let mut f = Fixture::new();
         let mut scene = f.frame(0);
-        assert_eq!(f.tree.children(f.canvas).len(), 10);
+        assert_eq!(f.tree.children(f.canvas).len(), 11);
         for scroll in [0.0, 48.0] {
             if scroll > 0.0 {
                 f.tree

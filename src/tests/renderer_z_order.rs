@@ -1613,6 +1613,55 @@ fn glass_material_lab_crossing_matches_the_metal_coating_reference_1x_2x() {
 }
 
 #[cfg(target_os = "macos")]
+fn thin_film_pixel_error(pixel: [u8; 4], expected: [f64; 4]) -> u8 {
+    let rgb = [0, 1, 2].map(|channel| (frost_encode(expected[channel]) * 255.0).round() as u8);
+    let alpha = (expected[3] * 255.0).round() as u8;
+    pixel.into_iter().zip([rgb[0], rgb[1], rgb[2], alpha])
+        .map(|(actual, expected)| actual.abs_diff(expected)).max().unwrap()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn glass_material_lab_thin_film_angles_swap_on_metal_1x_2x() {
+    use crate::core::text_engine::TextEngine;
+    use crate::renderer::pipelines::analytic_surface::tests::coating_reference;
+
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, id) =
+            setup_with_size_and_scale(1280, 820, scale).expect("HAL394 requires actual Metal");
+        let gpu = renderer.gpu_resources();
+        assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
+        assert!(gpu.format.is_srgb());
+        renderer.text_engine_mut().set_scale(scale);
+        let (frames, faces, optics) =
+            glass_material_lab_producer::tests::thin_film_frames(scale, renderer.text_engine_mut());
+        let mut maximum_error = 0;
+        let samples = frames.into_iter().enumerate().map(|(index, scene)| {
+            let width = (1280.0 * scale) as usize;
+            let pixels = render_scene_at_scale(&mut renderer, &compositor, id, scene, scale);
+            [0, 1].map(|sample| {
+                let face = faces[sample];
+                let x = ((face.x + face.width * 0.5) * scale) as usize;
+                let y = ((face.y + face.height * 0.5) * scale) as usize;
+                let u = ((x as f32 + 0.5) / scale - face.x) / face.width;
+                let v = ((y as f32 + 0.5) / scale - face.y) / face.height;
+                let expected = coating_reference(&optics[sample ^ index], [u.into(), v.into()],
+                    -32.0, [0.0, 0.0], [0.08, 0.08, 0.08, 1.0]);
+                let pos = (y * width + x) * 4;
+                let pixel = pixels[pos..pos + 4].try_into().unwrap();
+                maximum_error = maximum_error.max(thin_film_pixel_error(pixel, expected));
+                pixel
+            })
+        }).collect::<Vec<_>>();
+        assert!(maximum_error <= 2, "{scale}× maximum lab error: {maximum_error}");
+        let [oblique, steep] = samples[0];
+        assert!(oblique[0] > oblique[2] && steep[2] > steep[0]);
+        assert_eq!(samples[1], [steep, oblique]);
+        eprintln!("HAL394 lab {scale}×: {samples:?}, max sRGB code error {maximum_error}");
+    }
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn glass_material_lab_side_reflection_glint_real_metal_1x_2x() {
     use crate::renderer::pipelines::analytic_surface::tests::distance;
@@ -3836,6 +3885,212 @@ fn base_scene() -> SceneBuilder {
         None,
     );
     builder
+}
+
+#[cfg(target_os = "macos")]
+fn measure_thin_film_shader(gpu: &crate::renderer::wgpu_renderer::GpuResources) -> f64 {
+    use crate::renderer::pipelines::analytic_surface::tests::thin_film_reflectance_reference;
+
+    let mut inputs = Vec::new();
+    for elevation in [0.01_f64, 5.0, 37.0, 80.0, 90.0] {
+        let ci = ((1.0 + elevation.to_radians().sin()) * 0.5).sqrt() as f32;
+        for nm in [100.0, 320.0, 900.0] {
+            for ior in [1.2, 1.4, 1.7] {
+                inputs.push([ci, nm, ior]);
+            }
+        }
+    }
+    let vectors = inputs.iter().map(|[ci, nm, ior]| format!("vec3({ci:.9}, {nm:.1}, {ior:.9})"))
+        .collect::<Vec<_>>().join(", ");
+    // Invoke the production helper directly to observe raw f32 before rounding to RGBA8.
+    let shader = format!("{}\n{}",
+        include_str!("../renderer/shaders/glass_optics.wgsl"),
+        format_args!(
+            r#"
+const inputs = array({vectors});
+@group(0) @binding(0) var<storage, read_write> values: array<vec4<f32>>;
+@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    let p = inputs[id.x];
+    values[id.x] = vec4(glass_film_reflectance(p.x, p.y, p.z), 0.0);
+}}
+"#,
+        ));
+    let device = &gpu.device;
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("HAL394 reflectance precision test"),
+        source: wgpu::ShaderSource::Wgsl(shader.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let size = inputs.len() as u64 * 16;
+    let buffer = |usage| device.create_buffer(&wgpu::BufferDescriptor {
+        label: None, size, usage, mapped_at_creation: false,
+    });
+    let result = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+    let readback = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+    let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: result.as_entire_binding() }],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &binding, &[]);
+        pass.dispatch_workgroups(inputs.len() as u32, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&result, 0, &readback, 0, size);
+    let submission = gpu.queue.submit([encoder.finish()]);
+    let mapped = readback.slice(..);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    mapped.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+    device.poll(wgpu::PollType::wait_for(submission)).unwrap();
+    rx.recv().unwrap().unwrap();
+    let bytes = mapped.get_mapped_range();
+    let values: &[[f32; 4]] = bytemuck::cast_slice(&bytes);
+    let mut maximum_error = 0.0_f64;
+    for ([ci, nm, ior], samples) in inputs.into_iter().zip(values) {
+        let expected = thin_film_reflectance_reference(ci.into(), nm.into(), ior.into());
+        for (&result, expected) in samples.iter().zip(expected) {
+            assert!(result.is_finite() && (-0.00001..=1.00001).contains(&result));
+            maximum_error = maximum_error.max((f64::from(result) - expected).abs());
+        }
+    }
+    assert!(maximum_error <= 1.0e-5, "raw HAL394 WGSL reflectance error: {maximum_error}");
+    maximum_error
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn frosted_glass_thin_film_matches_smoked_and_reference_on_metal_1x_2x() {
+    use crate::core::paint::{
+        AnalyticSurfaceLight, Color as PaintColor, FrostedGlassAppearance, GlassSurfaceOptics,
+        GlassSurfaceOpticsParameters, RoundedCorners as PaintCorners, ThinFilmParams,
+    };
+    use crate::renderer::pipelines::analytic_surface::tests::{coating_reference, distance};
+
+    let source = |elevation: f64, azimuth: f64, center, color, strength| {
+        let (z, xy) = elevation.to_radians().sin_cos();
+        let (y, x) = azimuth.to_radians().sin_cos();
+        AnalyticSurfaceLight::try_new(
+            [(xy * x) as f32, (xy * y) as f32, z as f32], color, strength, center,
+            Point::new(0.40, 0.45), Point::new(1.0, 0.0),
+        ).unwrap()
+    };
+    let center = Point::new(0.5, 0.5);
+    let white = source(5.0, 0.0, center, PaintColor::WHITE, 0.8);
+    let unlit = source(80.0, 0.0, center, PaintColor::WHITE, 0.0);
+    let facing = source(80.0, 0.0, center, PaintColor::WHITE, 0.8);
+    let azimuth = source(5.0, 90.0, center, PaintColor::WHITE, 0.8);
+    let shifted = source(5.0, 0.0, Point::new(0.73, 0.5), PaintColor::WHITE, 0.8);
+    let black = source(5.0, 0.0, center, PaintColor::BLACK, 0.8);
+    let colored = [
+        source(5.0, 0.0, center, PaintColor::from_linear(0.3, 0.8, 0.5, 1.0), 0.8),
+        source(80.0, 65.0, Point::new(0.8, 0.4), PaintColor::from_linear(0.8, 0.55, 0.4, 1.0), 0.65),
+    ];
+    let optics = |lights, strength: Option<f32>| {
+        GlassSurfaceOptics::try_new(
+            GlassSurfaceOpticsParameters {
+                bevel_width: 8.0, bevel_slope: 0.8, roughness: 1.0,
+                normal_reflectance: 0.5, reflection_strength: 1.0, rim_strength: 0.65, rim_falloff: 1.5,
+            },
+            lights, PaintColor::WHITE, PaintColor::WHITE,
+        ).unwrap().try_with_thin_film(strength.map(|s| ThinFilmParams::try_new(s, 320.0, 1.4).unwrap())).unwrap()
+    };
+    let oblique = optics([white, unlit], Some(1.0));
+    let opposite = optics([azimuth, unlit], Some(1.0));
+    let displaced = optics([shifted, unlit], Some(1.0));
+    let hue = |value: &GlassSurfaceOptics| {
+        let rgb = coating_reference(value, [0.5, 0.5], -16.0, [0.0, 0.0], [0.0, 0.0, 0.0, 1.0]);
+        let peak = rgb[..3].iter().copied().fold(0.0_f64, f64::max);
+        [rgb[0] / peak, rgb[1] / peak, rgb[2] / peak]
+    };
+    for control in [&opposite, &displaced] {
+        for (a, b) in hue(&oblique).into_iter().zip(hue(control)) {
+            assert!((a - b).abs() < 1.0e-8, "position or azimuth must preserve flat hue");
+        }
+    }
+
+    let rect = RectF::new(5.0, 5.0, 86.0, 54.0);
+    let corners = PaintCorners::uniform(12.0);
+    let clip = RectF::new(12.0, 3.0, 83.0, 58.0);
+    let neutral = Color::from_linear(0.08, 0.08, 0.08, 1.0);
+    let underlay = glass_material_lab_producer::neutral_smoked_glass();
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, id) =
+            setup_with_size_and_scale(96, 64, scale).expect("HAL394 requires actual Metal");
+        let gpu = renderer.gpu_resources();
+        assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
+        assert!(gpu.format.is_srgb());
+        if scale == 1.0 {
+            eprintln!("HAL394 Metal raw maximum reflectance error {}", measure_thin_film_shader(&gpu));
+        }
+        let mut render = |coat, frosted| {
+            let mut scene = SceneBuilder::new();
+            scene.push_rect(RectF::new(0.0, 0.0, 96.0, 64.0), neutral, 0, None);
+            scene.with_clip(clip, Some(crate::core::scene::RoundedCorners::uniform(8.0)), |scene| {
+                if frosted {
+                    let glass = FrostedGlassAppearance::try_new(1.25, PaintColor::TRANSPARENT, 1.0)
+                        .unwrap().try_with_optics(coat, 0.0, 1.0).unwrap();
+                    scene.push_frosted_glass(rect, corners, &glass, 4, None).unwrap();
+                } else {
+                    let glass = underlay.clone().with_glass_optics(coat);
+                    scene.push_analytic_surface(rect, corners, &glass, 4, None).unwrap();
+                }
+            });
+            scene.push_rect(RectF::new(24.0, 17.0, 2.0, 28.0), Color::WHITE, 5, None);
+            render_scene_at_scale(&mut renderer, &compositor, id, scene.build(), scale)
+        };
+        let width = (96.0 * scale) as usize;
+        let pixel = |pixels: &[u8], x: f32, y: f32| -> [u8; 4] {
+            let index = (((y * scale) as usize) * width + (x * scale) as usize) * 4;
+            pixels[index..index + 4].try_into().unwrap()
+        };
+        let mut maximum_error = 0;
+        for frosted in [false, true] {
+            let baseline = render(None, frosted);
+            let no_film = render(Some(optics([white, unlit], None)), frosted);
+            let zero_film = render(Some(optics([white, unlit], Some(0.0))), frosted);
+            assert!(no_film == zero_film, "zero and absent film pixels must be identical");
+            for inert in [[black, unlit], [unlit; 2]] {
+                assert!(baseline == render(Some(optics(inert, Some(1.0))), frosted));
+            }
+            let mut samples = Vec::new();
+            for coat in [oblique, opposite, displaced, optics([facing, unlit], Some(1.0)),
+                optics(colored, Some(0.75))]
+            {
+                let pixels = render(Some(coat), frosted);
+                assert_eq!(pixel(&pixels, 9.0, 32.0), pixel(&baseline, 9.0, 32.0));
+                assert_eq!(pixel(&pixels, 25.0, 32.0), [255; 4]);
+                let channels = [(48.0, 32.0), (88.0, 32.0)].map(|(x, y)| {
+                    let point = Point::new(((x * scale).floor() + 0.5) / scale,
+                        ((y * scale).floor() + 0.5) / scale);
+                    let (d, n) = distance(rect, corners, point);
+                    let u = f64::from((point.x - rect.x) / rect.width);
+                    let v = f64::from((point.y - rect.y) / rect.height);
+                    let expected = coating_reference(&coat, [u, v], d, n, [0.08, 0.08, 0.08, 1.0]);
+                    let actual = pixel(&pixels, x, y);
+                    maximum_error = maximum_error.max(thin_film_pixel_error(actual, expected));
+                    actual
+                });
+                samples.push(channels);
+            }
+            assert_eq!(samples[0][0], samples[1][0], "flat azimuth invariance");
+            assert_ne!(samples[0][1], samples[1][1], "bevel direction remains active");
+            assert_ne!(samples[0][0], samples[2][0], "center still changes strength");
+            assert!(samples[0][0][0] > samples[0][0][2] && samples[3][0][2] > samples[3][0][0]);
+            eprintln!("HAL394 {scale}× frosted={frosted}: center and bevel {samples:?}");
+        }
+        assert!(maximum_error <= 2, "{scale}× maximum coating error: {maximum_error}");
+        eprintln!("HAL394 coating {scale}× max sRGB code error {maximum_error}");
+    }
 }
 
 #[cfg(target_os="macos")]

@@ -1232,6 +1232,37 @@ impl fmt::Display for GlassSurfaceOpticsError {
 }
 impl std::error::Error for GlassSurfaceOpticsError {}
 
+/// Checked parameters for HAL394's angular thin-film RGB coating.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThinFilmParams {
+    strength: f32,
+    thickness_nm: f32,
+    film_ior: f32,
+}
+
+impl ThinFilmParams {
+    pub fn try_new(
+        strength: f32,
+        thickness_nm: f32,
+        film_ior: f32,
+    ) -> Result<Self, GlassSurfaceOpticsError> {
+        if ![strength, thickness_nm, film_ior].into_iter().all(f32::is_finite) {
+            return Err(GlassSurfaceOpticsError::NonFiniteInput);
+        }
+        if !(0.0..=1.0).contains(&strength)
+            || !(100.0..=900.0).contains(&thickness_nm)
+            || !(1.2..=1.7).contains(&film_ior)
+        {
+            return Err(GlassSurfaceOpticsError::InvalidParameters);
+        }
+        Ok(Self { strength, thickness_nm, film_ior })
+    }
+
+    pub const fn strength(&self) -> f32 { self.strength }
+    pub const fn thickness_nm(&self) -> f32 { self.thickness_nm }
+    pub const fn film_ior(&self) -> f32 { self.film_ior }
+}
+
 /// Immutable reflection and directional rim; no background, target or resource.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassSurfaceOptics {
@@ -1239,6 +1270,7 @@ pub struct GlassSurfaceOptics {
     lights: [AnalyticSurfaceLight; 2],
     reflection_tint: Color,
     rim_tint: Color,
+    thin_film: Option<ThinFilmParams>,
 }
 impl GlassSurfaceOptics {
     pub fn try_new(
@@ -1268,12 +1300,22 @@ impl GlassSurfaceOptics {
             || (p.rim_strength > 0.0 && (p.bevel_width == 0.0 || p.bevel_slope == 0.0)) {
             return Err(GlassSurfaceOpticsError::InvalidParameters);
         }
-        Ok(Self { parameters, lights, reflection_tint, rim_tint })
+        Ok(Self { parameters, lights, reflection_tint, rim_tint, thin_film: None })
     }
+    /// Select a checked coating. Zero strength is identical to removing the film.
+    pub fn try_with_thin_film(
+        mut self,
+        thin_film: Option<ThinFilmParams>,
+    ) -> Result<Self, GlassSurfaceOpticsError> {
+        self.thin_film = thin_film.filter(|film| film.strength() > 0.0);
+        Ok(self)
+    }
+
     pub const fn parameters(&self) -> GlassSurfaceOpticsParameters { self.parameters }
     pub const fn lights(&self) -> [AnalyticSurfaceLight; 2] { self.lights }
     pub const fn reflection_tint(&self) -> Color { self.reflection_tint }
     pub const fn rim_tint(&self) -> Color { self.rim_tint }
+    pub const fn thin_film(&self) -> Option<ThinFilmParams> { self.thin_film }
 
     pub(crate) fn is_effective(&self) -> bool {
         let p = self.parameters;
@@ -2162,6 +2204,34 @@ pub(crate) mod analytic_surface_tests {
     pub(crate) fn emission() -> SurfaceEmission {
         SurfaceEmission::try_new(Color::from_srgb(0.82, 0.74, 0.56, 1.0), emission_parameters()).unwrap()
     }
+
+    #[test]
+    fn analytic_surface_thin_film_is_checked_and_zero_is_absent() {
+        use GlassSurfaceOpticsError::{InvalidParameters, NonFiniteInput};
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(ThinFilmParams::try_new(bad, 320.0, 1.4), Err(NonFiniteInput));
+            assert_eq!(ThinFilmParams::try_new(0.0, bad, 1.4), Err(NonFiniteInput));
+            assert_eq!(ThinFilmParams::try_new(0.0, 320.0, bad), Err(NonFiniteInput));
+        }
+        for [strength, nm, ior] in [
+            [-0.01, 320.0, 1.4], [1.01, 320.0, 1.4],
+            [0.0, 99.0, 1.4], [1.0, 901.0, 1.4],
+            [0.0, 320.0, 1.19], [1.0, 320.0, 1.71],
+        ] {
+            assert_eq!(ThinFilmParams::try_new(strength, nm, ior), Err(InvalidParameters));
+        }
+        let bare = coating(0.6);
+        for (strength, nm, ior) in [(0.0, 100.0, 1.2), (-0.0, 900.0, 1.7)] {
+            let zero = ThinFilmParams::try_new(strength, nm, ior).unwrap();
+            assert_eq!(bare.try_with_thin_film(Some(zero)).unwrap(), bare);
+        }
+        let film = ThinFilmParams::try_new(1.0, 900.0, 1.7).unwrap();
+        let coated = bare.try_with_thin_film(Some(film)).unwrap();
+        assert_eq!(coated.thin_film(), Some(film));
+        assert_eq!(coated.try_with_thin_film(None).unwrap(), bare);
+    }
+
     #[test]
     fn analytic_surface_s2_checked_coating_and_independent_emission() {
         let lights = fixture(1.0, 0.0, 0.6).lights();

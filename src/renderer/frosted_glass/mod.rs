@@ -314,7 +314,7 @@ mod tests {
         Appearance::try_new(24.0, Color::from_linear(0.1, 0.2, 0.3, 0.5), 0.8).unwrap()
     }
     #[test]
-    fn frosted_glass_all_shader_abis_validate_as_1344_bytes() {
+    fn frosted_glass_all_shader_abis_validate_as_1360_bytes() {
         let shared = include_str!("../shaders/micrograin.wgsl");
         for source in [
             include_str!("../shaders/frosted_glass_horizontal.wgsl").to_owned(),
@@ -342,14 +342,46 @@ mod tests {
             let naga::TypeInner::Struct { members, span } = &ty.inner else {
                 panic!("uniform struct")
             };
-            assert_eq!(*span, 1344);
+            assert_eq!(*span, 1360);
             assert_eq!(
                 members.iter().map(|m| m.offset).collect::<Vec<_>>(),
                 [0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 240, 256,
-                    1040, 1056, 1072, 1088, 1280]
+                    1040, 1056, 1072, 1088, 1280, 1344]
             );
         }
     }
+    #[test]
+    fn frosted_glass_thin_film_only_appends_a_tail() {
+        use crate::core::paint::{ThinFilmParams, analytic_surface_tests::coating};
+
+        let rect = RectF::new(12.0, 14.0, 72.0, 48.0);
+        let corners = RoundedCorners::uniform(6.0);
+        let target = crate::renderer::render_target::TargetDescriptor {
+            surface_id: SurfaceId::test_id(1),
+            physical_size: (200, 160),
+            logical_size: (100.0, 80.0),
+            scale_factor: 2.0,
+            globals_offset: 0,
+            path_clips_offset: 0,
+        };
+        let [absent, zero, active] = [None, Some(0.0), Some(0.5)].map(|strength| {
+            let film = strength.map(|s| ThinFilmParams::try_new(s, 320.0, 1.4).unwrap());
+            let optics = coating(0.6).try_with_thin_film(film).unwrap();
+            let appearance = material().try_with_optics(Some(optics), 2.0, 0.75).unwrap();
+            let mut scene = SceneBuilder::new();
+            scene.push_frosted_glass(rect, corners, &appearance, 1, None).unwrap();
+            let mut batcher = crate::renderer::batcher::Batcher::new();
+            batcher.begin_frame(SceneKey::BASE);
+            batcher.flatten_scene(&scene.build().root, &mut MeshCache::new(), 2.0, 0);
+            parameters::occurrence(&batcher.primitives()[0], &target, 1.0).unwrap().unwrap().params
+        });
+        assert_eq!(bytemuck::bytes_of(&absent), bytemuck::bytes_of(&zero));
+        assert_eq!(absent.film, [0.0; 4]);
+        assert_eq!(active.film, [0.5, 320.0, 1.4, 0.0]);
+        assert_eq!(&bytemuck::bytes_of(&absent)[..1344], &bytemuck::bytes_of(&active)[..1344]);
+        assert_eq!(FrostedGlassParams::terminal((200, 160)).film, [0.0; 4]);
+    }
+
     #[test]
     fn frosted_glass_checked_optics_geometry_and_identity() {
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -435,7 +467,7 @@ mod tests {
     #[test]
     fn frosted_glass_abi_kernel_support_and_typed_target_refusal() {
         use std::mem::{offset_of, size_of};
-        assert_eq!(size_of::<FrostedGlassParams>(), 1344);
+        assert_eq!(size_of::<FrostedGlassParams>(), 1360);
         assert_eq!(offset_of!(FrostedGlassParams, rect), 0);
         assert_eq!(offset_of!(FrostedGlassParams, tint), 32);
         assert_eq!(offset_of!(FrostedGlassParams, target), 64);
@@ -447,6 +479,7 @@ mod tests {
         assert_eq!(offset_of!(FrostedGlassParams, extensions), 1072);
         assert_eq!(offset_of!(FrostedGlassParams, glass_optics), 1088);
         assert_eq!(offset_of!(FrostedGlassParams, emission), 1280);
+        assert_eq!(offset_of!(FrostedGlassParams, film), 1344);
         let mut s = SceneBuilder::new();
         s.push_frosted_glass(
             RectF::new(20.25, 19.5, 40.0, 32.0),
@@ -518,7 +551,7 @@ mod tests {
                 assert_eq!(p.snapshot[0],p.filtered_domain[0].saturating_sub(p.radius()));
                 if scale==2.0 {assert_eq!(p.radius(),144);}
                 let area=|r:[u32;4]|u64::from(r[2])*u64::from(r[3]);
-                assert_eq!(p.bytes(),Some(12*area(p.snapshot)+8*area(p.filtered_domain)+1344));
+                assert_eq!(p.bytes(),Some(12*area(p.snapshot)+8*area(p.filtered_domain)+1360));
                 assert_eq!(p.surface_controls,[1.0,shift,0.0,0.0]);assert_eq!(p.extensions,[1,0,0,0]);
             }
         }

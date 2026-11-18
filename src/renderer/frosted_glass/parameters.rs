@@ -30,6 +30,7 @@ pub(crate) struct FrostedGlassParams {
     pub extensions: [u32; 4],
     pub glass_optics: GlassSurfaceOpticsParams,
     pub emission: SurfaceEmissionParams,
+    pub film: [f32; 4],
 }
 #[derive(Debug, Clone)]
 pub(crate) struct Occurrence {
@@ -168,6 +169,7 @@ pub(crate) fn occurrence(
     if let Some(optics) = appearance.glass_optics() {
         value.extensions[0] = 1;
         value.glass_optics = GlassSurfaceOpticsParams::new(optics);
+        value.film = GlassSurfaceOpticsParams::film_tail(optics);
     }
     if let Some(emission) = appearance.surface_emission() {
         value.extensions[1] = 1;

@@ -1,4 +1,4 @@
-// HAL085A / HAL385 §11: 1344-byte record, original 1040-byte prefix.
+// HAL085A / HAL394 §8: 1360-byte record, unchanged 1344-byte prefix.
 struct Globals {view_proj:mat4x4<f32>,surface_size:vec2<f32>,time_seconds:f32,flags:u32}
 struct RoundedClip {
     rect_logical:vec4<f32>,radii_logical:vec4<f32>,
@@ -12,6 +12,7 @@ struct FrostedGlassParams {
     weights:array<vec4<f32>,49>,
     filtered_domain:vec4<u32>,surface_controls:vec4<f32>,extensions:vec4<u32>,
     glass_optics:GlassSurfaceOpticsParams,emission:SurfaceEmissionParams,
+    film:vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> globals:Globals;
 @group(1) @binding(0) var<uniform> material:FrostedGlassParams;
