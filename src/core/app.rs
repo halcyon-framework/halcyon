@@ -69,6 +69,7 @@ use crate::runtime::ActionRegistry;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::screen_host::ScreenHost;
 use crate::widgets::toast::ToastWidget;
+use crate::platform::window::AppLoopEvent;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -2341,6 +2342,44 @@ pub(crate) fn dispatch_session_input_to_app_root(
 struct SessionAppInputDispatch {
     handled: bool,
     captured_key: crate::core::event_router::CapturedAppKeyOutcome,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl SessionAppInputDispatch {
+    fn blocks_browser_paste(
+        &self,
+        input: &crate::core::event::SessionQualifiedInput,
+        state: &crate::core::event::InteractionDomainState,
+    ) -> bool {
+        use crate::core::event_router::CapturedAppKeyOutcome;
+        if input.registered_global_shortcut().is_some() {
+            return true;
+        }
+        if !self.handled {
+            return false;
+        }
+        match self.captured_key {
+            CapturedAppKeyOutcome::WidgetHandled => false,
+            // `handled` also seals both-decline against replay. Only the existing
+            // exact paired-Text receipt establishes actual App consumption here.
+            CapturedAppKeyOutcome::AppFallback => matches!(
+                input.event(), FusedInputEvent::KeyDown { time, .. }
+                if state.swallow_text_at == Some(*time)
+            ),
+            // Clipboard reservation intentionally leaves its payload to the editor;
+            // it is not an App command taking over the captured paste owner.
+            CapturedAppKeyOutcome::NotEligible => !matches!(
+                input.event(),
+                FusedInputEvent::KeyDown {
+                    reservation: Some(crate::core::event::KeyboardKeyReservation::Clipboard),
+                    ..
+                } | FusedInputEvent::KeyUp {
+                    reservation: Some(crate::core::event::KeyboardKeyReservation::Clipboard),
+                    ..
+                }
+            ),
+        }
+    }
 }
 
 impl From<bool> for SessionAppInputDispatch {
@@ -9693,6 +9732,22 @@ impl AppRoot {
             .unwrap_or_else(|| self.active_root_node())
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn browser_paste_root(&self) -> Option<NodeId> {
+        if self.context.exit_requested()
+            || !self.pending_widget_teardowns.is_empty()
+            || self.screens.stack.last().is_some_and(|entry| entry.needs_rebuild)
+            || self.modals.stack.last().is_some_and(|entry| entry.needs_rebuild)
+        {
+            return None;
+        }
+        let root = self.active_input_root_node();
+        if self.overlay_root.top().is_some_and(|entry| entry.mounted_node != Some(root)) {
+            return None;
+        }
+        Some(root)
+    }
+
     // ========================================================================
     // SPEC-HAL-018 Stage 6: Screen Stack Operations (with lifecycle)
     // ========================================================================
@@ -11814,6 +11869,26 @@ pub(crate) mod app_root_overlay_input_tests {
         }
     }
 
+    #[test]
+    fn browser_paste_app_root_refuses_pending_screen_retirement_and_exit() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(Theme::default()), root);
+        assert_eq!(app.browser_paste_root(), Some(root));
+        app.push_screen(Box::new(CountingScreen::new(Rc::new(Cell::new(0)))));
+        assert_eq!(
+            app.browser_paste_root(),
+            None,
+            "unbuilt Screen is not the old mounted owner"
+        );
+        let mut app = AppRoot::new(AppContext::new(Theme::default()), root);
+        app.pending_widget_teardowns.push(root);
+        assert_eq!(app.browser_paste_root(), None);
+        let mut app = AppRoot::new(AppContext::new(Theme::default()), root);
+        app.context.request_exit();
+        assert_eq!(app.browser_paste_root(), None);
+    }
+
     struct PopupBoundaryScreen {
         host: ScreenHost,
     }
@@ -12533,6 +12608,67 @@ pub(crate) mod app_root_overlay_input_tests {
             assert!(
                 matches!(&f.trace.screen_events.borrow()[0], FusedInputEvent::KeyDown { window_id: WindowId::PRIMARY, time: delivered, key_code: KeyCode::Tab, physical_key: crate::core::event::PhysicalKeyCode::Unknown, reservation: None, modifiers: delivered_modifiers, repeat: false } if *delivered == time && *delivered_modifiers == modifiers)
             );
+        }
+    }
+
+    #[test]
+    fn browser_paste_original_app_intake_distinguishes_clipboard_seal_and_app_consumption() {
+        use crate::core::event::{KeyboardKeyReservation, PhysicalKeyCode};
+        for (clipboard, consumes) in [(true, true), (false, false), (false, true)] {
+            let mut f = CapturedModifierFixture::new();
+            f.enter(f.field);
+            f.trace.app_consumes.set(consumes);
+            let raw = physical_raw_key(
+                if clipboard {
+                    KeyCode::Character('v')
+                } else {
+                    KeyCode::Tab
+                },
+                PhysicalKeyCode::Unknown,
+                Modifiers {
+                    ctrl: true,
+                    ..Modifiers::default()
+                },
+                false,
+                clipboard.then_some(KeyboardKeyReservation::Clipboard),
+            );
+            let mut events = Vec::new();
+            f.fusion.process_raw_with_gesture_sessions(
+                raw,
+                f.state.focus_manager.interaction_domain_id(),
+                &mut f.state.gesture_registry,
+                &f.tree,
+                None,
+                &mut events,
+            );
+            f.fusion.flush_with_gesture_sessions(&mut events);
+            assert_eq!(events.len(), 1);
+            let input = events.pop().unwrap();
+            let result = dispatch_session_input_to_app_root_with_captured_routing(
+                &mut f.app,
+                &mut f.tree,
+                &mut f.router,
+                &mut f.state,
+                &input,
+                &mut f.text,
+                None,
+                None,
+                None,
+            );
+            assert!(
+                result.handled,
+                "original intake seals this key against replay"
+            );
+            assert_eq!(
+                result.blocks_browser_paste(&input, &f.state),
+                !clipboard && consumes
+            );
+            assert_eq!(f.trace.screen_keys.get(), u32::from(!clipboard));
+            assert_eq!(
+                f.state.focus_manager.focused(),
+                f.tree.widget_id_for_node(f.field)
+            );
+            assert_eq!(f.state.keyboard_mode, KeyboardAuthorityMode::Capture);
         }
     }
 
@@ -18828,7 +18964,52 @@ impl App {
                 .and_then(|monitor| monitor.refresh_rate_millihertz()),
         );
 
-        let event_handler = move |event: WinitEvent<()>, elwt: &winit::event_loop::ActiveEventLoop| {
+        #[cfg(target_arch = "wasm32")]
+        let browser_window = window.clone();
+        #[cfg(target_arch = "wasm32")]
+        let mut pending_browser_paste: Option<crate::core::event_router::browser_paste::BrowserPaste> = None;
+        #[cfg(target_arch = "wasm32")]
+        let browser_paste_wake = event_loop_proxy.clone();
+        let event_handler = move |input: AppLoopEvent, active: Option<&winit::event_loop::ActiveEventLoop>| {
+                #[cfg(target_arch = "wasm32")]
+                let event = match input {
+                    AppLoopEvent::Native(event) => event,
+                    AppLoopEvent::Paste { window: origin, event } => {
+                        use crate::core::event_router::browser_paste::{BrowserPasteTarget, PasteRefusal};
+                        let intake = (|| {
+                            if origin != window.id() { return Err(PasteRefusal::UntrustedSource); }
+                            if pending_browser_paste.is_some() { return Err(PasteRefusal::Busy); }
+                            let root = app_root.browser_paste_root().ok_or(PasteRefusal::StaleOwner)?;
+                            let target = BrowserPasteTarget::qualify(
+                                &widget_tree, &interaction_domains, WindowId::PRIMARY, root,
+                            )?;
+                            // Still inside the genuine trusted ClipboardEvent; no widget borrow survives.
+                            let text = crate::platform::web::read_paste_text(&event, target.text_policy())?;
+                            let request = target.with_text(text)?;
+                            if !request.is_current(&widget_tree, &interaction_domains, root) {
+                                return Err(PasteRefusal::StaleOwner);
+                            }
+                            pending_browser_paste = Some(request);
+                            if browser_paste_wake.send_event(()).is_err() {
+                                pending_browser_paste = None;
+                                return Err(PasteRefusal::Unavailable);
+                            }
+                            event.prevent_default();
+                            Ok(())
+                        })();
+                        if let Err(reason) = intake {
+                            tracing::warn!(?reason, "Browser Paste refused");
+                        }
+                        return;
+                    }
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let AppLoopEvent::Native(event) = input;
+                let Some(elwt) = active else { return; };
+                #[cfg(target_arch = "wasm32")]
+                if matches!(&event, WinitEvent::WindowEvent { window_id, event: WinitWindowEvent::Focused(false) } if *window_id == window.id()) {
+                    pending_browser_paste = None;
+                }
                 // Winit may deliver queued callbacks after stop was requested.
                 // A consumed (now empty) role must not admit another UI frame.
                 if elwt.exiting() { return; }
@@ -19516,6 +19697,15 @@ impl App {
                         while let Some(qualified) = next_qualified_widget_input(
             &widget_tree, &mut availability_intake, &mut fused_events,
         ) {
+                            #[cfg(target_arch = "wasm32")]
+                            if pending_browser_paste.as_ref().is_some_and(|paste| {
+                                app_root.browser_paste_root().is_none_or(|root| {
+                                    !paste.is_current(&widget_tree, &interaction_domains, root)
+                                })
+                            }) {
+                                pending_browser_paste = None;
+                                tracing::warn!("Browser Paste refused: stale input owner/source");
+                            }
                             // Settle the preceding admitted event even if it took an early exit.
                             apply_window_cursor(
                                 window.as_ref(),
@@ -19802,6 +19992,10 @@ impl App {
                                 &mut event_router,
                                 domain_state,
                             );
+                            #[cfg(target_arch = "wasm32")]
+                            if app_dispatch.blocks_browser_paste(&qualified, domain_state) {
+                                pending_browser_paste = None;
+                            }
                             if app_dispatch.handled {
                                 if app_dispatch.captured_key
                                     != crate::core::event_router::CapturedAppKeyOutcome::NotEligible
@@ -19845,6 +20039,8 @@ impl App {
                                 animation,
                             ) {
                                 qualified.finish_delivery(true);
+                                #[cfg(target_arch = "wasm32")]
+                                { pending_browser_paste = None; }
                                 geometry_effect_checkpoint(
                                     &mut widget_tree,
                                     &mut event_router,
@@ -19892,6 +20088,23 @@ impl App {
                             #[cfg(all(target_os = "macos", debug_assertions))]
                             if let Some(recorder) = engine_conformance.as_ref() {
                                 recorder.record_state("route", domain_state);
+                            }
+                        }
+
+                        #[cfg(target_arch = "wasm32")]
+                        if let Some(paste) = pending_browser_paste.take() {
+                            let result = app_root.browser_paste_root()
+                                .ok_or(crate::core::event_router::browser_paste::PasteRefusal::StaleOwner)
+                                .and_then(|root| event_router.route_browser_paste(
+                                    &mut widget_tree, &mut interaction_domains, root, paste,
+                                    renderer.text_engine_mut(), Some(transition_layer.animation_context()),
+                                ));
+                            match result {
+                                Ok(()) => {
+                                    pending_render = true;
+                                    ticker.notify_reason(FrameReason::Input);
+                                }
+                                Err(reason) => tracing::warn!(?reason, "Browser Paste refused"),
                             }
                         }
 
@@ -21984,12 +22197,17 @@ impl App {
             };
         #[cfg(target_arch = "wasm32")]
         {
-            browser_loop.install(event_handler);
+            if browser_loop.install(browser_window.as_ref(), event_handler).is_err() {
+                tracing::error!("Browser Paste listener installation failed; App runtime not activated");
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let mut event_handler = event_handler;
             #[allow(deprecated)]
-            event_loop.run(event_handler).unwrap();
+            event_loop.run(move |event, active| {
+                event_handler(AppLoopEvent::Native(event), Some(active));
+            }).unwrap();
         }
     }
 }

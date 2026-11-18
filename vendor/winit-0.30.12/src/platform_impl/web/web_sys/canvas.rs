@@ -299,7 +299,12 @@ impl Canvas {
         let prevent_default = Rc::clone(&self.prevent_default);
         self.on_keyboard_press =
             Some(self.common.add_event("keydown", move |event: KeyboardEvent| {
-                if prevent_default.get() {
+                // Let the browser produce its original trusted ClipboardEvent.
+                let primary_paste = (event.meta_key() || event.ctrl_key())
+                    && !event.alt_key()
+                    && !event.shift_key()
+                    && event.key().eq_ignore_ascii_case("v");
+                if prevent_default.get() && !primary_paste {
                     event.prevent_default();
                 }
                 let key = event::key(&event);

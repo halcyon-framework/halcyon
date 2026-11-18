@@ -12,6 +12,13 @@ use winit::event_loop::{ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window as WinitWindow, WindowAttributes};
 
+/// Private ordinary-App transport; browser Paste retains its trusted source type.
+pub(crate) enum AppLoopEvent {
+    Native(winit::event::Event<()>),
+    #[cfg(target_arch = "wasm32")]
+    Paste { window: winit::window::WindowId, event: web_sys::ClipboardEvent },
+}
+
 /// Application window — OS transport binding only.
 ///
 /// # MWA Authority Boundary (SPEC-HAL-082A, BINDING)

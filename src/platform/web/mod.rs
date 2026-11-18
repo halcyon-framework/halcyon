@@ -1,15 +1,128 @@
 //! Browser event-loop activation before asynchronous renderer initialization.
 
+use crate::core::event_router::browser_paste::{
+    PASTE_SCRATCH_UNITS, PasteRefusal, PasteTextBuffer, PasteTextPolicy, paste_chunk_end,
+};
+use crate::platform::window::AppLoopEvent;
 use std::cell::RefCell;
 use std::rc::Rc;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use winit::event::{Event, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::platform::web::EventLoopExtWebSys;
+use winit::platform::web::{EventLoopExtWebSys, WindowExtWebSys};
 use winit::window::WindowId;
 
-type Handler = Box<dyn FnMut(Event<()>, &ActiveEventLoop)>;
+type Handler = Box<dyn FnMut(AppLoopEvent, Option<&ActiveEventLoop>)>;
+
+struct PasteListener {
+    canvas: web_sys::HtmlCanvasElement,
+    callback: Closure<dyn FnMut(web_sys::ClipboardEvent)>,
+}
+
+impl PasteListener {
+    fn install(
+        window: &winit::window::Window,
+        handler: &Rc<RefCell<Option<Handler>>>,
+    ) -> Result<Self, JsValue> {
+        let canvas = window
+            .canvas()
+            .ok_or_else(|| JsValue::from_str("App canvas unavailable"))?;
+        let window_id = window.id();
+        let target = canvas.clone();
+        let handler = Rc::downgrade(handler);
+        let callback = Closure::wrap(Box::new(move |event: web_sys::ClipboardEvent| {
+            let document = target.owner_document();
+            let focused = document.as_ref().is_some_and(|document| {
+                document.has_focus().unwrap_or(false)
+                    && document.active_element().as_ref() == Some(target.as_ref())
+            });
+            if !event.is_trusted()
+                || !event.cancelable()
+                || event.default_prevented()
+                || !focused
+                || event.target().as_ref() != Some(target.as_ref())
+            {
+                return;
+            }
+            let Some(handler) = handler.upgrade() else {
+                return;
+            };
+            let Ok(mut handler) = handler.try_borrow_mut() else {
+                tracing::warn!("Browser Paste refused: runtime busy");
+                return;
+            };
+            if let Some(handler) = handler.as_mut() {
+                handler(
+                    AppLoopEvent::Paste {
+                        window: window_id,
+                        event,
+                    },
+                    None,
+                );
+            }
+        }) as Box<dyn FnMut(web_sys::ClipboardEvent)>);
+        canvas.add_event_listener_with_callback("paste", callback.as_ref().unchecked_ref())?;
+        Ok(Self { canvas, callback })
+    }
+}
+
+impl Drop for PasteListener {
+    fn drop(&mut self) {
+        if self
+            .canvas
+            .remove_event_listener_with_callback("paste", self.callback.as_ref().unchecked_ref())
+            .is_err()
+        {
+            tracing::error!("Browser Paste listener retirement failed");
+        }
+    }
+}
+
+/// Called only within the original trusted event, after App qualified Capture.
+/// Only editor policy, representability and actual fallible intake allocation
+/// bound the payload. JS getData and downstream allocations have separate owners.
+pub(crate) fn read_paste_text(
+    event: &web_sys::ClipboardEvent,
+    policy: PasteTextPolicy,
+) -> Result<String, PasteRefusal> {
+    if !event.is_trusted() {
+        return Err(PasteRefusal::UntrustedSource);
+    }
+    let data = event.clipboard_data().ok_or(PasteRefusal::Unavailable)?;
+    let plain_text = JsValue::from_str("text/plain");
+    if !data.types().iter().any(|kind| kind == plain_text) {
+        return Err(PasteRefusal::NonText);
+    }
+    let get_data = js_sys::Reflect::get(data.as_ref(), &JsValue::from_str("getData"))
+        .map_err(|_| PasteRefusal::Unavailable)?
+        .dyn_into::<js_sys::Function>()
+        .map_err(|_| PasteRefusal::Unavailable)?;
+    let value = get_data
+        .call1(data.as_ref(), &JsValue::from_str("text/plain"))
+        .map_err(|_| PasteRefusal::Unavailable)?;
+    let text = value
+        .dyn_into::<js_sys::JsString>()
+        .map_err(|_| PasteRefusal::NonText)?;
+    if !text.is_valid_utf16() {
+        return Err(PasteRefusal::InvalidUnicode);
+    }
+    let mut output = PasteTextBuffer::new(policy);
+    let total = text.length();
+    let mut start = 0;
+    let mut units = [0_u16; PASTE_SCRATCH_UNITS];
+    while start < total {
+        let end = paste_chunk_end(start, total, |index| text.char_code_at(index) as u16);
+        let chunk = text.substring(start, end);
+        let count = (end - start) as usize;
+        for (index, unit) in units[..count].iter_mut().enumerate() {
+            *unit = chunk.char_code_at(index as u32) as u16;
+        }
+        output.append_utf16_chunk(&units[..count])?;
+        start = end;
+    }
+    output.finish()
+}
 
 /// The bootstrap owns no UI tree. It transfers one complete runtime callback
 /// after the host has supplied a real nonempty primary-window size.
@@ -30,7 +143,7 @@ impl BrowserAppLoop {
         });
         event_loop.spawn(move |event, active| {
             if let Some(handler) = target.borrow_mut().as_mut() {
-                handler(event, active);
+                handler(AppLoopEvent::Native(event), Some(active));
             } else if matches!(&event, Event::WindowEvent {
                 window_id,
                 event: WindowEvent::Resized(size),
@@ -58,8 +171,16 @@ impl BrowserAppLoop {
             .map(|_| ())
     }
 
-    pub(crate) fn install(self, handler: impl FnMut(Event<()>, &ActiveEventLoop) + 'static) {
-        let previous = self.handler.replace(Some(Box::new(handler)));
+    pub(crate) fn install(
+        self,
+        window: &winit::window::Window,
+        mut handler: impl FnMut(AppLoopEvent, Option<&ActiveEventLoop>) + 'static,
+    ) -> Result<(), JsValue> {
+        let listener = PasteListener::install(window, &self.handler)?;
+        let previous = self.handler.replace(Some(Box::new(move |event, active| {
+            let _listener_lifetime = &listener;
+            handler(event, active);
+        })));
         assert!(
             previous.is_none(),
             "browser runtime is installed exactly once"
@@ -67,5 +188,6 @@ impl BrowserAppLoop {
         self.proxy
             .send_event(())
             .expect("browser activation wake failed");
+        Ok(())
     }
 }

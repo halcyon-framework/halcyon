@@ -1388,3 +1388,154 @@ accept them as training bindings. Tab's widget-first law and conditional clipboa
 delivery remain unchanged. No mode, router, global hook, or polling is added.
 
 Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under coordinated architectural adoption, with JC's final ownership and veto retained. The retained adoption record identifies the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
+
+## 19. Read-only selection clear reason - 2026-11-14
+
+**ADOPTED narrow extension coordinated with HAL390 section16.5.** The existing
+router classifies an uncaptured primary outside pointer-down separately from
+an explicit request to clear a read-only selection. Selection retention does
+not alter focus, keyboard mode, pointer/keyboard capture, modal precedence,
+hit testing, event ownership, or the next widget's normal activation.
+
+Widget gains the defaulted
+clear_read_only_text_selection_on_outside_down(&mut self) -> bool hook.
+Its default delegates exactly once to the existing
+clear_read_only_text_selection(&mut self) -> bool. The existing explicit hook
+and its original callers/implementations are preserved. Both return whether
+selection state changed; neither return value consumes the pointer event.
+
+EventRouter uses the new hook only at its existing
+clear_focused_read_only_selection_on_outside_down call site, before the
+original focus assignment. Keep actual focused-owner resolution, descendant
+hit test and no-hit handling, the original non-touch/Primary/!is_captured
+checks, and the existing changed-state invalidation. No policy inference from
+the target's name, type, label or action; no alternate router or capture mirror.
+
+Only HAL390's Enabled MarkdownView with RetainOnBlur currently overrides
+this implicit operation to preserve its logical reading interval. Its real
+focus loss and capture release still occur, and explicit clear still clears.
+Default Markdown and every other current widget retain original behavior
+through default delegation. Retention does not make an unfocused view an
+input or Copy recipient. HAL315's remaining Draft scope is not adopted.
+
+Implementation remains part of HAL-MARKDOWN-READING-STATE-HANDOFF-S1 under
+the same executor and return destination. HAL390 section16.5 names the exact
+expanded files and real routed regression proof. This owner clarification
+does not amend the Constitution or authorize a general selection service.
+
+## 20. Captured modifier keys reach the widget before the application - 2026-11-14
+
+**ADOPTED scoped implementation correction under sections2.3 and3.7 and
+SOL013 section17.4.** This is not a constitutional amendment, a new input
+service, a new public API or adoption of the remaining Draft HAL018/HAL079.
+The original user result is a Conversation-inclusive visual switcher that
+cannot reinterpret a shortcut already consumed by its captured editor.
+
+### 20.1 Source-qualified gap
+
+Current app.rs:2514 calls AppRoot::handle_fused_input_modal_first before
+the ordinary widget router. That method invokes Screen::handle_input and
+App bindings before widget delivery (10180-10290). Solace's existing Stage
+handler can therefore consume Ctrl+Tab before the captured editor.
+Conversely, event_router.rs:6648-6724 offers the key to the widget but has
+no actual App continuation after an unhandled modifier; its binding argument
+is unused and modified Tab can fall into ordinary Tab navigation. The comment
+in dispatch_engine_action promising widget-first/App fallthrough does not
+establish that behavior. This is a deterministic source-order gap, not a
+new observation of a frozen window.
+
+### 20.2 Selected ordinary route
+
+Keep the existing qualified input and actual owning domain/window. Only defer
+the pre-widget base-Screen/App dispatch when all of these facts hold:
+- the input is an original KeyDown with Ctrl, Alt or Meta;
+- its key is not Escape or a bare Control/Shift/Alt/Meta edge;
+- the current live focused owner has normal keyboard Capture, not declared
+  physical-key capture;
+- no native/engine reservation or registered-global-shortcut receipt applies;
+- no current modal/overlay owns the application input route.
+
+Existing hard reservations, physical-response capture, overlay/modal-first
+routing, window admission and input-session qualification execute first and
+remain unchanged. Navigation mode, plain keys, Shift-only keys, modifier
+edges and existing unmodified function-key handling are not reordered here.
+
+Offer an eligible key to its actual captured widget EXACTLY ONCE through the
+original EventRouter dispatch. A true handled result forbids all Screen/App
+fallback and preserves existing paired-Text suppression. A false result can
+offer that SAME original qualified event to the existing Screen/App path once,
+after the widget dispatch and all its borrows have ended, before the existing
+post-route Screen flush. No reconstructed Key, second routing pass, direct
+widget call from a consumer or inferred unhandled result is allowed.
+
+Use a private per-invocation CapturedAppKeyOutcome with explicit NotEligible,
+WidgetHandled and AppFallback outcomes. Carry the outcome as a stack-local
+return from the existing qualified router path to App orchestration. Its
+ordinary public unit-returning wrappers remain source-compatible. A small
+private common-inner/for-App wrapper is allowed; it must execute the SAME
+router implementation once, not a second key path. Preserve the relative-facts
+wrapper's actual authority without altering pointer/geometry semantics.
+No persistent router latch, queue, public receipt, observer or callback registry.
+
+AppFallback is produced only after the original normal captured widget
+actually returned false. Before application delivery, revalidate the original
+live concrete owner, domain/window and input root and absence of takeover.
+An owner retirement/change or intervening modal/physical takeover cannot
+redirect this old key to another owner. The disposition is dropped, not retried.
+Any stored qualification is local to this invocation and uses existing IDs/
+mount tokens, never a Screen/widget reference surviving dispatch.
+
+The same production helper is used by run_ui_loop and ordinary App::run.
+Call the existing AppRoot handling at most once for the deferred event; retain
+its Screen -> global/binding semantics. Its navigation remains a request
+settled at the original legal mutation phase. An App-consumed key arms only
+the existing exact paired-Text suppression. If neither widget nor App handles
+a modified key, drop it under section2.3: no focus navigation or capture release.
+In particular Ctrl/Alt/Meta-modified Tab belongs to section2.3(3); only plain
+Tab/Shift+Tab use the original section3.7 auto-capture chain.
+
+All original input pipeline phases, availability settlement, clipboard
+annotation, IME/editor authority, signals, frame ordering and original key-up
+transport remain. No hard reservation for the Solace switcher is introduced.
+No key names, Stage state or Solace types enter the framework.
+
+**INV-MODIFIER-WIDGET-FIRST:** an eligible captured key reaches its real widget
+before Screen/App action handling, once.
+**INV-MODIFIER-NO-REPLAY:** an actual handled result or stale owner forbids
+application fallback and second widget delivery.
+**INV-MODIFIER-NO-NAV-FALLBACK:** unhandled modified input does not masquerade
+as plain Tab or spatial navigation.
+**INV-MODIFIER-SAME-PATH:** native and automated UI loops use the same
+production dispatch and existing deferred navigation.
+
+### 20.3 Scope and complete proof
+
+HAL-CAPTURED-MODIFIER-WIDGET-FIRST-APP-FALLTHROUGH-S1 belongs to
+Halcyon Actual. It preserves separate HAL-GLASS-SIDE-REFLECTION-AND-GLINT
+work and its ownership. Solace Primary independently reviews the result.
+
+Own src/core/app.rs and src/core/event_router.rs, nearest existing inline
+App/router tests and their qualified loop fixtures, and scoped release files.
+No public Screen/Widget/Event API, platform input, widget algorithm, renderer,
+Solace/Runa source or optical behavior change. This is an internal conformance
+fix: increment the current package patch once under the existing release rule,
+preserving the beta suffix and only its own lock record. Do not lower another
+owner's intervening release.
+
+Add the focused captured_modifier_ cases in the existing app.rs test surface.
+Prove real target handling precedes Screen handling; consumed key never reaches
+App; refused key reaches App once; no handler drops without focus/Capture
+change; plain Tab retains its original path; paired Text is suppressed only
+for consumption; stale/retired target cannot redirect; reservations, physical
+capture and modal precedence remain on their existing paths. Use actual
+TextField and a genuinely captured consuming widget, not a fabricated result.
+Exercise the common production dispatch through the existing UI-loop fixture
+and source-qualify both normal call sites. Tests must not call only the new
+private result function while bypassing App intake.
+
+Run focused new cases, affected existing keyboard/physical/modal tests,
+changed refresh/check and package build sequentially. Preserve earlier RED
+receipts and produce a final exact source/receipt boundary. No model job,
+system clipboard or replay of closed Solace S5. The later complete Solace
+switcher native scenario supplies consumer observation; this unit does not
+claim physical keystrokes or a completed product.

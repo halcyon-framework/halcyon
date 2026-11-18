@@ -66,6 +66,39 @@ mod edit_projection;
 
 const PASSWORD_MASK_TEXT: &str = "•";
 
+/// Browser paste carries source identity, never a borrowed editor or copied text.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BrowserPasteState {
+    revision: u64,
+    cursor: usize,
+    anchor: usize,
+    head: usize,
+    document_bytes: usize,
+    selected_bytes: usize,
+    max_len_bytes: Option<usize>,
+    remaining_bytes: Option<usize>,
+    normalize_paste_newlines: bool,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl BrowserPasteState {
+    pub(crate) fn text_policy(&self) -> (Option<usize>, bool) {
+        (self.remaining_bytes, self.normalize_paste_newlines)
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BrowserPasteRefusal {
+    Disabled,
+    ReadOnly,
+    CompositionActive,
+    InvalidState,
+    StaleSource,
+    ContentRejected,
+}
+
 // ============================================================================
 // TextFieldConfig
 // ============================================================================
@@ -3410,10 +3443,134 @@ impl TextField {
     }
 
     fn can_insert_text(&self, text: &str) -> bool {
-        let Some(max_len) = self.config.max_len_bytes else {
-            return true;
+        self.state
+            .document
+            .len()
+            .checked_sub(self.selected_len())
+            .and_then(|retained| retained.checked_add(text.len()))
+            .is_some_and(|length| {
+                length <= isize::MAX as usize
+                    && self.config.max_len_bytes.is_none_or(|max| length <= max)
+            })
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn browser_paste_state(&self) -> Result<BrowserPasteState, BrowserPasteRefusal> {
+        if !self.config.is_enabled {
+            return Err(BrowserPasteRefusal::Disabled);
+        }
+        if self.config.is_read_only {
+            return Err(BrowserPasteRefusal::ReadOnly);
+        }
+        if self.state.is_composing() {
+            return Err(BrowserPasteRefusal::CompositionActive);
+        }
+        let document = self.state.document.text();
+        if [
+            self.state.cursor.pos,
+            self.state.selection.anchor,
+            self.state.selection.head,
+        ]
+        .into_iter()
+        .any(|offset| !document.is_char_boundary(offset))
+        {
+            return Err(BrowserPasteRefusal::InvalidState);
+        }
+        let selected_bytes = self.selected_len();
+        let retained = document
+            .len()
+            .checked_sub(selected_bytes)
+            .ok_or(BrowserPasteRefusal::InvalidState)?;
+        let remaining_bytes = self
+            .config
+            .max_len_bytes
+            .map(|max| {
+                max.checked_sub(retained)
+                    .ok_or(BrowserPasteRefusal::InvalidState)
+            })
+            .transpose()?;
+        Ok(BrowserPasteState {
+            revision: self.state.document.version(),
+            cursor: self.state.cursor.pos,
+            anchor: self.state.selection.anchor,
+            head: self.state.selection.head,
+            document_bytes: document.len(),
+            selected_bytes,
+            max_len_bytes: self.config.max_len_bytes,
+            remaining_bytes,
+            normalize_paste_newlines: self.editing_policy.normalize_paste_newlines,
+        })
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn apply_browser_paste(
+        &mut self,
+        cx: &mut EventContext,
+        source: BrowserPasteState,
+        text: String,
+    ) -> Result<(), BrowserPasteRefusal> {
+        if cx.keyboard_mode != KeyboardAuthorityMode::Capture
+            || self.browser_paste_state()? != source
+        {
+            return Err(BrowserPasteRefusal::StaleSource);
+        }
+        // Same P7/P8 admission as the existing Paste command; no synthetic Key/Text.
+        let range = (!self.has_active_selection()
+            && !self.smooth_caret.snap
+            && self.range_destination().is_some())
+        .then_some(CaretRangeKind::Paste);
+        if self.apply_clipboard_text(cx, text, range) {
+            Ok(())
+        } else {
+            Err(BrowserPasteRefusal::ContentRejected)
+        }
+    }
+
+    /// Shared native/browser Paste transaction. Transport never owns editing/history.
+    fn apply_clipboard_text(
+        &mut self,
+        cx: &mut EventContext,
+        clipboard_text: String,
+        range_event: Option<CaretRangeKind>,
+    ) -> bool {
+        let paste_text = if self.editing_policy.normalize_paste_newlines {
+            delegate::normalize_paste_newlines(clipboard_text)
+        } else {
+            clipboard_text
         };
-        self.state.document.len() - self.selected_len() + text.len() <= max_len
+        if paste_text.is_empty() || !self.can_insert_text(&paste_text) {
+            self.snap_smooth_caret();
+            return false;
+        }
+        let before = self.capture_snapshot();
+        let timestamp = cx.frame_time_ms();
+        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read.
+        if self.layout_dirty.get() {
+            self.rebuild_layout_cache_now(cx.text_engine());
+        }
+        let range_origin = range_event.and_then(|_| self.range_destination());
+        let boundaries = self.state.layout_cache.boundaries();
+        delegate::perform_paste(
+            self.state.document.content_mut(),
+            &mut self.state.selection,
+            &mut self.state.cursor,
+            boundaries,
+            &paste_text,
+        );
+        self.state.document.mark_modified();
+        self.reset_caret_blink(cx);
+        self.layout_dirty.set(true);
+        self.state.layout_cache.mark_stale();
+        self.rebuild_layout_cache_now(cx.text_engine());
+        if let Some(kind) = range_event {
+            self.record_range_boundary(&before, range_origin, kind, cx.text_engine());
+        } else {
+            self.snap_smooth_caret();
+        }
+        self.record_edit(before, EditKind::Paste, timestamp);
+        cx.invalidate_layout();
+        self.fire_on_change();
+        true
     }
 
     // =========================================================================
@@ -5002,55 +5159,11 @@ impl Widget for TextField {
 
                 // SPEC-HAL-056: Paste - Cmd/Ctrl + V
                 if shortcut_mod && (text_event.text == "v" || text_event.text == "V") {
+                    // Browser Key/Text is only the trigger. Its trusted ClipboardEvent
+                    // owns the payload and the one Paste/motion/history transaction.
+                    #[cfg(not(target_arch = "wasm32"))]
                     if let Some(clipboard_text) = cx.clipboard_get_text() {
-                        // SPEC-HAL-109 Stage F: Policy-controlled newline normalization
-                        let paste_text = if self.editing_policy.normalize_paste_newlines {
-                            delegate::normalize_paste_newlines(clipboard_text)
-                        } else {
-                            clipboard_text
-                        };
-
-                        if !paste_text.is_empty() {
-                            if !self.can_insert_text(&paste_text) {
-                                self.snap_smooth_caret();
-                                return true;
-                            }
-                            let before = self.capture_snapshot();
-                            let timestamp = cx.frame_time_ms();
-                            // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
-                            if self.layout_dirty.get() {
-                                self.rebuild_layout_cache_now(cx.text_engine());
-                            }
-                            let range_origin = range_event.and_then(|_| self.range_destination());
-                            let boundaries = self.state.layout_cache.boundaries();
-                            delegate::perform_paste(
-                                self.state.document.content_mut(),
-                                &mut self.state.selection,
-                                &mut self.state.cursor,
-                                boundaries,
-                                &paste_text,
-                            );
-                            self.state.document.mark_modified();
-                            self.reset_caret_blink(cx);
-                            self.layout_dirty.set(true);
-                            self.state.layout_cache.mark_stale();
-                            self.rebuild_layout_cache_now(cx.text_engine());
-                            if let Some(kind) = range_event {
-                                self.record_range_boundary(
-                                    &before,
-                                    range_origin,
-                                    kind,
-                                    cx.text_engine(),
-                                );
-                            } else {
-                                self.snap_smooth_caret();
-                            }
-                            self.record_edit(before, EditKind::Paste, timestamp);
-                            cx.invalidate_layout();
-                            self.fire_on_change();
-                        } else {
-                            self.snap_smooth_caret();
-                        }
+                        self.apply_clipboard_text(cx, clipboard_text, range_event);
                     } else {
                         self.snap_smooth_caret();
                     }
@@ -5885,6 +5998,35 @@ mod smooth_caret_tests {
                 text: text.into(),
                 modifiers: Modifiers::default(),
             });
+        }
+
+        fn browser_paste_request(
+            &self,
+            text: &str,
+        ) -> crate::core::event_router::browser_paste::BrowserPaste {
+            crate::core::event_router::browser_paste::BrowserPasteTarget::qualify(
+                &self.tree,
+                &self.domains,
+                WindowId::PRIMARY,
+                self.root,
+            )
+            .unwrap()
+            .with_text(text.to_owned())
+            .unwrap()
+        }
+
+        fn browser_paste(
+            &mut self,
+            request: crate::core::event_router::browser_paste::BrowserPaste,
+        ) -> Result<(), crate::core::event_router::browser_paste::PasteRefusal> {
+            self.router.route_browser_paste(
+                &mut self.tree,
+                &mut self.domains,
+                self.root,
+                request,
+                &mut self.text,
+                Some(self.harness.animation_context()),
+            )
         }
 
         fn key(&mut self, key_code: KeyCode, modifiers: Modifiers) {
@@ -7966,6 +8108,348 @@ mod smooth_caret_tests {
                 "native non-macOS modifier bits={bits}"
             );
         }
+    }
+
+    #[test]
+    fn browser_paste_routed_selection_is_one_immediate_history_transaction() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let changes = Rc::new(Cell::new(0));
+        let observed = changes.clone();
+        let mut field = TextField::new().with_text("abc");
+        field.set_on_change(move |_| observed.set(observed.get() + 1));
+        let mut f = Fixture::with_field(field);
+        f.router.use_browser_clipboard_transport_for_test();
+        f.key(KeyCode::Home, Modifiers::default());
+        f.key(
+            KeyCode::End,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        assert_eq!(
+            (
+                f.field().state.selection.anchor,
+                f.field().state.selection.head
+            ),
+            (0, 3)
+        );
+        let request = f.browser_paste_request("safe probe 42");
+        let command = if cfg!(target_os = "macos") {
+            Modifiers {
+                meta: true,
+                ..Modifiers::default()
+            }
+        } else {
+            Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            }
+        };
+        // The original Key is not replaced/replayed by the typed Paste intake.
+        f.key(KeyCode::Character('v'), command);
+        f.route(FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: f.time,
+            text: "v".into(),
+            modifiers: command,
+        });
+        assert_eq!(f.field().text(), "abc");
+        assert_eq!(changes.get(), 0);
+        f.browser_paste(request).unwrap();
+        assert_eq!(f.field().text(), "safe probe 42");
+        assert_eq!(changes.get(), 1);
+        assert_eq!(f.field().state.cursor.pos, 13);
+        assert!(!f.field().has_active_selection());
+        f.tick(0.250);
+        let peer = f.harness.local_fragment(f.peer).unwrap();
+        f.tick(0.500);
+        assert!(Arc::ptr_eq(
+            &peer,
+            &f.harness.local_fragment(f.peer).unwrap()
+        ));
+        f.route(FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: f.time,
+            text: "z".into(),
+            modifiers: command,
+        });
+        assert_eq!(
+            f.field().text(),
+            "abc",
+            "one Undo restores the whole original interval"
+        );
+        assert!(
+            !f.field().state.undo_history.can_undo(),
+            "no duplicate Paste transaction"
+        );
+        f.route(FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: f.time,
+            text: "z".into(),
+            modifiers: Modifiers {
+                shift: true,
+                ..command
+            },
+        });
+        assert_eq!(f.field().text(), "safe probe 42");
+    }
+
+    #[test]
+    fn browser_paste_refuses_changed_source_selection_capture_mount_window_and_root() {
+        for change in 0..7 {
+            let mut f = Fixture::new(false);
+            f.key(KeyCode::End, Modifiers::default());
+            let request = f.browser_paste_request("safe probe");
+            match change {
+                0 => f.field_mut().set_text("changed"),
+                1 => f.key(KeyCode::Left, Modifiers::default()),
+                2 => {
+                    assert!(f.router.handle_engine_action(
+                        &mut f.tree,
+                        ActionId::RELEASE_CAPTURE,
+                        Some(f.root),
+                        f.domains.primary_state_mut(),
+                        &mut f.text,
+                        None,
+                    ));
+                }
+                3 => {
+                    let other = f
+                        .tree
+                        .add_child(f.root, Box::new(TextField::new()), None, 3);
+                    let owner = f.tree.node(other).unwrap().id;
+                    f.router.request_focus_for_widget(
+                        &mut f.tree,
+                        owner,
+                        f.domains.primary_state_mut(),
+                    );
+                }
+                4 => f.tree.replace_widget_only(
+                    f.field,
+                    Box::new(TextField::new().with_text("replacement")),
+                ),
+                5 => f.domains.set_active_window(None),
+                6 => {
+                    f.root = f.tree.add_child(f.root, Box::new(Flex::column()), None, 4);
+                }
+                _ => unreachable!(),
+            }
+            let before = f.field().text().to_owned();
+            assert!(
+                !request.is_current(&f.tree, &f.domains, f.root),
+                "change={change}"
+            );
+            assert!(f.browser_paste(request).is_err(), "change={change}");
+            assert_eq!(f.field().text(), before);
+            assert!(!f.field().state.undo_history.can_undo());
+        }
+        let mut f = Fixture::new(false);
+        let request = f.browser_paste_request("safe probe");
+        f.tree.remove_node(f.field);
+        assert!(
+            f.browser_paste(request).is_err(),
+            "retired owner cannot redirect"
+        );
+    }
+
+    #[test]
+    fn browser_paste_refuses_read_only_disabled_ime_and_length_without_history() {
+        use crate::core::event_router::browser_paste::PasteRefusal;
+        for change in 0..5 {
+            let mut f = Fixture::new(false);
+            f.key(KeyCode::End, Modifiers::default());
+            let request = f.browser_paste_request("safe probe");
+            let expected = match change {
+                0 => {
+                    f.field_mut().apply_availability_policy(true, true);
+                    BrowserPasteRefusal::ReadOnly
+                }
+                1 => {
+                    f.field_mut().apply_availability_policy(false, false);
+                    BrowserPasteRefusal::Disabled
+                }
+                2 => {
+                    // The same existing IME handler establishes composition/history suspension.
+                    let tree = &mut f.tree as *mut WidgetTree;
+                    let mut cx = EventContext::new(
+                        f.owner,
+                        tree,
+                        1,
+                        std::ptr::null_mut(),
+                        Some(&mut f.text),
+                        None,
+                        false,
+                        false,
+                        KeyboardAuthorityMode::Capture,
+                    );
+                    let field = f
+                        .tree
+                        .node_mut(f.field)
+                        .unwrap()
+                        .widget
+                        .as_any_mut()
+                        .downcast_mut::<TextField>()
+                        .unwrap();
+                    assert!(field.handle_event(
+                        &mut cx,
+                        &Event::Ime(ImeEvent::PreEdit {
+                            text: "probe".into(),
+                            cursor: None,
+                        }),
+                        EventPhase::Target
+                    ));
+                    BrowserPasteRefusal::CompositionActive
+                }
+                3 => {
+                    f.field_mut().set_max_len_bytes(Some(3));
+                    BrowserPasteRefusal::StaleSource
+                }
+                4 => {
+                    f.field_mut().editing_policy.normalize_paste_newlines = false;
+                    BrowserPasteRefusal::StaleSource
+                }
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                f.browser_paste(request),
+                Err(PasteRefusal::Editor(expected))
+            );
+            assert_eq!(f.field().text(), "abc");
+            assert!(!f.field().state.undo_history.can_undo());
+        }
+        let mut f = Fixture::new(false);
+        let request = f.browser_paste_request("safe probe");
+        f.tree.request_widget_read_only(f.field, true).unwrap();
+        assert_eq!(
+            f.browser_paste(request),
+            Err(PasteRefusal::AvailabilityPending)
+        );
+        assert_eq!(f.field().text(), "abc");
+        assert!(!f.field().state.undo_history.can_undo());
+    }
+
+    #[test]
+    fn browser_paste_preserves_unicode_normalization_and_password_presentation() {
+        let mut f = Fixture::with_field(TextField::new().with_password(true).with_text("abc"));
+        f.key(KeyCode::Home, Modifiers::default());
+        f.key(
+            KeyCode::End,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        let request = f.browser_paste_request("probe\r\nстрока");
+        f.browser_paste(request).unwrap();
+        assert_eq!(f.field().text(), "probe строка");
+        f.tick(0.250);
+        fn assert_masked(nodes: &[SceneNode]) {
+            for node in nodes {
+                match node {
+                    SceneNode::Text(text) => {
+                        assert!(!text.text.contains("probe") && !text.text.contains("строка"))
+                    }
+                    SceneNode::Clip(clip) => assert_masked(&clip.children),
+                    SceneNode::Scroll(scroll) => assert_masked(&scroll.children),
+                    SceneNode::RetainedFragment(fragment) => assert_masked(&fragment.children),
+                    _ => {}
+                }
+            }
+        }
+        assert_masked(&f.harness.local_fragment(f.owner).unwrap());
+    }
+
+    #[test]
+    fn browser_paste_payload_is_bounded_and_unknown_capture_is_refused() {
+        use crate::core::event_router::browser_paste::{BrowserPasteTarget, PasteRefusal};
+        let mut f = Fixture::new(false);
+        let target =
+            || BrowserPasteTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).unwrap();
+        assert!(matches!(
+            target().with_text(String::new()),
+            Err(PasteRefusal::Empty)
+        ));
+        assert!(
+            target().with_text("x".repeat(256 * 1024 + 1)).is_ok(),
+            "the former transport quota is not an editor limit"
+        );
+        assert!(BrowserPasteTarget::qualify(&f.tree, &f.domains, WindowId(91), f.root).is_err());
+        assert_eq!(
+            f.domains.primary_state_mut().focus_manager.clear_focus(),
+            Some(f.owner)
+        );
+        assert!(
+            BrowserPasteTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).is_err()
+        );
+    }
+
+    #[test]
+    fn browser_paste_actual_editor_limit_counts_utf8_after_replacement_and_normalization() {
+        use crate::core::event_router::browser_paste::{BrowserPasteTarget, PasteRefusal};
+        let mut f = Fixture::with_field(TextField::new().with_text("abc").with_max_len(Some(4)));
+        f.key(KeyCode::End, Modifiers::default());
+        let target =
+            BrowserPasteTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).unwrap();
+        assert!(
+            matches!(target.with_text("é".into()), Err(PasteRefusal::TooLarge)),
+            "one remaining byte cannot hold two UTF-8 bytes"
+        );
+        let request = f.browser_paste_request("Z");
+        f.browser_paste(request).unwrap();
+        assert_eq!(f.field().text(), "abcZ");
+
+        f.key(KeyCode::Home, Modifiers::default());
+        f.key(
+            KeyCode::End,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        let request = f.browser_paste_request("éé");
+        f.browser_paste(request).unwrap();
+        assert_eq!(
+            f.field().text(),
+            "éé",
+            "replacement allowance excludes selected bytes"
+        );
+
+        let mut f = Fixture::with_field(TextField::new().with_text("abc").with_max_len(Some(3)));
+        f.key(KeyCode::Home, Modifiers::default());
+        f.key(
+            KeyCode::End,
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+        );
+        let request = f.browser_paste_request("a\r\nb");
+        f.browser_paste(request).unwrap();
+        assert_eq!(
+            f.field().text(),
+            "a b",
+            "CRLF is one normalized byte, not two"
+        );
+        assert!(!f.field().can_insert_text("x"));
+    }
+
+    #[test]
+    fn browser_paste_invalid_private_selection_refuses_without_arithmetic_overflow() {
+        let mut f = Fixture::new(false);
+        f.field_mut().state.selection.head = usize::MAX;
+        assert!(!f.field().can_insert_text("x"));
+        assert_eq!(
+            f.field().browser_paste_state(),
+            Err(BrowserPasteRefusal::InvalidState)
+        );
+        let mut f = Fixture::with_field(TextField::new().with_text("é"));
+        f.field_mut().state.selection.head = 1;
+        assert_eq!(
+            f.field().browser_paste_state(),
+            Err(BrowserPasteRefusal::InvalidState)
+        );
     }
 
     #[test]

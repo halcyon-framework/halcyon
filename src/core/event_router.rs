@@ -36,6 +36,9 @@ use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
 
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod browser_paste;
+
 /// SPEC-HAL-268: Double-tap Ctrl detection for proximity scroll
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum CtrlDoubleTapState {

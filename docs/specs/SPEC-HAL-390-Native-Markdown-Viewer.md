@@ -902,3 +902,126 @@ it or modifying unrelated dependency resolutions.
 Completion means implemented public handoff plus the stated exact owner/native
 proof, returned for independent review, not completed Solace integration.
 Solace's product executor resumes its one complete Stage consumer afterward.
+
+### 16.5 Implicit outside-down versus explicit clear - 2026-11-14
+
+**ADOPTED clarification and narrow scope extension within the SAME
+HAL-MARKDOWN-READING-STATE-HANDOFF-S1.** This is not a successor or a reduction
+of the pointer-Views retention requirement.
+
+Independent current-source review confirms that EventRouter's
+clear_focused_read_only_selection_on_outside_down calls the existing
+Widget::clear_read_only_text_selection before focus assignment/Blur
+(event_router.rs:1118-1143,5709-5717; widget/mod.rs:3412-3418).
+A blur-only policy therefore cannot preserve the interval after the Views
+pointer click. Changing the existing clear hook into a retention veto would
+also change explicit clear. Keep those operations distinct.
+
+The selected public Widget extension is exactly one defaulted method:
+
+```rust
+fn clear_read_only_text_selection_on_outside_down(&mut self) -> bool {
+    self.clear_read_only_text_selection()
+}
+```
+
+The original clear_read_only_text_selection signature, default body and
+unconditional clearing behavior of existing implementations remain intact.
+It is the force-clear operation when explicitly invoked, independent of
+retention. Its existing lifecycle callers in other widgets are unchanged.
+Document the new method as the implicit outside-down operation; the bool
+reports selection-state change, NOT input consumption, focus ownership or
+permission to stop routing.
+
+Change only the call inside EventRouter's existing outside-down helper to
+invoke the new method. Preserve its current phase/order, focused-widget
+lookup, descendant hit test, no-hit behavior, original non-touch/Primary/
+!is_captured entry checks, and existing changed-state invalidation. Do not
+add a second dispatch, downcast, widget-name test, Views/action-ID special
+case, observer, queue, or new input/lifecycle state. The router determines
+the reason from its actual route; the widget owns its selection policy.
+
+MarkdownView overrides ONLY the new implicit hook as follows:
+- Enabled plus RetainOnBlur leaves the current logical anchor/head unchanged
+  and returns false. It neither consumes the outside event nor retains or
+  regrants focus/capture. Subsequent genuine Blur/capture-leave follows
+  section16.2 and ends transient drag bookkeeping without clearing the range.
+- Every other policy/retention combination delegates to its original
+  clear_read_only_text_selection implementation.
+
+The original Markdown explicit clear always clears under RetainOnBlur too,
+using its original return and transient-state semantics. Changing policy to
+Disabled, new-document/reset semantics, pointer selection inside the view,
+and the default ClearOnBlur behavior remain as previously selected. This
+retention policy applies to all actual outside-down targets, including
+nonfocusable background, not just the consumer's Views control. It confers
+no input authority on an unfocused view and no cross-widget clipboard path.
+
+**INV-MD-CLEAR-REASON:** implicit outside-down and explicit clear remain
+distinct; retaining one cannot suppress the other.
+**INV-MD-OUTSIDE-RETENTION:** a settled Enabled/RetainOnBlur interval survives
+the original outside-down and subsequent Blur without changing routing.
+**INV-MD-CLEAR-COMPATIBILITY:** default hook delegation preserves all existing
+nonparticipating Widget implementations and their actual clear behavior.
+
+The SAME unit's source scope additionally includes src/core/widget/mod.rs
+for this one defaulted hook/documentation and src/core/event_router.rs for
+this one call-site change. No other router algorithm is authorized. Owning
+HAL328 section19 records the same boundary. Extend the existing markdown
+tests; tests/focus_pointer_assignment.rs is additionally authorized only for
+focused default-delegation/unchanged-routing proof. No TextBlock, Label,
+Readout, Solace or other widget implementation is to be changed.
+
+Required proof must use the real EventRouter, not only direct on_blur calls:
+settle a routed reverse Unicode selection on the actual MarkdownView, then
+route a complete primary Down/Up to an ordinary outside Button representing
+Views. Observe normal focus/activation exactly once and the same interval
+from capture_read_handoff afterward. Continue that selected existing proof
+through its Screen cover/remount and deferred handoff, rather than substituting
+a separate copy of the selected text. The same outside click under default
+ClearOnBlur clears. An explicit clear on the retained view also clears.
+Check outside nonfocusable background separately because no Blur is required
+there. Preserve the existing pointer-assignment tests, especially
+test_left_click_on_non_focusable_clears_focused_read_only_selection; unchanged
+default widgets must still call their original clearing implementation.
+
+Add the exact public target to the existing final sequential verification:
+`exec build timeout 300 output summary -- cargo test -p halcyon --test focus_pointer_assignment`.
+Existing section16.4 Markdown/public-handoff/Metal and TextField gates remain.
+Reuse unaffected proof and rerun only affected evidence at the coherent unit
+boundary. No new model/native-consumer run or broad router suite is required.
+The already selected minor0.236.0-beta remains the release for this unfinished
+additive unit; this clarification alone does not select another increment.
+
+### 16.6 Independent acceptance and consumer release - 2026-11-14
+
+Daedalus independently accepts HAL-MARKDOWN-READING-STATE-HANDOFF-S1 at
+the public value/API, routed selection, concrete-mount deferred application,
+real Screen cover/return and selected Metal first-Paint boundaries. The final
+source identities match the implementations reviewed during execution:
+MarkdownView capture/stage/application, the atomic selection helper, the lazy
+WidgetTree owner-kind dispatch, and the one implicit-clear router replacement.
+The original App deferred call sites and TextField algorithm are unchanged.
+
+Evidence is the original private directory
+`the retained local evidence`.
+The reviewed final raw Markdown receipt has 14 internal and 2 public passes;
+edit_handoff has 9 passes. The three explicit public/pointer targets, check
+and package build have actual successful child outcomes. Earlier failed
+fixture receipts remain failures. Independent review inspected the assertions
+and original receipts, not a repeated test execution.
+
+The exact accepted sequence is routed reverse Unicode selection, original
+outside Button activation and focus transfer, real Screen retirement/remount,
+Pending then Applied before first layout/paint, changed width and 1x/2x
+Complete Metal highlight output. Copy is proved through the original reader
+command and an isolated clipboard; this is not system-clipboard or physical
+keyboard proof. Continued routed selection, explicit/default clear and
+confusable stale/mismatched handoff cases retain their separate assertions.
+No OS input, scanout or finished Solace integration is asserted.
+
+HAL390 section16's public prerequisite for SOL013 section17 is now satisfied.
+The dedicated Solace executor may implement that consumer without another
+handoff audit or unchanged test replay. The separately identified captured
+modifier ordering gap is governed by HAL328 section20; it does not reopen
+this accepted reading-state work or prevent independent consumer development.
