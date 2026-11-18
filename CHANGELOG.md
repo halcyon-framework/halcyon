@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Crossing reflections in Glass Material Lab** — Watch two surface reflections approach, merge, cross, and settle over one 2.4-second Timeline playback.
+
 - **ComboBox scrollbar opening hint** — AutoHide briefly shows an overflowing popup's scrollbar on open, then fades it away after inactivity.
 
 - **Keyboard-only Button focus cue** — Let a Button keep normal pointer focus and activation while showing its navigation outline after keyboard navigation or activation.

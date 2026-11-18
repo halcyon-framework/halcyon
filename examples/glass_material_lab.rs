@@ -526,7 +526,10 @@ macro_rules! downcast {
         }
     };
 }
-const CANVAS: Size = Size::new(864.0, 1480.0);
+const CROSSING_FACE: Size = Size::new(320.0, 160.0);
+const CROSSING_CAPTION: f32 = 32.0;
+const STATUS_TOP: f32 = 704.0;
+const CANVAS: Size = Size::new(888.0, STATUS_TOP + 840.0);
 
 /// Ordinary layout only. Background and surface keep separate retained fragments.
 struct Canvas {
@@ -556,8 +559,14 @@ impl Widget for Canvas {
                 0..=5 => cell(RectF::new(0.0, 0.0, CANVAS.width, CANVAS.height), index),
                 6 => RectF::new(0.0, 0.0, CANVAS.width, 64.0),
                 7 => RectF::new(0.0, 520.0, CANVAS.width, 116.0),
-                8 => RectF::new(0.0, 640.0, CANVAS.width, CANVAS.height - 640.0),
-                _ => unreachable!("Canvas owns exactly six cells, header, action and status"),
+                8 => RectF::new(0.0, STATUS_TOP, CANVAS.width, CANVAS.height - STATUS_TOP),
+                9 => RectF::new(
+                    CANVAS.width - CROSSING_FACE.width - 12.0,
+                    496.0,
+                    CROSSING_FACE.width,
+                    CROSSING_FACE.height + CROSSING_CAPTION,
+                ),
+                _ => unreachable!("Canvas owns six cells, header, action, status and crossing"),
             };
             c.layout_child(
                 child,
@@ -1003,6 +1012,239 @@ impl Widget for ActionSource {
     }
 }
 
+const CROSSING_SECONDS: f32 = 2.4;
+const CROSSING_START: [Point; 2] = [Point::new(0.20, 0.50), Point::new(0.80, 0.50)];
+
+fn crossing_optics(centers: [Point; 2]) -> Result<GlassSurfaceOptics, String> {
+    let light = |center, color| {
+        AnalyticSurfaceLight::try_new(
+            [0.0, 0.0, 1.0],
+            color,
+            0.40,
+            center,
+            Point::new(0.20, 0.25),
+            Point::new(1.0, 0.0),
+        )
+        .map_err(|error| error.to_string())
+    };
+    GlassSurfaceOptics::try_new(
+        GlassSurfaceOpticsParameters {
+            bevel_width: 1.75,
+            bevel_slope: 0.94,
+            roughness: 0.28,
+            normal_reflectance: 0.50,
+            reflection_strength: 1.0,
+            rim_strength: 0.0,
+            rim_falloff: 1.5,
+        },
+        [
+            light(centers[0], Color::from_linear(1.0, 0.25, 0.10, 1.0))?,
+            light(centers[1], Color::from_linear(0.08, 0.35, 1.0, 1.0))?,
+        ],
+        Color::WHITE,
+        Color::WHITE,
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn start_crossing(cx: &mut UpdateContext) -> Result<[TransitionHandle; 2], String> {
+    let [left, right] = CROSSING_START;
+    let start = |cx: &mut UpdateContext, from, to| {
+        cx.try_start_animation(Animation::new(from, to, CROSSING_SECONDS, Easing::Linear))
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "missing mounted Timeline".to_owned())
+    };
+    let warm = start(cx, left, right)?;
+    match start(cx, right, left) {
+        Ok(cool) => Ok([warm, cool]),
+        Err(error) => {
+            cx.cancel_animation(warm);
+            Err(error)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CrossingPlayback {
+    Pending,
+    Playing([TransitionHandle; 2]),
+    Finished,
+    Failed,
+}
+
+/// The additional HAL-393 comparison owns only its material and two Timeline handles.
+struct CrossingReflections {
+    id: WidgetInternalId,
+    material: SurfaceAnalytic,
+    playback: CrossingPlayback,
+}
+
+impl CrossingReflections {
+    fn new() -> Self {
+        let neutral = Color::from_linear(0.08, 0.08, 0.08, 1.0);
+        let body = SurfaceGradient::new(GradientDef {
+            kind: GradientKind::Linear,
+            p0: (0.0, 0.0),
+            p1: (1.0, 0.0),
+            stops: [0.0, 0.30, 1.0]
+                .map(|offset| ColorStop {
+                    offset,
+                    color: neutral,
+                })
+                .into(),
+        })
+        .expect("HAL-393 neutral body");
+        let unlit = AnalyticSurfaceLight::try_new(
+            [0.0, 0.0, 1.0],
+            Color::WHITE,
+            0.0,
+            Point::new(0.50, 0.50),
+            Point::new(0.20, 0.25),
+            Point::new(1.0, 0.0),
+        )
+        .expect("HAL-393 unlit body");
+        let material = SurfaceAnalytic::try_smoked_glass(
+            body,
+            [unlit; 2],
+            SmokedGlassParameters {
+                opacity: 1.0,
+                bevel_width: 2.0,
+                bevel_slope: 0.5,
+                roughness: 0.28,
+                ambient_strength: 0.0,
+                diffuse_strength: 0.0,
+                specular_strength: 0.0,
+                max_interior_uplift: 0.0,
+            },
+            None,
+        )
+        .expect("HAL-393 smoked-glass body")
+        .with_glass_optics(Some(
+            crossing_optics(CROSSING_START).expect("HAL-393 first pair"),
+        ));
+        Self {
+            id: WidgetInternalId::new(),
+            material,
+            playback: CrossingPlayback::Pending,
+        }
+    }
+
+    fn optics(&self) -> &GlassSurfaceOptics {
+        self.material.glass_optics().expect("HAL-393 coating")
+    }
+
+    fn fail(&mut self, cx: &mut UpdateContext, reason: impl std::fmt::Display) {
+        if let CrossingPlayback::Playing(handles) = self.playback {
+            for handle in handles {
+                cx.cancel_animation(handle);
+            }
+        }
+        self.playback = CrossingPlayback::Failed;
+        eprintln!("HAL-393 reflection playback refused: {reason}");
+        cx.invalidate_paint();
+    }
+
+    fn face(rect: RectF) -> RectF {
+        RectF::new(
+            rect.x,
+            rect.y + CROSSING_CAPTION,
+            CROSSING_FACE.width,
+            CROSSING_FACE.height,
+        )
+    }
+}
+
+impl WidgetDowncast for CrossingReflections {
+    downcast!();
+}
+
+impl Widget for CrossingReflections {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn needs_update(&self) -> bool {
+        matches!(
+            self.playback,
+            CrossingPlayback::Pending | CrossingPlayback::Playing(_)
+        )
+    }
+
+    fn update(&mut self, _: f32, cx: &mut UpdateContext) {
+        if self.playback == CrossingPlayback::Pending {
+            match start_crossing(cx) {
+                Ok(handles) => {
+                    self.playback = CrossingPlayback::Playing(handles);
+                    println!("HAL-393 reflection playback started");
+                }
+                Err(error) => self.fail(cx, error),
+            }
+        }
+        let CrossingPlayback::Playing(handles) = self.playback else {
+            return;
+        };
+        let (centers, finished) = match handles.map(|handle| cx.sample_animation::<Point>(handle)) {
+            [
+                Some(AnimationSample::Active(warm)),
+                Some(AnimationSample::Active(cool)),
+            ] => ([warm, cool], false),
+            [
+                Some(AnimationSample::Completed(warm)),
+                Some(AnimationSample::Completed(cool)),
+            ] => ([warm, cool], true),
+            samples => {
+                self.fail(cx, format_args!("incomplete light pair {samples:?}"));
+                return;
+            }
+        };
+        if centers != self.optics().lights().map(AnalyticSurfaceLight::center_uv) {
+            match crossing_optics(centers) {
+                Ok(optics) => {
+                    self.material = self.material.clone().with_glass_optics(Some(optics));
+                    cx.invalidate_paint();
+                }
+                Err(error) => {
+                    self.fail(cx, error);
+                    return;
+                }
+            }
+        }
+        if finished {
+            self.playback = CrossingPlayback::Finished;
+            println!("HAL-393 reflection playback complete");
+        }
+    }
+
+    fn layout(&mut self, _: &mut LayoutContext, k: Constraints, _: &[NodeId]) -> LayoutResult {
+        LayoutResult::fit(k.constrain(Size::new(
+            CROSSING_FACE.width,
+            CROSSING_FACE.height + CROSSING_CAPTION,
+        )))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+        if let Err(error) = cx.scene.push_analytic_surface(
+            Self::face(rect),
+            RoundedCorners::uniform(12.0),
+            &self.material,
+            40,
+            None,
+        ) {
+            eprintln!("HAL-393 reflection surface refused: {error}");
+        }
+        let label = if self.playback == CrossingPlayback::Failed {
+            "Crossing reflections unavailable"
+        } else {
+            "Crossing reflections · 2.4 s"
+        };
+        text(cx, label, rect.x, rect.y + 5.0, 16.0, Color::WHITE);
+    }
+}
+
 struct StatusView {
     id: WidgetInternalId,
     value: Presentation,
@@ -1062,7 +1304,7 @@ impl Widget for StatusView {
         false
     }
     fn layout(&mut self, _: &mut LayoutContext, k: Constraints, _: &[NodeId]) -> LayoutResult {
-        LayoutResult::fit(k.constrain(Size::new(CANVAS.width, CANVAS.height - 640.0)))
+        LayoutResult::fit(k.constrain(Size::new(CANVAS.width, CANVAS.height - STATUS_TOP)))
     }
     fn paint(&self, c: &mut PaintContext, r: RectF, _: &[NodeId]) {
         let status = match &self.value.checked {
@@ -1310,6 +1552,8 @@ impl Screen for Lab {
             8,
         );
         self.status = Some(cx.tree.node(status).expect("new status mount").id());
+        cx.tree
+            .add_child(canvas, Box::new(CrossingReflections::new()), None, 9);
         &mut self.placeholder
     }
     fn take_rebuild_flag(&mut self) -> bool {
@@ -1522,10 +1766,22 @@ pub(crate) mod tests {
             millis: u64,
             text: Option<&mut dyn lab_framework::core::text_engine::TextEngine>,
         ) -> SceneGraph {
+            self.frame_at_scale(millis, text, 2.0, None)
+        }
+        fn frame_at_scale(
+            &mut self,
+            millis: u64,
+            text: Option<&mut dyn lab_framework::core::text_engine::TextEngine>,
+            scale: f32,
+            cancel: Option<TransitionHandle>,
+        ) -> SceneGraph {
             let timing = self
                 .ticker
                 .begin_frame_at(self.start + Duration::from_millis(millis));
             self.transitions.advance(millis as f64 / 1000.0);
+            if let Some(handle) = cancel {
+                self.transitions.cancel_animation(handle);
+            }
             self.tree.begin_layout_transition_frame();
             build_scene_with_appearance(
                 &mut self.tree,
@@ -1539,7 +1795,7 @@ pub(crate) mod tests {
                 &mut self.transitions,
                 &mut self.layout,
                 None,
-                2.0,
+                scale,
                 None,
                 None,
                 false,
@@ -1551,6 +1807,18 @@ pub(crate) mod tests {
         }
         fn cells(&self) -> Vec<NodeId> {
             self.tree.children(self.canvas)[..6].to_vec()
+        }
+        fn crossing_node(&self) -> NodeId {
+            self.tree.children(self.canvas)[9]
+        }
+        fn crossing(&self) -> &CrossingReflections {
+            self.tree
+                .node(self.crossing_node())
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<CrossingReflections>()
+                .unwrap()
         }
         fn backgrounds(&self) -> Vec<NodeId> {
             self.lab
@@ -1665,11 +1933,171 @@ pub(crate) mod tests {
         }
     }
 
+    const CROSSING_TIMES: [u64; 5] = [0, 600, 1200, 1800, 2401];
+
+    #[test]
+    fn glass_material_lab_crossing_uses_two_finite_tracks_and_refuses_partial_pairs() {
+        let mut f = Fixture::new();
+        let mut other_cadence = Fixture::new();
+        other_cadence.frame(0);
+        let mut handles = None;
+        for (millis, x) in CROSSING_TIMES
+            .into_iter()
+            .zip([0.20, 0.35, 0.50, 0.65, 0.80])
+        {
+            f.frame(millis);
+            let crossing = f.crossing();
+            let centers = crossing
+                .optics()
+                .lights()
+                .map(AnalyticSurfaceLight::center_uv);
+            for (center, expected_x) in centers.into_iter().zip([x, 1.0 - x]) {
+                assert!((center.x - expected_x).abs() < 1e-6);
+                assert_eq!(center.y, 0.50);
+            }
+            if millis == 0 {
+                let CrossingPlayback::Playing(pair) = crossing.playback else {
+                    panic!("two starts")
+                };
+                assert_ne!(pair[0], pair[1]);
+                handles = Some(pair);
+            } else if millis < 2401 {
+                assert_eq!(
+                    crossing.playback,
+                    CrossingPlayback::Playing(handles.unwrap())
+                );
+                other_cadence.frame(millis - 117);
+                other_cadence.frame(millis);
+                assert_eq!(crossing.material, other_cadence.crossing().material);
+            }
+        }
+        let final_material = f.crossing().material.clone();
+        assert_eq!(f.crossing().playback, CrossingPlayback::Finished);
+        assert_eq!(
+            f.crossing()
+                .optics()
+                .lights()
+                .map(AnalyticSurfaceLight::center_uv),
+            [CROSSING_START[1], CROSSING_START[0]]
+        );
+        assert!(!f.crossing().needs_update() && !f.crossing().needs_animation());
+        f.frame(12_100);
+        assert_eq!(f.crossing().material, final_material);
+        assert!(!f.transitions.has_active_animations());
+
+        // Cancellation, a retired handle, a wrong payload, and an out-of-domain
+        // center each leave the last complete material and end both tracks.
+        for case in 0..4 {
+            let mut f = Fixture::new();
+            f.frame(0);
+            f.frame(600);
+            let before = f.crossing().material.clone();
+            let CrossingPlayback::Playing([warm, cool]) = f.crossing().playback else {
+                panic!("two active tracks")
+            };
+            if case == 0 {
+                f.frame_at_scale(900, None, 2.0, Some(cool));
+            } else {
+                f.transitions.cancel_animation(cool);
+                if case >= 2 {
+                    let mut context = f.transitions.animation_context();
+                    let replacement = if case == 2 {
+                        context.start(Animation::new(0.0_f32, 1.0, 2.4, Easing::Linear))
+                    } else {
+                        let invalid = Point::new(1.1, 0.5);
+                        context.start(Animation::new(invalid, invalid, 2.4, Easing::Linear))
+                    }
+                    .unwrap();
+                    let node = f.crossing_node();
+                    f.tree
+                        .node_mut(node)
+                        .unwrap()
+                        .widget_mut()
+                        .as_any_mut()
+                        .downcast_mut::<CrossingReflections>()
+                        .unwrap()
+                        .playback = CrossingPlayback::Playing([warm, replacement]);
+                }
+                f.frame(900);
+            }
+            assert_eq!(f.crossing().material, before, "case {case}");
+            assert_eq!(
+                f.crossing().playback,
+                CrossingPlayback::Failed,
+                "case {case}"
+            );
+            assert!(!f.crossing().needs_update());
+            assert_eq!(
+                f.transitions.timeline().sample::<Point>(warm),
+                AnimationSample::Cancelled
+            );
+        }
+
+        let mut f = Fixture::new();
+        f.frame(0);
+        let CrossingPlayback::Playing(pair) = f.crossing().playback else {
+            panic!("two starts")
+        };
+        let node = f.crossing_node();
+        f.tree.remove_node(node);
+        f.frame(16);
+        for handle in pair {
+            assert!(matches!(
+                f.transitions.timeline().sample::<Point>(handle),
+                AnimationSample::Cancelled | AnimationSample::Missing
+            ));
+        }
+    }
+
+    pub(crate) fn crossing_frames(
+        scale: f32,
+        text: &mut dyn lab_framework::core::text_engine::TextEngine,
+    ) -> Vec<(u64, SceneGraph, RectF, GlassSurfaceOptics)> {
+        let mut f = Fixture::new();
+        let mut frames = Vec::new();
+        for millis in CROSSING_TIMES.into_iter().chain([2500]) {
+            let scene = f.frame_at_scale(millis, Some(&mut *text), scale, None);
+            let own_rect = f.tree.get_absolute_paint_rect(f.crossing_node()).unwrap();
+            let face = CrossingReflections::face(own_rect);
+            let mut optics = None;
+            let mut caption = false;
+            walk(
+                &scene.root,
+                &mut Vec::new(),
+                (0.0, 0.0),
+                &mut |node, clips, offset| match node {
+                    SceneNode::AnalyticSurface(surface) if surface.rect() == face => {
+                        assert_eq!(offset, (0.0, 0.0));
+                        assert!(
+                            clips
+                                .iter()
+                                .any(|clip| clip.contains(Point::new(face.x, face.y)))
+                        );
+                        assert_eq!(surface.corners(), RoundedCorners::uniform(12.0));
+                        assert!(
+                            optics
+                                .replace(surface.material().glass_optics().unwrap().clone())
+                                .is_none()
+                        );
+                    }
+                    SceneNode::Text(text) if text.text == "Crossing reflections · 2.4 s" => {
+                        assert!(text.z_index > 40);
+                        caption = true;
+                    }
+                    _ => {}
+                },
+            );
+            assert!(caption, "sharp caption stays in the ordinary text path");
+            frames.push((millis, scene, face, optics.unwrap()));
+        }
+        frames
+    }
+
     #[test]
     fn glass_material_lab_traversal_owns_six_cell_clips_and_scroll_once() {
         let mut f = Fixture::new();
         let mut scene = f.frame(0);
-        assert_eq!(f.tree.children(f.canvas).len(), 9);
+        assert_eq!(f.tree.children(f.canvas).len(), 10);
         for scroll in [0.0, 48.0] {
             if scroll > 0.0 {
                 f.tree

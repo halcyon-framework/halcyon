@@ -1527,6 +1527,93 @@ mod glass_material_lab_producer {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn glass_material_lab_crossing_matches_the_metal_coating_reference_1x_2x() {
+    use crate::core::text_engine::TextEngine;
+    use crate::renderer::pipelines::analytic_surface::tests::coating_reference;
+
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, id) =
+            setup_with_size_and_scale(1280, 820, scale).expect("actual Metal required");
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        assert!(renderer.gpu_resources().format.is_srgb());
+        renderer.text_engine_mut().set_scale(scale);
+        let width = (1280.0 * scale) as usize;
+        let mut endpoint = None;
+        for (millis, scene, face, optics) in
+            glass_material_lab_producer::tests::crossing_frames(scale, renderer.text_engine_mut())
+        {
+            let reference = |u, v| {
+                coating_reference(&optics, [u, v], -32.0, [0.0, 0.0], [0.08, 0.08, 0.08, 1.0])
+            };
+            let anchor = match millis {
+                0 | 2401 | 2500 => Some([0.139736, 0.108569, 0.141035]),
+                1200 => Some([0.264, 0.168, 0.268]),
+                _ => None,
+            };
+            if let Some(anchor) = anchor {
+                for (actual, expected) in reference(0.5, 0.5).into_iter().zip(anchor) {
+                    assert!((actual - expected).abs() < 2e-6, "reference at {millis}ms");
+                }
+            }
+
+            let pixels = render_scene_at_scale(&mut renderer, &compositor, id, scene, scale);
+            let sample = |u: f32| {
+                let x = ((face.x + face.width * u) * scale) as usize;
+                let y = ((face.y + face.height * 0.5) * scale) as usize;
+                let u = ((x as f32 + 0.5) / scale - face.x) / face.width;
+                let v = ((y as f32 + 0.5) / scale - face.y) / face.height;
+                let expected = reference(f64::from(u), f64::from(v));
+                let pos = (y * width + x) * 4;
+                let pixel: [u8; 4] = pixels[pos..pos + 4].try_into().unwrap();
+                for (actual, linear) in pixel[..3].iter().zip(expected) {
+                    let srgb = crate::core::scene::linear_to_srgb(linear as f32);
+                    assert!(
+                        actual.abs_diff((srgb * 255.0).round() as u8) <= 2,
+                        "{scale}x at {millis}ms UV ({u}, {v}): {pixel:?} vs {expected:?}"
+                    );
+                }
+                assert_eq!(pixel[3], 255);
+                pixel
+            };
+            let [left, center, right] = [0.20, 0.50, 0.80].map(sample);
+            if millis < 1200 {
+                assert!(left[0] > left[2] && right[2] > right[0]);
+            } else if millis > 1200 {
+                assert!(left[2] > left[0] && right[0] > right[2]);
+            } else {
+                for channel in [0, 2] {
+                    assert!(center[channel] > left[channel] && center[channel] > right[channel]);
+                }
+            }
+            if millis >= 2401 {
+                let face_left = (face.x * scale) as usize;
+                let face_top = (face.y * scale) as usize;
+                let face_width = (face.width * scale) as usize;
+                let face_height = (face.height * scale) as usize;
+                let face_pixels: Vec<_> = (face_top..face_top + face_height)
+                    .flat_map(|y| {
+                        let pos = (y * width + face_left) * 4;
+                        pixels[pos..pos + face_width * 4].iter().copied()
+                    })
+                    .collect();
+                if let Some(previous) = &endpoint {
+                    assert!(
+                        previous == &face_pixels,
+                        "terminal material stays pixel-identical"
+                    );
+                } else {
+                    endpoint = Some(face_pixels);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn glass_material_lab_side_reflection_glint_real_metal_1x_2x() {
     use crate::renderer::pipelines::analytic_surface::tests::distance;
     const W: usize = 304;
