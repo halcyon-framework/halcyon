@@ -38,7 +38,7 @@ All notable changes to the Halcyon UI framework.
 
 - **Selected ComboBox perimeter and popup corners** — Admit explicitly transparent Focus/Capture borders per instance, retaining distinct truthful cues on the existing caret. Clip row and match fills through native rounded primitives instead of rectangular text backgrounds; preserve default chrome, popup width and resolver behavior.
 
-- **Local browser live reload (HAL392)** — Add an explicitly owned loopback development session around Grip's serial offline/locked WASM build and matching wasm-bindgen, with native file events, immutable complete generations and successful-publication-only browser reload. Failed builds retain the working page; stopping leaves Safari alone. The Rust library API/version is unchanged by this development script.
+- **Local browser live reload (HAL392)** — Type `build` and press Enter in the foreground session terminal to start a serial offline/locked WASM build. Startup and saves leave compilation idle. Successful publication reloads Safari. Failed, superseded and cancelled attempts keep the working page.
 
 - **Mail input icon** — Register the reusable native `IconId::MAIL` envelope for the genuine in-field TextField adornment; retain every existing icon identity.
 

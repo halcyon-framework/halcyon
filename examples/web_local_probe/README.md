@@ -41,15 +41,17 @@ CMAKE=cmake python3 scripts/web_dev.py examples/web_local_probe/live_reload.json
   --wasm-bindgen "$(command -v wasm-bindgen)"
 ```
 
-After `published …` appears, open **http://127.0.0.1:8790/** once in Safari.
-Saving the probe or a local Halcyon source rebuilds through the existing Grip
-native supervisor with offline/locked Cargo and the installed matching
-wasm-bindgen. kqueue events coalesce saves; one build runs at a time. A change
-during a build supersedes that candidate and schedules the latest inputs.
-Success publishes complete immutable HTML/JS/WASM/assets, then the same-origin
-EventSource reloads the ordinary canvas page. A compile error keeps the previous
-working page; fix the source to recover. Reload starts a new App, so volatile
-input and click state reset. Ctrl+C stops only this session; Safari stays open.
+In that same foreground terminal, type `build` and press Enter. After the first
+`published …`, open **http://127.0.0.1:8790/** once in Safari. Save changes to the
+probe or local Halcyon source, then type `build` again when you want them compiled.
+Startup and saves leave compilation idle. Grip runs offline/locked Cargo and the
+installed matching wasm-bindgen. One attempt runs at a time, with at most one
+waiting explicit build request. A change during a build invalidates that attempt.
+After an invalidation or compile error, the previous page remains usable. A retry
+requires an explicit build request. Successful builds publish complete immutable
+HTML/JS/WASM/assets and EventSource reloads the canvas page. A reload starts a new
+App, so volatile input and click state reset.
+Ctrl+C stops the session and leaves Safari open.
 
 `live_reload.json` declares the project, package/example, HTML, output, source
 watch roots and static assets. Paths are relative to the declared project;
@@ -62,7 +64,7 @@ build script and assets are watched automatically, alongside the consumer's
 relative: the generated page's base URL binds every request to one generation.
 Restart the session to change its declaration, executable paths or address.
 
-This V1 needs macOS/BSD kqueue, Python 3.9+, an existing compatible Cargo.lock,
+This V1 needs a foreground terminal, macOS/BSD kqueue, Python 3.9+, a compatible Cargo.lock,
 installed WASM tools and registered local Grip workspace. It never fetches or
 updates dependencies. An occupied port/output is refused. Existing probe 8787
 and Showcase 8788 are untouched. Generated sessions and raw attempt diagnostics
@@ -72,4 +74,4 @@ There is no production bootstrap change, hot swap or hidden browser state.
 A separate application can use the same development tool with its own configuration,
 ordinary entry point, loopback address and output directory.
 Run only one live build against overlapping inputs. Ctrl-C stops the owned session and host.
-The Halcyon probe supplied the recorded Safari success, failure, recovery and stop observations. No browser result is claimed for the separate application.
+Source qualification of the separate application remained separate from the Halcyon probe’s browser qualification.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HAL392: an explicitly owned local WASM build/watch/reload session on macOS."""
+"""HAL392: a foreground WASM development session with explicit local builds."""
 
 import argparse
 import dataclasses
@@ -17,7 +17,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import MappingProxyType
 from urllib.parse import unquote, urlsplit
@@ -106,7 +105,7 @@ class Configuration:
 
 
 def inventory(config):
-    """Rescan only after kernel events/build boundaries; never periodic source polling."""
+    """Discover inputs after kernel events or at build boundaries."""
     files, directories = set(), set()
     for root in config.roots:
         if root.parent.is_dir():
@@ -130,6 +129,11 @@ def inventory(config):
                 if path.is_symlink():
                     raise ValueError("watch input is a symlink: " + str(path))
                 files.add(path)
+    return files, directories
+
+
+def source_digest(config):
+    files, _ = inventory(config)
     digest = hashlib.sha256()
     for path in sorted(files):
         try:
@@ -139,14 +143,14 @@ def inventory(config):
         digest.update(os.fsencode(path))
         digest.update(b"\0")
         digest.update(hashlib.sha256(content).digest())
-    return digest.hexdigest(), files, directories
+    return digest.hexdigest()
 
 
 class FileEvents:
-    def __init__(self, config, changed, invalidated, failed):
+    def __init__(self, config, invalidated, failed):
         if not hasattr(select, "kqueue"):
             raise ValueError("this V1 requires the native macOS/BSD kqueue file watcher")
-        self.config, self.changed, self.failed = config, changed, failed
+        self.config, self.failed = config, failed
         self.invalidated = invalidated
         self.queue = select.kqueue()
         self.read_fd, self.write_fd = os.pipe()
@@ -158,7 +162,7 @@ class FileEvents:
         self.stopped = False
 
     def sync(self):
-        digest, files, directories = inventory(self.config)
+        files, directories = inventory(self.config)
         paths = files | directories
         required = len(paths) + 128
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -189,25 +193,20 @@ class FileEvents:
             self.queue.control([select.kevent(fd, filter=select.KQ_FILTER_VNODE,
                                              flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
                                              fflags=flags)], 0)
-        return digest
 
     def run(self):
         try:
-            digest = self.sync()
-            self.changed(digest)
+            self.sync()
             self.ready.set()
             while not self.stopped:
                 events = self.queue.control(None, 256, None)
-                if any(event.ident == self.read_fd for event in events):
-                    break
-                self.invalidated()
-                # Wait for an editor's burst to become quiet. This does not poll files.
-                while self.queue.control(None, 256, 0.15):
+                # Coalesce descriptor refreshes while counting every event batch.
+                while events:
                     if self.stopped:
                         return
-                current = self.sync()
-                digest = current
-                self.changed(digest)
+                    self.invalidated()
+                    events = self.queue.control(None, 256, 0.15)
+                self.sync()
         except Exception as error:
             self.failed(error)
             self.ready.set()
@@ -216,10 +215,14 @@ class FileEvents:
                 os.close(fd)
             self.queue.close()
 
-    def close(self):
-        self.stopped = True
-        if self.thread.ident is not None:
+    def request_stop(self):
+        if not self.stopped:
+            self.stopped = True
             os.write(self.write_fd, b"x")
+
+    def close(self):
+        self.request_stop()
+        if self.thread.ident is not None:
             self.thread.join()
         else:
             self.queue.close()
@@ -240,27 +243,42 @@ class Session:
         self.condition = threading.Condition()
         self.stop = threading.Event()
         self.process = None
-        self.digest = None
-        self.revision = 0
+        self.build_requested = False
         self.event_epoch = 0
         self.attempt = 0
         self.active = None
         self.generations = {}
-        self.state = "starting"
+        self.state = "waiting"
         self.error = None
+        self.bindgen_version = None
         self.root = config.output / ("session-" + uuid.uuid4().hex)
         self.root.mkdir(parents=True, mode=0o700)
-        self.watcher = FileEvents(config, self.changed, self.invalidated, self.watch_failed)
+        self.watcher = FileEvents(config, self.invalidated, self.watch_failed)
         self.worker = threading.Thread(target=self.builds, name="halcyon-web-build")
         self.server = None
         self.server_running = False
         self.fatal_error = None
 
-    def changed(self, digest):
+    def request_build(self):
         with self.condition:
-            self.digest = digest
-            self.revision += 1
+            if self.stop.is_set():
+                return
+            # One waiting explicit request is enough while an attempt is in flight.
+            self.build_requested = True
             self.condition.notify_all()
+
+    def read_commands(self, stdin_fd):
+        while not self.stop.is_set():
+            select.select([stdin_fd, self.watcher.read_fd], [], [])
+            if self.stop.is_set():
+                return
+            command = os.read(stdin_fd, 4096)
+            if not command:
+                return
+            if command == b"build\n":
+                self.request_build()
+            else:
+                print("Type build and press Enter.", flush=True)
 
     def invalidated(self):
         with self.condition:
@@ -269,9 +287,7 @@ class Session:
     def watch_failed(self, error):
         print("watch failed: " + str(error), file=sys.stderr, flush=True)
         self.fatal_error = error
-        self.stop.set()
-        with self.condition:
-            self.condition.notify_all()
+        self.request_stop()
 
     def execute(self, argv, timeout, log):
         # Reuse Grip's native supervisor and death-of-owner watchdog. In particular,
@@ -307,20 +323,27 @@ class Session:
         cwd = self.execute(["/bin/pwd", "-P"], 30, self.root / "workspace.log")
         if Path(cwd).resolve() != self.config.project:
             raise ValueError("Grip workspace does not identify the declared physical project")
-        version = self.execute([self.config.bindgen, "--version"], 30, self.root / "bindgen-version.log")
+        self.locked_bindgen_version()
+
+    def locked_bindgen_version(self):
         packages = (self.config.project / "Cargo.lock").read_text().split("[[package]]")
         versions = [re.search(r'^version = "([^"]+)"', block, re.M)[1] for block in packages
                     if re.search(r'^name = "wasm-bindgen"$', block, re.M)]
-        if len(versions) != 1 or version.strip() != "wasm-bindgen " + versions[0]:
-            raise ValueError("installed wasm-bindgen must exactly match the existing Cargo.lock")
+        if len(versions) != 1:
+            raise ValueError("Cargo.lock must declare one wasm-bindgen version")
+        return "wasm-bindgen " + versions[0]
 
-    def build(self, revision, digest, event_epoch):
-        self.attempt += 1
+    def build(self, event_epoch):
+        digest = source_digest(self.config)
+        expected_version = self.locked_bindgen_version()
         attempt = self.root / ("attempt-%04d" % self.attempt)
         attempt.mkdir()
         print("build %d started" % self.attempt, flush=True)
-        with self.condition:
-            self.state, self.error = "building", None
+        if self.bindgen_version is None:
+            self.bindgen_version = self.execute([self.config.bindgen, "--version"], 30,
+                                                attempt / "bindgen-version.log").strip()
+        if self.bindgen_version != expected_version:
+            raise ValueError("installed wasm-bindgen must exactly match the existing Cargo.lock")
         self.execute(["cargo", "build", "--offline", "--locked", "--target", "wasm32-unknown-unknown",
                       "--target-dir", self.config.project / "target", "-p", self.config.package,
                       "--example", self.config.example], 600, attempt / "build.log")
@@ -373,14 +396,13 @@ class Session:
             raise ValueError("generation lacks complete HTML/JavaScript/WASM")
         files = {str(path.relative_to(stage).as_posix()): hashlib.sha256(path.read_bytes()).hexdigest()
                  for path in stage.rglob("*") if path.is_file()}
-        # Reject a completed but superseded build; a single worker picks up latest input.
-        current, _, _ = inventory(self.config)
+        # Compare the admitted input with both the current bytes and events seen during this attempt.
+        current = source_digest(self.config)
         with self.condition:
             if self.stop.is_set():
                 return
-            if current != digest or revision != self.revision or event_epoch != self.event_epoch:
-                if current != self.digest:
-                    self.changed(current)
+            if current != digest or event_epoch != self.event_epoch:
+                self.state = "superseded"
                 print("build %d superseded; keeping working generation" % self.attempt, flush=True)
                 return
             final = self.root / ("generation-" + identifier)
@@ -397,26 +419,28 @@ class Session:
         print("published %s — http://127.0.0.1:%d/" % (identifier, self.config.port), flush=True)
 
     def builds(self):
-        completed = 0
         while not self.stop.is_set():
             with self.condition:
-                self.condition.wait_for(lambda: self.stop.is_set() or self.revision != completed)
+                self.condition.wait_for(lambda: self.stop.is_set() or self.build_requested)
                 if self.stop.is_set():
                     return
-                revision, digest, event_epoch = self.revision, self.digest, self.event_epoch
+                self.build_requested = False
+                event_epoch = self.event_epoch
+                self.attempt += 1
+                self.state, self.error = "building", None
             try:
-                self.build(revision, digest, event_epoch)
+                self.build(event_epoch)
             except Exception as error:
                 if not self.stop.is_set():
                     with self.condition:
                         self.state, self.error = "failed", str(error)
                     print("build %d failed; working generation preserved: %s" % (self.attempt, error),
                           file=sys.stderr, flush=True)
-            completed = revision
 
     def request_stop(self):
-        self.stop.set()
         with self.condition:
+            self.stop.set()
+            self.watcher.request_stop()
             if self.process is not None and self.process.poll() is None:
                 try:
                     self.process.terminate()
@@ -522,6 +546,10 @@ def main():
     parser.add_argument("--grip", default="grip")
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
+    if (sys.stdin is None or not sys.stdin.isatty()
+            or os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp()):
+        raise ValueError("start this session in a foreground interactive terminal to enter build commands")
+    stdin_fd = sys.stdin.fileno()
     config = Configuration.load(args)
     config.output.mkdir(parents=True, exist_ok=True)
     with (config.output / ".session.lock").open("a+") as lock:
@@ -547,9 +575,11 @@ def main():
             session.server_running = True
             session.watcher.thread.start()
             session.watcher.ready.wait()
-            session.worker.start()
-            print("local dev session started; Ctrl+C stops only this session", flush=True)
-            session.stop.wait()
+            if not session.stop.is_set():
+                session.worker.start()
+                print("local dev session ready; type build and press Enter. Ctrl+C stops the session.",
+                      flush=True)
+                session.read_commands(stdin_fd)
         finally:
             session.close()
             if host is not None:
