@@ -669,9 +669,9 @@ impl Button {
         self.sdf_request.request(profile)
     }
 
-    /// Immutable Update result for the canonical App owner to qualify with K.
-    /// The caller still needs actual resource evidence and live-mount admission.
-    #[allow(dead_code)] // Canonical App request/producer join is the next integration.
+    /// Immutable Update result captured by WidgetTree for the canonical App bridge.
+    /// App qualifies the live mount and final target before the renderer admits
+    /// and publishes the material.
     pub(crate) fn sdf_request_snapshot(&self) -> Option<ButtonSdfRequestSnapshot> {
         self.sdf_request.snapshot()
     }
