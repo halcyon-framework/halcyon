@@ -5531,7 +5531,7 @@ fn input_adornment_states_and_icons_real_metal_1x_2x() {
             let icons = builtin_registry();
             let mail = icons.get(IconId::MAIL).expect("registered native envelope");
             assert_eq!(mail.name, "mail");
-            assert_eq!(icons.len(), 19);
+            assert_eq!(icons.len(), 20);
             if let Some(previous) = &unchanged_field {
                 assert!(std::sync::Arc::ptr_eq(previous, &field_local));
             } else {
@@ -5896,6 +5896,231 @@ fn combo_product_policy_and_contour_real_metal() {
         receipts.push(format!("scale={scale} backend=Metal trigger={rect:?} native_text=Complete contour=PASS shared_TextField_focus_capture=PASS"));
     }
     std::fs::write(directory.join("receipt.txt"), receipts.join("\n")).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn combo_leading_icon_size_preserves_layout_and_real_metal_ink() {
+    use crate::core::event::InteractionDomains;
+    use crate::core::layout::EdgeInsets;
+    use crate::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
+    use crate::core::widget::Widget;
+    use crate::widgets::{container::Container, text_field::TextField};
+    use std::{cell::Cell, rc::Rc, time::Instant};
+
+    fn collect<'a>(nodes: &'a [SceneNode], output: &mut Vec<&'a SceneNode>) {
+        for node in nodes {
+            output.push(node);
+            match node {
+                SceneNode::Clip(clip) => collect(&clip.children, output),
+                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, output),
+                _ => {}
+            }
+        }
+    }
+
+    const WIDTH: u32 = 160;
+    const HEIGHT: u32 = 250;
+    let mut theme = Theme::light();
+    theme.typography.input_font_size = 16.0;
+    let geom = theme.geometry.text_field;
+    let pad = geom.padding_x;
+    let affordance = theme.geometry.combo_box.affordance_width;
+    let narrow = affordance + pad * 3.0 + theme.typography.caret_thickness + 12.0;
+    let icons = builtin_registry();
+    for scale in [1.0_f32, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(WIDTH, HEIGHT, scale).expect("Metal test target");
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        renderer.text_engine_mut().set_scale(scale);
+        let target = renderer.custom_render_target_snapshot(surface).unwrap();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets::all(8.0)).with_spacing(6.0)),
+            None,
+            0,
+        );
+        let mount = |tree: &mut WidgetTree, width, widget: Box<dyn Widget>| {
+            let holder = tree.add_child(
+                root,
+                Box::new(Container::empty().with_width(width).with_height(38.0)),
+                None,
+                0,
+            );
+            let node = tree.add_child(holder, widget, None, 0);
+            tree.set_flex(
+                node,
+                FlexParams {
+                    grow: 1.0,
+                    shrink: 1.0,
+                    basis: 0.0,
+                },
+            );
+            node
+        };
+        let commits = Rc::new(Cell::new(0));
+        let cases = [
+            (IconId::GLOBE, None, 88.0, 16.0, 20.0),
+            (IconId::GLOBE, Some(24.0), 88.0, 24.0, 20.0),
+            (IconId::BRIEFCASE, Some(24.0), 88.0, 24.0, 18.0),
+            (IconId::BRIEFCASE, Some(24.0), narrow, 12.0, 18.0),
+        ];
+        let combos = cases.map(|(icon, requested, width, size, contour)| {
+            let mut combo = ComboBox::simple_with_values(vec![
+                ("AA".into(), "a".into()),
+                ("BB".into(), "b".into()),
+            ])
+            .with_leading_icon(icon)
+            .with_interaction_policy(PopupInteractionPolicy {
+                width: PopupWidthPolicy::MatchTrigger,
+            });
+            if let Some(requested) = requested {
+                combo = combo.with_leading_icon_size(requested);
+            }
+            combo.set_text_input_enabled(false);
+            combo.set_input_text("AA".into()).unwrap();
+            let count = commits.clone();
+            combo.set_on_committed(move |_| count.set(count.get() + 1));
+            (mount(&mut tree, width, Box::new(combo)), width, size, contour)
+        });
+        let mail = mount(
+            &mut tree,
+            88.0,
+            Box::new(
+                TextField::new()
+                    .with_text("AA")
+                    .with_leading_icon(IconId::MAIL)
+                    .with_leading_icon_size(24.0),
+            ),
+        );
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        macro_rules! frame {
+            ($now:expr) => {{
+                harness.advance_transition_time($now);
+                harness.frame_with_optional_custom_render_target(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(WIDTH as f32, HEIGHT as f32)),
+                    &theme,
+                    renderer.text_engine_mut(),
+                    &icons,
+                    Some(target),
+                    Some((&domains, WindowId::PRIMARY)),
+                )
+            }};
+        }
+        macro_rules! click {
+            ($position:expr) => {{
+                let pos = $position;
+                for event in [
+                    FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    },
+                    FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    },
+                ] {
+                    router.route_input_event(
+                        &mut tree,
+                        event,
+                        Some(root),
+                        renderer.text_engine_mut(),
+                        Some(harness.animation_context()),
+                        domains.primary_state_mut(),
+                        &mut bindings,
+                    );
+                }
+            }};
+        }
+        let initial = frame!(0.0);
+        let mut scene = control_order_scene(&initial);
+        scene.clear_color = Color::WHITE;
+        let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+        for (node, width, size, contour) in combos.into_iter().chain([(mail, 88.0, 24.0, 18.0)]) {
+            let rect = tree.get_absolute_paint_rect(node).unwrap();
+            assert_eq!((rect.width, rect.height), (width, 38.0));
+            let x = ((rect.x + pad) * scale).round() as u32;
+            let y = ((rect.y + (rect.height - size) * 0.5) * scale).round() as u32;
+            let px_width = (WIDTH as f32 * scale) as u32;
+            let ink: Vec<_> = (x..x + (size * scale) as u32)
+                .filter(|&x| {
+                    (y..y + (size * scale) as u32)
+                        .any(|y| pixel_at(&pixels, px_width, x, y)[0] < 128)
+                })
+                .collect();
+            let span = ink.last().expect("real icon ink") + 1 - ink[0];
+            let expected = contour * size / 24.0 * scale;
+            assert!(
+                (span as f32 - expected).abs() <= 1.0,
+                "native {size}px icon at DPR {scale}: {span} ink pixels, expected {expected}"
+            );
+            if node == mail {
+                continue;
+            }
+
+            let owner = tree.node(node).unwrap().id;
+            let local = harness.local_fragment(owner).unwrap();
+            let mut nodes = Vec::new();
+            collect(&local, &mut nodes);
+            let text_x = rect.x + size + 2.0 * pad;
+            let text_right = rect.right() - affordance - pad;
+            assert!(nodes.iter().any(|node| matches!(node, SceneNode::Text(t)
+                if t.text == "AA" && t.position.x == text_x)));
+            assert!(nodes.iter().any(|node| matches!(node, SceneNode::Clip(c)
+                if c.rect.x == text_x && c.rect.right() == text_right)));
+            assert!(nodes.iter().any(|node| matches!(node, SceneNode::Path(p)
+                if p.is_stroke && p.path.bounds().x + 3.0 == rect.right() - affordance * 0.5)));
+            let child = tree.node(node).unwrap().first_child.expect("sealed TextField");
+            let child_rect = tree.get_absolute_paint_rect(child).unwrap();
+            assert_eq!(child_rect.x, rect.x + size + pad);
+            assert_eq!(child_rect.right(), rect.right() - affordance);
+            let icon_hit = tree
+                .hit_test(rect.x + pad + size * 0.5, rect.y + 19.0)
+                .unwrap();
+            assert_eq!(icon_hit.widget_id, owner);
+        }
+
+        let node = combos[1].0;
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
+        let combo = |tree: &WidgetTree| -> (RectF, Option<String>) {
+            let widget = tree
+                .node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .unwrap();
+            (widget.test_popup_local_rect(), widget.committed_value_string())
+        };
+        click!(Point::new(rect.right() - affordance * 0.5, rect.y + 19.0));
+        frame!(0.010);
+        frame!(0.100);
+        let (popup, value) = combo(&tree);
+        assert_eq!(value, None);
+        assert_eq!(popup.width, rect.width);
+        assert!(popup.height > 0.0);
+        click!(Point::new(
+            rect.x + popup.x + 10.0,
+            rect.y + popup.y + popup.height * 0.75,
+        ));
+        assert_eq!(combo(&tree).1.as_deref(), Some("b"));
+        assert_eq!(commits.get(), 1);
+    }
 }
 
 #[cfg(target_os = "macos")]

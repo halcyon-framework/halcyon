@@ -30,7 +30,7 @@ use crate::core::paint::{
 use crate::core::paragraph::TextAlign;
 use crate::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
 use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::{ControlChromeCategory, ControlChromeState};
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, Theme};
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -572,6 +572,9 @@ pub struct ComboBox {
     input_surface_appearance: Option<InputSurfaceAppearance>,
     frosted_glass: Option<FrostedGlassAppearance>,
     leading_icon: Option<IconId>,
+    leading_icon_size: Option<f32>,
+    /// Layout-owned leading offset, including the gap between icon and text.
+    leading_width: f32,
     interaction_policy: PopupInteractionPolicy,
     // Index of the first visible item in the popup (row-aligned, integer only)
     popup_scroll_row: usize,
@@ -678,19 +681,47 @@ impl ComboBox {
     }
 
     /// Place a registered, noninteractive icon inside the existing input shell.
-    /// Its size follows the input font; the same layout owner reserves its space
-    /// before positioning the real editor child. `IconId::GLOBE` is built in.
+    /// Its default size follows the input font. Layout reserves its space
+    /// before positioning the label or the real editor child.
     pub fn with_leading_icon(mut self, icon: IconId) -> Self {
         self.leading_icon = Some(icon);
         self
     }
 
-    fn leading_width(&self, padding: f32, font_size: f32) -> f32 {
-        if self.leading_icon.is_some() {
-            font_size + padding
-        } else {
-            0.0
+    /// Request a leading icon size in logical pixels before mounting.
+    ///
+    /// Layout fits the request inside the shell, keeping room for the text
+    /// viewport and trailing affordance.
+    ///
+    /// # Panics
+    /// Panics when `logical_px` is non-finite or non-positive.
+    pub fn with_leading_icon_size(mut self, logical_px: f32) -> Self {
+        assert!(
+            logical_px.is_finite() && logical_px > 0.0,
+            "leading icon size must be finite and positive"
+        );
+        self.leading_icon_size = Some(logical_px);
+        self
+    }
+
+    fn leading_width_for(&self, available: Size, theme: &Theme) -> f32 {
+        if self.leading_icon.is_none() {
+            return 0.0;
         }
+        let geom = theme.geometry.text_field;
+        let Some(size) = self.leading_icon_size else {
+            return theme.typography.input_font_size + geom.padding_x;
+        };
+        // The slot includes one gap. Keep both text insets and one caret's
+        // width available after the slot and the arrow compartment.
+        let icon_width = available.width
+            - theme.geometry.combo_box.affordance_width
+            - geom.padding_x * 3.0
+            - theme.typography.caret_thickness;
+        let size = size
+            .min((available.height - geom.padding_y * 2.0).max(0.0))
+            .min(icon_width.max(0.0));
+        if size > 0.0 { size + geom.padding_x } else { 0.0 }
     }
 
     pub(crate) fn cell_editor_visual_facts(
@@ -937,6 +968,8 @@ impl ComboBox {
             input_surface_appearance: None,
             frosted_glass: None,
             leading_icon: None,
+            leading_icon_size: None,
+            leading_width: 0.0,
             interaction_policy: PopupInteractionPolicy::default(),
             highlighted_id: None,
             popup_open: Cell::new(false),
@@ -2042,10 +2075,7 @@ impl ComboBox {
         }
 
         // 2. Text area.
-        let leading_width = self.leading_width(
-            t.geometry.text_field.padding_x,
-            t.typography.input_font_size,
-        );
+        let leading_width = self.leading_width;
         let text_rect = RectF::new(
             rect.x + leading_width,
             rect.y,
@@ -2054,9 +2084,11 @@ impl ComboBox {
         );
         if let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id)) {
             let padding = t.geometry.text_field.padding_x;
-            let size = t
-                .typography
-                .input_font_size
+            let size = self
+                .leading_icon_size
+                .map_or(t.typography.input_font_size, |_| {
+                    (leading_width - padding).max(0.0)
+                })
                 .min((rect.height - t.geometry.text_field.padding_y * 2.0).max(0.0))
                 .min((rect.width - aw - padding * 2.0).max(0.0));
             if size > 0.0 {
@@ -2207,10 +2239,6 @@ impl Widget for ComboBox {
         _children: &[NodeId],
     ) -> LayoutResult {
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
-        let leading_width = self.leading_width(
-            cx.theme.geometry.text_field.padding_x,
-            cx.theme.typography.input_font_size,
-        );
         if cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
             let geom = cx.theme.geometry.text_field;
             let metrics = cx
@@ -2221,24 +2249,31 @@ impl Widget for ComboBox {
                 &metrics,
                 cx.theme.typography.baseline_offset,
             );
+            let height = geom.padding_y * 2.0 + line_height;
+            let leading_width =
+                self.leading_width_for(Size::new(f32::INFINITY, height), cx.theme);
             let req = crate::core::layout::ControlPartsRequirements {
                 leading: Default::default(),
                 trailing: Default::default(),
                 body_width: geom.padding_x * 2.0 + MIN_TEXT_AREA + affordance_width + leading_width,
-                height: geom.padding_y * 2.0 + line_height,
+                height,
             };
             cx.report_control_parts(req);
             return LayoutResult::fit(Size::new(req.body_width, req.height));
         }
         self.affordance_width = affordance_width;
         self.input_font_size = cx.theme.typography.input_font_size;
+        let measured_leading_width = self.leading_width_for(
+            Size::new(constraints.max_width, constraints.max_height),
+            cx.theme,
+        );
         let text_constraints = Constraints {
-            max_width: (constraints.max_width - affordance_width - leading_width).max(0.0),
+            max_width: (constraints.max_width - affordance_width - measured_leading_width).max(0.0),
             ..constraints
         };
         let result = self
             .text_field
-            .layout(cx, text_constraints, leading_width, 0.0);
+            .layout(cx, text_constraints, measured_leading_width, 0.0);
         self.control_height = result.size.height;
 
         // ComboBox natural width: measure widest option to determine
@@ -2283,6 +2318,8 @@ impl Widget for ComboBox {
         // Filling also keeps the control width stable across popup open/close
         // and focus changes, instead of collapsing to content between states.
         let text_area = content_width.max(MIN_TEXT_AREA);
+        let leading_width =
+            self.leading_width_for(Size::new(f32::INFINITY, result.size.height), cx.theme);
         let intrinsic_width = text_padding * 2.0 + text_area + affordance_width + leading_width;
         let natural_width = if constraints.max_width.is_finite() {
             constraints.max_width.max(constraints.min_width)
@@ -2290,6 +2327,9 @@ impl Widget for ComboBox {
             intrinsic_width.max(constraints.min_width)
         };
         self.last_layout_width.set(natural_width);
+        let leading_width =
+            self.leading_width_for(Size::new(natural_width, result.size.height), cx.theme);
+        self.leading_width = leading_width;
 
         // After computing the final input field dimensions, re-lay out the
         // embedded TextField with tight constraints reflecting the actual

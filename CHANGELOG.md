@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ComboBox leading icon size** — Allow a per-instance logical size for the registered icon. The existing label and editor use the fitted leading slot, and the default size follows the input font.
+
 - **TextField hover surface** — Honor the existing input appearance state surfaces on standalone TextField, with Active ahead of Hover and the base surface when idle or disabled.
 
 - **Native input icon parity** — Let a TextField choose its leading icon size within the existing allocation. Refine the globe's rim and grid and add the built-in briefcase icon.
