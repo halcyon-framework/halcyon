@@ -2650,16 +2650,7 @@ impl Widget for ComboBox {
             height: full_popup_height,
         });
 
-        // Backdrop: full-window overlay so any click outside popup routes to ComboBox for dismiss.
-        // Registered BEFORE popup region — overlay regions are checked in reverse order,
-        // so popup region (registered second) is tested first.
         if self.popup_open.get() {
-            cx.register_overlay_hit_region(OverlayHitRegion {
-                abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
-                owner_abs_rect: screen_rect,
-                widget_id: tree_widget_id,
-            });
-
             // A closing presentation tail has no popup input authority.
             cx.register_overlay_hit_region(OverlayHitRegion {
                 abs_rect: popup_screen_rect,
@@ -3176,18 +3167,15 @@ impl Widget for ComboBox {
                     // against the recorded rect rather than assuming directly
                     // below at control width.
                     let popup_rect = self.popup_local_rect.get();
-                    let over_control = local_y >= 0.0 && local_y < self.control_height;
+                    let over_control = local_x >= 0.0
+                        && local_x < self.last_layout_width.get()
+                        && local_y >= 0.0
+                        && local_y < self.control_height;
                     let over_popup = self.popup_open.get()
                         && local_x >= popup_rect.x
                         && local_x < popup_rect.x + popup_rect.width
                         && local_y >= popup_rect.y
                         && local_y < popup_rect.y + popup_rect.height;
-
-                    // Click outside both control and popup dismisses the popup.
-                    if self.popup_open.get() && !over_control && !over_popup {
-                        self.close_without_commit();
-                        return true;
-                    }
 
                     if over_control {
                         let in_affordance =
@@ -3381,6 +3369,14 @@ impl Widget for ComboBox {
                 || self.needs_scrollbar())
     }
 
+    fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
+        if !self.popup_open.get() {
+            return false;
+        }
+        self.close_without_commit();
+        true
+    }
+
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
         // SPEC-HAL-328 Category E: do NOT activate the embedded TextField
@@ -3413,10 +3409,13 @@ impl Widget for ComboBox {
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         self.cell_hovered = false;
         self.set_popup_scrollbar_hovered(false, cx);
-        if self
-            .input_surface_appearance
-            .as_ref()
-            .is_some_and(InputSurfaceAppearance::has_state_surfaces)
+        let highlight_cleared = self.highlight_from_hover && self.highlighted_id.take().is_some();
+        self.highlight_from_hover = false;
+        if highlight_cleared
+            || self
+                .input_surface_appearance
+                .as_ref()
+                .is_some_and(InputSurfaceAppearance::has_state_surfaces)
         {
             cx.invalidate_paint();
         }
@@ -4518,6 +4517,285 @@ mod text_z_order_tests {
         assert!(POPUP_SURFACE_LAYER < POPUP_TEXT_LAYER);
         assert!(POPUP_TEXT_LAYER < POPUP_CHROME_LAYER);
         assert!(POPUP_CHROME_LAYER < POPUP_BORDER_LAYER);
+    }
+
+    #[test]
+    fn combo_popup_outside_press_hands_off_the_original_click() {
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice,
+            PointerId, ScrollSource, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::layout::{EdgeInsets, FlexParams};
+        use crate::runtime::actions::ActionId;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::{container::Container, flex::Flex, text_field::TextField};
+        use std::{rc::Rc, time::Instant};
+
+        fn combo_at(tree: &WidgetTree, node: NodeId) -> &ComboBox {
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .unwrap()
+        }
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::row().with_padding(EdgeInsets::all(12.0)).with_spacing(12.0)),
+            None,
+            0,
+        );
+        let mount = |tree: &mut WidgetTree, width, widget: Box<dyn Widget>| {
+            let holder = tree.add_child(
+                root,
+                Box::new(Container::empty().with_width(width).with_height(38.0)),
+                None,
+                0,
+            );
+            let node = tree.add_child(holder, widget, None, 0);
+            tree.set_flex(
+                node,
+                FlexParams {
+                    grow: 1.0,
+                    shrink: 1.0,
+                    basis: 0.0,
+                },
+            );
+            node
+        };
+        let dismissed = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+        let committed = Rc::new(Cell::new(0));
+        let combos = std::array::from_fn(|index| {
+            let mut combo =
+                ComboBox::simple((0..12).map(|row| format!("Option {row}")).collect())
+                    .with_interaction_policy(PopupInteractionPolicy {
+                        width: PopupWidthPolicy::MatchTrigger,
+                    })
+                    .with_popup_scrollbar_policy(PopupScrollbarPolicy::AutoHide);
+            combo.set_text_input_enabled(false);
+            combo.set_input_text(format!("Draft {index}")).unwrap();
+            let cancelled = Rc::clone(&dismissed[index]);
+            combo.set_on_cancelled(move || cancelled.set(cancelled.get() + 1));
+            let count = Rc::clone(&committed);
+            combo.set_on_committed(move |_| count.set(count.get() + 1));
+            mount(&mut tree, 132.0, Box::new(combo))
+        });
+        let [a, b] = combos;
+        let email = mount(&mut tree, 156.0, Box::new(TextField::new().with_text("mail")));
+        let email_owner = tree.node(email).unwrap().id;
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        let mut bindings = BindingRegistry::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut engine = FontManagerTextEngine::new();
+        let theme = Theme::light();
+        let icons = IconRegistry::new(&[]);
+        let mut now = 0.0;
+        macro_rules! frame {
+            () => {{
+                harness.advance_transition_time(now);
+                harness.frame_with_appearance(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(480.0, 282.0)),
+                    &theme,
+                    &mut engine,
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
+                );
+                now += 0.050;
+            }};
+        }
+        macro_rules! route {
+            ($event:expr) => {
+                router.route_input_event(
+                    &mut tree,
+                    $event,
+                    Some(root),
+                    &mut engine,
+                    Some(harness.animation_context()),
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                )
+            };
+        }
+        let down = |pos| FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        };
+        let up = |pos| FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        };
+        macro_rules! click {
+            ($point:expr) => {{
+                route!(down($point));
+                route!(up($point));
+            }};
+        }
+        macro_rules! assert_focus_capture {
+            ($owner:expr) => {{
+                assert_eq!(
+                    domains.primary_state().focus_manager.focused(),
+                    Some($owner)
+                );
+                assert_eq!(
+                    domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Capture
+                );
+            }};
+        }
+        frame!();
+        let rects = combos.map(|node| tree.get_absolute_paint_rect(node).unwrap());
+        let arrows = rects.map(|rect| Point::new(rect.right() - 4.0, rect.y + 19.0));
+        click!(arrows[0]);
+        assert!(combo_at(&tree, a).popup_open.get());
+        frame!();
+        frame!();
+        for (from, to) in [(0, 1), (1, 0)] {
+            let old_owner = tree.node(combos[from]).unwrap().id;
+            let dest_owner = tree.node(combos[to]).unwrap().id;
+            let old_popup = combo_at(&tree, combos[from]).popup_local_rect.get();
+            let old_row = Point::new(
+                rects[from].x + old_popup.x + 12.0,
+                rects[from].y + old_popup.y + ROW_HEIGHT * 0.5,
+            );
+            assert_eq!(
+                tree.hit_test(old_row.x, old_row.y).unwrap().widget_id,
+                old_owner
+            );
+            route!(down(arrows[to]));
+            assert!(!combo_at(&tree, combos[from]).popup_open.get());
+            assert!(combo_at(&tree, combos[to]).popup_open.get());
+            assert_eq!(
+                combo_at(&tree, combos[from]).input_text(),
+                format!("Draft {from}")
+            );
+            assert_focus_capture!(dest_owner);
+            assert_ne!(
+                tree.hit_test(old_row.x, old_row.y).map(|hit| hit.widget_id),
+                Some(old_owner)
+            );
+            route!(up(arrows[to]));
+            assert!(combo_at(&tree, combos[to]).popup_open.get());
+            assert_eq!(dismissed[from].get(), 1);
+            frame!();
+            frame!();
+        }
+
+        let email_rect = tree.get_absolute_paint_rect(email).unwrap();
+        let caret_start = Point::new(
+            email_rect.x + theme.geometry.text_field.padding_x + 1.0,
+            email_rect.y + 19.0,
+        );
+        route!(down(caret_start));
+        assert!(!combo_at(&tree, a).popup_open.get());
+        assert_eq!(dismissed[0].get(), 2);
+        assert_focus_capture!(email_owner);
+        assert_eq!(
+            domains
+                .primary_state()
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(email_owner)
+        );
+        route!(up(caret_start));
+        assert!(
+            !domains
+                .primary_state()
+                .pointer_capture_manager
+                .is_captured(PointerId::MOUSE)
+        );
+        route!(FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            text: "x".into(),
+            modifiers: Modifiers::default(),
+        });
+        let field = tree
+            .node(email)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<TextField>()
+            .unwrap();
+        assert_eq!(field.text(), "xmail");
+
+        click!(arrows[1]);
+        frame!();
+        frame!();
+        assert!(combo_at(&tree, b).popup_open.get());
+        click!(Point::new(8.0, 272.0));
+        assert!(!combo_at(&tree, b).popup_open.get());
+        assert_eq!(dismissed[1].get(), 2);
+        assert_eq!(combo_at(&tree, b).input_text(), "Draft 1");
+        assert_eq!(committed.get(), 0);
+
+        click!(arrows[0]);
+        frame!();
+        frame!();
+        let popup = combo_at(&tree, a)
+            .popup_local_rect
+            .get()
+            .translate(rects[0].x, rects[0].y);
+        let row = Point::new(popup.x + 12.0, popup.y + ROW_HEIGHT * 1.5);
+        route!(FusedInputEvent::Scroll {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: row,
+            delta: (0.0, -ROW_HEIGHT),
+            source: ScrollSource::Wheel,
+        });
+        frame!();
+        assert_eq!(combo_at(&tree, a).popup_scroll_row, 1);
+        let thumb = combo_at(&tree, a).drawn_popup_scrollbar().unwrap().thumb;
+        let grab = Point::new(
+            rects[0].x + thumb.x + thumb.width * 0.5,
+            rects[0].y + thumb.y + thumb.height * 0.5,
+        );
+        route!(down(grab));
+        assert!(combo_at(&tree, a).scrollbar_v.dragging);
+        route!(up(grab));
+        assert!(combo_at(&tree, a).popup_open.get());
+        assert!(!combo_at(&tree, a).scrollbar_v.dragging);
+        route!(down(row));
+        assert!(combo_at(&tree, a).popup_open.get());
+        assert_eq!(committed.get(), 0);
+        route!(up(row));
+        assert!(!combo_at(&tree, a).popup_open.get());
+        assert_eq!(committed.get(), 1);
+        assert_eq!(
+            combo_at(&tree, a).committed_value_string().as_deref(),
+            Some("Option 2")
+        );
+
+        click!(arrows[1]);
+        assert!(combo_at(&tree, b).popup_open.get());
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(root),
+            domains.primary_state_mut(),
+            &mut engine,
+            Some(harness.animation_context()),
+        ));
+        assert!(!combo_at(&tree, b).popup_open.get());
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        assert_eq!(dismissed[1].get(), 3);
+        assert_eq!(committed.get(), 1);
     }
 
     #[test]

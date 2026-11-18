@@ -3223,6 +3223,16 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Default implementation does nothing
     fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: TreeWidgetId) {}
 
+    /// Close a widget-local non-modal popup on an outside primary press.
+    ///
+    /// The router calls this only for a mounted owner of an overlay hit
+    /// region. True reports that the popup closed, so the engine retires
+    /// that region and invalidates paint before continuing normal routing.
+    /// This lifecycle notification carries no pointer or capture authority.
+    fn dismiss_nonmodal_popup_on_outside_press(&mut self) -> bool {
+        false
+    }
+
     /// Per-frame update for time-based state changes.
     ///
     /// Called once per frame, before layout. Use for:

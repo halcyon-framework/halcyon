@@ -134,6 +134,20 @@ Closing without commit discards popup-transient state only:
 
 No implicit commit. No auto-accept on blur.
 
+### 6.2.1 Widget-local outside press handoff
+
+The widget-local ComboBox popup is non-modal. Its hit region covers the
+popup content, including the scrollbar. On an uncaptured primary mouse
+press outside the popup and its trigger, the router first notifies the live
+popup owner to close without commit and retires its hit region. The same
+press then follows ordinary hit, focus, capture, and delivery to its actual
+target. Blank space also dismisses. Dismissal is a lifecycle notification,
+and the popup owner never receives a copy of the outside pointer event.
+
+The HAL-127 and HAL-137 outside-dismiss consumption rules still govern
+blocking overlay stack entries and modal shielding. The ComboBox handoff
+does not deliver through an accepting overlay or change existing capture.
+
 ### 6.3 Close With Commit
 
 The popup closes with commit only when the resolver returns `ResolverDecision::Commit`. The widget closes the popup and emits the committed value atomically.

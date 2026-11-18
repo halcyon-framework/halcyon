@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ComboBox outside press** — Dismiss the non-modal popup and deliver the original click to the exposed control. The popup keeps its own rows and scrollbar, and modal overlays retain their input priority.
+
 - **ComboBox type-to-select** — Let non-editing popups delegate typed prefix matching to a per-instance adapter. Typing moves the highlight within the current projection. Explicit selection still commits through the resolver.
 
 - **ComboBox popup scrollbar** — Add an opt-in AutoHide policy. The native scrollbar appears for gutter hover, scrolling, or dragging. Hidden gutter space stays available to the rows.

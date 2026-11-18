@@ -3423,6 +3423,37 @@ impl WidgetTree {
             .any(|region| region.abs_rect.width >= 100_000.0 || region.abs_rect.height >= 100_000.0)
     }
 
+    pub(crate) fn dismiss_nonmodal_popup_for_press(
+        &mut self,
+        point: Point,
+        target: Option<TreeWidgetId>,
+    ) {
+        // Follow the same order as overlay hit testing. A covering region
+        // already owns this point, including an existing modal backdrop.
+        for index in (0..self.overlay_hit_regions.len()).rev() {
+            let region = self.overlay_hit_regions[index];
+            if region.abs_rect.contains(point) {
+                break;
+            }
+            let Some(owner) = self.find_node_by_widget_id(region.widget_id) else {
+                continue;
+            };
+            if target.is_some_and(|widget_id| self.is_descendant_of_node(widget_id, owner)) {
+                continue;
+            }
+            if let Some(node) = self.node_mut(owner)
+                && node.widget.dismiss_nonmodal_popup_on_outside_press()
+            {
+                // A closing visual tail has no input authority, even if the
+                // pointer moves or releases before the next paint.
+                self.overlay_hit_regions
+                    .retain(|region_on_tree| region_on_tree.widget_id != region.widget_id);
+                self.mark_paint_dirty(owner);
+                break;
+            }
+        }
+    }
+
     /// Recursively collect (NodeId, abs_rect) pairs for hit-testable nodes.
     ///
     /// Traverses in paint order (back to front within z-order groups).

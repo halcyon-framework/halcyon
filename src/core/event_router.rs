@@ -964,9 +964,17 @@ impl EventRouter {
                 } else {
                     // No capture: normal hit-test routing
                     let (global_x, global_y) = event.global_pos;
-                    if let Some((hit_result, route_origin)) =
-                        tree.hit_test_for_routing(global_x, global_y)
+                    let hit = tree.hit_test_for_routing(global_x, global_y);
+                    if matches!(event.kind, PointerEventKind::Down)
+                        && event.pointer_type != PointerType::Touch
+                        && event.button == Some(PointerButton::Primary)
                     {
+                        tree.dismiss_nonmodal_popup_for_press(
+                            Point::new(global_x, global_y),
+                            hit.as_ref().map(|(hit, _)| hit.widget_id),
+                        );
+                    }
+                    if let Some((hit_result, route_origin)) = hit {
                         let target_id = hit_result.widget_id;
                         tracing::info!(
                             "PointerDown: hit-test found TreeWidgetId({:?})",
@@ -5869,9 +5877,11 @@ impl EventRouter {
                     && button == PointerButton::Primary
                     && !is_captured
                 {
+                    let target = hit_result.as_ref().map(|(hit, _)| hit.widget_id);
+                    tree.dismiss_nonmodal_popup_for_press(pos, target);
                     self.clear_focused_read_only_selection_on_outside_down(
                         tree,
-                        hit_result.as_ref().map(|(hit, _)| hit.widget_id),
+                        target,
                         domain_state,
                     );
                 }
