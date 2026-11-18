@@ -11,12 +11,13 @@ use super::image_binding::{
     ImageAdmissionError, ImageBinding, ImageBindingFailure, ImageBindingIdentity,
 };
 
-/// The availability and hover inputs to ChampagneV4's immutable content.
-/// Actual press is a separate interaction input selecting an existing cell.
+pub(crate) const CHAMPAGNE_V4_RADIUS: f32 = 8.0;
+
+/// Availability selects the immutable content. Hover and press select a cell
+/// in the same enabled generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChampagneV4Basis {
-    Rest,
-    Hover,
+    Enabled,
     Disabled,
 }
 
@@ -36,7 +37,7 @@ impl SdfMaterialSource {
     pub(crate) fn has_pressed_cell(self) -> bool {
         matches!(
             self,
-            Self::V3 { .. } | Self::ChampagneV4(ChampagneV4Basis::Rest | ChampagneV4Basis::Hover)
+            Self::V3 { .. } | Self::ChampagneV4(ChampagneV4Basis::Enabled)
         )
     }
 }

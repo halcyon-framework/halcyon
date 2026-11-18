@@ -1,13 +1,12 @@
 //! Private ChampagneV4 source for the current Button material producer.
 
-use super::sdf_material_status::ChampagneV4Basis;
+use super::sdf_material_status::{CHAMPAGNE_V4_RADIUS, ChampagneV4Basis};
 use super::sdf_static_material::{material_shader_layout, pipeline};
 use super::wgpu_renderer::GpuResources;
 use crate::core::paint::Color;
 use bytemuck::{Pod, Zeroable};
 
 const SOURCE: &str = include_str!("shaders/button_champagne_v4_sdf.wgsl");
-const RADIUS: f32 = 8.0;
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -35,24 +34,27 @@ impl ChampagneMaterial {
         scale: f32,
         half_size: [f32; 2],
         center: [f32; 2],
+        hovered: bool,
         pressed: bool,
     ) -> Result<Self, &'static str> {
         if half_size
             .iter()
-            .any(|&side| !side.is_finite() || side < RADIUS)
+            .any(|&side| !side.is_finite() || side < CHAMPAGNE_V4_RADIUS)
             || center.iter().any(|&axis| !axis.is_finite())
             || !Self::supports_scale(scale)
         {
-            return Err("ChampagneV4 needs finite face geometry at radius 8 and scale 0.5 through 4");
+            return Err(
+                "ChampagneV4 needs finite face geometry at radius 8 and scale 0.5 through 4",
+            );
         }
-        let (sheen, rim, dim, valley) = match (basis, pressed) {
-            (ChampagneV4Basis::Rest, false) => (0.10, 0.40, 0.0, 0.0),
-            (ChampagneV4Basis::Hover, false) => (0.31, 0.76, 0.0, 0.0),
-            (ChampagneV4Basis::Rest, true) => (0.035, 0.19, 0.032, 0.16),
-            (ChampagneV4Basis::Hover, true) => (0.065, 0.24, 0.032, 0.16),
-            (ChampagneV4Basis::Disabled, false) => (0.025, 0.16, 0.075, 0.0),
-            (ChampagneV4Basis::Disabled, true) => {
-                return Err("disabled ChampagneV4 has no press cell");
+        let (sheen, rim, dim, valley) = match (basis, hovered, pressed) {
+            (ChampagneV4Basis::Enabled, false, false) => (0.10, 0.40, 0.0, 0.0),
+            (ChampagneV4Basis::Enabled, true, false) => (0.31, 0.76, 0.0, 0.0),
+            (ChampagneV4Basis::Enabled, false, true) => (0.035, 0.19, 0.032, 0.16),
+            (ChampagneV4Basis::Enabled, true, true) => (0.065, 0.24, 0.032, 0.16),
+            (ChampagneV4Basis::Disabled, false, false) => (0.025, 0.16, 0.075, 0.0),
+            (ChampagneV4Basis::Disabled, _, _) => {
+                return Err("disabled ChampagneV4 has only a static cell");
             }
         };
         let stops = [
@@ -70,7 +72,7 @@ impl ChampagneMaterial {
             half_size,
             center,
             scale,
-            radius: RADIUS,
+            radius: CHAMPAGNE_V4_RADIUS,
             sheen,
             rim,
             dim,

@@ -32,7 +32,9 @@ use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::renderer::image_binding::{
     ImageBindingFailure, ImageBindingIdentity, ImageBindingSampling,
 };
-use crate::renderer::sdf_material_status::{ChampagneV4Basis, SdfMaterialRevision, SdfMaterialSource};
+use crate::renderer::sdf_material_status::{
+    CHAMPAGNE_V4_RADIUS, ChampagneV4Basis, SdfMaterialRevision, SdfMaterialSource,
+};
 use crate::utils::id::WidgetInternalId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,8 +156,8 @@ pub enum ButtonSdfRestingProfile {
     DarkV2,
     LightV3,
     DarkV3,
-    /// Rounded gold face with discrete hover and disabled bases.
-    /// Supported at 1× and 2× for faces at least 16 logical units on each axis.
+    /// Rounded gold face with four enabled interaction cells and a static disabled face.
+    /// Supports scales from 0.5× through 4× for faces at least 16 logical units on each axis.
     ChampagneV4,
 }
 
@@ -191,6 +193,7 @@ impl std::error::Error for ButtonSdfRequestError {}
 pub(crate) struct ButtonSdfRequestSnapshot {
     pub(crate) profile: ButtonSdfRestingProfile,
     pub(crate) pressed: bool,
+    pub(crate) hovered: bool,
     pub(crate) revision: SdfMaterialRevision,
     pub(crate) basis_revision: SdfMaterialRevision,
     pub(crate) source: SdfMaterialSource,
@@ -202,6 +205,7 @@ struct ButtonSdfRequestState {
     published: Option<ButtonSdfRestingProfile>,
     published_basis: Option<ChampagneV4Basis>,
     published_pressed: bool,
+    published_hovered: bool,
     revision: Option<SdfMaterialRevision>,
     basis_revision: Option<SdfMaterialRevision>,
     pending: bool,
@@ -244,14 +248,10 @@ impl ButtonSdfRequestState {
         facts: ButtonAppearanceFacts,
     ) -> Result<(), ButtonSdfRequestError> {
         let champagne = self.prospective == Some(ButtonSdfRestingProfile::ChampagneV4);
-        let basis = champagne.then(|| {
-            if !facts.enabled {
-                ChampagneV4Basis::Disabled
-            } else if facts.hovered {
-                ChampagneV4Basis::Hover
-            } else {
-                ChampagneV4Basis::Rest
-            }
+        let basis = champagne.then_some(if facts.enabled {
+            ChampagneV4Basis::Enabled
+        } else {
+            ChampagneV4Basis::Disabled
         });
         let suppressed = prepared_style_controls || (!facts.enabled && !champagne);
         let stable_basis = self
@@ -269,12 +269,14 @@ impl ButtonSdfRequestState {
                 .prospective
                 .is_some_and(ButtonSdfRestingProfile::follows_press)
             && facts.pressed;
-        if !self.pending && pressed == self.published_pressed && !basis_changed {
+        let hovered = !suppressed && champagne && facts.enabled && facts.hovered;
+        let interaction_changed =
+            pressed != self.published_pressed || hovered != self.published_hovered;
+        if !self.pending && !interaction_changed && !basis_changed {
             self.suppressed = suppressed;
             return Ok(());
         }
-        if self.prospective != self.published || pressed != self.published_pressed || basis_changed
-        {
+        if self.prospective != self.published || interaction_changed || basis_changed {
             let revision = match self.revision {
                 Some(revision) => revision
                     .checked_increment()
@@ -305,6 +307,7 @@ impl ButtonSdfRequestState {
             self.published = self.prospective;
             self.published_basis = basis;
             self.published_pressed = pressed;
+            self.published_hovered = hovered;
         }
         self.suppressed = suppressed;
         self.pending = false;
@@ -333,6 +336,7 @@ impl ButtonSdfRequestState {
         Some(ButtonSdfRequestSnapshot {
             profile,
             pressed: self.published_pressed,
+            hovered: self.published_hovered,
             revision: self.revision?,
             basis_revision: self.basis_revision?,
             source,
@@ -1169,7 +1173,9 @@ impl Widget for Button {
             0.0
         };
         let key = SceneNodeKey::from(self.id.0);
-        let outline_radius = if sdf.is_some() && request.is_some_and(|r| r.profile.is_v3()) {
+        let outline_radius = if champagne {
+            CHAMPAGNE_V4_RADIUS
+        } else if sdf.is_some() && request.is_some_and(|r| r.profile.is_v3()) {
             3.0
         } else {
             radius

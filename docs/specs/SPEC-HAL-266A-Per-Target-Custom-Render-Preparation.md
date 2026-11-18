@@ -347,12 +347,20 @@ registration drain SHALL NOT revoke a generation under either custody.
 
 Except for the coupled already-admitted explicit-request F-size replacement and temporary dependent-output gate above, existing phase order and staged publication remain unchanged. No second Update, Paint-time resource poll or additional execution admission follows.
 
-**ChampagneV4 (HAL-012 §7.1).** The discrete material basis belongs to C and its
-checked basis revision in K. The warm press bit belongs to the separate
-interaction revision. Already-admitted enabled pairs use the same-basis
-F-size replacement and Pending rules above. Basis changes and the static
-Disabled front use ordinary staged publication. No earlier basis can certify
-the current selection. ChampagneV4 uses the current K's exact finite target
+**ChampagneV4 enabled continuity (HAL-012 §7.1, scoped owner amendment
+2026-11-18).** Enabled is one C and one checked basis revision in K. Its
+private producer renders Rest, Hover, Rest with Pressed, and Hover with Pressed
+in four bounded cells of one immutable texture. Admission certifies the whole
+generation before Ready. Ordinary Update publishes current hover and press
+through the separate interaction revision. The existing pre-Paint cutoff uses
+the currently certified K and selects its exact UV cell. Hover and press
+changes require only owner-local paint invalidation and retain that generation.
+
+Already-admitted Enabled generations use the same-basis F-size replacement and
+Pending rules above for all four cells. Availability switches to and from the
+single static Disabled basis use ordinary staged publication. Current
+eligibility and generation custody apply to the entire texture. ChampagneV4
+uses the current K's exact finite target
 ratio from 0.5 through 4.0 for its one-physical-pixel outset, SDF and per-cell
 UV crop. A changed ratio requires current eligibility and a new material source
 generation. Reject ratios outside that range before allocating material

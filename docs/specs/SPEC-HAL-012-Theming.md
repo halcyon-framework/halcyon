@@ -204,16 +204,29 @@ private fixed gold source with linear-light interpolation of the sRGB stops
 `#F1D1A0` at 0.00, `#EBC597` at 0.22, `#D3A776` at 0.66 and `#C69662` at 1.00.
 The face has a localized upper-left sheen and a warm inset edge. The Button
 draws its caption in `#0A1117` over the admitted face. The existing focus cue
-remains independent of the material and above content.
+remains independent of material readiness and above content. Its outline uses
+the same 8-logical-unit radius as the face.
 
-Update selects a discrete Rest, Hover or Disabled material basis from real
-availability and hover. Each enabled basis has an immutable Rest/Pressed pair.
-Actual press selects the matching UV endpoint without changing that basis.
-The Pressed cell has a darker lower valley and a shallower rim. Disabled
-uses a single softer face and preserves HAL-112 inertness. Basis changes use
-ordinary staged admission. Pending or unavailable ChampagneV4 projects no
-substitute face and retains ordinary legible content and the focus cue. No
-animation sample participates in the material key or producer work.
+**Scoped enabled continuity amendment, 2026-11-18.** Update selects one
+immutable Enabled content basis or a separate Disabled basis from actual
+availability. The Enabled generation contains four complete cells for Rest,
+Hover, Rest with Pressed, and Hover with Pressed. Hover brightens the existing
+sheen and rim. Both pressed cells retain the darker lower valley and shallower
+rim. The entire Enabled generation is admitted atomically.
+
+Ordinary Update publishes actual hover and press in the separately checked
+interaction revision. Pre-Paint selects their current UV cell under the same
+certified K. Hover, press, release, and cancellation change only that projection.
+The same Ready face binding and dark caption continue through each transition.
+Disabled uses one softer static face and preserves HAL-112 inertness.
+Availability changes use ordinary staged admission. Pending or unavailable
+ChampagneV4 retains ordinary legible content and its rounded focus cue.
+Animation samples stay outside the material key and producer inputs.
+
+This scope replaces the earlier ChampagneV4 enabled cell count in HAL-295A
+§3.3. The same private producer and registrar certify the whole texture and
+retain its exact writer, CPU and GPU sampling custody. Other admitted
+endpoint representations follow their existing contracts.
 
 **Prepared material endpoints.**
 
@@ -234,6 +247,8 @@ non-overlapping cells of one finite offscreen texture. Each cell preserves the
 canonical face F, derived finite effect domain, AA/shadow support and exact
 target-scale mapping. The existing authenticated admission and generation
 custody protect the whole texture's one current ImageBinding identity/generation.
+For ChampagneV4's Enabled basis, the same whole-texture requirements cover all
+four fixed cells described above.
 
 At the ordinary pre-Paint cutoff, the current Update-published pressed value
 selects exactly the corresponding endpoint UV. This selection creates neither a
@@ -424,7 +439,7 @@ and its inset edge. Its finite E carries one physical pixel of antialias support
 around F. The profile admits every finite effective target scale in the inclusive
 range 0.5 through 4.0 and a face large enough for radius 8. The exact target ratio
 governs the SDF, physical storage and UV crop. Whole-pixel storage padding and
-paired-cell alignment leave F and E at their original logical positions.
+cell alignment leave F and E at their original logical positions.
 Unsupported scale or geometry is an explicit material refusal before GPU
 allocation. The V1, V2 and V3 profiles retain their existing 1x and 2x admission.
 No decorative shadow, layout change or new clip capability is required.

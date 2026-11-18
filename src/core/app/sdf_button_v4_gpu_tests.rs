@@ -68,14 +68,17 @@ fn set_enabled(trial: &mut ReferenceETrial, enabled: bool) {
     assert!(result.rejected.is_empty());
 }
 
-fn save_frame(
+fn read_frame(
     trial: &mut ReferenceETrial,
     binding: &ImageBinding,
-    directory: &std::path::Path,
     state: &str,
     face: RectF,
     label_position: Point,
 ) -> Vec<[u8; 4]> {
+    assert!(
+        !trial.last_material_pending,
+        "unexpected Pending at {state}"
+    );
     let material = trial.image();
     let status = trial.harness.cache.selected_sdf_materials.as_ref().unwrap()[&trial.owner]
         .as_ref()
@@ -118,7 +121,6 @@ fn save_frame(
     let pixels = trial.pixels(binding);
     let scale = trial.scale;
     let width = (240.0 * scale) as usize;
-    let height = (100.0 * scale) as usize;
     // The center lies well inside the opaque surface, so dark pixels here are glyph ink.
     let ink = ((face.y + 7.0) * scale) as usize..((face.y + 23.0) * scale) as usize;
     assert!(
@@ -131,6 +133,21 @@ fn save_frame(
         }),
         "expected dark glyph ink on the physical {state} face"
     );
+    pixels
+}
+
+fn save_frame(
+    trial: &mut ReferenceETrial,
+    binding: &ImageBinding,
+    directory: &std::path::Path,
+    state: &str,
+    face: RectF,
+    label_position: Point,
+) -> Vec<[u8; 4]> {
+    let pixels = read_frame(trial, binding, state, face, label_position);
+    let scale = trial.scale;
+    let width = (240.0 * scale) as usize;
+    let height = (100.0 * scale) as usize;
     let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
     ppm.extend(pixels.iter().flat_map(|pixel| pixel[..3].iter().copied()));
     std::fs::write(directory.join(format!("{scale}x-{state}.ppm")), ppm).unwrap();
@@ -162,12 +179,41 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
                 .unwrap();
         };
         request_profile(&mut trial.tree, trial.button);
+        trial.router.request_focus_for_widget(
+            &mut trial.tree,
+            trial.owner,
+            trial.domains.primary_state_mut(),
+        );
+        trial.frame();
+        let pending = leaves(&trial.harness.local_fragment(trial.owner).unwrap());
+        assert!(
+            !pending
+                .iter()
+                .any(|node| matches!(node, SceneNode::Image(_)))
+        );
+        assert!(
+            pending
+                .iter()
+                .any(|node| matches!(node, SceneNode::Text(text) if text.text == "Stage"))
+        );
+        assert!(
+            pending
+                .iter()
+                .any(|node| matches!(node, SceneNode::BorderRect(cue)
+            if cue.z_index == LAYER_FOCUS + 1 && cue.radius == 8.0))
+        );
+        trial
+            .router
+            .clear_focus(&mut trial.tree, trial.domains.primary_state_mut());
         let rest = trial.settle(false);
         let rest_request = trial.request();
+        let current_key = trial.image().key;
         assert_eq!(
             rest_request.source,
-            SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Rest)
+            SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Enabled)
         );
+        assert!(!rest_request.hovered);
+        assert_eq!(trial.image().image.unwrap().uv.y, 0.0);
         let rect = trial.tree.get_absolute_paint_rect(trial.button).unwrap();
         assert_eq!(rect, RectF::new(20.0, 20.0, 120.0, 30.0));
         let position = leaves(&trial.harness.local_fragment(trial.owner).unwrap())
@@ -213,34 +259,66 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
             );
         }
 
-        let count = preparations(&trial);
-        trial.hover_at(Point::new(80.0, 35.0));
-        let hover = trial.settle(false);
-        assert_ne!(hover.identity(), rest.identity());
-        assert_eq!(preparations(&trial), count + 1);
+        let warm_count = preparations(&trial);
+        let inside = Point::new(rect.x + 1.0, 35.0);
+        let outside = Point::new(rect.x - 1.0, 35.0);
+        trial.hover_at(inside);
+        trial.frame();
+        let hover = trial.image().image.unwrap();
+        assert_eq!(hover.binding, rest);
+        assert_eq!((hover.uv.x, hover.uv.y), (0.0, 0.5));
+        assert_eq!(trial.image().key, current_key);
+        assert_eq!(preparations(&trial), warm_count);
         let hover_request = trial.request();
-        assert_eq!(
-            hover_request.source,
-            SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Hover)
-        );
-        assert!(hover_request.basis_revision > rest_request.basis_revision);
-        let hover_pixels = save_frame(&mut trial, &hover, &directory, "hover", rect, position);
+        assert!(hover_request.hovered);
+        assert_eq!(hover_request.source, rest_request.source);
+        assert_eq!(hover_request.basis_revision, rest_request.basis_revision);
+        assert!(hover_request.revision > rest_request.revision);
+        let hover_pixels = save_frame(&mut trial, &rest, &directory, "hover", rect, position);
         assert!(pixel(&hover_pixels, 43.0, 24.0)[1] > pixel(&rest_pixels, 43.0, 24.0)[1] + 3);
         assert_eq!(
             pixel(&hover_pixels, 117.0, 24.0),
             pixel(&rest_pixels, 117.0, 24.0)
         );
 
-        let warm_count = preparations(&trial);
+        // Match the 166 captured frames and 18 crossings in the consumer
+        // witness. Read back the first frame after every change and all
+        // intervening frames without waiting for another admission.
+        for frame in 0..166 {
+            let hovered = (frame / 9) % 2 == 0;
+            trial.hover_at(if hovered { inside } else { outside });
+            trial.frame();
+            let input = trial.image();
+            assert_eq!(input.key, current_key, "frame {frame}");
+            let image = input.image.unwrap();
+            assert_eq!(image.binding, rest, "frame {frame}");
+            assert_eq!(
+                (image.uv.x, image.uv.y),
+                (0.0, if hovered { 0.5 } else { 0.0 })
+            );
+            assert_eq!(trial.request().hovered, hovered);
+            assert_eq!(preparations(&trial), warm_count);
+            let pixels = read_frame(&mut trial, &rest, "hover transition", rect, position);
+            let expected = if hovered { &hover_pixels } else { &rest_pixels };
+            for (x, y) in [(43.0, 24.0), (117.0, 35.0)] {
+                assert_eq!(pixel(&pixels, x, y), pixel(expected, x, y), "frame {frame}");
+            }
+        }
+        eprintln!(
+            "ChampagneV4 {scale}x: 166 rendered frames, 18 crossings, no face or caption dropouts"
+        );
+
+        let hover_request = trial.request();
         trial.frame();
         assert_eq!(trial.request(), hover_request);
         assert_eq!(preparations(&trial), warm_count);
-        assert_eq!(trial.image().image.unwrap().binding, hover);
+        assert_eq!(trial.image().image.unwrap().binding, rest);
         trial.pointer(true);
         trial.frame();
         let pressed = trial.image().image.unwrap();
-        assert_eq!(pressed.binding.identity(), hover.identity());
-        assert_eq!(pressed.uv.x, 0.5);
+        assert_eq!(pressed.binding, rest);
+        assert_eq!((pressed.uv.x, pressed.uv.y), (0.5, 0.5));
+        assert_eq!(trial.image().key, current_key);
         assert_eq!(trial.request().basis_revision, hover_request.basis_revision);
         assert!(trial.request().revision > hover_request.revision);
         assert_eq!(clicks.get(), 0);
@@ -252,7 +330,7 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
                 .current_capture(PointerId::MOUSE),
             Some(trial.owner)
         );
-        let pressed_pixels = save_frame(&mut trial, &hover, &directory, "pressed", rect, position);
+        let pressed_pixels = save_frame(&mut trial, &rest, &directory, "pressed", rect, position);
         assert!(pixel(&pressed_pixels, 117.0, 46.0)[0] + 8 < pixel(&hover_pixels, 117.0, 46.0)[0]);
         trial.pointer(false);
         trial.frame();
@@ -265,28 +343,54 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
             trial.owner,
             trial.domains.primary_state_mut(),
         );
+        trial.frame();
+        let focused = save_frame(&mut trial, &rest, &directory, "focus", rect, position);
+        assert_eq!(
+            pixel(&focused, 21.0, 21.0),
+            pixel(&hover_pixels, 21.0, 21.0)
+        );
+        assert_ne!(
+            pixel(&focused, 80.0, 20.0),
+            pixel(&hover_pixels, 80.0, 20.0)
+        );
+        trial.hover_at(outside);
         enter_key(&mut trial, true, false);
         trial.frame();
         let image = trial.image().image.unwrap();
-        assert_eq!(
-            (image.binding.identity(), image.uv.x),
-            (hover.identity(), 0.5)
-        );
+        assert_eq!(image.binding, rest);
+        assert_eq!((image.uv.x, image.uv.y), (0.5, 0.0));
+        assert_eq!(trial.image().key, current_key);
         let focused = leaves(&trial.harness.local_fragment(trial.owner).unwrap());
         assert!(
             focused
                 .iter()
                 .any(|node| matches!(node, SceneNode::BorderRect(cue)
-            if cue.z_index == LAYER_FOCUS + 1 && cue.rect == rect))
+            if cue.z_index == LAYER_FOCUS + 1 && cue.rect == rect && cue.radius == 8.0))
         );
-        save_frame(
+        let rest_pressed = save_frame(
             &mut trial,
-            &hover,
+            &rest,
             &directory,
             "keyboard-focus-pressed",
             rect,
             position,
         );
+        assert!(pixel(&rest_pressed, 117.0, 46.0)[0] + 8 < pixel(&rest_pixels, 117.0, 46.0)[0]);
+        trial.hover_at(inside);
+        trial.frame();
+        let image = trial.image().image.unwrap();
+        assert_eq!(image.binding, rest);
+        assert_eq!((image.uv.x, image.uv.y), (0.5, 0.5));
+        let hover_pressed = read_frame(&mut trial, &rest, "keyboard hover pressed", rect, position);
+        // The pressed sheen is deliberately subtle. Compare its region so
+        // an individual 8-bit sample rounding to the same value is allowed.
+        let sheen = |pixels: &[[u8; 4]]| {
+            (24..32)
+                .flat_map(|y| (30..61).map(move |x| pixel(pixels, x as f32, y as f32)[1] as u32))
+                .sum::<u32>()
+        };
+        assert!(sheen(&hover_pressed) > sheen(&rest_pressed));
+        assert_eq!(trial.image().key, current_key);
         enter_key(&mut trial, true, true);
         assert_eq!(clicks.get(), 1);
         enter_key(&mut trial, false, false);
@@ -308,17 +412,23 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
         assert_eq!(preparations(&trial), warm_count);
         // Hover resolves again on the first uncaptured move after release.
         trial.hover_at(Point::new(238.0, 98.0));
-        let exited = trial.settle(false);
+        trial.frame();
         assert_eq!(
             trial.request().source,
-            SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Rest)
+            SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Enabled)
         );
-        assert_ne!(exited.identity(), hover.identity());
+        assert!(!trial.request().hovered);
+        let exited = trial.image();
+        assert_eq!(exited.key, current_key);
+        assert_eq!(exited.image.unwrap().binding, rest);
+        assert_eq!(preparations(&trial), warm_count);
 
         enter_key(&mut trial, true, false);
         trial.pointer(true);
         set_enabled(&mut trial, false);
         let disabled = trial.settle(false);
+        assert_ne!(disabled.identity(), rest.identity());
+        assert_ne!(trial.image().key, current_key);
         assert_eq!(
             trial.request().source,
             SdfMaterialSource::ChampagneV4(ChampagneV4Basis::Disabled)
@@ -453,9 +563,12 @@ fn canonical_button_sdf_champagne_v4_states_and_custody() {
                 .iter()
                 .any(|node| matches!(node, SceneNode::Text(text) if text.text == "Stage"))
         );
-        assert!(local.iter().any(
-            |node| matches!(node, SceneNode::BorderRect(cue) if cue.z_index == LAYER_FOCUS + 1)
-        ));
+        assert!(
+            local
+                .iter()
+                .any(|node| matches!(node, SceneNode::BorderRect(cue)
+            if cue.z_index == LAYER_FOCUS + 1 && cue.radius == 8.0))
+        );
         assert!(
             !local
                 .iter()
@@ -552,6 +665,7 @@ fn canonical_button_sdf_champagne_v4_fractional_coverage_and_disabled_cta() {
             assert_eq!(key.revision(), input.key.revision());
         }
         let image = input.image.unwrap();
+        assert_eq!((image.uv.x, image.uv.y), (0.0, 0.5));
         let pad = 1.0 / scale;
         let coverage = RectF::new(
             face.left() - pad,
@@ -661,12 +775,33 @@ fn canonical_button_sdf_champagne_v4_fractional_coverage_and_disabled_cta() {
         trial.frame();
         assert_eq!(trial.image().image.unwrap().binding, binding);
         let focused_pixels = read(&mut trial, &binding);
+        trial.hover_at(Point::zero());
+        trial.frame();
+        let rest_cell = trial.image();
+        assert_eq!(rest_cell.key, input.key);
+        let rest_cell = rest_cell.image.unwrap();
+        assert_eq!(rest_cell.binding, binding);
+        assert_eq!((rest_cell.uv.x, rest_cell.uv.y), (0.0, 0.0));
+        let rest_pixels = read(&mut trial, &binding);
+        for y in [
+            face.top() - inset,
+            face.top() + inset * 0.75,
+            face.bottom() - inset * 0.75,
+            face.bottom() + inset,
+        ] {
+            let hover_alpha = pixel(&focused_pixels, x, y)[3];
+            assert!(
+                pixel(&rest_pixels, x, y)[3].abs_diff(hover_alpha) <= 1,
+                "{scale}x row switch changed coverage at y={y}"
+            );
+        }
+        trial.hover_at(center);
         trial.pointer_at(true, center);
         trial.frame();
         let pressed = trial.image().image.unwrap();
         assert_eq!(
-            (pressed.binding.identity(), pressed.uv.x),
-            (binding.identity(), 0.5)
+            (pressed.binding.identity(), pressed.uv.x, pressed.uv.y),
+            (binding.identity(), 0.5, 0.5)
         );
         assert_eq!(
             (pressed.coverage, pressed.uv.size()),

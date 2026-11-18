@@ -5067,6 +5067,7 @@ impl RetainedSceneCache {
                 request_revision: request.revision,
                 source: request.source,
                 pressed: request.pressed,
+                hovered: request.hovered,
             });
         }
         if output.is_empty() {
@@ -5136,9 +5137,12 @@ impl RetainedSceneCache {
                         }
                     }
                     if self.sdf_scene_custody.has_reference(&input.key, identity) {
-                        if let Some((coverage, uv)) =
-                            staging.paint_mapping(&input.key, identity, current.pressed)
-                        {
+                        if let Some((coverage, uv)) = staging.paint_mapping(
+                            &input.key,
+                            identity,
+                            current.pressed,
+                            current.hovered,
+                        ) {
                             input.image = Some(ButtonSdfPaintImage {
                                 binding: binding.clone(),
                                 coverage,
@@ -5321,6 +5325,7 @@ impl RetainedSceneCache {
                     request_revision: request.revision,
                     source: request.source,
                     pressed: request.pressed,
+                    hovered: request.hovered,
                 }
             })
             .collect()
