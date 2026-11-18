@@ -332,3 +332,13 @@ commits only through the existing resolver. A missing or invalid match leaves
 the highlight and selection alone. The callback changes neither option order
 nor the selected value. Editing mode and instances without the callback retain
 their current input behavior.
+
+## 16. Opt-in closed Hover and Focus surface — 2026-11-18
+
+A standalone ComboBox may prefer its configured Hover face when the popup
+has settled closed and both Hover and framework Focus are present. The
+Focus cue and keyboard authority still follow HAL-328. The preference
+requires current owner-qualified facts showing neither keyboard nor pointer
+capture. Popup reveal, capture, disabled, and unconfigured controls keep
+their existing surface rules. HAL-012's shared material precedence is
+unchanged.

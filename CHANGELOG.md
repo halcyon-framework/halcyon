@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ComboBox Hover with Focus** — Optionally prefer the Hover face on a settled closed, focused ComboBox. Focus cues and capture materials remain independently resolved.
+
 - **ComboBox outside press** — Dismiss the non-modal popup and deliver the original click to the exposed control. The popup keeps its own rows and scrollbar, and modal overlays retain their input priority.
 
 - **ComboBox type-to-select** — Let non-editing popups delegate typed prefix matching to a per-instance adapter. Typing moves the highlight within the current projection. Explicit selection still commits through the resolver.

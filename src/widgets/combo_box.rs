@@ -602,6 +602,7 @@ pub struct ComboBox {
     text_input_enabled: bool,
     type_to_select_matcher: Option<Box<TypeToSelectMatcher>>,
     input_surface_appearance: Option<InputSurfaceAppearance>,
+    hover_surface_on_closed_focus: bool,
     frosted_glass: Option<FrostedGlassAppearance>,
     leading_icon: Option<IconId>,
     leading_icon_size: Option<f32>,
@@ -716,6 +717,17 @@ impl ComboBox {
     /// those decorative paints; the label, icon, caret, popup and active cue remain.
     pub fn with_input_surface_appearance(mut self, value: InputSurfaceAppearance) -> Self {
         self.input_surface_appearance = Some(value);
+        self
+    }
+
+    /// Prefer the configured Hover face when this standalone ComboBox is
+    /// hovered, focused, fully closed, and free of keyboard and pointer capture.
+    ///
+    /// The current Focus cue is painted independently. This changes only
+    /// face material selection, including when the caller supplies state
+    /// surfaces through `InputSurfaceAppearance::with_state_surfaces`.
+    pub fn with_hover_surface_when_closed_and_focused(mut self) -> Self {
+        self.hover_surface_on_closed_focus = true;
         self
     }
 
@@ -1035,6 +1047,7 @@ impl ComboBox {
             resolver,
             text_field,
             input_surface_appearance: None,
+            hover_surface_on_closed_focus: false,
             frosted_glass: None,
             leading_icon: None,
             leading_icon_size: None,
@@ -2040,13 +2053,22 @@ impl ComboBox {
             cx.scene
                 .push_rect(snapped, bg_color, layer_offset + 4, None);
         } else if let Some(value) = selected {
+            let popup_visible = self.popup_open.get() || self.popup_presentation.reveal > 0.0;
+            let prefer_hover_surface = self.hover_surface_on_closed_focus
+                && self.cell_hovered
+                && !popup_visible
+                && chrome_state == ControlChromeState::Focused
+                && cx.appearance_facts().is_some_and(|facts| {
+                    facts.focused() && !facts.keyboard_captured() && !facts.pointer_captured()
+                });
+            let use_active_surface = matches!(
+                chrome_state,
+                ControlChromeState::Captured | ControlChromeState::Focused
+            ) && !prefer_hover_surface;
             let surface = value.surface_for_interaction(
                 self.cell_hovered,
-                matches!(
-                    chrome_state,
-                    ControlChromeState::Captured | ControlChromeState::Focused
-                ),
-                self.popup_open.get() || self.popup_presentation.reveal > 0.0,
+                use_active_surface,
+                popup_visible,
             );
             let border = selected_border(value, chrome_state, chrome.border_color);
             let border_layer = if cx.has_capture() || cx.has_focus_cue() {
@@ -4517,6 +4539,316 @@ mod text_z_order_tests {
         assert!(POPUP_SURFACE_LAYER < POPUP_TEXT_LAYER);
         assert!(POPUP_TEXT_LAYER < POPUP_CHROME_LAYER);
         assert!(POPUP_CHROME_LAYER < POPUP_BORDER_LAYER);
+    }
+
+    #[test]
+    fn combo_closed_hover_focus_preserves_independent_cues() {
+        use crate::core::app::settle_test_widget_availability;
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
+            PointerButtonsState, PointerDevice, PointerId, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::input_fusion::InputFusion;
+        use crate::core::layout::EdgeInsets;
+        use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
+        use crate::runtime::actions::ActionId;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::{button::Button, flex::Flex};
+        use std::{rc::Rc, time::Instant};
+
+        let gradient = |color| {
+            SurfaceGradient::new(GradientDef {
+                kind: GradientKind::Linear,
+                stops: vec![
+                    ColorStop { offset: 0.0, color },
+                    ColorStop { offset: 1.0, color },
+                ],
+                p0: (0.0, 0.0),
+                p1: (0.0, 1.0),
+            })
+            .unwrap()
+        };
+        let idle = Color::from_hex(0x181B20);
+        let hover = Color::from_hex(0x32363B);
+        let active = Color::from_hex(0x23282D);
+        let open = Color::from_hex(0x161D24);
+        let focus_cue = Color::from_hex(0x9A958E);
+        let capture_cue = Color::from_hex(0xE2D5BF);
+        let clear = Color::TRANSPARENT;
+        let appearance = InputSurfaceAppearance::try_new(
+            gradient(idle),
+            clear,
+            clear,
+            clear,
+            open,
+            hover,
+            8.0,
+        )
+        .unwrap()
+        .with_state_surfaces(gradient(hover), gradient(active))
+        .with_open_surface(gradient(open))
+        .try_with_focus_colors(focus_cue, capture_cue)
+        .unwrap();
+
+        for preferred in [false, true] {
+            let commits = Rc::new(Cell::new(0));
+            let count = Rc::clone(&commits);
+            let mut combo = ComboBox::simple(vec!["Individual".into(), "Company".into()])
+                .with_input_surface_appearance(appearance.clone())
+                .with_interaction_policy(PopupInteractionPolicy {
+                    width: PopupWidthPolicy::MatchTrigger,
+                });
+            if preferred {
+                combo = combo.with_hover_surface_when_closed_and_focused();
+            }
+            combo.set_text_input_enabled(false);
+            combo.set_input_text("Individual".into()).unwrap();
+            combo.set_on_committed(move |_| count.set(count.get() + 1));
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Flex::column().with_padding(EdgeInsets::all(12.0)).with_spacing(6.0)),
+                None,
+                0,
+            );
+            let node = tree.add_child(root, Box::new(combo), None, 0);
+            let next = tree.add_child(root, Box::new(Button::with_text("Next")), None, 0);
+            let owner = tree.node(node).unwrap().id;
+            let next_owner = tree.node(next).unwrap().id;
+            let mut harness = RetainedSceneTestHarness::new();
+            let mut engine = FontManagerTextEngine::new();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut bindings = BindingRegistry::new();
+            let theme = Theme::dark();
+            let icons = IconRegistry::new(&[]);
+            let mut now = 0.0;
+            macro_rules! combo {
+                () => {
+                    tree.node(node)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<ComboBox>()
+                        .unwrap()
+                };
+            }
+            macro_rules! paint {
+                ($face:expr, $cue:expr) => {{
+                    harness.advance_transition_time(now);
+                    harness.frame_with_appearance(
+                        &mut tree,
+                        root,
+                        Constraints::tight(Size::new(240.0, 180.0)),
+                        &theme,
+                        &mut engine,
+                        &icons,
+                        &domains,
+                        WindowId::PRIMARY,
+                    );
+                    now += 0.050;
+                    let fragment = harness.local_fragment(owner).unwrap();
+                    let nodes = surface_nodes(&fragment);
+                    let face = gradient($face);
+                    assert!(
+                        nodes.iter().any(|n| matches!(n, SceneNode::GradientRect(g)
+                            if &g.gradient == face.definition())),
+                        "expected face {:?} at time {now}",
+                        face.definition().stops[0].color
+                    );
+                    let cues: Vec<_> = nodes
+                        .iter()
+                        .filter_map(|n| match n {
+                            SceneNode::BorderRect(b) if b.z_index == LAYER_FOCUS + 1 => {
+                                Some(b.border_color)
+                            }
+                            // The arrow can share this layer. The joined
+                            // perimeter spans the shell beyond the affordance.
+                            SceneNode::Path(p)
+                                if p.is_stroke
+                                    && p.z_index == LAYER_FOCUS + 1
+                                    && p.path.bounds().width > theme.geometry.combo_box.affordance_width =>
+                            {
+                                Some(p.color)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let expected: Option<Color> = $cue;
+                    if let Some(color) = expected {
+                        assert_eq!(cues, [color.into()]);
+                    } else {
+                        assert!(cues.is_empty());
+                    }
+                }};
+            }
+            macro_rules! route {
+                ($event:expr) => {
+                    router.route_input_event(
+                        &mut tree,
+                        $event,
+                        Some(root),
+                        &mut engine,
+                        Some(harness.animation_context()),
+                        domains.primary_state_mut(),
+                        &mut bindings,
+                    )
+                };
+            }
+            let move_to = |pos| FusedInputEvent::PointerMove {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                delta: (0.0, 0.0),
+                device: PointerDevice::Mouse,
+                buttons: PointerButtonsState::default(),
+            };
+            let down = |pos| FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            };
+            let up = |pos| FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            };
+            let key = |key_code, physical_key| FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                physical_key,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            };
+            let focus_hover = if preferred { hover } else { active };
+            paint!(idle, None);
+            let rect = tree.get_absolute_paint_rect(node).unwrap();
+            let arrow = Point::new(rect.right() - 3.0, rect.y + rect.height * 0.5);
+            macro_rules! press_arrow {
+                () => {{
+                    route!(down(arrow));
+                    route!(up(arrow));
+                }};
+            }
+
+            route!(move_to(arrow));
+            paint!(hover, None);
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            paint!(focus_hover, Some(focus_cue));
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Navigation
+            );
+            route!(move_to(Point::new(4.0, 172.0)));
+            paint!(active, Some(focus_cue));
+            route!(move_to(arrow));
+            paint!(focus_hover, Some(focus_cue));
+            route!(key(KeyCode::Tab, PhysicalKeyCode::Tab));
+            assert_eq!(
+                domains.primary_state().focus_manager.focused(),
+                Some(next_owner)
+            );
+            paint!(hover, None);
+
+            press_arrow!();
+            assert!(combo!().popup_open.get());
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Capture
+            );
+            paint!(open, Some(capture_cue));
+            paint!(open, Some(capture_cue));
+            press_arrow!();
+            assert!(!combo!().popup_open.get());
+            paint!(open, Some(capture_cue));
+            paint!(active, Some(capture_cue));
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Capture
+            );
+
+            press_arrow!();
+            paint!(open, Some(capture_cue));
+            paint!(open, Some(capture_cue));
+            let popup = combo!().popup_local_rect.get();
+            let row = Point::new(rect.x + popup.x + 12.0, rect.y + popup.y + ROW_HEIGHT * 0.5);
+            route!(down(row));
+            assert_eq!(
+                domains
+                    .primary_state()
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE),
+                Some(owner)
+            );
+            assert!(router.handle_engine_action(
+                &mut tree,
+                ActionId::RELEASE_CAPTURE,
+                Some(root),
+                domains.primary_state_mut(),
+                &mut engine,
+                Some(harness.animation_context()),
+            ));
+            assert!(!combo!().popup_open.get());
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Navigation
+            );
+            paint!(open, Some(focus_cue));
+            paint!(active, Some(focus_cue));
+            assert!(combo!().cell_hovered);
+            assert!(
+                domains
+                    .primary_state()
+                    .pointer_capture_manager
+                    .is_captured(PointerId::MOUSE)
+            );
+            route!(up(row));
+            route!(move_to(arrow));
+            paint!(focus_hover, Some(focus_cue));
+            assert_eq!(commits.get(), 0);
+            assert_eq!(combo!().input_text(), "Individual");
+
+            press_arrow!();
+            paint!(open, Some(capture_cue));
+            paint!(open, Some(capture_cue));
+            route!(key(KeyCode::End, PhysicalKeyCode::End));
+            route!(key(KeyCode::Enter, PhysicalKeyCode::Enter));
+            assert_eq!(commits.get(), 1);
+            assert_eq!(combo!().input_text(), "Company");
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Navigation
+            );
+            paint!(open, Some(focus_cue));
+            paint!(focus_hover, Some(focus_cue));
+
+            tree.request_widget_enabled(node, false).unwrap();
+            assert!(
+                settle_test_widget_availability(
+                    &mut tree,
+                    &mut router,
+                    &mut InputFusion::new(),
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                    &mut engine,
+                )
+                .rejected
+                .is_empty()
+            );
+            paint!(idle, None);
+            assert!(!combo!().enabled);
+            assert_eq!(combo!().input_text(), "Company");
+            assert_eq!(commits.get(), 1);
+        }
     }
 
     #[test]
