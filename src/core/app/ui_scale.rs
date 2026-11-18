@@ -695,6 +695,7 @@ mod tests {
                 self.domains.primary_state_mut(),
                 &mut self.fusion,
                 self.root,
+                self.text.scale(),
                 &[(SurfaceId::test_id(41), 1.0, (800, 400))],
                 false,
             )

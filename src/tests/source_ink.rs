@@ -34,6 +34,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[cfg(debug_assertions)]
+#[path = "source_ink_scale_settlement.rs"]
+mod scale_settlement;
+
 const SIZE: Size = Size::new(390.0, 120.0);
 const TEXT: &str = "AV    NETTO    office";
 const FONT_SIZE: f32 = 36.0;

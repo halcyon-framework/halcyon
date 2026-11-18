@@ -6322,8 +6322,16 @@ impl WgpuRenderer {
         surface_id: crate::compositor::SurfaceId,
         scale_factor: f64,
     ) {
-        let sf = scale_factor as f32;
+        self.set_target_scale_factor(surface_id, scale_factor as f32, true);
+    }
 
+    /// The App identifies the target that supplies its mounted tree's shaping scale.
+    pub(crate) fn set_target_scale_factor(
+        &mut self,
+        surface_id: SurfaceId,
+        sf: f32,
+        sets_shaping_scale: bool,
+    ) {
         // Get current scale factor for this surface to check if it changed
         let current_sf = self.multi_targets.scale_factor(surface_id).unwrap_or(1.0);
         if current_sf == sf {
@@ -6355,8 +6363,11 @@ impl WgpuRenderer {
         // Trigger pipeline validation which will recreate all per-surface bind groups.
         self.pipeline_generation += 1;
 
-        // Update text engine scale (clears its internal shape cache)
-        self.text_engine.set_scale(sf);
+        // Compile selects each output's scale temporarily. The mounted layout
+        // engine keeps the primary scale between preparations.
+        if sets_shaping_scale {
+            self.text_engine.set_scale(sf);
+        }
     }
 
     // ========================================================================

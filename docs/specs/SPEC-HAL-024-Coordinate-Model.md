@@ -999,6 +999,12 @@ route that input through stale bounds. This is an App/input ordering obligation,
 not a GPU-readiness gate or second event scheduler. Preserve widget/mount IDs;
 Screen rebuild/navigation, a fresh tree and a repair frame are not scale tools.
 
+Compare the newly admitted effective scale of the root target with the shaping
+scale installed for the mounted tree. A change invalidates layout through its
+descendants, including children with equal logical constraints. Auxiliary
+targets keep their own output metrics and leave the mounted tree's shaping
+input in place.
+
 ## E.4 Geometry, text, images and interaction compatibility
 
 Layout/text style inputs remain logical and do not read `D`, `S` or `E`.

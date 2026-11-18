@@ -2661,6 +2661,7 @@ pub(crate) fn settle_ui_scale_for_frame(
     state: &mut crate::core::event::InteractionDomainState,
     fusion: &mut InputFusion,
     root: NodeId,
+    current_shaping_scale: f32,
     targets: &[(crate::compositor::SurfaceId, f32, (u32, u32))],
     refresh_metrics: bool,
 ) -> Result<Option<Vec<(crate::compositor::SurfaceId, f32, RectF)>>, UiScaleRejection> {
@@ -2702,7 +2703,10 @@ pub(crate) fn settle_ui_scale_for_frame(
         let constraints = Constraints::loose(Size::new(viewport.width, viewport.height));
         tree.observe_geometry_allocation(root, constraints, *scale);
         router.retire_invalid_absolute_geometry(tree, state);
-        if tree
+        if *scale != current_shaping_scale {
+            // Layout's root and child caches can both still have equal constraints.
+            tree.mark_subtree_dirty(root);
+        } else if tree
             .node(root)
             .is_some_and(|node| node.last_constraints != Some(constraints))
         {
@@ -2710,7 +2714,6 @@ pub(crate) fn settle_ui_scale_for_frame(
         }
     }
     context.ui_scale.admit_pending();
-    tree.mark_subtree_paint_dirty(root);
     Ok(Some(prepared))
 }
 
@@ -20211,6 +20214,7 @@ impl App {
                                 (child.surface_id, child.platform_density, (size.width, size.height))
                             }));
                         }
+                        let current_shaping_scale = renderer.text_engine_mut().scale();
                         let prepared_scale = if scale_geometry_pending { Ok(None) } else { settle_ui_scale_for_frame(
                             &mut app_root.context,
                             &mut widget_tree,
@@ -20218,6 +20222,7 @@ impl App {
                             interaction_domains.primary_state_mut(),
                             &mut input_fusion,
                             screen_host,
+                            current_shaping_scale,
                             &scale_targets,
                             next_density != platform_density,
                         ) };
@@ -20226,7 +20231,7 @@ impl App {
                                 settle_ui_scale_for_frame(
                                     &mut app_root.context, &mut widget_tree, &mut event_router,
                                     interaction_domains.primary_state_mut(), &mut input_fusion,
-                                    screen_host, &scale_targets, true,
+                                    screen_host, current_shaping_scale, &scale_targets, true,
                                 )
                             } else { Ok(prepared) }
                         });
@@ -20246,7 +20251,7 @@ impl App {
                             for ((surface, _, physical), (_, effective, bounds)) in
                                 scale_targets.iter().zip(prepared)
                             {
-                                renderer.set_scale_factor(*surface, effective.into());
+                                renderer.set_target_scale_factor(*surface, effective, *surface == base_surface_id);
                                 compositor.set_surface_bounds(*surface, bounds);
                                 let output = if physical.0 == 0 || physical.1 == 0 {
                                     UiScaleTargetOutput::Inactive
@@ -21643,7 +21648,7 @@ impl App {
                                         child.window.set_cursor(crate::core::event::cursor_to_winit(
                                             crate::core::event::CursorIcon::Default,
                                         ));
-                                        renderer.set_scale_factor(child.surface_id, child.scale_factor.into());
+                                        renderer.set_target_scale_factor(child.surface_id, child.scale_factor, false);
                                         let size = child.window.inner_size();
                                         child.physical_size = size;
                                         if let Err(error) = renderer.resize_render_target(

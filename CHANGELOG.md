@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Mounted text after scale changes** — Refresh paragraph layout, source ink and retained paint when the shaping scale changes at equal logical bounds. Keep auxiliary output scales independent of the primary tree's shaping input.
+
 - **Procedural Button visibility after scroll** — Prepare the SDF face when its scrolled position enters the viewport and certify current placement when reusing an already-admitted material.
 
 - **Paragraph shaping scale** — Read the live shaping scale through `LayoutContext::text_engine` to reproduce bound paragraph runs for source-range effects at fractional and integer scales.
