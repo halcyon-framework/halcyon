@@ -297,19 +297,34 @@ fn def_settings() -> IconDefinition {
 }
 
 fn def_globe() -> IconDefinition {
-    // Smooth circular meridians through (12,3), (8,12), (12,21),
-    // mirrored on the right. Their end caps stay inside the existing rim.
-    let radius = (9.0_f32 * 9.0 + 4.0 * 4.0) / (2.0 * 4.0);
-    let center = 8.0 + radius;
-    let angle = 9.0_f32.atan2(radius - 4.0).to_degrees();
+    // Each half-rim is a simple contour supported by the icon fill path.
+    // The mirrored meridians meet the rim at (12,3) and (12,21).
+    let angle = 9.0_f32.atan2(6.75).to_degrees();
     IconBuilder::new(24.0)
-        .ring(12.0, 12.0, 8.5, 10.0)
+        .arc_stroke(12.0, 12.0, 9.25, -90.0, 90.0, 1.5)
         .layer(LayerRole::Base)
-        .arc_stroke(center, 12.0, radius, 180.0 - angle, 180.0 + angle, 1.5)
+        .arc_stroke(12.0, 12.0, 9.25, 90.0, 270.0, 1.5)
         .layer(LayerRole::Base)
-        .arc_stroke(24.0 - center, 12.0, radius, -angle, angle, 1.5)
+        .arc_stroke(18.75, 12.0, 11.25, 180.0 - angle, 180.0 + angle, 1.5)
         .layer(LayerRole::Base)
-        .line(2.0, 12.0, 22.0, 12.0, 1.5)
+        .arc_stroke(5.25, 12.0, 11.25, -angle, angle, 1.5)
+        .layer(LayerRole::Base)
+        // The two latitude bars share a contour joined inside the left rim.
+        .polygon(&[
+            (4.0, 7.5),
+            (20.0, 7.5),
+            (20.0, 9.0),
+            (4.0, 9.0),
+            (3.5, 11.0),
+            (3.5, 13.0),
+            (4.0, 15.0),
+            (20.0, 15.0),
+            (20.0, 16.5),
+            (4.0, 16.5),
+            (3.0, 14.0),
+            (2.5, 12.0),
+            (3.0, 10.0),
+        ])
         .build(
             IconId::GLOBE,
             "globe",
@@ -345,11 +360,59 @@ fn def_mail() -> IconDefinition {
         .build(IconId::MAIL, "mail", IconRole::Entity, IconRenderMode::Fill)
 }
 
+fn def_briefcase() -> IconDefinition {
+    IconBuilder::new(24.0)
+        .polygon(&[
+            (3.0, 8.0),
+            (4.5, 8.0),
+            (4.5, 18.5),
+            (19.5, 18.5),
+            (19.5, 8.0),
+            (21.0, 8.0),
+            (21.0, 20.0),
+            (3.0, 20.0),
+        ])
+        .layer(LayerRole::Base)
+        .rect(4.5, 8.0, 15.0, 1.5)
+        .layer(LayerRole::Base)
+        .polygon(&[
+            (8.0, 8.0),
+            (8.0, 5.5),
+            (9.5, 4.0),
+            (14.5, 4.0),
+            (16.0, 5.5),
+            (16.0, 8.0),
+            (14.5, 8.0),
+            (14.5, 6.0),
+            (14.0, 5.5),
+            (10.0, 5.5),
+            (9.5, 6.0),
+            (9.5, 8.0),
+        ])
+        .layer(LayerRole::Base)
+        .polygon(&[
+            (4.5, 12.0),
+            (19.5, 12.0),
+            (19.5, 13.5),
+            (13.0, 13.5),
+            (13.0, 15.0),
+            (11.0, 15.0),
+            (11.0, 13.5),
+            (4.5, 13.5),
+        ])
+        .build(
+            IconId::BRIEFCASE,
+            "briefcase",
+            IconRole::Entity,
+            IconRenderMode::Fill,
+        )
+}
+
 // ============================================================================
 // Registry
 // ============================================================================
 
-/// Construct the built-in icon registry containing all 19 core icons.
+/// Construct the registry of built-in icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
     let defs: &'static [IconDefinition] = Box::leak(Box::new([
@@ -372,6 +435,7 @@ pub fn builtin_registry() -> IconRegistry {
         def_settings(),
         def_globe(),
         def_mail(),
+        def_briefcase(),
     ]));
     IconRegistry::new(defs)
 }
@@ -388,8 +452,8 @@ mod tests {
         assert_eq!(globe.name, "globe");
         assert_eq!((globe.viewbox_width, globe.viewbox_height), (24.0, 24.0));
         assert_eq!(globe.default_mode, IconRenderMode::Fill);
-        assert_eq!(globe.layers.len(), 4);
-        for layer in &globe.layers[1..3] {
+        assert_eq!(globe.layers.len(), 5);
+        for layer in &globe.layers[2..4] {
             assert_eq!(
                 layer
                     .path

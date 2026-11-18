@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Native input icon parity** — Let a TextField choose its leading icon size within the existing allocation. Refine the globe's rim and grid and add the built-in briefcase icon.
+
 - **ComboBox availability** — Honor the existing mounted enabled request. Disabling closes the popup and retires interaction without committing, while preserving the value, icon, layout and selected appearance.
 
 - **Browser-safe Frosted Glass preparation (HAL385)** — Return explicit Ready, NoTargets or Pending Compile status. Resolve browser GPU allocation scopes asynchronously and resume the same qualified preparation through the App wake; never encode a pending or stale plan. Preserve actual OOM errors, native compilation and original submission custody.

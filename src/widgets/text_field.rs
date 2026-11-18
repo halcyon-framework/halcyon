@@ -254,6 +254,7 @@ pub struct TextField {
     /// Construction-time selected standalone chrome; never an editing policy.
     input_surface_appearance: Option<InputSurfaceAppearance>,
     leading_icon: Option<IconId>,
+    leading_icon_size: Option<f32>,
     /// Layout-published icon plus content gap, consumed by paint and hit testing.
     leading_width: f32,
     /// A real, protected WidgetTree child; never an independently focused editor.
@@ -446,6 +447,22 @@ impl TextField {
         self
     }
 
+    /// Request a leading icon size in logical pixels before mounting.
+    ///
+    /// The icon defaults to the input font size. Layout fits the request
+    /// within the field's padded bounds and reserves room for the caret.
+    ///
+    /// # Panics
+    /// Panics when `logical_px` is non-finite or non-positive.
+    pub fn with_leading_icon_size(mut self, logical_px: f32) -> Self {
+        assert!(
+            logical_px.is_finite() && logical_px > 0.0,
+            "leading icon size must be finite and positive"
+        );
+        self.leading_icon_size = Some(logical_px);
+        self
+    }
+
     fn leading_width_for(
         &self,
         width: f32,
@@ -458,7 +475,9 @@ impl TextField {
         if self.leading_icon.is_none() {
             return 0.0;
         }
-        let size = font_size
+        let size = self
+            .leading_icon_size
+            .unwrap_or(font_size)
             .min((height - padding_y * 2.0).max(0.0))
             .min((width - padding_x * 3.0 - caret).max(0.0));
         if size > 0.0 { size + padding_x } else { 0.0 }
@@ -533,6 +552,7 @@ impl TextField {
             embedded: false,
             input_surface_appearance: None,
             leading_icon: None,
+            leading_icon_size: None,
             leading_width: 0.0,
             composite_role: false,
             composite_input_palette: false,
@@ -5961,6 +5981,160 @@ mod smooth_caret_tests {
             }
         }
         leaves
+    }
+
+    #[test]
+    fn input_adornment_textfield_icon_parity() {
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::core::icon::validate_icon;
+
+        let icons = builtin_registry();
+        for raw in 1..=IconId::BRIEFCASE.0 {
+            let id = IconId(raw);
+            assert_eq!(icons.get(id).unwrap().id, id);
+        }
+        for (id, ink, gaps) in [
+            (
+                IconId::GLOBE,
+                &[[2.75, 12.0], [12.0, 2.75], [7.5, 12.0], [12.0, 8.25]][..],
+                &[[12.0, 12.0], [5.0, 12.0], [12.0, 6.0]][..],
+            ),
+            (
+                IconId::BRIEFCASE,
+                &[[12.0, 4.75], [3.75, 14.0], [12.0, 14.25], [12.0, 19.25]][..],
+                &[[12.0, 6.75], [6.0, 11.0], [8.0, 16.0]][..],
+            ),
+        ] {
+            let icon = icons.get(id).unwrap();
+            validate_icon(icon).unwrap();
+            let scale = 16.0 / icon.viewbox_width;
+            let meshes: Vec<_> = icon
+                .layers
+                .iter()
+                .map(|layer| layer.path.transformed(scale, 0.0, 0.0).to_mesh())
+                .collect();
+            let covers = |x: f32, y: f32| {
+                let point = [x * scale, y * scale];
+                let cross = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+                    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+                };
+                meshes.iter().any(|mesh| {
+                    mesh.indices.chunks_exact(3).any(|triangle| {
+                        let [a, b, c] =
+                            [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize]);
+                        let area = cross(a, b, c);
+                        area != 0.0
+                            && [cross(a, b, point), cross(b, c, point), cross(c, a, point)]
+                                .iter()
+                                .all(|side| side * area >= 0.0)
+                    })
+                })
+            };
+            for (points, expected) in [(ink, true), (gaps, false)] {
+                for &[x, y] in points {
+                    assert_eq!(covers(x, y), expected, "{id:?} at ({x}, {y})");
+                    assert_eq!(covers(24.0 - x, y), expected, "{id:?} right half");
+                    if id == IconId::GLOBE {
+                        assert_eq!(covers(x, 24.0 - y), expected, "{id:?} lower half");
+                    }
+                }
+            }
+        }
+
+        let surface = selected_input_surface(8.0);
+        let make_field = || {
+            TextField::new()
+                .with_text("Mail")
+                .with_smooth_caret_prototype(false)
+                .with_input_surface_appearance(surface.clone())
+                .with_leading_icon(IconId::MAIL)
+        };
+        let assert_mail = |f: &Fixture, size, scale| {
+            let rect = f.tree.get_absolute_paint_rect(f.field).unwrap();
+            let padding = f.theme.geometry.text_field.padding_x;
+            assert_eq!(f.field().leading_width, size + padding);
+            let local = f.harness.local_fragment(f.owner).unwrap();
+            let leaves = input_surface_leaves(&local);
+            let paths: Vec<_> = leaves
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Path(path) => Some(path.path.content_hash()),
+                    _ => None,
+                })
+                .collect();
+            let mail = icons.get(IconId::MAIL).unwrap();
+            let x = snap_to_physical(rect.x + padding, scale);
+            let y = snap_to_physical(rect.y + (rect.height - size) * 0.5, scale);
+            let expected: Vec<_> = mail
+                .layers
+                .iter()
+                .map(|layer| layer.path.transformed(size / 24.0, x, y).content_hash())
+                .collect();
+            assert_eq!(paths, expected);
+            assert!(leaves.iter().any(|node| matches!(node,
+                SceneNode::GradientRect(g) if &g.gradient == surface.surface().definition()
+            )));
+            rect
+        };
+        for scale in [1.0, 2.0] {
+            let mut default = Fixture::with_field(make_field());
+            let mut sized = Fixture::with_field(make_field().with_leading_icon_size(18.0));
+            for f in [&mut default, &mut sized] {
+                f.theme.typography.input_font_size = 16.0;
+                f.theme.typography.line_height = 20.0;
+                f.tree.mark_layout_dirty(f.field);
+                input_surface_frame(f, 0.010, scale);
+                f.key(KeyCode::End, Modifiers::default());
+                input_surface_frame(f, 0.020, scale);
+                assert_eq!(
+                    f.domains.primary_state().focus_manager.focused(),
+                    Some(f.owner)
+                );
+                assert_eq!(
+                    f.domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Capture
+                );
+                assert_eq!(f.field().state.cursor.pos, 4);
+                assert_eq!(f.painted_x(), f.canonical_x());
+            }
+            assert_eq!(
+                assert_mail(&default, 16.0, scale),
+                assert_mail(&sized, 18.0, scale)
+            );
+            let text_position = |f: &Fixture| {
+                let local = f.harness.local_fragment(f.owner).unwrap();
+                input_surface_leaves(&local)
+                    .into_iter()
+                    .find_map(|node| match node {
+                        SceneNode::Text(text) if text.text == "Mail" => {
+                            assert_eq!(text.font_size, 16.0);
+                            Some(text.position)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let before = text_position(&default);
+            let after = text_position(&sized);
+            assert_eq!(after.x - before.x, 2.0);
+            assert_eq!(after.y, before.y);
+            assert_eq!(sized.painted_x(), default.painted_x());
+
+            sized.key(
+                KeyCode::Home,
+                Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(sized.field().state.selection.anchor, 4);
+            assert_eq!(sized.field().state.selection.head, 0);
+            sized.width =
+                sized.field().padding_x * 3.0 + sized.theme.typography.caret_thickness + 12.0;
+            input_surface_frame(&mut sized, 0.030, scale);
+            assert_mail(&sized, 12.0, scale);
+            assert_eq!(sized.field().text(), "Mail");
+        }
     }
 
     #[test]
