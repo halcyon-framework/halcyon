@@ -538,6 +538,7 @@ pub struct ComboBox {
     // Focus zone: drives CommitSource from event path, NOT from state inspection
     focus_zone: PopupFocusZone,
     // Widget state
+    enabled: bool,
     focused: bool,
     cell_hovered: bool,
     in_capture: bool,
@@ -696,9 +697,33 @@ impl ComboBox {
         &self,
     ) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
-            disabled: false,
+            disabled: !self.enabled,
             hovered: self.cell_hovered,
         }
+    }
+
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        if !enabled {
+            self.close_without_commit();
+            self.focused = false;
+            self.in_capture = false;
+            self.cell_hovered = false;
+            self.focus_zone = PopupFocusZone::TextInput;
+            self.popup_local_rect.set(RectF::default());
+            // Remove the popup immediately and retire its handle in the next Update.
+            self.popup_presentation = PopupPresentation {
+                retiring: self
+                    .popup_presentation
+                    .animation
+                    .or(self.popup_presentation.retiring),
+                ..PopupPresentation::default()
+            };
+        }
+        self.enabled = enabled;
     }
 
     /// Select shared text-entry presentation before mounting this control.
@@ -720,7 +745,8 @@ impl ComboBox {
         self.text_field.bind(id, child)
     }
     pub(crate) fn composite_active(&self) -> bool {
-        self.in_capture
+        self.enabled
+            && self.in_capture
             && self.text_input_enabled
             && matches!(self.focus_zone, PopupFocusZone::TextInput)
     }
@@ -729,7 +755,7 @@ impl ComboBox {
     }
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
-            enabled: self.text_input_enabled,
+            enabled: self.enabled && self.text_input_enabled,
             read_only: false,
         }
     }
@@ -873,6 +899,7 @@ impl ComboBox {
         }
     }
     fn set_popup_open(&mut self, open: bool, animated: bool) {
+        let open = open && self.enabled;
         if self.popup_open.replace(open) != open {
             self.popup_presentation.snap_requested = !animated;
         }
@@ -914,6 +941,7 @@ impl ComboBox {
             highlighted_id: None,
             popup_open: Cell::new(false),
             focus_zone: PopupFocusZone::TextInput,
+            enabled: true,
             focused: false,
             in_capture: false,
             committed_latch: None,
@@ -1211,6 +1239,9 @@ impl ComboBox {
     /// on_capture_enter. Used by PropertyEditor to auto-open
     /// the dropdown on activation without framework focus.
     pub fn open_popup(&mut self) {
+        if !self.enabled {
+            return;
+        }
         self.focused = true;
         self.in_capture = true;
         if !self.popup_open.get() && self.has_popup_content() {
@@ -1717,7 +1748,9 @@ impl ComboBox {
             .input_surface_appearance
             .as_ref()
             .filter(|_| !cell_integrated);
-        let chrome_state = if cx.has_capture() {
+        let chrome_state = if !self.enabled {
+            ControlChromeState::Disabled
+        } else if cx.has_capture() {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
             ControlChromeState::Focused
@@ -1777,7 +1810,10 @@ impl ComboBox {
         } else if let Some(value) = selected {
             let surface = value.surface_for_interaction(
                 self.cell_hovered,
-                chrome_state != ControlChromeState::Idle,
+                matches!(
+                    chrome_state,
+                    ControlChromeState::Captured | ControlChromeState::Focused
+                ),
                 self.popup_open.get() || self.popup_presentation.reveal > 0.0,
             );
             let border = selected_border(value, chrome_state, chrome.border_color);
@@ -2599,6 +2635,10 @@ impl Widget for ComboBox {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if !self.enabled {
+            return false;
+        }
+
         // Scrollbar drag continuation (pointer capture ensures delivery regardless of phase)
         if self.scrollbar_v.dragging {
             if let Event::Pointer(pe) = event {
@@ -3084,7 +3124,7 @@ impl Widget for ComboBox {
     }
 
     fn focusable(&self) -> bool {
-        true
+        self.enabled
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
@@ -3160,7 +3200,7 @@ impl Widget for ComboBox {
     }
 
     fn needs_animation(&self) -> bool {
-        self.loading
+        (self.enabled && self.loading)
             || self.popup_presentation.animation.is_some()
             || self.popup_presentation.target_open != self.popup_open.get()
     }
@@ -3174,7 +3214,7 @@ impl Widget for ComboBox {
     }
 
     fn capture_eligible(&self) -> bool {
-        true
+        self.enabled
     }
 
     fn paints_own_focus_indicator(&self) -> bool {

@@ -821,6 +821,154 @@ fn visit(
 }
 
 #[test]
+fn atomic_availability_combo_box_retires_popup_and_preserves_surface() {
+    use crate::core::appearance::InputSurfaceAppearance;
+    use crate::core::icon::IconId;
+    use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
+    use crate::core::scene::SceneNode;
+    use crate::core::widget::Widget;
+    use crate::widgets::combo_box::ComboBox;
+
+    let surface = SurfaceGradient::new(GradientDef {
+        kind: GradientKind::Linear,
+        p0: (0.0, 0.0),
+        p1: (0.0, 1.0),
+        stops: vec![
+            ColorStop {
+                offset: 0.0,
+                color: Color::from_hex(0x41484F),
+            },
+            ColorStop {
+                offset: 1.0,
+                color: Color::from_hex(0x20262C),
+            },
+        ],
+    })
+    .unwrap();
+    let appearance = InputSurfaceAppearance::try_new(
+        surface.clone(),
+        Color::from_hex(0x515961),
+        Color::from_hex(0x32393F),
+        Color::from_hex(0x3A4249),
+        Color::from_hex(0x252D34),
+        Color::from_hex(0x3D4A55),
+        11.0,
+    )
+    .unwrap();
+    let icons = crate::core::icons::builtin_registry();
+    let icon_layers = icons.get(IconId::GLOBE).unwrap().layers.len();
+    for policy in [
+        UiInteractionPolicy::NavigationAndCapture,
+        UiInteractionPolicy::PointerDriven,
+    ] {
+        let mut f = Fixture::new(policy, false);
+        let commits = Rc::new(Cell::new(0));
+        let sink = commits.clone();
+        let mut combo = ComboBox::simple_with_values(vec![
+            ("Alpha".into(), "alpha".into()),
+            ("Beta".into(), "beta".into()),
+        ])
+        .with_input_surface_appearance(appearance.clone())
+        .with_leading_icon(IconId::GLOBE);
+        combo.set_input_text("Alpha".into()).unwrap();
+        combo.set_on_committed(move |_| sink.set(sink.get() + 1));
+        let node = f.tree.add_child(f.root, Box::new(combo), None, 0);
+        let owner = f.owner(node);
+        macro_rules! combo {
+            () => {
+                f.tree
+                    .node(node)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<ComboBox>()
+                    .unwrap()
+            };
+        }
+        let tap_key = |f: &mut Fixture, key| {
+            f.key(key, KeyState::Down, false);
+            f.key(key, KeyState::Up, false);
+        };
+        f.frame();
+        let rect = f.tree.get_absolute_paint_rect(node).unwrap();
+        let assert_surface = |f: &Fixture| {
+            assert_eq!(f.tree.get_absolute_paint_rect(node), Some(rect));
+            let local = f.retained.local_fragment(owner).unwrap();
+            let mut has_surface = false;
+            let mut filled_paths = 0;
+            visit(&local, &mut |node| match node {
+                SceneNode::GradientRect(gradient) => {
+                    has_surface |= &gradient.gradient == surface.definition();
+                }
+                SceneNode::Path(path) if !path.is_stroke => filled_paths += 1,
+                _ => {}
+            });
+            assert!(has_surface);
+            assert_eq!(filled_paths, icon_layers);
+        };
+        assert_surface(&f);
+
+        f.click(node);
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        tap_key(&mut f, KeyCode::Home);
+        tap_key(&mut f, KeyCode::Enter);
+        assert_eq!(combo!().committed_value_string().as_deref(), Some("alpha"));
+        assert_eq!(commits.get(), 1);
+
+        f.click(node);
+        f.frame();
+        f.frame();
+        assert!(combo!().wants_scroll());
+        assert!(!f.retained.overlay_fragment(owner).unwrap().is_empty());
+        f.tree.request_widget_enabled(node, false).unwrap();
+        assert_eq!(f.settle(), vec![owner]);
+        f.frame();
+        assert!(!combo!().wants_scroll());
+        assert!(f.retained.overlay_fragment(owner).unwrap().is_empty());
+        assert_surface(&f);
+
+        f.click(node);
+        f.router
+            .request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+        for key in [KeyCode::Down, KeyCode::Enter, KeyCode::Backspace] {
+            tap_key(&mut f, key);
+        }
+        f.text("denied");
+        assert_ne!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        assert!(!combo!().capture_eligible());
+        assert!(!combo!().wants_scroll());
+        assert_eq!(combo!().input_text(), "Alpha");
+        assert_eq!(combo!().committed_value_string().as_deref(), Some("alpha"));
+        assert_eq!(commits.get(), 1);
+
+        f.tree.request_widget_enabled(node, true).unwrap();
+        assert_eq!(f.settle(), vec![owner]);
+        f.frame();
+        assert_ne!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        assert!(f.retained.overlay_fragment(owner).unwrap().is_empty());
+        assert_surface(&f);
+        f.click(node);
+        tap_key(&mut f, KeyCode::End);
+        tap_key(&mut f, KeyCode::Enter);
+        assert_eq!(combo!().input_text(), "Beta");
+        assert_eq!(combo!().committed_value_string().as_deref(), Some("beta"));
+        assert_eq!(commits.get(), 2);
+    }
+}
+
+#[test]
 fn atomic_availability_disabled_output_scroll_and_keyboard_custody() {
     use crate::core::appearance::{ButtonAppearanceContract, ButtonPaintCase};
     use crate::core::scene::SceneNode;

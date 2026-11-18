@@ -2,7 +2,8 @@ use crate::core::widget::Widget;
 use crate::core::widget_tree::WidgetTreeLifetimeToken;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::{
-    button::Button, text_area::TextArea, text_edit::TextEdit, text_field::TextField,
+    button::Button, combo_box::ComboBox, text_area::TextArea, text_edit::TextEdit,
+    text_field::TextField,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +45,12 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
             read_only: None,
         });
     }
+    if let Some(combo) = any.downcast_ref::<ComboBox>() {
+        return Some(EffectiveWidgetAvailability {
+            enabled: combo.is_enabled(),
+            read_only: None,
+        });
+    }
     if let Some(field) = any.downcast_ref::<TextField>() {
         return Some(EffectiveWidgetAvailability {
             enabled: field.is_enabled(),
@@ -66,6 +73,8 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
 pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailability) {
     if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
         button.apply_availability_policy(policy.enabled);
+    } else if let Some(combo) = widget.as_any_mut().downcast_mut::<ComboBox>() {
+        combo.apply_availability_policy(policy.enabled);
     } else if let Some(field) = widget.as_any_mut().downcast_mut::<TextField>() {
         field.apply_availability_policy(policy.enabled, policy.read_only.unwrap());
     } else if let Some(area) = widget.as_any_mut().downcast_mut::<TextArea>() {

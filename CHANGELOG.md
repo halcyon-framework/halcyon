@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ComboBox availability** — Honor the existing mounted enabled request. Disabling closes the popup and retires interaction without committing, while preserving the value, icon, layout and selected appearance.
+
 - **Browser-safe Frosted Glass preparation (HAL385)** — Return explicit Ready, NoTargets or Pending Compile status. Resolve browser GPU allocation scopes asynchronously and resume the same qualified preparation through the App wake; never encode a pending or stale plan. Preserve actual OOM errors, native compilation and original submission custody.
 
 - **Frosted ComboBox display** — Attach the existing checked same-surface backdrop material to a standalone display-mode MatchTrigger ComboBox. One joined glass body precedes its crisp parent-owned foreground; aligned row tints share its outline without a hard Path underlay or doubled base opacity. Preserve ordinary defaults and resolver/input ownership.
