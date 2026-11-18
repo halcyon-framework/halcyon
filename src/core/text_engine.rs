@@ -565,6 +565,15 @@ pub struct TextMetrics {
 /// Core text rendering abstraction
 /// Backends can implement this for different text engines (glyphon, cosmic-text, etc.)
 pub trait TextEngine {
+    /// Active scale used by this engine to shape text. Use it for
+    /// `LayoutParams::scale` when reproducing catalog paragraph runs with this engine.
+    ///
+    /// Returns `UnsupportedTypography` when the engine cannot report its scale,
+    /// or `InvalidScale` when its current scale is nonfinite or nonpositive.
+    fn current_shaping_scale(&self) -> Result<f32, TextInputError> {
+        Err(TextInputError::UnsupportedTypography)
+    }
+
     /// HAL049 §15: immutable admitted faces; absence preserves legacy capability.
     fn font_face_catalog(&self) -> Option<crate::platform::font_manager::FontFaceCatalog> {
         None

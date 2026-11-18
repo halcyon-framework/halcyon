@@ -459,6 +459,14 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
 }
 
 impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
+    fn current_shaping_scale(&self) -> Result<f32, TextInputError> {
+        let scale = self.scale;
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(TextInputError::InvalidScale);
+        }
+        Ok(scale)
+    }
+
     fn font_face_catalog(&self) -> Option<FontFaceCatalog> {
         self.catalog.clone()
     }

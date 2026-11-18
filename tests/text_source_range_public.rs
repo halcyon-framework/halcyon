@@ -169,28 +169,31 @@ fn text_source_range_public_wrapped_paragraph_run() {
 }
 
 #[cfg(target_os = "macos")]
+fn system_font_asset(name: &str) -> halcyon::platform::font_manager::FontAsset {
+    use halcyon::platform::font_manager::FontAsset;
+    use halcyon::platform::font_manager_text_engine::FontIdentity;
+    use std::sync::Arc;
+
+    let data =
+        Arc::new(std::fs::read(format!("/System/Library/Fonts/Supplemental/{name}.ttf")).unwrap());
+    let identity = FontIdentity::from_font_data(&data, name);
+    FontAsset {
+        data,
+        family_name: identity.family_name,
+        weight: identity.weight,
+        italic: identity.italic,
+    }
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn text_source_range_public_wrapped_fallback_runs() {
     use halcyon::core::paragraph::Span;
     use halcyon::core::text_shaper::TextDirection;
-    use halcyon::platform::font_manager::{FontAsset, FontManager};
-    use halcyon::platform::font_manager_text_engine::FontIdentity;
-    use std::sync::Arc;
+    use halcyon::platform::font_manager::FontManager;
 
-    let asset = |name| {
-        let data = Arc::new(
-            std::fs::read(format!("/System/Library/Fonts/Supplemental/{name}.ttf")).unwrap(),
-        );
-        let identity = FontIdentity::from_font_data(&data, name);
-        FontAsset {
-            data,
-            family_name: identity.family_name,
-            weight: identity.weight,
-            italic: identity.italic,
-        }
-    };
     let mut primary_only = FontManager::new();
-    let primary_asset = asset("Apple Chancery");
+    let primary_asset = system_font_asset("Apple Chancery");
     let primary_style = TextStyle::default()
         .with_family(primary_asset.family_name.clone())
         .with_weight(primary_asset.weight)
@@ -198,7 +201,7 @@ fn text_source_range_public_wrapped_fallback_runs() {
         .with_size(36.0);
     let primary = primary_only.register_font_asset(primary_asset).unwrap();
     let mut fonts = primary_only.clone();
-    let fallback_asset = asset("Arial");
+    let fallback_asset = system_font_asset("Arial");
     let rtl_style = TextStyle::default()
         .with_family(fallback_asset.family_name.clone())
         .with_weight(fallback_asset.weight)
@@ -209,7 +212,7 @@ fn text_source_range_public_wrapped_fallback_runs() {
     let mut engine = FontManagerTextEngine::with_face_catalog(catalog.clone(), primary).unwrap();
     let mut without_fallback =
         FontManagerTextEngine::with_face_catalog(primary_only.face_catalog(), primary).unwrap();
-    for scale in [1.0, 2.0] {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
         engine.set_scale(scale);
         without_fallback.set_scale(scale);
         let lead = "NNNNNNNNNN ";
@@ -221,7 +224,9 @@ fn text_source_range_public_wrapped_fallback_runs() {
             + 0.05;
         let params = LayoutParams {
             max_width: width,
-            scale,
+            scale: (&engine as &dyn TextEngine)
+                .current_shaping_scale()
+                .unwrap(),
             canonical_metrics: engine.metrics_styled(Some(&primary_style), 36.0).unwrap(),
         };
         let lines =
@@ -335,6 +340,331 @@ fn text_source_range_public_wrapped_fallback_runs() {
             run.clusters
                 .iter()
                 .all(|cluster| cluster.direction == TextDirection::RightToLeft)
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn text_source_range_public_layout_reads_current_shaping_scale() {
+    use halcyon::compositor::{Compositor, SceneKey};
+    use halcyon::core::app::EngineTicker;
+    use halcyon::core::layout::{Constraints, LayoutResult};
+    use halcyon::core::math::{RectF, Size};
+    use halcyon::core::paragraph::Line;
+    use halcyon::core::rect_authority::LayoutAuthorityGuard;
+    use halcyon::core::text_shaper::TextDirection;
+    use halcyon::core::theme::Theme;
+    use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+    use halcyon::core::widget_tree::{NodeId, WidgetTree};
+    use halcyon::renderer::wgpu_renderer::WgpuRenderer;
+    use halcyon::utils::id::WidgetInternalId;
+
+    const LEAD: &str = "NNNNNNNNNN ";
+    const MARKED: &str = "V ЖЖ";
+
+    struct Heading {
+        id: WidgetInternalId,
+        paragraph: Paragraph,
+        lines: Vec<Line>,
+        scale: Option<f32>,
+    }
+
+    impl WidgetDowncast for Heading {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for Heading {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn layout(
+            &mut self,
+            cx: &mut LayoutContext,
+            constraints: Constraints,
+            _: &[NodeId],
+        ) -> LayoutResult {
+            let engine = &mut *cx.text_engine;
+            let style = &self.paragraph.spans[0].style;
+            let scale = engine.current_shaping_scale().unwrap();
+            let face = engine
+                .resolve_text_style(style)
+                .unwrap()
+                .binding
+                .face()
+                .font_id();
+            let catalog = engine.font_face_catalog().unwrap();
+            let lead = engine
+                .shape_styled(LEAD, Some(style), style.font_size)
+                .unwrap();
+            let params = LayoutParams {
+                max_width: (lead.width + 0.05).min(constraints.max_width),
+                scale,
+                canonical_metrics: engine.metrics_styled(Some(style), style.font_size).unwrap(),
+            };
+            self.lines = ParagraphLayoutEngine::try_layout_with_catalog(
+                &self.paragraph,
+                &catalog,
+                face,
+                &params,
+            )
+            .unwrap();
+            self.scale = Some(scale);
+            let width = self.lines.iter().map(|line| line.width).fold(0.0, f32::max);
+            let height = self.lines.iter().map(|line| line.height).sum();
+            LayoutResult::fit(constraints.constrain(Size::new(width, height)))
+        }
+
+        fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
+    }
+
+    let primary = system_font_asset("Apple Chancery");
+    let style = TextStyle::default()
+        .with_family(primary.family_name.clone())
+        .with_weight(primary.weight)
+        .with_italic(primary.italic)
+        .with_size(36.375)
+        .with_cluster_gap(0.37)
+        .unwrap();
+    let text = format!("{LEAD}AV ЖЖ NETTO");
+    let start = text.find(MARKED).unwrap();
+    let annotation = start..start + MARKED.len();
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(Heading {
+            id: WidgetInternalId::new(),
+            paragraph: Paragraph::new(text, style),
+            lines: Vec::new(),
+            scale: None,
+        }),
+        None,
+        0,
+    );
+    let bounds = RectF::new(0.0, 0.0, 640.0, 240.0);
+    let mut compositor = Compositor::new(bounds);
+    let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    renderer
+        .admit_font_assets(&[primary, system_font_asset("Arial")])
+        .unwrap();
+    renderer
+        .register_headless_render_target(surface, (640, 240), 1.0)
+        .unwrap();
+    let theme = Theme::dark();
+    let mut ticker = EngineTicker::new(web_time::Instant::now());
+    let mut previous: Option<Vec<Line>> = None;
+    let mut refused_stale = false;
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        // App calls this setter before Layout. The mounted widget receives only the trait object.
+        ticker.begin_frame();
+        renderer.set_scale_factor(surface, f64::from(scale));
+        assert_eq!(renderer.scale_factor(surface), scale);
+        let engine: &mut dyn TextEngine = renderer.text_engine_mut();
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            let constraints =
+                Constraints::loose(Size::new(bounds.width / scale, bounds.height / scale));
+            LayoutContext::new(&mut tree, engine, &theme).layout_child(root, constraints);
+        }
+        let heading = tree
+            .node(root)
+            .unwrap()
+            .widget()
+            .as_any()
+            .downcast_ref::<Heading>()
+            .unwrap();
+        assert_eq!(heading.scale, Some(scale));
+        assert!(heading.lines.len() > 1, "heading must wrap at {scale}x");
+        let primary_id = heading.lines[0].runs[0].font_id;
+        let wrapped_selection = heading.lines.iter().skip(1).flat_map(|line| &line.runs);
+        assert!(
+            wrapped_selection.into_iter().any(|run| {
+                run.font_id != primary_id
+                    && run.range.start < annotation.end
+                    && annotation.start < run.range.end
+            }),
+            "the wrapped annotation must cover a fallback face at {scale}x"
+        );
+
+        let mut line_top = 0.0;
+        let mut prepared = Vec::new();
+        for line in &heading.lines {
+            let mut x = 0.0;
+            for record in &line.runs {
+                let run =
+                    ParagraphLayoutEngine::shape_laid_out_run(&heading.paragraph, record, engine)
+                        .unwrap();
+                assert_eq!(run.text, heading.paragraph.text[record.range.clone()]);
+                assert_eq!(run.width, record.width);
+                assert_eq!(
+                    run.binding.as_ref().unwrap().face().font_id(),
+                    record.font_id
+                );
+                assert_eq!(run.glyphs.len(), record.glyphs.len());
+                for (glyph, expected) in run.glyphs.iter().zip(&record.glyphs) {
+                    assert_eq!(
+                        (glyph.id, glyph.y, glyph.advance),
+                        (expected.glyph_id, expected.y_offset, expected.advance)
+                    );
+                }
+                assert!(
+                    run.clusters
+                        .iter()
+                        .all(|cluster| cluster.direction == TextDirection::LeftToRight)
+                );
+
+                let start = record.range.start.max(annotation.start);
+                let end = record.range.end.min(annotation.end);
+                let effect = if start < end {
+                    let local = (start - record.range.start)..(end - record.range.start);
+                    let ink = engine.qualify_source_range(&run, local.clone()).unwrap();
+                    assert_eq!(ink.source(), local);
+                    assert!(ink.pivot().is_some());
+                    Some(TextSourceRangeEffect {
+                        source: local,
+                        foreground: Color::from_hex(0xc89e67),
+                        scale: 1.05,
+                    })
+                } else {
+                    None
+                };
+                let origin = Point::new(x, line_top + line.baseline - run.ascent);
+                prepared.push((run, origin, effect));
+                x += record.width;
+            }
+            line_top += line.height;
+        }
+        assert_eq!(
+            prepared
+                .iter()
+                .filter(|(_, _, effect)| effect.is_some())
+                .count(),
+            2
+        );
+        let mut scene = SceneBuilder::new();
+        for (run, origin, effect) in &prepared {
+            engine
+                .draw_with_source_range_effects(
+                    run,
+                    *origin,
+                    Color::WHITE,
+                    LAYER_CONTENT,
+                    effect.as_slice(),
+                    &mut scene,
+                )
+                .unwrap();
+        }
+        let scene = scene.build();
+        assert_eq!(scene.root.len(), prepared.len());
+        for (node, (run, origin, effect)) in scene.root.iter().zip(&prepared) {
+            let SceneNode::Text(node) = node else {
+                panic!("expected one TextNode per original face run");
+            };
+            assert_eq!(
+                (&node.text, node.position, node.font_size),
+                (&run.text, *origin, run.font_size)
+            );
+            if effect.is_none() {
+                assert_eq!(node.binding, run.binding);
+                assert_eq!(node.color, Color::WHITE.into());
+            }
+        }
+
+        if let Some(old_lines) = previous.replace(heading.lines.clone()) {
+            for old in old_lines.iter().flat_map(|line| &line.runs) {
+                if heading
+                    .lines
+                    .iter()
+                    .flat_map(|line| &line.runs)
+                    .any(|current| {
+                        current.range == old.range
+                            && current.font_id == old.font_id
+                            && current.width != old.width
+                    })
+                {
+                    assert!(matches!(
+                        ParagraphLayoutEngine::shape_laid_out_run(&heading.paragraph, old, engine),
+                        Err(TextInputError::UnsupportedTypography)
+                    ));
+                    refused_stale = true;
+                }
+            }
+        }
+    }
+    assert!(
+        refused_stale,
+        "at least one prior scale produced a different run width"
+    );
+
+    let backend = renderer.text_engine_mut();
+    for invalid in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        backend.set_scale(invalid);
+        assert_eq!(
+            (backend as &dyn TextEngine).current_shaping_scale(),
+            Err(TextInputError::InvalidScale)
+        );
+    }
+}
+
+#[test]
+fn text_source_range_public_shaping_scale_reports_typed_errors() {
+    use halcyon::core::paint::{PaintSink, TextBackgroundSpan, ZIndex};
+    use halcyon::core::text_engine::{GlyphRun, TextMetrics};
+
+    struct ThirdPartyEngine;
+    impl TextEngine for ThirdPartyEngine {
+        fn measure(&mut self, _: &str, _: f32) -> (f32, f32) {
+            unreachable!()
+        }
+        fn metrics(&mut self, _: &str, _: f32) -> TextMetrics {
+            unreachable!()
+        }
+        fn shape(&mut self, _: &str, _: f32) -> GlyphRun {
+            unreachable!()
+        }
+        fn draw(
+            &mut self,
+            _: &GlyphRun,
+            _: f32,
+            _: f32,
+            _: Color,
+            _: ZIndex,
+            _: &mut dyn PaintSink,
+        ) {
+            unreachable!()
+        }
+        fn draw_with_backgrounds(
+            &mut self,
+            _: &GlyphRun,
+            _: f32,
+            _: f32,
+            _: Color,
+            _: Vec<TextBackgroundSpan>,
+            _: ZIndex,
+            _: &mut dyn PaintSink,
+        ) {
+            unreachable!()
+        }
+    }
+
+    let unsupported: &dyn TextEngine = &ThirdPartyEngine;
+    assert_eq!(
+        unsupported.current_shaping_scale(),
+        Err(TextInputError::UnsupportedTypography)
+    );
+    let mut font_manager = FontManagerTextEngine::new();
+    for invalid in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        font_manager.set_scale(invalid);
+        assert_eq!(
+            (&font_manager as &dyn TextEngine).current_shaping_scale(),
+            Err(TextInputError::InvalidScale)
         );
     }
 }

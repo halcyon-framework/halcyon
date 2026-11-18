@@ -154,6 +154,13 @@ effect. Keep the original line baseline, visual run order and layout metrics.
 Empty effect lists use ordinary drawing. The existing HAL-360 marker policy
 stays in force for unaffected ordinary text.
 
+For catalog layout in a widget, read `TextEngine::current_shaping_scale` through
+`LayoutContext::text_engine` and supply that exact value as `LayoutParams::scale`.
+Reproduce the resulting runs against the same engine while the layout matches
+its current shaping inputs. The read reports `UnsupportedTypography` for an
+engine without this capability and `InvalidScale` for a nonfinite or nonpositive
+scale. App and renderer own target scale selection and settlement.
+
 Status: Implemented
 Author: JC
 Amended: 2026-09-13 — SPEC-HAL-359 requires explicit producer-owned Z on every visible draw.

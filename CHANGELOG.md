@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Paragraph shaping scale** — Read the live shaping scale through `LayoutContext::text_engine` to reproduce bound paragraph runs for source-range effects at fractional and integer scales.
+
 - **Fractional ChampagneV4 Button scale** — Keep the rounded gold face, inset edge and prepared press cell at the actual target scale from 0.5× through 4×.
 
 - **Source-range text ink** — Recover the exact bound face runs of wrapped or fallback-bearing paragraphs, qualify UTF-8 ranges for per-cluster ink rectangles and paint a selected foreground and 0.90–1.15 ink scale around the selection's geometric center. Preserve whole-run shaping, line metrics, neighboring glyphs and existing atlas keys.
