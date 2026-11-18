@@ -2836,7 +2836,14 @@ impl TextField {
                 && cx.cell_editor_presentation()
                     == crate::core::appearance::CellEditorPresentation::Standalone
             {
-                paint_selected_input_surface(cx, rect, appearance, &style, chrome_state);
+                paint_selected_input_surface(
+                    cx,
+                    rect,
+                    appearance,
+                    &style,
+                    chrome_state,
+                    self.hover,
+                );
             } else {
                 paint_input_surface(cx, rect, &style, emphasized);
             }
@@ -4098,6 +4105,7 @@ fn paint_selected_input_surface(
     appearance: &InputSurfaceAppearance,
     style: &crate::core::theme::InputChrome,
     state: ControlChromeState,
+    hovered: bool,
 ) {
     let scale = cx.scale_factor;
     let bx = snap_to_physical(rect.x, scale);
@@ -4129,10 +4137,15 @@ fn paint_selected_input_surface(
 
     // The real material is first. Subsequent outlines have transparent interiors,
     // preserving both gradient interpolation and its authored alpha.
+    let surface = appearance.surface_for_interaction(
+        hovered && state == ControlChromeState::Idle,
+        emphasized,
+        false,
+    );
     cx.scene.push_gradient_rect(
         face,
         radius,
-        appearance.surface().definition(),
+        surface.definition(),
         LAYER_CONTENT,
         None,
     );
@@ -5241,6 +5254,7 @@ impl Widget for TextField {
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         tracing::info!("TextField: on_hover_enter");
+        // EventRouter invalidates retained paint after each hover transition.
         self.hover = true;
         self.reset_caret_blink_on_activity(cx);
     }
@@ -6370,6 +6384,139 @@ mod smooth_caret_tests {
                 ),
                 Err(InputSurfaceAppearanceError::InvalidColor)
             );
+        }
+    }
+
+    #[test]
+    fn input_surface_appearance_routed_textfield_hover_and_capture() {
+        use crate::core::event::{KeyboardAuthorityMode, PointerButtonsState, PointerDevice};
+        use crate::core::math::Point;
+        use crate::core::paint::SurfaceGradient;
+
+        let focus_border = Color::from_hex(0x798A9A);
+        let capture_border = Color::from_hex(0xC5A389);
+        let appearance = selected_input_surface(8.0)
+            .try_with_focus_colors(focus_border, capture_border)
+            .unwrap();
+        let idle = appearance.surface();
+        let variant = |color| {
+            let mut definition = idle.definition().clone();
+            definition.stops[0].color = Color::from_hex(color);
+            SurfaceGradient::new(definition).unwrap()
+        };
+        let hover = variant(0x344454);
+        let active = variant(0x4A4234);
+        let decorated = appearance
+            .clone()
+            .with_state_surfaces(hover.clone(), active.clone());
+
+        for (configured, enabled) in [(true, true), (false, true), (true, false)] {
+            let style = if configured { &decorated } else { &appearance };
+            let field = TextField::new()
+                .with_text("abc")
+                .with_enabled(enabled)
+                .with_input_surface_appearance(style.clone());
+            let mut f =
+                Fixture::unfocused_widget_and_text(Box::new(field), FontManagerTextEngine::new());
+            let rect = f.tree.get_absolute_paint_rect(f.field).unwrap();
+            let inside = Point::new(rect.right() - 2.0, rect.y + rect.height * 0.5);
+            let outside = Point::new(rect.right() + 2.0, inside.y);
+            let hover_surface = if configured && enabled { &hover } else { idle };
+            let active_surface = if configured && enabled { &active } else { idle };
+            let rest_border = if enabled {
+                style.border()
+            } else {
+                f.theme
+                    .input_chrome(ControlChromeState::Disabled)
+                    .chrome
+                    .border_color
+            };
+            let assert_chrome = |f: &Fixture, surface: &SurfaceGradient, border: Color| {
+                assert_eq!(f.tree.get_absolute_paint_rect(f.field), Some(rect));
+                let local = f.harness.local_fragment(f.owner).unwrap();
+                let nodes = input_surface_leaves(&local);
+                assert!(nodes.iter().any(|node| matches!(node,
+                    SceneNode::GradientRect(g) if &g.gradient == surface.definition()
+                )));
+                assert!(nodes.iter().any(|node| matches!(node,
+                    SceneNode::BorderRect(b) if b.border_color == border.into()
+                )));
+            };
+            let move_pointer = |f: &mut Fixture, pos| {
+                f.route(FusedInputEvent::PointerMove {
+                    window_id: WindowId::PRIMARY,
+                    time: f.time,
+                    pos,
+                    delta: (1.0, 0.0),
+                    device: PointerDevice::Mouse,
+                    buttons: PointerButtonsState::default(),
+                });
+            };
+
+            assert_chrome(&f, idle, rest_border);
+            let epoch = f.tree.node(f.field).unwrap().layout_epoch;
+            for (now, pos, expected_surface) in [
+                (0.010, inside, hover_surface),
+                (0.020, outside, idle),
+                (0.030, inside, hover_surface),
+            ] {
+                move_pointer(&mut f, pos);
+                assert_eq!(f.field().hover, enabled && pos == inside);
+                if enabled {
+                    assert!(f.tree.node(f.field).unwrap().dirty_paint);
+                }
+                f.tick(now);
+                assert_chrome(&f, expected_surface, rest_border);
+                assert_eq!(f.tree.node(f.field).unwrap().layout_epoch, epoch);
+            }
+
+            f.router
+                .request_focus_for_widget(&mut f.tree, f.owner, f.domains.primary_state_mut());
+            f.tick(0.040);
+            assert_eq!(
+                f.domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Navigation
+            );
+            assert_chrome(
+                &f,
+                active_surface,
+                if enabled { focus_border } else { rest_border },
+            );
+            f.route(FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: f.time,
+                pos: inside,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            });
+            f.route(FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: f.time,
+                pos: inside,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            });
+            f.tick(0.050);
+            assert_eq!(
+                f.domains.primary_state().focus_manager.focused(),
+                enabled.then_some(f.owner)
+            );
+            assert_eq!(
+                f.domains.primary_state().keyboard_mode,
+                if enabled {
+                    KeyboardAuthorityMode::Capture
+                } else {
+                    KeyboardAuthorityMode::Navigation
+                }
+            );
+            let border = if enabled { capture_border } else { rest_border };
+            assert_chrome(&f, active_surface, border);
+            move_pointer(&mut f, outside);
+            f.tick(0.060);
+            assert_chrome(&f, active_surface, border);
+            f.insert("!");
+            assert_eq!(f.field().text(), if enabled { "abc!" } else { "abc" });
         }
     }
 

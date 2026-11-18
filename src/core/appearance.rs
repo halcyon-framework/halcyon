@@ -16,8 +16,9 @@ use crate::utils::id::TreeWidgetId;
 
 /// Immutable product-selected input colors and corner geometry (HAL012).
 ///
-/// Standalone `TextField` consumes the surface, border, inner edge and radius.
-/// `ComboBox` also consumes the affordance, interaction surfaces and popup roles.
+/// Standalone `TextField` and `ComboBox` consume the surface, border, inner edge,
+/// radius and optional interaction surfaces. `ComboBox` also consumes the affordance
+/// and popup roles.
 /// Framework Focus/Capture and qualified cell/composite presentation retain
 /// their existing authority. No value changes layout, hit regions or editing.
 #[derive(Debug, Clone, PartialEq)]
@@ -138,11 +139,11 @@ impl InputSurfaceAppearance {
         &self.surface
     }
 
-    /// Select ComboBox Hover and Active materials; `surface()` remains Idle.
-    /// Active is the owner's current focus/capture. Open/closing popup also uses
-    /// Active unless `with_open_surface()` supplies a distinct trigger material.
-    /// This changes only its common face, never input authority or popup row colors.
-    /// Without these values, closed Hover/Active keep the base material.
+    /// Select Hover and Active face materials for standalone inputs.
+    /// A visible Focus/Capture cue selects Active ahead of Hover. The base
+    /// `surface()` is used for Idle, Disabled and any omitted state material.
+    /// A ComboBox popup also uses Active while open or revealing unless
+    /// `with_open_surface()` supplies a distinct trigger material.
     pub fn with_state_surfaces(mut self, hover: SurfaceGradient, active: SurfaceGradient) -> Self {
         self.state_surfaces = Some((hover, active));
         self
