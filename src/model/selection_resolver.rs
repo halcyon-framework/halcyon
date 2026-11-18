@@ -13,6 +13,7 @@
 //! - `ResolverHandle` (opaque, the only resolver type widgets hold)
 //! - `ResolverDecision`, `CommittedValue`, `RejectionReason` (decision output)
 //! - `ResolverInput`, `CommitSource`, `OptionId`, `OptionEntry` (input types)
+//! - `LegacyPrefixPreview` (ordered presentation hints)
 //!
 //! Widgets do NOT import:
 //! - `SelectionResolver` trait (application glue imports this directly)
@@ -54,6 +55,62 @@ impl OptionId {
 pub struct OptionEntry<'a> {
     pub id: OptionId,
     pub label: &'a str,
+}
+
+/// Compatibility preview over the current ordered option snapshot. Replace
+/// the cache when its owner replaces the snapshot. Queries leave it intact.
+#[derive(Default)]
+pub(crate) struct LegacyPrefixPreview {
+    lowered_labels: Vec<String>,
+}
+
+impl LegacyPrefixPreview {
+    pub(crate) fn replace_options(&mut self, options: &[(OptionId, String)]) {
+        self.lowered_labels.clear();
+        self.lowered_labels
+            .extend(options.iter().map(|(_, label)| label.to_lowercase()));
+    }
+
+    pub(crate) fn first_highlight(
+        &self,
+        options: &[(OptionId, String)],
+        query: &str,
+    ) -> Option<OptionId> {
+        if query.is_empty() {
+            return None;
+        }
+        debug_assert_eq!(options.len(), self.lowered_labels.len());
+        let query = query.to_lowercase();
+        options
+            .iter()
+            .zip(&self.lowered_labels)
+            .find(|(_, lowered)| lowered.starts_with(&query))
+            .map(|((id, _), _)| *id)
+    }
+
+    pub(crate) fn ghost_suffix(
+        &self,
+        options: &[(OptionId, String)],
+        query: &str,
+        highlighted: Option<OptionId>,
+    ) -> Option<String> {
+        let highlighted = highlighted?;
+        if query.is_empty() {
+            return None;
+        }
+        debug_assert_eq!(options.len(), self.lowered_labels.len());
+        let ((_, label), lowered) = options
+            .iter()
+            .zip(&self.lowered_labels)
+            .find(|((id, _), _)| *id == highlighted)?;
+        if !lowered.starts_with(&query.to_lowercase()) {
+            return None;
+        }
+        // Preserve the compatibility offset in original Unicode scalars, even
+        // when lowercasing changes the length of the matched prefix.
+        let suffix: String = label.chars().skip(query.chars().count()).collect();
+        (!suffix.is_empty()).then_some(suffix)
+    }
 }
 
 // =============================================================================

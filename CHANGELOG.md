@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ComboBox search preview** — Move prefix highlighting and ghost suffix matching into the model. Keep the existing option order, editing, and explicit resolver commits.
+
 - **ComboBox popup hit geometry** — Publish scrollbar hit geometry with the retained overlay. During reveal, pressing the visible track pages and pressing the visible thumb starts a drag. Preserve the full legal row area.
 
 - **Input icon and chevron alignment** — Offer per-instance leading icon paint offsets on TextField and ComboBox, and per-instance ComboBox chevron dimensions within the current affordance. Default paint and input geometry stay fixed.

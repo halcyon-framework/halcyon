@@ -43,8 +43,8 @@ use crate::model::search_projection_harness::{
     MatchMode, ProjectionOutput, SearchProjectionHarness,
 };
 use crate::model::selection_resolver::{
-    CommitSource, CommittedValue, OptionEntry, OptionId, ResolverDecision, ResolverHandle,
-    ResolverInput,
+    CommitSource, CommittedValue, LegacyPrefixPreview, OptionEntry, OptionId, ResolverDecision,
+    ResolverHandle, ResolverInput,
 };
 use crate::renderer::path::{Path, StrokeParams};
 use crate::utils::id::TreeWidgetId;
@@ -485,8 +485,7 @@ enum SearchIntentOrigin {
 /// Carries the current query and the origin of the change. This is a semantic
 /// signal — it does not contain results, matching logic, or policy.
 ///
-/// When projection providers exist, this intent will be forwarded externally
-/// instead of being consumed by local legacy matching.
+/// The projection provider or model preview consumes the verbatim query.
 struct SearchIntent {
     /// Current text in the TextField at the time of emission.
     query: String,
@@ -497,11 +496,6 @@ struct SearchIntent {
 
 /// Internal projection snapshot consumed by ComboBox.
 ///
-/// Fields map to the projection reconnaissance:
-/// - items: replaces Vec<(OptionId, String)> ownership + completeness assumptions
-/// - highlight_hint: will replace update_search_highlight() label matching (not yet active)
-/// - min_visible_rows / max_visible_rows: will replace pixel clamp sizing (not yet active)
-///
 /// This is an internal representation, not a public API.
 struct OptionSnapshot {
     /// Ordered visible options (id + display label).
@@ -509,10 +503,7 @@ struct OptionSnapshot {
     /// Per-item match range: (byte_offset, byte_len) parallel to items.
     /// Empty when no filtering active (no highlighting needed).
     match_ranges: Vec<(usize, usize)>,
-    /// Data-layer highlight suggestion. Not yet consumed — search highlight
-    /// is currently computed locally in update_search_highlight().
-    /// When projection providers exist, this field replaces local label matching.
-    #[allow(dead_code)]
+    /// Data-layer highlight suggestion applied on replacement.
     highlight_hint: Option<OptionId>,
     /// Minimum rows the popup should display (SPEC-203 §3.1).
     min_visible_rows: usize,
@@ -573,15 +564,15 @@ pub struct ComboBox {
     highlight_from_hover: bool,
     // Type-to-search: prefix-match bias (does not filter options)
     type_to_search: bool,
-    // Precomputed lowercase labels for type-to-search (rebuilt in set_options)
-    options_lower: Vec<String>,
+    // Model-owned presentation preview for the current option snapshot.
+    prefix_preview: LegacyPrefixPreview,
     // Cached from theme for affordance painting and hit-testing
     affordance_width: f32,
     // Cached input metric for event-time rebuilds (EventContext has no theme).
     input_font_size: f32,
     // When true, clicking the text area while popup is open closes the popup
     close_on_text_click: bool,
-    // Optional search projection harness (replaces legacy widget-local matching)
+    // Optional filtering provider in place of the unfiltered model preview.
     search_harness: Option<SearchProjectionHarness>,
     // Matching mode: Prefix (default) or Substring
     match_mode: MatchMode,
@@ -1081,7 +1072,7 @@ impl ComboBox {
             committed_latch: None,
             highlight_from_hover: false,
             type_to_search: false,
-            options_lower: Vec::new(),
+            prefix_preview: LegacyPrefixPreview::default(),
             affordance_width: 0.0,
             // INV-CONSTRUCTOR-FALLBACK: synced from theme in layout()
             input_font_size: 14.0,
@@ -1291,7 +1282,7 @@ impl ComboBox {
     /// - Old snapshot is dropped entirely (no diff, no merge, no reuse)
     /// - highlighted_id cleared (popup-transient, tied to old projection)
     /// - highlight_from_hover cleared (tied to old projection geometry)
-    /// - options_lower rebuilt (search cache must track snapshot items)
+    /// - the model preview is rebuilt for the incoming ordered options
     /// - ghost_completion cleared (tied to old projection)
     ///
     /// Preserved across replacement (not projection-scoped):
@@ -1304,9 +1295,7 @@ impl ComboBox {
     /// Future provider code calls this method exclusively.
     fn replace_snapshot(&mut self, snapshot: OptionSnapshot) {
         let hint = snapshot.highlight_hint;
-        self.options_lower.clear();
-        self.options_lower
-            .extend(snapshot.items.iter().map(|(_, label)| label.to_lowercase()));
+        self.prefix_preview.replace_options(&snapshot.items);
         self.snapshot = snapshot;
         self.popup_input_revision = self.popup_input_revision.wrapping_add(1);
         // SPEC-205: drop references to old projection state
@@ -1345,8 +1334,7 @@ impl ComboBox {
         self.type_to_search = enabled;
     }
 
-    /// Attach a search projection harness. When present, search intent is
-    /// routed through the harness instead of legacy widget-local matching.
+    /// Use a search projection harness in place of the unfiltered model preview.
     pub fn set_search_harness(&mut self, harness: SearchProjectionHarness) {
         self.search_harness = Some(harness);
     }
@@ -1411,7 +1399,7 @@ impl ComboBox {
                 self.popup_scroll_row = 0;
             }
             let query = self.text_field.text().to_owned();
-            self.set_ghost_completion(self.compute_ghost_completion(&query));
+            self.refresh_ghost_completion(&query);
         }
     }
 
@@ -1419,14 +1407,7 @@ impl ComboBox {
         self.loading
     }
 
-    /// Route a search intent to the appropriate handler.
-    ///
-    /// If a search harness is attached: query the harness, receive a projection,
-    /// apply it via replace_snapshot(). ComboBox does not interpret text.
-    ///
-    /// If no harness: fall back to legacy update_search_highlight().
-    ///
-    /// After projection update: ghost completion computation.
+    /// Consume a provider projection or a model preview of the current options.
     fn handle_search_intent(&mut self, intent: SearchIntent) {
         // During loading: external provider is handling search. No local processing.
         if self.loading {
@@ -1450,8 +1431,14 @@ impl ComboBox {
             if has_hint {
                 self.focus_zone = PopupFocusZone::OptionList;
             }
-        } else {
-            self.update_search_highlight(&intent);
+        } else if self.type_to_search {
+            self.highlighted_id = self
+                .prefix_preview
+                .first_highlight(&self.snapshot.items, &intent.query);
+            self.highlight_from_hover = false;
+            if self.highlighted_id.is_some() {
+                self.focus_zone = PopupFocusZone::OptionList;
+            }
         }
 
         // Zero results: collapse popup unconditionally. Input background is the sole signal.
@@ -1459,7 +1446,7 @@ impl ComboBox {
             self.set_popup_open(false, true);
         }
 
-        self.set_ghost_completion(self.compute_ghost_completion(&intent.query));
+        self.refresh_ghost_completion(&intent.query);
     }
 
     /// Single auditable commit function. Called only on explicit user action.
@@ -1854,77 +1841,11 @@ impl ComboBox {
         }
     }
 
-    /// LEGACY BEHAVIOR — pending projection providers.
-    /// This function exists only until snapshot.highlight_hint is driven externally.
-    ///
-    /// Type-to-search: case-insensitive prefix-match highlight bias.
-    /// Finds first option whose label starts_with the query (not contains, not fuzzy).
-    /// Does not filter or mutate options — selection bias only.
-    ///
-    /// ISOLATION BOUNDARY: This is the sole function that writes highlighted_id
-    /// from search input. All matching logic is contained here — no other code path
-    /// inspects option labels or compares text against labels.
-    ///
-    /// Future swap (mechanical):
-    ///   1. Delete function body
-    ///   2. Read self.snapshot.highlight_hint
-    ///   3. Call sites remain unchanged
-    fn update_search_highlight(&mut self, intent: &SearchIntent) {
-        if !self.type_to_search {
-            return;
-        }
-        if intent.query.is_empty() {
-            self.highlighted_id = None;
-            self.highlight_from_hover = false;
-            return;
-        }
-        let lower = intent.query.to_lowercase();
-        let found = self
-            .snapshot
-            .items
-            .iter()
-            .zip(self.options_lower.iter())
-            .find(|(_, label_lower)| label_lower.starts_with(&lower))
-            .map(|(opt, _)| opt);
-        match found {
-            Some((id, _)) => {
-                self.highlighted_id = Some(*id);
-                self.focus_zone = PopupFocusZone::OptionList;
-                self.highlight_from_hover = false;
-            }
-            None => {
-                self.highlighted_id = None;
-                self.highlight_from_hover = false;
-            }
-        }
-    }
-
-    /// Compute ghost completion suffix from the highlighted candidate.
-    ///
-    /// Returns the portion of the candidate label after the query prefix.
-    /// Only produces output when the highlighted item is a case-insensitive
-    /// prefix match of the query.
-    fn compute_ghost_completion(&self, query: &str) -> Option<String> {
-        if query.is_empty() {
-            return None;
-        }
-        let (_, label) = self.highlighted_id.and_then(|id| {
-            self.snapshot
-                .items
-                .iter()
-                .find(|(item_id, _)| *item_id == id)
-        })?;
-        if label.to_lowercase().starts_with(&query.to_lowercase()) {
-            let query_chars = query.chars().count();
-            let suffix: String = label.chars().skip(query_chars).collect();
-            if suffix.is_empty() {
-                None
-            } else {
-                Some(suffix)
-            }
-        } else {
-            None
-        }
+    fn refresh_ghost_completion(&mut self, query: &str) {
+        let suffix = self
+            .prefix_preview
+            .ghost_suffix(&self.snapshot.items, query, self.highlighted_id);
+        self.set_ghost_completion(suffix);
     }
 
     /// Set the callback fired when a value commits successfully via the
@@ -5121,6 +5042,266 @@ mod text_z_order_tests {
         );
         assert_eq!(dismissed[1].get(), 3);
         assert_eq!(committed.get(), 1);
+    }
+
+    #[test]
+    fn combo_legacy_type_to_search_model_preview_preserves_ghost_and_options() {
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
+            WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::layout::EdgeInsets;
+        use crate::model::selection_resolver::{RejectionReason, SelectionResolver};
+        use crate::runtime::actions::ActionId;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::flex::Flex;
+        use std::{cell::RefCell, rc::Rc, time::Instant};
+
+        #[derive(Debug, PartialEq, Eq)]
+        struct ResolveCall {
+            source: CommitSource,
+            text: Option<String>,
+            highlighted: Option<OptionId>,
+            options: Vec<(OptionId, String)>,
+        }
+
+        struct Resolver(Rc<RefCell<Vec<ResolveCall>>>);
+        impl SelectionResolver for Resolver {
+            fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
+                self.0.borrow_mut().push(ResolveCall {
+                    source: input.commit_source,
+                    text: input.input_text.map(str::to_owned),
+                    highlighted: input.highlighted_id,
+                    options: input
+                        .options
+                        .iter()
+                        .map(|entry| (entry.id, entry.label.to_owned()))
+                        .collect(),
+                });
+                ResolverDecision::Reject(RejectionReason::NoMatch)
+            }
+        }
+
+        let [substring, first, second, unrelated] = [401, 87, 3, 502].map(OptionId::from_raw);
+        let options = [
+            (substring, "Old i\u{0307} in middle"),
+            (first, "İzmir"),
+            (second, "İznik"),
+            (unrelated, "Else"),
+        ];
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let mut combo = ComboBox::new(ResolverHandle::new(Resolver(calls.clone())));
+        combo.set_type_to_search(true);
+        combo.set_match_mode(MatchMode::Substring);
+        combo.set_projection(&options, None, 0, 4);
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
+            None,
+            0,
+        );
+        let node = tree.add_child(root, Box::new(combo), None, 0);
+        let owner = tree.node(node).unwrap().id;
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut engine = FontManagerTextEngine::new();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let theme = Theme::light();
+        let icons = IconRegistry::new(&[]);
+        macro_rules! combo {
+            () => {
+                tree.node(node)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<ComboBox>()
+                    .unwrap()
+            };
+            (mut) => {
+                tree.node_mut(node)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<ComboBox>()
+                    .unwrap()
+            };
+        }
+        macro_rules! frame {
+            ($time:expr) => {{
+                harness.advance_transition_time($time);
+                harness.frame_with_appearance(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(240.0, 180.0)),
+                    &theme,
+                    &mut engine,
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
+                );
+            }};
+        }
+        macro_rules! route {
+            ($event:expr) => {
+                router.route_input_event(
+                    &mut tree,
+                    $event,
+                    Some(root),
+                    &mut engine,
+                    Some(harness.animation_context()),
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                )
+            };
+        }
+        let text = |value: &str| FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            text: value.into(),
+            modifiers: Modifiers::default(),
+        };
+        let key = |key_code, physical_key| FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code,
+            physical_key,
+            reservation: None,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        };
+        let backspace = || key(KeyCode::Backspace, PhysicalKeyCode::Backspace);
+        let assert_options = |combo: &ComboBox, expected: &[(OptionId, &str)]| {
+            assert!(
+                combo
+                    .snapshot
+                    .items
+                    .iter()
+                    .map(|(id, label)| (*id, label.as_str()))
+                    .eq(expected.iter().copied())
+            );
+        };
+        let assert_ghost = |combo: &ComboBox, id: OptionId, label: &str, suffix: &str| {
+            assert_eq!(combo.highlighted_id, Some(id));
+            assert_eq!(combo.ghost_completion.as_deref(), Some(suffix));
+            let (revision, source_id, source_label) = combo.ghost_source.as_ref().unwrap();
+            assert_eq!(
+                *revision,
+                Some(combo.text_field.snapshot.as_ref().unwrap().revision)
+            );
+            assert_eq!(*source_id, Some(id.raw()));
+            assert_eq!(source_label, label);
+        };
+
+        frame!(0.0);
+        router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::ENTER_WIDGET,
+            Some(root),
+            domains.primary_state_mut(),
+            &mut engine,
+            Some(harness.animation_context()),
+        ));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        frame!(0.01);
+        frame!(0.07);
+        assert!(combo!().popup_open.get());
+        assert!(combo!().search_harness.is_none());
+
+        // Ordinary TextInput edits the child. The existing Backspace leg emits a search intent.
+        let prefix = "i\u{0307}";
+        route!(text("i\u{0307}x"));
+        route!(backspace());
+        assert_eq!(combo!().input_text(), prefix);
+        assert_options(combo!(), &options);
+        assert!(combo!().snapshot.match_ranges.is_empty());
+        assert_ghost(combo!(), first, "İzmir", "mir");
+        let previous_source = combo!().ghost_source.clone();
+        frame!(0.08);
+        assert!(
+            surface_nodes(&harness.local_fragment(owner).unwrap())
+                .iter()
+                .any(|node| matches!(node, SceneNode::Text(text) if text.text == "mir"))
+        );
+
+        route!(text("zx"));
+        route!(backspace());
+        assert_eq!(combo!().input_text(), "i\u{0307}z");
+        assert_ghost(combo!(), first, "İzmir", "ir");
+        assert_ne!(combo!().ghost_source, previous_source);
+
+        route!(text("!x"));
+        route!(backspace());
+        assert_eq!(combo!().input_text(), "i\u{0307}z!");
+        assert_options(combo!(), &options);
+        assert!(combo!().popup_open.get());
+        assert!(combo!().highlighted_id.is_none());
+        assert!(combo!().ghost_completion.is_none());
+        assert!(combo!().ghost_source.is_none());
+        route!(backspace());
+        route!(backspace());
+        assert_ghost(combo!(), first, "İzmir", "mir");
+        route!(backspace());
+        assert_eq!(combo!().input_text(), "");
+        assert_options(combo!(), &options);
+        assert!(combo!().highlighted_id.is_none());
+        assert!(combo!().ghost_completion.is_none());
+        assert!(combo!().ghost_source.is_none());
+
+        route!(text("i\u{0307}x"));
+        route!(backspace());
+        combo!(mut).set_loading(true);
+        assert!(!combo!().popup_open.get());
+        route!(text("x"));
+        route!(backspace());
+        assert_eq!(combo!().input_text(), prefix);
+        assert!(combo!().highlighted_id.is_none());
+        assert!(combo!().ghost_source.is_none());
+        let replacement = [
+            (substring, "Old i\u{0307} in middle"),
+            (second, "İznik"),
+            (first, "İzmirar"),
+            (unrelated, "Else"),
+        ];
+        combo!(mut).set_projection(&replacement, Some(first), 0, 4);
+        assert_eq!(combo!().highlighted_id, Some(first));
+        assert!(combo!().ghost_completion.is_none());
+        combo!(mut).set_loading(false);
+        assert!(combo!().popup_open.get());
+        assert_ghost(combo!(), first, "İzmirar", "mirar");
+        assert!(calls.borrow().is_empty());
+
+        route!(key(KeyCode::Enter, PhysicalKeyCode::Enter));
+        assert_eq!(
+            calls.borrow().as_slice(),
+            &[ResolveCall {
+                source: CommitSource::Selection,
+                text: Some(prefix.into()),
+                highlighted: Some(first),
+                options: replacement
+                    .iter()
+                    .map(|(id, label)| (*id, (*label).into()))
+                    .collect(),
+            }]
+        );
+        assert!(combo!().committed_latch.is_none());
+
+        combo!(mut).set_search_harness(SearchProjectionHarness::new(&replacement));
+        route!(text("x"));
+        route!(backspace());
+        assert_eq!(combo!().input_text(), prefix);
+        assert_options(combo!(), &replacement[..3]);
+        assert_eq!(combo!().snapshot.match_ranges, [(4, 3), (0, 3), (0, 3)]);
+        assert_eq!(combo!().highlighted_id, Some(substring));
+        assert!(combo!().ghost_completion.is_none());
+        assert!(combo!().ghost_source.is_none());
+        assert_eq!(calls.borrow().len(), 1);
     }
 
     #[test]
