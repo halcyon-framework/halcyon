@@ -6125,6 +6125,272 @@ fn combo_leading_icon_size_preserves_layout_and_real_metal_ink() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn input_icon_offset_and_chevron_match_reference_at_2x() {
+    use crate::core::event::InteractionDomains;
+    use crate::core::layout::EdgeInsets;
+    use crate::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
+    use crate::core::theme::ControlChromeState;
+    use crate::core::widget::Widget;
+    use crate::renderer::path::PathCommand::{LineTo, MoveTo};
+    use crate::widgets::{container::Container, text_field::TextField};
+    use std::time::Instant;
+
+    const WIDTH: u32 = 112;
+    const HEIGHT: u32 = 218;
+    const SCALE: f32 = 2.0;
+    let mut theme = Theme::light();
+    theme.typography.input_font_size = 16.0;
+    let pad = theme.geometry.text_field.padding_x;
+    let affordance_width = theme.geometry.combo_box.affordance_width;
+    let icons = builtin_registry();
+    let (mut renderer, compositor, surface) =
+        setup_with_size_and_scale(WIDTH, HEIGHT, SCALE).expect("real Metal test target");
+    assert_eq!(
+        renderer.gpu_resources().adapter.get_info().backend,
+        wgpu::Backend::Metal
+    );
+    renderer.text_engine_mut().set_scale(SCALE);
+    let target = renderer.custom_render_target_snapshot(surface).unwrap();
+
+    let dark_ink = |pixels: &[u8], rect: RectF| {
+        let px = |logical: f32| (logical * SCALE).round() as u32;
+        (px(rect.y)..px(rect.bottom()))
+            .flat_map(|y| (px(rect.x)..px(rect.right())).map(move |x| (x, y)))
+            .filter(|&(x, y)| pixel_at(pixels, WIDTH * 2, x, y)[0] < 128)
+            .collect::<Vec<_>>()
+    };
+    let cases = [
+        (IconId::GLOBE, 16.0, "RU"),
+        (IconId::GLOBE, 22.0, "SE"),
+        (IconId::BRIEFCASE, 22.0, "Co"),
+        (IconId::MAIL, 22.0, "Email"),
+    ];
+    let mut reference = None;
+    for adjusted in [false, true] {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets::all(8.0)).with_spacing(4.0)),
+            None,
+            0,
+        );
+        let nodes = cases.map(|(icon, size, label)| {
+            let widget: Box<dyn Widget> = if icon == IconId::MAIL {
+                let field = TextField::new()
+                    .with_text(label)
+                    .with_leading_icon(icon)
+                    .with_leading_icon_size(size);
+                Box::new(if adjusted {
+                    field.with_leading_icon_y_offset(-1.0)
+                } else {
+                    field
+                })
+            } else {
+                let mut combo = ComboBox::simple(vec![label.into(), "EN".into()])
+                    .with_leading_icon(icon)
+                    .with_leading_icon_size(size)
+                    .with_interaction_policy(PopupInteractionPolicy {
+                        width: PopupWidthPolicy::MatchTrigger,
+                    });
+                combo.set_text_input_enabled(false);
+                combo.set_input_text(label.into()).unwrap();
+                Box::new(if adjusted {
+                    combo
+                        .with_leading_icon_y_offset(-1.0)
+                        .with_chevron_half_extents(5.0, 2.75)
+                } else {
+                    combo
+                })
+            };
+            let holder = tree.add_child(
+                root,
+                Box::new(Container::empty().with_width(88.0).with_height(38.0)),
+                None,
+                0,
+            );
+            let node = tree.add_child(holder, widget, None, 0);
+            tree.set_flex(
+                node,
+                FlexParams {
+                    grow: 1.0,
+                    shrink: 1.0,
+                    basis: 0.0,
+                },
+            );
+            node
+        });
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut domains = InteractionDomains::new();
+        macro_rules! frame {
+            ($time:expr) => {{
+                harness.advance_transition_time($time);
+                harness.frame_with_optional_custom_render_target(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(WIDTH as f32, HEIGHT as f32)),
+                    &theme,
+                    renderer.text_engine_mut(),
+                    &icons,
+                    Some(target),
+                    Some((&domains, WindowId::PRIMARY)),
+                )
+            }};
+        }
+        let initial = frame!(0.0);
+        let mut scene = control_order_scene(&initial);
+        scene.clear_color = Color::WHITE;
+        let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, SCALE);
+        let rects = nodes.map(|node| tree.get_absolute_paint_rect(node).unwrap());
+        if !adjusted {
+            reference = Some((rects, pixels));
+            continue;
+        }
+        let (reference_rects, reference_pixels) = reference.as_ref().unwrap();
+        assert_eq!(&rects, reference_rects);
+        for ((node, rect), (icon, size, label)) in nodes.into_iter().zip(rects).zip(cases) {
+            assert_eq!((rect.width, rect.height), (88.0, 38.0));
+            let is_combo = icon != IconId::MAIL;
+            let icon_rect = RectF::new(rect.x + pad, rect.y + 4.0, size, rect.height - 8.0);
+            let original = dark_ink(reference_pixels, icon_rect);
+            assert!(!original.is_empty(), "missing reference icon for {label}");
+            let shifted: Vec<_> = original.into_iter().map(|(x, y)| (x, y - 2)).collect();
+            assert_eq!(
+                dark_ink(&pixels, icon_rect),
+                shifted,
+                "icon offset for {label}"
+            );
+            let text_x = icon_rect.right() + pad;
+            let text_right = rect.right() - pad - if is_combo { affordance_width } else { 0.0 };
+            let label_rect = RectF::new(text_x, rect.y + 4.0, text_right - text_x, 30.0);
+            let label_ink = dark_ink(&pixels, label_rect);
+            assert!(!label_ink.is_empty(), "missing label {label}");
+            assert_eq!(label_ink, dark_ink(reference_pixels, label_rect));
+            let owner = tree.node(node).unwrap().id;
+            let hit = tree
+                .hit_test(rect.x + pad + size * 0.5, rect.y + 19.0)
+                .unwrap();
+            assert_eq!(hit.widget_id, owner);
+            if is_combo {
+                let arrow_rect = RectF::new(
+                    rect.right() - affordance_width + 2.0,
+                    rect.y + 8.0,
+                    affordance_width - 4.0,
+                    22.0,
+                );
+                let arrow = dark_ink(&pixels, arrow_rect);
+                let span_x = arrow.iter().map(|p| p.0).max().unwrap()
+                    - arrow.iter().map(|p| p.0).min().unwrap() + 1;
+                let span_y = arrow.last().unwrap().1 - arrow.first().unwrap().1 + 1;
+                assert!(
+                    (20..=22).contains(&span_x) && (10..=14).contains(&span_y),
+                    "{label} chevron ink is {span_x}×{span_y} at 2×"
+                );
+                let original = dark_ink(reference_pixels, arrow_rect);
+                assert!(
+                    arrow.len() > original.len(),
+                    "{label} selected geometry must enlarge the path"
+                );
+            }
+        }
+
+        let compact = nodes[0];
+        let rect = rects[0];
+        let owner = tree.node(compact).unwrap().id;
+        let pos = Point::new(rect.right() - affordance_width * 0.5, rect.y + 19.0);
+        assert_eq!(tree.hit_test(pos.x, pos.y).unwrap().widget_id, owner);
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+        frame!(0.010);
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        let focus_color: Color = theme
+            .input_chrome(ControlChromeState::Focused)
+            .chrome
+            .border_color
+            .into();
+        let mut focus_edge = false;
+        visit_scene_nodes(&harness.local_fragment(owner).unwrap(), &mut |node| {
+            focus_edge |= matches!(node, SceneNode::RoundedRect(edge) if edge.color == focus_color && edge.rect == rect);
+        });
+        assert!(focus_edge, "closed ComboBox keeps its independent Focus cue");
+
+        macro_rules! route {
+            ($event:expr) => {
+                router.route_input_event(
+                    &mut tree,
+                    $event,
+                    Some(root),
+                    renderer.text_engine_mut(),
+                    Some(harness.animation_context()),
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                )
+            };
+        }
+        for event in [
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+        ] {
+            route!(event);
+        }
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        frame!(0.020);
+        frame!(0.100);
+        let open = harness.local_fragment(owner).unwrap();
+        let capture_color: Color = theme
+            .input_chrome(ControlChromeState::Captured)
+            .chrome
+            .border_color
+            .into();
+        let mut capture_edge = false;
+        let mut upward = false;
+        visit_scene_nodes(&open, &mut |node| {
+            if let SceneNode::Path(path) = node {
+                let bounds = path.path.bounds();
+                capture_edge |= path.is_stroke && path.color == capture_color && bounds.width > 80.0;
+                upward |= path.is_stroke && matches!(path.path.commands.as_slice(),
+                    [MoveTo(x1, y1), LineTo(x2, y2), LineTo(x3, y3)]
+                    if (*x1, *x2, *x3) == (pos.x - 5.0, pos.x, pos.x + 5.0)
+                        && (*y1, *y2, *y3) == (pos.y + 2.75, pos.y - 2.75, pos.y + 2.75));
+            }
+        });
+        assert!(
+            capture_edge && upward,
+            "open popup retains the capture cue and flips the same chevron"
+        );
+        let combo = tree
+            .node(compact)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ComboBox>()
+            .unwrap();
+        assert_eq!(combo.test_popup_local_rect().width, rect.width);
+        assert_eq!(combo.committed_value_string(), None);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn combo_input_surface_appearance_borderless_and_rounded_popup_real_metal() {
     use crate::core::appearance::InputSurfaceAppearance;
     use crate::core::event::{InteractionDomains, KeyboardAuthorityMode, PointerButtonsState};

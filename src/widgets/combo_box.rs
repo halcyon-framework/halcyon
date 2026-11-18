@@ -606,8 +606,10 @@ pub struct ComboBox {
     frosted_glass: Option<FrostedGlassAppearance>,
     leading_icon: Option<IconId>,
     leading_icon_size: Option<f32>,
+    leading_icon_y_offset: f32,
     /// Layout-owned leading offset, including the gap between icon and text.
     leading_width: f32,
+    chevron_half_extents: Option<Size>,
     interaction_policy: PopupInteractionPolicy,
     // Index of the first visible item in the popup (row-aligned, integer only)
     popup_scroll_row: usize,
@@ -779,6 +781,32 @@ impl ComboBox {
             "leading icon size must be finite and positive"
         );
         self.leading_icon_size = Some(logical_px);
+        self
+    }
+
+    /// Offset only the leading icon's paint in logical pixels. Negative moves up.
+    /// The offset defaults to zero and fits within the existing icon's vertical clearance.
+    ///
+    /// # Panics
+    /// Panics when `logical_px` is non-finite.
+    pub fn with_leading_icon_y_offset(mut self, logical_px: f32) -> Self {
+        assert!(logical_px.is_finite(), "leading icon offset must be finite");
+        self.leading_icon_y_offset = logical_px;
+        self
+    }
+
+    /// Set the chevron path's half-width and half-height in logical pixels.
+    /// These extents exclude the stroke and fit within the existing affordance.
+    /// The default path uses `(3.0, 1.5)`. The affordance and its hit area stay fixed.
+    ///
+    /// # Panics
+    /// Panics when either extent is non-finite or non-positive.
+    pub fn with_chevron_half_extents(mut self, half_width: f32, half_height: f32) -> Self {
+        assert!(
+            half_width.is_finite() && half_width > 0.0 && half_height.is_finite() && half_height > 0.0,
+            "chevron half-extents must be finite and positive"
+        );
+        self.chevron_half_extents = Some(Size::new(half_width, half_height));
         self
     }
 
@@ -1051,7 +1079,9 @@ impl ComboBox {
             frosted_glass: None,
             leading_icon: None,
             leading_icon_size: None,
+            leading_icon_y_offset: 0.0,
             leading_width: 0.0,
+            chevron_half_extents: None,
             interaction_policy: PopupInteractionPolicy::default(),
             highlighted_id: None,
             popup_open: Cell::new(false),
@@ -2313,10 +2343,13 @@ impl ComboBox {
                 .min((rect.height - t.geometry.text_field.padding_y * 2.0).max(0.0))
                 .min((rect.width - aw - padding * 2.0).max(0.0));
             if size > 0.0 {
+                let centered_top = (rect.height - size) * 0.5;
+                let clearance = centered_top.max(0.0);
+                let offset = self.leading_icon_y_offset.clamp(-clearance, clearance);
                 cx.scene.push_icon(
                     definition,
                     snap_to_physical(rect.x + padding, scale),
-                    snap_to_physical(rect.y + (rect.height - size) * 0.5, scale),
+                    snap_to_physical(rect.y + centered_top + offset, scale),
                     size,
                     t.colors.typography.primary,
                     (layer_offset + LAYER_CONTENT) + 2,
@@ -2406,7 +2439,7 @@ impl ComboBox {
             );
         }
 
-        // 4. Affordance indicator (rect-drawn for pixel-perfect centering)
+        // 4. Chevron centered in the existing affordance.
         let aff_rect = RectF {
             x: rect.x + rect.width - aw,
             y: rect.y,
@@ -2433,16 +2466,30 @@ impl ComboBox {
         } else {
             1.25
         };
+        let stroke = StrokeParams {
+            width: indicator_width,
+            ..Default::default()
+        };
+        let default_extents = Size::new(3.0, 1.5);
+        let extents = self.chevron_half_extents.map_or(default_extents, |requested| {
+            // Butt caps extend at most half a stroke horizontally. Only
+            // the vertical tip can extend as far as the miter limit.
+            let half_width = center_x - aff_rect.x.max(rect.x) - stroke.width * 0.5;
+            let half_height = aff_rect.height * 0.5 - stroke.width * stroke.miter_limit;
+            if half_width > 0.0 && half_height > 0.0 {
+                Size::new(requested.width.min(half_width), requested.height.min(half_height))
+            } else {
+                default_extents
+            }
+        });
+        let tip = direction * extents.height;
         let mut arrow = Path::new();
-        arrow.move_to(center_x - 3.0, center_y - direction * 1.5);
-        arrow.line_to(center_x, center_y + direction * 1.5);
-        arrow.line_to(center_x + 3.0, center_y - direction * 1.5);
+        arrow.move_to(center_x - extents.width, center_y - tip);
+        arrow.line_to(center_x, center_y + tip);
+        arrow.line_to(center_x + extents.width, center_y - tip);
         cx.scene.push_stroked_path(
             arrow,
-            StrokeParams {
-                width: indicator_width,
-                ..Default::default()
-            },
+            stroke,
             indicator_color,
             affordance_layer,
             None,

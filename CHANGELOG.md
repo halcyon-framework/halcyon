@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Input icon and chevron alignment** — Offer per-instance leading icon paint offsets on TextField and ComboBox, and per-instance ComboBox chevron dimensions within the current affordance. Default paint and input geometry stay fixed.
+
 - **ComboBox Hover with Focus** — Optionally prefer the Hover face on a settled closed, focused ComboBox. Focus cues and capture materials remain independently resolved.
 
 - **ComboBox outside press** — Dismiss the non-modal popup and deliver the original click to the exposed control. The popup keeps its own rows and scrollbar, and modal overlays retain their input priority.

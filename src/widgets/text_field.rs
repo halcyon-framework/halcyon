@@ -288,6 +288,7 @@ pub struct TextField {
     input_surface_appearance: Option<InputSurfaceAppearance>,
     leading_icon: Option<IconId>,
     leading_icon_size: Option<f32>,
+    leading_icon_y_offset: f32,
     /// Layout-published icon plus content gap, consumed by paint and hit testing.
     leading_width: f32,
     /// A real, protected WidgetTree child; never an independently focused editor.
@@ -496,6 +497,17 @@ impl TextField {
         self
     }
 
+    /// Offset only the leading icon's paint in logical pixels. Negative moves up.
+    /// The offset defaults to zero and fits within the existing icon's vertical clearance.
+    ///
+    /// # Panics
+    /// Panics when `logical_px` is non-finite.
+    pub fn with_leading_icon_y_offset(mut self, logical_px: f32) -> Self {
+        assert!(logical_px.is_finite(), "leading icon offset must be finite");
+        self.leading_icon_y_offset = logical_px;
+        self
+    }
+
     fn leading_width_for(
         &self,
         width: f32,
@@ -586,6 +598,7 @@ impl TextField {
             input_surface_appearance: None,
             leading_icon: None,
             leading_icon_size: None,
+            leading_icon_y_offset: 0.0,
             leading_width: 0.0,
             composite_role: false,
             composite_input_palette: false,
@@ -2894,11 +2907,14 @@ impl TextField {
             && let Some(definition) = self.leading_icon.and_then(|id| cx.icon_registry.get(id))
         {
             let size = self.leading_width - self.padding_x;
+            let centered_top = (rect.height - size) * 0.5;
+            let clearance = centered_top.max(0.0);
+            let offset = self.leading_icon_y_offset.clamp(-clearance, clearance);
             cx.scene.begin_clip(rect, None);
             cx.scene.push_icon(
                 definition,
                 snap_to_physical(rect.x + self.padding_x, cx.scale_factor),
-                snap_to_physical(rect.y + (rect.height - size) * 0.5, cx.scale_factor),
+                snap_to_physical(rect.y + centered_top + offset, cx.scale_factor),
                 size,
                 t.colors.typography.primary,
                 LAYER_CONTENT + 2,
