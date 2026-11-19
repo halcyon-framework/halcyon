@@ -7535,35 +7535,16 @@ fn run_ui_loop_with_cursor_output<F>(
                 }
             }
 
-            // SPEC-HAL-319: F9 — Export BlueprintSnapshot to disk.
-            if let FusedInputEvent::KeyDown { key_code, .. } = &event {
-                if *key_code == crate::core::event::KeyCode::F9 {
-                    if interaction_domains.should_route_event(&event) {
-                        if let Some(state) =
-                            interaction_domains.resolve_window_mut(event.window_id())
-                        {
-                            event_router.interrupt_physical_keyboard_capture(
-                                &mut widget_tree, state,
-                                crate::core::event::KeyboardCaptureInterruption {
-                                    reason: crate::core::event::KeyboardCaptureInterruptionReason::AppConsumed,
-                                    key: event.key_event(),
-                                }, text_engine.as_mut());
-                        }
-                    }
-                    eprintln!("[F9] Exporting BlueprintSnapshot...");
-                    let snapshot = capture_tree_snapshot(&widget_tree);
-                    let json = serde_json::to_string_pretty(&snapshot).unwrap_or_default();
-                    let filename = format!(
-                        "blueprint_{}.json",
-                        chrono::Utc::now().format("%Y%m%d_%H%M%S")
-                    );
-                    match std::fs::write(&filename, &json) {
-                        Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
-                        Err(e) => eprintln!("[F9] Export failed: {}", e),
-                    }
-                    qualified.finish_delivery(true);
-                    continue;
-                }
+            if let Some(snapshot) = app_root.capture_blueprint_shortcut(
+                &event,
+                &mut widget_tree,
+                &mut interaction_domains,
+                &mut event_router,
+                text_engine.as_mut(),
+            ) {
+                write_blueprint_shortcut_snapshot(&snapshot);
+                qualified.finish_delivery(true);
+                continue;
             }
 
             // SPEC-HAL-151: Active-window gate - drop events from non-active windows
@@ -8278,6 +8259,7 @@ pub struct AppContext {
     pub theme: Theme,
     // INV-354-OUTLINE-OWNER: presentation belongs only to this App lifetime.
     debug_outlines: bool,
+    developer_shortcuts_enabled: bool,
     ui_waker: Option<UiWakeHandle>,
     ui_scale: UiScaleState,
     ui_scale_runtime: bool,
@@ -8329,6 +8311,7 @@ impl AppContext {
         Self {
             theme,
             debug_outlines: false,
+            developer_shortcuts_enabled: true,
             ui_waker: None,
             ui_scale: UiScaleState::initial(UiScale::ONE),
             ui_scale_runtime: false,
@@ -8350,6 +8333,12 @@ impl AppContext {
             flat_viewport3d_transfers: None,
             flat_viewport3d_transfer_admission_error: None,
         }
+    }
+
+    fn from_config(config: &AppConfig) -> Self {
+        let mut context = Self::new(config.theme.clone());
+        context.developer_shortcuts_enabled = config.developer_shortcuts_enabled;
+        context
     }
 
     /// Set this App's widget outlines (HAL354 §10). Equal values are a no-op.
@@ -10467,6 +10456,47 @@ impl AppRoot {
     //   Only one path fires per event.
     // ========================================================================
 
+    // F9 retires physical Capture before reading the tree and bypasses ordinary routing.
+    fn capture_blueprint_shortcut(
+        &self,
+        event: &FusedInputEvent,
+        tree: &mut WidgetTree,
+        domains: &mut InteractionDomains,
+        router: &mut EventRouter,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) -> Option<TreeSnapshot> {
+        use crate::core::event::{
+            KeyCode, KeyboardCaptureInterruption, KeyboardCaptureInterruptionReason,
+        };
+
+        if !self.context.developer_shortcuts_enabled
+            || !matches!(
+                event,
+                FusedInputEvent::KeyDown {
+                    key_code: KeyCode::F9,
+                    ..
+                }
+            )
+        {
+            return None;
+        }
+        if domains.should_route_event(event)
+            && let Some(state) = domains.resolve_window_mut(event.window_id())
+        {
+            router.interrupt_physical_keyboard_capture(
+                tree,
+                state,
+                KeyboardCaptureInterruption {
+                    reason: KeyboardCaptureInterruptionReason::AppConsumed,
+                    key: event.key_event(),
+                },
+                text_engine,
+            );
+        }
+        eprintln!("[F9] Exporting BlueprintSnapshot...");
+        Some(capture_tree_snapshot(tree))
+    }
+
     /// SPEC-HAL-018 Stage 2+5: High-level input routing (shortcuts + ESC).
     ///
     /// Returns true if the event was fully handled at the app layer and
@@ -10479,7 +10509,7 @@ impl AppRoot {
     ///
     /// Note: Stage 7 introduces handle_fused_input_modal_first which wraps this.
     fn reserves_key(&mut self, key: &crate::core::event::KeyEvent) -> bool {
-        key.key_code == crate::core::event::KeyCode::F12
+        (self.context.developer_shortcuts_enabled && key.key_code == crate::core::event::KeyCode::F12)
             || self.shortcuts.contains_key(key)
             || self
                 .context
@@ -10506,7 +10536,7 @@ impl AppRoot {
             // Do NOT call request_invalidate() — that triggers a full rebuild,
             // destroying runtime-composed trees (e.g. wireframe + compose_settings).
             // The next eligible frame consumes this App's presentation snapshot.
-            if *key_code == KeyCode::F12 {
+            if self.context.developer_shortcuts_enabled && *key_code == KeyCode::F12 {
                 let enabled = !self.context.debug_outlines_enabled();
                 self.context.set_debug_outlines_enabled(enabled);
                 eprintln!("[DEBUG] Widget outlines: {}", enabled);
@@ -12306,11 +12336,12 @@ pub(crate) mod app_root_overlay_input_tests {
         crate::utils::id::TreeWidgetId,
         Rc<PhysicalResponseTrace>,
     ) {
-        physical_response_fixture_with_policy(true)
+        physical_response_fixture_with_policy(true, AppContext::new(Theme::dark()))
     }
 
     fn physical_response_fixture_with_policy(
         physical: bool,
+        context: AppContext,
     ) -> (
         AppRoot,
         WidgetTree,
@@ -12335,7 +12366,7 @@ pub(crate) mod app_root_overlay_input_tests {
             0,
         );
         let owner_id = tree.widget_id_for_node(owner).unwrap();
-        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        let mut app = AppRoot::new(context, root);
         app.push_screen(Box::new(PhysicalResponseScreen {
             host: ScreenHost::new(),
             trace: Rc::clone(&trace),
@@ -12398,7 +12429,7 @@ pub(crate) mod app_root_overlay_input_tests {
     fn captured_modifier_consumed_widget_does_not_reach_screen() {
         use crate::core::event::{KeyboardAuthorityMode, PhysicalKeyCode};
         let (mut app, mut tree, mut router, mut state, root, owner, trace) =
-            physical_response_fixture_with_policy(false);
+            physical_response_fixture_with_policy(false, AppContext::new(Theme::dark()));
         let mut text = FontManagerTextEngine::new();
         let mut fusion = InputFusion::new();
         assert!(router.handle_engine_action(
@@ -14102,6 +14133,10 @@ pub(crate) mod app_root_overlay_input_tests {
 
     impl OutlineAppFixture {
         fn new() -> Self {
+            Self::with_config(&AppConfig::default())
+        }
+
+        fn with_config(config: &AppConfig) -> Self {
             use crate::widgets::{fixed_spacer::FixedSpacer, flex::Flex};
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::row()), None, 0);
@@ -14110,7 +14145,7 @@ pub(crate) mod app_root_overlay_input_tests {
                 tree.add_child(root, Box::new(FixedSpacer::new(40.0, 40.0)), None, 0),
             ];
             Self {
-                app: AppRoot::new(AppContext::new(Theme::default()), root),
+                app: AppRoot::new(AppContext::from_config(config), root),
                 tree,
                 root,
                 children,
@@ -14269,6 +14304,125 @@ pub(crate) mod app_root_overlay_input_tests {
             assert!(Arc::ptr_eq(before, &after));
         }
         assert!(!AppContext::new(Theme::default()).debug_outlines_enabled());
+    }
+
+    #[test]
+    fn app_owned_outlines_disabled_f12_preserves_app_bindings_and_retained_paint() {
+        let mut disabled = OutlineAppFixture::with_config(
+            &AppConfig::new("Public app").with_developer_shortcuts_enabled(false),
+        );
+        let mut enabled = OutlineAppFixture::new();
+        assert!(outline_tokens(&disabled.frame().scene_root).is_empty());
+        assert!(outline_tokens(&enabled.frame().scene_root).is_empty());
+
+        disabled.f12();
+        assert!(!disabled.app.context.debug_outlines_enabled());
+        disabled.assert_quiet();
+
+        let binding_calls = Rc::new(Cell::new(0));
+        let calls = Rc::clone(&binding_calls);
+        disabled.app.bind_shortcut(Shortcut::key(KeyCode::F12), move |_| {
+            calls.set(calls.get() + 1);
+            true
+        });
+        disabled.f12();
+        assert_eq!(binding_calls.get(), 1);
+        assert!(!disabled.app.context.debug_outlines_enabled());
+        disabled.assert_quiet();
+
+        enabled.f12();
+        assert!(enabled.app.context.debug_outlines_enabled());
+        assert_eq!(outline_tokens(&enabled.frame().scene_root).len(), 12);
+        assert!(!disabled.app.context.debug_outlines_enabled());
+        disabled.assert_quiet();
+    }
+
+    #[test]
+    fn app_owned_outlines_developer_policy_guards_f9_before_capture_and_export() {
+        use crate::core::event::{
+            KeyboardAuthorityMode, KeyboardCaptureInterruptionReason, PhysicalKeyCode,
+        };
+
+        for (config, enabled) in [
+            (
+                AppConfig::default().with_developer_shortcuts_enabled(false),
+                false,
+            ),
+            (AppConfig::default(), true),
+        ] {
+            let (mut app, mut tree, mut router, state, root, owner, trace) =
+                physical_response_fixture_with_policy(true, AppContext::from_config(&config));
+            let mut domains = config.interaction_domains();
+            *domains.primary_state_mut() = state;
+            let mut text = FontManagerTextEngine::new();
+            assert!(router.handle_engine_action(
+                &mut tree,
+                crate::runtime::actions::ActionId::ENTER_WIDGET,
+                Some(root),
+                domains.primary_state_mut(),
+                &mut text,
+                None,
+            ));
+            let event = FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::F9,
+                physical_key: PhysicalKeyCode::F9,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            };
+            let snapshot = app.capture_blueprint_shortcut(
+                &event,
+                &mut tree,
+                &mut domains,
+                &mut router,
+                &mut text,
+            );
+            if enabled {
+                let snapshot = snapshot.expect("default F9 captures the mounted tree for export");
+                assert!(snapshot.widgets.contains_key(&owner.0));
+                assert_eq!(
+                    domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Navigation
+                );
+                let interruptions = trace.interruptions.borrow();
+                assert_eq!(interruptions.len(), 1);
+                assert_eq!(
+                    interruptions[0].reason,
+                    KeyboardCaptureInterruptionReason::AppConsumed
+                );
+            } else {
+                assert!(snapshot.is_none());
+                let mut fusion = InputFusion::new();
+                for (key, physical) in [
+                    (KeyCode::F9, PhysicalKeyCode::F9),
+                    (KeyCode::F12, PhysicalKeyCode::F12),
+                ] {
+                    dispatch_physical_raw(
+                        &mut app,
+                        &mut tree,
+                        &mut router,
+                        domains.primary_state_mut(),
+                        &mut fusion,
+                        &mut text,
+                        physical_raw_key(key, physical, Modifiers::default(), false, None),
+                    );
+                }
+                let keys = trace.keys.borrow();
+                assert_eq!(
+                    keys.iter().map(|key| key.key_code).collect::<Vec<_>>(),
+                    [KeyCode::F9, KeyCode::F12]
+                );
+                assert!(trace.interruptions.borrow().is_empty());
+                assert_eq!(
+                    domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Capture
+                );
+                assert!(!app.context.debug_outlines_enabled());
+            }
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        }
     }
 
     #[test]
@@ -14472,7 +14626,7 @@ pub(crate) mod app_root_overlay_input_tests {
         };
         for (captured, physical) in [(false, true), (true, false), (true, true)] {
             let (mut app, mut tree, mut router, mut state, root, owner, trace) =
-                physical_response_fixture_with_policy(physical);
+                physical_response_fixture_with_policy(physical, AppContext::new(Theme::dark()));
             let mut text = FontManagerTextEngine::new();
             let mut fusion = InputFusion::new();
             let normal = crate::runtime::actions::ActionId(900);
@@ -15144,7 +15298,7 @@ pub(crate) mod app_root_overlay_input_tests {
         };
         for physical in [false, true] {
             let (mut app, mut tree, mut router, mut state, root, owner, trace) =
-                physical_response_fixture_with_policy(physical);
+                physical_response_fixture_with_policy(physical, AppContext::new(Theme::dark()));
             let mut fusion = InputFusion::new();
             let mut text = FontManagerTextEngine::new();
             assert!(router.handle_engine_action(
@@ -16357,6 +16511,7 @@ mod app_signal_tests {
 pub struct AppConfig {
     /// Application input policy; keyboard navigation and Capture remain the default.
     pub ui_interaction_policy: crate::core::event::UiInteractionPolicy,
+    developer_shortcuts_enabled: bool,
     /// App-local logical UI scale, independent of the OS device pixel ratio.
     pub ui_scale: UiScale,
     /// Immutable application faces admitted before the first Screen is measured.
@@ -16407,6 +16562,7 @@ impl Default for AppConfig {
         Self {
             title: "Halcyon App".to_string(),
             ui_interaction_policy: crate::core::event::UiInteractionPolicy::default(),
+            developer_shortcuts_enabled: true,
             ui_scale: UiScale::ONE,
             font_assets: Vec::new(),
             width: 800.0,
@@ -16456,6 +16612,14 @@ impl AppConfig {
         policy: crate::core::event::UiInteractionPolicy,
     ) -> Self {
         self.ui_interaction_policy = policy;
+        self
+    }
+
+    /// Set whether F9 exports a blueprint snapshot and F12 toggles widget outlines.
+    /// Both developer shortcuts are enabled by default.
+    /// When disabled, those keys follow the app's ordinary input routing.
+    pub fn with_developer_shortcuts_enabled(mut self, enabled: bool) -> Self {
+        self.developer_shortcuts_enabled = enabled;
         self
     }
 
@@ -18374,6 +18538,15 @@ fn capture_tree_snapshot(tree: &WidgetTree) -> TreeSnapshot {
     TreeSnapshot { widgets }
 }
 
+fn write_blueprint_shortcut_snapshot(snapshot: &TreeSnapshot) {
+    let json = serde_json::to_string_pretty(snapshot).unwrap_or_default();
+    let filename = format!("blueprint_{}.json", chrono::Utc::now().format("%Y%m%d_%H%M%S"));
+    match std::fs::write(&filename, &json) {
+        Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
+        Err(e) => eprintln!("[F9] Export failed: {}", e),
+    }
+}
+
 fn compute_tree_diff(pre: &TreeSnapshot, post: &TreeSnapshot) -> TreeDiff {
     let mut added: Vec<WidgetSnapshot> = Vec::new();
     let mut removed: Vec<WidgetSnapshot> = Vec::new();
@@ -18721,7 +18894,7 @@ impl App {
         // Set up AppRoot with proper Screen infrastructure
         let mut gpu = renderer.gpu_resources();
         gpu.scale_factor = scale_factor;
-        let mut app_context = AppContext::new(theme.clone());
+        let mut app_context = AppContext::from_config(&self.config);
         app_context.ui_waker = Some(ui_waker);
         app_context.ui_scale = UiScaleState::initial(self.config.ui_scale);
         app_context.ui_scale_runtime = true;
@@ -19822,30 +19995,16 @@ impl App {
                                 }
                             }
 
-                            // SPEC-HAL-319: F9 — Export BlueprintSnapshot to disk.
-                            if let FusedInputEvent::KeyDown { key_code, .. } = &event {
-                                if *key_code == crate::core::event::KeyCode::F9 {
-                                    if interaction_domains.should_route_event(&event) {
-                                        if let Some(state) = interaction_domains.resolve_window_mut(event.window_id()) {
-                                            event_router.interrupt_physical_keyboard_capture(
-                                                &mut widget_tree, state,
-                                                crate::core::event::KeyboardCaptureInterruption {
-                                                    reason: crate::core::event::KeyboardCaptureInterruptionReason::AppConsumed,
-                                                    key: event.key_event(),
-                                                }, renderer.text_engine_mut());
-                                        }
-                                    }
-                                    eprintln!("[F9] Exporting BlueprintSnapshot...");
-                                    let snapshot = capture_tree_snapshot(&widget_tree);
-                                    let json = serde_json::to_string_pretty(&snapshot).unwrap_or_default();
-                                    let filename = format!("blueprint_{}.json", chrono::Utc::now().format("%Y%m%d_%H%M%S"));
-                                    match std::fs::write(&filename, &json) {
-                                        Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
-                                        Err(e) => eprintln!("[F9] Export failed: {}", e),
-                                    }
-                                    qualified.finish_delivery(true);
-                                    continue; // Consume the event — don't route F9 to widgets
-                                }
+                            if let Some(snapshot) = app_root.capture_blueprint_shortcut(
+                                &event,
+                                &mut widget_tree,
+                                &mut interaction_domains,
+                                &mut event_router,
+                                renderer.text_engine_mut(),
+                            ) {
+                                write_blueprint_shortcut_snapshot(&snapshot);
+                                qualified.finish_delivery(true);
+                                continue;
                             }
 
                             // SPEC-HAL-151: Active-window gate - drop events from non-active windows
