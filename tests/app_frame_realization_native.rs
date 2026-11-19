@@ -54,6 +54,25 @@ mod selection_outline_example;
 
 const PROBE_TITLE: &str = "Frame realization public API proof";
 
+#[cfg(target_os = "macos")]
+fn owned_native_window(title: &str) -> objc2::rc::Retained<objc2_app_kit::NSWindow> {
+    let mtm = objc2_foundation::MainThreadMarker::new().expect("native proof main thread");
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    let windows = app.windows();
+    let mut matching = windows
+        .iter_retained()
+        .filter(|window| window.title().to_string() == title);
+    let window = matching.next().expect("this proof's native window");
+    assert!(matching.next().is_none(), "ambiguous native proof window");
+    window
+}
+
+#[cfg(all(target_os = "macos", feature = "test-harness"))]
+fn resize_native_proof_window(title: &str, width: f32, height: f32) {
+    owned_native_window(title)
+        .setContentSize(objc2_foundation::NSSize::new(f64::from(width), f64::from(height)));
+}
+
 #[derive(Default)]
 struct ProbeState {
     requested: u8,
@@ -3015,7 +3034,6 @@ mod spatial_hud_native {
 #[cfg(all(target_os = "macos", feature = "test-harness"))]
 mod native_resize {
     use super::*;
-    use halcyon::core::agent::{AgentAction, AgentActionSender};
     use halcyon::core::layout::{EdgeInsets, FlexParams};
     use halcyon::prelude::{FixedSpacer, Flex, Label};
     use halcyon::three_d::{
@@ -3130,7 +3148,6 @@ mod native_resize {
     struct PlotResizeProbe {
         placeholder: Label,
         observer: AppFrameObserver,
-        actions: AgentActionSender,
         wake: Arc<Mutex<ResizeWake>>,
         armed: Arc<AtomicBool>,
         entered: Arc<AtomicBool>,
@@ -3233,13 +3250,7 @@ mod native_resize {
             assert_eq!(surface, initial_surface);
             if !self.requested && self.entered.load(Ordering::Acquire) {
                 self.requested = true;
-                self.actions
-                    .send(AgentAction::SetWindowSize {
-                        width: 680.0,
-                        height: 300.0,
-                    })
-                    .unwrap();
-                cx.app.ui_waker().unwrap().wake().unwrap();
+                resize_native_proof_window("Plot native resize proof", 680.0, 300.0);
             }
             if !self.requested || size == initial_size || sequence <= warm {
                 return;
@@ -3281,13 +3292,11 @@ mod native_resize {
         let (config, observer) = AppConfig::new("Plot native resize proof")
             .with_size(640.0, 300.0)
             .with_frame_realization_observer();
-        let (config, _events, actions) = config.with_agent_channel();
         let (release, receiver) = crossbeam_channel::bounded(1);
         let done = Arc::new(AtomicBool::new(false));
         App::new(config).run(PlotResizeProbe {
             placeholder: Label::new(""),
             observer,
-            actions,
             wake,
             armed: Arc::new(AtomicBool::new(false)),
             entered: Arc::new(AtomicBool::new(false)),
@@ -3313,7 +3322,6 @@ mod native_resize {
         mode: String,
         samples: u32,
         observer: AppFrameObserver,
-        actions: AgentActionSender,
         wake: Arc<Mutex<ResizeWake>>,
         step: usize,
         pending: Option<((u32, u32), (u32, u32), Instant)>,
@@ -3633,7 +3641,7 @@ mod native_resize {
             }
             let Some(&next) = SIZES.get(self.step) else {
                 println!(
-                    "resize_observation_complete mode={} N{}; programmatic winit resize; physical drag/scanout unobserved",
+                    "resize_observation_complete mode={} N{}; programmatic AppKit resize; physical drag/scanout unobserved",
                     self.mode, self.samples
                 );
                 self.done.store(true, Ordering::Release);
@@ -3666,28 +3674,18 @@ mod native_resize {
             self.pending = Some((next_window, next, start));
             if self.mode == "text" && next == (2048, 1536) {
                 for height in [1420, 1472, 1512] {
-                    self.actions
-                        .send(AgentAction::SetWindowSize {
-                            width: next_window.0 as f32 / dpr,
-                            height: height as f32 / dpr,
-                        })
-                        .unwrap();
+                    resize_native_proof_window(
+                        "HAL native resize diagnostic",
+                        next_window.0 as f32 / dpr,
+                        height as f32 / dpr,
+                    );
                 }
             }
-            self.actions
-                .send(AgentAction::SetWindowSize {
-                    width: next_window.0 as f32 / dpr,
-                    height: next_window.1 as f32 / dpr,
-                })
-                .unwrap();
-            self.wake
-                .lock()
-                .unwrap()
-                .wake
-                .as_ref()
-                .unwrap()
-                .wake()
-                .unwrap();
+            resize_native_proof_window(
+                "HAL native resize diagnostic",
+                next_window.0 as f32 / dpr,
+                next_window.1 as f32 / dpr,
+            );
             println!(
                 "resize_request mode={} window={next_window:?} render={next:?} at_us={}",
                 self.mode,
@@ -3732,14 +3730,12 @@ mod native_resize {
         let (config, observer) = AppConfig::new("HAL native resize diagnostic")
             .with_size(size.0, size.1)
             .with_frame_realization_observer();
-        let (config, _events, actions) = config.with_agent_channel();
         let done = Arc::new(AtomicBool::new(false));
         App::new(config).run(Probe {
             content,
             mode: mode.into(),
             samples: samples.value(),
             observer,
-            actions,
             wake,
             step: 0,
             pending: None,
@@ -3762,7 +3758,6 @@ mod native_resize {
 #[cfg(all(target_os = "macos", feature = "test-harness"))]
 mod native_layout_transition_pacer {
     use super::*;
-    use halcyon::core::agent::{AgentAction, AgentActionSender};
     use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
     use halcyon::prelude::{Button, FixedSpacer, Flex, Label};
     use std::collections::BTreeMap;
@@ -3770,6 +3765,7 @@ mod native_layout_transition_pacer {
     use tracing_subscriber::{Layer, filter::filter_fn, prelude::*};
 
     const TARGET: &str = "halcyon::native_layout_transition_pacer";
+    const WINDOW_TITLE: &str = "HAL078 passive native pacer proof";
     const LIMIT: usize = 512;
     const QUIET: Duration = Duration::from_millis(300);
 
@@ -3826,9 +3822,25 @@ mod native_layout_transition_pacer {
         }
     }
 
+    enum FixtureChange {
+        ExpandSpacer,
+        Resize(f32, f32),
+    }
+
+    fn request_change(
+        changes: &crossbeam_channel::Sender<FixtureChange>,
+        wake: &UiWakeHandle,
+        change: FixtureChange,
+    ) -> Result<(), String> {
+        changes.try_send(change).map_err(|error| error.to_string())?;
+        wake.wake().map_err(|error| format!("{error:?}"))
+    }
+
     struct Probe {
         placeholder: Label,
         setup: Option<std::sync::mpsc::SyncSender<UiWakeHandle>>,
+        changes: crossbeam_channel::Receiver<FixtureChange>,
+        spacer: Option<NodeId>,
         exit: Arc<AtomicBool>,
         stale: bool,
     }
@@ -3852,6 +3864,7 @@ mod native_layout_transition_pacer {
                 host_type = cx.tree.node(host).unwrap().widget().debug_type_name());
             let spacer = cx.tree.add_child(root, Box::new(FixedSpacer::vertical(1.0)), None, 0);
             if self.stale {
+                self.spacer = Some(spacer);
                 cx.tree.set_flex(spacer, FlexParams::fixed(144.0));
                 let button = cx.tree.add_child(root, Box::new(Button::with_text("Action").with_enabled(false)), None, 1);
                 cx.tree.set_flex(button, FlexParams::fixed(32.0));
@@ -3865,7 +3878,21 @@ mod native_layout_transition_pacer {
             &mut self.placeholder
         }
         fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-            if self.exit.load(Ordering::Acquire) { cx.app.request_exit(); }
+            if self.exit.load(Ordering::Acquire) {
+                cx.app.request_exit();
+                return;
+            }
+            if let Ok(change) = self.changes.try_recv() {
+                match change {
+                    FixtureChange::ExpandSpacer => cx.tree.as_deref_mut().unwrap().set_flex(
+                        self.spacer.expect("mounted stale-projection spacer"),
+                        FlexParams::fixed(216.0),
+                    ),
+                    FixtureChange::Resize(width, height) => {
+                        resize_native_proof_window(WINDOW_TITLE, width, height);
+                    }
+                }
+            }
         }
     }
 
@@ -3997,14 +4024,12 @@ mod native_layout_transition_pacer {
 
     fn prove_stale(
         receiver: &crossbeam_channel::Receiver<Record>, records: &mut Vec<Record>,
-        deadline: Instant, actions: &AgentActionSender, wake: &UiWakeHandle, baseline: u64,
+        deadline: Instant, changes: &crossbeam_channel::Sender<FixtureChange>,
+        wake: &UiWakeHandle, baseline: u64,
     ) -> Result<String, String> {
         let mount = records.iter().find(|r| r.is("event", "stale_mount")).ok_or("missing mounted Button")?;
-        let density = mount.number("density_owner");
         let button = mount.number("button_owner");
-        actions.send(AgentAction::ConfigureWidget { widget_id: density,
-            config: serde_json::json!({"basis":216.0,"grow":0.0,"shrink":0.0}) }).map_err(|e| e.to_string())?;
-        wake.wake().map_err(|e| format!("{e:?}"))?;
+        request_change(changes, wake, FixtureChange::ExpandSpacer)?;
         receive_until_ready(receiver, records, deadline, |rows| rows.iter().any(|m|
             m.is("event", "member") && m.is("phase", "postbuild") && m.number("owner") == button
                 && m.is("status", "Active") && m.number("attempt_sequence") > baseline
@@ -4017,8 +4042,7 @@ mod native_layout_transition_pacer {
         if primed.decimal("to_y") - primed.decimal("from_y") != 72.0 {
             return Err(format!("density did not prime actual 16-to-24 row-height geometry: {primed:?}"));
         }
-        actions.send(AgentAction::SetWindowSize { width:480.0, height:400.0 }).map_err(|e| e.to_string())?;
-        wake.wake().map_err(|e| format!("{e:?}"))?;
+        request_change(changes, wake, FixtureChange::Resize(480.0, 400.0))?;
         receive_until_ready(receiver, records, deadline, |rows| rows.iter().any(|m|
             m.is("event", "member") && m.is("phase", "postbuild") && m.number("owner") == button
                 && m.number("handle") == handle && m.number("attempt_sequence") > prime_sequence
@@ -4054,8 +4078,7 @@ mod native_layout_transition_pacer {
             || !retired.is("disposition", "Cancelled") || !retired.is("cancelled_visible", "true")
             || retired.number("previous_generation") == 0
         { return Err(format!("original native retirement did not authenticate legal Active->Cancelled: {retired:?}")); }
-        actions.send(AgentAction::SetWindowSize { width:640.0, height:480.0 }).map_err(|e| e.to_string())?;
-        wake.wake().map_err(|e| format!("{e:?}"))?;
+        request_change(changes, wake, FixtureChange::Resize(640.0, 480.0))?;
         receive_until_quiet(receiver, records, deadline, |rows| {
             rows.iter().rev().find(|r| r.is("event", "frame")).is_some_and(|r|
                 r.number("attempt_sequence") > sequence && r.is("timeline_active", "false")
@@ -4100,10 +4123,10 @@ mod native_layout_transition_pacer {
         let _subscriber = tracing::subscriber::set_default(subscriber);
         let (setup, ready) = std::sync::mpsc::sync_channel::<UiWakeHandle>(1);
         let exit = Arc::new(AtomicBool::new(false));
-        let (config, _observer) = AppConfig::new("HAL078 passive native pacer proof")
+        let (config, _observer) = AppConfig::new(WINDOW_TITLE)
             .with_size(if stale { 640.0 } else { 320.0 }, if stale { 480.0 } else { 180.0 })
             .with_frame_realization_observer();
-        let (config, _events, actions): (_, _, AgentActionSender) = config.with_agent_channel();
+        let (changes, stimulus_rx) = crossbeam_channel::bounded(1);
         let quit = exit.clone();
         let worker = std::thread::spawn(move || {
             let wake = ready.recv_timeout(Duration::from_secs(20)).expect("native App startup");
@@ -4118,13 +4141,12 @@ mod native_layout_transition_pacer {
                 })?;
                 let baseline = records.iter().rev().find(|r| r.is("event", "frame")).unwrap().number("attempt_sequence");
                 if stale {
-                    let evidence = prove_stale(&receiver, &mut records, deadline, &actions, &wake, baseline)?;
+                    let evidence = prove_stale(&receiver, &mut records, deadline, &changes, &wake, baseline)?;
                     if lost.load(Ordering::Acquire) { return Err("passive native trace overflow/disconnect".into()); }
                     return Ok(evidence);
                 }
-                println!("hal078_native: startup settled at attempt {baseline}; one SetWindowSize 320x180 -> 480x240");
-                actions.send(AgentAction::SetWindowSize { width: 480.0, height: 240.0 }).map_err(|e| e.to_string())?;
-                wake.wake().map_err(|e| format!("{e:?}"))?;
+                println!("hal078_native: startup settled at attempt {baseline}; one native resize 320x180 -> 480x240");
+                request_change(&changes, &wake, FixtureChange::Resize(480.0, 240.0))?;
                 receive_until_quiet(&receiver, &mut records, deadline, |rows|
                     rows.iter().any(|r| r.is("event", "member") && r.is("status", "Completed"))
                         && rows.iter().rev().find(|r| r.is("event", "frame")).is_some_and(|r|
@@ -4143,7 +4165,14 @@ mod native_layout_transition_pacer {
         let previous_hook = halcyon::core::layout_transition::get_denial_telemetry_hook();
         #[cfg(debug_assertions)]
         if stale { halcyon::core::layout_transition::set_denial_telemetry_hook(Some(denial_trace)); }
-        App::new(config).run(Probe { placeholder: Label::new(""), setup: Some(setup), exit, stale });
+        App::new(config).run(Probe {
+            placeholder: Label::new(""),
+            setup: Some(setup),
+            changes: stimulus_rx,
+            spacer: None,
+            exit,
+            stale,
+        });
         #[cfg(debug_assertions)]
         halcyon::core::layout_transition::set_denial_telemetry_hook(previous_hook);
         let result = worker.join().expect("native proof controller").expect("HAL078 native pacer proof");

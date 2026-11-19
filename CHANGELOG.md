@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Breaking — legacy Agentic UI API retired** — Removed the agent channels, WebSocket server, Tower, UI MCP bridge, declarative widget factory, assembly protocol and associated tools. The local F9 snapshot reads widget annotations through `WidgetTree::set_diagnostic_hint`.
+
 - **ScrollArea scrollbar reveal** — Opt into fully hidden idle scrollbars that reappear on scrolling or rail proximity and fade out after inactivity.
 
 - **ComboBox popup scrollbar tuning** — Set per-instance AutoHide hold and fade durations and independent theme-relative track, normal thumb, and hovered or pressed thumb opacities.

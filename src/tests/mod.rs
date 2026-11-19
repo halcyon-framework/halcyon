@@ -50,7 +50,63 @@
 #![allow(deprecated, unused_imports, unused_mut, unused_variables)]
 
 pub(crate) mod _support;
-mod agent_server_profile;
+
+#[test]
+fn ordinary_build_excludes_retired_agentic_api() {
+    for source in [include_str!("../lib.rs"), include_str!("../core/mod.rs")] {
+        for module in ["mod agent;", "mod agent_client;", "mod agent_server;"] {
+            assert!(!source.contains(module), "retired module: {module}");
+        }
+    }
+
+    let app = include_str!("../core/app.rs");
+    for entry in [
+        "with_agent_",
+        "with_development_agent_server",
+        "with_tower",
+        "agent_action_rx",
+        "start_agent_server",
+        "convert_agent_action",
+        "process_agent_query",
+        "PendingComposition",
+        "widget_factory::",
+        "AgentEventKind",
+    ] {
+        assert!(!app.contains(entry), "retired App entry: {entry}");
+    }
+    let router = include_str!("../core/event_router.rs");
+    assert!(!router.contains("set_agent_tx") && !router.contains("AgentEventKind"));
+
+    let manifest = include_str!("../../Cargo.toml");
+    for target in ["mcp-bridge", "tower-ctl", "wireframe", "playground", "agent_control"] {
+        assert!(!manifest.contains(&format!(r#"name = "{target}""#)));
+    }
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for path in [
+        "src/core/agent.rs",
+        "src/core/agent_client.rs",
+        "src/core/agent_server.rs",
+        "src/agent/mod.rs",
+        "src/agent/widget_factory.rs",
+        "src/bin/agent_control.rs",
+        "src/bin/mcp_bridge.rs",
+        "src/bin/tower_ctl.rs",
+        "src/bin/wireframe.rs",
+        "src/bin/playground.rs",
+        "examples/agent.rs",
+        "examples/agent_lm_bridge.rs",
+        "examples/agent_query.rs",
+        "examples/agent_test_client.rs",
+        "examples/compose_dashboard.rs",
+        "examples/compose_settings.rs",
+        "examples/designer.rs",
+        "examples/tower_embedded.rs",
+        "examples/wireframe.rs",
+    ] {
+        assert!(!root.join(path).exists(), "retired source or target: {path}");
+    }
+}
 mod authority_probe;
 mod authority_probe_engine;
 mod authority_projection;

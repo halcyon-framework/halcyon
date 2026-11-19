@@ -2,7 +2,6 @@
 
 use super::*;
 use glam::{DQuat, DVec3};
-use halcyon::core::agent::{AgentEventKind, AgentEventReceiver};
 use halcyon::three_d::{self, *};
 use halcyon::utils::id::TreeWidgetId;
 use halcyon::widgets::screen_host::ScreenHost;
@@ -143,7 +142,6 @@ struct FloorScreen {
     scene: Option<PbrScene3D>,
     viewport: Option<TreeWidgetId>,
     observer: AppFrameObserver,
-    events: AgentEventReceiver,
     samples: SampleCount3D,
     step: Step,
     armed_initial_observation: bool,
@@ -292,17 +290,6 @@ impl Screen for FloorScreen {
 
         let output = receipt.surface(surface).unwrap();
         assert_eq!(output.visible_spatial_hud_pairs_for_test_harness(), None);
-        let frame_wall = self
-            .events
-            .try_iter()
-            .filter_map(|event| match event.kind {
-                AgentEventKind::FrameRendered {
-                    frame_number,
-                    duration_us,
-                } => Some((frame_number, duration_us)),
-                _ => None,
-            })
-            .last();
         let timing = viewport.pbr_timing_for_test().unwrap();
         let unchanged = self.step == Step::Identical;
         assert_eq!(
@@ -323,7 +310,6 @@ impl Screen for FloorScreen {
         if output.submitted() {
             assert_eq!(receipt.compile_outcome(), &AppFrameCompileOutcome::Compiled);
             assert!(output.output_produced() && output.presented_called());
-            assert!(frame_wall.is_some(), "no matching App frame timing");
             assert!(output.text_realization().unwrap().outcome().is_complete());
             assert_eq!(output.ordinary_draw_counts_for_test_harness(), (1, 0, 2));
         } else {
@@ -333,7 +319,6 @@ impl Screen for FloorScreen {
                 &AppFrameCompileOutcome::SceneUnchanged
             );
             assert!(!(output.output_produced() || output.presented_called()));
-            assert!(frame_wall.is_none());
         }
         if unchanged {
             assert!(!timing.complete);
@@ -362,7 +347,7 @@ impl Screen for FloorScreen {
         let p = u64::from(extent.width) * u64::from(extent.height);
         let attachments = p * (20 * u64::from(self.samples.value()) + 16);
         println!(
-            "arch_floor_frame N{} {:?} attempt={} source={:?} direct={:?} structure={:?} model={:?} serial={} view={} key={key:?} scale={} app_frame=(number,cpu_wall_us){frame_wall:?} request_to_observer_us={} hdr_attachment_payload={attachments} logical_r025_pool_each=54525952 resources={resources:?} compile={:?} output={} submitted={} presented_called={}",
+            "arch_floor_frame N{} {:?} attempt={} source={:?} direct={:?} structure={:?} model={:?} serial={} view={} key={key:?} scale={} request_to_observer_us={} hdr_attachment_payload={attachments} logical_r025_pool_each=54525952 resources={resources:?} compile={:?} output={} submitted={} presented_called={}",
             self.samples.value(),
             self.step,
             attempt.sequence(),
@@ -604,7 +589,6 @@ pub(super) fn run(samples: SampleCount3D) {
     let (config, observer) = AppConfig::new("Open floor PBR baseline")
         .with_size(960.0, 540.0)
         .with_frame_realization_observer();
-    let (config, events, _actions) = config.with_agent_channel();
     let done = Arc::new(AtomicBool::new(false));
     App::new(config).run(FloorScreen {
         host: ScreenHost::new(),
@@ -613,7 +597,6 @@ pub(super) fn run(samples: SampleCount3D) {
         scene: None,
         viewport: None,
         observer,
-        events,
         samples,
         step: Step::Cold,
         armed_initial_observation: false,

@@ -239,8 +239,6 @@ pub struct EventRouter {
     /// SPEC-HAL-268: Sticky cursor-hidden state for proximity scroll.
     /// When true, cursor stays hidden across events that don't explicitly request a cursor.
     pub(crate) cursor_hidden_sticky: bool,
-    /// SPEC-HAL-317: Optional sender for agent event observation.
-    agent_tx: Option<crate::core::agent::AgentEventSender>,
     /// SPEC-HAL-326 §12.x INV-F9: One-shot side channel for directional
     /// focus entry. Set by `request_focus_for_widget_directional` before
     /// the focus mutation; consumed (taken) by `request_focus_for_widget`
@@ -274,8 +272,6 @@ impl EventRouter {
             ctrl_double_tap: CtrlDoubleTapState::Idle,
             // SPEC-HAL-268: Cursor not hidden initially
             cursor_hidden_sticky: false,
-            // SPEC-HAL-317: No agent attached initially
-            agent_tx: None,
             // SPEC-HAL-326 §12.x INV-F9: No pending directional entry tag
             pending_focus_entry_direction: None,
             relative_window_facts: Cell::new(None),
@@ -553,10 +549,6 @@ impl EventRouter {
             }
         }
         cancelled
-    }
-
-    pub fn set_agent_tx(&mut self, tx: Option<crate::core::agent::AgentEventSender>) {
-        self.agent_tx = tx;
     }
 
     // =========================================================================
@@ -3750,17 +3742,6 @@ impl EventRouter {
                 self.last_projected_hit = None;
             }
         }
-
-        // SPEC-HAL-317: Emit agent focus-change event
-        if let Some(ref tx) = self.agent_tx {
-            crate::core::agent::emit(
-                tx,
-                crate::core::agent::AgentEventKind::FocusChanged {
-                    old: old_focus.map(|id| id.0 as u64),
-                    new: new_focus.map(|id| id.0 as u64),
-                },
-            );
-        }
     }
 
     /// SPEC-HAL-326 §12.x INV-F9: Directional variant of
@@ -3772,7 +3753,7 @@ impl EventRouter {
     ///
     /// Identical to `request_focus_for_widget` in every other respect:
     /// fires `on_blur` on the old focus, fires `on_focus` on the new
-    /// focus, manages scroll reveal, emits agent events.
+    /// focus and manages scroll reveal.
     pub fn request_focus_for_widget_directional(
         &mut self,
         tree: &mut WidgetTree,

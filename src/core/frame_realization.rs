@@ -695,11 +695,9 @@ mod tests {
     fn frame_realization_opt_in_starts_without_a_receipt() {
         let context = AppContext::new(Theme::default());
         assert!(context.frame_realization_observer().is_none());
-        let (config, observer) = AppConfig::default().with_frame_realization_observer();
+        let (_, observer) = AppConfig::default().with_frame_realization_observer();
         assert!(observer.latest().is_none());
         assert!(observer.clone().latest().is_none());
-        assert!(config.agent_tx.is_none());
-        assert!(config.agent_action_rx.is_none());
     }
 
     #[test]

@@ -1,10 +1,38 @@
 //! HAL360 §7: ordinary same-surface input continues beside uncovered text.
 use super::*;
-use halcyon::core::agent::AgentAction;
 use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
 use halcyon::prelude::{Flex, Label, TextBlock, TextField};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_foundation::{NSPoint, NSString};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tracing_subscriber::{Layer, filter::filter_fn, prelude::*};
+
+const WINDOW_TITLE: &str = "HAL360 missing-cluster native proof";
+
+fn post_test_keystroke() {
+    let window = owned_native_window(WINDOW_TITLE);
+    let text = NSString::from_str("x");
+    const ANSI_X: u16 = 0x07;
+    // AppKit queues the key pair for this process's proof window.
+    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+        let event = unsafe {
+            NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                kind,
+                NSPoint::new(0.0, 0.0),
+                NSEventModifierFlags::empty(),
+                0.0,
+                window.windowNumber(),
+                None,
+                &text,
+                &text,
+                false,
+                ANSI_X,
+            )
+            .expect("native proof key event")
+        };
+        unsafe { window.postEvent_atStart(&event, false) };
+    }
+}
 
 struct AdapterWitness(Arc<AtomicBool>);
 impl<S: tracing::Subscriber> Layer<S> for AdapterWitness {
@@ -50,6 +78,7 @@ struct Proof {
     placeholder: Label,
     setup: Option<std::sync::mpsc::SyncSender<UiWakeHandle>>,
     changed: std::sync::mpsc::SyncSender<String>,
+    type_requested: Arc<AtomicBool>,
     exit: Arc<AtomicBool>,
 }
 
@@ -94,6 +123,8 @@ impl Screen for Proof {
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         if self.exit.load(Ordering::Acquire) {
             cx.app.request_exit();
+        } else if self.type_requested.swap(false, Ordering::AcqRel) {
+            post_test_keystroke();
         }
     }
 }
@@ -138,23 +169,20 @@ pub(super) fn run() {
             filter_fn(|m| m.target() == "halcyon::native_layout_transition_pacer"),
         ));
     let _subscriber = tracing::subscriber::set_default(subscriber);
-    let (config, observer) = AppConfig::new("HAL360 missing-cluster native proof")
+    let (config, observer) = AppConfig::new(WINDOW_TITLE)
         .with_size(520.0, 180.0)
         .with_frame_realization_observer();
-    let (config, _events, actions) = config.with_agent_channel();
     let (setup, ready) = std::sync::mpsc::sync_channel::<UiWakeHandle>(1);
     let (changed, edits) = std::sync::mpsc::sync_channel(4);
     let exit = Arc::new(AtomicBool::new(false));
     let stop = exit.clone();
+    let type_requested = Arc::new(AtomicBool::new(false));
+    let request_type = type_requested.clone();
     let controller = std::thread::spawn(move || {
         let wake = ready.recv_timeout(Duration::from_secs(20)).unwrap();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let baseline = wait_output(&observer, 0, Instant::now() + Duration::from_secs(20));
-            actions
-                .send(AgentAction::TypeText {
-                    text: "x".to_owned(),
-                })
-                .unwrap();
+            request_type.store(true, Ordering::Release);
             wake.wake().unwrap();
             assert_eq!(edits.recv_timeout(Duration::from_secs(20)).unwrap(), "x");
             let next = wait_output(
@@ -176,6 +204,7 @@ pub(super) fn run() {
         placeholder: Label::new(""),
         setup: Some(setup),
         changed,
+        type_requested,
         exit,
     });
     controller.join().unwrap().unwrap();

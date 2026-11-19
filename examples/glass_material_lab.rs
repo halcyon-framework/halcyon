@@ -1596,7 +1596,7 @@ impl Screen for Lab {
             let tab = i16::try_from(index + 5).expect("finite control table fits tab order");
             let node = cx.tree.add_child(col, Box::new(slider), None, tab);
             cx.tree
-                .set_agent_hint(node, format!("Glass material {}", control.key));
+                .set_diagnostic_hint(node, format!("Glass material {}", control.key));
         }
         let area = add_scroll(cx, root, 1);
         cx.tree.set_flex(area, FlexParams::flexible(1.0));

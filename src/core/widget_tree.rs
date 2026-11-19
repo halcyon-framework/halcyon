@@ -373,10 +373,8 @@ pub struct WidgetNode {
     /// Determines whether children can paint outside the node's layout rect.
     /// Stage 1: Always initialized to Visible; per-widget overrides come in later stages.
     pub overflow: OverflowMode,
-    /// SPEC-HAL-317: Semantic hint for AI agents.
-    /// Set by the context owner (Screen, form builder) to describe
-    /// what this widget means in context. Empty = no hint.
-    pub agent_hint: String,
+    /// Optional context included in the local F9 tree snapshot.
+    pub diagnostic_hint: String,
     /// SPEC-HAL-088: Computed viewport rect for this node.
     /// After layout, this equals `absolute_rect`. Stage 2 will implement
     /// ancestor-intersection logic to compute the true visible region.
@@ -483,7 +481,7 @@ impl WidgetNode {
             layout_scroll_offset: None,
             // SPEC-HAL-088 Stage 1: Initialize overflow and viewport
             overflow: OverflowMode::Visible, // Default: children can paint outside
-            agent_hint: String::new(),
+            diagnostic_hint: String::new(),
             viewport: RectF::zero(), // Updated during compute_absolute_paint_rects
             // DEBUG: Initialize layout_epoch to 0 (never laid out)
             #[cfg(debug_assertions)]
@@ -2799,12 +2797,11 @@ impl WidgetTree {
         self.node(node_id).map(|n| n.flex).unwrap_or_default()
     }
 
-    /// SPEC-HAL-317: Set semantic hint for AI agents on a node.
-    /// Called by Screen builders to annotate widgets with contextual meaning.
-    pub fn set_agent_hint(&mut self, node_id: NodeId, hint: impl Into<String>) {
+    /// Annotate a mounted node for the local F9 tree snapshot.
+    pub fn set_diagnostic_hint(&mut self, node_id: NodeId, hint: impl Into<String>) {
         if let Some(node) = self.nodes.get_mut(node_id.0) {
             if let Some(node) = node.as_mut() {
-                node.agent_hint = hint.into();
+                node.diagnostic_hint = hint.into();
             }
         }
     }

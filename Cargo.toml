@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.262.0-beta"
+version = "0.263.0-beta"
 edition = "2024"
 
 [features]
@@ -30,10 +30,6 @@ chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 web-time = "=1.1.0"
 pulldown-cmark = { version = "=0.13.4", default-features = false }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tungstenite = "0.26"
-ureq = { version = "3", features = ["json"] }
 
 [target.'cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))'.dependencies]
 arboard = "3.4"
@@ -75,22 +71,6 @@ objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSMenu", "NSM
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios")), not(target_arch = "wasm32")))'.dependencies]
 freetype-rs = "0.38.0"
-
-[[bin]]
-name = "tower-ctl"
-path = "src/bin/tower_ctl.rs"
-
-[[bin]]
-name = "mcp-bridge"
-path = "src/bin/mcp_bridge.rs"
-
-[[bin]]
-name = "wireframe"
-path = "src/bin/wireframe.rs"
-
-[[bin]]
-name = "playground"
-path = "src/bin/playground.rs"
 
 [[test]]
 name = "app_frame_realization_native"

@@ -9,7 +9,6 @@ compile_error!(
     "Halcyon browser transport requires non-atomic WASM; shared-memory WebGPU is not admitted"
 );
 
-pub mod agent;
 pub mod compositor;
 pub mod core;
 pub mod editing;
