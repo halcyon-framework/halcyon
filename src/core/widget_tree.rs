@@ -3538,9 +3538,33 @@ impl WidgetTree {
             .find_map(|entry| self.qualified_combo_popup(entry))
     }
 
-    fn current_overlay_hit_region(&self, entry: &OverlayHitEntry) -> Option<OverlayHitRegion> {
-        (entry.combo_popup.is_none() || self.qualified_combo_popup(entry).is_some())
-            .then_some(entry.region)
+    fn current_overlay_hit_region(
+        &self,
+        entry: &OverlayHitEntry,
+        point: Point,
+    ) -> Option<OverlayHitRegion> {
+        let mut region = entry.region;
+        if entry.combo_popup.is_some() {
+            return self.qualified_combo_popup(entry).map(|_| region);
+        }
+        if let Some(owner) = self.find_node_by_widget_id(region.widget_id)
+            && let Some(node) = self.node(owner)
+            && let Some(area) = node.widget.as_any().downcast_ref::<ScrollArea>()
+            && area.auto_hides_scrollbars()
+        {
+            if !area.scrollbar_overlay_visible() || region.owner_abs_rect != node.absolute_paint_rect {
+                return None;
+            }
+            // Retained scrollbar geometry stays in the same space as its
+            // scene fragment. Apply the current ancestor scroll and clip at hit time.
+            let (x, y) = self.cumulative_scroll_offset(owner);
+            region.abs_rect = region.abs_rect.translate(-x, -y);
+            region.owner_abs_rect = region.owner_abs_rect.translate(-x, -y);
+            if region.abs_rect.contains(point) && self.hit_test_candidate(owner, point).is_none() {
+                return None;
+            }
+        }
+        Some(region)
     }
 
     /// A clean fragment can be reused only while the overlay's placement basis
@@ -3569,7 +3593,7 @@ impl WidgetTree {
         // Follow the same order as overlay hit testing. A covering region
         // already owns this point, including an existing modal backdrop.
         for index in (0..self.overlay_hit_regions.len()).rev() {
-            let Some(region) = self.current_overlay_hit_region(&self.overlay_hit_regions[index])
+            let Some(region) = self.current_overlay_hit_region(&self.overlay_hit_regions[index], point)
             else {
                 continue;
             };
@@ -4020,13 +4044,14 @@ impl WidgetTree {
     fn hit_test_overlay(&self, x: f32, y: f32) -> Option<HitTestResult> {
         // SPEC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
         // Overlays are rendered on top and should intercept hits before content
+        let point = Point::new(x, y);
         for overlay in self
             .overlay_hit_regions
             .iter()
             .rev()
-            .filter_map(|entry| self.current_overlay_hit_region(entry))
+            .filter_map(|entry| self.current_overlay_hit_region(entry, point))
         {
-            if overlay.abs_rect.contains(Point::new(x, y)) {
+            if overlay.abs_rect.contains(point) {
                 // Local coords must be *widget-local*, not track-local
                 let local_x = x - overlay.owner_abs_rect.x;
                 let local_y = y - overlay.owner_abs_rect.y;
@@ -4084,7 +4109,7 @@ impl WidgetTree {
         result
     }
 
-    fn hit_test_candidate(&self, target: NodeId, point: Point) -> Option<HitTestResult> {
+    pub(crate) fn hit_test_candidate(&self, target: NodeId, point: Point) -> Option<HitTestResult> {
         let mut path = Vec::new();
         let mut current = Some(target);
         while let Some(id) = current {

@@ -447,4 +447,21 @@ Additionally:
 
 The invariants in this section ensure these bugs cannot recur.
 
+### 18.6 Opt-in ScrollArea scrollbar reveal
+
+`ScrollArea::with_scrollbar_reveal_policy` selects the existing presentation
+by default. `AutoHideOnScrollOrRailProximity` starts with the scrollbars
+hidden. Actual scrolling, an uncaptured pointer within a canonical overflowing
+rail's expanded hit rectangle, and scrollbar dragging reveal the scrollbar.
+Rail hover and scrollbar drag hold full opacity. After they end or scrolling
+stops, the scrollbar holds for 1.5 seconds and fades to zero over 0.3 seconds.
+
+The canonical container geometry, viewport and corner exclusions remain fixed
+through the fade. The opted-in rail uses the settled mounted allocation for
+paint and input, including when the configured viewport is narrower.
+A hidden rail may be observed for reveal. It has no overlay
+hit region and cannot intercept a press. At positive opacity the existing
+overlay publishes the rail for normal scrollbar interaction. Paint and
+retained hit projection use the same rail, ancestor scroll and clip.
+
 ---

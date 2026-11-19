@@ -34,6 +34,7 @@ use crate::core::relative_pointer_authority::{
 };
 use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
 use crate::utils::id::TreeWidgetId;
+use crate::widgets::scroll_area::ScrollArea;
 use std::cell::Cell;
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -1675,6 +1676,21 @@ impl EventRouter {
         } else {
             None
         };
+        let scrollbar_rail_point = if let Event::Pointer(pointer) = event
+            && matches!(pointer.kind, PointerEventKind::Move | PointerEventKind::Up)
+            && pointer.pointer_type != PointerType::Touch
+            && (phase == EventPhase::Target
+                || (phase == EventPhase::Capture && route_origin == PointerRouteOrigin::Regular))
+            && tree
+                .node(node_id)
+                .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
+                .is_some_and(ScrollArea::auto_hides_scrollbars)
+        {
+            tree.hit_test_candidate(node_id, Point::new(pointer.global_pos.0, pointer.global_pos.1))
+                .map(|hit| Point::new(hit.local_pos.0, hit.local_pos.1))
+        } else {
+            None
+        };
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard = self.clipboard_ptr();
         // End the complete host context and Widget borrow before child lookup.
@@ -1701,6 +1717,7 @@ impl EventRouter {
             );
             cx.set_pointer_route_origin(route_origin);
             cx.set_combo_popup_hit(combo_popup_hit);
+            cx.set_scrollbar_rail_point(scrollbar_rail_point);
             let handled = node.widget.handle_event(&mut cx, event, phase);
             (
                 handled,
@@ -4835,6 +4852,23 @@ impl EventRouter {
         // SPEC-HAL-021 Stage 4: Inject animation capability for on_hover_leave
         if let Some(old_id) = domain_state.hovered_widget {
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
+                // A hidden rail can be observed while the actual hover target
+                // is a descendant. Retire that observation when leaving its subtree.
+                let mut ancestor = tree.node(node_id).and_then(|node| node.parent);
+                while let Some(id) = ancestor {
+                    if effective_new.is_some_and(|owner| tree.is_descendant_of_node(owner, id)) {
+                        break;
+                    }
+                    let Some(node) = tree.node_mut(id) else {
+                        break;
+                    };
+                    ancestor = node.parent;
+                    if node.widget.as_any_mut().downcast_mut::<ScrollArea>()
+                        .is_some_and(ScrollArea::clear_scrollbar_rail_hover)
+                    {
+                        tree.mark_paint_dirty(id);
+                    }
+                }
                 if let Some(node) = tree.node_mut(node_id) {
                     // Take animation for this callback (leaves None for on_hover_enter)
                     let anim_for_leave = animation.take();

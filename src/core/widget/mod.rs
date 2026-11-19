@@ -1958,6 +1958,7 @@ pub struct EventContext<'a> {
     /// must not reinterpret their coordinates as underlay interaction.
     pointer_route_origin: crate::core::event::PointerRouteOrigin,
     combo_popup_hit: Option<ComboPopupInputGeometry>,
+    scrollbar_rail_point: Option<crate::core::math::Point>,
 
     /// Stage 42G: Request continuous redraws.
     ///
@@ -2038,6 +2039,7 @@ impl<'a> EventContext<'a> {
             has_pointer_capture,
             pointer_route_origin: crate::core::event::PointerRouteOrigin::Regular,
             combo_popup_hit: None,
+            scrollbar_rail_point: None,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -2102,6 +2104,7 @@ impl<'a> EventContext<'a> {
             has_pointer_capture,
             pointer_route_origin: crate::core::event::PointerRouteOrigin::Regular,
             combo_popup_hit: None,
+            scrollbar_rail_point: None,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -2422,6 +2425,15 @@ impl<'a> EventContext<'a> {
 
     pub(crate) fn combo_popup_hit(&self) -> Option<ComboPopupInputGeometry> {
         self.combo_popup_hit
+    }
+
+    pub(crate) fn set_scrollbar_rail_point(&mut self, point: Option<crate::core::math::Point>) {
+        self.scrollbar_rail_point = point;
+    }
+
+    /// The router's clipped, container-local position for rail observation.
+    pub(crate) fn scrollbar_rail_point(&self) -> Option<crate::core::math::Point> {
+        self.scrollbar_rail_point
     }
 
     /// SPEC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
