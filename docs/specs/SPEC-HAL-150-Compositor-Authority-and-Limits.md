@@ -242,3 +242,7 @@ or transfer canonical hit testing to it.
 **AUTH-150-1:** “The compositor paints truth; it does not create it.”
 **AUTH-150-2:** “If it moves, someone authorized it.”
 **AUTH-150-3:** “Visual correctness without logical correctness is a lie.”
+## 2026-11-18 scoped HAL-395 Bloom composition authority acknowledgment [S1 Binding]
+
+An explicitly authored HAL-395 Bloom is an optical projection of an original checked material in its existing compositor SurfaceId and HAL-359 source position. HAL-150 owns no Bloom user intent, geometry, source selection, time, focus, capture, layout or input. The renderer executes only the accepted HAL-084 same-surface source/filter/SDR screen-composite graph after original material and before higher-Z content, retaining one original current target and terminal sink. An emitted halo can expand visual raster/damage coverage but not hit/scroll/accessibility geometry. No cross-surface read, neighboring physical light response, independent compositor overlay, arbitrary per-window HDR scanout or new semantic authority is admitted. Existing compositor guarantees and full original source/clip/provenance checks remain unchanged.
+
