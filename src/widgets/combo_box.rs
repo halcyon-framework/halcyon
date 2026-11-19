@@ -104,8 +104,152 @@ pub enum PopupScrollbarPolicy {
     /// Keep the existing scrollbar visible whenever the popup overflows.
     #[default]
     WhenOverflowing,
-    /// Reveal on gutter hover, actual scrolling, or thumb drag.
+    /// Reveal on opening with overflow, gutter hover, scrolling, or thumb drag.
     AutoHide,
+}
+
+/// Display mode and inactivity timing for one ComboBox popup scrollbar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopupScrollbarInteractionPolicy {
+    display_mode: PopupScrollbarPolicy,
+    hold_seconds: f32,
+    fade_seconds: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopupScrollbarInteractionPolicyError {
+    InvalidHoldSeconds,
+    InvalidFadeSeconds,
+}
+
+impl std::fmt::Display for PopupScrollbarInteractionPolicyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidHoldSeconds => "scrollbar hold must be finite and in 0..=60 seconds",
+            Self::InvalidFadeSeconds => "scrollbar fade must be finite and in 0..=10 seconds",
+        })
+    }
+}
+
+impl std::error::Error for PopupScrollbarInteractionPolicyError {}
+
+impl Default for PopupScrollbarInteractionPolicy {
+    fn default() -> Self {
+        Self {
+            display_mode: PopupScrollbarPolicy::WhenOverflowing,
+            hold_seconds: OVERLAY_SCROLLBAR_HIDE_DELAY_SECS,
+            fade_seconds: POPUP_SCROLLBAR_FADE_SECS,
+        }
+    }
+}
+
+impl PopupScrollbarInteractionPolicy {
+    /// Check inactivity timing. A zero fade hides the bar as soon as the hold ends.
+    pub fn try_new(
+        display_mode: PopupScrollbarPolicy,
+        hold_seconds: f32,
+        fade_seconds: f32,
+    ) -> Result<Self, PopupScrollbarInteractionPolicyError> {
+        if !(0.0..=60.0).contains(&hold_seconds) {
+            return Err(PopupScrollbarInteractionPolicyError::InvalidHoldSeconds);
+        }
+        if !(0.0..=10.0).contains(&fade_seconds) {
+            return Err(PopupScrollbarInteractionPolicyError::InvalidFadeSeconds);
+        }
+        Ok(Self {
+            display_mode,
+            hold_seconds,
+            fade_seconds,
+        })
+    }
+
+    pub fn display_mode(&self) -> PopupScrollbarPolicy {
+        self.display_mode
+    }
+
+    pub fn hold_seconds(&self) -> f32 {
+        self.hold_seconds
+    }
+
+    pub fn fade_seconds(&self) -> f32 {
+        self.fade_seconds
+    }
+}
+
+/// Theme-relative opacity factors for one ComboBox popup scrollbar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PopupScrollbarAppearance {
+    track_opacity: f32,
+    thumb_opacity: f32,
+    thumb_hover_opacity: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopupScrollbarAppearanceError {
+    InvalidTrackOpacity,
+    InvalidThumbOpacity,
+    InvalidThumbHoverOpacity,
+}
+
+impl std::fmt::Display for PopupScrollbarAppearanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidTrackOpacity => "scrollbar track opacity must be finite and in 0..=1",
+            Self::InvalidThumbOpacity => "scrollbar thumb opacity must be finite and in 0..=1",
+            Self::InvalidThumbHoverOpacity => {
+                "scrollbar hovered and pressed thumb opacity must be finite and in 0..=1"
+            }
+        })
+    }
+}
+
+impl std::error::Error for PopupScrollbarAppearanceError {}
+
+impl Default for PopupScrollbarAppearance {
+    fn default() -> Self {
+        Self {
+            track_opacity: 1.0,
+            thumb_opacity: 1.0,
+            thumb_hover_opacity: 1.0,
+        }
+    }
+}
+
+impl PopupScrollbarAppearance {
+    /// Each factor multiplies the corresponding theme alpha. Pressed uses the
+    /// same thumb factor as Hovered.
+    pub fn try_new(
+        track_opacity: f32,
+        thumb_opacity: f32,
+        thumb_hover_opacity: f32,
+    ) -> Result<Self, PopupScrollbarAppearanceError> {
+        if !(0.0..=1.0).contains(&track_opacity) {
+            return Err(PopupScrollbarAppearanceError::InvalidTrackOpacity);
+        }
+        if !(0.0..=1.0).contains(&thumb_opacity) {
+            return Err(PopupScrollbarAppearanceError::InvalidThumbOpacity);
+        }
+        if !(0.0..=1.0).contains(&thumb_hover_opacity) {
+            return Err(PopupScrollbarAppearanceError::InvalidThumbHoverOpacity);
+        }
+        Ok(Self {
+            track_opacity,
+            thumb_opacity,
+            thumb_hover_opacity,
+        })
+    }
+
+    pub fn track_opacity(&self) -> f32 {
+        self.track_opacity
+    }
+
+    pub fn thumb_opacity(&self) -> f32 {
+        self.thumb_opacity
+    }
+
+    pub fn thumb_hover_opacity(&self) -> f32 {
+        self.thumb_hover_opacity
+    }
 }
 
 #[derive(Default)]
@@ -598,7 +742,8 @@ pub struct ComboBox {
     popup_scroll_row: usize,
     // Scrollbar state (SPEC-HAL-086/110: existing ScrollbarV infrastructure)
     scrollbar_v: ScrollbarV,
-    popup_scrollbar_policy: PopupScrollbarPolicy,
+    scrollbar_interaction: PopupScrollbarInteractionPolicy,
+    scrollbar_appearance: PopupScrollbarAppearance,
     scrollbar_hold_remaining: f32,
     scrollbar_fade_alpha: f32,
     scrollbar_activity: bool,
@@ -671,12 +816,27 @@ impl ComboBox {
         self.type_to_select_matcher.as_deref()
     }
 
-    /// Select how this ComboBox presents its overflow scrollbar.
+    /// Select this ComboBox's overflow scrollbar mode and keep its timing.
     ///
     /// AutoHide keeps hidden gutter space available to the options. Scrolling
     /// and scrollbar hover reveal the same native track and thumb.
     pub fn with_popup_scrollbar_policy(mut self, policy: PopupScrollbarPolicy) -> Self {
-        self.popup_scrollbar_policy = policy;
+        self.scrollbar_interaction.display_mode = policy;
+        self
+    }
+
+    /// Select the display mode, inactivity hold and fade for this popup.
+    pub fn with_popup_scrollbar_interaction_policy(
+        mut self,
+        policy: PopupScrollbarInteractionPolicy,
+    ) -> Self {
+        self.scrollbar_interaction = policy;
+        self
+    }
+
+    /// Select this popup's track, normal thumb, and hovered/pressed thumb opacity.
+    pub fn with_popup_scrollbar_appearance(mut self, appearance: PopupScrollbarAppearance) -> Self {
+        self.scrollbar_appearance = appearance;
         self
     }
 
@@ -1018,7 +1178,7 @@ impl ComboBox {
         if self.popup_open.replace(open) != open {
             self.popup_input_revision = self.popup_input_revision.wrapping_add(1);
             self.popup_presentation.snap_requested = !animated;
-            if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide {
+            if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide {
                 self.reset_popup_scrollbar();
                 self.refresh_popup_scrollbar();
             }
@@ -1089,7 +1249,8 @@ impl ComboBox {
             type_to_select_matcher: None,
             popup_scroll_row: 0,
             scrollbar_v: ScrollbarV::new(),
-            popup_scrollbar_policy: PopupScrollbarPolicy::default(),
+            scrollbar_interaction: PopupScrollbarInteractionPolicy::default(),
+            scrollbar_appearance: PopupScrollbarAppearance::default(),
             scrollbar_hold_remaining: 0.0,
             scrollbar_fade_alpha: 0.0,
             scrollbar_activity: false,
@@ -1692,7 +1853,7 @@ impl ComboBox {
     }
 
     fn reset_popup_scrollbar(&mut self) {
-        if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide {
+        if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide {
             self.scrollbar_v.end_drag();
             self.scrollbar_hold_remaining = 0.0;
             self.scrollbar_fade_alpha = 0.0;
@@ -1711,7 +1872,7 @@ impl ComboBox {
         if !self.needs_scrollbar() || width <= 0.0 || height <= 0.0 {
             return None;
         }
-        if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide
+        if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
             && width < self.scrollbar_v.config.thickness
         {
             return None;
@@ -1729,13 +1890,27 @@ impl ComboBox {
         )
     }
 
+    fn popup_scrollbar_colors(&self, theme: &Theme, fade_alpha: f32) -> (Color, Color) {
+        let track = theme.colors.scrollbars.track;
+        let thumb = self.scrollbar_v.thumb_color(&theme.colors);
+        let appearance = self.scrollbar_appearance;
+        let thumb_opacity = match self.scrollbar_v.state {
+            ScrollbarState::Normal => appearance.thumb_opacity,
+            ScrollbarState::Hovered | ScrollbarState::Pressed => appearance.thumb_hover_opacity,
+        };
+        (
+            track.with_alpha(track.a * appearance.track_opacity * fade_alpha),
+            thumb.with_alpha(thumb.a * thumb_opacity * fade_alpha),
+        )
+    }
+
     fn refresh_popup_scrollbar(&mut self) -> bool {
-        if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide
+        if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
             && self.popup_open.get()
             && self.visible_rows() > 0
             && self.needs_scrollbar()
         {
-            self.scrollbar_hold_remaining = OVERLAY_SCROLLBAR_HIDE_DELAY_SECS;
+            self.scrollbar_hold_remaining = self.scrollbar_interaction.hold_seconds;
             self.scrollbar_fade_alpha = 1.0;
             self.scrollbar_activity = true;
             true
@@ -1758,7 +1933,7 @@ impl ComboBox {
     }
 
     fn set_popup_scrollbar_hovered(&mut self, hovered: bool, cx: &mut EventContext) {
-        if self.popup_scrollbar_policy != PopupScrollbarPolicy::AutoHide
+        if self.scrollbar_interaction.display_mode != PopupScrollbarPolicy::AutoHide
             || self.scrollbar_v.dragging
         {
             return;
@@ -1775,7 +1950,7 @@ impl ComboBox {
     }
 
     fn update_popup_scrollbar_hover(&mut self, pe: &PointerEvent, cx: &mut EventContext) {
-        if self.popup_scrollbar_policy != PopupScrollbarPolicy::AutoHide
+        if self.scrollbar_interaction.display_mode != PopupScrollbarPolicy::AutoHide
             || pe.pointer_type == PointerType::Touch
             || self.option_press_active
         {
@@ -1842,7 +2017,7 @@ impl ComboBox {
         {
             return None;
         }
-        if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide
+        if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
             && popup.drawn_scrollbar().is_some_and(|layout| {
                 layout.hit_rect.contains(popup.scrollbar_point(pe.global_pos))
             })
@@ -2605,14 +2780,15 @@ impl Widget for ComboBox {
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let list_colors = &cx.theme.colors.list;
-        let auto_hide = self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide;
+        let auto_hide = self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide;
         let scrollbar = self.popup_scrollbar_layout(popup_rect);
-        let scrollbar_alpha = if auto_hide {
+        let fade_alpha = if auto_hide {
             self.scrollbar_fade_alpha
         } else {
             1.0
         };
-        let draw_scrollbar = scrollbar_alpha > 0.0;
+        let (track, thumb) = self.popup_scrollbar_colors(cx.theme, fade_alpha);
+        let draw_scrollbar = track.a > 0.0 || thumb.a > 0.0;
         if let Some(revision) = self.popup_input_revision() {
             // Keep the revealed routing region and full legal row area. The
             // scrollbar authority is the layout submitted below for this frame.
@@ -2826,21 +3002,8 @@ impl Widget for ComboBox {
             cx.scene.begin_clip(popup_rect, Some(corners));
         }
         if let Some(layout) = scrollbar {
-            let track = cx.theme.colors.scrollbars.track;
-            let thumb = self.scrollbar_v.thumb_color(&cx.theme.colors);
-            cx.scene.push_rect(
-                layout.track,
-                track.with_alpha(track.a * scrollbar_alpha),
-                POPUP_CHROME_LAYER,
-                None,
-            );
-
-            cx.scene.push_rect(
-                layout.thumb,
-                thumb.with_alpha(thumb.a * scrollbar_alpha),
-                POPUP_CHROME_LAYER,
-                None,
-            );
+            cx.scene.push_rect(layout.track, track, POPUP_CHROME_LAYER, None);
+            cx.scene.push_rect(layout.thumb, thumb, POPUP_CHROME_LAYER, None);
         }
         cx.scene.end_clip();
         if border.a > 0.0 {
@@ -3164,7 +3327,7 @@ impl Widget for ComboBox {
                             && local_y < popup.rows.bottom()
                     });
                     if let Some(popup) = popup_hit
-                        && (self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide
+                        && (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
                             || (over_popup && !over_control))
                         && self.press_popup_scrollbar(popup, pe, cx)
                     {
@@ -3278,7 +3441,7 @@ impl Widget for ComboBox {
                         // opening the popup with the keyboard.
                         self.update_popup_scrollbar_hover(pe, cx);
                     }
-                    self.popup_scrollbar_policy == PopupScrollbarPolicy::WhenOverflowing
+                    self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::WhenOverflowing
                         || row != previous
                 }
                 PointerEventKind::Up => {
@@ -3350,7 +3513,7 @@ impl Widget for ComboBox {
 
     fn wants_scroll(&self) -> bool {
         self.popup_open.get()
-            && (self.popup_scrollbar_policy == PopupScrollbarPolicy::WhenOverflowing
+            && (self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::WhenOverflowing
                 || self.needs_scrollbar())
     }
 
@@ -3412,10 +3575,12 @@ impl Widget for ComboBox {
     }
 
     fn needs_update(&self) -> bool {
-        self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide
+        self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
             && self.popup_open.get()
             && self.scrollbar_fade_alpha > 0.0
             && self.scrollbar_v.state == ScrollbarState::Normal
+            && (self.scrollbar_appearance.track_opacity > 0.0
+                || self.scrollbar_appearance.thumb_opacity > 0.0)
     }
 
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
@@ -3424,12 +3589,27 @@ impl Widget for ComboBox {
         if std::mem::take(&mut self.scrollbar_activity) || !self.needs_update() {
             return;
         }
-        let fade_dt = (dt - self.scrollbar_hold_remaining).max(0.0);
-        self.scrollbar_hold_remaining = (self.scrollbar_hold_remaining - dt).max(0.0);
-        let alpha = (self.scrollbar_fade_alpha - fade_dt / POPUP_SCROLLBAR_FADE_SECS).max(0.0);
-        if alpha != self.scrollbar_fade_alpha {
+        let hold = self.scrollbar_hold_remaining;
+        self.scrollbar_hold_remaining = (hold - dt).max(0.0);
+        if self.scrollbar_hold_remaining > 0.0 {
+            return;
+        }
+        let fade = self.scrollbar_interaction.fade_seconds;
+        let previous = self.scrollbar_fade_alpha;
+        let alpha = if fade == 0.0 {
+            0.0
+        } else {
+            let fade_dt = (dt - hold).max(0.0);
+            (previous - fade_dt / fade).max(0.0)
+        };
+        if alpha != previous {
             self.scrollbar_fade_alpha = alpha;
-            cx.invalidate_paint();
+            if cx.theme().is_none_or(|theme| {
+                self.popup_scrollbar_colors(theme, previous)
+                    != self.popup_scrollbar_colors(theme, alpha)
+            }) {
+                cx.invalidate_paint();
+            }
         }
     }
 
@@ -3485,7 +3665,7 @@ impl Widget for ComboBox {
         _pointer_id: crate::core::event::PointerId,
         _reason: crate::core::event::CancellationReason,
     ) {
-        if self.popup_scrollbar_policy == PopupScrollbarPolicy::AutoHide {
+        if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide {
             self.option_press_active = false;
             if self.scrollbar_v.dragging {
                 self.scrollbar_v.end_drag();
@@ -5606,15 +5786,88 @@ mod text_z_order_tests {
         use std::sync::Arc;
         use std::time::{Duration, Instant};
 
-        for auto_hide in [false, true] {
+        use PopupScrollbarAppearanceError::*;
+        use PopupScrollbarInteractionPolicyError::*;
+        use PopupScrollbarPolicy::{AutoHide, WhenOverflowing};
+
+        for invalid in [f32::NAN, f32::INFINITY, -0.1, 60.1] {
+            assert_eq!(
+                PopupScrollbarInteractionPolicy::try_new(AutoHide, invalid, 0.0),
+                Err(InvalidHoldSeconds)
+            );
+        }
+        for invalid in [f32::NAN, f32::INFINITY, -0.1, 10.1] {
+            assert_eq!(
+                PopupScrollbarInteractionPolicy::try_new(AutoHide, 0.0, invalid),
+                Err(InvalidFadeSeconds)
+            );
+        }
+        assert!(PopupScrollbarInteractionPolicy::try_new(AutoHide, 60.0, 10.0).is_ok());
+        for invalid in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
+            assert_eq!(
+                PopupScrollbarAppearance::try_new(invalid, 1.0, 1.0),
+                Err(InvalidTrackOpacity)
+            );
+            assert_eq!(
+                PopupScrollbarAppearance::try_new(1.0, invalid, 1.0),
+                Err(InvalidThumbOpacity)
+            );
+            assert_eq!(
+                PopupScrollbarAppearance::try_new(1.0, 1.0, invalid),
+                Err(InvalidThumbHoverOpacity)
+            );
+        }
+
+        let tuned = PopupScrollbarInteractionPolicy::try_new(WhenOverflowing, 1.0, 0.5).unwrap();
+        let instant = PopupScrollbarInteractionPolicy::try_new(AutoHide, 0.25, 0.0).unwrap();
+        let tinted = PopupScrollbarAppearance::try_new(0.25, 0.6, 0.85).unwrap();
+        let trackless = PopupScrollbarAppearance::try_new(0.0, 0.6, 0.85).unwrap();
+        let transparent = PopupScrollbarAppearance::try_new(0.25, 0.0, 0.0).unwrap();
+
+        for (interaction, appearance, mode) in [
+            (None, None, None),
+            (None, None, Some(AutoHide)),
+            (Some(tuned), Some(tinted), Some(AutoHide)),
+            (Some(instant), Some(trackless), None),
+            (Some(instant), Some(transparent), None),
+        ] {
+            let auto_hide = mode.or(interaction.map(|policy| policy.display_mode()))
+                == Some(AutoHide);
+            let fully_transparent = appearance == Some(transparent);
             let mut combo =
                 ComboBox::simple((0..22).map(|index| format!("Option {index}")).collect())
                     .with_interaction_policy(PopupInteractionPolicy {
                         width: PopupWidthPolicy::MatchTrigger,
                     });
-            if auto_hide {
-                combo = combo.with_popup_scrollbar_policy(PopupScrollbarPolicy::AutoHide);
+            if let Some(interaction) = interaction {
+                combo = combo
+                    .with_popup_scrollbar_policy(WhenOverflowing)
+                    .with_popup_scrollbar_interaction_policy(interaction);
+                assert_eq!(combo.scrollbar_interaction, interaction);
             }
+            if let Some(mode) = mode {
+                combo = combo.with_popup_scrollbar_policy(mode);
+            }
+            if let Some(appearance) = appearance {
+                combo = combo.with_popup_scrollbar_appearance(appearance);
+            }
+            let appearance = appearance.unwrap_or_default();
+            let (hold, fade) = interaction.map_or((1.5, 0.3), |policy| {
+                (policy.hold_seconds(), policy.fade_seconds())
+            });
+            assert_eq!(
+                (
+                    combo.scrollbar_interaction.hold_seconds(),
+                    combo.scrollbar_interaction.fade_seconds(),
+                ),
+                (hold, fade)
+            );
+            assert_eq!(
+                combo.scrollbar_interaction.display_mode(),
+                if auto_hide { AutoHide } else { WhenOverflowing }
+            );
+            let halfway_fade = hold + fade * 0.5;
+            let settle = hold + fade + 0.05;
             combo.set_text_input_enabled(false);
             let mut tree = WidgetTree::new();
             let mut viewport = Size::new(172.0, if auto_hide { 280.0 } else { 480.0 });
@@ -5674,10 +5927,12 @@ mod text_z_order_tests {
             let mut fusion = InputFusion::new();
             let mut bindings = BindingRegistry::new();
             let mut theme = Theme::light();
-            theme.colors.scrollbars.track = theme.colors.scrollbars.track.with_alpha(0.4);
+            let track_alpha = if fully_transparent { 0.0 } else { 0.4 };
+            theme.colors.scrollbars.track = theme.colors.scrollbars.track.with_alpha(track_alpha);
             let normal_thumb = theme.colors.scrollbars.thumb.with_alpha(0.7);
             theme.colors.scrollbars.thumb = normal_thumb;
-            let hovered_thumb = theme.colors.scrollbars.thumb_hover;
+            let hovered_thumb = theme.colors.scrollbars.thumb_hover.with_alpha(0.55);
+            theme.colors.scrollbars.thumb_hover = hovered_thumb;
             let icons = IconRegistry::new(&[]);
             let mut time = FrameTime {
                 now: Instant::now(),
@@ -5773,15 +6028,22 @@ mod text_z_order_tests {
                     .map(|(rect, _)| rect)
                     .collect::<Vec<_>>()
             };
-            let assert_alpha = |harness: &RetainedSceneTestHarness, thumb: Color, opacity: f32| {
+            let assert_alpha = |harness: &RetainedSceneTestHarness, state, opacity: f32| {
                 let painted = scrollbar_nodes(harness);
                 assert_eq!(painted.len(), 2);
-                for ((_, color), base) in painted
-                    .into_iter()
-                    .zip([theme.colors.scrollbars.track, thumb])
-                {
+                let (thumb, thumb_opacity) = match state {
+                    ScrollbarState::Normal => (normal_thumb, appearance.thumb_opacity()),
+                    ScrollbarState::Hovered | ScrollbarState::Pressed => {
+                        (hovered_thumb, appearance.thumb_hover_opacity())
+                    }
+                };
+                let expected_parts = [
+                    (theme.colors.scrollbars.track, appearance.track_opacity()),
+                    (thumb, thumb_opacity),
+                ];
+                for ((_, color), (base, factor)) in painted.into_iter().zip(expected_parts) {
                     let expected: crate::core::scene::Color =
-                        base.with_alpha(base.a * opacity).into();
+                        base.with_alpha(base.a * factor * opacity).into();
                     assert_eq!(
                         (color.r, color.g, color.b),
                         (expected.r, expected.g, expected.b)
@@ -5833,11 +6095,41 @@ mod text_z_order_tests {
                     };
                 }
                 partial_frame!();
+                if fully_transparent {
+                    // Nonzero track factor over a transparent theme track is
+                    // still invisible, as is the explicitly transparent thumb.
+                    assert_eq!(combo!().scrollbar_fade_alpha, 1.0);
+                    let partial = tree.combo_popup_input_geometry(owner).unwrap();
+                    assert!(partial.drawn_scrollbar().is_none());
+                    let bar = partial.scrollbar.unwrap().layout;
+                    let gutter_row = Point::new(
+                        bar.track.right() - 1.0,
+                        rect.y + partial.rows.y + ROW_HEIGHT * 1.5,
+                    );
+                    route!(movement(gutter_row, false));
+                    partial_frame!();
+                    assert!(painted_scrollbar(&harness).is_empty());
+                    assert!(
+                        tree.combo_popup_input_geometry(owner)
+                            .unwrap()
+                            .drawn_scrollbar()
+                            .is_none()
+                    );
+                    route!(down(gutter_row));
+                    assert!(!combo!().scrollbar_v.dragging);
+                    route!(up(gutter_row));
+                    assert_eq!(
+                        combo!().committed_value_string().as_deref(),
+                        Some("Option 1")
+                    );
+                    assert!(tree.combo_popup_input_geometry(owner).is_none());
+                    continue;
+                }
                 let (partial, bar) = drawn_scrollbar(&tree, &harness);
                 assert_eq!(partial.rows.height, 192.0);
                 assert_eq!((bar.track.height, bar.thumb.height), (94.0, 22.0));
-                assert_alpha(&harness, normal_thumb, 1.0);
-                if !auto_hide {
+                assert_alpha(&harness, ScrollbarState::Normal, 1.0);
+                if !auto_hide || appearance == tinted {
                     let point = Point::new(bar.thumb.x + 2.0, rect.y + partial.rows.y + 45.0);
                     assert!(!bar.thumb.contains(point) && bar.track.contains(point));
                     route!(down(point));
@@ -5869,8 +6161,15 @@ mod text_z_order_tests {
                             .current_capture(PointerId::MOUSE),
                         Some(owner)
                     );
+                    partial_frame!();
+                    assert_alpha(&harness, ScrollbarState::Pressed, 1.0);
                     route!(up(grab));
                     assert!(!combo!().scrollbar_v.dragging);
+                    if auto_hide {
+                        route!(movement(arrow, false));
+                        route!(key(KeyCode::Home, PhysicalKeyCode::Home));
+                        partial_frame!();
+                    }
                 }
             }
             frame!(0.050);
@@ -5883,7 +6182,7 @@ mod text_z_order_tests {
                 let overlay = harness.overlay_fragment(owner).unwrap();
                 frame!(2.0);
                 assert!(Arc::ptr_eq(&overlay, &harness.overlay_fragment(owner).unwrap()));
-                assert_alpha(&harness, normal_thumb, 1.0);
+                assert_alpha(&harness, ScrollbarState::Normal, 1.0);
                 assert_eq!(drawn_scrollbar(&tree, &harness).1.thumb, bar.thumb);
 
                 // Move the viewport edge while keeping the same trigger allocation.
@@ -5926,21 +6225,50 @@ mod text_z_order_tests {
                 )));
             };
             let row = Point::new(popup.x + 16.0, popup.y + ROW_HEIGHT * 1.5);
-            assert_alpha(&harness, normal_thumb, 1.0);
+            let gutter = Point::new(bar.hit_rect.x + 1.0, row.y);
+            assert_alpha(&harness, ScrollbarState::Normal, 1.0);
             assert_text_clip(&harness, bar.track.x);
+            if fade == 0.0 {
+                // The thumb alone keeps the shared rail usable until the
+                // configured hold expires, then the row owns the gutter.
+                drawn_scrollbar(&tree, &harness);
+                frame!(hold - 0.10);
+                assert_alpha(&harness, ScrollbarState::Normal, 1.0);
+                frame!(0.06);
+                assert!(painted_scrollbar(&harness).is_empty());
+                assert!(!combo!().needs_update());
+                assert_text_clip(&harness, popup.right());
+                route!(movement(gutter, false));
+                frame!(0.0);
+                assert_alpha(&harness, ScrollbarState::Hovered, 1.0);
+                frame!(settle);
+                drawn_scrollbar(&tree, &harness);
+                route!(movement(row, false));
+                frame!(0.0);
+                frame!(settle);
+                assert!(painted_scrollbar(&harness).is_empty());
+                route!(down(gutter));
+                assert!(!combo!().scrollbar_v.dragging);
+                route!(up(gutter));
+                assert_eq!(
+                    combo!().committed_value_string().as_deref(),
+                    Some("Option 1")
+                );
+                continue;
+            }
             let held = harness.overlay_fragment(owner).unwrap();
             frame!(0.45);
             assert!(Arc::ptr_eq(
                 &held,
                 &harness.overlay_fragment(owner).unwrap()
             ));
-            frame!(1.0);
-            assert_alpha(&harness, normal_thumb, 1.0);
-            frame!(0.15);
-            assert_alpha(&harness, normal_thumb, 0.5);
+            frame!(hold - 0.50);
+            assert_alpha(&harness, ScrollbarState::Normal, 1.0);
+            frame!(fade * 0.5);
+            assert_alpha(&harness, ScrollbarState::Normal, 0.5);
             assert_eq!(drawn_scrollbar(&tree, &harness).1.thumb, bar.thumb);
             assert_text_clip(&harness, bar.track.x);
-            frame!(0.15);
+            frame!(fade * 0.5);
             assert!(painted_scrollbar(&harness).is_empty());
             assert!(
                 tree.combo_popup_input_geometry(owner)
@@ -5955,23 +6283,22 @@ mod text_z_order_tests {
             assert!(painted_scrollbar(&harness).is_empty());
             assert_eq!(combo!().test_highlighted_label(), Some("Option 1"));
 
-            let gutter = Point::new(bar.hit_rect.x + 1.0, row.y);
             route!(movement(gutter, false));
             assert!(tree.combo_popup_input_geometry(owner).unwrap().drawn_scrollbar().is_none());
             frame!(0.0);
             assert_eq!(painted_scrollbar(&harness), [bar.track, bar.thumb]);
-            assert_alpha(&harness, hovered_thumb, 1.0);
+            assert_alpha(&harness, ScrollbarState::Hovered, 1.0);
             assert_text_clip(&harness, bar.track.x);
             frame!(2.0);
             assert_eq!(painted_scrollbar(&harness), [bar.track, bar.thumb]);
 
             route!(movement(row, false));
             frame!(0.0);
-            frame!(1.65);
-            assert_alpha(&harness, normal_thumb, 0.5);
+            frame!(halfway_fade);
+            assert_alpha(&harness, ScrollbarState::Normal, 0.5);
             route!(movement(gutter, false));
             frame!(0.0);
-            assert_alpha(&harness, hovered_thumb, 1.0);
+            assert_alpha(&harness, ScrollbarState::Hovered, 1.0);
             route!(movement(row, false));
             frame!(0.0);
             frame!(2.0);
@@ -5992,15 +6319,15 @@ mod text_z_order_tests {
             let scroll = painted_scrollbar(&harness);
             assert_eq!(scroll.len(), 2);
             assert!(scroll[1].y > bar.thumb.y);
-            assert_alpha(&harness, normal_thumb, 1.0);
-            frame!(1.65);
-            assert_alpha(&harness, normal_thumb, 0.5);
+            assert_alpha(&harness, ScrollbarState::Normal, 1.0);
+            frame!(halfway_fade);
+            assert_alpha(&harness, ScrollbarState::Normal, 0.5);
             drawn_scrollbar(&tree, &harness);
             let end_of_track = Point::new(bar.track.right() - 1.0, bar.track.bottom() - 1.0);
             route!(down(end_of_track));
             route!(up(end_of_track));
             frame!(0.0);
-            assert_alpha(&harness, normal_thumb, 1.0);
+            assert_alpha(&harness, ScrollbarState::Normal, 1.0);
             let visible = combo!().visible_rows();
             assert_eq!(combo!().popup_scroll_row, 2 + visible);
             let thumb = painted_scrollbar(&harness)[1];
@@ -6011,7 +6338,7 @@ mod text_z_order_tests {
             route!(movement(outside, true));
             frame!(0.0);
             frame!(2.0);
-            assert_alpha(&harness, hovered_thumb, 1.0);
+            assert_alpha(&harness, ScrollbarState::Pressed, 1.0);
             assert_eq!(combo!().popup_scroll_row, 22 - visible);
             assert_eq!(
                 painted_scrollbar(&harness)[1],
@@ -6048,7 +6375,7 @@ mod text_z_order_tests {
             route!(up(arrow));
             frame!(0.001);
             frame!(0.050);
-            assert_alpha(&harness, normal_thumb, 1.0);
+            assert_alpha(&harness, ScrollbarState::Normal, 1.0);
             drawn_scrollbar(&tree, &harness);
             // Both policies retain ComboBox's existing raw-touch admission.
             assert!(!combo!().accepts_touch_pointer_input());

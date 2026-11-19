@@ -304,17 +304,31 @@ acceptance are distinct evidence gates.
 
 ## 14. Per-instance popup scrollbar display — 2026-11-18
 
-An overflowing popup shows its scrollbar by default. JC admits an opt-in
-AutoHide policy for the existing popup. Each opening with actual overflow shows
-the track and thumb at full opacity, as do gutter hover, actual row scrolling,
-and thumb drag. Once hover and drag end, the scrollbar holds at full opacity
-for the existing 1.5-second inactivity delay, then fades to zero over 0.3 seconds.
+An overflowing popup shows its scrollbar by default (`WhenOverflowing`).
+Each instance may opt into `AutoHide` and select finite inactivity hold
+and fade durations through `PopupScrollbarInteractionPolicy`. The inclusive
+limits are 0–60 seconds for hold and 0–10 seconds for fade. The defaults are
+1.5 and 0.3 seconds. `with_popup_scrollbar_policy` changes only the display
+mode. The last builder to select a mode determines that mode.
+
+With AutoHide, opening with overflow, gutter hover, actual row scrolling,
+and thumb drag restore the current appearance to full configured opacity.
+Hover and drag keep it visible. After inactivity the scrollbar fades to
+zero, or disappears when the hold ends if the selected fade is zero.
+
+`PopupScrollbarAppearance` separately selects finite opacity factors in
+the inclusive range 0–1 for the track, normal thumb, and hovered or pressed
+thumb. Each defaults to 1 and multiplies the corresponding theme alpha and
+transient fade without changing theme RGB. Geometry remains in
+`ScrollbarConfig` and `ScrollbarV::layout`.
 
 HAL-086 and HAL-110 retain scroll and geometry authority. Overflow determines
 whether the popup can consume wheel scrolling. Transient scrollbar presentation
 determines whether its gutter is reserved for text and whether its published
-track and thumb can take a press. While hidden the gutter remains available to
-the rows. Hover may observe that gutter only to reveal the scrollbar.
+track and thumb can take a press. At least one part must have positive
+effective alpha for the rail to be visible and eligible for a new press.
+While hidden the gutter remains available to the rows. AutoHide hover may
+observe that gutter to reveal the scrollbar.
 The retained overlay hit entry carries the full legal row bounds and the
 exact ScrollbarV layout of the current paint sample. During reveal the drawn
 track and thumb govern scrollbar presses, including page versus drag. A

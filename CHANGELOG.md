@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ComboBox popup scrollbar tuning** — Set per-instance AutoHide hold and fade durations and independent theme-relative track, normal thumb, and hovered or pressed thumb opacities.
+
 - **Selective glass Bloom** — Opt into a local reflection halo on Smoked and Frosted glass. The two-light comparison in Glass Material Lab shows when the reflections cross the Bloom threshold.
 
 - **Thin-film glass coating** — Opt into direction-dependent reflection and rim colors on Smoked and Frosted glass. Glass Material Lab compares 5° and 80° light elevations on the same coating.
