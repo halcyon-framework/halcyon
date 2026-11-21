@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.265.4-beta"
+version = "0.265.5-beta"
 edition = "2024"
 
 [features]
@@ -85,6 +85,11 @@ crate-type = ["cdylib"]
 [[example]]
 name = "web_showcase"
 path = "examples/web_showcase.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "web_touch_input"
+path = "examples/web_touch_input.rs"
 crate-type = ["cdylib"]
 
 # Native integration fixtures use process/system APIs and the test harness.
