@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Icon gallery example** — Show all 20 registered built-in icons at S, L, and XL in a 760×460 window, for 60 visible samples.
+
 - **Browser text input order (HAL-398)** — Apply hardware caret and selection changes before the next browser text edit, and preserve input order when the framework is waiting for geometry or widget availability.
 
 - **Mobile touch input (HAL-397–399)** — Tap to edit or activate controls, pan through them without activating them, and flick a ScrollArea to continue after release. WebAssembly editors use the browser's software keyboard and IME through the current Halcyon editor session.

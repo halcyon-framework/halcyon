@@ -1,7 +1,7 @@
 //! SPEC-HAL-265: Icon Gallery Demo
 //!
-//! Renders all 10 built-in icons at three sizes (S=12, L=16, XL=20)
-//! in a windowed app so geometry can be visually verified.
+//! Displays all 20 registered built-in icons at S (12), L (16), and XL (20)
+//! for 60 samples in a 760×460 logical-pixel window.
 //!
 //! Run with: cargo run --example icon_gallery
 
@@ -17,13 +17,22 @@ use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::{Event, EventPhase, Label};
 use halcyon::utils::id::WidgetInternalId;
 
+const WINDOW_SIZE: Size = Size::new(760.0, 460.0);
+
 fn main() {
     println!("=== SPEC-HAL-265: Icon Gallery ===");
-    println!("Renders all 12 built-in icons at S/L/XL sizes.");
+    println!(
+        "Displays all {} registered built-in icons at S/L/XL sizes ({} samples).",
+        ICON_IDS.len(),
+        ICON_IDS.len() * SIZES.len(),
+    );
     println!("Close the window to exit.");
     println!("=================================\n");
 
-    let app = App::new(AppConfig::new("Icon Gallery (SPEC-HAL-265)").with_size(640.0, 260.0));
+    let app = App::new(
+        AppConfig::new("Icon Gallery (SPEC-HAL-265)")
+            .with_size(WINDOW_SIZE.width, WINDOW_SIZE.height),
+    );
     app.run(IconGalleryScreen::new());
 }
 
@@ -66,7 +75,7 @@ impl Screen for IconGalleryScreen {
 // Widget
 // ============================================================================
 
-const ICON_IDS: [IconId; 12] = [
+const ICON_IDS: [IconId; 20] = [
     IconId::CLOSE,
     IconId::CHEVRON_RIGHT,
     IconId::CHEVRON_DOWN,
@@ -79,9 +88,31 @@ const ICON_IDS: [IconId; 12] = [
     IconId::WARNING,
     IconId::FOLDER,
     IconId::FILE,
+    IconId::FOLDER_OPEN,
+    IconId::CALENDAR,
+    IconId::SELECT_ALL,
+    IconId::CLEAR_ALL,
+    IconId::SETTINGS,
+    IconId::GLOBE,
+    IconId::MAIL,
+    IconId::BRIEFCASE,
 ];
 
 const SIZES: [IconSize; 3] = [IconSize::S, IconSize::L, IconSize::XL];
+const COLUMNS: usize = 10;
+const ROWS_PER_SIZE: usize = ICON_IDS.len().div_ceil(COLUMNS);
+
+fn icon_rect(rect: RectF, size_index: usize, icon_index: usize) -> RectF {
+    let column = icon_index % COLUMNS;
+    let row = size_index * ROWS_PER_SIZE + icon_index / COLUMNS;
+    let size = SIZES[size_index].logical_px();
+    RectF::new(
+        rect.x + 30.0 + column as f32 * 70.0,
+        rect.y + 50.0 + row as f32 * 63.0,
+        size,
+        size,
+    )
+}
 
 struct IconGalleryWidget {
     id: WidgetInternalId,
@@ -90,9 +121,15 @@ struct IconGalleryWidget {
 
 impl IconGalleryWidget {
     fn new() -> Self {
+        let registry = builtin_registry();
+        assert_eq!(
+            registry.len(),
+            ICON_IDS.len(),
+            "Icon gallery catalog is incomplete",
+        );
         Self {
             id: WidgetInternalId::new(),
-            registry: builtin_registry(),
+            registry,
         }
     }
 }
@@ -116,22 +153,17 @@ impl Widget for IconGalleryWidget {
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
-    fn paint(&self, cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let color = Color::from_srgb(0.15, 0.15, 0.15, 1.0);
-        let start_x = 30.0_f32;
-        let start_y = 50.0_f32;
-        let col_spacing = 50.0_f32;
-        let row_spacing = 60.0_f32;
-
-        for (row, size) in SIZES.iter().enumerate() {
-            let px = size.logical_px();
-            let y = start_y + row as f32 * row_spacing;
-
-            for (col, id) in ICON_IDS.iter().enumerate() {
-                let x = start_x + col as f32 * col_spacing;
-                if let Some(def) = self.registry.get(*id) {
-                    cx.scene.push_icon(def, x, y, px, color, LAYER_CONTENT);
-                }
+        for size_index in 0..SIZES.len() {
+            for (icon_index, &id) in ICON_IDS.iter().enumerate() {
+                let def = self
+                    .registry
+                    .get(id)
+                    .unwrap_or_else(|| panic!("Built-in icon {id:?} is missing from the registry"));
+                let dest = icon_rect(rect, size_index, icon_index);
+                cx.scene
+                    .push_icon(def, dest.x, dest.y, dest.width, color, LAYER_CONTENT);
             }
         }
     }
@@ -150,5 +182,47 @@ impl Widget for IconGalleryWidget {
 
     fn debug_type_name(&self) -> &'static str {
         "IconGalleryWidget"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn gallery_lists_each_registered_builtin_in_order() {
+        let registry = builtin_registry();
+        assert_eq!(registry.len(), 20);
+        assert!(ICON_IDS.into_iter().map(|id| id.0).eq(1..=20));
+        for id in ICON_IDS {
+            let definition = registry.get(id).expect("gallery icon must be registered");
+            assert_eq!(definition.id, id);
+            assert!(!definition.layers.is_empty(), "icon {id:?} has no geometry");
+        }
+    }
+
+    #[test]
+    fn gallery_fits_all_60_icon_samples_at_the_allocated_origin() {
+        let viewport = RectF::new(11.0, 23.0, WINDOW_SIZE.width, WINDOW_SIZE.height);
+        let mut origins = HashSet::new();
+        for (size_index, expected_size) in [12.0, 16.0, 20.0].into_iter().enumerate() {
+            for icon_index in 0..ICON_IDS.len() {
+                let dest = icon_rect(viewport, size_index, icon_index);
+                assert_eq!((dest.width, dest.height), (expected_size, expected_size));
+                assert!(dest.x >= viewport.x && dest.right() <= viewport.right());
+                assert!(dest.y >= viewport.y && dest.bottom() <= viewport.bottom());
+                assert!(origins.insert((dest.x.to_bits(), dest.y.to_bits())));
+            }
+        }
+        assert_eq!(origins.len(), 60);
+        assert_eq!(
+            icon_rect(viewport, 0, 0),
+            RectF::new(41.0, 73.0, 12.0, 12.0),
+        );
+        assert_eq!(
+            icon_rect(viewport, 2, 19),
+            RectF::new(671.0, 388.0, 20.0, 20.0),
+        );
     }
 }
