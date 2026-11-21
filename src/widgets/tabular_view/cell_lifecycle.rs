@@ -1,20 +1,11 @@
 // =============================================================================
-// SPEC-HAL-189: CellHost — Cell Widget Lifecycle Manager (Shared)
+// SPEC-HAL-189: CellHost — Standalone cell-state compatibility API
 // =============================================================================
 //
-// CellHost manages the lifecycle of cell widgets for any tabular view:
-// ListView, PropertyEditor, Grid, or future consumers.
-//
-// Keyed by (RowId, ColumnId). Survives scroll, reorder, partial
-// invalidation. Cleared ONLY on identity death (BaseOrderReplaced).
-//
+// CellHost stores (RowId, ColumnId)-keyed dirty state. Its caller owns
+// residency and identity-domain decisions. ListView uses CMS/HTS for its
+// mounted cells.
 // Extracted from list_view/cell_host.rs per SPEC-HAL-260 §17.
-//
-// INV-189-CELL-IDENTITY: Cell widget keyed by (RowId, ColumnId)
-// INV-189-CELL-REUSE: Survives scroll, reorder, value/policy updates
-// INV-189-RECREATION: Cleared ONLY on identity death
-// INV-189-DIRTY-EXHAUSTIVE: Uses closed set of dirty flags
-// INV-189-CLEAN-NOOP: No dirty flag → no work
 // =============================================================================
 
 use std::collections::HashMap;
@@ -292,11 +283,7 @@ impl CellWidgetState {
     }
 }
 
-/// CellHost manages cell widget lifecycle.
-///
-/// SPEC-HAL-189 INV-189-CELLHOST: Keyed by (RowId, ColumnId), not by index.
-/// Survives scroll, reorder, partial invalidation.
-/// Cleared ONLY on identity death (BaseOrderReplaced).
+/// State store keyed by (RowId, ColumnId) for compatibility callers.
 pub struct CellHost {
     /// Cell widgets keyed by (RowId, ColumnId).
     ///
@@ -432,11 +419,8 @@ impl CellHost {
 
     /// Clear all widgets.
     ///
-    /// SPEC-HAL-189 INV-189-RECREATION: Called ONLY on identity death.
-    /// Valid triggers: BaseOrderReplaced, full data source replacement.
-    ///
-    /// **WARNING:** Do NOT call this for scroll, reorder, visibility, or invalidation.
-    /// Those events use dirty flags, not recreation.
+    /// Use for teardown or an authoritative identity-domain replacement.
+    /// Surviving resident records are retained across order revisions.
     pub fn clear(&mut self) {
         self.widgets.clear();
     }
@@ -457,8 +441,7 @@ impl CellHost {
 
     /// Remove widgets for rows that no longer exist.
     ///
-    /// Called after BaseOrderReplaced to clean up stale entries.
-    /// Takes the new RowId set as reference.
+    /// The caller supplies the qualified set of retained RowIds.
     pub fn retain_rows(&mut self, valid_row_ids: &[RowId]) {
         let valid_set: std::collections::HashSet<RowId> = valid_row_ids.iter().copied().collect();
         self.widgets
@@ -586,7 +569,7 @@ mod tests {
         host.get_or_create(row_id2, col_id);
         assert_eq!(host.widget_count(), 2);
 
-        // Clear on BaseOrderReplaced.
+        // Clear when the owning identity domain is retired.
         host.clear();
         assert_eq!(host.widget_count(), 0);
     }
@@ -695,5 +678,58 @@ mod tests {
 
         // Only one widget in host.
         assert_eq!(host.widget_count(), 1);
+    }
+
+    #[test]
+    fn cell_dirty_phases_preserve_identity_and_drain() {
+        use DirtyOutcome::{Blocked, Clean, Consumed};
+        use UpdatePhase::{Bind, Layout, Paint, Policy};
+
+        let row = RowId::new();
+        let column = ColumnId::new();
+        let mut host = CellHost::new();
+        let state = host.get_or_create(row, column);
+        let version = state.version();
+        for phase in [Layout, Policy, Bind, Paint] {
+            assert_eq!(state.consume_dirty(phase), Clean);
+        }
+
+        state.mark_full_dirty();
+        let prerequisites = DirtyFlags::GEOMETRY | DirtyFlags::POLICY;
+        assert_eq!(state.would_block(Bind), prerequisites);
+        assert_eq!(state.consume_dirty(Bind), Blocked(prerequisites));
+        assert_eq!(state.dirty(), DirtyFlags::all());
+        assert_eq!(state.version(), version);
+
+        assert_eq!(state.consume_dirty(Policy), Consumed);
+        assert_eq!(state.consume_dirty(Bind), Blocked(DirtyFlags::GEOMETRY));
+        assert_eq!(state.consume_dirty(Layout), Consumed);
+        assert_eq!(state.consume_dirty(Bind), Consumed);
+        assert_eq!(state.dirty(), DirtyFlags::PRESENTATION);
+        assert_eq!(state.consume_dirty(Paint), Consumed);
+        assert!(state.is_clean());
+        assert_eq!((state.row_id(), state.column_id()), (row, column));
+        assert_eq!(host.get_or_create(row, column).version(), version + 1);
+        assert_eq!(host.widget_count(), 1);
+    }
+
+    #[test]
+    fn cell_host_removes_only_cells_for_removed_column() {
+        let mut host = CellHost::new();
+        let rows = [RowId::new(), RowId::new()];
+        let removed = ColumnId::new();
+        let retained = ColumnId::new();
+        for row in rows {
+            host.get_or_create(row, removed);
+            host.get_or_create(row, retained).mark_binding_dirty();
+        }
+
+        host.remove_column(removed);
+
+        assert_eq!(host.widget_count(), 2);
+        for row in rows {
+            assert!(!host.contains(row, removed));
+            assert_eq!(host.get(row, retained).unwrap().dirty(), DirtyFlags::BINDING);
+        }
     }
 }

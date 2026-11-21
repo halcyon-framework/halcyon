@@ -19,9 +19,10 @@
 // =============================================================================
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::core::composite_text_edit::CompositeEditorId;
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
@@ -29,8 +30,8 @@ use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_mechanics::{
-    CompositeChoiceManifest, CompositeChoiceOwner, CompositeChoiceRole, CompositeChoiceRoleKey,
-    CompositeChoiceSettlement, CompositeChoiceWork,
+    CompositeChoiceManifest, CompositeChoiceMountFacts, CompositeChoiceOwner, CompositeChoiceRole,
+    CompositeChoiceRoleKey, CompositeChoiceSettlement, CompositeChoiceWork,
 };
 use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
@@ -397,7 +398,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
             }
         }
 
-        let (visible_rows, choice_manifest) = {
+        let (visible_rows, choice_manifest, choice_paint_reservations) = {
             let mut core = self.core.borrow_mut();
             let visible = core.visible_rows_for_viewport(available_height);
             core.realize_visible_cells(&visible);
@@ -409,7 +410,7 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                 .body_slots()
                 .map(|slot| slot.column_id)
                 .collect();
-            let mut enabled_bool_cells: HashSet<(u64, ColumnId)> = HashSet::new();
+            let mut editable_cells = HashSet::new();
             for row in &visible {
                 let row_id = RowId::from_raw(row.node_id);
                 for column_id in &body_slot_ids {
@@ -419,20 +420,17 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                         && capabilities.editable
                         && capabilities.committable
                     {
-                        enabled_bool_cells.insert((row.node_id, *column_id));
+                        editable_cells.insert((row.node_id, *column_id));
                     }
                 }
             }
 
-            let enabled_combo_cells = enabled_bool_cells.clone();
             let core_rc = self.core.clone();
             core.cms.reconcile_always_mounted_editors_with(
                 cx,
                 body_node,
                 &visible,
-                move |node_id, column_id, _slot_idx, _cell| {
-                    enabled_bool_cells.contains(&(node_id, column_id))
-                },
+                |node_id, column_id, _, _| editable_cells.contains(&(node_id, column_id)),
                 move |node_id, column_id, new_value| {
                     let mut core = core_rc.borrow_mut();
                     let row_id = RowId::from_raw(node_id);
@@ -444,8 +442,8 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                     }
                 },
             );
-            // Discovery is pure owned Layout output. The next ordinary Phase 2
-            // revalidates and installs/removes/synchronizes these exact roles.
+            // Layout describes realization and geometry. Phase 2 qualifies
+            // residency and synchronization against current owner facts.
             let row_height = core.cms.hts().row_height();
             let scroll_y = core.cms.hts().scroll_offset() as f32;
             let first_sorted = if row_height > 0.0 {
@@ -461,10 +459,10 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                 .map(|slot| (slot.column_id, slot.x, slot.width))
                 .collect();
             let mut roles = Vec::new();
+            let mut choice_paint_reservations = HashSet::new();
             for (vi, row) in visible.iter().enumerate() {
                 for (slot_idx, (column_id, x, width)) in slots.iter().enumerate() {
                     if !core.combo_box_options.contains_key(column_id)
-                        || !enabled_combo_cells.contains(&(row.node_id, *column_id))
                         || matches!(
                             core.realized_cell_value_state(row.node_id, *column_id),
                             ValueState::Ready(value) if !matches!(value, CellValue::String(_))
@@ -472,11 +470,17 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                     {
                         continue;
                     }
+                    let key = CompositeChoiceRoleKey {
+                        row_id: row.node_id,
+                        column_id: *column_id,
+                    };
+                    // Reserve paint for prospective editors under the existing
+                    // policy. Already mounted editors also claim their own cell.
+                    if editable_cells.contains(&(row.node_id, *column_id)) {
+                        choice_paint_reservations.insert(key);
+                    }
                     roles.push(CompositeChoiceRole {
-                        key: CompositeChoiceRoleKey {
-                            row_id: row.node_id,
-                            column_id: *column_id,
-                        },
+                        key,
                         widget_key: WidgetKey::U64(
                             ((row.node_id & 0x0000_FFFF_FFFF_FFFF) << 16)
                                 | ((slot_idx as u64 & 0x3FFF) << 2)
@@ -500,10 +504,10 @@ impl<S: DataSource + 'static> ListViewBody<S> {
                 core.cms
                     .park_always_mounted_editors_for_column(cx, dragged_column_id);
             }
-            (visible, manifest)
+            (visible, manifest, choice_paint_reservations)
         };
 
-        self.choice_role_keys = choice_manifest.roles.iter().map(|role| role.key).collect();
+        self.choice_role_keys = choice_paint_reservations;
         cx.publish_composite_choice_manifest(choice_manifest);
         self.visible_rows = visible_rows;
         self.first_sorted = self
@@ -594,9 +598,14 @@ impl<S: DataSource + 'static> WidgetDowncast for ListViewBody<S> {
 }
 
 impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
+    fn mounted_composite_choice_targets(&self) -> Vec<(CompositeChoiceRoleKey, CompositeEditorId)> {
+        self.core.borrow().cms.mounted_composite_choice_targets()
+    }
+
     fn collect_composite_choice_work(
         &mut self,
         manifest: Option<CompositeChoiceManifest>,
+        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
     ) -> Vec<CompositeChoiceWork> {
         if manifest
             .as_ref()
@@ -618,7 +627,7 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
         });
         self.core
             .borrow_mut()
-            .collect_composite_choice_work(manifest, on_commit)
+            .collect_composite_choice_work(manifest, mounts, on_commit)
     }
 
     fn settle_composite_choice_work(&mut self, settlement: CompositeChoiceSettlement) {

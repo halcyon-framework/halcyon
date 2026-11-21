@@ -4918,7 +4918,7 @@ fn button_sdf_composition_placement(
     let mut id = owner;
     loop {
         let node = tree.node(id)?;
-        if !tree.composite_child_presentation_visible(node.id) {
+        if !tree.composite_presentation_visible(id) {
             return None;
         }
         if id == root {
@@ -5940,7 +5940,7 @@ struct RetainedPaintEnvironment<'a> {
 impl RetainedPaintEnvironment<'_> {
     fn build_fragment(&mut self, node_id: NodeId, depth: usize) -> Option<RetainedWidgetScene> {
         let node = self.tree.node(node_id)?;
-        if !self.tree.composite_child_presentation_visible(node.id) {
+        if !self.tree.composite_presentation_visible(node_id) {
             return None;
         }
 
@@ -6559,7 +6559,7 @@ fn paint_node(
         None => return,
     };
 
-    if !cx.tree.composite_child_presentation_visible(node.id) {
+    if !cx.tree.composite_presentation_visible(node_id) {
         return;
     }
 

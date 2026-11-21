@@ -1,1233 +1,837 @@
-//! ListView dirty flag enforcement tests
-//!
-//! These tests prove the dirty flag invariants are mechanically enforced:
-//!
-//! - Row widgets survive reorder, scroll, value/policy changes
-//! - Cell widgets survive reorder, scroll, value/policy changes
-//! - Widgets are recreated ONLY on identity death (BaseOrderReplaced)
-//! - Dirty flags drive updates, not recreation
-//! - Clean widgets are not touched
-//!
-//! CRITICAL: These tests are ENFORCEMENT, not documentation. They must FAIL if someone
-//! adds lazy rebuild logic, visibility-based eviction, or scroll-based recreation.
+//! Mounted ListView residency through the current provider, HTS and CMS owners.
 
-#![cfg(test)]
+use std::collections::HashMap;
+use std::sync::Arc;
 
-use crate::core::math::RectF;
-use crate::widgets::list_view::{
-    CellHost, DirtyFlags, DirtyOutcome, ListView, RowHost, UpdatePhase,
+use crate::core::app::{RetainedSceneTestFrame, RetainedSceneTestHarness};
+use crate::core::composite_text_edit::{CompositeEditOutcome, CompositeEditorId};
+use crate::core::event::{
+    FusedInputEvent, InteractionDomains, KeyCode, KeyboardAuthorityMode, Modifiers,
+    PhysicalKeyCode, PointerButton, PointerDevice, PointerId, WindowId,
 };
-use crate::widgets::tabular_view::column::ColumnId;
+use crate::core::event_router::EventRouter;
+use crate::core::icons::builtin_registry;
+use crate::core::layout::Constraints;
+use crate::core::math::{Point, RectF, Size};
+use crate::core::scene::SceneNode;
+use crate::core::theme::Theme;
+use crate::core::widget_tree::{NodeId, WidgetTree};
+use crate::engines::cell_mechanics::{CompositeChoiceReadiness, CompositeChoiceRoleKey};
+use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
+use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+use crate::runtime::actions::ActionId;
+use crate::runtime::binding_registry::BindingRegistry;
+use crate::utils::id::TreeWidgetId;
+use crate::widgets::checkbox::Checkbox;
+use crate::widgets::label::Label;
+use crate::widgets::scroll_area::ScrollArea;
+use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
-    Extent, PolicyInvalidationScope, UniverseMode, ValueState,
+    Extent, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest, PolicyInvalidationScope,
+    UniverseMode, ValueState,
 };
+use crate::widgets::tabular_view::intents::{ExpansionIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowId;
+use crate::widgets::{ComboBox, ListView};
+use web_time::Instant;
 
-// =============================================================================
-// Test Data Source (SPEC-HAL-188 compliant)
-// =============================================================================
+const ROW_COUNT: usize = 80;
+const ROW_HEIGHT: f32 = 24.0;
+const VIEW_HEIGHT: f32 = 168.0;
+const PICKED: &str = "Picked";
 
-/// Test data source with controllable invalidation.
-struct TestDataSource {
-    /// RowId sequence (base row order).
+struct Provider {
     rows: Vec<RowId>,
-    /// Cell data (keyed by row index, single column).
-    data: Vec<String>,
-    /// Pending invalidation events.
-    pending_events: Vec<DataInvalidationEvent>,
+    revision: OrderRevision,
+    extent: Extent,
+    changed_value: Option<RowId>,
+    denied: Option<RowId>,
+    bool_column: Option<ColumnId>,
+    locator_reply: Option<(RowId, ValueState<Option<usize>>)>,
+    writes: Vec<(RowId, ColumnId, CellValue)>,
+    events: Vec<DataInvalidationEvent>,
 }
 
-impl TestDataSource {
-    fn with_rows(n: usize) -> Self {
-        let rows: Vec<RowId> = (0..n).map(|_| RowId::new()).collect();
-        let data: Vec<String> = (0..n).map(|i| format!("Row {}", i)).collect();
+impl Provider {
+    fn new() -> Self {
         Self {
-            rows,
-            data,
-            pending_events: Vec::new(),
+            rows: (0..ROW_COUNT)
+                .map(|i| RowId::from_raw(10_000 + i as u64 * 17))
+                .collect(),
+            revision: OrderRevision(1),
+            extent: Extent::LowerBound(ROW_COUNT - 1),
+            changed_value: None,
+            denied: None,
+            bool_column: None,
+            locator_reply: None,
+            writes: Vec::new(),
+            events: Vec::new(),
         }
-    }
-
-    fn row_ids(&self) -> &[RowId] {
-        &self.rows
-    }
-
-    /// Replace base row order (triggers BaseOrderReplaced).
-    fn replace_rows(&mut self, new_rows: Vec<RowId>, new_data: Vec<String>) {
-        self.rows = new_rows;
-        self.data = new_data;
-        self.pending_events
-            .push(DataInvalidationEvent::BaseOrderReplaced);
-    }
-
-    /// Reorder rows without changing identity (NOT BaseOrderReplaced).
-    ///
-    /// SPEC-HAL-189: Reorder does NOT trigger recreation.
-    /// This simulates a sort operation where RowIds stay the same but order changes.
-    fn reorder_rows(&mut self, new_order: Vec<usize>) {
-        let old_rows = self.rows.clone();
-        let old_data = self.data.clone();
-        for (new_idx, &old_idx) in new_order.iter().enumerate() {
-            self.rows[new_idx] = old_rows[old_idx];
-            self.data[new_idx] = old_data[old_idx].clone();
-        }
-        // NOTE: Reorder does NOT emit BaseOrderReplaced.
-        // The RowIds are the same, just in different order.
-    }
-
-    /// Emit CellsInvalidated for specific rows.
-    fn invalidate_cells(&mut self, rows: Vec<RowId>) {
-        self.pending_events
-            .push(DataInvalidationEvent::CellsInvalidated {
-                rows,
-                columns: ColumnInvalidationScope::All,
-            });
-    }
-
-    /// Emit CellsInvalidated for all rows.
-    fn invalidate_all_cells(&mut self) {
-        self.pending_events
-            .push(DataInvalidationEvent::CellsInvalidated {
-                rows: Vec::new(), // Empty means all
-                columns: ColumnInvalidationScope::All,
-            });
-    }
-
-    /// Emit PolicyInvalidated for all rows.
-    fn invalidate_policy_all(&mut self) {
-        self.pending_events
-            .push(DataInvalidationEvent::PolicyInvalidated {
-                scope: PolicyInvalidationScope::All,
-            });
-    }
-
-    /// Emit ExtentChanged.
-    fn emit_extent_changed(&mut self) {
-        self.pending_events
-            .push(DataInvalidationEvent::ExtentChanged);
-    }
-
-    fn row_index(&self, row_id: RowId) -> Option<usize> {
-        self.rows.iter().position(|&r| r == row_id)
     }
 }
 
-impl DataSource for TestDataSource {
-    fn row_ids(&self) -> &[RowId] {
-        &self.rows
+impl DataSource for Provider {
+    fn order_access(&self) -> OrderAccess {
+        OrderAccess::Windowed
+    }
+
+    fn order_revision(&self) -> OrderRevision {
+        self.revision
+    }
+
+    fn order_window(&self, request: OrderWindowRequest) -> ValueState<OrderWindow> {
+        if request.revision != self.revision {
+            return ValueState::Error {
+                error: Some("stale order revision".into()),
+            };
+        }
+        let start = request.start.min(self.rows.len());
+        let end = start.saturating_add(request.length).min(self.rows.len());
+        ValueState::Ready(OrderWindow {
+            revision: self.revision,
+            start,
+            row_ids: self.rows[start..end].to_vec(),
+        })
+    }
+
+    fn locate_row(&self, revision: OrderRevision, row: RowId) -> ValueState<Option<usize>> {
+        if revision != self.revision {
+            return ValueState::Error {
+                error: Some("stale order revision".into()),
+            };
+        }
+        if let Some((_, reply)) = self.locator_reply.as_ref().filter(|(id, _)| *id == row) {
+            return reply.clone();
+        }
+        ValueState::Ready(self.rows.iter().position(|id| *id == row))
     }
 
     fn extent(&self) -> Extent {
-        Extent::Exact(self.rows.len())
+        self.extent
     }
 
     fn mode(&self) -> UniverseMode {
         UniverseMode::Live
     }
 
-    fn read_cell(&self, row: RowId, _column: ColumnId) -> ValueState<CellValue> {
-        match self.row_index(row) {
-            Some(idx) => ValueState::Ready(CellValue::String(self.data[idx].clone())),
-            None => ValueState::Missing,
+    fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
+        if let Some((_, _, value)) = self
+            .writes
+            .iter()
+            .rev()
+            .find(|(written_row, written_column, _)| *written_row == row && *written_column == column)
+        {
+            return ValueState::Ready(value.clone());
+        }
+        if self.bool_column == Some(column) {
+            return ValueState::Ready(CellValue::Bool(false));
+        }
+        let mut text = row.raw().to_string();
+        if self.changed_value == Some(row) {
+            text.push_str(" updated");
+        }
+        ValueState::Ready(CellValue::String(text))
+    }
+
+    fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
+        CellCapabilities {
+            editable: true,
+            committable: self.denied != Some(row) || self.bool_column == Some(column),
+            ..CellCapabilities::default()
         }
     }
 
-    fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
-        CellCapabilities::default()
+    fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
+        // Record and accept even a misrouted attempt. Provider rejection must
+        // never be what makes an unready-input assertion pass.
+        self.writes.push((row, column, value));
+        self.events.push(DataInvalidationEvent::CellsInvalidated {
+            rows: vec![row],
+            columns: ColumnInvalidationScope::Specific(vec![column]),
+        });
+        true
     }
 
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
-        std::mem::take(&mut self.pending_events)
+        std::mem::take(&mut self.events)
     }
 }
 
-// =============================================================================
-// INV-189-ROW-REUSE: Row Widgets Survive Reorder
-// =============================================================================
+struct MountedList {
+    tree: WidgetTree,
+    root: NodeId,
+    scroll: NodeId,
+    body: NodeId,
+    choice_column: ColumnId,
+    bool_column: Option<ColumnId>,
+    rows: Vec<RowId>,
+    router: EventRouter,
+    domains: InteractionDomains,
+    bindings: BindingRegistry,
+    text: FontManagerTextEngine,
+    frames: RetainedSceneTestHarness,
+    animation_time_secs: f64,
+}
 
-/// Test: Row widgets survive reorder (same RowIds, different order).
-///
-/// SPEC-HAL-189 INV-189-ROW-REUSE: Row widgets MUST be reused across reorder.
-/// If this test fails, someone added recreation logic on reorder.
-#[test]
-fn test_row_widgets_survive_reorder() {
-    let source = TestDataSource::with_rows(5);
-    let original_row_ids = source.row_ids().to_vec();
-    let mut list_view = ListView::new(source);
+impl MountedList {
+    fn new() -> Self {
+        Self::with_columns(ColumnScrollDomain::Scrollable, false)
+    }
 
-    // Realize rows into host.
-    let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
-    list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
+    fn with_columns(choice_domain: ColumnScrollDomain, with_bool: bool) -> Self {
+        let provider = Provider::new();
+        let rows = provider.rows.clone();
+        let mut list = ListView::new(provider);
+        let choice_column =
+            list.add_column_raw("Choice", Column::new(120.0).with_scroll_domain(choice_domain));
+        let bool_column = with_bool.then(|| list.add_column("Flag", 80.0));
+        list.adapter_mut().source_mut().bool_column = bool_column;
+        let options = std::iter::once(PICKED.to_string()).chain(rows
+            .iter()
+            .flat_map(|row| [row.raw().to_string(), format!("{} updated", row.raw())]))
+            .map(|value| (value.clone(), value))
+            .collect();
+        list.set_column_combo_options(choice_column, options);
+        list.set_expansion_policy(ExpansionPolicy::SingleExpand);
+        list.set_expanded_height_policy(ExpandedHeightPolicy::Fixed(24.0));
+        list.set_row_widget_factory(|row| Box::new(Label::new(format!("Detail {}", row.raw()))));
+        let scroll = list.take_body_scroll_area();
+        let body = list.create_body_widget();
+        let footer = list.create_footer_widget();
 
-    // Verify all 5 rows are in host.
-    assert_eq!(list_view.debug_row_host_count(), 5);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(list), None, 0);
+        let scroll = tree.add_child(root, Box::new(scroll), None, 0);
+        let body = tree.add_child(scroll, Box::new(body), None, 0);
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body);
+        tree.add_child(root, Box::new(footer), None, 0);
 
-    // Simulate reorder (reverse order).
-    // This does NOT trigger BaseOrderReplaced because RowIds are unchanged.
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .reorder_rows(vec![4, 3, 2, 1, 0]);
+        let mut list = Self {
+            tree,
+            root,
+            scroll,
+            body,
+            choice_column,
+            bool_column,
+            rows,
+            router: EventRouter::new(),
+            domains: InteractionDomains::new(),
+            bindings: BindingRegistry::new(),
+            text: FontManagerTextEngine::new(),
+            frames: RetainedSceneTestHarness::new(),
+            animation_time_secs: 0.0,
+        };
+        list.settle();
+        list
+    }
 
-    // Re-realize rows.
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
+    fn list(&self) -> &ListView<Provider> {
+        self.tree
+            .node(self.root)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref()
+            .unwrap()
+    }
 
-    // CRITICAL: Host count should still be 5 (widgets reused, not recreated).
-    assert_eq!(
-        list_view.debug_row_host_count(),
-        5,
-        "INV-189-ROW-REUSE violated: row widgets should survive reorder"
-    );
+    fn change_provider(&mut self, change: impl FnOnce(&mut Provider)) {
+        {
+            let node = self.tree.node_mut(self.root).unwrap();
+            let list = node
+                .widget_mut()
+                .as_any_mut()
+                .downcast_mut::<ListView<Provider>>()
+                .unwrap();
+            change(list.adapter_mut().source_mut());
+        }
+        self.tree.mark_layout_dirty(self.body);
+    }
 
-    // Verify the original RowIds are still in the adapter (order changed, not identity).
-    let current_row_ids = list_view.adapter().cached_row_ids();
-    for &original_id in &original_row_ids {
-        assert!(
-            current_row_ids.contains(&original_id),
-            "RowId should still exist after reorder (identity preserved)"
+    fn phase_two(&mut self) {
+        self.tree.process_composite_choice_work(
+            &mut self.router,
+            self.domains.primary_state_mut(),
+            &mut self.text,
+            (self.animation_time_secs * 1000.0) as u64,
         );
     }
-}
 
-// =============================================================================
-// INV-189-ROW-REUSE: Row Widgets Survive Scroll
-// =============================================================================
-
-/// Test: Row widgets survive scroll.
-///
-/// SPEC-HAL-189 INV-189-FORBIDDEN: Recreating widgets on scroll is forbidden.
-/// If this test fails, someone added scroll-based eviction.
-#[test]
-fn test_row_widgets_survive_scroll() {
-    let source = TestDataSource::with_rows(100);
-    let mut list_view = ListView::new(source);
-
-    // Realize rows at scroll position 0.
-    let viewport = RectF::new(0.0, 0.0, 200.0, 100.0); // Small viewport
-    list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
-
-    let initial_count = list_view.debug_row_host_count();
-    assert!(initial_count > 0, "Should have realized some rows");
-
-    // Scroll down significantly.
-    list_view.set_scroll_y(500.0);
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
-
-    // CRITICAL: Host count should be >= initial (widgets accumulated, not evicted).
-    // SPEC-HAL-189: No visibility-based eviction. Widgets survive scroll.
-    let after_scroll_count = list_view.debug_row_host_count();
-    assert!(
-        after_scroll_count >= initial_count,
-        "INV-189-FORBIDDEN violated: row widgets should NOT be evicted on scroll. \
-         Before: {}, After: {}",
-        initial_count,
-        after_scroll_count
-    );
-}
-
-// =============================================================================
-// INV-189-CELL-REUSE: Cell Widgets Survive Value Invalidation
-// =============================================================================
-
-/// Test: Cell widgets survive value invalidation.
-///
-/// SPEC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty, not recreation.
-/// If this test fails, someone added recreation logic on value change.
-#[test]
-fn test_cell_widgets_survive_value_invalidation() {
-    let source = TestDataSource::with_rows(5);
-    let row_ids = source.row_ids().to_vec();
-    let mut list_view = ListView::new(source);
-
-    // Realize rows and cells.
-    let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
-    list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
-    for &row_id in &row_ids {
-        list_view.realize_cells_for_row(row_id);
+    fn compose(&mut self) -> RetainedSceneTestFrame {
+        self.frames.frame_with_appearance(
+            &mut self.tree,
+            self.root,
+            Constraints::tight(Size::new(240.0, VIEW_HEIGHT)),
+            &Theme::light(),
+            &mut self.text,
+            &builtin_registry(),
+            &self.domains,
+            WindowId::PRIMARY,
+        )
     }
 
-    let cell_count_before = list_view.debug_cell_host_count();
-    assert!(cell_count_before > 0, "Should have realized some cells");
-
-    // Invalidate cells (value change).
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .invalidate_cells(vec![row_ids[0], row_ids[2]]);
-    let result = list_view.process_invalidation();
-
-    // Verify it was a cell invalidation, not base order replacement.
-    assert!(result.cells_invalidated, "CellsInvalidated should be true");
-    assert!(
-        !result.base_order_replaced,
-        "BaseOrderReplaced should be false"
-    );
-
-    // CRITICAL: Cell count should be unchanged (widgets reused, marked dirty).
-    let cell_count_after = list_view.debug_cell_host_count();
-    assert_eq!(
-        cell_count_before, cell_count_after,
-        "INV-189-CELLS-INVALIDATED violated: cell widgets should survive value invalidation. \
-         Before: {}, After: {}",
-        cell_count_before, cell_count_after
-    );
-}
-
-// =============================================================================
-// INV-189-CELL-REUSE: Cell Widgets Survive Policy Invalidation
-// =============================================================================
-
-/// Test: Cell widgets survive policy invalidation.
-///
-/// SPEC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty, not recreation.
-/// If this test fails, someone added recreation logic on capability change.
-#[test]
-fn test_cell_widgets_survive_policy_invalidation() {
-    let source = TestDataSource::with_rows(5);
-    let row_ids = source.row_ids().to_vec();
-    let mut list_view = ListView::new(source);
-
-    // Realize rows and cells.
-    let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
-    list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
-    for &row_id in &row_ids {
-        list_view.realize_cells_for_row(row_id);
+    fn frame(&mut self) -> RetainedSceneTestFrame {
+        self.phase_two();
+        self.compose()
     }
 
-    let cell_count_before = list_view.debug_cell_host_count();
-
-    // Invalidate policy.
-    list_view.adapter_mut().source_mut().invalidate_policy_all();
-    let result = list_view.process_invalidation();
-
-    // Verify it was a policy invalidation.
-    assert!(
-        result.policy_invalidated,
-        "PolicyInvalidated should be true"
-    );
-    assert!(
-        !result.base_order_replaced,
-        "BaseOrderReplaced should be false"
-    );
-
-    // CRITICAL: Cell count should be unchanged.
-    let cell_count_after = list_view.debug_cell_host_count();
-    assert_eq!(
-        cell_count_before, cell_count_after,
-        "INV-189-POLICY-INVALIDATED violated: cell widgets should survive policy invalidation"
-    );
-}
-
-// =============================================================================
-// INV-189-RECREATION: Widgets Recreated ONLY on Identity Death
-// =============================================================================
-
-/// Test: Widgets are cleared ONLY on BaseOrderReplaced.
-///
-/// SPEC-HAL-189 INV-189-RECREATION: Widget recreation permitted ONLY on identity death.
-/// If this test fails, someone added recreation outside BaseOrderReplaced.
-#[test]
-fn test_widgets_recreated_only_on_identity_death() {
-    let source = TestDataSource::with_rows(5);
-    let mut list_view = ListView::new(source);
-
-    // Realize rows.
-    let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
-    list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
-
-    assert_eq!(list_view.debug_row_host_count(), 5);
-
-    // Trigger BaseOrderReplaced (identity death).
-    let new_rows: Vec<RowId> = (0..3).map(|_| RowId::new()).collect();
-    let new_data: Vec<String> = vec!["A".into(), "B".into(), "C".into()];
-    list_view
-        .adapter_mut()
-        .source_mut()
-        .replace_rows(new_rows, new_data);
-    let result = list_view.process_invalidation();
-
-    // Verify BaseOrderReplaced.
-    assert!(
-        result.base_order_replaced,
-        "BaseOrderReplaced should be true"
-    );
-
-    // CRITICAL: Hosts should be cleared (identity death).
-    assert_eq!(
-        list_view.debug_row_host_count(),
-        0,
-        "INV-189-BASE-ORDER-REPLACED: hosts should be cleared on identity death"
-    );
-    assert_eq!(
-        list_view.debug_cell_host_count(),
-        0,
-        "INV-189-BASE-ORDER-REPLACED: cell hosts should be cleared on identity death"
-    );
-
-    // Re-realize with new rows.
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
-    assert_eq!(
-        list_view.debug_row_host_count(),
-        3,
-        "Should have 3 new row widgets"
-    );
-}
-
-// =============================================================================
-// INV-189-FORBIDDEN: No Recreation on Scroll
-// =============================================================================
-
-/// Test: ExtentChanged does NOT trigger recreation.
-///
-/// SPEC-HAL-189 INV-189-EXTENT-CHANGED: ExtentChanged → NO rebuild.
-/// If this test fails, someone added recreation on extent change.
-#[test]
-fn test_extent_changed_no_recreation() {
-    let source = TestDataSource::with_rows(5);
-    let row_ids = source.row_ids().to_vec();
-    let mut list_view = ListView::new(source);
-
-    // Realize rows.
-    let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
-    list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
-    for &row_id in &row_ids {
-        list_view.realize_cells_for_row(row_id);
+    fn settle(&mut self) {
+        // Layout publishes the current window. The next Phase 2 settles its mounts.
+        self.frame();
+        self.frame();
     }
 
-    let row_count_before = list_view.debug_row_host_count();
-    let cell_count_before = list_view.debug_cell_host_count();
-
-    // Emit ExtentChanged.
-    list_view.adapter_mut().source_mut().emit_extent_changed();
-    let result = list_view.process_invalidation();
-
-    // Verify it was NOT BaseOrderReplaced.
-    assert!(result.extent_changed, "ExtentChanged should be true");
-    assert!(
-        !result.base_order_replaced,
-        "BaseOrderReplaced should be false"
-    );
-
-    // CRITICAL: Hosts should NOT be cleared.
-    assert_eq!(
-        list_view.debug_row_host_count(),
-        row_count_before,
-        "INV-189-EXTENT-CHANGED violated: row hosts should NOT be cleared on extent change"
-    );
-    assert_eq!(
-        list_view.debug_cell_host_count(),
-        cell_count_before,
-        "INV-189-EXTENT-CHANGED violated: cell hosts should NOT be cleared on extent change"
-    );
-}
-
-// =============================================================================
-// INV-189-DIRTY-EXHAUSTIVE: Dirty Flags are Closed Set
-// =============================================================================
-
-/// Test: Dirty flags are the closed set defined by SPEC-HAL-189.
-///
-/// This test documents that DirtyFlags contains exactly:
-/// BINDING, POLICY, GEOMETRY, PRESENTATION
-///
-/// If this test fails, someone added a flag without amending SPEC-HAL-189.
-#[test]
-fn test_dirty_flags_closed_set() {
-    // All flags defined in SPEC-HAL-189 §5.
-    let all_flags = DirtyFlags::all();
-
-    // Verify individual flags exist.
-    assert!(DirtyFlags::BINDING.bits() != 0, "BINDING flag should exist");
-    assert!(DirtyFlags::POLICY.bits() != 0, "POLICY flag should exist");
-    assert!(
-        DirtyFlags::GEOMETRY.bits() != 0,
-        "GEOMETRY flag should exist"
-    );
-    assert!(
-        DirtyFlags::PRESENTATION.bits() != 0,
-        "PRESENTATION flag should exist"
-    );
-
-    // Verify all() contains exactly these four.
-    // If someone adds a new flag, all().bits() will change.
-    let expected_bits = DirtyFlags::BINDING.bits()
-        | DirtyFlags::POLICY.bits()
-        | DirtyFlags::GEOMETRY.bits()
-        | DirtyFlags::PRESENTATION.bits();
-    assert_eq!(
-        all_flags.bits(),
-        expected_bits,
-        "INV-189-DIRTY-EXHAUSTIVE violated: dirty flags should be closed set. \
-         Expected bits: {:#b}, Got: {:#b}",
-        expected_bits,
-        all_flags.bits()
-    );
-}
-
-// =============================================================================
-// INV-189-CLEAN-NOOP: Clean Widgets Not Touched
-// =============================================================================
-
-/// Test: Clean widgets can be identified and should not be processed.
-///
-/// SPEC-HAL-189 INV-189-CLEAN-NOOP: No dirty flag ⇒ no work.
-#[test]
-fn test_clean_widgets_identifiable() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    // New widget is clean.
-    host.get_or_create(row_id);
-    assert!(
-        host.get(row_id).unwrap().is_clean(),
-        "New widget should be clean"
-    );
-
-    // Mark dirty.
-    host.mark_binding_dirty(row_id);
-    assert!(
-        !host.get(row_id).unwrap().is_clean(),
-        "Dirty widget should not be clean"
-    );
-
-    // Consume dirty via consume_dirty.
-    host.get_mut(row_id)
-        .unwrap()
-        .consume_dirty(UpdatePhase::Bind);
-    assert!(
-        host.get(row_id).unwrap().is_clean(),
-        "Consumed widget should be clean"
-    );
-}
-
-// =============================================================================
-// RowHost: No Index-Based API
-// =============================================================================
-
-/// Test: RowHost has no index-based API.
-///
-/// SPEC-HAL-189 INV-189-ROWHOST: Keyed strictly by RowId.
-/// If this test compiles, the API is correct. If someone adds index-based methods,
-/// they should update this test with SPEC justification.
-#[test]
-fn test_row_host_no_index_api() {
-    let host = RowHost::new();
-
-    // These methods exist and are RowId-based.
-    // If someone adds get_by_index(), set_by_index(), etc., they must explain here.
-
-    // The ONLY ways to access widgets:
-    // - get(RowId)
-    // - get_mut(RowId)
-    // - get_or_create(RowId)
-    // - contains(RowId)
-    // - iter() returns RowId keys
-
-    assert_eq!(host.widget_count(), 0);
-}
-
-// =============================================================================
-// CellHost: No Index-Based API
-// =============================================================================
-
-/// Test: CellHost has no index-based API.
-///
-/// SPEC-HAL-189 INV-189-CELLHOST: Keyed strictly by (RowId, ColumnId).
-#[test]
-fn test_cell_host_no_index_api() {
-    let host = CellHost::new();
-
-    // The ONLY ways to access widgets:
-    // - get(RowId, ColumnId)
-    // - get_mut(RowId, ColumnId)
-    // - get_or_create(RowId, ColumnId)
-    // - contains(RowId, ColumnId)
-    // - iter() returns (RowId, ColumnId) keys
-
-    assert_eq!(host.widget_count(), 0);
-}
-
-// =============================================================================
-// Widget Version Tracking (Reuse Proof)
-// =============================================================================
-
-/// Test: Widget version tracks rebind cycles (proves reuse, not recreation).
-///
-/// If widget was recreated, version would reset to 0.
-/// If widget was reused, version increments.
-#[test]
-fn test_widget_version_proves_reuse() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    // Create widget, version 0.
-    let v0 = host.get_or_create(row_id).version();
-    assert_eq!(v0, 0, "Initial version should be 0");
-
-    // Mark dirty and consume (simulates rebind).
-    host.mark_binding_dirty(row_id);
-    host.get_mut(row_id)
-        .unwrap()
-        .consume_dirty(UpdatePhase::Bind);
-
-    // Version should increment (proves reuse).
-    let v1 = host.get(row_id).unwrap().version();
-    assert_eq!(v1, 1, "Version should increment after rebind");
-
-    // Another rebind cycle.
-    host.mark_binding_dirty(row_id);
-    host.get_mut(row_id)
-        .unwrap()
-        .consume_dirty(UpdatePhase::Bind);
-    let v2 = host.get(row_id).unwrap().version();
-    assert_eq!(v2, 2, "Version should continue incrementing");
-
-    // If someone adds recreation logic, version would reset to 0 instead of incrementing.
-}
-
-// =============================================================================
-// Multiple Invalidation Types Without Recreation
-// =============================================================================
-
-/// Test: Multiple invalidation types do not trigger recreation.
-///
-/// SPEC-HAL-189: Only BaseOrderReplaced triggers recreation.
-#[test]
-fn test_multiple_invalidation_types_no_recreation() {
-    let source = TestDataSource::with_rows(5);
-    let row_ids = source.row_ids().to_vec();
-    let mut list_view = ListView::new(source);
-
-    // Realize.
-    let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
-    list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
-    list_view.realize_row_host();
-    for &row_id in &row_ids {
-        list_view.realize_cells_for_row(row_id);
+    fn scroll_to(&mut self, y: f32) {
+        self.request_scroll(y);
+        self.settle();
     }
 
-    let row_count = list_view.debug_row_host_count();
-    let cell_count = list_view.debug_cell_host_count();
+    fn request_scroll(&mut self, y: f32) {
+        self.tree
+            .node_mut(self.scroll)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .scroll_to(0.0, y);
+        self.tree.mark_layout_dirty(self.body);
+    }
 
-    // Send multiple invalidation types.
-    list_view.adapter_mut().source_mut().invalidate_all_cells();
-    list_view.adapter_mut().source_mut().invalidate_policy_all();
-    list_view.adapter_mut().source_mut().emit_extent_changed();
-
-    let result = list_view.process_invalidation();
-
-    // Verify multiple invalidations processed.
-    assert!(result.cells_invalidated || result.policy_invalidated || result.extent_changed);
-    assert!(
-        !result.base_order_replaced,
-        "Should NOT be BaseOrderReplaced"
-    );
-
-    // CRITICAL: Hosts unchanged.
-    assert_eq!(
-        list_view.debug_row_host_count(),
-        row_count,
-        "Row hosts should be unchanged"
-    );
-    assert_eq!(
-        list_view.debug_cell_host_count(),
-        cell_count,
-        "Cell hosts should be unchanged"
-    );
-}
-
-// =============================================================================
-// NEGATIVE ENFORCEMENT TESTS — Prove Forbidden Things Are Impossible
-// =============================================================================
-//
-// These tests verify the NEGATIVE space: that violating SPEC-HAL-189 is impossible.
-// If someone adds cheating logic later, these tests MUST fail.
-//
-// =============================================================================
-
-// =============================================================================
-// INV-189-DIRTY-NO-RECREATION: Dirty Flag Set Does NOT Change Widget Identity
-// =============================================================================
-
-/// Test: Setting dirty flags does NOT change widget identity (version unchanged until consume).
-///
-/// This proves that dirty flags are MARKERS, not triggers for recreation.
-/// If this test fails, someone added recreation on dirty flag set.
-#[test]
-fn test_dirty_set_does_not_change_identity() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    // Create widget.
-    let initial_version = host.get_or_create(row_id).version();
-    assert_eq!(initial_version, 0);
-
-    // Set EVERY dirty flag.
-    host.get_mut(row_id).unwrap().mark_binding_dirty();
-    host.get_mut(row_id).unwrap().mark_policy_dirty();
-    host.get_mut(row_id).unwrap().mark_geometry_dirty();
-    host.get_mut(row_id).unwrap().mark_presentation_dirty();
-
-    // CRITICAL: Version MUST be unchanged (no recreation).
-    let version_after_dirty = host.get(row_id).unwrap().version();
-    assert_eq!(
-        version_after_dirty, initial_version,
-        "INV-189-DIRTY-NO-RECREATION violated: setting dirty flags should NOT change version"
-    );
-
-    // Widget is still the same widget (identity preserved).
-    assert!(
-        host.contains(row_id),
-        "Widget identity should be preserved after dirty"
-    );
-}
-
-// =============================================================================
-// INV-189-ORDERING: Geometry Dirty Blocks Binding Consumption
-// =============================================================================
-
-/// Test: Cannot consume BINDING while GEOMETRY is dirty.
-///
-/// SPEC-HAL-189 ordering: GEOMETRY blocks BINDING.
-/// If this test fails, someone removed the ordering enforcement.
-#[test]
-fn test_geometry_dirty_blocks_binding() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    host.get_or_create(row_id);
-    let widget = host.get_mut(row_id).unwrap();
-
-    // Set both GEOMETRY and BINDING dirty.
-    widget.mark_geometry_dirty();
-    widget.mark_binding_dirty();
-
-    // Attempt to consume BINDING — should be blocked.
-    let outcome = widget.consume_dirty(UpdatePhase::Bind);
-
-    assert!(
-        outcome.was_blocked(),
-        "INV-189-ORDERING violated: BINDING should be blocked by GEOMETRY. Got: {:?}",
-        outcome
-    );
-
-    // BINDING should still be set (not consumed).
-    assert!(
-        widget.dirty().contains(DirtyFlags::BINDING),
-        "BINDING should still be set after blocked consume"
-    );
-
-    // GEOMETRY should still be set.
-    assert!(
-        widget.dirty().contains(DirtyFlags::GEOMETRY),
-        "GEOMETRY should still be set"
-    );
-}
-
-// =============================================================================
-// INV-189-ORDERING: Policy Dirty Blocks Binding Consumption
-// =============================================================================
-
-/// Test: Cannot consume BINDING while POLICY is dirty.
-///
-/// SPEC-HAL-189 ordering: POLICY blocks BINDING.
-/// If this test fails, someone removed the ordering enforcement.
-#[test]
-fn test_policy_dirty_blocks_binding() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    host.get_or_create(row_id);
-    let widget = host.get_mut(row_id).unwrap();
-
-    // Set both POLICY and BINDING dirty.
-    widget.mark_policy_dirty();
-    widget.mark_binding_dirty();
-
-    // Attempt to consume BINDING — should be blocked.
-    let outcome = widget.consume_dirty(UpdatePhase::Bind);
-
-    assert!(
-        outcome.was_blocked(),
-        "INV-189-ORDERING violated: BINDING should be blocked by POLICY. Got: {:?}",
-        outcome
-    );
-
-    // Verify blocking flags are reported correctly.
-    if let DirtyOutcome::Blocked(blockers) = outcome {
-        assert!(
-            blockers.contains(DirtyFlags::POLICY),
-            "Blocker should include POLICY"
+    fn focus(&mut self, owner: TreeWidgetId) {
+        self.router.request_focus_for_widget(
+            &mut self.tree,
+            owner,
+            self.domains.primary_state_mut(),
         );
     }
-}
 
-// =============================================================================
-// INV-189-ORDERING: Binding Cannot Clear Policy
-// =============================================================================
-
-/// Test: Consuming BINDING does not clear POLICY.
-///
-/// SPEC-HAL-189: BINDING cannot clear POLICY. They are independent.
-/// If this test fails, someone coupled the flags.
-#[test]
-fn test_binding_cannot_clear_policy() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    host.get_or_create(row_id);
-    let widget = host.get_mut(row_id).unwrap();
-
-    // Set BINDING only.
-    widget.mark_binding_dirty();
-
-    // Consume BINDING.
-    let outcome = widget.consume_dirty(UpdatePhase::Bind);
-    assert!(outcome.was_consumed(), "BINDING should be consumed");
-
-    // Now set POLICY and BINDING again.
-    widget.mark_policy_dirty();
-
-    // POLICY must still be set (not cleared by previous consume).
-    assert!(
-        widget.dirty().contains(DirtyFlags::POLICY),
-        "POLICY should be independent of BINDING consumption"
-    );
-
-    // Clear POLICY first (correct ordering).
-    let policy_outcome = widget.consume_dirty(UpdatePhase::Policy);
-    assert!(policy_outcome.was_consumed(), "POLICY should be consumed");
-
-    // Now POLICY is clear.
-    assert!(
-        !widget.dirty().contains(DirtyFlags::POLICY),
-        "POLICY should be cleared"
-    );
-}
-
-// =============================================================================
-// INV-189-ORDERING: Presentation Never Clears Others
-// =============================================================================
-
-/// Test: Consuming PRESENTATION does not clear any other flag.
-///
-/// SPEC-HAL-189: PRESENTATION is terminal, only clears itself.
-/// If this test fails, someone coupled PRESENTATION to other flags.
-#[test]
-fn test_presentation_never_clears_others() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    host.get_or_create(row_id);
-    let widget = host.get_mut(row_id).unwrap();
-
-    // Set ALL flags.
-    widget.mark_full_dirty();
-    assert_eq!(widget.dirty(), DirtyFlags::all());
-
-    // Consume PRESENTATION only.
-    let outcome = widget.consume_dirty(UpdatePhase::Paint);
-    assert!(outcome.was_consumed(), "PRESENTATION should be consumed");
-
-    // All OTHER flags must still be set.
-    assert!(
-        widget.dirty().contains(DirtyFlags::BINDING),
-        "BINDING should be untouched by PRESENTATION"
-    );
-    assert!(
-        widget.dirty().contains(DirtyFlags::POLICY),
-        "POLICY should be untouched by PRESENTATION"
-    );
-    assert!(
-        widget.dirty().contains(DirtyFlags::GEOMETRY),
-        "GEOMETRY should be untouched by PRESENTATION"
-    );
-
-    // Only PRESENTATION should be cleared.
-    assert!(
-        !widget.dirty().contains(DirtyFlags::PRESENTATION),
-        "PRESENTATION should be cleared"
-    );
-}
-
-// =============================================================================
-// INV-189-CLEAN-NOOP: Clean Widget Consume Is No-Op
-// =============================================================================
-
-/// Test: consume_dirty on clean widget returns Clean and does nothing.
-///
-/// SPEC-HAL-189 INV-189-CLEAN-NOOP: No dirty flag ⇒ no work.
-/// If this test fails, someone added spurious work on clean widgets.
-#[test]
-fn test_clean_widget_consume_is_noop() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    host.get_or_create(row_id);
-    let widget = host.get_mut(row_id).unwrap();
-
-    // Widget is clean.
-    assert!(widget.is_clean());
-    let initial_version = widget.version();
-
-    // Attempt to consume all phases on clean widget.
-    assert_eq!(
-        widget.consume_dirty(UpdatePhase::Bind),
-        DirtyOutcome::Clean,
-        "Clean widget should return Clean for Bind"
-    );
-    assert_eq!(
-        widget.consume_dirty(UpdatePhase::Policy),
-        DirtyOutcome::Clean,
-        "Clean widget should return Clean for Policy"
-    );
-    assert_eq!(
-        widget.consume_dirty(UpdatePhase::Layout),
-        DirtyOutcome::Clean,
-        "Clean widget should return Clean for Layout"
-    );
-    assert_eq!(
-        widget.consume_dirty(UpdatePhase::Paint),
-        DirtyOutcome::Clean,
-        "Clean widget should return Clean for Paint"
-    );
-
-    // Version should be unchanged (no work done).
-    assert_eq!(
-        widget.version(),
-        initial_version,
-        "Version should be unchanged after no-op consumes"
-    );
-
-    // Widget should still be clean.
-    assert!(widget.is_clean(), "Widget should still be clean");
-}
-
-// =============================================================================
-// INV-189-ORDERING: Correct Order Allows Binding
-// =============================================================================
-
-/// Test: Consuming in correct order (Layout → Policy → Bind) works.
-///
-/// This proves the ordering rules are not overly restrictive.
-#[test]
-fn test_correct_ordering_allows_binding() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    host.get_or_create(row_id);
-    let widget = host.get_mut(row_id).unwrap();
-
-    // Set all blocking flags.
-    widget.mark_geometry_dirty();
-    widget.mark_policy_dirty();
-    widget.mark_binding_dirty();
-
-    // Consume in correct order.
-    let layout_outcome = widget.consume_dirty(UpdatePhase::Layout);
-    assert!(layout_outcome.was_consumed(), "Layout should be consumed");
-
-    let policy_outcome = widget.consume_dirty(UpdatePhase::Policy);
-    assert!(policy_outcome.was_consumed(), "Policy should be consumed");
-
-    // Now BINDING should be consumable.
-    let bind_outcome = widget.consume_dirty(UpdatePhase::Bind);
-    assert!(
-        bind_outcome.was_consumed(),
-        "Binding should be consumable after blockers cleared. Got: {:?}",
-        bind_outcome
-    );
-
-    // Widget should be clean now.
-    assert!(
-        widget.is_clean(),
-        "Widget should be clean after all consumed"
-    );
-}
-
-// =============================================================================
-// INV-189-CELL-ORDERING: Cell Widgets Have Same Ordering Rules
-// =============================================================================
-
-/// Test: CellWidgetState has same ordering enforcement as RowWidgetState.
-///
-/// SPEC-HAL-189: Ordering rules apply uniformly to rows and cells.
-#[test]
-fn test_cell_ordering_enforcement() {
-    let mut host = CellHost::new();
-    let row_id = RowId::new();
-    let col_id = ColumnId::new();
-
-    host.get_or_create(row_id, col_id);
-    let widget = host.get_mut(row_id, col_id).unwrap();
-
-    // Set GEOMETRY and BINDING.
-    widget.mark_geometry_dirty();
-    widget.mark_binding_dirty();
-
-    // Attempt to consume BINDING — should be blocked.
-    let outcome = widget.consume_dirty(UpdatePhase::Bind);
-    assert!(
-        outcome.was_blocked(),
-        "Cell BINDING should be blocked by GEOMETRY"
-    );
-
-    // Clear GEOMETRY first.
-    let layout_outcome = widget.consume_dirty(UpdatePhase::Layout);
-    assert!(layout_outcome.was_consumed());
-
-    // Now BINDING should work.
-    let bind_outcome = widget.consume_dirty(UpdatePhase::Bind);
-    assert!(bind_outcome.was_consumed(), "Cell BINDING should now work");
-}
-
-// =============================================================================
-// INV-189-IDENTITY-SCOPED-EVICTION: Row Removal Evicts Cells
-// =============================================================================
-
-/// Test: Removing a row evicts all cells for that row.
-///
-/// SPEC-HAL-189: Identity death evicts related widgets.
-#[test]
-fn test_row_removal_evicts_cells() {
-    let mut host = CellHost::new();
-    let row_id1 = RowId::new();
-    let row_id2 = RowId::new();
-    let col_id1 = ColumnId::new();
-    let col_id2 = ColumnId::new();
-
-    // Create cells for two rows.
-    host.get_or_create(row_id1, col_id1);
-    host.get_or_create(row_id1, col_id2);
-    host.get_or_create(row_id2, col_id1);
-    host.get_or_create(row_id2, col_id2);
-    assert_eq!(host.widget_count(), 4);
-
-    // Remove row1 (identity death for row1).
-    host.remove_row(row_id1);
-
-    // row1 cells should be gone.
-    assert!(!host.contains(row_id1, col_id1));
-    assert!(!host.contains(row_id1, col_id2));
-
-    // row2 cells should remain.
-    assert!(host.contains(row_id2, col_id1));
-    assert!(host.contains(row_id2, col_id2));
-
-    assert_eq!(host.widget_count(), 2);
-}
-
-// =============================================================================
-// INV-189-IDENTITY-SCOPED-EVICTION: Column Removal Evicts Cells
-// =============================================================================
-
-/// Test: Removing a column evicts all cells for that column.
-///
-/// SPEC-HAL-189: Identity death evicts related widgets.
-#[test]
-fn test_column_removal_evicts_cells() {
-    let mut host = CellHost::new();
-    let row_id1 = RowId::new();
-    let row_id2 = RowId::new();
-    let col_id1 = ColumnId::new();
-    let col_id2 = ColumnId::new();
-
-    // Create cells.
-    host.get_or_create(row_id1, col_id1);
-    host.get_or_create(row_id1, col_id2);
-    host.get_or_create(row_id2, col_id1);
-    host.get_or_create(row_id2, col_id2);
-    assert_eq!(host.widget_count(), 4);
-
-    // Remove col1 (identity death for col1).
-    host.remove_column(col_id1);
-
-    // col1 cells should be gone.
-    assert!(!host.contains(row_id1, col_id1));
-    assert!(!host.contains(row_id2, col_id1));
-
-    // col2 cells should remain.
-    assert!(host.contains(row_id1, col_id2));
-    assert!(host.contains(row_id2, col_id2));
-
-    assert_eq!(host.widget_count(), 2);
-}
-
-// =============================================================================
-// INV-189-WOULD-BLOCK: Read-Only Block Check
-// =============================================================================
-
-/// Test: would_block() returns blocking flags without modifying state.
-///
-/// This allows callers to check preconditions before attempting consume.
-#[test]
-fn test_would_block_is_read_only() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    host.get_or_create(row_id);
-    let widget = host.get_mut(row_id).unwrap();
-
-    // Set GEOMETRY.
-    widget.mark_geometry_dirty();
-    let dirty_before = widget.dirty();
-
-    // Check would_block for Bind (should report GEOMETRY).
-    let blockers = widget.would_block(UpdatePhase::Bind);
-    assert!(blockers.contains(DirtyFlags::GEOMETRY));
-
-    // Dirty flags should be unchanged.
-    assert_eq!(
-        widget.dirty(),
-        dirty_before,
-        "would_block should not modify state"
-    );
-
-    // Check would_block for Layout (should be empty, no blockers).
-    let layout_blockers = widget.would_block(UpdatePhase::Layout);
-    assert!(layout_blockers.is_empty(), "Layout should have no blockers");
-}
-
-// =============================================================================
-// INV-189-DRAIN: ListView Drain Cannot Deadlock Binding
-// =============================================================================
-
-/// Test: ListView drain sequence cannot deadlock binding.
-///
-/// SPEC-HAL-189: When GEOMETRY | POLICY | BINDING are set, the drain sequence
-/// (Layout → Policy → Bind → Paint) clears blockers first, then Bind.
-/// There is no perpetual Blocked state.
-///
-/// This test reproduces the ListView drain_row_dirty logic to prove it works.
-#[test]
-fn test_drain_sequence_cannot_deadlock_binding() {
-    let mut host = RowHost::new();
-    let row_id = RowId::new();
-
-    host.get_or_create(row_id);
-    let widget = host.get_mut(row_id).unwrap();
-
-    // Set all blocking flags (worst case).
-    widget.mark_geometry_dirty();
-    widget.mark_policy_dirty();
-    widget.mark_binding_dirty();
-
-    // Verify Bind is initially blocked.
-    let initial_blockers = widget.would_block(UpdatePhase::Bind);
-    assert!(
-        initial_blockers.contains(DirtyFlags::GEOMETRY),
-        "GEOMETRY should block Bind initially"
-    );
-    assert!(
-        initial_blockers.contains(DirtyFlags::POLICY),
-        "POLICY should block Bind initially"
-    );
-
-    let initial_version = widget.version();
-
-    // Reproduce ListView::drain_row_dirty logic.
-    // This is the same sequence used in list_view.rs.
-    loop {
-        let layout = widget.consume_dirty(UpdatePhase::Layout);
-        let policy = widget.consume_dirty(UpdatePhase::Policy);
-        let bind = widget.consume_dirty(UpdatePhase::Bind);
-        let paint = widget.consume_dirty(UpdatePhase::Paint);
-
-        // If Bind is blocked after Layout/Policy were just attempted, that's a bug.
-        if let DirtyOutcome::Blocked(blockers) = bind {
-            panic!(
-                "INV-189-LOOP violated: drain still blocked after Layout/Policy: {:?}",
-                blockers
-            );
-        }
-
-        // Exit when all phases are clean.
-        if layout.was_clean() && policy.was_clean() && bind.was_clean() && paint.was_clean() {
-            break;
-        }
+    fn clear_focus(&mut self) {
+        self.router
+            .clear_focus(&mut self.tree, self.domains.primary_state_mut());
     }
 
-    // Final state should be clean.
-    assert!(
-        widget.is_clean(),
-        "Widget should be clean after drain sequence"
-    );
-
-    // Version should increment exactly once (only Bind increments version).
-    assert_eq!(
-        widget.version(),
-        initial_version + 1,
-        "Version should increment exactly once (on Bind consume)"
-    );
-
-    // Blockers should be empty.
-    let final_blockers = widget.would_block(UpdatePhase::Bind);
-    assert!(
-        final_blockers.is_empty(),
-        "No blockers should remain after drain"
-    );
-}
-
-/// Test: Cell drain sequence cannot deadlock binding.
-///
-/// Same as row test but for CellWidgetState, proving uniform enforcement.
-#[test]
-fn test_cell_drain_sequence_cannot_deadlock_binding() {
-    let mut host = CellHost::new();
-    let row_id = RowId::new();
-    let col_id = ColumnId::new();
-
-    host.get_or_create(row_id, col_id);
-    let widget = host.get_mut(row_id, col_id).unwrap();
-
-    // Set all blocking flags.
-    widget.mark_geometry_dirty();
-    widget.mark_policy_dirty();
-    widget.mark_binding_dirty();
-
-    let initial_version = widget.version();
-
-    // Reproduce ListView::drain_cell_dirty logic.
-    loop {
-        let layout = widget.consume_dirty(UpdatePhase::Layout);
-        let policy = widget.consume_dirty(UpdatePhase::Policy);
-        let bind = widget.consume_dirty(UpdatePhase::Bind);
-        let paint = widget.consume_dirty(UpdatePhase::Paint);
-
-        // If Bind is blocked after Layout/Policy, that's a bug.
-        if let DirtyOutcome::Blocked(blockers) = bind {
-            panic!(
-                "INV-189-LOOP violated for cell: drain still blocked: {:?}",
-                blockers
-            );
-        }
-
-        if layout.was_clean() && policy.was_clean() && bind.was_clean() && paint.was_clean() {
-            break;
-        }
+    fn mouse_capture(&self) -> Option<TreeWidgetId> {
+        self.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE)
     }
 
-    assert!(widget.is_clean(), "Cell should be clean after drain");
+    fn route(&mut self, input: FusedInputEvent) {
+        self.router.route_input_event(
+            &mut self.tree,
+            input,
+            Some(self.root),
+            &mut self.text,
+            Some(self.frames.animation_context()),
+            self.domains.primary_state_mut(),
+            &mut self.bindings,
+        );
+    }
+
+    fn enter(&mut self) {
+        let time = Instant::now();
+        self.route(FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time,
+            key_code: KeyCode::Enter,
+            physical_key: PhysicalKeyCode::Enter,
+            reservation: None,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        });
+        self.route(FusedInputEvent::KeyUp {
+            window_id: WindowId::PRIMARY,
+            time,
+            key_code: KeyCode::Enter,
+            physical_key: PhysicalKeyCode::Enter,
+            reservation: None,
+            modifiers: Modifiers::default(),
+        });
+    }
+
+    fn pointer_down(&mut self, pos: Point) {
+        self.route(FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        });
+    }
+
+    fn pointer_up(&mut self, pos: Point) {
+        self.route(FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        });
+    }
+
+    fn open_popup(&mut self, owner: TreeWidgetId) -> (Point, RetainedSceneTestFrame) {
+        self.focus(owner);
+        assert!(self.router.handle_engine_action(
+            &mut self.tree,
+            ActionId::ENTER_WIDGET,
+            Some(self.root),
+            self.domains.primary_state_mut(),
+            &mut self.text,
+            Some(self.frames.animation_context()),
+        ));
+        self.frame();
+        self.animation_time_secs += 0.25;
+        self.frames.advance_transition_time(self.animation_time_secs);
+        let frame = self.frame();
+        let geometry = self.tree.combo_popup_input_geometry(owner).expect("ready popup");
+        let host = self.tree.get_absolute_paint_rect(self.tree.find_by_id(owner).unwrap()).unwrap();
+        let first_row = Point::new(
+            host.x + geometry.rows.x + 5.0 - geometry.scroll_offset.0,
+            host.y + geometry.rows.y + 5.0 - geometry.scroll_offset.1,
+        );
+        assert!(self.tree.hit_test(first_row.x, first_row.y).is_some_and(|hit| hit.widget_id == owner));
+        (first_row, frame)
+    }
+
+    fn relation(&self, owner: TreeWidgetId) -> CompositeEditorId {
+        self.tree.composite_editor_id(owner).expect("live Choice relation")
+    }
+
+    fn non_ready(&self, row: RowId) -> Option<CompositeChoiceReadiness> {
+        let core = self.list().test_core_weak().upgrade().unwrap();
+        core.borrow().cms.test_composite_choice_non_ready(CompositeChoiceRoleKey {
+            row_id: row.raw(),
+            column_id: self.choice_column,
+        })
+    }
+
+    fn writes(&self) -> Vec<(RowId, ColumnId, CellValue)> {
+        let core = self.list().test_core_weak().upgrade().unwrap();
+        core.borrow().adapter.source().writes.clone()
+    }
+
+    fn combo(&self, owner: TreeWidgetId) -> &ComboBox {
+        self.tree.node(self.tree.find_by_id(owner).unwrap()).unwrap()
+            .widget.as_any().downcast_ref().unwrap()
+    }
+
+    fn cells(&self) -> HashMap<String, TreeWidgetId> {
+        // Each provider value is unique in this single Choice column.
+        let choices = self
+            .tree
+            .children(self.body)
+            .into_iter()
+            .filter_map(|node| {
+                let node = self.tree.node(node).unwrap();
+                let widget = node.widget.as_any().downcast_ref::<ComboBox>()?;
+                Some((widget.input_text().to_owned(), node.id))
+            });
+        let mut cells = HashMap::new();
+        for (value, owner) in choices {
+            assert!(cells.insert(value, owner).is_none(), "duplicate cell mount");
+        }
+        cells
+    }
+
+    fn row_detail(&self) -> TreeWidgetId {
+        self.tree
+            .children(self.body)
+            .into_iter()
+            .map(|node| self.tree.node(node).unwrap())
+            .find(|node| node.widget.as_any().is::<Label>())
+            .expect("the expanded row must have a real detail widget")
+            .id
+    }
+}
+
+fn scene_contains(nodes: &[SceneNode], predicate: &impl Fn(&SceneNode) -> bool) -> bool {
+    nodes.iter().any(|node| {
+        predicate(node) || {
+            let children = match node {
+                SceneNode::RetainedFragment(node) => node.children.as_ref(),
+                SceneNode::Clip(node) => node.children.as_slice(),
+                SceneNode::Scroll(node) => node.children.as_slice(),
+                SceneNode::Layer(node) => node.children.as_slice(),
+                _ => return false,
+            };
+            scene_contains(children, predicate)
+        }
+    })
+}
+
+fn scene_has_text(frame: &RetainedSceneTestFrame, text: &str) -> bool {
+    scene_contains(&frame.scene_root, &|node| matches!(node, SceneNode::Text(run) if run.text == text))
+}
+
+#[test]
+fn listview_dirty_mounted_reuses_rows_and_cells_on_updates_and_reorder() {
+    let mut mounted = MountedList::new();
+    let row = mounted.rows[0];
+    let peer = mounted.rows[1];
+    let core = mounted.list().test_core_weak().upgrade().unwrap();
+    core.borrow_mut()
+        .dispatch_intent(&TabularIntent::Expansion(ExpansionIntent::Expand {
+            row_id: row,
+        }));
+    mounted.tree.mark_layout_dirty(mounted.body);
+    mounted.settle();
+
+    let detail = mounted.row_detail();
+    let before = mounted.cells();
+    let row_value = row.raw().to_string();
+    let peer_value = peer.raw().to_string();
+    let row_mount = before[&row_value];
+    let peer_mount = before[&peer_value];
+    let clean = mounted.frames.local_fragment(row_mount).unwrap();
+    mounted.frame();
+    assert!(Arc::ptr_eq(
+        &clean,
+        &mounted.frames.local_fragment(row_mount).unwrap(),
+    ));
+
+    let column = mounted.choice_column;
+    mounted.change_provider(|provider| {
+        provider.changed_value = Some(row);
+        provider
+            .events
+            .push(DataInvalidationEvent::CellsInvalidated {
+                rows: vec![row],
+                columns: ColumnInvalidationScope::Specific(vec![column]),
+            });
+    });
+    mounted.settle();
+    let updated_value = format!("{} updated", row.raw());
+    let cells = mounted.cells();
+    assert_eq!(cells[&updated_value], row_mount);
+    assert_eq!(cells[&peer_value], peer_mount);
+    assert_eq!(mounted.row_detail(), detail);
+
+    // Coalesced extent and cell invalidation retain the existing instances.
+    assert_eq!(mounted.list().row_count(), ROW_COUNT - 1);
+    mounted.change_provider(|provider| {
+        provider.changed_value = None;
+        provider
+            .events
+            .push(DataInvalidationEvent::CellsInvalidated {
+                rows: vec![row],
+                columns: ColumnInvalidationScope::Specific(vec![column]),
+            });
+        provider.extent = Extent::Exact(ROW_COUNT);
+        provider.events.push(DataInvalidationEvent::ExtentChanged);
+    });
+    mounted.settle();
+    assert_eq!(mounted.list().row_count(), ROW_COUNT);
+    assert_eq!(mounted.cells()[&row_value], row_mount);
+    assert_eq!(mounted.cells()[&peer_value], peer_mount);
+    assert_eq!(mounted.row_detail(), detail);
+
+    let old_epoch = core.borrow().cms.hts().base_row_order_epoch();
+    mounted.change_provider(|provider| {
+        provider.rows.swap(0, 1);
+        provider.revision = OrderRevision(2);
+        provider
+            .events
+            .push(DataInvalidationEvent::BaseOrderReplaced);
+    });
+    mounted.settle();
+
+    let new_projection = mounted.list().test_realized_row_projections();
+    assert_eq!(new_projection[0].row_id, peer);
+    assert_eq!(new_projection[1].row_id, row);
     assert_eq!(
-        widget.version(),
-        initial_version + 1,
-        "Cell version should increment exactly once"
+        core.borrow().cms.hts().base_row_order_epoch(),
+        old_epoch + 1
     );
+    assert_eq!(mounted.cells()[&row_value], row_mount);
+    assert_eq!(mounted.cells()[&peer_value], peer_mount);
+    assert_eq!(mounted.row_detail(), detail);
+
+    mounted.scroll_to(ROW_HEIGHT);
+    assert_eq!(mounted.cells()[&row_value], row_mount);
+    assert_eq!(mounted.row_detail(), detail);
+}
+
+#[test]
+fn listview_dirty_scrolled_cells_retain_overlap_and_evict_unpinned() {
+    let mut mounted = MountedList::new();
+    let row = mounted.rows[0];
+    let row_value = row.raw().to_string();
+    let core = mounted.list().test_core_weak().upgrade().unwrap();
+    core.borrow_mut().action_select_row(row);
+    let initial = mounted.cells();
+    let first_mount = initial[&row_value];
+    let limit = (VIEW_HEIGHT / ROW_HEIGHT).ceil() as usize + 5;
+    assert!(initial.len() <= limit);
+
+    mounted.scroll_to(ROW_HEIGHT * 3.0);
+    let overlapping = mounted.cells();
+    assert!(overlapping.len() <= limit);
+    let mut survivor_count = 0;
+    for (value, owner) in &overlapping {
+        if let Some(original) = initial.get(value) {
+            assert_eq!(owner, original, "a cell survived the window shift");
+            survivor_count += 1;
+        }
+    }
+    assert!(survivor_count > 0);
+
+    for row_offset in [20.0, 40.0, 60.0] {
+        mounted.scroll_to(ROW_HEIGHT * row_offset);
+        let scrolled = mounted.cells();
+        assert!(!scrolled.is_empty());
+        assert!(scrolled.len() <= limit);
+        assert!(!scrolled.contains_key(&row_value));
+    }
+    assert!(core.borrow().selection.is_selected(row));
+
+    mounted.scroll_to(0.0);
+    assert_ne!(mounted.cells()[&row_value], first_mount);
+    assert!(core.borrow().selection.is_selected(row));
+}
+
+#[test]
+fn listview_dirty_focused_choice_remains_resident_outside_scroll_window() {
+    let mut mounted = MountedList::new();
+    let row_value = mounted.rows[0].raw().to_string();
+    let owner = mounted.cells()[&row_value];
+    let target = mounted.relation(owner);
+    mounted.focus(owner);
+    assert_eq!(
+        mounted.domains.primary_state().focus_manager.focused(),
+        Some(owner),
+    );
+
+    mounted.request_scroll(ROW_HEIGHT * 30.0);
+    mounted.frame();
+    let visible = mounted.list().test_realized_row_projections();
+    assert!(!visible.iter().any(|row| row.row_id == mounted.rows[0]));
+    let domain = mounted.domains.primary_state();
+    assert_eq!(domain.focus_manager.focused(), Some(owner));
+    assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+    assert!(domain.pointer_capture_manager.active_pointers().is_empty());
+
+    mounted.phase_two();
+    assert_eq!(
+        mounted.cells().get(&row_value),
+        Some(&owner),
+        "HAL-189 §7 pins the concrete editor while it owns focus",
+    );
+    assert_eq!(
+        mounted.domains.primary_state().focus_manager.focused(),
+        Some(owner),
+    );
+    assert_eq!(mounted.relation(owner), target);
+    let scene = mounted.compose();
+    assert_eq!(mounted.tree.get_rect(mounted.tree.find_by_id(owner).unwrap()), Some(RectF::zero()));
+    assert!(!scene_has_text(&scene, &row_value), "offscreen mount has no old placement");
+
+    mounted.clear_focus();
+    assert!(mounted.domains.primary_state().focus_manager.focused().is_none());
+    assert!(mounted.domains.primary_state().pointer_capture_manager.active_pointers().is_empty());
+    assert!(mounted.combo(owner).popup_input_revision().is_none());
+    mounted.frame();
+    assert_eq!(mounted.tree.validate_composite_editor(&target), Err(CompositeEditOutcome::Retired));
+    assert!(mounted.tree.find_by_id(owner).is_none());
+}
+
+#[test]
+fn listview_dirty_policy_invalidation_preserves_resident_choice_identity() {
+    for choice_domain in [ColumnScrollDomain::Scrollable, ColumnScrollDomain::PinnedLeft] {
+        let mut mounted = MountedList::with_columns(choice_domain, true);
+        let [row, peer] = [mounted.rows[0], mounted.rows[1]];
+        let [row_value, peer_value] = [row.raw().to_string(), peer.raw().to_string()];
+        let cells = mounted.cells();
+        let [owner, peer_owner] = [cells[&row_value], cells[&peer_value]];
+        let [target, peer_target] = [mounted.relation(owner), mounted.relation(peer_owner)];
+        let flag_column = mounted.bool_column.unwrap();
+        let choice_column = mounted.choice_column;
+        let host_node = mounted.tree.find_by_id(owner).unwrap();
+        let host_rect = mounted.tree.get_absolute_paint_rect(host_node).unwrap();
+        let (flag, flag_point) = mounted.tree.children(mounted.body).into_iter().find_map(|node_id| {
+            let node = mounted.tree.node(node_id).unwrap();
+            let rect = mounted.tree.get_absolute_paint_rect(node_id).unwrap();
+            let point = Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+            (node.widget.as_any().is::<Checkbox>() && point.y >= host_rect.y && point.y < host_rect.bottom())
+                .then_some((node.id, point))
+        }).expect("real Bool cell in the same row");
+        let flag_mount = mounted.tree.concrete_mount(flag).unwrap();
+
+        let (option, before) = mounted.open_popup(owner);
+        assert!(scene_has_text(&before, &row_value));
+        assert!(scene_has_text(&before, PICKED), "the already-open popup is in the composed scene");
+        let old_local = mounted.frames.local_fragment(owner).unwrap();
+        let old_overlay = mounted.frames.overlay_fragment(owner).unwrap();
+        let old_fragment = |node: &SceneNode| matches!(node, SceneNode::RetainedFragment(fragment)
+            if Arc::ptr_eq(&fragment.children, &old_local) || Arc::ptr_eq(&fragment.children, &old_overlay));
+        assert!(scene_contains(&before.scene_root, &old_fragment));
+        mounted.pointer_down(option);
+        assert_eq!(mounted.mouse_capture(), Some(owner));
+        assert_eq!(mounted.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+
+        mounted.change_provider(|provider| {
+            provider.denied = Some(row);
+            provider.events.push(DataInvalidationEvent::PolicyInvalidated {
+                scope: PolicyInvalidationScope::Rows(vec![row]),
+            });
+        });
+        mounted.phase_two();
+        assert_eq!(mounted.non_ready(row), Some(CompositeChoiceReadiness::PolicyDenied));
+        assert_eq!(mounted.relation(owner), target);
+        assert!(!mounted.tree.composite_editor_ready(&target));
+        assert!(mounted.combo(owner).is_enabled(), "readiness leaves enabled policy alone");
+        assert!(mounted.tree.composite_editor_ready(&peer_target));
+        assert!(mounted.tree.combo_popup_input_geometry(owner).is_none());
+        assert!(mounted.tree.hit_test(option.x, option.y).is_none_or(|hit| hit.widget_id != owner),
+            "the old popup entry has no input authority even before successor paint");
+
+        mounted.enter();
+        mounted.pointer_up(option);
+        assert_eq!(mounted.mouse_capture(), None, "ordinary pointer release still settles");
+        assert!(mounted.writes().is_empty(), "withheld input cannot reach the provider");
+        assert_eq!(mounted.tree.composite_editor_snapshot(&target).unwrap().text, row_value);
+
+        let successor = mounted.compose();
+        assert!(successor.scene_built);
+        assert!(mounted.list().test_realized_row_projections().iter().any(|p| p.row_id == row));
+        assert_eq!(mounted.cells().get(&row_value), Some(&owner));
+        assert!(!scene_contains(&successor.scene_root, &old_fragment));
+        assert!(!scene_has_text(&successor, &row_value), "the cell stays claimed without fallback");
+        assert!(!scene_has_text(&successor, PICKED), "no stale popup in the composed scene");
+        assert!(scene_has_text(&successor, &peer_value), "the ready sibling still paints");
+        assert!(mounted.tree.combo_popup_input_geometry(owner).is_none());
+
+        assert!(mounted.tree.hit_test(flag_point.x, flag_point.y).is_some_and(|hit| hit.widget_id == flag));
+        mounted.pointer_down(flag_point);
+        mounted.pointer_up(flag_point);
+        assert_eq!(mounted.writes(), [(row, flag_column, CellValue::Bool(true))]);
+        let (peer_option, _) = mounted.open_popup(peer_owner);
+        mounted.pointer_down(peer_option);
+        mounted.pointer_up(peer_option);
+        assert_eq!(mounted.writes(), [
+            (row, flag_column, CellValue::Bool(true)),
+            (peer, choice_column, CellValue::String(PICKED.into())),
+        ]);
+        assert_eq!(mounted.relation(peer_owner), peer_target);
+        assert_eq!(mounted.tree.concrete_mount(flag).unwrap(), flag_mount);
+        assert_eq!(mounted.non_ready(row), Some(CompositeChoiceReadiness::PolicyDenied));
+
+        let refreshed = format!("{row_value} updated");
+        mounted.change_provider(|provider| {
+            provider.denied = None;
+            provider.changed_value = Some(row);
+            provider.events.push(DataInvalidationEvent::PolicyInvalidated {
+                scope: PolicyInvalidationScope::Rows(vec![row]),
+            });
+        });
+        let recovery = mounted.frame();
+        assert_eq!(mounted.relation(owner), target);
+        assert!(mounted.tree.composite_editor_ready(&target));
+        assert_eq!(mounted.non_ready(row), None);
+        assert_eq!(mounted.tree.composite_editor_snapshot(&target).unwrap().text, refreshed);
+        assert!(scene_has_text(&recovery, &refreshed));
+        assert!(mounted.tree.combo_popup_input_geometry(owner).is_none());
+        assert_eq!(mounted.writes().len(), 2);
+
+        let (fresh_option, _) = mounted.open_popup(owner);
+        mounted.pointer_down(fresh_option);
+        mounted.pointer_up(fresh_option);
+        assert_eq!(mounted.writes()[2..], [(row, choice_column, CellValue::String(PICKED.into()))]);
+        assert_eq!(mounted.relation(owner), target);
+        assert_eq!(mounted.relation(peer_owner), peer_target);
+        assert_eq!(mounted.tree.concrete_mount(flag).unwrap(), flag_mount);
+
+        let cold = mounted.rows[30];
+        let cold_value = cold.raw().to_string();
+        mounted.change_provider(|provider| {
+            provider.denied = Some(cold);
+            provider.events.push(DataInvalidationEvent::PolicyInvalidated {
+                scope: PolicyInvalidationScope::Rows(vec![cold]),
+            });
+        });
+        mounted.request_scroll(ROW_HEIGHT * 30.0);
+        mounted.frame();
+        let cold_scene = mounted.frame();
+        assert_eq!(mounted.non_ready(cold), Some(CompositeChoiceReadiness::PolicyDenied));
+        assert!(!mounted.cells().contains_key(&cold_value));
+        assert!(scene_has_text(&cold_scene, &cold_value), "a cell without an editor still paints its ordinary value");
+    }
+}
+
+#[test]
+fn listview_dirty_pointer_capture_pins_choice_without_focus() {
+    let mut mounted = MountedList::new();
+    let row_value = mounted.rows[0].raw().to_string();
+    let owner = mounted.cells()[&row_value];
+    let target = mounted.relation(owner);
+    let (option, _) = mounted.open_popup(owner);
+    mounted.pointer_down(option);
+    assert_eq!(mounted.mouse_capture(), Some(owner));
+    mounted.clear_focus();
+    assert!(mounted.combo(owner).popup_input_revision().is_none());
+    mounted.request_scroll(ROW_HEIGHT * 30.0);
+    mounted.frame();
+    assert!(mounted.domains.primary_state().focus_manager.focused().is_none());
+    assert_eq!(mounted.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+    assert_eq!(mounted.mouse_capture(), Some(owner));
+    mounted.phase_two();
+    assert_eq!(mounted.relation(owner), target);
+    assert_eq!(mounted.mouse_capture(), Some(owner));
+    mounted.compose();
+    mounted.pointer_up(option);
+    assert_eq!(mounted.mouse_capture(), None);
+    assert!(mounted.writes().is_empty());
+    mounted.frame();
+    assert_eq!(mounted.tree.validate_composite_editor(&target), Err(CompositeEditOutcome::Retired));
+}
+
+#[test]
+fn listview_dirty_pinned_choice_waits_for_locator_and_retires_on_confirmed_absence() {
+    let mut mounted = MountedList::new();
+    let row = mounted.rows[0];
+    let owner = mounted.cells()[&row.raw().to_string()];
+    let target = mounted.relation(owner);
+    mounted.focus(owner);
+    mounted.scroll_to(ROW_HEIGHT * 30.0);
+
+    for (reply, reason) in [
+        (ValueState::Pending, CompositeChoiceReadiness::Pending),
+        (ValueState::Denied { reason: None }, CompositeChoiceReadiness::Denied),
+        (ValueState::Error { error: None }, CompositeChoiceReadiness::Error),
+        (ValueState::Missing, CompositeChoiceReadiness::Missing),
+    ] {
+        mounted.change_provider(|provider| {
+            provider.locator_reply = Some((row, reply));
+            provider.revision = OrderRevision(provider.revision.0 + 1);
+            provider.events.push(DataInvalidationEvent::BaseOrderReplaced);
+        });
+        mounted.settle();
+        assert_eq!(mounted.relation(owner), target);
+        assert_eq!(mounted.non_ready(row), Some(reason));
+        assert!(!mounted.tree.composite_editor_ready(&target));
+        assert_eq!(mounted.domains.primary_state().focus_manager.focused(), Some(owner));
+        assert!(mounted.tree.combo_popup_input_geometry(owner).is_none());
+    }
+
+    mounted.change_provider(|provider| provider.locator_reply = None);
+    mounted.frame();
+    assert_eq!(mounted.relation(owner), target);
+    assert!(mounted.tree.composite_editor_ready(&target));
+    mounted.change_provider(|provider| {
+        provider.rows.retain(|id| *id != row);
+        provider.revision = OrderRevision(provider.revision.0 + 1);
+        provider.events.push(DataInvalidationEvent::RowsRemoved { rows: vec![row] });
+    });
+    assert_eq!(mounted.domains.primary_state().focus_manager.focused(), Some(owner));
+    mounted.phase_two();
+    assert_eq!(mounted.tree.validate_composite_editor(&target), Err(CompositeEditOutcome::Retired));
+    assert!(mounted.tree.find_by_id(owner).is_none());
+    assert!(mounted.tree.find_by_id(target.child()).is_none());
+    assert!(mounted.tree.drain_pending_removals().contains(&owner));
 }

@@ -136,6 +136,7 @@ mod interaction_domain_isolation;
 mod interaction_fuzz;
 mod linked_scroll_engine;
 mod listview_closed_composite_lock;
+mod listview_dirty_enforcement;
 mod listview_dynamic_invalidation;
 mod listview_interaction_callbacks;
 mod listview_provider_sorting;
@@ -154,7 +155,6 @@ mod path_paint_context;
 // TODO: These tests call internal ListView methods that were removed during refactoring.
 // Re-enable once ListView internal test APIs are restored or tests are rewritten.
 // mod listview_data_contract;
-// mod listview_dirty_enforcement;
 // mod listview_smoke;
 pub mod oracles;
 mod path_cache;

@@ -330,6 +330,8 @@ pub struct WidgetNode {
     concrete_mount: ConcreteWidgetMount,
     /// HAL-101 internal role: mutable access requires its qualified engine owner.
     pub(crate) composite_editor_child: bool,
+    /// Installed by the Phase-2 cell Choice owner for this concrete mount.
+    pub(crate) composite_choice_host: bool,
     pub(crate) cell_editor_presentation: crate::core::appearance::CellEditorPresentation,
     pub(crate) widget_layout_lease: bool,
     rect: RectF, // Relative to parent, in logical pixels (SPEC-HAL-141: private)
@@ -456,6 +458,7 @@ impl WidgetNode {
             next_sibling: None,
             concrete_mount: ConcreteWidgetMount::unattached(),
             composite_editor_child: false,
+            composite_choice_host: false,
             cell_editor_presentation: Default::default(),
             widget_layout_lease: false,
             rect: RectF::zero(),
@@ -926,6 +929,10 @@ impl WidgetTree {
             }
             let consumer = consumer.unwrap();
             let editor = editor.unwrap();
+            if !self.composite_presentation_visible(editor) {
+                current.push(member);
+                continue;
+            }
             if self.is_descendant_or_same(consumer, root) {
                 if let Some(snapshot) = appearance {
                     let facts = snapshot.for_owner(member.editor.owner());
@@ -3553,6 +3560,9 @@ impl WidgetTree {
     fn qualified_combo_popup(&self, entry: &OverlayHitEntry) -> Option<ComboPopupInputGeometry> {
         let popup = entry.combo_popup.as_deref()?;
         let id = self.find_by_id(entry.region.widget_id)?;
+        if !self.composite_presentation_visible(id) {
+            return None;
+        }
         let node = self.node(id)?;
         let combo = node
             .widget
@@ -3718,6 +3728,9 @@ impl WidgetTree {
         inherited_clip: Option<RectF>,
     ) -> Option<(RectF, RectF)> {
         let node = self.node(node_id)?;
+        if !self.composite_choice_input_ready(node) {
+            return None;
+        }
         let abs = node.absolute_paint_rect;
         let bounds = RectF::new(abs.x - scroll.0, abs.y - scroll.1, abs.width, abs.height);
         let mut region = bounds;
@@ -3883,6 +3896,7 @@ impl WidgetTree {
             node.widget.on_unmount();
             node.widget = widget;
             node.composite_editor_child = false;
+            node.composite_choice_host = false;
             node.widget_layout_lease = false;
             node.concrete_mount = concrete_mount;
             node.widget.on_mount();

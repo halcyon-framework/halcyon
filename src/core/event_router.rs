@@ -1664,6 +1664,11 @@ impl EventRouter {
         let Some(node_id) = tree.find_node_by_widget_id(widget_id) else {
             return false;
         };
+        if !matches!(event, Event::Focus(_) | Event::Window(_) | Event::Ime(crate::core::event::ImeEvent::Cancel))
+            && tree.node(node_id).is_some_and(|node| !tree.composite_choice_input_ready(node))
+        {
+            return false;
+        }
         let pointer_id = match event {
             Event::Pointer(p) => p.id,
             _ => PointerId::MOUSE,
@@ -1950,7 +1955,9 @@ impl EventRouter {
             if let Some(target_node) = tree.find_node_by_widget_id(redirect_id) {
                 let eligible = tree
                     .node(target_node)
-                    .map_or(false, |n| n.widget.capture_eligible());
+                    .is_some_and(|node| {
+                        node.widget.capture_eligible() && tree.composite_choice_input_ready(node)
+                    });
                 if eligible {
                     // Target supports Capture — enter it.
                     domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
@@ -4175,7 +4182,11 @@ impl EventRouter {
     ) {
         if !tree
             .node(node_id)
-            .is_some_and(|node| node.id == widget_id && node.widget.capture_eligible())
+            .is_some_and(|node| {
+                node.id == widget_id
+                    && node.widget.capture_eligible()
+                    && tree.composite_choice_input_ready(node)
+            })
         {
             return;
         }
@@ -5051,6 +5062,9 @@ impl EventRouter {
                     let Some(node) = tree.node(node_id) else {
                         return false;
                     };
+                    if !tree.composite_choice_input_ready(node) {
+                        return false;
+                    }
                     (
                         node.widget.capture_eligible(),
                         node.widget.accepts_keyboard_activation(),
@@ -7526,7 +7540,10 @@ impl EventRouter {
                                 if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
                                     let eligible = tree
                                         .node(node_id)
-                                        .map_or(false, |n| n.widget.capture_eligible());
+                                        .is_some_and(|node| {
+                                            node.widget.capture_eligible()
+                                                && tree.composite_choice_input_ready(node)
+                                        });
                                     if eligible {
                                         domain_state.keyboard_mode =
                                             crate::core::event::KeyboardAuthorityMode::Capture;

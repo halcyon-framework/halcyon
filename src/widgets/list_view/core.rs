@@ -13,8 +13,8 @@ use crate::core::ordered_selection::{
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::Widget;
 use crate::engines::cell_mechanics::{
-    CellMechanicsSubstrate, CompositeChoiceManifest, CompositeChoiceReadiness,
-    CompositeChoiceRoleKey, CompositeChoiceWork,
+    CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest,
+    CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRoleKey, CompositeChoiceWork,
 };
 use crate::engines::cell_source::{Cell as DataCell, ComboBoxCellEditorSpec, PropertyValue};
 use crate::engines::hierarchical::{NodeMeta, VisibleRow};
@@ -992,6 +992,7 @@ impl<S: DataSource> ListViewCore<S> {
     pub(crate) fn collect_composite_choice_work(
         &mut self,
         manifest: Option<CompositeChoiceManifest>,
+        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
         on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, String)>,
     ) -> Vec<CompositeChoiceWork> {
         if manifest
@@ -1003,48 +1004,56 @@ impl<S: DataSource> ListViewCore<S> {
         }
         self.sync_data_source();
         let revision = self.adapter.order_revision();
-        let visible_columns: HashSet<_> = self
+        let columns: HashMap<_, _> = self
             .cms
             .hts()
             .column_model()
             .columns()
             .iter()
-            .filter(|column| column.visible)
-            .map(|column| column.id)
+            .map(|column| (column.id, column.visible))
             .collect();
         let adapter = &self.adapter;
         let options = &self.combo_box_options;
         self.cms.collect_composite_choices(
             manifest,
             revision,
-            |role| {
-                if !visible_columns.contains(&role.column_id) {
-                    return Err(CompositeChoiceReadiness::Stale);
-                }
-                let Some(options) = options.get(&role.column_id) else {
-                    return Err(CompositeChoiceReadiness::PolicyDenied);
+            mounts,
+            |role, realized| {
+                use CompositeChoiceAdmission::{NonReady, Ready, Retired};
+                let (Some(&visible_column), Some(options)) =
+                    (columns.get(&role.column_id), options.get(&role.column_id))
+                else {
+                    return Retired;
                 };
                 let row = RowId::from_raw(role.row_id);
+                if !realized {
+                    match adapter.locate_row(row) {
+                        ValueState::Ready(Some(_)) => {}
+                        ValueState::Ready(None) => return Retired,
+                        ValueState::Pending => return NonReady(CompositeChoiceReadiness::Pending),
+                        ValueState::Denied { .. } => return NonReady(CompositeChoiceReadiness::Denied),
+                        ValueState::Error { .. } => return NonReady(CompositeChoiceReadiness::Error),
+                        ValueState::Missing => return NonReady(CompositeChoiceReadiness::Missing),
+                    }
+                }
                 let capabilities = adapter.capabilities(row, role.column_id);
-                if !(capabilities.visible
-                    && capabilities.readable
-                    && capabilities.editable
-                    && capabilities.committable)
-                {
-                    return Err(CompositeChoiceReadiness::PolicyDenied);
+                if !(visible_column && capabilities.visible && capabilities.readable) {
+                    return NonReady(CompositeChoiceReadiness::PolicyDenied);
                 }
                 match adapter.read_cell(row, role.column_id) {
-                    ValueState::Ready(CellValue::String(current_value)) => {
-                        Ok(ComboBoxCellEditorSpec {
-                            current_value,
-                            options: options.clone(),
-                        })
+                    ValueState::Ready(value) if !matches!(value, CellValue::String(_)) => Retired,
+                    _ if !(capabilities.editable && capabilities.committable) => {
+                        NonReady(CompositeChoiceReadiness::PolicyDenied)
                     }
-                    ValueState::Ready(_) => Err(CompositeChoiceReadiness::WrongType),
-                    ValueState::Pending => Err(CompositeChoiceReadiness::Pending),
-                    ValueState::Denied { .. } => Err(CompositeChoiceReadiness::Denied),
-                    ValueState::Error { .. } => Err(CompositeChoiceReadiness::Error),
-                    ValueState::Missing => Err(CompositeChoiceReadiness::Missing),
+                    ValueState::Ready(CellValue::String(current_value)) => Ready(ComboBoxCellEditorSpec {
+                        current_value,
+                        options: options.clone(),
+                    }),
+                    ValueState::Ready(_) => Retired,
+                    ValueState::Pending => NonReady(CompositeChoiceReadiness::Pending),
+                    ValueState::Denied { .. } => NonReady(CompositeChoiceReadiness::Denied),
+                    ValueState::Error { .. } => NonReady(CompositeChoiceReadiness::Error),
+                    ValueState::Missing => NonReady(CompositeChoiceReadiness::Missing),
                 }
             },
             on_commit,

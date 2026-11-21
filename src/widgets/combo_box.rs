@@ -1187,6 +1187,16 @@ impl ComboBox {
             .then_some(self.popup_input_revision)
     }
 
+    pub(crate) fn retire_cell_choice_popup_input(&mut self) {
+        // This readiness interval can no longer complete a held option press
+        // or drag, even if the same popup is published again after a sync.
+        self.option_press_active = false;
+        if self.scrollbar_v.dragging {
+            self.scrollbar_v.end_drag();
+        }
+        self.popup_input_revision = self.popup_input_revision.wrapping_add(1);
+    }
+
     fn popup_geometry(&self, cx: &PaintContext, rect: RectF) -> Option<PopupGeometry> {
         if (!self.popup_open.get() && self.popup_presentation.reveal == 0.0)
             || self.visible_rows() == 0

@@ -1,32 +1,10 @@
 // =============================================================================
-// SPEC-HAL-187/188/189: RowHost — Row Widget Lifecycle Manager
+// SPEC-HAL-187/188/189: RowHost — Standalone row-state compatibility API
 // =============================================================================
 //
-// RowHost manages the lifecycle of row widgets for ListView.
-//
-// ## Responsibilities
-//
-// - Create row widgets keyed by RowId (NOT by index)
-// - Track dirty flags (Binding, Policy, Geometry, Presentation) per SPEC-HAL-189
-// - Rebind row widgets on invalidation (by RowId)
-// - Clear all widgets ONLY on identity death (BaseOrderReplaced)
-//
-// ## Non-Responsibilities (explicit, forbidden)
-//
-// - No RowId↔index mapping cache (INV-ROW-INDEX-EPHEMERAL)
-// - No "visible row" tracking across frames
-// - No visibility-based eviction
-// - No scroll-based eviction
-// - No reorder-based eviction
-// - No widget pooling by index
-//
-// ## SPEC-HAL-189 Invariants Enforced
-//
-// - INV-189-ROW-IDENTITY: Row widget keyed by RowId
-// - INV-189-ROW-REUSE: Survives scroll, reorder, value/policy updates
-// - INV-189-RECREATION: Cleared ONLY on identity death
-// - INV-189-DIRTY-EXHAUSTIVE: Uses closed set of dirty flags
-// - INV-189-CLEAN-NOOP: No dirty flag ⇒ no work
+// The public RowHost stores RowId-keyed dirty state. Its caller owns residency
+// and identity-domain decisions. Mounted ListView row details use
+// ExpandableRowHost, and its body realizes cells through CMS/HTS.
 //
 // =============================================================================
 
@@ -41,12 +19,7 @@ pub use crate::widgets::tabular_view::dirty::{DirtyFlags, DirtyOutcome, UpdatePh
 // Row Widget State
 // =============================================================================
 
-/// Row widget state (placeholder for actual widget reference).
-///
-/// In a full implementation, this would hold actual child widget references.
-/// For the current implementation, we track existence and dirty state only.
-///
-/// SPEC-HAL-189: Dirty flags drive updates, not recreation.
+/// Row identity and dirty-phase state for the standalone RowHost API.
 #[derive(Debug)]
 pub struct RowWidgetState {
     /// The RowId this widget represents.
@@ -292,11 +265,10 @@ impl RowWidgetState {
 // Row Host
 // =============================================================================
 
-/// RowHost manages row widget lifecycle.
+/// RowId-keyed state store for compatibility callers.
 ///
 /// SPEC-HAL-189 INV-189-ROWHOST: Keyed by RowId, not by index.
-/// No index storage, no visibility-based eviction, survives scroll/reorder.
-/// Cleared ONLY on identity death (BaseOrderReplaced).
+/// The caller owns identity-domain and residency decisions under HAL-189 §§3.3 and 7.
 ///
 /// **RowHost is an identity cache, not a view cache.**
 pub struct RowHost {
@@ -420,11 +392,8 @@ impl RowHost {
 
     /// Clear all widgets.
     ///
-    /// SPEC-HAL-189 INV-189-RECREATION: Called ONLY on identity death.
-    /// Valid triggers: BaseOrderReplaced, full data source replacement.
-    ///
-    /// **WARNING:** Do NOT call this for scroll, reorder, visibility, or invalidation.
-    /// Those events use dirty flags, not recreation.
+    /// Use for teardown or an authoritative identity-domain replacement.
+    /// Surviving resident records are retained across order revisions.
     pub fn clear(&mut self) {
         self.widgets.clear();
     }
@@ -438,8 +407,7 @@ impl RowHost {
 
     /// Remove widgets for rows that no longer exist.
     ///
-    /// Called after BaseOrderReplaced to clean up stale entries.
-    /// Takes the new RowId set as reference.
+    /// The caller supplies the qualified set of retained RowIds.
     pub fn retain_only(&mut self, valid_row_ids: &[RowId]) {
         let valid_set: std::collections::HashSet<RowId> = valid_row_ids.iter().copied().collect();
         self.widgets.retain(|row_id, _| valid_set.contains(row_id));
@@ -571,7 +539,7 @@ mod tests {
         host.get_or_create(row_id2);
         assert_eq!(host.widget_count(), 2);
 
-        // Clear on BaseOrderReplaced.
+        // Clear when the owning identity domain is retired.
         host.clear();
         assert_eq!(host.widget_count(), 0);
     }
@@ -648,5 +616,56 @@ mod tests {
             .unwrap()
             .consume_dirty(UpdatePhase::Bind);
         assert!(host.get(row_id).unwrap().is_clean());
+    }
+
+    #[test]
+    fn row_dirty_phases_preserve_identity_and_drain() {
+        use DirtyOutcome::{Blocked, Clean, Consumed};
+        use UpdatePhase::{Bind, Layout, Paint, Policy};
+
+        let row = RowId::new();
+        let mut host = RowHost::new();
+        let state = host.get_or_create(row);
+        let original_version = state.version();
+
+        for phase in [Layout, Policy, Bind, Paint] {
+            assert_eq!(state.consume_dirty(phase), Clean);
+        }
+        assert_eq!(state.version(), original_version);
+
+        let prerequisites = DirtyFlags::GEOMETRY | DirtyFlags::POLICY;
+        for (first, second, remaining) in [
+            (Layout, Policy, DirtyFlags::POLICY),
+            (Policy, Layout, DirtyFlags::GEOMETRY),
+        ] {
+            let version = state.version();
+            state.mark_geometry_dirty();
+            state.mark_policy_dirty();
+            state.mark_binding_dirty();
+            state.mark_presentation_dirty();
+            assert_eq!(state.row_id(), row);
+            assert_eq!(state.version(), version);
+            assert_eq!(state.dirty(), DirtyFlags::all());
+
+            assert_eq!(state.would_block(Bind), prerequisites);
+            assert!(state.would_block(first).is_empty());
+            assert_eq!(state.consume_dirty(Bind), Blocked(prerequisites));
+            assert_eq!(state.dirty(), DirtyFlags::all());
+            assert_eq!(state.version(), version);
+
+            assert_eq!(state.consume_dirty(Paint), Consumed);
+            assert_eq!(state.dirty(), prerequisites | DirtyFlags::BINDING);
+            assert_eq!(state.consume_dirty(first), Consumed);
+            assert_eq!(state.consume_dirty(Bind), Blocked(remaining));
+            assert_eq!(state.dirty(), remaining | DirtyFlags::BINDING);
+            assert_eq!(state.consume_dirty(second), Consumed);
+            assert_eq!(state.dirty(), DirtyFlags::BINDING);
+            assert_eq!(state.consume_dirty(Bind), Consumed);
+            assert!(state.is_clean());
+            assert_eq!(state.version(), version + 1);
+        }
+
+        assert_eq!(host.get_or_create(row).version(), original_version + 2);
+        assert_eq!(host.widget_count(), 1);
     }
 }

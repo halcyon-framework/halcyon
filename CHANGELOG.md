@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ListView Choice residency** — Preserve focused or captured Choice editors offscreen and keep the same resident editor through temporary commit-policy denial. Withhold that editor's input and popup until synchronization succeeds.
+
 - **Touch content scrolling (HAL-396)** — Pan an overflowing ScrollArea with one finger. An accepted pan takes over the unfinished Button press, while ordinary taps still activate Buttons. Halcyon reserves touch input on its WebAssembly canvas.
 
 - **Breaking — legacy Agentic UI API retired** — Removed the agent channels, WebSocket server, Tower, UI MCP bridge, declarative widget factory, assembly protocol and associated tools. The local F9 snapshot reads widget annotations through `WidgetTree::set_diagnostic_hint`.

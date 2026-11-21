@@ -94,10 +94,21 @@ pub(crate) enum CompositeChoiceReadiness {
     Denied,
     Error,
     Missing,
-    WrongType,
     PolicyDenied,
     Stale,
     Unavailable,
+}
+
+pub(crate) enum CompositeChoiceAdmission {
+    Ready(ComboBoxCellEditorSpec),
+    NonReady(CompositeChoiceReadiness),
+    Retired,
+}
+
+/// Current Phase-2 facts for an exact mount in the data owner's bounded set.
+pub(crate) struct CompositeChoiceMountFacts {
+    pub target: CompositeEditorId,
+    pub pinned: bool,
 }
 
 /// Phase-2 work is consumed immediately after the data-owner borrow ends.
@@ -152,9 +163,12 @@ pub(crate) enum CompositeChoiceSettlement {
 
 /// Private data-owner hook; it grants no tree, event, or peer-widget access.
 pub(crate) trait CompositeChoiceOwner {
+    fn mounted_composite_choice_targets(&self) -> Vec<(CompositeChoiceRoleKey, CompositeEditorId)>;
+
     fn collect_composite_choice_work(
         &mut self,
         manifest: Option<CompositeChoiceManifest>,
+        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
     ) -> Vec<CompositeChoiceWork>;
 
     fn settle_composite_choice_work(&mut self, settlement: CompositeChoiceSettlement);
@@ -165,6 +179,17 @@ struct MountedCompositeChoice {
     owner: TreeWidgetId,
     target: CompositeEditorId,
     ready: bool,
+}
+
+impl MountedCompositeChoice {
+    fn remove(&self, role: CompositeChoiceRoleKey) -> CompositeChoiceWork {
+        CompositeChoiceWork::Remove {
+            role,
+            node: self.node,
+            owner: self.owner,
+            target: self.target.clone(),
+        }
+    }
 }
 
 /// Hit-test slop for column separator detection (pixels, each side).
@@ -1125,17 +1150,25 @@ impl CellMechanicsSubstrate {
             || !self.composite_choice_desired.is_empty()
     }
 
+    pub(crate) fn mounted_composite_choice_targets(
+        &self,
+    ) -> Vec<(CompositeChoiceRoleKey, CompositeEditorId)> {
+        self.always_mounted_combo_box_editors
+            .iter()
+            .map(|(role, mounted)| (*role, mounted.target.clone()))
+            .collect()
+    }
+
     pub(crate) fn collect_composite_choices<F>(
         &mut self,
         manifest: Option<CompositeChoiceManifest>,
         provider_revision: OrderRevision,
+        mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
         mut read_current: F,
         on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, String)>,
     ) -> Vec<CompositeChoiceWork>
     where
-        F: FnMut(
-            CompositeChoiceRoleKey,
-        ) -> Result<ComboBoxCellEditorSpec, CompositeChoiceReadiness>,
+        F: FnMut(CompositeChoiceRoleKey, bool) -> CompositeChoiceAdmission,
     {
         let mut work = Vec::new();
         if let Some(manifest) = manifest {
@@ -1182,23 +1215,23 @@ impl CellMechanicsSubstrate {
             .collect();
         keys.sort_by_key(|key| (key.row_id, key.column_id.raw()));
         keys.dedup();
+        let current_manifest = self.composite_choice_revision == Some(provider_revision);
         for role in keys {
             let mounted = self.always_mounted_combo_box_editors.get(&role);
-            if !self.composite_choice_desired.contains_key(&role) {
-                if let Some(mounted) = mounted {
-                    work.push(CompositeChoiceWork::Remove {
-                        role,
-                        node: mounted.node,
-                        owner: mounted.owner,
-                        target: mounted.target.clone(),
-                    });
+            let realized = current_manifest && self.composite_choice_desired.contains_key(&role);
+            if let Some(mounted) = mounted {
+                let Some(facts) = mounts.get(&role).filter(|facts| facts.target == mounted.target)
+                else {
+                    work.push(mounted.remove(role));
+                    continue;
+                };
+                if current_manifest && !realized && !facts.pinned {
+                    // A current viewport can end residency without making
+                    // any claim about the underlying row's identity.
+                    work.push(mounted.remove(role));
+                    continue;
                 }
-                continue;
-            }
-            if self.composite_choice_waiting_manifest.contains(&role) {
-                continue;
-            }
-            if mounted.is_none() && self.composite_choice_revision != Some(provider_revision) {
+            } else if !realized {
                 work.push(CompositeChoiceWork::NonReady {
                     role,
                     target: None,
@@ -1206,9 +1239,23 @@ impl CellMechanicsSubstrate {
                 });
                 continue;
             }
-            let spec = match read_current(role) {
-                Ok(spec) => spec,
-                Err(reason) => {
+            if self.composite_choice_waiting_manifest.contains(&role) {
+                continue;
+            }
+            let admission = read_current(role, realized);
+            let spec = match admission {
+                CompositeChoiceAdmission::Ready(spec) if current_manifest => spec,
+                CompositeChoiceAdmission::Retired => {
+                    if let Some(mounted) = mounted {
+                        work.push(mounted.remove(role));
+                    }
+                    continue;
+                }
+                CompositeChoiceAdmission::Ready(_) | CompositeChoiceAdmission::NonReady(_) => {
+                    let reason = match admission {
+                        CompositeChoiceAdmission::NonReady(reason) => reason,
+                        _ => CompositeChoiceReadiness::Stale,
+                    };
                     work.push(CompositeChoiceWork::NonReady {
                         role,
                         target: mounted.map(|mounted| mounted.target.clone()),
@@ -1360,6 +1407,14 @@ impl CellMechanicsSubstrate {
         self.always_mounted_combo_box_editors
             .get(&key)
             .is_some_and(|mounted| mounted.ready)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_composite_choice_non_ready(
+        &self,
+        key: CompositeChoiceRoleKey,
+    ) -> Option<CompositeChoiceReadiness> {
+        self.composite_choice_readiness.get(&key).copied()
     }
 
     pub(crate) fn has_always_mounted_editor(&self, node_id: u64, column_id: ColumnId) -> bool {
@@ -1702,9 +1757,9 @@ mod try_enter_edit_tests {
 #[cfg(test)]
 mod drag_reorder_editor_parking_tests {
     use super::{
-        CellMechanicsSubstrate, CompositeChoiceManifest, CompositeChoiceReadiness,
-        CompositeChoiceRole, CompositeChoiceRoleKey, CompositeChoiceSettlement,
-        CompositeChoiceWork,
+        CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest,
+        CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRole,
+        CompositeChoiceRoleKey, CompositeChoiceSettlement, CompositeChoiceWork,
     };
     use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::math::{RectF, Size};
@@ -1718,6 +1773,7 @@ mod drag_reorder_editor_parking_tests {
     use crate::model::tabular::column::ColumnId;
     use crate::utils::id::WidgetInternalId;
     use crate::widgets::tabular_view::data_adapter::OrderRevision;
+    use std::collections::HashMap;
     use std::rc::Rc;
 
     struct NullTextEngine;
@@ -1890,11 +1946,12 @@ mod drag_reorder_editor_parking_tests {
                 roles: vec![ready.clone(), pending.clone()],
             }),
             OrderRevision(1),
-            |role| {
+            &HashMap::new(),
+            |role, _| {
                 if role == ready.key {
-                    Ok(choice_spec("current"))
+                    CompositeChoiceAdmission::Ready(choice_spec("current"))
                 } else {
-                    Err(CompositeChoiceReadiness::Pending)
+                    CompositeChoiceAdmission::NonReady(CompositeChoiceReadiness::Pending)
                 }
             },
             Rc::new(|_, _| {}),
@@ -1942,7 +1999,8 @@ mod drag_reorder_editor_parking_tests {
                 roles: vec![live.clone()],
             }),
             OrderRevision(2),
-            |_| Ok(choice_spec("current")),
+            &HashMap::new(),
+            |_, _| CompositeChoiceAdmission::Ready(choice_spec("current")),
             Rc::new(|_, _| {}),
         );
         let CompositeChoiceWork::Mount { widget, key, .. } = work.into_iter().next().unwrap()
@@ -1953,11 +2011,12 @@ mod drag_reorder_editor_parking_tests {
         let root = tree.create_root(Box::new(FixedWidget::new()), None, 0);
         let node = tree.add_child(root, widget, Some(key), 0);
         let owner = tree.widget_id_for_node(node).unwrap();
+        let target = tree.composite_editor_id(owner).unwrap();
         cms.settle_composite_choice(CompositeChoiceSettlement::Mounted {
             role: live.key,
             node,
             owner,
-            target: tree.composite_editor_id(owner).unwrap(),
+            target: target.clone(),
         });
         let work = cms.collect_composite_choices(
             Some(CompositeChoiceManifest {
@@ -1965,7 +2024,14 @@ mod drag_reorder_editor_parking_tests {
                 roles: vec![stale.clone()],
             }),
             OrderRevision(2),
-            |_| Ok(choice_spec("new-current")),
+            &HashMap::from([(
+                live.key,
+                CompositeChoiceMountFacts {
+                    target,
+                    pinned: false,
+                },
+            )]),
+            |_, _| CompositeChoiceAdmission::Ready(choice_spec("new-current")),
             Rc::new(|_, _| {}),
         );
         assert!(work.iter().any(|operation| matches!(operation,

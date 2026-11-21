@@ -3,7 +3,7 @@
 //! The handle identifies real mounts; it never grants a Widget borrow. The
 //! transaction carries owned values between separate host and child scopes.
 
-use crate::core::widget_tree::{WidgetMountToken, WidgetTree};
+use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetNode, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 
 /// Exact tree/host/child concrete-instance association. A replacement never
@@ -801,11 +801,50 @@ impl WidgetTree {
         }
         if changed {
             if let Some(host) = self.find_by_id(id.host) {
+                if !ready
+                    && let Some(node) = self.node_mut(host)
+                    && node.composite_choice_host
+                    && let Some(combo) = node
+                        .widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::widgets::combo_box::ComboBox>()
+                {
+                    combo.retire_cell_choice_popup_input();
+                }
                 self.mark_layout_dirty(host);
                 self.mark_subtree_paint_dirty(host);
             }
         }
         Ok(())
+    }
+
+    /// Only registered cell Choice mounts have an ordinary dispatch readiness gate.
+    pub(crate) fn composite_choice_input_ready(&self, node: &WidgetNode) -> bool {
+        let host = if node.composite_editor_child {
+            node.parent.and_then(|parent| self.node(parent))
+        } else {
+            Some(node)
+        };
+        let Some(host) = host.filter(|host| host.composite_choice_host) else {
+            return true;
+        };
+        crate::widgets::composite_edit_host::bound_id(host.widget.as_ref())
+            .is_some_and(|id| id.host == host.id && self.composite_editor_ready(id))
+    }
+
+    pub(crate) fn composite_presentation_visible(&self, node_id: NodeId) -> bool {
+        let Some(node) = self.node(node_id) else {
+            return false;
+        };
+        if node.composite_choice_host {
+            // A retained offscreen editor has no current cell placement. Its
+            // interaction pin by itself confers no inline or overlay output.
+            return self.composite_choice_input_ready(node)
+                && self
+                    .get_rect(node_id)
+                    .is_some_and(|rect| rect.width > 0.0 && rect.height > 0.0);
+        }
+        !node.composite_editor_child || self.composite_child_presentation_visible(node.id)
     }
 
     pub(crate) fn composite_child_presentation_visible(&self, child: TreeWidgetId) -> bool {
@@ -863,7 +902,8 @@ impl WidgetTree {
         frame_time_ms: u64,
     ) {
         use crate::engines::cell_mechanics::{
-            CompositeChoiceSettlement as Settlement, CompositeChoiceWork as Work,
+            CompositeChoiceMountFacts, CompositeChoiceSettlement as Settlement,
+            CompositeChoiceWork as Work,
         };
         let Some(registry) = self.composite_editors.as_ref() else {
             return;
@@ -872,6 +912,15 @@ impl WidgetTree {
             return;
         }
         let owners = registry.choice_owners.clone();
+        // Keyboard Capture belongs to the focused owner. Both it and plain
+        // Focus protect the exact subtree, together with current pointer Capture.
+        let interaction_owners: Vec<_> = domain
+            .pointer_capture_manager
+            .active_pointers()
+            .into_iter()
+            .filter_map(|pointer| domain.pointer_capture_manager.current_capture(pointer))
+            .chain(domain.focus_manager.focused())
+            .collect();
         for (owner, mount) in owners {
             if self.concrete_mount(owner).as_ref() != Some(&mount) {
                 continue;
@@ -886,12 +935,35 @@ impl WidgetTree {
                 .manifests
                 .remove(&owner)
                 .and_then(|(token, manifest)| (token == mount).then_some(manifest));
+            let targets = self
+                .node_mut(owner_node)
+                .and_then(|node| node.widget.composite_choice_owner_mut())
+                .map(|source| source.mounted_composite_choice_targets())
+                .unwrap_or_default();
+            let mounts = targets
+                .into_iter()
+                .filter_map(|(role, target)| {
+                    let host = self.find_by_id(target.host)?;
+                    let node = self.node(host)?;
+                    if node.parent != Some(owner_node)
+                        || !node.composite_choice_host
+                        || self.validate_composite_editor(&target).is_err()
+                    {
+                        return None;
+                    }
+                    let pinned = interaction_owners
+                        .iter()
+                        .any(|owner| self.is_descendant_of_node(*owner, host))
+                        || self.composite_choice_has_active_editor(&target, node);
+                    Some((role, CompositeChoiceMountFacts { target, pinned }))
+                })
+                .collect();
             let work = self
                 .node_mut(owner_node)
                 .unwrap()
                 .widget
                 .composite_choice_owner_mut()
-                .map(|source| source.collect_composite_choice_work(manifest))
+                .map(|source| source.collect_composite_choice_work(manifest, &mounts))
                 .unwrap_or_default();
             // The source Widget/provider borrow has ended. Each work item is an
             // owned value and each structural/data operation requalifies owner.
@@ -907,12 +979,15 @@ impl WidgetTree {
                             tracing::warn!(?refusal, ?role, "HAL391 cell choice remains standalone");
                         }
                         match self.composite_editor_id(host) {
-                            Ok(target) => Settlement::Mounted {
-                                role,
-                                node,
-                                owner: host,
-                                target,
-                            },
+                            Ok(target) => {
+                                self.node_mut(node).unwrap().composite_choice_host = true;
+                                Settlement::Mounted {
+                                    role,
+                                    node,
+                                    owner: host,
+                                    target,
+                                }
+                            }
                             Err(outcome) => {
                                 self.remove_node(node);
                                 Settlement::Rejected { role, outcome }
@@ -986,5 +1061,27 @@ impl WidgetTree {
                 }
             }
         }
+    }
+
+    fn composite_choice_has_active_editor(
+        &self,
+        target: &CompositeEditorId,
+        node: &WidgetNode,
+    ) -> bool {
+        use crate::widgets::{combo_box::ComboBox, composite_edit_host};
+        self.composite_editors.as_ref().is_some_and(|registry| {
+            registry.relations.iter().any(|relation| {
+                relation.id == *target
+                    && relation.ready
+                    // Text editing and IME are subordinate to the live
+                    // delegation. A visible input configuration alone is inert.
+                    && ((relation.delegated && composite_edit_host::active(node.widget.as_ref()))
+                        || node
+                            .widget
+                            .as_any()
+                            .downcast_ref::<ComboBox>()
+                            .is_some_and(|combo| combo.popup_input_revision().is_some()))
+            })
+        })
     }
 }
