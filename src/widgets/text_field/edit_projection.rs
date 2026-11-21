@@ -29,8 +29,14 @@ struct Part {
 }
 
 #[derive(Debug)]
+enum Geometry {
+    Context(Vec<Part>),
+    StationaryAppend(Range<f32>),
+}
+
+#[derive(Debug)]
 pub(super) struct Projection {
-    parts: Vec<Part>,
+    geometry: Geometry,
     pub travel: f32,
 }
 
@@ -92,8 +98,6 @@ impl Projection {
             }
             groups
         }
-        let old_groups = groups(&old_sources);
-        let new_groups = groups(&new_sources);
         fn ends(run: &GlyphRun) -> Result<Vec<f32>, Refusal> {
             if !run.width.is_finite() || run.width < 0.0 {
                 return Err(Refusal::Geometry);
@@ -121,6 +125,36 @@ impl Projection {
         }
         let old_ends = ends(old)?;
         let new_ends = ends(new)?;
+        // Terminal kerning can change the prefix's advance without moving any
+        // of its ink. When the appended clusters start after that prefix in
+        // visual order, reveal the complete current run at its canonical origin.
+        // Moving whole old/current fragments would draw the same prefix glyph
+        // at two positions around the moving clip.
+        if a == b
+            && a == old.text.len()
+            && c == new.text.len()
+            && new.width > old.width
+            && new
+                .clusters
+                .iter()
+                .position(|cluster| cluster.source.start >= a)
+                .is_some_and(|split| {
+                    new.clusters[..split]
+                        .iter()
+                        .all(|cluster| cluster.source.end <= a)
+                        && new.clusters[split..]
+                            .iter()
+                            .all(|cluster| cluster.source.start >= a)
+                })
+            && Self::prefix_glyphs_match(old, new, &old_sources, &new_sources)
+        {
+            return Ok(Self {
+                geometry: Geometry::StationaryAppend(old.width..new.width),
+                travel: new.width - old.width,
+            });
+        }
+        let old_groups = groups(&old_sources);
+        let new_groups = groups(&new_sources);
         let new_indices: BTreeMap<_, _> = new
             .clusters
             .iter()
@@ -216,27 +250,43 @@ impl Projection {
         if travel == 0.0 {
             return Err(Refusal::NoVisibleTravel);
         }
-        Ok(Self { parts, travel })
+        Ok(Self {
+            geometry: Geometry::Context(parts),
+            travel,
+        })
     }
 
     /// A scalar phase remap is valid only when it preserves every displayed
     /// interval, not merely the total advance. Context replacements with an
     /// independently moving old/current split need additional origin geometry.
     pub fn retarget_geometry_matches(&self, previous: &Self, ratio: f32) -> bool {
-        ratio.is_finite()
-            && ratio > 0.0
-            && self.parts.len() == previous.parts.len()
-            && self.parts.iter().zip(&previous.parts).all(|(next, prior)| {
-                next.old == prior.old
-                    && next.stable == prior.stable
-                    && prior.new.start - prior.old.start
-                        == (next.new.start - next.old.start) * ratio
-                    && prior.new.end - prior.old.end == (next.new.end - next.old.end) * ratio
-                    && (next.stable
-                        || (next.old.start == next.old.end && next.new.start == prior.new.start)
-                        || (next.new.start == next.new.end && prior.new.start == prior.new.end)
-                        || (ratio == 1.0 && next.new == prior.new))
-            })
+        if !ratio.is_finite() || ratio <= 0.0 {
+            return false;
+        }
+        match (&self.geometry, &previous.geometry) {
+            (Geometry::StationaryAppend(next), Geometry::StationaryAppend(prior)) => {
+                next.start == prior.start
+                    && prior.end - prior.start == (next.end - next.start) * ratio
+            }
+            (Geometry::Context(next), Geometry::Context(prior)) => {
+                next.len() == prior.len()
+                    && next.iter().zip(prior).all(|(next, prior)| {
+                        next.old == prior.old
+                            && next.stable == prior.stable
+                            && prior.new.start - prior.old.start
+                                == (next.new.start - next.old.start) * ratio
+                            && prior.new.end - prior.old.end
+                                == (next.new.end - next.old.end) * ratio
+                            && (next.stable
+                                || (next.old.start == next.old.end
+                                    && next.new.start == prior.new.start)
+                                || (next.new.start == next.new.end
+                                    && prior.new.start == prior.new.end)
+                                || (ratio == 1.0 && next.new == prior.new))
+                    })
+            }
+            _ => false,
+        }
     }
 
     /// Reusing a current-source draw requires the actual unchanged prefix glyphs
@@ -262,15 +312,24 @@ impl Projection {
         let Some(long_sources) = glyph_source_ranges(long, shaper, scale) else {
             return false;
         };
+        Self::prefix_glyphs_match(short, long, &short_sources, &long_sources)
+    }
+
+    fn prefix_glyphs_match(
+        short: &GlyphRun,
+        long: &GlyphRun,
+        short_sources: &[Range<usize>],
+        long_sources: &[Range<usize>],
+    ) -> bool {
         let mut actual = long
             .glyphs
             .iter()
-            .zip(&long_sources)
+            .zip(long_sources)
             .filter(|(_, source)| source.end <= short.text.len());
         short
             .glyphs
             .iter()
-            .zip(&short_sources)
+            .zip(short_sources)
             .all(|(glyph, source)| {
                 actual.next().is_some_and(|(other, other_source)| {
                     // Each complete run's advances were verified above. Ink
@@ -307,6 +366,20 @@ impl Projection {
                 offset: 0.0,
             }]);
         }
+        let parts = match &self.geometry {
+            Geometry::Context(parts) => parts,
+            Geometry::StationaryAppend(reveal) => {
+                let end = (reveal.start + (reveal.end - reveal.start) * t).min(visible.end);
+                if end <= visible.start {
+                    return Ok(Vec::new());
+                }
+                return Ok(vec![Fragment {
+                    source: Source::Current,
+                    clip: visible.start..end,
+                    offset: 0.0,
+                }]);
+            }
+        };
         let mut result: Vec<Fragment> = Vec::new();
         let mut emit = |source, start: f32, end: f32, offset: f32| -> Result<(), Refusal> {
             if ![start, end, offset].iter().all(|v| v.is_finite()) || end < start {
@@ -330,7 +403,7 @@ impl Projection {
             }
             Ok(())
         };
-        for part in &self.parts {
+        for part in parts {
             let left = part.old.start + (part.new.start - part.old.start) * t;
             if part.stable {
                 emit(

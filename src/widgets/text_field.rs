@@ -6953,6 +6953,337 @@ mod smooth_caret_tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn u1_email_append_preserves_previous_glyph_pixels() {
+        use crate::compositor::{Compositor, SceneKey};
+        use crate::core::math::Point;
+        use crate::core::scene::SceneBuilder;
+        use crate::core::text_engine::glyph_source_ranges;
+        use crate::platform::font_manager::FontAsset;
+        use crate::platform::system_font_provider::load_legacy_embedded_inter;
+        use crate::renderer::DrawPlanBuilder;
+        use crate::renderer::batcher::PrimitiveData;
+        use crate::renderer::wgpu_renderer::WgpuRenderer;
+        use std::collections::HashMap;
+
+        struct Draw {
+            text: String,
+            origin: Point,
+            clip: RectF,
+        }
+
+        struct Sample {
+            pixels: Vec<u8>,
+            caret: Vec<RectF>,
+            draws: Vec<Draw>,
+        }
+
+        let mut failures = Vec::new();
+        for scale in [1.0, 2.0] {
+            let viewport = RectF::new(0.0, 0.0, 360.0, 90.0);
+            let width = (viewport.width * scale) as u32;
+            let height = (viewport.height * scale) as u32;
+            let mut compositor = Compositor::new(viewport);
+            let surface = compositor.create_surface(0, viewport, SceneKey::BASE);
+            let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+                .expect("Metal renderer for the mounted TextField regression");
+            assert_eq!(
+                renderer.gpu_resources().adapter.get_info().backend,
+                wgpu::Backend::Metal,
+            );
+            let face = load_legacy_embedded_inter();
+            renderer
+                .admit_font_assets(&[FontAsset {
+                    family_name: face.family_name,
+                    weight: face.weight,
+                    italic: face.italic,
+                    data: face.data,
+                }])
+                .unwrap();
+            renderer.text_engine_mut().set_scale(scale);
+            renderer
+                .register_headless_render_target(surface, (width, height), scale)
+                .unwrap();
+            let target = renderer.custom_render_target_snapshot(surface).unwrap();
+            let mut frame = |f: &mut Fixture, now: f64| {
+                f.now = now;
+                f.harness.advance_transition_time(now);
+                let painted = f.harness.frame_with_optional_custom_render_target(
+                    &mut f.tree,
+                    f.root,
+                    Constraints::tight(Size::new(viewport.width, viewport.height)),
+                    &f.theme,
+                    &mut f.text,
+                    &builtin_registry(),
+                    Some(target),
+                    Some((&f.domains, WindowId::PRIMARY)),
+                );
+                let fragment = f.harness.local_fragment(f.owner).unwrap();
+                let caret = input_surface_leaves(&fragment)
+                    .into_iter()
+                    .filter_map(|node| match node {
+                        SceneNode::Text(text) => Some(text),
+                        _ => None,
+                    })
+                    .flat_map(|text| {
+                        text.backgrounds.iter().map(move |span| {
+                            RectF::new(
+                                (text.position.x + span.x_offset) * scale,
+                                (text.position.y + span.y_offset) * scale,
+                                span.width * scale,
+                                span.height * scale,
+                            )
+                        })
+                    })
+                    .collect();
+                let mut scene = SceneBuilder::new();
+                scene.push_retained_fragment(painted.scene_root.into());
+                let plan = DrawPlanBuilder::new()
+                    .build_multi(
+                        &HashMap::from([(surface, scene.build())]),
+                        compositor.snapshot_multi(),
+                        &mut crate::renderer::mesh_cache::MeshCache::new(),
+                        |_| scale,
+                        0,
+                    )
+                    .unwrap();
+                let draws = plan.surface_data[&surface]
+                    .primitives
+                    .iter()
+                    .filter_map(|primitive| match &primitive.data {
+                        PrimitiveData::Text { position, text, .. }
+                            if !text.is_empty() && text != "Unchanged peer" =>
+                        {
+                            Some(Draw {
+                                text: text.clone(),
+                                origin: *position,
+                                clip: primitive.clip_state.rect,
+                            })
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let compiled = renderer
+                    .compile_multi(&plan)
+                    .unwrap()
+                    .expect_ready("TextField frame");
+                if let crate::renderer::TextRealizationOutcome::Unavailable(reason) =
+                    compiled.text_realization(surface).unwrap().outcome()
+                {
+                    panic!("mounted TextField realization failed: {reason:?}");
+                }
+                let gpu = renderer.gpu_resources();
+                let size = wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                };
+                let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("TextField regression output"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: gpu.format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                let encoded = renderer
+                    .encode_compiled_target_for_test(
+                        &compiled,
+                        surface,
+                        &output.create_view(&Default::default()),
+                    )
+                    .unwrap();
+                let stride = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+                    * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+                let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("TextField regression readback"),
+                    size: u64::from(stride * height),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                let mut copy = gpu.device.create_command_encoder(&Default::default());
+                copy.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &output,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &readback,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(stride),
+                            rows_per_image: Some(height),
+                        },
+                    },
+                    size,
+                );
+                renderer.submit_compiled_target_for_test(encoded);
+                gpu.queue.submit([copy.finish()]);
+                let (ready, result) = std::sync::mpsc::sync_channel(1);
+                let slice = readback.slice(..);
+                slice.map_async(wgpu::MapMode::Read, move |status| {
+                    ready.send(status).unwrap()
+                });
+                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                result.try_recv().unwrap().unwrap();
+                let pixels = slice
+                    .get_mapped_range()
+                    .chunks_exact(stride as usize)
+                    .flat_map(|row| row[..(width * 4) as usize].iter().copied())
+                    .collect();
+                Sample {
+                    pixels,
+                    caret,
+                    draws,
+                }
+            };
+            let mut f = Fixture::with_field(TextField::new().with_text("dev@y"));
+            f.text.set_scale(scale);
+            f.theme.typography.input_font_size = 16.0;
+            f.tree.mark_layout_dirty(f.field);
+            frame(&mut f, 0.003);
+            let mut before = frame(&mut f, 0.006);
+            for (start, append, expected) in [
+                (0.010, "f", "dev@yf"),
+                (0.100, "r", "dev@yfr"),
+                (0.190, "o", "dev@yfro"),
+            ] {
+                let original = f.field().text().to_owned();
+                let old = f.text.shape(&original, 16.0);
+                f.insert(append);
+                assert_eq!(f.field().text(), expected);
+                let new = f.text.shape(expected, 16.0);
+                if append != "r" {
+                    let source_start = original.char_indices().next_back().unwrap().0;
+                    let source = source_start..original.len();
+                    let [prior, current] = [&old, &new].map(|run| {
+                        let ranges = glyph_source_ranges(run, f.text.shaper(), scale).unwrap();
+                        let mut glyphs = run
+                            .glyphs
+                            .iter()
+                            .zip(ranges)
+                            .filter(|(_, range)| range == &source);
+                        let (glyph, _) = glyphs.next().expect("the same source cluster");
+                        assert!(glyphs.next().is_none());
+                        glyph
+                    });
+                    assert_eq!(
+                        (prior.id, prior.x, prior.y),
+                        (current.id, current.x, current.y),
+                        "the complete shapes retain the prefix ink",
+                    );
+                    assert_ne!(prior.advance, current.advance, "terminal kerning witness");
+                    println!(
+                        "{original}→{expected} {scale}x source {source:?} id {}→{} xy ({}, {})→({}, {}) advance {}→{}",
+                        prior.id,
+                        current.id,
+                        prior.x,
+                        prior.y,
+                        current.x,
+                        current.y,
+                        prior.advance,
+                        current.advance,
+                    );
+                }
+                let mut samples = Vec::new();
+                for dt in [0.0, 0.004, 0.012, 0.024, 0.040] {
+                    let image = frame(&mut f, start + dt);
+                    assert_eq!(f.field().text(), expected);
+                    if append != "r" {
+                        let [draw] = image.draws.as_slice() else {
+                            panic!(
+                                "{original}→{expected} {scale}x at {dt}s requires a single source draw"
+                            );
+                        };
+                        let [prior] = before.draws.as_slice() else {
+                            panic!("one canonical prefix draw");
+                        };
+                        assert_eq!(draw.origin, prior.origin, "canonical position");
+                        let general = f
+                            .field()
+                            .smooth_caret
+                            .boundary
+                            .as_ref()
+                            .and_then(|boundary| boundary.general.as_ref())
+                            .expect("qualified kerning reveal");
+                        if general.progress == 0.0 {
+                            assert_eq!(draw.text, original);
+                            assert_eq!(draw.clip, prior.clip);
+                        } else {
+                            assert_eq!(draw.text, expected);
+                            let edge = draw.origin.x
+                                + (old.width + (new.width - old.width) * general.progress);
+                            assert_eq!(draw.clip.x, prior.clip.x);
+                            assert_eq!(draw.clip.right(), snap_to_physical(edge, scale));
+                            if dt == 0.024 {
+                                println!(
+                                    "{original}→{expected} {scale}x at {dt}s source {:?} origin {:?} clip {:?}",
+                                    draw.text, draw.origin, draw.clip,
+                                );
+                            }
+                        }
+                    }
+                    samples.push((dt, f.field().smooth_caret.handle.is_some(), image));
+                }
+                let settled = frame(&mut f, (start + f64::from(0.055_f32)).next_up());
+                assert_eq!(f.field().text(), expected);
+                assert!(f.field().smooth_caret.handle.is_none());
+                if append != "r" {
+                    let mut animated = false;
+                    for (dt, active, image) in samples {
+                        let mut discrepancies = Vec::new();
+                        let mut revealed = false;
+                        let mut pending = false;
+                        for (index, ((prior, current), intermediate)) in before
+                            .pixels
+                            .chunks_exact(4)
+                            .zip(settled.pixels.chunks_exact(4))
+                            .zip(image.pixels.chunks_exact(4))
+                            .enumerate()
+                        {
+                            let x = (index % width as usize) as f32;
+                            let y = (index / width as usize) as f32;
+                            if [&before, &settled, &image].iter().any(|sample| {
+                                sample.caret.iter().any(|r| {
+                                    x + 1.0 > r.x && x < r.right() && y + 1.0 > r.y && y < r.bottom()
+                                })
+                            }) {
+                                continue;
+                            }
+                            if prior != current {
+                                revealed |= intermediate == current;
+                                pending |= intermediate == prior;
+                            }
+                            if prior == current && intermediate != prior {
+                                discrepancies.push((x, y));
+                            }
+                        }
+                        animated |= active && revealed && pending;
+                        if !discrepancies.is_empty() {
+                            failures.push(format!(
+                                "{original}→{expected} at {scale}x +{dt}s (active={active}) changed {} stable pixels, first {:?}",
+                                discrepancies.len(),
+                                discrepancies.first(),
+                            ));
+                        }
+                    }
+                    if !animated {
+                        failures.push(format!(
+                            "{original}→{expected} {scale}x did not reveal glyph ink"
+                        ));
+                    }
+                }
+                before = settled;
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     #[test]
     fn u1_unicode_end_edits_use_real_source_and_original_deadline() {
         for (prefix, append) in [
