@@ -1,6 +1,7 @@
-// SPEC-HAL-108: TextArea Demo
-// Validates: multi-line editing, vertical scrolling, selection across lines
-// SPEC-HAL-018: Uses App + Screen pattern
+//! Native TextArea demo for multiline editing, selection, and scrolling (HAL-109).
+//!
+//! The console lists controls to try in the window. The mounted example test
+//! checks the document and scroll offset after routed input.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
@@ -14,7 +15,7 @@ fn main() {
         .init();
 
     println!("=== TextArea Multi-Line Demo ===");
-    println!("Features:");
+    println!("Try these controls in the native window.");
     println!("  - Type text with Enter for newlines");
     println!("  - Arrow keys for navigation (Up/Down/Left/Right)");
     println!("  - Shift+Arrow for selection");
@@ -168,5 +169,187 @@ impl Screen for TextAreaDemoScreen {
 
     fn take_rebuild_flag(&mut self) -> bool {
         std::mem::take(&mut self.needs_rebuild)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halcyon::core::event_router::EventRouter;
+    use halcyon::core::input_fusion::InputFusion;
+    use halcyon::core::rect_authority::LayoutAuthorityGuard;
+    use halcyon::runtime::actions::ActionId;
+    use halcyon::runtime::binding_registry::BindingRegistry;
+    use halcyon::widgets::screen_host::ScreenHost;
+    use std::time::Instant;
+
+    fn mounted_area(tree: &WidgetTree, node: NodeId) -> &TextArea {
+        tree.node(node)
+            .unwrap()
+            .widget()
+            .as_any()
+            .downcast_ref::<TextArea>()
+            .unwrap()
+    }
+
+    #[test]
+    fn mounted_text_area_routes_editing_selection_and_wheel() {
+        let theme = Theme::default();
+        let mut app = AppContext::new(theme.clone());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut screen = TextAreaDemoScreen::new();
+        screen.build(&mut ScreenFrameContext {
+            app: &mut app,
+            tree: &mut tree,
+            parent_node: root,
+        });
+
+        let mut text_engine = FontManagerTextEngine::new_with_system_ui();
+        let mut ticker = EngineTicker::new(Instant::now());
+        ticker.begin_frame();
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(700.0, 500.0)),
+                &theme,
+                &mut text_engine,
+                None,
+            );
+        }
+        let column = tree.children(root)[0];
+        let row = tree.children(column)[2];
+        let area_node = tree.children(row)[1];
+        let owner = tree.widget_id_for_node(area_node).unwrap();
+        let initial = mounted_area(&tree, area_node).text().to_owned();
+        assert!(initial.ends_with("=== End of Sample Content ==="));
+
+        let mut domain = InteractionDomainState::new();
+        let mut router = EventRouter::new();
+        for action in [ActionId::FOCUS_NEXT, ActionId::ENTER_WIDGET] {
+            assert!(router.handle_engine_action(
+                &mut tree,
+                action,
+                Some(root),
+                &mut domain,
+                &mut text_engine,
+                None,
+            ));
+        }
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+
+        let mut bindings = BindingRegistry::new();
+        let mut fusion = InputFusion::new();
+        let mut route = |tree: &mut WidgetTree, raw| {
+            let mut events = Vec::new();
+            fusion.process_raw_with_gesture_sessions(
+                raw,
+                domain.focus_manager.interaction_domain_id(),
+                &mut domain.gesture_registry,
+                tree,
+                None,
+                &mut events,
+            );
+            fusion.flush_with_gesture_sessions(&mut events);
+            for event in events {
+                router.route_session_input_event(
+                    tree,
+                    event,
+                    Some(root),
+                    &mut text_engine,
+                    None,
+                    &mut domain,
+                    &mut bindings,
+                );
+            }
+        };
+
+        let area = mounted_area(&tree, area_node);
+        let scroll_before = area.scroll_y_for_test();
+        let caret_before = area.cursor_byte_pos_for_test();
+        let selection_before = area.selection_range_for_test();
+        let rect = tree.get_absolute_paint_rect(area_node).unwrap();
+        let position = Point::new(rect.x + 30.0, rect.y + 30.0);
+        assert_eq!(tree.hit_test(position.x, position.y).unwrap().widget_id, owner);
+        route(
+            &mut tree,
+            RawInputEvent::PointerWheel {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                device: PointerDevice::Mouse,
+                delta: WheelDelta::Pixels(0.0, -24.0),
+                position,
+            },
+        );
+        let area = mounted_area(&tree, area_node);
+        assert!(area.scroll_y_for_test() > scroll_before);
+        assert_eq!(area.cursor_byte_pos_for_test(), caret_before);
+        assert_eq!(area.selection_range_for_test(), selection_before);
+        assert_eq!(area.text(), initial);
+
+        let key = |key_code, physical_key, modifiers| {
+            [KeyState::Down, KeyState::Up].map(|state| RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                physical_key,
+                reservation: None,
+                state,
+                repeat: false,
+                modifiers,
+            })
+        };
+        let text = |text: &str| RawInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            text: text.into(),
+            modifiers: Modifiers::default(),
+        };
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        for raw in key(KeyCode::Home, PhysicalKeyCode::Home, ctrl) {
+            route(&mut tree, raw);
+        }
+        assert_eq!(mounted_area(&tree, area_node).cursor_byte_pos_for_test(), 0);
+        for raw in key(KeyCode::End, PhysicalKeyCode::End, ctrl) {
+            route(&mut tree, raw);
+        }
+        let area = mounted_area(&tree, area_node);
+        assert_eq!(area.cursor_byte_pos_for_test(), initial.len());
+        assert_eq!(area.text(), initial);
+
+        // The native window converter filters Enter's control text from TextInput.
+        for raw in key(KeyCode::Enter, PhysicalKeyCode::Enter, Modifiers::default()) {
+            route(&mut tree, raw);
+        }
+        assert_eq!(mounted_area(&tree, area_node).text(), format!("{initial}\n"));
+        route(&mut tree, text("λ"));
+        let inserted = format!("{initial}\nλ");
+        assert_eq!(mounted_area(&tree, area_node).text(), inserted);
+
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        for _ in 0..3 {
+            for raw in key(KeyCode::Left, PhysicalKeyCode::ArrowLeft, shift) {
+                route(&mut tree, raw);
+            }
+        }
+        let area = mounted_area(&tree, area_node);
+        let (anchor, head) = area.selection_range_for_test();
+        assert_ne!(anchor, head);
+        assert_eq!(area.text(), inserted);
+
+        route(&mut tree, text("Ω"));
+        let expected = format!("{}Ω", initial.strip_suffix('=').unwrap());
+        assert_eq!(mounted_area(&tree, area_node).text(), expected);
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
     }
 }

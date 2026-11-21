@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TextArea example verification** — Route Enter, Unicode input, selection replacement, and wheel scrolling through the mounted multiline example.
+
 - **TextField example** — Demonstrate single-line editing and selection, with a visible count of each text-change callback.
 
 - **Browser Touch Input example** — Run the native touch controls through the local WebAssembly development tool, with a counter that records every Test tap activation.
