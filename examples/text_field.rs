@@ -146,6 +146,7 @@ mod tests {
     use halcyon::runtime::actions::ActionId;
     use halcyon::runtime::binding_registry::BindingRegistry;
     use halcyon::widgets::screen_host::ScreenHost;
+    use halcyon::widgets::text_widget_test_harness::TextWidgetTestHarnessRead;
     use std::time::Instant;
 
     #[test]
@@ -178,6 +179,7 @@ mod tests {
         let column = tree.children(root)[0];
         let row = tree.children(column)[1];
         let field = tree.children(row)[1];
+        let owner = tree.widget_id_for_node(field).unwrap();
         let mut domain = InteractionDomainState::new();
         let mut router = EventRouter::new();
         for action in [ActionId::FOCUS_NEXT, ActionId::ENTER_WIDGET] {
@@ -190,52 +192,115 @@ mod tests {
                 None,
             ));
         }
-        assert_eq!(domain.focus_manager.focused(), tree.widget_id_for_node(field));
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
 
         let mut bindings = BindingRegistry::new();
         let mut fusion = InputFusion::new();
-        let mut events = Vec::new();
-        for text in ["x", "y"] {
-            fusion.process_raw_with_gesture_sessions(
-                RawInputEvent::TextInput {
-                    window_id: WindowId::PRIMARY,
-                    time: Instant::now(),
-                    text: text.into(),
-                    modifiers: Modifiers::default(),
-                },
-                domain.focus_manager.interaction_domain_id(),
-                &mut domain.gesture_registry,
-                &tree,
-                None,
-                &mut events,
-            );
-        }
-        fusion.flush_with_gesture_sessions(&mut events);
-        for event in events {
-            router.route_session_input_event(
-                &mut tree,
-                event,
-                Some(root),
-                &mut text_engine,
-                None,
-                &mut domain,
-                &mut bindings,
-            );
-        }
+        let mut route = |tree: &mut WidgetTree, inputs: Vec<RawInputEvent>| {
+            let mut events = Vec::new();
+            for raw in inputs {
+                fusion.process_raw_with_gesture_sessions(
+                    raw,
+                    domain.focus_manager.interaction_domain_id(),
+                    &mut domain.gesture_registry,
+                    tree,
+                    None,
+                    &mut events,
+                );
+            }
+            fusion.flush_with_gesture_sessions(&mut events);
+            for event in events {
+                router.route_session_input_event(
+                    tree,
+                    event,
+                    Some(root),
+                    &mut text_engine,
+                    None,
+                    &mut domain,
+                    &mut bindings,
+                );
+                assert_eq!(domain.focus_manager.focused(), Some(owner));
+                assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+            }
+        };
+        let insert = |text: &str| RawInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            text: text.into(),
+            modifiers: Modifiers::default(),
+        };
+        let snapshot = |tree: &WidgetTree| {
+            let text_field = tree
+                .node(field)
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<TextField>()
+                .unwrap();
+            (text_field.text().to_owned(), text_field.cursor_ref().pos)
+        };
 
-        let text_field = tree
-            .node(field)
-            .unwrap()
-            .widget()
-            .as_any()
-            .downcast_ref::<TextField>()
-            .unwrap();
-        assert_eq!(text_field.text(), "Click here and select some textxy");
+        let initial = snapshot(&tree);
+        assert_eq!(initial.0, "Click here and select some text");
+        assert_eq!(initial.1, initial.0.len());
+        route(&mut tree, vec![insert("x"), insert("y")]);
+        let typed = (format!("{}xy", initial.0), initial.1 + 2);
+        assert_eq!(snapshot(&tree), typed);
         assert_eq!(screen.text_changes.get(), 2);
         assert_eq!(screen.displayed_changes, 0);
+
+        let history_shortcut = |redo| {
+            let modifiers = Modifiers {
+                meta: cfg!(target_os = "macos"),
+                ctrl: !cfg!(target_os = "macos"),
+                shift: redo,
+                ..Modifiers::default()
+            };
+            let pressed_at = Instant::now();
+            let key = |state, time| RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time,
+                key_code: KeyCode::Character('z'),
+                physical_key: PhysicalKeyCode::KeyZ,
+                reservation: Some(KeyboardKeyReservation::Clipboard),
+                state,
+                repeat: false,
+                modifiers,
+            };
+            // The native converter reserves the key and pairs the text with its press time.
+            vec![
+                key(KeyState::Down, pressed_at),
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: pressed_at,
+                    text: (if redo { "Z" } else { "z" }).into(),
+                    modifiers,
+                },
+                key(KeyState::Up, Instant::now()),
+            ]
+        };
+        for (redo, expected, changes) in [
+            (false, &initial, 3),
+            (true, &typed, 4),
+            (false, &initial, 5),
+        ] {
+            route(&mut tree, history_shortcut(redo));
+            assert_eq!(&snapshot(&tree), expected);
+            assert_eq!(screen.text_changes.get(), changes);
+        }
+
+        route(&mut tree, vec![insert("λ")]);
+        let fresh = (format!("{}λ", initial.0), initial.1 + 'λ'.len_utf8());
+        assert_eq!(snapshot(&tree), fresh);
+        assert_eq!(screen.text_changes.get(), 6);
+        route(&mut tree, history_shortcut(true));
+        assert_eq!(snapshot(&tree), fresh);
+        assert_eq!(screen.text_changes.get(), 6);
+        assert_eq!(screen.displayed_changes, 0);
+
         let _update = UpdateAuthorityGuard::enter();
         screen.update(&mut tree);
-        assert_eq!(screen.displayed_changes, 2);
+        assert_eq!(screen.displayed_changes, 6);
     }
 }
