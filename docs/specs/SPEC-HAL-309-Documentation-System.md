@@ -23,7 +23,7 @@ the structure is optimized for how LLMs consume information: dense, shallow,
 searchable, revision-pinned, with complete type signatures and runnable
 examples.
 
-The pre-existing material does not satisfy this:
+At adoption, the pre-existing material did not satisfy this:
 
 - **SPECs** (`docs/specs/`) are design authority, not usage guides, and each
   carries exactly its declared status.
@@ -60,8 +60,8 @@ Authority is separated and never collapses:
 6. Examples demonstrate intended use; they do not prove general behavior.
 7. Tests are executable evidence only when actually run against the cited
    revision.
-8. Pre-existing top-level guides and Fable/Opus reports are legacy or audit
-   material until individually reverified and promoted.
+8. Pre-contract guides and research are legacy or audit material until
+   individually reverified and promoted. The adoption inventory is in §10.
 
 ---
 
@@ -129,15 +129,14 @@ detection, external review intake.
 incomplete migration material. Never canonical reading.
 
 **Operational doctrine** (outside the guide classes) — root `AGENTS.md`,
-`PRE-FLIGHT.md`, `PROJECT-ENTRY.md`, and `docs/ENGINEERING.md`. These documents
-govern repository work and verification. They do not create Halcyon product
-architecture or replace an accepted SPEC.
+the common AGENTS/PRE-FLIGHT/ENGINEERING snapshot it loads through Grip, and
+`PROJECT-ENTRY.md`. These govern repository work and verification. Product
+architecture remains under the governing SPECs.
 
 **Legacy** (transitional designation, not a class) — pre-contract documents
-outside `docs/guide/`: `docs/OVERVIEW.md`, `docs/WIDGET-CATALOG.md`,
-`docs/DESIGN-INTELLIGENCE.md`, and the Fable/Opus survey artifacts. Held as
-source material and audit input until reverified and promoted, or retired under
-§10.
+outside `docs/guide/`. The adoption inventory is recorded in §10.
+`docs/DESIGN-INTELLIGENCE.md` remains legacy source material. Verify and promote
+legacy material or retire it under §10.
 
 ---
 
@@ -309,8 +308,12 @@ Plan:
    their superseding guides are written and verified; their retirement
    (deletion or archival) is a separate owner-ordered unit. External pointers
    to them are updated in that unit, not before.
-5. The surveys and the review ledger are not migrated; they remain
-   research/audit-intake material feeding `audits/`.
+5. The surveys and review ledger served as research and audit intake.
+
+On 2026-11-21, the top-level overview and widget catalog were retired after
+the [legacy claim audit](../guide/audits/legacy-claim-accounting.md) accounted
+for their useful claims. The surveys and review ledger were also retired.
+The [guide index](../guide/index.md) lists the remaining legacy material.
 
 ---
 
@@ -344,8 +347,8 @@ with one integrator owning `index.md`.
 # 12. Ownership
 
 - JC is sole owner and final authority; SPEC authorship is attributed to JC.
-- Documentation work follows `AGENTS.md`, `PRE-FLIGHT.md`, and the repository's
-  `PROJECT-ENTRY.md`.
+- Documentation work follows `AGENTS.md`, its common Grip doctrine snapshot, and
+  the repository's `PROJECT-ENTRY.md`.
 - Generated documents are produced mechanically; the producing command is
   recorded in the file (§6).
 - Tasks that change a public API carry the affected-guide update step

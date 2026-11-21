@@ -181,5 +181,5 @@ Report four evidence classes separately: core routed behavior; WASM compilation;
 - SPEC-HAL-128-Pointer-Capture-and-Gesture-Arbitration.md.
 - SPEC-HAL-131A-Scroll-Substrate-and-Input-Arbitration.md.
 - SPEC-PM-018-Semantic-Mutation-Without-Retained-Paint-Invalidation.md.
-- Historical reviewed source: ../proposals/halcyon-touch-scroll-capture-transfer-2026-11-20.md.
+- The 2026-11-20 reviewed proposal “Touch Scroll: Transfer of an Unfinished Button Press” was superseded by this SPEC. Section 5 contains the binding transfer contract.
 - Existing owners: src/core/input_fusion.rs, src/core/event/mod.rs, src/core/event_router.rs, src/core/widget/mod.rs, src/widgets/button.rs, src/widgets/scroll_area.rs, src/core/scroll_state.rs, src/core/scroll_container.rs and src/platform/window.rs.

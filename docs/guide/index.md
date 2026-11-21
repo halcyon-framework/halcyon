@@ -29,8 +29,7 @@ architecture and never silently resolves contradictions.
 6. Examples demonstrate intended use but do not prove general behavior.
 7. Tests are executable evidence only when actually run against the cited
    revision.
-8. Pre-existing top-level guides and Fable/Opus reports are legacy or audit
-   material until individually reverified and promoted.
+8. Remaining legacy material requires per-claim reverification before reuse.
 
 ## How To Read These Documents
 
@@ -63,27 +62,22 @@ architecture and never silently resolves contradictions.
 - **Tabular/hierarchical views (ListView, TreeView, engines):**
   `tabular-and-hierarchical-views.md` → `data-and-update-patterns.md`.
 - **Plot and market-detail composition:** `plot-and-market-detail.md`.
-- **Drive Halcyon through the agent server:** `agent-and-remote-control.md`.
+- **Inspect the historical agent interface:** `agent-and-remote-control.md`.
 - **Look up a public signature:** `generated/api-quick-reference.md`
   (complete member inventories, zero omissions).
 - **Audit documentation truth:** `audits/implementation-status.md` →
   `audits/contradictions.md` → `audits/legacy-claim-accounting.md`.
 
-Registry rows are authoritative for freshness; on 2026-07-24 the whole
-corpus was re-verified against `b3be05fc` — the last code-bearing
-revision, which was HEAD at re-verification time; every commit above it
-is documentation-only (range diff: `src/` and `docs/specs/` untouched)
-— and all listed documents are `current` under the pin convention
-above. The two market-detail-adjacent guides remain verified against
-the working tree — the base commit plus the four still-uncommitted
-market-detail files, on owner order — their rows and metadata carry
-that provenance and they take a final clean re-pin when that unit
-commits.
+The 2026-07-24 verification used `b3be05fc`, the last code-bearing revision
+at that review. The two market-detail-adjacent guides also recorded four
+uncommitted files in their verified provenance. The registry preserves those
+pins and records freshness at verification. Later revisions require their own
+verification before these guides can support current implementation claims.
 
 ## Document Registry
 
-| Path | Class | Freshness | Verified revision | Verified at | Governing SPECs | Purpose |
-|------|-------|-----------|-------------------|-------------|-----------------|---------|
+| Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
+|------|-------|---------------------------|-------------------|-------------|-----------------|---------|
 | `index.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
 | `getting-started.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018 | First application, runnable |
@@ -126,14 +120,7 @@ reading; reuse requires per-claim reverification (SPEC-HAL-309 §10).
 
 | Path | Designation | State |
 |------|-------------|-------|
-| `docs/OVERVIEW.md` | legacy | Duplicated verbatim as the first 387 lines of `docs/WIDGET-CATALOG.md`; fully claim-accounted 2026-07-24 (`audits/legacy-claim-accounting.md` §1) |
-| `docs/WIDGET-CATALOG.md` | legacy | 666 lines; head duplicates `docs/OVERVIEW.md`; unique tail fully claim-accounted (`audits/legacy-claim-accounting.md` §2) |
-| `docs/ENGINEERING.md` | legacy | Babylon engineering-process manual; Halcyon-factual roster verified at moved paths; accounted (`audits/legacy-claim-accounting.md` §3) |
 | `docs/DESIGN-INTELLIGENCE.md` | legacy | Composition guidance; advice layer retained-unique pending owner promotion; accounted (`audits/legacy-claim-accounting.md` §4) |
-| `docs/fable-5-codebase-survey.md` | research artifact | Self-pinned 2026-06-10 at `0.27.9-alpha`; historical |
-| `docs/opus-4-8-survey.md` | research artifact | Pasted research-session transcript; historical |
-| `docs/fable-5-external-review-ledger.md` | audit intake | Self-declared "not authority"; feeds `audits/` |
-| Personal conversation | out of corpus | Outside the documentation corpus. |
 
 ## Freshness Legend
 
