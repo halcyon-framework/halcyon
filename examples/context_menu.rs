@@ -8,7 +8,7 @@
 // - Dismissal clears instance completely
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode, PointerButton};
+use halcyon::core::event::{FusedInputEvent, PointerButton};
 use halcyon::core::widget::Widget;
 use halcyon::model::context_menu::{Anchor, ContextMenuHandle, SelectionSink, context_menu_handle};
 use halcyon::model::menu_item::MenuItem;
@@ -22,7 +22,7 @@ fn main() {
         .init();
 
     println!("=== ContextMenu Demo ===");
-    println!("Right-click to open menu | Escape to exit");
+    println!("Right-click to open menu | Close the window to exit");
     println!("========================\n");
 
     let app = App::new(AppConfig::new("ContextMenu Demo").with_size(500.0, 500.0));
@@ -150,20 +150,13 @@ impl Screen for ContextMenuDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 10);
         cx.tree
-            .add_child(root, Box::new(Label::new("Escape to exit")), None, 11);
+            .add_child(root, Box::new(Label::new("Close the window to exit")), None, 11);
 
         &mut self.placeholder
     }
 
     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
         match event {
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Escape,
-                ..
-            } => {
-                cx.request_exit();
-                true
-            }
             FusedInputEvent::PointerDown {
                 button: PointerButton::Secondary,
                 pos,

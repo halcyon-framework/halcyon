@@ -9,7 +9,7 @@
 // - No content switching inside TabBar (INV-A1)
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
@@ -24,7 +24,7 @@ fn main() {
     println!("=== TabBar Demo (SPEC-HAL-219) ===");
     println!("Click a tab or use Tab to focus, Left/Right to navigate, Enter/Space to activate");
     println!("Tab 'Disabled' is inert. Re-selecting active tab is a no-op.");
-    println!("Escape to exit");
+    println!("Close the window to exit");
     println!("=================================\n");
 
     let app = App::new(AppConfig::new("TabBar Demo").with_size(500.0, 300.0));
@@ -117,22 +117,13 @@ impl Screen for TabBarDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 10);
         cx.tree
-            .add_child(root, Box::new(Label::new("Escape to exit")), None, 11);
+            .add_child(root, Box::new(Label::new("Close the window to exit")), None, 11);
 
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        match event {
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Escape,
-                ..
-            } => {
-                cx.request_exit();
-                true
-            }
-            _ => false,
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        false
     }
 
     fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {

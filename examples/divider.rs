@@ -3,7 +3,7 @@
 // SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 
@@ -15,7 +15,7 @@ fn main() {
     println!("=== Divider Demo ===");
     println!("Shows horizontal and vertical dividers.");
     println!("Dividers are visual-only: no interaction, no focus, no events.");
-    println!("Press Escape to exit");
+    println!("Close the window to exit");
     println!("====================\n");
 
     let app = App::new(AppConfig::new("Divider Demo").with_size(500.0, 400.0));
@@ -98,7 +98,7 @@ impl Screen for DividerDemoScreen {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "Dividers are inert — click/tab does nothing | Escape to exit",
+                "Dividers are inert — click/tab does nothing | Close the window to exit",
             )),
             None,
             13,
@@ -107,14 +107,7 @@ impl Screen for DividerDemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                println!("Escape pressed, exiting...");
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

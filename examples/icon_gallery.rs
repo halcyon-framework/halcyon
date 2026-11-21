@@ -14,13 +14,13 @@ use halcyon::core::math::{RectF, Size};
 use halcyon::core::paint::{Color, LAYER_CONTENT};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::{Event, EventPhase, KeyCode, Label};
+use halcyon::prelude::{Event, EventPhase, Label};
 use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
     println!("=== SPEC-HAL-265: Icon Gallery ===");
     println!("Renders all 12 built-in icons at S/L/XL sizes.");
-    println!("Press Escape to exit.");
+    println!("Close the window to exit.");
     println!("=================================\n");
 
     let app = App::new(AppConfig::new("Icon Gallery (SPEC-HAL-265)").with_size(640.0, 260.0));
@@ -49,13 +49,7 @@ impl Screen for IconGalleryScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

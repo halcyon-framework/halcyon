@@ -6,7 +6,7 @@
 // Run: cargo run --example gradient
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
 use halcyon::core::paint::{Color, ColorStop, RoundedCorners};
@@ -22,7 +22,7 @@ fn main() {
 
     println!("=== Gradient Demo — Gradient Catalog ===");
     println!("Reference sheet for gradient rendering.");
-    println!("Press Escape to exit");
+    println!("Close the window to exit");
     println!("=========================================\n");
 
     let app = App::new(AppConfig::new("Gradient Catalog").with_size(1000.0, 650.0));
@@ -620,13 +620,7 @@ impl Screen for GradientDemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

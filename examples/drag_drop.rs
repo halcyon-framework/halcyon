@@ -5,7 +5,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, KeyCode, PointerButton, PointerEventKind,
+    Event, EventPhase, FusedInputEvent, PointerButton, PointerEventKind,
 };
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
@@ -22,7 +22,7 @@ fn main() {
         .init();
 
     println!("=== Drag & Drop Demo (SPEC-HAL-241) ===");
-    println!("Drag items to reorder | Escape to exit");
+    println!("Drag items to reorder | Close the window to exit");
     println!("======================================\n");
 
     let app = App::new(AppConfig::new("Drag & Drop Demo").with_size(400.0, 500.0));
@@ -261,7 +261,7 @@ impl Screen for DragDropScreen {
         // Help text
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Drag items to reorder | Escape to exit")),
+            Box::new(Label::new("Drag items to reorder | Close the window to exit")),
             None,
             2,
         );
@@ -291,17 +291,8 @@ impl Screen for DragDropScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        match event {
-            FusedInputEvent::KeyDown { key_code, .. } => match key_code {
-                KeyCode::Escape => {
-                    cx.request_exit();
-                    true
-                }
-                _ => false,
-            },
-            _ => false,
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        false
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {

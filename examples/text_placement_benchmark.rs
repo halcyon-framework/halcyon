@@ -12,7 +12,7 @@
 //
 // Controls:
 //   D - Toggle debug overlay (control bounds, baseline grid, glyph bounds)
-//   Escape - Exit
+//   Close the window to exit
 //
 // DPI/Scale Stress:
 //   Set OS scale to 125% and rerun to verify pixel stability.
@@ -47,7 +47,7 @@ fn main() {
     println!();
     println!("Controls:");
     println!("  D      - Toggle debug overlay");
-    println!("  Escape - Exit");
+    println!("  Close the window to exit");
     println!();
     println!("Overlay shows:");
     println!("  - Control bounds (cyan rectangles)");
@@ -540,7 +540,7 @@ impl Screen for BenchmarkScreen {
             .add_child(status_row, Box::new(FixedSpacer::horizontal(16.0)), None, 0);
         cx.tree.add_child(
             status_row,
-            Box::new(Label::new("Press D to toggle overlay | Escape to exit")),
+            Box::new(Label::new("Press D to toggle overlay | Close the window to exit")),
             None,
             1,
         );
@@ -862,14 +862,9 @@ impl Screen for BenchmarkScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         match event {
             FusedInputEvent::KeyDown { key_code, .. } => match key_code {
-                KeyCode::Escape => {
-                    println!("Escape pressed, exiting...");
-                    cx.request_exit();
-                    true
-                }
                 KeyCode::Character('d') | KeyCode::Character('D') => {
                     self.overlay_state.toggle();
                     true

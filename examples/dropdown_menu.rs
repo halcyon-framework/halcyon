@@ -8,7 +8,7 @@
 // - Trigger never displays last-selected action (INV-D3)
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::model::dropdown_menu::{DropdownMenuHandle, SelectionSink, dropdown_menu_handle};
 use halcyon::model::menu_item::MenuItem;
@@ -152,12 +152,12 @@ impl Screen for DropdownMenuDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 8);
         cx.tree
-            .add_child(root, Box::new(Label::new("Escape to exit")), None, 9);
+            .add_child(root, Box::new(Label::new("Close the window to exit")), None, 9);
 
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         // Poll selection sink
         if let Some(id) = self.sink.take() {
             let label = label_for_id(id);
@@ -172,22 +172,7 @@ impl Screen for DropdownMenuDemoScreen {
             // Already flagged
         }
 
-        match event {
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Escape,
-                ..
-            } => {
-                if self.handle.borrow().is_open() {
-                    self.handle.borrow_mut().dismiss();
-                    self.needs_rebuild = true;
-                    true
-                } else {
-                    cx.request_exit();
-                    true
-                }
-            }
-            _ => false,
-        }
+        false
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}

@@ -3,7 +3,7 @@
 // Single button, visual confirmation only.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
@@ -16,7 +16,7 @@ fn main() {
     println!("=== SPEC-HAL-021: Button Animation Demo ===");
     println!("Hover: White overlay fades in/out (0.12s)");
     println!("Press: Dark overlay appears on click (0.08s)");
-    println!("Press Escape to exit.");
+    println!("Close the window to exit.");
     println!("===========================================\n");
 
     let app = App::new(AppConfig::new("Button Animation Demo").with_size(400.0, 300.0));
@@ -87,7 +87,7 @@ impl Screen for ButtonHoverScreen {
         // Help text
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Hover and click button | Escape to exit")),
+            Box::new(Label::new("Hover and click button | Close the window to exit")),
             None,
             3,
         );
@@ -95,14 +95,7 @@ impl Screen for ButtonHoverScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                println!("Escape pressed, exiting...");
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

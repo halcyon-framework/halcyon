@@ -13,7 +13,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, KeyCode, PointerButton, PointerEventKind,
+    Event, EventPhase, FusedInputEvent, PointerButton, PointerEventKind,
 };
 use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
 use halcyon::core::math::{RectF, Size};
@@ -41,7 +41,7 @@ fn main() {
     println!("  3. Child inside panel is carried by parent (no double-move)");
     println!("  4. Widget inside scroll area does NOT animate (denied by CONFLICT-1)");
     println!();
-    println!("Press Escape to exit.");
+    println!("Close the window to exit.");
     println!("===================================================\n");
 
     let app = App::new(AppConfig::new("Layout Transition Demo").with_size(600.0, 500.0));
@@ -177,18 +177,12 @@ impl Screen for LayoutTransitionScreen {
 
         // Help text at bottom
         cx.tree
-            .add_child(root, Box::new(Label::new("Press Escape to exit")), None, 7);
+            .add_child(root, Box::new(Label::new("Close the window to exit")), None, 7);
 
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::dropdown_menu::{DropdownMenuHandle, dropdown_menu_handle};
@@ -35,7 +35,7 @@ fn main() {
     println!("B     — navigate back");
     println!("Crumb 'Archived' is disabled (inert).");
     println!("Current crumb has a dropdown (click or Enter to open).");
-    println!("Escape to exit");
+    println!("Close the window to exit");
     println!("====================================================\n");
 
     let app = App::new(AppConfig::new("Breadcrumbs Demo").with_size(600.0, 300.0));
@@ -194,7 +194,7 @@ impl Screen for BreadcrumbsDemoScreen {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "Click crumb=navigate, N=deeper, B=back, Esc=exit",
+                "Click crumb=navigate, N=deeper, B=back. Close the window to exit",
             )),
             None,
             13,
@@ -203,7 +203,7 @@ impl Screen for BreadcrumbsDemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         // Poll breadcrumb sink → apply to host
         if let Some(crumb_id) = self.sink.take() {
             let node_id = NavigationNodeId(crumb_id.0);
@@ -253,13 +253,6 @@ impl Screen for BreadcrumbsDemoScreen {
         }
 
         match event {
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Escape,
-                ..
-            } => {
-                cx.request_exit();
-                true
-            }
             FusedInputEvent::TextInput { text, .. } if text == "n" || text == "N" => {
                 if let Some(child_id) = next_child(self.host.current().0) {
                     let state = self.host.apply(NavigationIntent::NavigateTo(

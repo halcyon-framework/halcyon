@@ -1,6 +1,6 @@
 // Theme Toggle Demo
 // Demonstrates runtime dark/light theme switching via FormBinder.
-// Press F5 to toggle theme. Press Escape to exit.
+// Press F5 to toggle theme. Close the window to exit.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
@@ -25,7 +25,7 @@ fn main() {
 
     println!("=== Theme Toggle Demo ===");
     println!("Press F5 to toggle between light and dark theme");
-    println!("Press Escape to exit");
+    println!("Close the window to exit");
     println!("=========================\n");
 
     let app = App::new(
@@ -88,7 +88,7 @@ impl Screen for ThemeToggleScreen {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "Toggle switch or press F5 to switch theme | Tab to navigate | Escape to exit",
+                "Toggle switch or press F5 to switch theme | Tab to navigate | Close the window to exit",
             )),
             None,
             2,
@@ -187,10 +187,6 @@ impl Screen for ThemeToggleScreen {
     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
         match event {
             FusedInputEvent::KeyDown { key_code, .. } => match key_code {
-                KeyCode::Escape => {
-                    cx.request_exit();
-                    true
-                }
                 KeyCode::F5 => {
                     // Direct system state change — model syncs from system in build()
                     let density = cx.app.theme.density;

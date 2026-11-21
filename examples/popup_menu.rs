@@ -7,7 +7,7 @@
 // - No controller memory between openings
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::model::menu_item::MenuItem;
 use halcyon::model::popup_menu::{PopupMenuHandle, SelectionSink, popup_menu_handle};
@@ -21,7 +21,7 @@ fn main() {
         .init();
 
     println!("=== PopupMenu Demo ===");
-    println!("Press M to open menu | Escape to exit");
+    println!("Press M to open menu | Close the window to exit");
     println!("=======================\n");
 
     let app = App::new(AppConfig::new("PopupMenu Demo").with_size(500.0, 500.0));
@@ -151,12 +151,12 @@ impl Screen for PopupMenuDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 10);
         cx.tree
-            .add_child(root, Box::new(Label::new("Escape to exit")), None, 11);
+            .add_child(root, Box::new(Label::new("Close the window to exit")), None, 11);
 
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         // Read selection from external sink (screen-owned, not controller-owned)
         if let Some(id) = self.selection_sink.take() {
             let label = label_for_id(id);
@@ -166,19 +166,6 @@ impl Screen for PopupMenuDemoScreen {
         }
 
         match event {
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Escape,
-                ..
-            } => {
-                if self.controller.borrow().is_open() {
-                    self.controller.borrow_mut().dismiss();
-                    self.needs_rebuild = true;
-                    true
-                } else {
-                    cx.request_exit();
-                    true
-                }
-            }
             // Character keys arrive as TextInput, not KeyDown (platform routing)
             FusedInputEvent::TextInput { text, .. } if text == "m" || text == "M" => {
                 let mut ctrl = self.controller.borrow_mut();

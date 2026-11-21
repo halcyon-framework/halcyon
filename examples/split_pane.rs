@@ -3,7 +3,7 @@
 // keyboard navigation, double-click reset, min constraints, and nesting.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
@@ -23,7 +23,7 @@ fn main() {
     println!("  - Double-click handle to reset to initial ratio");
     println!("  - Escape during drag cancels resize");
     println!("  - Nested split: left panel contains a vertical split");
-    println!("Press Escape to exit");
+    println!("Close the window to exit");
     println!("=======================\n");
 
     let app = App::new(AppConfig::new("SplitPane Demo").with_size(800.0, 600.0));
@@ -196,14 +196,7 @@ impl Screen for SplitPaneDemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                println!("Escape pressed, exiting...");
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

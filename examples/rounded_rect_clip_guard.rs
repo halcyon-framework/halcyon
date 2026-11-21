@@ -20,7 +20,7 @@
 //! ## Controls
 //!
 //! - Mouse: Hover over buttons to test isolation
-//! - Escape: Exit
+//! - Close the window to exit
 //!
 //! ## Contract (SPEC-RENDER-CLIP-001)
 //!
@@ -28,7 +28,7 @@
 //! implements identical per-batch GPU scissor semantics.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
@@ -49,7 +49,7 @@ fn main() {
     println!("If any button other than the hovered one changes");
     println!("appearance, the regression has returned.");
     println!();
-    println!("Escape to exit.");
+    println!("Close the window to exit.");
     println!("============================================");
 
     // Create a theme with exaggerated button radius for visual verification
@@ -163,13 +163,7 @@ impl Screen for ClipGuardScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

@@ -4,7 +4,7 @@
 // SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::progress_bar::ProgressBar;
@@ -19,7 +19,7 @@ fn main() {
     println!("  - External value updates (auto-advancing)");
     println!("  - Optional labels");
     println!("  - Disabled visual state");
-    println!("Press Escape to exit");
+    println!("Close the window to exit");
     println!("========================\n");
 
     let app = App::new(AppConfig::new("ProgressBar Demo").with_size(500.0, 400.0));
@@ -98,7 +98,7 @@ impl Screen for ProgressBarDemoScreen {
 
         // Help text
         cx.tree
-            .add_child(root, Box::new(Label::new("Escape to exit")), None, 5);
+            .add_child(root, Box::new(Label::new("Close the window to exit")), None, 5);
 
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
@@ -106,14 +106,7 @@ impl Screen for ProgressBarDemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                println!("Escape pressed, exiting...");
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

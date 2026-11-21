@@ -25,7 +25,7 @@ fn main() {
     println!("=== Signals Demo (SPEC-HAL-031) ===");
     println!("Press Up/Down or click +/- to change counter");
     println!("Only subscribed widgets re-layout on change");
-    println!("Press Escape to exit");
+    println!("Close the window to exit");
     println!("==================================\n");
 
     let app = App::new(AppConfig::new("Signals Demo").with_size(400.0, 400.0));
@@ -204,7 +204,7 @@ impl Screen for SignalsDemoScreen {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "Up/Down or +/- buttons change counter | Escape to exit",
+                "Up/Down or +/- buttons change counter | Close the window to exit",
             )),
             None,
             2,
@@ -286,10 +286,6 @@ impl Screen for SignalsDemoScreen {
     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
         match event {
             FusedInputEvent::KeyDown { key_code, .. } => match key_code {
-                KeyCode::Escape => {
-                    cx.request_exit();
-                    true
-                }
                 KeyCode::Up => {
                     if let Some(model) = &mut self.model {
                         model.count += 1;

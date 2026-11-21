@@ -31,7 +31,7 @@ fn main() {
     println!("A     — send 'ack' signal");
     println!("D     — dismiss tutorial");
     println!("Space — increment counter (works through tutorial)");
-    println!("Escape to exit");
+    println!("Close the window to exit");
     println!("===================================\n");
 
     let app = App::new(AppConfig::new("Tutorial Demo").with_size(500.0, 350.0));
@@ -153,7 +153,7 @@ impl Screen for TutorialDemoScreen {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "S=start, N=next, A=ack, D=dismiss, Space=increment, Esc=exit",
+                "S=start, N=next, A=ack, D=dismiss, Space=increment. Close the window to exit",
             )),
             None,
             9,
@@ -171,15 +171,8 @@ impl Screen for TutorialDemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         match event {
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Escape,
-                ..
-            } => {
-                cx.request_exit();
-                true
-            }
             FusedInputEvent::TextInput { text, .. } if text == "s" || text == "S" => {
                 if let Some(cmd) = self.controller.start() {
                     self.apply_command(cmd);

@@ -9,7 +9,7 @@
 // - No widgets modified — Breadcrumbs/TabBar remain untouched
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId};
 use halcyon::prelude::*;
@@ -23,7 +23,7 @@ fn main() {
     println!("=== NavigationHost Demo (SPEC-HAL-228) ===");
     println!("1-4   — NavigateTo node 1-4");
     println!("B     — NavigateUp");
-    println!("Escape to exit");
+    println!("Close the window to exit");
     println!("=========================================\n");
 
     let app = App::new(AppConfig::new("NavigationHost Demo").with_size(600.0, 300.0));
@@ -113,7 +113,7 @@ impl Screen for NavigationHostDemoScreen {
 
         cx.tree.add_child(
             root,
-            Box::new(Label::new("1-4=NavigateTo, B=Back, Esc=exit")),
+            Box::new(Label::new("1-4=NavigateTo, B=Back. Close the window to exit")),
             None,
             11,
         );
@@ -121,15 +121,8 @@ impl Screen for NavigationHostDemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         match event {
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Escape,
-                ..
-            } => {
-                cx.request_exit();
-                true
-            }
             FusedInputEvent::TextInput { text, .. } => {
                 let intent = match text.as_str() {
                     "1" => Some(NavigationIntent::NavigateTo(NavigationNodeId(1).into())),

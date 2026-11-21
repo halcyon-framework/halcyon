@@ -15,7 +15,7 @@ fn main() {
         .init();
 
     println!("=== CollapsibleSection Demo ===");
-    println!("Press Space to toggle | Escape to exit");
+    println!("Press Space to toggle | Close the window to exit");
     println!("================================\n");
 
     let app = App::new(AppConfig::new("CollapsibleSection Demo").with_size(500.0, 500.0));
@@ -99,21 +99,13 @@ impl Screen for CollapsibleSectionDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 12);
         cx.tree
-            .add_child(root, Box::new(Label::new("Escape to exit")), None, 13);
+            .add_child(root, Box::new(Label::new("Close the window to exit")), None, 13);
 
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         match event {
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Escape,
-                ..
-            } => {
-                cx.request_exit();
-                true
-            }
-
             FusedInputEvent::KeyDown {
                 key_code: KeyCode::Space,
                 ..
