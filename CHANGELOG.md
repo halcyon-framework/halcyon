@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Mobile touch input (HAL-397–399)** — Tap to edit or activate controls, pan through them without activating them, and flick a ScrollArea to continue after release. WebAssembly editors use the browser's software keyboard and IME through the current Halcyon editor session.
+
 - **Headless shaping example** — Ship the four Noto font fixtures and upstream notices. The example exits with status 1 when any sample produces empty output or missing glyphs.
 
 - **ListView Choice residency** — Preserve focused or captured Choice editors offscreen and keep the same resident editor through temporary commit-policy denial. Withhold that editor's input and popup until synchronization succeeds.

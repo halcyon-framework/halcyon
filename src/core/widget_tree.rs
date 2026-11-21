@@ -3666,17 +3666,44 @@ impl WidgetTree {
             if target.is_some_and(|widget_id| self.is_descendant_of_node(widget_id, owner)) {
                 continue;
             }
-            if let Some(node) = self.node_mut(owner)
-                && node.widget.dismiss_nonmodal_popup_on_outside_press()
-            {
-                // A closing visual tail has no input authority, even if the
-                // pointer moves or releases before the next paint.
-                self.overlay_hit_regions
-                    .retain(|entry| entry.region.widget_id != region.widget_id);
-                self.mark_paint_dirty(owner);
+            if self.dismiss_nonmodal_popup(region.widget_id) {
                 break;
             }
         }
+    }
+
+    pub(crate) fn dismiss_nonmodal_popup(&mut self, owner: TreeWidgetId) -> bool {
+        let Some(node_id) = self.find_by_id(owner) else {
+            return false;
+        };
+        if self.node_mut(node_id).is_some_and(|node| {
+            node.widget.dismiss_nonmodal_popup_on_outside_press()
+        }) {
+            // A closing visual tail no longer owns input.
+            self.overlay_hit_regions.retain(|entry| entry.region.widget_id != owner);
+            self.mark_paint_dirty(node_id);
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn touch_dismissible_popup(
+        &self, point: Point, target: Option<TreeWidgetId>,
+    ) -> Option<NodeId> {
+        for entry in self.overlay_hit_regions.iter().rev() {
+            let Some(region) = self.current_overlay_hit_region(entry, point) else { continue; };
+            if region.abs_rect.contains(point) {
+                return None;
+            }
+            let owner = self.find_by_id(region.widget_id)?;
+            if entry.combo_popup.is_some()
+                && !region.owner_abs_rect.contains(point)
+                && !target.is_some_and(|target| self.is_descendant_of_node(target, owner))
+            {
+                return Some(owner);
+            }
+        }
+        None
     }
 
     /// Recursively collect (NodeId, abs_rect) pairs for hit-testable nodes.
@@ -4563,6 +4590,30 @@ impl WidgetTree {
         }
     }
 
+    /// Finish the frame's scroll update after current input has had its
+    /// opportunity to interrupt post-release motion.
+    pub fn advance_kinetic_scroll_for_frame(&mut self, frame: &crate::core::app::FrameTime) -> bool {
+        let Some(mount) = self.scroll_intent_admission.kinetic_scroll_mount() else {
+            return false;
+        };
+        let owner = mount.owner();
+        let Some(node_id) = self.find_by_id(owner) else { return false; };
+        if self.concrete_mount(owner).as_ref() != Some(&mount) {
+            return false;
+        }
+        if let Some(node) = self.nodes[node_id.0].as_mut()
+            && let Some(area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
+            && let Some(axis) = area.advance_kinetic_scroll(frame.now)
+        {
+            self.record_geometry_origin(node_id);
+            self.mark_paint_dirty(node_id);
+            if axis == crate::core::event::GestureAxis::Vertical {
+                self.mark_nearest_scroll_dependent_ancestor_layout(owner);
+            }
+        }
+        self.scroll_intent_admission.has_kinetic_scroll()
+    }
+
     /// Publish linked horizontal scroll coordinates before composite updates.
     ///
     /// The parent owns fixed header/footer paint while the linked ScrollArea
@@ -4592,6 +4643,9 @@ impl WidgetTree {
     /// SPEC-HAL-086 Stage 12: Check if any scroll container needs continuous frame updates.
     /// Returns true if any scroll is in Drag mode or has active inertia.
     pub fn any_scroll_needs_animation(&self) -> bool {
+        if self.scroll_intent_admission.has_kinetic_scroll() {
+            return true;
+        }
         for idx in 0..self.nodes.len() {
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
                 if let Some(scroll) = node.widget.scroll_container() {

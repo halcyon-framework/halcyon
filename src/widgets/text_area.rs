@@ -509,6 +509,65 @@ impl TextArea {
         self.state.document.text()
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn browser_text_projection(
+        &self,
+    ) -> Option<crate::core::event_router::browser_text::BrowserTextProjection> {
+        use crate::core::event_router::browser_text::{BrowserTextKind, BrowserTextProjection};
+        if !self.config.is_enabled || self.config.is_read_only {
+            return None;
+        }
+        BrowserTextProjection::new(
+            self.text(), self.state.document.version(),
+            (self.state.selection.anchor, self.state.selection.head),
+            BrowserTextKind::Multiline, self.state.ime_pre_composition_snapshot.is_some(),
+        )
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn handle_browser_text(
+        &mut self, cx: &mut EventContext,
+        action: crate::core::event_router::browser_text::BrowserTextAction,
+    ) -> bool {
+        use crate::core::event_router::browser_text::BrowserTextAction;
+        if !self.config.is_enabled || self.config.is_read_only
+            || cx.keyboard_mode != KeyboardAuthorityMode::Capture
+        {
+            return false;
+        }
+        match action {
+            BrowserTextAction::Composition(ime) => {
+                self.handle_event(cx, &Event::Ime(ime), EventPhase::Target)
+            }
+            BrowserTextAction::Select { anchor, head } => {
+                if self.state.ime_pre_composition_snapshot.is_some()
+                    || !self.text().is_char_boundary(anchor) || !self.text().is_char_boundary(head)
+                {
+                    return false;
+                }
+                self.snap_smooth_caret();
+                self.state.selection = Selection { anchor, head };
+                self.state.cursor.pos = head;
+                self.needs_focus_visibility_update.set(true);
+                self.reset_caret_blink(cx);
+                cx.invalidate_layout();
+                true
+            }
+            BrowserTextAction::Replace { start, end, text } => {
+                if self.state.ime_pre_composition_snapshot.is_some() || start > end
+                    || !self.text().is_char_boundary(start) || !self.text().is_char_boundary(end)
+                {
+                    return false;
+                }
+                self.state.selection = Selection { anchor: start, head: end };
+                self.state.cursor.pos = end;
+                self.handle_event(cx, &Event::Text(crate::core::event::TextInputEvent {
+                    text, modifiers: Default::default(),
+                }), EventPhase::Target)
+            }
+        }
+    }
+
     /// Set the text content.
     ///
     /// SPEC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
@@ -3529,6 +3588,30 @@ impl Widget for TextArea {
         } else {
             None
         }
+    }
+
+    fn touch_target(&self, _hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
+        self.config.is_enabled.then_some(crate::core::event::TouchTarget::Editor)
+    }
+
+    fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
+        if self.layout_dirty.get() {
+            self.rebuild_layout_cache_now(cx.text_engine());
+        }
+        let (scroll_x, scroll_y) = self.state.scroll.borrow().target_offset();
+        let hit = hit_test(
+            self.state.layout_cache.boundaries(),
+            self.state.layout_cache.lines(),
+            tap.local_position.x - self.padding + scroll_x,
+            tap.local_position.y - self.padding + scroll_y,
+        );
+        self.state.cursor.pos = hit;
+        self.state.cursor.preferred_x = None;
+        self.state.selection = Selection::at(hit);
+        self.state.drag_mode = TextAreaDragMode::None;
+        self.reset_caret_blink(cx);
+        cx.invalidate_paint();
+        true
     }
 
     fn capture_eligible(&self) -> bool {

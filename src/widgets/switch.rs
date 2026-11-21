@@ -579,6 +579,18 @@ impl Widget for Switch {
         !self.state.disabled
     }
 
+    fn touch_target(&self, _hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
+        (!self.state.disabled).then_some(crate::core::event::TouchTarget::Control)
+    }
+
+    fn on_touch_tap(&mut self, cx: &mut EventContext, _tap: crate::core::event::TouchTap) -> bool {
+        if let Some(value) = self.on_semantic_event(SwitchEvent::Activate) {
+            self.animate_toggle(cx, value);
+            cx.invalidate_paint();
+        }
+        true
+    }
+
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         for retiring in [&mut self.hover_retiring, &mut self.toggle_retiring] {
             if let Some(handle) = *retiring {

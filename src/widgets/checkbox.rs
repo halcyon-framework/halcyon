@@ -870,6 +870,21 @@ impl Widget for Checkbox {
         !self.state.disabled
     }
 
+    fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
+        (!self.state.disabled && RectF::new(0.0, 0.0, self.cached_content_width, self.layout_bounds.height)
+            .contains(hit.local_position))
+            .then_some(crate::core::event::TouchTarget::Control)
+    }
+
+    fn on_touch_tap(&mut self, cx: &mut EventContext, _tap: crate::core::event::TouchTap) -> bool {
+        let changed = self.on_semantic_event(CheckboxEvent::Activate).is_some();
+        self.animate_check_to(cx, if self.state.checked { 1.0 } else { 0.0 }, 0.12, Easing::EaseOut);
+        if changed {
+            cx.invalidate_paint();
+        }
+        true
+    }
+
     fn needs_animation(&self) -> bool {
         self.press_anim.get().is_some()
     }

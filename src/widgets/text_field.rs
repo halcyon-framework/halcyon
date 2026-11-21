@@ -3306,6 +3306,21 @@ impl TextField {
         }
     }
 
+    fn place_touch_caret(&mut self, cx: &mut EventContext, local_x: f32) {
+        if self.layout_dirty.get() {
+            self.rebuild_layout_cache_now(cx.text_engine());
+        }
+        let x = local_x - self.padding_x - self.leading_width - self.alignment_offset()
+            + self.state.scroll_x;
+        let hit = self.hit_test_text_x(self.state.layout_cache.boundaries(), x);
+        self.state.cursor.pos = hit;
+        self.state.cursor.preferred_x = None;
+        self.state.selection = Selection::at(hit);
+        self.state.drag_mode = TextFieldDragMode::None;
+        self.reset_caret_blink(cx);
+        cx.invalidate_paint();
+    }
+
     pub(crate) fn run_composite_operation(
         &mut self,
         operation: crate::core::composite_text_edit::CompositeEditOperation,
@@ -3331,6 +3346,14 @@ impl TextField {
             }
             Op::ClearAfterTagCommand => self.clear_document(),
             Op::ObserveAndActivity => self.reset_caret_blink_on_activity(cx),
+            Op::PlaceTouchCaret { local_x } => {
+                let x = cx.composite_local_position().map_or(local_x, |p| p.0);
+                self.place_touch_caret(cx, x);
+            }
+            #[cfg(any(target_arch = "wasm32", test))]
+            Op::BrowserText(action) => {
+                return (Outcome::Applied, self.handle_browser_text(cx, action));
+            }
             Op::RetireDelegation => {
                 self.snap_smooth_caret();
                 self.composite_delegation = None;
@@ -3468,6 +3491,83 @@ impl TextField {
                 length <= isize::MAX as usize
                     && self.config.max_len_bytes.is_none_or(|max| length <= max)
             })
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn browser_text_projection(
+        &self,
+    ) -> Option<crate::core::event_router::browser_text::BrowserTextProjection> {
+        use crate::core::event_router::browser_text::{BrowserTextKind, BrowserTextProjection};
+        if !self.config.is_enabled || self.config.is_read_only {
+            return None;
+        }
+        BrowserTextProjection::new(
+            self.text(), self.state.document.version(),
+            (self.state.selection.anchor, self.state.selection.head),
+            if self.config.is_password { BrowserTextKind::Password } else { BrowserTextKind::Line },
+            self.state.is_composing(),
+        )
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn handle_browser_text(
+        &mut self, cx: &mut EventContext,
+        action: crate::core::event_router::browser_text::BrowserTextAction,
+    ) -> bool {
+        use crate::core::event_router::browser_text::BrowserTextAction;
+        if !self.config.is_enabled || self.config.is_read_only
+            || cx.keyboard_mode != KeyboardAuthorityMode::Capture
+        {
+            return false;
+        }
+        match action {
+            BrowserTextAction::Composition(ime) => {
+                if let ImeEvent::Commit { text } = &ime
+                    && self.input_filter.as_ref().is_some_and(|filter| {
+                        !text.chars().all(filter)
+                    })
+                {
+                    return self.handle_event(cx, &Event::Ime(ImeEvent::Cancel), EventPhase::Target);
+                }
+                let revision = self.state.document.version();
+                let handled = self.handle_event(cx, &Event::Ime(ime), EventPhase::Target);
+                if self.state.document.version() != revision {
+                    self.fire_on_change();
+                }
+                handled
+            }
+            BrowserTextAction::Select { anchor, head } => {
+                if self.state.is_composing()
+                    || !self.text().is_char_boundary(anchor) || !self.text().is_char_boundary(head)
+                {
+                    return false;
+                }
+                self.snap_smooth_caret();
+                self.state.selection = Selection { anchor, head };
+                self.state.cursor.pos = head;
+                self.reset_caret_blink(cx);
+                cx.invalidate_layout();
+                true
+            }
+            BrowserTextAction::Replace { start, end, text } => {
+                if self.state.is_composing() || start > end
+                    || !self.text().is_char_boundary(start) || !self.text().is_char_boundary(end)
+                    || self.input_filter.as_ref().is_some_and(|filter| !text.chars().all(filter))
+                {
+                    return false;
+                }
+                let previous = self.state.selection.clone();
+                self.state.selection = Selection { anchor: start, head: end };
+                if !self.can_insert_text(&text) {
+                    self.state.selection = previous;
+                    return false;
+                }
+                self.state.cursor.pos = end;
+                self.handle_event(cx, &Event::Text(crate::core::event::TextInputEvent {
+                    text, modifiers: Default::default(),
+                }), EventPhase::Target)
+            }
+        }
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
@@ -5393,6 +5493,15 @@ impl Widget for TextField {
         self.hover = false;
     }
 
+    fn touch_target(&self, _hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
+        self.capture_eligible().then_some(crate::core::event::TouchTarget::Editor)
+    }
+
+    fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
+        self.place_touch_caret(cx, tap.local_position.x);
+        true
+    }
+
     fn capture_eligible(&self) -> bool {
         self.config.is_enabled && !self.composite_role
     }
@@ -5878,6 +5987,119 @@ mod smooth_caret_tests {
     use crate::widgets::{combo_box::ComboBox, flex::Flex, label::Label};
     use std::sync::Arc;
     use std::time::Instant;
+
+    #[test]
+    fn hal398_routed_tap_qualifies_one_current_editor_and_reconciles_ime_once() {
+        use crate::core::event::{ImeEvent, RawInputEvent, TouchPhase};
+        use crate::core::event_router::browser_text::{
+            BrowserTextAction, BrowserTextSession, BrowserTextTarget,
+        };
+        use crate::core::input_fusion::InputFusion;
+        let mut f = Fixture::unfocused_widget_and_text(
+            Box::new(TextField::new().with_text("cafe")), FontManagerTextEngine::new(),
+        );
+        let mut fusion = InputFusion::new();
+        let mut bindings = BindingRegistry::new();
+        let rect = f.tree.get_absolute_paint_rect(f.field).unwrap();
+        let position = crate::core::math::Point::new(rect.right() - 12.0, rect.center().y);
+        for (phase, expected) in [(TouchPhase::Started, false), (TouchPhase::Ended, true)] {
+            let state = f.domains.primary_state_mut();
+            let mut events = Vec::new();
+            fusion.process_raw_with_gesture_sessions(
+                RawInputEvent::Touch {
+                    window_id: WindowId::PRIMARY, time: Instant::now(), contact_id: 14,
+                    phase, pos: position,
+                },
+                state.focus_manager.interaction_domain_id(), &mut state.gesture_registry,
+                &f.tree, None, &mut events,
+            );
+            for event in events {
+                f.router.route_session_input_event(
+                    &mut f.tree, event, Some(f.root), &mut f.text, None, state, &mut bindings,
+                );
+            }
+            let activation = f.router.take_touch_keyboard_activation();
+            assert_eq!(activation.is_some(), expected);
+            if let Some((motion, owner)) = activation {
+                assert_eq!(motion.native_contact, 14);
+                assert_eq!(owner, f.owner);
+            }
+        }
+        let (target, projection) =
+            BrowserTextTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).unwrap();
+        let mut session = BrowserTextSession::new(target, projection);
+        macro_rules! edit {
+            ($action:expr) => {{
+                let action = $action;
+                session.projection = f.router.route_browser_text(
+                    &mut f.tree, &mut f.domains, f.root, &session.target, &session.projection,
+                    &action, &mut f.text,
+                ).unwrap();
+            }};
+        }
+        // A replacement can arrive via input alone, for example from autocorrect.
+        edit!(session.after_input("café", "insertReplacementText", false, None).unwrap());
+        assert_eq!(f.field().text(), "café");
+        edit!(session.update_composition("に".into()));
+        assert_eq!(f.field().text(), "café");
+        assert!(session.projection.composing);
+        assert!(session.after_input("caféに", "insertCompositionText", true, None).is_none());
+        edit!(session.end_composition("に".into()).unwrap());
+        assert_eq!(f.field().text(), "caféに");
+        assert!(session.after_input("caféにに", "insertText", false, None).is_none());
+        session.before_input();
+        edit!(session.after_input("caféに🪴", "insertText", false, None).unwrap());
+        assert_eq!(f.field().text(), "caféに🪴");
+        edit!(session.update_composition("x".into()));
+        edit!(BrowserTextAction::Composition(ImeEvent::Cancel));
+        assert_eq!(f.field().text(), "caféに🪴");
+        assert!(!session.projection.composing);
+
+        let stale = session.projection.select(0, 0).unwrap();
+        session.before_input();
+        f.field_mut().set_text("newer document");
+        let refreshed = f.router.route_browser_text(
+            &mut f.tree, &mut f.domains, f.root, &session.target, &session.projection,
+            &stale, &mut f.text,
+        ).unwrap();
+        assert_eq!(refreshed.selection, (14, 14));
+        assert_eq!(f.field().text(), "newer document");
+        session.projection = refreshed;
+        assert!(session.after_input("caféに🪴x", "insertText", false, None).is_none());
+        f.router.clear_focus_with_text_engine(
+            &mut f.tree, f.domains.primary_state_mut(), Some(&mut f.text),
+        );
+        assert!(session.target.current_projection(&f.tree, &f.domains, f.root).is_none());
+    }
+
+    #[test]
+    fn hal398_textarea_and_combo_share_the_canonical_edit_owners() {
+        use crate::core::event_router::browser_text::{BrowserTextSession, BrowserTextTarget};
+        use crate::widgets::text_area::TextArea;
+        for (widget, value, expected) in [
+            (Box::new(TextArea::new()) as Box<dyn Widget>, "one\n🪴", "one\n🪴"),
+            (Box::new(ComboBox::simple(vec!["one".into(), "two".into()])), "ji", "ji"),
+        ] {
+            let mut f = Fixture::with_widget(widget);
+            let (target, projection) =
+                BrowserTextTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).unwrap();
+            let mut session = BrowserTextSession::new(target, projection);
+            let action = session.after_input(value, "insertText", false, None).unwrap();
+            let after = f.router.route_browser_text(
+                &mut f.tree, &mut f.domains, f.root, &session.target, &session.projection,
+                &action, &mut f.text,
+            ).unwrap();
+            assert_eq!(after.value, expected);
+            let widget = &f.tree.node(f.field).unwrap().widget;
+            if let Some(area) = widget.as_any().downcast_ref::<TextArea>() {
+                assert_eq!(area.text(), expected);
+            } else {
+                let combo = widget.as_any().downcast_ref::<ComboBox>().unwrap();
+                assert_eq!(combo.input_text(), expected);
+                assert!(combo.committed_value_string().is_none());
+            }
+        }
+    }
 
     struct Fixture {
         tree: WidgetTree,

@@ -15,6 +15,9 @@ use winit::window::WindowId;
 
 type Handler = Box<dyn FnMut(AppLoopEvent, Option<&ActiveEventLoop>)>;
 
+mod text_input;
+pub(crate) use text_input::{BrowserTextBridge, BrowserTextReport};
+
 struct PasteListener {
     canvas: web_sys::HtmlCanvasElement,
     callback: Closure<dyn FnMut(web_sys::ClipboardEvent)>,
@@ -177,8 +180,15 @@ impl BrowserAppLoop {
         mut handler: impl FnMut(AppLoopEvent, Option<&ActiveEventLoop>) + 'static,
     ) -> Result<(), JsValue> {
         let listener = PasteListener::install(window, &self.handler)?;
+        let text = BrowserTextBridge::install(window, &self.handler)?;
         let previous = self.handler.replace(Some(Box::new(move |event, active| {
             let _listener_lifetime = &listener;
+            let event = match event {
+                AppLoopEvent::Native(event) => AppLoopEvent::BrowserNative {
+                    event, text: text.clone(),
+                },
+                other => other,
+            };
             handler(event, active);
         })));
         assert!(

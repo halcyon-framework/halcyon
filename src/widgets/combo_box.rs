@@ -14,7 +14,9 @@
 use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
 use crate::core::appearance::InputSurfaceAppearance;
 use crate::core::event::{
-    Event, EventPhase, KeyCode, PointerButton, PointerEvent, PointerEventKind, PointerType,
+    Event, EventPhase, GestureAxis, GestureKind, KeyCode, PointerButton, PointerEvent,
+    PointerEventKind, PointerRouteOrigin, PointerType, QualifiedTouchMotion, TouchHit,
+    TouchPressIdentity, TouchTap, TouchTarget,
 };
 use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
@@ -697,6 +699,7 @@ pub struct ComboBox {
     // Popup-transient state
     highlighted_id: Option<OptionId>,
     popup_open: Cell<bool>,
+    popup_touch_pan: Option<(TouchPressIdentity, f32)>,
     // Focus zone: drives CommitSource from event path, NOT from state inspection
     focus_zone: PopupFocusZone,
     // Widget state
@@ -1132,6 +1135,21 @@ impl ComboBox {
         )
         .is_ok()
     }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn handle_browser_text(
+        &self, cx: &mut EventContext,
+        action: crate::core::event_router::browser_text::BrowserTextAction,
+    ) -> bool {
+        use crate::core::event_router::browser_text::BrowserTextAction;
+        let search = self.type_to_search && matches!(&action,
+            BrowserTextAction::Replace { .. }
+                | BrowserTextAction::Composition(crate::core::event::ImeEvent::Commit { .. }));
+        self.composite_active() && cx.request_composite_edit(
+            CompositeEditOperation::BrowserText(action),
+            CompositeHostContinuation::Combo(CompositeComboContinuation::Input { search }),
+        ).is_ok()
+    }
     pub(crate) fn resume_composite(
         &mut self,
         cx: &mut EventContext,
@@ -1173,6 +1191,9 @@ impl ComboBox {
     fn set_popup_open(&mut self, open: bool, animated: bool) {
         let open = open && self.enabled;
         if self.popup_open.replace(open) != open {
+            if !open {
+                self.popup_touch_pan = None;
+            }
             self.popup_input_revision = self.popup_input_revision.wrapping_add(1);
             self.popup_presentation.snap_requested = !animated;
             if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide {
@@ -1237,6 +1258,7 @@ impl ComboBox {
             interaction_policy: PopupInteractionPolicy::default(),
             highlighted_id: None,
             popup_open: Cell::new(false),
+            popup_touch_pan: None,
             focus_zone: PopupFocusZone::TextInput,
             enabled: true,
             focused: false,
@@ -2007,9 +2029,18 @@ impl ComboBox {
         popup: Option<ComboPopupInputGeometry>,
         pe: &PointerEvent,
     ) -> Option<usize> {
+        self.popup_row_at(popup, pe.local_pos, pe.global_pos)
+    }
+
+    fn popup_row_at(
+        &self,
+        popup: Option<ComboPopupInputGeometry>,
+        local: (f32, f32),
+        global: (f32, f32),
+    ) -> Option<usize> {
         let popup = popup?;
         let popup_rect = popup.rows;
-        let (local_x, local_y) = pe.local_pos;
+        let (local_x, local_y) = local;
         if !(local_x >= popup_rect.x
             && local_x < popup_rect.right()
             && local_y >= popup_rect.y
@@ -2019,7 +2050,7 @@ impl ComboBox {
         }
         if self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide
             && popup.drawn_scrollbar().is_some_and(|layout| {
-                layout.hit_rect.contains(popup.scrollbar_point(pe.global_pos))
+                layout.hit_rect.contains(popup.scrollbar_point(global))
             })
         {
             return None;
@@ -3506,6 +3537,110 @@ impl Widget for ComboBox {
 
     fn focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn touch_target(&self, hit: TouchHit) -> Option<TouchTarget> {
+        if !self.enabled {
+            return None;
+        }
+        if hit.origin == PointerRouteOrigin::Overlay {
+            let popup = hit.popup?;
+            let global = (hit.position.x, hit.position.y);
+            if popup.drawn_scrollbar().is_some_and(|layout| {
+                layout.hit_rect.contains(popup.scrollbar_point(global))
+            }) {
+                return None;
+            }
+            let row = self.popup_row_at(
+                Some(popup), (hit.local_position.x, hit.local_position.y), global,
+            )?;
+            return Some(TouchTarget::Item(self.snapshot.items[row].0.raw()));
+        }
+        if self.text_input_enabled && hit.local_position.x < hit.size.width - self.affordance_width {
+            Some(TouchTarget::Editor)
+        } else {
+            Some(TouchTarget::Control)
+        }
+    }
+
+    fn touch_target_revision(&self) -> Option<u64> {
+        Some(self.popup_input_revision)
+    }
+
+    fn on_touch_tap(&mut self, cx: &mut EventContext, tap: TouchTap) -> bool {
+        match tap.target {
+            TouchTarget::Item(raw) => {
+                self.highlighted_id = Some(OptionId::from_raw(raw));
+                self.highlight_from_hover = false;
+                self.attempt_commit(CommitSource::Selection, cx);
+                true
+            }
+            TouchTarget::Editor => {
+                self.focus_zone = PopupFocusZone::TextInput;
+                cx.request_composite_edit(
+                    CompositeEditOperation::PlaceTouchCaret { local_x: tap.local_position.x },
+                    CompositeHostContinuation::Combo(CompositeComboContinuation::Input { search: false }),
+                ).is_ok()
+            }
+            TouchTarget::Control => {
+                if !self.popup_open.get() && self.has_popup_content() {
+                    self.set_popup_open(true, true);
+                    self.popup_scroll_row = 0;
+                    cx.invalidate_paint();
+                }
+                cx.request_keyboard_capture();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn gesture_surface(&self) -> &'static [GestureKind] {
+        &[GestureKind::Scroll]
+    }
+
+    fn accepts_touch_scroll_gesture(&self) -> bool {
+        true
+    }
+
+    fn touch_scroll_requires_overlay(&self) -> bool {
+        true
+    }
+
+    fn touch_scroll_intent(&self, _motion: QualifiedTouchMotion, axis: GestureAxis) -> bool {
+        self.enabled && self.popup_open.get() && self.needs_scrollbar() && axis == GestureAxis::Vertical
+    }
+
+    fn on_gesture_commit(&mut self, cx: &mut EventContext, kind: GestureKind) {
+        if kind == GestureKind::Scroll && let Some(motion) = cx.touch_scroll_motion() {
+            self.popup_touch_pan = Some((motion.press, self.popup_scroll_row as f32 * ROW_HEIGHT));
+            self.on_touch_scroll_motion(cx);
+        }
+    }
+
+    fn on_touch_scroll_motion(&mut self, cx: &mut EventContext) {
+        let Some(motion) = cx.touch_scroll_motion() else { return; };
+        let Some((press, offset)) = self.popup_touch_pan else { return; };
+        if motion.press != press || !motion.delta.y.is_finite() {
+            return;
+        }
+        let max = self.snapshot.items.len().saturating_sub(self.visible_rows());
+        let offset = (offset - motion.delta.y).clamp(0.0, max as f32 * ROW_HEIGHT);
+        self.scroll_popup_to((offset / ROW_HEIGHT).round() as usize, cx);
+        self.popup_touch_pan = (!motion.is_release).then_some((press, offset));
+    }
+
+    fn touch_scroll_is_live(&self, press: TouchPressIdentity) -> bool {
+        self.enabled && self.popup_open.get()
+            && self.popup_touch_pan.is_some_and(|(owner, _)| owner == press)
+    }
+
+    fn on_gesture_cancel(&mut self, cx: &mut EventContext, kind: GestureKind) {
+        if kind == GestureKind::Scroll
+            && self.popup_touch_pan.is_some_and(|(press, _)| cx.touch_gesture_press() == Some(press))
+        {
+            self.popup_touch_pan = None;
+        }
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
@@ -5767,6 +5902,120 @@ mod text_z_order_tests {
             assert_eq!(combo!().input_text(), "Сербия");
             assert!(!combo!().popup_open.get());
         }
+    }
+
+    #[test]
+    fn hal397_popup_tap_commits_once_and_pan_and_dismissal_do_not_select() {
+        use crate::core::event::{InteractionDomains, RawInputEvent, TouchPhase, WindowId};
+        use crate::core::event_router::EventRouter;
+        use crate::core::input_fusion::InputFusion;
+        use crate::core::layout::EdgeInsets;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::{button::Button, flex::Flex};
+        use std::{cell::Cell, rc::Rc};
+        use web_time::Instant;
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
+            None,
+            0,
+        );
+        let clicks = Rc::new(Cell::new(0));
+        let count = clicks.clone();
+        let button = tree.add_child(
+            root,
+            Box::new(Button::with_text("Other").on_click(move || count.set(count.get() + 1))),
+            None,
+            0,
+        );
+        let mut combo = ComboBox::simple((0..32).map(|i| format!("Option {i}")).collect());
+        combo.set_text_input_enabled(false);
+        let combo = tree.add_child(root, Box::new(combo), None, 1);
+        let owner = tree.node(combo).unwrap().id;
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut fusion = InputFusion::new();
+        let mut bindings = BindingRegistry::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let theme = Theme::dark();
+        let icons = IconRegistry::new(&[]);
+        macro_rules! frame {
+            ($seconds:expr) => {{
+                harness.advance_transition_time($seconds);
+                harness.frame_with_appearance(
+                    &mut tree, root, Constraints::tight(Size::new(390.0, 450.0)),
+                    &theme, &mut text, &icons, &domains, WindowId::PRIMARY,
+                );
+            }};
+        }
+        macro_rules! combo {
+            () => { tree.node(combo).unwrap().widget.as_any().downcast_ref::<ComboBox>().unwrap() };
+        }
+        macro_rules! touch {
+            ($id:expr, $phase:ident, $position:expr) => {{
+                let state = domains.primary_state_mut();
+                let mut events = Vec::new();
+                fusion.process_raw_with_gesture_sessions(
+                    RawInputEvent::Touch {
+                        window_id: WindowId::PRIMARY, time: Instant::now(), contact_id: $id,
+                        phase: TouchPhase::$phase, pos: $position,
+                    },
+                    state.focus_manager.interaction_domain_id(), &mut state.gesture_registry,
+                    &tree, None, &mut events,
+                );
+                fusion.flush_with_gesture_sessions(&mut events);
+                for event in events {
+                    router.route_session_input_event(
+                        &mut tree, event, Some(root), &mut text,
+                        Some(harness.animation_context()), state, &mut bindings,
+                    );
+                }
+            }};
+        }
+        let row = |tree: &WidgetTree, index: f32| {
+            let rows = tree.combo_popup_input_geometry(owner).unwrap().rows;
+            let trigger = tree.get_absolute_paint_rect(combo).unwrap();
+            Point::new(trigger.x + rows.x + 8.0, trigger.y + rows.y + ROW_HEIGHT * (index + 0.5))
+        };
+        frame!(0.0);
+        let trigger = tree.get_absolute_paint_rect(combo).unwrap();
+        let trigger = Point::new(trigger.right() - 5.0, trigger.y + trigger.height / 2.0);
+        touch!(1, Started, trigger);
+        assert!(!combo!().popup_open.get());
+        touch!(1, Ended, trigger);
+        assert!(combo!().popup_open.get());
+        frame!(0.0);
+        frame!(1.0);
+
+        let position = row(&tree, 4.0);
+        touch!(2, Started, position);
+        assert!(combo!().committed_value_string().is_none());
+        let end = Point::new(position.x, position.y - 2.0 * ROW_HEIGHT);
+        touch!(2, Moved, end);
+        touch!(2, Ended, end);
+        assert_eq!(combo!().popup_scroll_row, 2);
+        assert!(combo!().committed_value_string().is_none());
+        frame!(1.1);
+        let position = row(&tree, 0.0);
+        touch!(3, Started, position);
+        assert!(combo!().committed_value_string().is_none());
+        touch!(3, Ended, position);
+        assert_eq!(combo!().committed_value_string().as_deref(), Some("Option 2"));
+        touch!(3, Ended, position);
+        assert!(!combo!().popup_open.get());
+
+        touch!(4, Started, trigger);
+        touch!(4, Ended, trigger);
+        frame!(1.2);
+        frame!(2.0);
+        let outside = tree.get_absolute_paint_rect(button).unwrap().center();
+        touch!(5, Started, outside);
+        assert!(combo!().popup_open.get());
+        touch!(5, Ended, outside);
+        assert!(!combo!().popup_open.get());
+        assert_eq!(clicks.get(), 0);
     }
 
     #[test]

@@ -1961,6 +1961,7 @@ pub struct EventContext<'a> {
     scrollbar_rail_point: Option<crate::core::math::Point>,
     touch_gesture_press: Option<crate::core::event::TouchPressIdentity>,
     touch_scroll_motion: Option<crate::core::event::TouchScrollMotion>,
+    kinetic_scroll_requested: bool,
 
     /// Stage 42G: Request continuous redraws.
     ///
@@ -2044,6 +2045,7 @@ impl<'a> EventContext<'a> {
             scrollbar_rail_point: None,
             touch_gesture_press: None,
             touch_scroll_motion: None,
+            kinetic_scroll_requested: false,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -2111,6 +2113,7 @@ impl<'a> EventContext<'a> {
             scrollbar_rail_point: None,
             touch_gesture_press: None,
             touch_scroll_motion: None,
+            kinetic_scroll_requested: false,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -2466,6 +2469,14 @@ impl<'a> EventContext<'a> {
     ) {
         self.touch_gesture_press = Some(motion.press);
         self.touch_scroll_motion = Some(motion);
+    }
+
+    pub(crate) fn request_kinetic_scroll(&mut self) {
+        self.kinetic_scroll_requested = self.touch_scroll_motion.is_some_and(|motion| motion.is_release);
+    }
+
+    pub(crate) fn kinetic_scroll_requested(&self) -> bool {
+        self.kinetic_scroll_requested
     }
 
     /// SPEC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
@@ -3874,9 +3885,36 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
+    /// HAL-397 owner-local qualification of a tentative touch target.
+    fn touch_target(&self, _hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
+        None
+    }
+
+    /// Revalidation token for the owner-local touch target projection.
+    fn touch_target_revision(&self) -> Option<u64> {
+        None
+    }
+
+    /// Runs in the existing widget dispatch only after Tap admission.
+    fn on_touch_tap(&mut self, _cx: &mut EventContext, _tap: crate::core::event::TouchTap) -> bool {
+        false
+    }
+
+    fn touch_drag_axis(
+        &self, _target: crate::core::event::TouchTarget,
+    ) -> Option<crate::core::event::GestureAxis> {
+        None
+    }
+
+    fn on_touch_drag_motion(&mut self, _cx: &mut EventContext, _motion: crate::core::event::TouchDragMotion) {}
+
     /// Static, gesture-only participation in HAL-396 content scrolling.
     /// Ordinary pointer delivery still requires `accepts_touch_pointer_input`.
     fn accepts_touch_scroll_gesture(&self) -> bool {
+        false
+    }
+
+    fn touch_scroll_requires_overlay(&self) -> bool {
         false
     }
 
@@ -3892,6 +3930,12 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
     /// Apply a subsequent sample for the winning press, including final Up.
     fn on_touch_scroll_motion(&mut self, _cx: &mut EventContext) {}
+
+    /// A transient content surface can retire its committed gesture when its
+    /// own input geometry or current role is withdrawn.
+    fn touch_scroll_is_live(&self, _press: crate::core::event::TouchPressIdentity) -> bool {
+        true
+    }
 
     /// HAL-396 unfinished Button press policy. An exit-disarmed press remains
     /// owned by its initiating pointer until release or cancellation.

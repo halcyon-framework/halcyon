@@ -7970,6 +7970,12 @@ fn run_ui_loop_with_cursor_output<F>(
 
         // 9. Check throttling - sleep to avoid busy-spinning when idle
         // SPEC-HAL-041: Use frame_time.now, not a separate Instant::now() call
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            if widget_tree.advance_kinetic_scroll_for_frame(&frame_time) {
+                ticker.notify_reason(FrameReason::Animation);
+            }
+        }
         if !fused_events.is_empty() {
             ticker.notify_reason(FrameReason::Input);
         }
@@ -17387,10 +17393,117 @@ impl App {
         let mut pending_browser_paste: Option<crate::core::event_router::browser_paste::BrowserPaste> = None;
         #[cfg(target_arch = "wasm32")]
         let browser_paste_wake = event_loop_proxy.clone();
+        #[cfg(target_arch = "wasm32")]
+        let mut browser_text_session: Option<crate::core::event_router::browser_text::BrowserTextSession> = None;
+        #[cfg(target_arch = "wasm32")]
+        let mut browser_visible_size: Option<Size> = None;
+        #[cfg(target_arch = "wasm32")]
+        let mut browser_restore_canvas_focus = false;
         let event_handler = move |input: AppLoopEvent, active: Option<&winit::event_loop::ActiveEventLoop>| {
                 #[cfg(target_arch = "wasm32")]
-                let event = match input {
-                    AppLoopEvent::Native(event) => event,
+                let (event, browser_text) = match input {
+                    AppLoopEvent::Native(event) => (event, None),
+                    AppLoopEvent::BrowserNative { event, text } => (event, Some(text)),
+                    AppLoopEvent::BrowserText { text, event } => {
+                        use crate::core::event_router::browser_text::BrowserTextAction;
+                        use crate::platform::web::BrowserTextReport;
+                        let current = browser_text_session.as_ref().and_then(|session| {
+                            let root = app_root.browser_paste_root()?;
+                            let projection = session.target.current_projection(
+                                &widget_tree, &interaction_domains, root,
+                            )?;
+                            Some((root, projection))
+                        });
+                        let Some((root, current)) = current else {
+                            text.retire();
+                            browser_text_session = None;
+                            if browser_visible_size.take().is_some() {
+                                pending_render = true;
+                                ticker.notify_reason(FrameReason::Input);
+                                window.request_redraw();
+                            }
+                            return;
+                        };
+                        let session = browser_text_session.as_mut().expect("qualified text session");
+                        if matches!(&event, BrowserTextReport::Blur) {
+                            if current.composing {
+                                event_router.route_browser_text(
+                                    &mut widget_tree, &mut interaction_domains, root, &session.target,
+                                    &current, &BrowserTextAction::Composition(crate::core::event::ImeEvent::Cancel),
+                                    renderer.text_engine_mut(),
+                                );
+                            }
+                            let state = interaction_domains.primary_state_mut();
+                            state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
+                            event_router.notify_capture_leave(&mut widget_tree, state, renderer.text_engine_mut());
+                            text.retire();
+                            browser_text_session = None;
+                            browser_visible_size = None;
+                        } else if matches!(&event, BrowserTextReport::Viewport) {
+                            browser_visible_size = text.visible_canvas_size();
+                            event_router.request_browser_caret_reveal(&session.target);
+                        } else if let BrowserTextReport::Key { key: mut raw, shortcut_text } = event {
+                            if let RawInputEvent::Key { key_code, modifiers, state, repeat, reservation, .. } = &mut raw {
+                                *reservation = crate::core::event::KeyboardKeyReservation::from_observed_key(
+                                    *key_code, *modifiers, *state == crate::core::event::KeyState::Down, *repeat,
+                                );
+                                browser_restore_canvas_focus |= matches!(
+                                    *key_code, crate::core::event::KeyCode::Escape | crate::core::event::KeyCode::Tab
+                                );
+                            }
+                            for raw in std::iter::once(raw).chain(shortcut_text) {
+                                if scale_geometry_pending || !deferred_scale_input.is_empty() {
+                                    deferred_scale_input.push(raw);
+                                } else {
+                                    let state = interaction_domains.primary_state_mut();
+                                    let gate = EventRouter::relative_ingress_gate(state);
+                                    input_fusion.process_raw_with_gesture_sessions(
+                                        raw, crate::core::event::InteractionDomainId::PRIMARY,
+                                        &mut state.gesture_registry, &widget_tree, gate.as_ref(), &mut fused_events,
+                                    );
+                                }
+                            }
+                        } else if session.projection != current {
+                            // A native edit or model mutation advanced the source.
+                            // The report refers to the previous host projection.
+                            text.project(&current);
+                            session.projection = current;
+                            return;
+                        } else {
+                            let action = match event {
+                                BrowserTextReport::BeforeInput => {
+                                    session.before_input();
+                                    return;
+                                }
+                                BrowserTextReport::Input { value, kind, composing, selection } => {
+                                    session.after_input(&value, &kind, composing, selection)
+                                }
+                                BrowserTextReport::PreEdit(value) => Some(session.update_composition(value)),
+                                BrowserTextReport::Commit(value) => session.end_composition(value),
+                                BrowserTextReport::Select(anchor, head) => session.projection.select(anchor, head),
+                                _ => None,
+                            };
+                            if let Some(action) = action {
+                                if let Some(projection) = event_router.route_browser_text(
+                                    &mut widget_tree, &mut interaction_domains, root, &session.target,
+                                    &session.projection, &action, renderer.text_engine_mut(),
+                                ) {
+                                    session.projection = projection;
+                                } else {
+                                    browser_text_session = None;
+                                    browser_visible_size = None;
+                                    text.retire();
+                                }
+                            }
+                            if let Some(session) = browser_text_session.as_ref() {
+                                text.project(&session.projection);
+                            }
+                        }
+                        pending_render = true;
+                        ticker.notify_reason(FrameReason::Input);
+                        window.request_redraw();
+                        return;
+                    }
                     AppLoopEvent::Paste { window: origin, event } => {
                         use crate::core::event_router::browser_paste::{BrowserPasteTarget, PasteRefusal};
                         let intake = (|| {
@@ -17425,6 +17538,15 @@ impl App {
                 let Some(elwt) = active else { return; };
                 #[cfg(target_arch = "wasm32")]
                 if matches!(&event, WinitEvent::WindowEvent { window_id, event: WinitWindowEvent::Focused(false) } if *window_id == window.id()) {
+                    if browser_text.as_ref().is_some_and(|text| text.has_proxy_focus())
+                        && browser_text_session.is_some()
+                    {
+                        // A canvas-to-proxy transition remains inside this window.
+                        return;
+                    }
+                    if let Some(text) = &browser_text { text.retire(); }
+                    browser_text_session = None;
+                    browser_visible_size = None;
                     pending_browser_paste = None;
                 }
                 // Winit may deliver queued callbacks after stop was requested.
@@ -17586,6 +17708,41 @@ impl App {
                             event: WinitWindowEvent::RedrawRequested,
                         } if *window_id == window.id()
                     );
+                // Winit's Web request_redraw defers to a browser animation frame.
+                // A trusted touch release instead enters this same App frame now,
+                // so only its admitted editor Tap can open the host keyboard.
+                #[cfg(target_arch = "wasm32")]
+                let browser_touch_frame = if !primary_inactive
+                    && let Some(text) = &browser_text
+                    && let WinitEvent::WindowEvent { window_id, event: window_event @ WinitWindowEvent::Touch(touch) } = &event
+                    && *window_id == window.id()
+                    && touch.phase == winit::event::TouchPhase::Ended
+                    && text.trusted_touch_up(*window_id, touch.id)
+                {
+                    for converted in convert_window_event(
+                        window_event, WindowId::PRIMARY, scale_factor, last_cursor_pos, current_modifiers,
+                    ) {
+                        if let HalcyonEvent::RawInput(raw) = converted {
+                            if scale_geometry_pending || !deferred_scale_input.is_empty() {
+                                deferred_scale_input.push(raw);
+                            } else {
+                                let state = interaction_domains.primary_state_mut();
+                                let gate = EventRouter::relative_ingress_gate(state);
+                                observe_raw_geometry_allocation(
+                                    &mut widget_tree, app_root.active_root_node(), &raw, scale_factor,
+                                );
+                                input_fusion.process_raw_with_gesture_sessions(
+                                    raw, crate::core::event::InteractionDomainId::PRIMARY,
+                                    &mut state.gesture_registry, &widget_tree, gate.as_ref(), &mut fused_events,
+                                );
+                            }
+                        }
+                    }
+                    ticker.notify_reason(FrameReason::Input);
+                    true
+                } else { false };
+                #[cfg(not(target_arch = "wasm32"))]
+                let browser_touch_frame = false;
                 match event {
                     #[cfg(target_os = "ios")]
                     WinitEvent::Suspended => {
@@ -17617,7 +17774,7 @@ impl App {
                         ticker.notify_reason(FrameReason::Forced);
                         tracing::info!(frame_number, "iOS resumed; canonical frame requested");
                     }
-                    _ if startup_frame || primary_redraw => {
+                    _ if startup_frame || primary_redraw || browser_touch_frame => {
                         #[cfg(target_os = "ios")]
                         if ios_restore_target {
                             let size = window.inner_size();
@@ -17722,6 +17879,12 @@ impl App {
                         let mut scale = renderer.scale_factor(base_surface_id);
                         let logical_w = physical_size.width as f32 / scale;
                         let logical_h = physical_size.height as f32 / scale;
+                        #[cfg(target_arch = "wasm32")]
+                        let (logical_w, logical_h) = browser_visible_size
+                            .map_or((logical_w, logical_h), |visible| (
+                                logical_w.min(visible.width * platform_density / scale),
+                                logical_h.min(visible.height * platform_density / scale),
+                            ));
                         let mut constraints =
                             Constraints::loose(Size::new(logical_w, logical_h));
                         widget_tree.observe_geometry_allocation(
@@ -18142,6 +18305,21 @@ impl App {
                             );
                             let gate = EventRouter::relative_ingress_gate(domain_state);
                             input_fusion.reconcile_relative_ingress(gate.as_ref());
+                            #[cfg(target_arch = "wasm32")]
+                            if let Some(text) = &browser_text
+                                && let Some((motion, owner)) = event_router.take_touch_keyboard_activation()
+                                && text.trusted_touch_up(window.id(), motion.native_contact)
+                                && let Some(root) = app_root.browser_paste_root()
+                                && let Some((target, projection)) = crate::core::event_router::browser_text::BrowserTextTarget::qualify(
+                                    &widget_tree, &interaction_domains, WindowId::PRIMARY, root,
+                                )
+                                && target.owner() == owner
+                                && text.activate(window.id(), motion.native_contact, &projection)
+                            {
+                                browser_text_session = Some(
+                                    crate::core::event_router::browser_text::BrowserTextSession::new(target, projection),
+                                );
+                            }
                             #[cfg(all(target_os = "macos", debug_assertions))]
                             if let Some(recorder) = engine_conformance.as_ref() {
                                 recorder.record_state("route", domain_state);
@@ -18164,7 +18342,36 @@ impl App {
                                 Err(reason) => tracing::warn!(?reason, "Browser Paste refused"),
                             }
                         }
+                        #[cfg(target_arch = "wasm32")]
+                        if let Some(text) = &browser_text
+                            && let Some(session) = browser_text_session.as_mut()
+                        {
+                            if let Some(projection) = app_root.browser_paste_root().and_then(|root| {
+                                session.target.current_projection(&widget_tree, &interaction_domains, root)
+                            }) {
+                                text.project(&projection);
+                                session.projection = projection;
+                            } else {
+                                let restore_focus = browser_restore_canvas_focus && text.has_proxy_focus();
+                                text.retire();
+                                browser_text_session = None;
+                                if browser_visible_size.take().is_some() {
+                                    constraints = Constraints::loose(Size::new(
+                                        physical_size.width as f32 / scale, physical_size.height as f32 / scale,
+                                    ));
+                                }
+                                if restore_focus { text.restore_canvas_focus(); }
+                            }
+                            browser_restore_canvas_focus = false;
+                        }
 
+                        {
+                            let _update = UpdateAuthorityGuard::enter();
+                            if widget_tree.advance_kinetic_scroll_for_frame(&frame_time) {
+                                ticker.notify_reason(FrameReason::Animation);
+                                animation_needed = true;
+                            }
+                        }
                         // SPEC-HAL-021: Keep engine active while timeline animations run.
                         // Must be BEFORE should_throttle — otherwise throttled frames
                         // never reach the animation_needed check, starving the animation.
@@ -18255,7 +18462,15 @@ impl App {
                                 if *surface == base_surface_id {
                                     scale_factor = effective;
                                     scale = effective;
-                                    constraints = Constraints::loose(Size::new(bounds.width, bounds.height));
+                                    let viewport = Size::new(bounds.width, bounds.height);
+                                    #[cfg(target_arch = "wasm32")]
+                                    let viewport = browser_visible_size.map_or(viewport, |visible| {
+                                        Size::new(
+                                            viewport.width.min(visible.width * platform_density / scale),
+                                            viewport.height.min(visible.height * platform_density / scale),
+                                        )
+                                    });
+                                    constraints = Constraints::loose(viewport);
                                     compositor.set_viewport(bounds);
                                 } else if let Some(child) = runtime_child_windows.values_mut()
                                     .find(|child| child.surface_id == *surface)
@@ -19940,7 +20155,7 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         {
             if browser_loop.install(browser_window.as_ref(), event_handler).is_err() {
-                tracing::error!("Browser Paste listener installation failed; App runtime not activated");
+                tracing::error!("Browser input listener installation failed; App runtime not activated");
             }
         }
         #[cfg(not(target_arch = "wasm32"))]

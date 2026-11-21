@@ -30,7 +30,9 @@
 // - [ ] Disable virtualization → identical visual behavior
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::rc::Rc;
+use web_time::{Duration, Instant};
 
 use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::event::{
@@ -157,6 +159,88 @@ struct TouchScroll {
     axis: GestureAxis,
     original_offset: f32,
     original_anchor: Option<ScrollAnchor>,
+    samples: TouchScrollSamples,
+}
+
+const TOUCH_SAMPLE_HISTORY: Duration = Duration::from_millis(80);
+const TOUCH_SAMPLE_MIN_SPAN: Duration = Duration::from_millis(8);
+const TOUCH_RELEASE_MAX_GAP: Duration = Duration::from_millis(100);
+const TOUCH_KINETIC_DECAY: f64 = 4.0;
+const TOUCH_KINETIC_MAX_SPEED: f32 = 4000.0;
+const TOUCH_KINETIC_START_SPEED: f32 = 80.0;
+const TOUCH_KINETIC_STOP_SPEED: f64 = 8.0;
+
+#[derive(Default)]
+struct TouchScrollSamples(VecDeque<(Instant, f32)>);
+
+impl TouchScrollSamples {
+    fn axis_position(axis: GestureAxis, position: Point) -> f32 {
+        match axis {
+            GestureAxis::Horizontal => position.x,
+            GestureAxis::Vertical => position.y,
+            GestureAxis::Any => unreachable!("HAL-396 locks one scroll axis"),
+        }
+    }
+
+    fn record(&mut self, axis: GestureAxis, time: Instant, position: Point) {
+        let position = Self::axis_position(axis, position);
+        if !position.is_finite() {
+            return;
+        }
+        if let Some(&(last_time, last_position)) = self.0.back() {
+            if time < last_time || position == last_position {
+                return;
+            }
+            if time == last_time {
+                self.0.pop_back();
+            }
+        }
+        while self.0.front().is_some_and(|&(at, _)| time - at > TOUCH_SAMPLE_HISTORY) {
+            self.0.pop_front();
+        }
+        self.0.push_back((time, position));
+    }
+
+    fn release_velocity(&self, release: Instant) -> Option<f32> {
+        let &(start, first) = self.0.front()?;
+        let &(end, last) = self.0.back()?;
+        let span = end - start;
+        if span < TOUCH_SAMPLE_MIN_SPAN
+            || release < end || release - end > TOUCH_RELEASE_MAX_GAP
+        {
+            return None;
+        }
+        let velocity = (first - last) / span.as_secs_f32();
+        if !velocity.is_finite() {
+            return None;
+        }
+        let velocity = velocity.clamp(-TOUCH_KINETIC_MAX_SPEED, TOUCH_KINETIC_MAX_SPEED);
+        (velocity.abs() >= TOUCH_KINETIC_START_SPEED).then_some(velocity)
+    }
+}
+
+struct KineticTouchScroll {
+    press: TouchPressIdentity,
+    axis: GestureAxis,
+    released_at: Instant,
+    origin: f32,
+    velocity: f32,
+}
+
+impl KineticTouchScroll {
+    fn position(&self, now: Instant, maximum: f32) -> (f32, bool) {
+        let elapsed = now.saturating_duration_since(self.released_at).as_secs_f64();
+        let residual = (-TOUCH_KINETIC_DECAY * elapsed).exp();
+        let velocity = f64::from(self.velocity);
+        let origin = f64::from(self.origin);
+        let terminal = (velocity * residual).abs() < TOUCH_KINETIC_STOP_SPEED;
+        let fraction = if terminal { 1.0 } else { 1.0 - residual };
+        let position = (origin + (velocity / TOUCH_KINETIC_DECAY) * fraction) as f32;
+        let position = position.clamp(0.0, maximum);
+        let at_bound = (self.velocity > 0.0 && position >= maximum)
+            || (self.velocity < 0.0 && position <= 0.0);
+        (position, terminal || at_bound)
+    }
 }
 
 /// See SPEC-HAL-088 Section 15 for full documentation.
@@ -190,6 +274,7 @@ pub struct ScrollArea {
     smooth: ScrollContainer,
     scroll_intent_admission: ScrollIntentAdmission,
     touch_scroll: Option<TouchScroll>,
+    kinetic_touch_scroll: Option<KineticTouchScroll>,
     /// SPEC-HAL-086 Stage N: Optional horizontal scroll link for external alignment.
     /// When set, ScrollArea writes its visual horizontal offset to this link.
     /// Header/footer widgets read it to apply the same X translation.
@@ -300,6 +385,7 @@ impl ScrollArea {
             smooth: ScrollContainer::new(),
             scroll_intent_admission: ScrollIntentAdmission::default(),
             touch_scroll: None,
+            kinetic_touch_scroll: None,
             horizontal_scroll_link: None,
             pending_horizontal_restore: false,
             vertical_scroll_link: None,
@@ -429,6 +515,7 @@ impl ScrollArea {
     }
 
     fn retire_layout_anchor_for_scroll_intent(&mut self) {
+        self.scroll_intent_admission.admit_scroll_intent();
         self.clear_layout_anchor();
         self.cancel_pending_retained_restore();
     }
@@ -446,6 +533,19 @@ impl ScrollArea {
         position: f32,
         previous: Point,
     ) {
+        self.set_touch_scroll_offset(axis, position);
+        let current = self.touch_scroll_visual_offset();
+        if current != previous {
+            self.scrollbar_activity = true;
+            self.publish_vertical_scroll_position();
+            cx.invalidate_scroll_projection();
+            if current.y != previous.y {
+                cx.invalidate_scroll_dependent_ancestor_layout();
+            }
+        }
+    }
+
+    fn set_touch_scroll_offset(&mut self, axis: GestureAxis, position: f32) {
         match axis {
             GestureAxis::Horizontal => {
                 self.state.set_offset_x(position);
@@ -457,15 +557,29 @@ impl ScrollArea {
             }
             GestureAxis::Any => unreachable!("HAL-396 locks the selected axis"),
         }
-        let current = self.touch_scroll_visual_offset();
-        if current != previous {
+    }
+
+    pub(crate) fn advance_kinetic_scroll(&mut self, now: Instant) -> Option<GestureAxis> {
+        let motion = self.kinetic_touch_scroll.take()?;
+        if !self.scroll_intent_admission.owns_kinetic_scroll(motion.press) {
+            return None;
+        }
+        let maximum = TouchScrollSamples::axis_position(motion.axis, self.state.max_scroll());
+        let (position, settled) = motion.position(now, maximum);
+        let previous = self.touch_scroll_visual_offset();
+        self.set_touch_scroll_offset(motion.axis, position);
+        let changed = previous != self.touch_scroll_visual_offset();
+        if changed {
             self.scrollbar_activity = true;
             self.publish_vertical_scroll_position();
-            cx.invalidate_scroll_projection();
-            if current.y != previous.y {
-                cx.invalidate_scroll_dependent_ancestor_layout();
-            }
         }
+        let axis = motion.axis;
+        if settled {
+            self.scroll_intent_admission.finish_kinetic_scroll(motion.press);
+        } else {
+            self.kinetic_touch_scroll = Some(motion);
+        }
+        changed.then_some(axis)
     }
 
     fn touch_scroll_visual_offset(&self) -> Point {
@@ -1129,7 +1243,7 @@ impl ScrollArea {
     ///
     /// Use this to reveal focused items in virtualized lists.
     pub fn scroll_to_y(&mut self, y: f32) {
-        if self.scroll_intent_admission.blocks_competing_scroll() {
+        if !self.scroll_intent_admission.admit_scroll_intent() {
             return;
         }
         self.cancel_pending_retained_restore();
@@ -1147,7 +1261,7 @@ impl ScrollArea {
     /// Scroll to specific X and Y offsets. Both axes clamped to [0, max_scroll].
     /// Use when resetting both axes (e.g., return to Live mode).
     pub fn scroll_to(&mut self, x: f32, y: f32) {
-        if self.scroll_intent_admission.blocks_competing_scroll() {
+        if !self.scroll_intent_admission.admit_scroll_intent() {
             return;
         }
         self.cancel_pending_retained_restore();
@@ -1169,7 +1283,7 @@ impl ScrollArea {
     /// No smooth animation. Use for auto-follow where entries should
     /// "pop" into view rather than slide.
     pub fn jump_to_y(&mut self, y: f32) {
-        if self.scroll_intent_admission.blocks_competing_scroll() {
+        if !self.scroll_intent_admission.admit_scroll_intent() {
             return;
         }
         self.cancel_pending_retained_restore();
@@ -2800,6 +2914,13 @@ impl Widget for ScrollArea {
             axis: motion.axis,
             original_offset,
             original_anchor: self.state.anchor,
+            samples: {
+                let mut samples = TouchScrollSamples::default();
+                samples.record(motion.axis, motion.sample.origin_time, motion.sample.origin);
+                samples.record(motion.axis, motion.sample.previous_time, motion.sample.previous);
+                samples.record(motion.axis, motion.sample.time, motion.sample.position);
+                samples
+            },
         });
         // Sample the effective visible offset before retiring anchor tail slack.
         let previous = self.touch_scroll_visual_offset();
@@ -2817,14 +2938,25 @@ impl Widget for ScrollArea {
         let Some(motion) = cx.touch_scroll_motion() else {
             return;
         };
-        if self
-            .touch_scroll
-            .as_ref()
-            .is_some_and(|pan| pan.press == motion.press && pan.axis == motion.axis)
+        let Some(pan) = self.touch_scroll.as_mut()
+            .filter(|pan| pan.press == motion.press && pan.axis == motion.axis) else
         {
-            self.apply_touch_scroll_motion(cx, motion, self.touch_scroll_visual_offset());
-            if motion.is_release {
-                self.touch_scroll = None;
+            return;
+        };
+        pan.samples.record(motion.axis, motion.sample.time, motion.sample.position);
+        self.apply_touch_scroll_motion(cx, motion, self.touch_scroll_visual_offset());
+        if motion.is_release {
+            let pan = self.touch_scroll.take().expect("matching direct pan");
+            if let Some(velocity) = pan.samples.release_velocity(motion.sample.time) {
+                let origin = TouchScrollSamples::axis_position(motion.axis, self.touch_scroll_visual_offset());
+                let maximum = TouchScrollSamples::axis_position(motion.axis, self.state.max_scroll());
+                if (velocity < 0.0 && origin > 0.0) || (velocity > 0.0 && origin < maximum) {
+                    self.kinetic_touch_scroll = Some(KineticTouchScroll {
+                        press: motion.press, axis: motion.axis, released_at: motion.sample.time,
+                        origin, velocity,
+                    });
+                    cx.request_kinetic_scroll();
+                }
             }
         }
     }

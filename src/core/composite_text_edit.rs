@@ -98,6 +98,9 @@ impl CompositeEditReply {
 #[derive(Debug, Clone)]
 pub(crate) enum CompositeEditOperation {
     ForwardCurrentInput,
+    PlaceTouchCaret { local_x: f32 },
+    #[cfg(any(target_arch = "wasm32", test))]
+    BrowserText(crate::core::event_router::browser_text::BrowserTextAction),
     ObserveAndActivity,
     SeedForEntry { text: String, select_all: bool },
     SeedForEntryThenCurrentInput { text: String, select_all: bool },
@@ -624,6 +627,16 @@ impl WidgetTree {
             .composite_snapshot(id.clone(), relation.session))
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn active_composite_text_session(
+        &self, host: TreeWidgetId,
+    ) -> Option<(CompositeEditorId, u64)> {
+        let id = self.composite_editor_id(host).ok()?;
+        let relation = self.composite_editors.as_ref()?.relations.iter()
+            .find(|relation| relation.id == id && relation.ready && relation.delegated)?;
+        Some((id, relation.session))
+    }
+
     pub(crate) fn composite_delegation(
         &self,
         child: TreeWidgetId,
@@ -719,7 +732,7 @@ impl WidgetTree {
                     .expect("HAL-101 session generation exhausted");
                 relation.delegated = false;
             }
-            CompositeEditOperation::ForwardCurrentInput
+            CompositeEditOperation::ForwardCurrentInput | CompositeEditOperation::PlaceTouchCaret { .. }
                 if cx.composite_edit_origin() == Some(CompositeEditOrigin::CurrentInput) =>
             {
                 relation.delegated = true;

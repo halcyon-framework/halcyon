@@ -22,7 +22,7 @@ use crate::core::event::{
     InteractionDomainId, InteractionDomainState, KeyCode, KeyEvent, KeyboardAuthorityMode,
     Modifiers, PhysicalPressState, PointerButton, PointerEvent, PointerEventKind, PointerId,
     PointerRouteOrigin, PointerType, QualifiedTouchMotion, TouchPressIdentity, TouchScrollMotion,
-    TouchScrollSource, WindowId,
+    PendingTouchTap, TouchDragMotion, TouchHit, TouchScrollSource, TouchTap, WindowId,
 };
 use crate::core::layout::Axis;
 use crate::core::math::{Point, RectF};
@@ -40,6 +40,8 @@ use std::cell::Cell;
 
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod browser_paste;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod browser_text;
 
 /// SPEC-HAL-268: Double-tap Ctrl detection for proximity scroll
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -82,6 +84,7 @@ struct TouchScrollRequest {
     candidate: GestureCandidateId,
     source: TouchScrollSource,
     delta: Point,
+    sample: QualifiedTouchMotion,
 }
 
 /// HAL328 §20: a stack-local result of the original captured target dispatch.
@@ -200,8 +203,17 @@ enum CompositeLifecycle {
     CaptureLeave,
 }
 
+enum WidgetInput {
+    Ordinary,
+    TouchTap(TouchTap),
+    #[cfg(any(target_arch = "wasm32", test))]
+    BrowserText(browser_text::BrowserTextAction),
+}
+
 pub struct EventRouter {
     composite_transaction_active: bool,
+    #[cfg(any(target_arch = "wasm32", test))]
+    touch_keyboard_activation: Option<(QualifiedTouchMotion, TreeWidgetId)>,
     /// SPEC-HAL-128 Stage 3: Gesture arbiter for commit decisions (stateless)
     gesture_arbiter: GestureArbiter,
     /// SPEC-HAL-101 Stage-4: Current frame time in ms for caret blinking
@@ -260,6 +272,8 @@ impl EventRouter {
     pub fn new() -> Self {
         Self {
             composite_transaction_active: false,
+            #[cfg(any(target_arch = "wasm32", test))]
+            touch_keyboard_activation: None,
             gesture_arbiter: GestureArbiter::new(),
             frame_time_ms: 0,
             clipboard: crate::platform::clipboard::Clipboard::new(),
@@ -1656,7 +1670,25 @@ impl EventRouter {
         route_origin: PointerRouteOrigin,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+    ) -> bool {
+        self.dispatch_widget_input(
+            tree, widget_id, event, phase, route_origin, text_engine_ptr,
+            domain_state, animation, WidgetInput::Ordinary,
+        )
+    }
+
+    fn dispatch_widget_input<'te>(
+        &mut self,
+        tree: &mut WidgetTree,
+        widget_id: TreeWidgetId,
+        event: &Event,
+        phase: EventPhase,
+        route_origin: PointerRouteOrigin,
+        text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
+        domain_state: &mut InteractionDomainState,
         mut animation: Option<crate::core::animation::AnimationContext<'_>>,
+        input: WidgetInput,
     ) -> bool {
         use crate::core::composite_text_edit::{CompositeEditOrigin, CompositeEditOutcome};
         use crate::core::widget::EventContext;
@@ -1707,7 +1739,8 @@ impl EventRouter {
             let Some(node) = tree.node_mut(node_id) else {
                 return false;
             };
-            if matches!(event, Event::Pointer(p) if p.pointer_type == PointerType::Touch)
+            if matches!(&input, WidgetInput::Ordinary)
+                && matches!(event, Event::Pointer(p) if p.pointer_type == PointerType::Touch)
                 && !node.widget.accepts_touch_pointer_input()
             {
                 return false;
@@ -1727,7 +1760,14 @@ impl EventRouter {
             cx.set_pointer_route_origin(route_origin);
             cx.set_combo_popup_hit(combo_popup_hit);
             cx.set_scrollbar_rail_point(scrollbar_rail_point);
-            let handled = node.widget.handle_event(&mut cx, event, phase);
+            let handled = match input {
+                WidgetInput::Ordinary => node.widget.handle_event(&mut cx, event, phase),
+                WidgetInput::TouchTap(tap) => node.widget.on_touch_tap(&mut cx, tap),
+                #[cfg(any(target_arch = "wasm32", test))]
+                WidgetInput::BrowserText(action) => {
+                    browser_text::dispatch_text(node.widget.as_mut(), &mut cx, action)
+                }
+            };
             (
                 handled,
                 cx.take_composite_edit(),
@@ -2592,6 +2632,64 @@ impl EventRouter {
             })
     }
 
+    fn touch_tap_at(
+        tree: &WidgetTree,
+        hit: &crate::core::event::HitTestResult,
+        origin: PointerRouteOrigin,
+        position: Point,
+        root: Option<NodeId>,
+    ) -> Option<PendingTouchTap> {
+        let owner = hit.widget_id;
+        let node_id = tree.find_node_by_widget_id(owner)?;
+        let node = tree.node(node_id)?;
+        if root.is_some_and(|root| !tree.is_descendant_of_node(owner, root))
+            || !Self::gesture_owner_available(tree, owner)
+            || !tree.composite_choice_input_ready(node)
+        {
+            return None;
+        }
+        let popup = (origin == PointerRouteOrigin::Overlay)
+            .then(|| tree.combo_popup_input_geometry(owner))
+            .flatten();
+        let target = node.widget.touch_target(TouchHit {
+            local_position: Point::new(hit.local_pos.0, hit.local_pos.1),
+            size: crate::core::math::Size::new(hit.absolute_bounds.2, hit.absolute_bounds.3),
+            position,
+            origin,
+            popup,
+        })?;
+        Some(PendingTouchTap {
+            mount: tree.concrete_mount(owner)?,
+            target,
+            origin,
+            rect: tree.get_absolute_paint_rect(node_id)?,
+            viewport: tree.get_viewport(node_id),
+            scroll: tree.cumulative_scroll_offset(node_id),
+            popup_revision: node.widget.touch_target_revision(),
+            popup_rows: popup.map(|geometry| geometry.rows),
+        })
+    }
+
+    fn touch_dismissal_at(
+        tree: &WidgetTree, position: Point, target: Option<TreeWidgetId>, root: Option<NodeId>,
+    ) -> Option<PendingTouchTap> {
+        let node_id = tree.touch_dismissible_popup(position, target)?;
+        let node = tree.node(node_id)?;
+        if root.is_some_and(|root| !tree.is_descendant_of_node(node.id, root)) {
+            return None;
+        }
+        Some(PendingTouchTap {
+            mount: tree.concrete_mount(node.id)?,
+            target: crate::core::event::TouchTarget::DismissPopup,
+            origin: PointerRouteOrigin::Overlay,
+            rect: tree.get_absolute_paint_rect(node_id)?,
+            viewport: tree.get_viewport(node_id),
+            scroll: tree.cumulative_scroll_offset(node_id),
+            popup_revision: node.widget.touch_target_revision(),
+            popup_rows: tree.combo_popup_input_geometry(node.id).map(|geometry| geometry.rows),
+        })
+    }
+
     fn domain_accepts_touch_scroll(tree: &WidgetTree, state: &InteractionDomainState) -> bool {
         state.touch_scroll_source().is_none()
             && !state
@@ -2657,7 +2755,8 @@ impl EventRouter {
                     && tree
                         .find_node_by_widget_id(mount.owner())
                         .and_then(|id| tree.node(id))
-                        .is_some_and(|node| node.widget.touch_scroll_intent(motion, axis))
+                        .is_some_and(|node| tree.composite_choice_input_ready(node)
+                            && node.widget.touch_scroll_intent(motion, axis))
             })?;
         let candidate = *candidate;
         state
@@ -2670,7 +2769,64 @@ impl EventRouter {
                 axis,
             },
             delta,
+            sample: motion,
         })
+    }
+
+    fn request_touch_drag(
+        tree: &WidgetTree, motion: QualifiedTouchMotion, state: &mut InteractionDomainState,
+    ) {
+        if !(motion.position.distance(motion.origin) >= crate::core::input_fusion::DRAG_DISTANCE_THRESHOLD)
+            || state.gesture_registry.is_committed(motion.press.pointer)
+        {
+            return;
+        }
+        let Some((candidate, mount, axis)) = state.gesture_registry.touch_drag(motion.press) else { return; };
+        let (dx, dy) = (motion.position.x - motion.origin.x, motion.position.y - motion.origin.y);
+        let dominant = if dy.abs() >= dx.abs() { GestureAxis::Vertical } else { GestureAxis::Horizontal };
+        if (*axis == GestureAxis::Any || *axis == dominant)
+            && mount.is_live()
+            && Self::gesture_owner_available(tree, mount.owner())
+        {
+            state.gesture_registry.push_commit_request(motion.press.pointer, *candidate);
+        }
+    }
+
+    fn route_active_touch_drag(
+        &mut self, tree: &mut WidgetTree, motion: QualifiedTouchMotion,
+        is_release: bool, state: &mut InteractionDomainState,
+    ) -> bool {
+        let pointer = motion.press.pointer;
+        let Some((candidate, mount, _)) = state.gesture_registry.touch_drag(motion.press) else { return false; };
+        let owner = mount.owner();
+        if state.gesture_registry.committed_gesture(pointer) != Some(*candidate)
+            || state.pointer_capture_manager.current_capture(pointer) != Some(owner)
+        {
+            return false;
+        }
+        if !mount.is_live() || !Self::gesture_owner_available(tree, owner) {
+            self.cancel_pointer_session_with_tree(tree, pointer, CancellationReason::SystemCancel, state);
+            return true;
+        }
+        let Some(id) = tree.find_by_id(owner) else { return true; };
+        let Some(rect) = tree.get_absolute_paint_rect(id) else { return true; };
+        let (sx, sy) = tree.cumulative_scroll_offset(id);
+        let local = Point::new(motion.position.x + sx - rect.x, motion.position.y + sy - rect.y);
+        let tree_ptr = tree as *mut WidgetTree;
+        let mut cx = crate::core::widget::EventContext::new(
+            owner, tree_ptr, self.frame_time_ms, self.clipboard_ptr(), None, None,
+            true, false, state.keyboard_mode,
+        );
+        if local.x.is_finite() && local.y.is_finite()
+            && let Some(node) = tree.node_mut(id)
+        {
+            node.widget.on_touch_drag_motion(&mut cx, TouchDragMotion {
+                press: motion.press,
+                local_position: local,
+                is_release,
+            });
+        }
+        true
     }
 
     fn route_active_touch_scroll(
@@ -2700,6 +2856,7 @@ impl EventRouter {
             return true;
         };
         let tree_ptr = tree as *mut WidgetTree;
+        let mut kinetic_requested = false;
         if let Some(node) = tree
             .find_node_by_widget_id(owner)
             .and_then(|id| tree.node_mut(id))
@@ -2723,11 +2880,16 @@ impl EventRouter {
                     motion.position.y - motion.previous.y,
                 ),
                 is_release,
+                sample: motion,
             });
             node.widget.on_touch_scroll_motion(&mut cx);
+            kinetic_requested = cx.kinetic_scroll_requested();
         }
         if is_release {
             tree.discard_pending_scroll_intents();
+            if kinetic_requested && let Some(mount) = tree.concrete_mount(owner) {
+                state.admit_kinetic_scroll(source, mount);
+            }
         }
         true
     }
@@ -2750,7 +2912,10 @@ impl EventRouter {
             && state
                 .pointer_capture_manager
                 .owns_touch_press(source.press, mount)
-            && Self::gesture_owner_available(tree, owner))
+            && Self::gesture_owner_available(tree, owner)
+            && tree.find_by_id(owner).and_then(|id| tree.node(id)).is_some_and(|node| {
+                tree.composite_choice_input_ready(node) && node.widget.touch_scroll_is_live(source.press)
+            }))
         .then_some(owner)
     }
 
@@ -2759,6 +2924,15 @@ impl EventRouter {
         tree: &mut WidgetTree,
         state: &mut InteractionDomainState,
     ) {
+        if let Some(mount) = state.kinetic_scroll_mount()
+            && (!mount.is_live()
+                || !Self::gesture_owner_available(tree, mount.owner())
+                || state.focus_manager.active_scope().is_some_and(|root| {
+                    !tree.is_descendant_of_node(mount.owner(), root)
+                }))
+        {
+            state.interrupt_kinetic_scroll();
+        }
         if let Some(source) = state.touch_scroll_source()
             && Self::current_touch_scroll_owner(tree, state, source).is_none()
         {
@@ -3121,6 +3295,7 @@ impl EventRouter {
                                 axis: scroll.source.axis,
                                 delta: scroll.delta,
                                 is_release: false,
+                                sample: scroll.sample,
                             });
                         }
                         node.widget.on_gesture_commit(&mut cx, winner_kind);
@@ -3594,6 +3769,7 @@ impl EventRouter {
         reason: CancellationReason,
         domain_state: &mut InteractionDomainState,
     ) {
+        domain_state.interrupt_kinetic_scroll();
         // SPEC-HAL-128 Stage 6: Collect all active pointers from both subsystems
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(domain_state.gesture_registry.active_pointers());
@@ -5704,6 +5880,10 @@ impl EventRouter {
         binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
         captured_target: Option<&CapturedAppKeyTarget>,
     ) -> CapturedAppKeyOutcome {
+        #[cfg(any(target_arch = "wasm32", test))]
+        {
+            self.touch_keyboard_activation = None;
+        }
         if !self.prepare_session_input(tree, &event, domain_state) {
             return CapturedAppKeyOutcome::NotEligible;
         }
@@ -5981,6 +6161,9 @@ impl EventRouter {
         };
         Self::assert_absolute_input_lineage(&event, qualified_press.is_some(), domain_state);
         self.retire_stale_touch_scroll(tree, domain_state);
+        if touch_motion.is_some() && matches!(&event, FusedInputEvent::TouchDown { .. }) {
+            domain_state.interrupt_kinetic_scroll();
+        }
         if input_pointer_type == PointerType::Touch
             && qualified_press
                 .as_ref()
@@ -6167,6 +6350,7 @@ impl EventRouter {
 
                 if touch_motion.is_some_and(|motion| {
                     self.route_active_touch_scroll(tree, motion, root, false, domain_state)
+                        || self.route_active_touch_drag(tree, motion, false, domain_state)
                 }) {
                     self.complete_remaining_phases(
                         InputPipelinePhase::Routing,
@@ -6265,10 +6449,22 @@ impl EventRouter {
                     }
                 }
 
+                if let Some(motion) = touch_motion {
+                    Self::request_touch_drag(tree, motion, domain_state);
+                }
                 let scroll = touch_motion.and_then(|motion| {
                     Self::request_touch_scroll(tree, motion, root, domain_state)
                 });
                 self.resolve_gesture_requests(tree, pointer_id, domain_state, scroll);
+                if let Some(motion) = touch_motion {
+                    self.route_active_touch_drag(tree, motion, false, domain_state);
+                }
+                if let Some(motion) = touch_motion
+                    && !(motion.position.distance(motion.origin)
+                        < crate::core::input_fusion::DRAG_DISTANCE_THRESHOLD)
+                {
+                    domain_state.gesture_registry.take_touch_tap(motion.press);
+                }
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // ===== PHASE 4: PostProcess =====
@@ -6367,6 +6563,13 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
+                let dismissal = touch_motion.and_then(|motion| {
+                    let target = hit_result.as_ref().map(|(hit, _)| hit.widget_id);
+                    let tap = Self::touch_dismissal_at(tree, pos, target, root)?;
+                    domain_state.gesture_registry.register_touch_tap(motion.press, tap);
+                    Some(())
+                }).is_some();
+
                 if input_pointer_type != PointerType::Touch
                     && button == PointerButton::Primary
                     && !is_captured
@@ -6407,7 +6610,7 @@ impl EventRouter {
                 // ================================================================
                 // SPEC-HAL-157: Capture-First Routing Authority
                 // ================================================================
-                let capture_consumed = if let Some((hr, route_origin)) = hit_result.as_ref() {
+                let capture_consumed = if !dismissal && let Some((hr, route_origin)) = hit_result.as_ref() {
                     let target_id = hr.widget_id;
                     let event_path = self.build_event_path(tree, target_id);
 
@@ -6560,6 +6763,8 @@ impl EventRouter {
                                     .and_then(|id| tree.node(id))
                                     .is_some_and(|node| {
                                         node.widget.accepts_touch_scroll_gesture()
+                                            && (!node.widget.touch_scroll_requires_overlay()
+                                                || *route_origin == PointerRouteOrigin::Overlay)
                                             && node
                                                 .widget
                                                 .gesture_surface()
@@ -6572,6 +6777,19 @@ impl EventRouter {
                                     .register_touch_scroll_candidate(pointer_id, mount);
                             }
                         }
+                    }
+
+                    if !dismissal && let Some(motion) = touch_motion
+                        && let Some(tap) = Self::touch_tap_at(tree, hr, *route_origin, pos, root)
+                    {
+                        if let Some(axis) = tree.find_by_id(target_id)
+                            .and_then(|id| tree.node(id))
+                            .filter(|node| node.widget.gesture_surface().contains(&GestureKind::Drag))
+                            .and_then(|node| node.widget.touch_drag_axis(tap.target))
+                        {
+                            domain_state.gesture_registry.register_touch_drag(motion.press, tap.mount.clone(), axis);
+                        }
+                        domain_state.gesture_registry.register_touch_tap(motion.press, tap);
                     }
 
                     // SPEC-HAL-128 Stage 8: Register gesture candidates
@@ -6605,15 +6823,12 @@ impl EventRouter {
                     }
 
                     // SPEC-HAL-157 (INV-157-3): Run target+bubble only
-                    self.dispatch_target_and_bubble(
-                        tree,
-                        &event_path,
-                        pointer_event.clone(),
-                        *route_origin,
-                        text_engine_ptr,
-                        domain_state,
-                        animation,
-                    );
+                    if !dismissal {
+                        self.dispatch_target_and_bubble(
+                            tree, &event_path, pointer_event.clone(), *route_origin,
+                            text_engine_ptr, domain_state, animation,
+                        );
+                    }
                 }
 
                 self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
@@ -6678,9 +6893,55 @@ impl EventRouter {
 
                 let pan_ended = touch_motion.is_some_and(|motion| {
                     self.route_active_touch_scroll(tree, motion, root, true, domain_state)
+                        || self.route_active_touch_drag(tree, motion, true, domain_state)
+                });
+                let pending = touch_motion.and_then(|motion| {
+                    domain_state.gesture_registry.take_touch_tap(motion.press)
                 });
                 if pan_ended {
                     // Final position already went to the winning gesture.
+                } else if let (Some(pending), Some(motion)) = (pending, touch_motion) {
+                    if motion.position.distance(motion.origin)
+                        < crate::core::input_fusion::DRAG_DISTANCE_THRESHOLD
+                        && !domain_state.gesture_registry.is_committed(input_pointer_id)
+                    {
+                        if pending.target == crate::core::event::TouchTarget::DismissPopup {
+                            let target = hit_result.as_ref().map(|(hit, _)| hit.widget_id);
+                            if Self::touch_dismissal_at(tree, pos, target, root).as_ref() == Some(&pending) {
+                                tree.dismiss_nonmodal_popup(pending.mount.owner());
+                            }
+                        } else if let Some((hit, origin)) = hit_result.as_ref()
+                            && Self::touch_tap_at(tree, hit, *origin, pos, root).as_ref() == Some(&pending)
+                        {
+                            if self.is_widget_focusable(tree, hit.widget_id) {
+                                self.request_focus_with_text_engine(
+                                    tree, hit.widget_id, domain_state, Some(text_engine),
+                                );
+                            }
+                            let editor_tap = pending.target == crate::core::event::TouchTarget::Editor;
+                            if editor_tap
+                                && domain_state.focus_manager.focused() == Some(hit.widget_id)
+                                && domain_state.keyboard_mode != KeyboardAuthorityMode::Capture
+                                && let Some(node) = tree.find_by_id(hit.widget_id)
+                            {
+                                self.enter_capture_with_text_engine(
+                                    tree, hit.widget_id, node, domain_state, Some(text_engine),
+                                );
+                            }
+                            let _handled = self.dispatch_widget_input(
+                                tree, hit.widget_id, &Event::Pointer(pointer_event),
+                                EventPhase::Target, *origin, text_engine_ptr, domain_state, animation,
+                                WidgetInput::TouchTap(TouchTap {
+                                    press: motion.press, target: pending.target,
+                                    local_position: Point::new(hit.local_pos.0, hit.local_pos.1),
+                                }),
+                            );
+                            #[cfg(any(target_arch = "wasm32", test))]
+                            if _handled && editor_tap {
+                                self.touch_keyboard_activation = Some((motion, hit.widget_id));
+                            }
+                        }
+                    }
                 } else if let Some(captured_id) = captured_id {
                     // Route Up to captured widget
                     let mut local_event = pointer_event.clone();
@@ -7166,6 +7427,7 @@ impl EventRouter {
                     }
 
                     if let Some(scroll_widget_id) = scroll_target {
+                        domain_state.interrupt_kinetic_scroll();
                         domain_state.scroll_capture_owner = Some(scroll_widget_id);
 
                         let pointer_event = PointerEvent {

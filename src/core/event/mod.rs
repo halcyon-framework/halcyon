@@ -10,7 +10,7 @@ use crate::core::relative_pointer::{
 };
 use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
 use crate::utils::id::TreeWidgetId;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
@@ -70,6 +70,9 @@ pub struct QualifiedTouchMotion {
     pub previous: Point,
     pub position: Point,
     pub first_contact: bool,
+    pub origin_time: Instant,
+    pub previous_time: Instant,
+    pub time: Instant,
 }
 
 /// Motion delivered to the winning Scroll candidate. The first sample's delta
@@ -80,6 +83,58 @@ pub struct TouchScrollMotion {
     pub axis: GestureAxis,
     pub delta: Point,
     pub is_release: bool,
+    /// The same position and time observations as the routed physical sample.
+    pub sample: QualifiedTouchMotion,
+}
+
+/// The semantic part of a control hit by a tentative touch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchTarget {
+    Control,
+    Editor,
+    Track,
+    Increment,
+    Decrement,
+    Item(u64),
+    DismissPopup,
+}
+
+/// Current owner-local hit facts supplied by the engine.
+#[derive(Debug, Clone, Copy)]
+pub struct TouchHit {
+    pub local_position: Point,
+    pub size: crate::core::math::Size,
+    pub(crate) position: Point,
+    pub(crate) origin: PointerRouteOrigin,
+    pub(crate) popup: Option<crate::core::widget_tree::ComboPopupInputGeometry>,
+}
+
+/// One admitted Tap. No pointer-down or drag-selection authority is implied.
+#[derive(Debug, Clone, Copy)]
+pub struct TouchTap {
+    pub press: TouchPressIdentity,
+    pub target: TouchTarget,
+    pub local_position: Point,
+}
+
+/// Absolute position for a contact after its declared Drag candidate wins.
+#[derive(Debug, Clone, Copy)]
+pub struct TouchDragMotion {
+    pub press: TouchPressIdentity,
+    pub local_position: Point,
+    pub is_release: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PendingTouchTap {
+    pub mount: WidgetMountToken,
+    pub target: TouchTarget,
+    pub origin: PointerRouteOrigin,
+    pub rect: crate::core::math::RectF,
+    pub viewport: Option<crate::core::math::RectF>,
+    pub scroll: (f32, f32),
+    pub popup_revision: Option<u64>,
+    pub popup_rows: Option<crate::core::math::RectF>,
 }
 
 /// Immutable normalized input with registry-minted physical press provenance.
@@ -973,6 +1028,8 @@ pub(crate) enum PointerRouteOrigin {
 #[derive(Debug)]
 pub struct FocusManager {
     pub(crate) focused: Option<TreeWidgetId>,
+    #[cfg(any(target_arch = "wasm32", test))]
+    browser_focus_epoch: u64,
     keyboard_focus_cue: Option<WidgetMountToken>,
     pub(crate) interaction_domain_id: InteractionDomainId,
     pub(crate) focus_domains: HashMap<FocusDomainId, FocusDomainRecord>,
@@ -1000,6 +1057,8 @@ impl FocusManager {
     pub(crate) fn new_for_domain(interaction_domain_id: InteractionDomainId) -> Self {
         Self {
             focused: None,
+            #[cfg(any(target_arch = "wasm32", test))]
+            browser_focus_epoch: 0,
             keyboard_focus_cue: None,
             interaction_domain_id,
             focus_domains: HashMap::new(),
@@ -1052,12 +1111,18 @@ impl FocusManager {
     ) {
         if self.active_focus_domain != domain || self.focused != owner {
             self.keyboard_focus_cue = None;
+            #[cfg(any(target_arch = "wasm32", test))]
+            self.advance_browser_focus_epoch();
         }
         self.active_focus_domain = domain;
         self.focused = owner;
     }
 
     pub fn set_focus(&mut self, new_focus: Option<TreeWidgetId>) {
+        #[cfg(any(target_arch = "wasm32", test))]
+        if self.focused != new_focus {
+            self.advance_browser_focus_epoch();
+        }
         if new_focus.is_some() {
             self.availability_cleared_focus = None;
         }
@@ -1087,6 +1152,8 @@ impl FocusManager {
             (None, None)
         } else {
             let old = self.focused;
+            #[cfg(any(target_arch = "wasm32", test))]
+            self.advance_browser_focus_epoch();
             self.focused = Some(id);
             self.keyboard_focus_cue = None;
             self.last_user_focused = Some(id);
@@ -1099,8 +1166,23 @@ impl FocusManager {
     /// Returns the previously focused widget ID (if any) so caller can handle lifecycle.
     /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
     pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
+        #[cfg(any(target_arch = "wasm32", test))]
+        if self.focused.is_some() {
+            self.advance_browser_focus_epoch();
+        }
         self.keyboard_focus_cue = None;
         self.focused.take()
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn browser_focus_epoch(&self) -> u64 {
+        self.browser_focus_epoch
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn advance_browser_focus_epoch(&mut self) {
+        self.browser_focus_epoch = self.browser_focus_epoch.checked_add(1)
+            .expect("HAL-398 focus generation exhausted");
     }
 
     pub(crate) fn retain_availability_focus_clear(&mut self) {
@@ -2025,6 +2107,8 @@ struct GestureSession {
     press: Option<Rc<PhysicalGesturePress>>,
     geometry_watches: HashMap<TreeWidgetId, crate::core::widget_tree::AbsoluteDragGeometryWatch>,
     touch_scroll_mounts: Vec<(GestureCandidateId, WidgetMountToken)>,
+    touch_tap: Option<PendingTouchTap>,
+    touch_drag: Option<(GestureCandidateId, WidgetMountToken, GestureAxis)>,
     id: GestureSessionId,
     down_facts: Option<(PointerButton, Point)>,
     /// SPEC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
@@ -2125,6 +2209,8 @@ impl GestureRegistry {
                 press: Some(press),
                 geometry_watches: HashMap::new(),
                 touch_scroll_mounts: Vec::new(),
+                touch_tap: None,
+                touch_drag: None,
             },
         );
         true
@@ -2132,6 +2218,43 @@ impl GestureRegistry {
 
     pub(crate) fn physical_press(&self, pointer: PointerId) -> Option<Rc<PhysicalGesturePress>> {
         self.sessions.get(&pointer)?.press.clone()
+    }
+
+    pub(crate) fn register_touch_tap(&mut self, press: TouchPressIdentity, tap: PendingTouchTap) {
+        if let Some(session) = self.sessions.get_mut(&press.pointer)
+            && session.id == press.session
+            && session.pointer_type == PointerType::Touch
+        {
+            session.touch_tap = Some(tap);
+        }
+    }
+
+    pub(crate) fn take_touch_tap(&mut self, press: TouchPressIdentity) -> Option<PendingTouchTap> {
+        self.sessions
+            .get_mut(&press.pointer)
+            .filter(|session| session.id == press.session)?
+            .touch_tap
+            .take()
+    }
+
+    pub(crate) fn register_touch_drag(
+        &mut self, press: TouchPressIdentity, mount: WidgetMountToken, axis: GestureAxis,
+    ) {
+        if self.session_id(press.pointer) == Some(press.session)
+            && self.register_candidate_request(press.pointer, mount.owner(), GestureKind::Drag, Some(axis))
+        {
+            let session = self.sessions.get_mut(&press.pointer).expect("live touch press");
+            let candidate = session.candidates.last().expect("registered touch Drag");
+            session.touch_drag = Some((candidate.candidate_id, mount, axis));
+        }
+    }
+
+    pub(crate) fn touch_drag(
+        &self, press: TouchPressIdentity,
+    ) -> Option<&(GestureCandidateId, WidgetMountToken, GestureAxis)> {
+        self.sessions.get(&press.pointer)
+            .filter(|session| session.id == press.session)?
+            .touch_drag.as_ref()
     }
 
     pub(crate) fn watch_absolute_geometry(
@@ -2217,6 +2340,8 @@ impl GestureRegistry {
                 press: None,
                 geometry_watches: HashMap::new(),
                 touch_scroll_mounts: Vec::new(),
+                touch_tap: None,
+                touch_drag: None,
                 id: sid,
                 down_facts,
                 pointer_type, // SPEC-HAL-128 Stage 7: Store pointer type for legality checks
@@ -2447,6 +2572,10 @@ impl GestureRegistry {
             );
             session.candidates.retain(|c| c.candidate_id == winner);
             session.touch_scroll_mounts.retain(|(id, _)| *id == winner);
+            session.touch_tap = None;
+            if session.touch_drag.as_ref().is_some_and(|(id, _, _)| *id != winner) {
+                session.touch_drag = None;
+            }
             let owner = session.candidates[0].widget_id;
             session.geometry_watches.retain(|id, _| *id == owner);
         }
@@ -2754,6 +2883,13 @@ impl GestureRegistry {
     pub fn remove_candidates_for_widget(&mut self, widget_id: TreeWidgetId) -> bool {
         let mut any_removed = false;
         for session in self.sessions.values_mut() {
+            if session.touch_tap.as_ref().is_some_and(|tap| tap.mount.owner() == widget_id) {
+                session.touch_tap = None;
+                any_removed = true;
+            }
+            if session.touch_drag.as_ref().is_some_and(|(_, mount, _)| mount.owner() == widget_id) {
+                session.touch_drag = None;
+            }
             // Step 1: Collect candidate IDs for this widget BEFORE removal
             let widget_candidate_ids: Vec<GestureCandidateId> = session
                 .candidates
@@ -3357,16 +3493,66 @@ pub(crate) struct TouchScrollSource {
     pub axis: GestureAxis,
 }
 
-/// Read-only admission for mounted ScrollAreas. The interaction domain owns the
-/// same source value used by routing. A mount neither grants nor releases it.
+enum TouchScrollAuthority {
+    Direct(TouchScrollSource),
+    Kinetic { source: TouchScrollSource, owner: WidgetMountToken },
+}
+
+/// The existing domain's admission for mounted ScrollAreas. Only the router
+/// can grant a pan or its successor lease. Competing admitted intents may
+/// terminate a kinetic lease before they change the offset.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ScrollIntentAdmission(Weak<Cell<Option<TouchScrollSource>>>);
+pub(crate) struct ScrollIntentAdmission(Weak<RefCell<Option<TouchScrollAuthority>>>);
 
 impl ScrollIntentAdmission {
     pub(crate) fn blocks_competing_scroll(&self) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|source| source.get().is_some())
+        self.0.upgrade().is_some_and(|source| {
+            matches!(*source.borrow(), Some(TouchScrollAuthority::Direct(_)))
+        })
+    }
+
+    pub(crate) fn admit_scroll_intent(&self) -> bool {
+        let Some(authority) = self.0.upgrade() else { return true; };
+        let mut authority = authority.borrow_mut();
+        if matches!(*authority, Some(TouchScrollAuthority::Direct(_))) {
+            return false;
+        }
+        *authority = None;
+        true
+    }
+
+    pub(crate) fn owns_kinetic_scroll(&self, press: TouchPressIdentity) -> bool {
+        self.0.upgrade().is_some_and(|authority| {
+            matches!(authority.borrow().as_ref(), Some(TouchScrollAuthority::Kinetic { source, owner })
+                if source.press == press && owner.is_live())
+        })
+    }
+
+    pub(crate) fn has_kinetic_scroll(&self) -> bool {
+        self.0.upgrade().is_some_and(|authority| {
+            matches!(authority.borrow().as_ref(), Some(TouchScrollAuthority::Kinetic { owner, .. })
+                if owner.is_live())
+        })
+    }
+
+    pub(crate) fn kinetic_scroll_mount(&self) -> Option<WidgetMountToken> {
+        let authority = self.0.upgrade()?;
+        let authority = authority.borrow();
+        match authority.as_ref() {
+            Some(TouchScrollAuthority::Kinetic { owner, .. }) if owner.is_live() => Some(owner.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn finish_kinetic_scroll(&self, press: TouchPressIdentity) {
+        if let Some(authority) = self.0.upgrade() {
+            let mut authority = authority.borrow_mut();
+            if matches!(authority.as_ref(), Some(TouchScrollAuthority::Kinetic { source, .. })
+                if source.press == press)
+            {
+                *authority = None;
+            }
+        }
     }
 
     pub(crate) fn same_domain(&self, other: &Self) -> bool {
@@ -3400,7 +3586,7 @@ pub struct InteractionDomainState {
     /// SPEC-HAL-038: Scroll capture owner (distinct from pointer capture).
     /// An absent touch source denotes the existing wheel routing authority.
     pub scroll_capture_owner: Option<TreeWidgetId>,
-    scroll_touch_source: Rc<Cell<Option<TouchScrollSource>>>,
+    scroll_touch_source: Rc<RefCell<Option<TouchScrollAuthority>>>,
     /// SPEC-HAL-176: Current keyboard authority mode for this domain.
     pub keyboard_mode: KeyboardAuthorityMode,
     /// SPEC-HAL-176: Timestamp of the most recent `KeyDown` consumed by
@@ -3434,13 +3620,43 @@ impl InteractionDomainState {
     }
 
     pub(crate) fn touch_scroll_source(&self) -> Option<TouchScrollSource> {
-        self.scroll_touch_source.get()
+        if let Some(TouchScrollAuthority::Direct(source)) = *self.scroll_touch_source.borrow() {
+            Some(source)
+        } else {
+            None
+        }
     }
 
     pub(crate) fn begin_touch_scroll(&mut self, owner: TreeWidgetId, source: TouchScrollSource) {
-        debug_assert!(self.scroll_touch_source.get().is_none());
+        debug_assert!(self.scroll_touch_source.borrow().is_none());
         self.scroll_capture_owner = Some(owner);
-        self.scroll_touch_source.set(Some(source));
+        self.scroll_touch_source.replace(Some(TouchScrollAuthority::Direct(source)));
+    }
+
+    pub(crate) fn admit_kinetic_scroll(&mut self, source: TouchScrollSource, owner: WidgetMountToken) {
+        if self.touch_scroll_source() != Some(source) || self.scroll_capture_owner != Some(owner.owner())
+            || !owner.is_live() || self.relative_pointer_authority.is_some()
+            || self.pointer_capture_manager.active_pointers().iter()
+                .any(|pointer| *pointer != source.press.pointer)
+        {
+            return;
+        }
+        self.scroll_capture_owner = None;
+        self.scroll_touch_source.replace(Some(TouchScrollAuthority::Kinetic { source, owner }));
+    }
+
+    pub(crate) fn kinetic_scroll_mount(&self) -> Option<WidgetMountToken> {
+        match self.scroll_touch_source.borrow().as_ref() {
+            Some(TouchScrollAuthority::Kinetic { owner, .. }) => Some(owner.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn interrupt_kinetic_scroll(&mut self) {
+        let mut authority = self.scroll_touch_source.borrow_mut();
+        if matches!(*authority, Some(TouchScrollAuthority::Kinetic { .. })) {
+            *authority = None;
+        }
     }
 
     pub(crate) fn end_touch_scroll(&mut self, pointer: PointerId) {
@@ -3460,7 +3676,7 @@ impl InteractionDomainState {
 
     pub(crate) fn clear_scroll_capture(&mut self) {
         self.scroll_capture_owner = None;
-        self.scroll_touch_source.set(None);
+        self.scroll_touch_source.replace(None);
     }
 
     pub(crate) fn new_for_domain(
@@ -3477,7 +3693,7 @@ impl InteractionDomainState {
             hovered_widget: None,
             drag_drop: DragDropState::new(),
             scroll_capture_owner: None,
-            scroll_touch_source: Rc::new(Cell::new(None)),
+            scroll_touch_source: Rc::new(RefCell::new(None)),
             keyboard_mode: KeyboardAuthorityMode::default(),
             swallow_text_at: None,
         }

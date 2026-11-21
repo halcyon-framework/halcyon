@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.264.2-beta"
+version = "0.265.0-beta"
 edition = "2024"
 
 [features]
@@ -45,7 +45,7 @@ glyphon = "0.10.0"
 wasm-bindgen = "=0.2.116"
 wasm-bindgen-futures = "=0.4.66"
 js-sys = "=0.3.93"
-web-sys = { version = "=0.3.93", features = ["console", "Window", "Document", "Element", "ClipboardEvent", "DataTransfer", "HtmlCanvasElement", "CssStyleDeclaration"] }
+web-sys = { version = "=0.3.93", features = ["console", "Window", "Document", "Element", "ClipboardEvent", "DataTransfer", "HtmlCanvasElement", "CssStyleDeclaration", "HtmlInputElement", "HtmlTextAreaElement", "InputEvent", "CompositionEvent", "KeyboardEvent", "PointerEvent", "VisualViewport", "DomRect", "FocusOptions"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 wgpu = { version = "=25.0.2", features = ["fragile-send-sync-non-atomic-wasm"] }

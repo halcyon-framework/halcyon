@@ -16,6 +16,16 @@ use winit::window::{Fullscreen, Window as WinitWindow, WindowAttributes};
 pub(crate) enum AppLoopEvent {
     Native(winit::event::Event<()>),
     #[cfg(target_arch = "wasm32")]
+    BrowserNative {
+        event: winit::event::Event<()>,
+        text: crate::platform::web::BrowserTextBridge,
+    },
+    #[cfg(target_arch = "wasm32")]
+    BrowserText {
+        text: crate::platform::web::BrowserTextBridge,
+        event: crate::platform::web::BrowserTextReport,
+    },
+    #[cfg(target_arch = "wasm32")]
     Paste { window: winit::window::WindowId, event: web_sys::ClipboardEvent },
 }
 

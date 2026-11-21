@@ -741,6 +741,24 @@ impl Slider {
             .unwrap_or(RectF::zero())
     }
 
+    fn set_touch_track_value(&mut self, cx: &mut EventContext, position: Point) {
+        if !self.aligned_body_has_travel() {
+            return;
+        }
+        if self.value_editing {
+            self.cancel_value_edit();
+        }
+        let value = match self.display_style {
+            TrackDisplayStyle::Track => self.x_to_value(position.x),
+            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.x_to_value_bar(position.x),
+            TrackDisplayStyle::Radial => {
+                self.angle_to_value(position.x, position.y, self.cached_track_length)
+            }
+        };
+        self.on_semantic_event(SliderEvent::SetValue(value));
+        cx.invalidate_paint();
+    }
+
     fn aligned_body_has_travel(&self) -> bool {
         self.aligned_parts().is_none_or(|p| {
             p.body.width
@@ -2031,6 +2049,58 @@ impl Widget for Slider {
     fn on_mount(&mut self) {
         self.hover_t.set(0.0);
         self.hover_anim.set(None);
+    }
+
+    fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
+        use crate::core::event::TouchTarget;
+        if self.state.disabled {
+            return None;
+        }
+        let position = hit.local_position;
+        if self.show_value && self.value_field_rect().contains(position) {
+            Some(TouchTarget::Editor)
+        } else if self.label_rect().is_some_and(|rect| rect.contains(position)) {
+            Some(TouchTarget::Control)
+        } else {
+            (self.aligned_body_has_travel()
+                && self.aligned_parts().is_none_or(|parts| parts.body.contains(position)))
+                .then_some(TouchTarget::Track)
+        }
+    }
+
+    fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
+        use crate::core::event::TouchTarget;
+        match tap.target {
+            TouchTarget::Editor if !self.value_editing => {
+                self.enter_value_edit(cx);
+                true
+            }
+            TouchTarget::Editor => cx.request_composite_edit(
+                CompositeEditOperation::PlaceTouchCaret { local_x: tap.local_position.x },
+                CompositeHostContinuation::Slider(CompositeSliderContinuation::Input),
+            ).is_ok(),
+            TouchTarget::Track => {
+                self.set_touch_track_value(cx, tap.local_position);
+                true
+            }
+            TouchTarget::Control => true,
+            _ => false,
+        }
+    }
+
+    fn gesture_surface(&self) -> &'static [crate::core::event::GestureKind] {
+        &[crate::core::event::GestureKind::Drag]
+    }
+
+    fn touch_drag_axis(&self, target: crate::core::event::TouchTarget) -> Option<crate::core::event::GestureAxis> {
+        use crate::core::event::GestureAxis;
+        (target == crate::core::event::TouchTarget::Track).then_some(
+            if self.display_style == TrackDisplayStyle::Radial { GestureAxis::Any } else { GestureAxis::Horizontal }
+        )
+    }
+
+    fn on_touch_drag_motion(&mut self, cx: &mut EventContext, motion: crate::core::event::TouchDragMotion) {
+        self.set_touch_track_value(cx, motion.local_position);
     }
 
     fn capture_eligible(&self) -> bool {

@@ -1249,6 +1249,41 @@ impl Widget for SpinBox {
         self.focus_anim.set(None);
     }
 
+    fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
+        use crate::core::event::TouchTarget;
+        if self.state.disabled || !(0.0..=self.layout_bounds.height).contains(&hit.local_position.y) {
+            return None;
+        }
+        self.hit_region(hit.local_position.x).map(|region| match region {
+            HitRegion::Increment => TouchTarget::Increment,
+            HitRegion::Decrement => TouchTarget::Decrement,
+            HitRegion::Value => TouchTarget::Editor,
+        })
+    }
+
+    fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
+        use crate::core::event::TouchTarget;
+        match tap.target {
+            TouchTarget::Editor => cx.request_composite_edit(
+                CompositeEditOperation::PlaceTouchCaret { local_x: tap.local_position.x },
+                CompositeHostContinuation::Spin(CompositeSpinContinuation::Input),
+            ).is_ok(),
+            TouchTarget::Increment | TouchTarget::Decrement => {
+                if self.editing {
+                    self.cancel_edit();
+                }
+                self.on_semantic_event(if tap.target == TouchTarget::Increment {
+                    SpinBoxEvent::Increment
+                } else {
+                    SpinBoxEvent::Decrement
+                });
+                cx.invalidate_paint();
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn capture_eligible(&self) -> bool {
         !self.state.disabled
     }

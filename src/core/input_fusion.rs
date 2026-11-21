@@ -567,6 +567,11 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
     }
 
     fn emit_touch(&mut self, event: FusedInputEvent, contact: &TouchContactState, position: Point) {
+        let time = match &event {
+            FusedInputEvent::TouchDown { time, .. } | FusedInputEvent::TouchMove { time, .. }
+            | FusedInputEvent::TouchUp { time, .. } | FusedInputEvent::TouchCancel { time, .. } => *time,
+            _ => unreachable!("only native touch samples use this envelope"),
+        };
         let motion = contact.press.as_ref().map(|press| QualifiedTouchMotion {
             press: press.touch_identity(),
             native_contact: contact.native_contact,
@@ -574,6 +579,9 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
             previous: contact.pos,
             position,
             first_contact: contact.first_contact,
+            origin_time: contact.origin_time,
+            previous_time: contact.time,
+            time,
         });
         self.push(SessionQualifiedInput::emitted_touch(
             event,
@@ -594,6 +602,8 @@ struct TouchContactState {
     native_contact: u64,
     first_contact: bool,
     pos: Point,
+    origin_time: Instant,
+    time: Instant,
     press: Option<Rc<PhysicalGesturePress>>,
 }
 
@@ -1030,8 +1040,12 @@ impl InputFusion {
         out: &mut impl FusionOutput,
     ) {
         let key = (window_id, contact_id);
+        let finite_position = pos.x.is_finite() && pos.y.is_finite();
         match phase {
             TouchPhase::Started => {
+                if !finite_position || self.touch_contacts.get(&key).is_some_and(|c| time < c.time) {
+                    return;
+                }
                 if let Some(previous) = self.touch_contacts.remove(&key) {
                     let previous_pos = previous.pos;
                     Self::emit_touch_cancel(window_id, time, previous, previous_pos, out);
@@ -1060,6 +1074,8 @@ impl InputFusion {
                         .keys()
                         .any(|(window, _)| *window == window_id),
                     pos,
+                    origin_time: time,
+                    time,
                     press,
                 };
                 out.emit_touch(
@@ -1080,6 +1096,9 @@ impl InputFusion {
                 let Some(contact) = self.touch_contacts.get_mut(&key) else {
                     return;
                 };
+                if time < contact.time || !finite_position {
+                    return;
+                }
                 let delta = (pos.x - contact.pos.x, pos.y - contact.pos.y);
                 let mut buttons = PointerButtonsState::new();
                 buttons.set(PointerButton::Primary, true);
@@ -1096,13 +1115,20 @@ impl InputFusion {
                     pos,
                 );
                 contact.pos = pos;
+                contact.time = time;
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 let Some(contact) = self.touch_contacts.remove(&key) else {
                     return;
                 };
-                if phase == TouchPhase::Cancelled {
-                    Self::emit_touch_cancel(window_id, time, contact, pos, out);
+                if phase == TouchPhase::Cancelled || time < contact.time || !finite_position {
+                    let last_time = contact.time;
+                    let last_position = contact.pos;
+                    Self::emit_touch_cancel(
+                        window_id, time.max(last_time), contact,
+                        if phase == TouchPhase::Cancelled && finite_position { pos } else { last_position },
+                        out,
+                    );
                 } else {
                     out.emit_touch(
                         FusedInputEvent::TouchUp {

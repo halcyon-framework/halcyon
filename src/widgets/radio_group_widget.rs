@@ -663,6 +663,28 @@ impl Widget for RadioGroup {
         !self.state.disabled && !self.members.is_empty()
     }
 
+    fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
+        if self.state.disabled {
+            return None;
+        }
+        self.hit_test_member(
+            (hit.local_position.x, hit.local_position.y),
+            RectF::new(0.0, 0.0, self.layout_bounds.width, self.layout_bounds.height),
+        )
+        .map(|id| crate::core::event::TouchTarget::Item(u64::from(id.0)))
+    }
+
+    fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
+        let crate::core::event::TouchTarget::Item(member) = tap.target else {
+            return false;
+        };
+        let id = RadioId(member as u32);
+        self.on_semantic_event(RadioGroupEvent::FocusGain(id));
+        self.on_semantic_event(RadioGroupEvent::Activate(id));
+        cx.invalidate_paint();
+        true
+    }
+
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         // Activate the focused member
         if let Some(focused) = self.state.focused {

@@ -24,7 +24,7 @@ use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::layout_transition::InterpolatedVisualRects;
 use halcyon::core::math::{Point, RectF, Size};
 use halcyon::core::paint::Color;
-use halcyon::core::rect_authority::LayoutAuthorityGuard;
+use halcyon::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard, UpdateAuthorityGuard};
 use halcyon::core::scene::{SceneBuilder, SceneNode};
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -35,7 +35,7 @@ use halcyon::runtime::binding_registry::BindingRegistry;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 struct TouchButtonFixture {
     tree: WidgetTree,
@@ -156,9 +156,15 @@ impl TouchButtonFixture {
         phase: halcyon::core::event::TouchPhase,
         pos: Point,
     ) -> Option<PointerId> {
+        self.touch_at(contact_id, phase, pos, Instant::now())
+    }
+
+    fn touch_at(
+        &mut self, contact_id: u64, phase: TouchPhase, pos: Point, time: Instant,
+    ) -> Option<PointerId> {
         self.input(RawInputEvent::Touch {
             window_id: self.window,
-            time: Instant::now(),
+            time,
             contact_id,
             phase,
             pos,
@@ -171,6 +177,12 @@ impl TouchButtonFixture {
             | FusedInputEvent::TouchCancel { pointer_id, .. } => Some(*pointer_id),
             _ => None,
         })
+    }
+
+    fn advance_kinetic_scroll(&mut self, now: Instant) -> bool {
+        let frame = self.ticker.begin_frame_at(now);
+        let _update = UpdateAuthorityGuard::enter();
+        self.tree.advance_kinetic_scroll_for_frame(&frame)
     }
 }
 
@@ -377,7 +389,9 @@ impl TouchButtonFixture {
         halcyon::core::scene::SceneGraph,
         Vec<halcyon::core::widget_tree::OverlayHitRegion>,
     ) {
-        let (scene, hits) = halcyon::core::app::paint_tree(
+        let (scene, hits) = {
+            let _paint = PaintAuthorityGuard::enter();
+            halcyon::core::app::paint_tree(
             &self.tree,
             self.tree.root().unwrap(),
             &Theme::dark(),
@@ -392,7 +406,8 @@ impl TouchButtonFixture {
             None,
             self.domain.focus_manager.focused(),
             self.domain.keyboard_mode,
-        );
+            )
+        };
         self.tree.set_overlay_hit_regions(hits.clone());
         (scene, hits)
     }
@@ -406,6 +421,244 @@ fn has_scroll_node(nodes: &[SceneNode], offset: (f32, f32)) -> bool {
         SceneNode::Clip(clip) => has_scroll_node(&clip.children, offset),
         _ => false,
     })
+}
+
+#[test]
+fn hal397_tap_and_pan_share_one_original_session_across_controls() {
+    use halcyon::widgets::{
+        checkbox::Checkbox, combo_box::ComboBox, radio_group::RadioId,
+        radio_group_widget::{RadioGroup, RadioGroupId}, slider::Slider, spin_box::SpinBox,
+        switch::Switch, text_area::TextArea, text_field::TextField,
+    };
+
+    for (width, dpr) in [(320.0, 2.0), (390.0, 3.0)] {
+        let viewport = Size::new(width, 170.0);
+        let controls: Vec<Box<dyn Widget>> = vec![
+            Box::new(TextField::new().with_text("é already here")),
+            Box::new(TextArea::new().with_text("One\nTwo")),
+            Box::new(ComboBox::simple(vec!["A".into(), "B".into()])),
+            Box::new(Checkbox::new().with_label("Consent")),
+            Box::new(Switch::new().with_label("Choice")),
+            Box::new(RadioGroup::with_labeled_options(RadioGroupId(1), &[(RadioId(1), "Choice")])),
+            Box::new(SpinBox::new().with_value(5)),
+            Box::new(Slider::new(0.0, 1.0).with_value(0.5)),
+        ];
+        for (index, control) in controls.into_iter().enumerate() {
+            let (mut fixture, content) =
+                TouchButtonFixture::scrollable(viewport, Size::new(width, 800.0), false);
+            fixture.text.set_scale(dpr);
+            let node = fixture.push_content_child(content, RectF::new(20.0, 78.0, 190.0, 42.0), control);
+            fixture.layout(viewport);
+            fixture.render(dpr);
+            let root = fixture.root;
+            let owner = fixture.owner(node);
+            let point = Point::new(28.0, 92.0);
+            let pointer = fixture.touch(1, TouchPhase::Started, point).unwrap();
+            assert_eq!(fixture.captured(pointer), None, "control {index}");
+            assert_eq!(fixture.domain.focus_manager.focused(), None);
+
+            fixture.touch(1, TouchPhase::Moved, Point::new(point.x, point.y - 4.0));
+            assert_eq!(fixture.captured(pointer), Some(fixture.owner(root)));
+            fixture.touch(1, TouchPhase::Ended, Point::new(point.x, point.y - 4.0));
+            assert_eq!(fixture.domain.focus_manager.focused(), None);
+            assert!(has_scroll_node(&fixture.render(dpr).0.root, (0.0, 4.0)));
+            fixture.area_mut(root).scroll_to(0.0, 0.0);
+            fixture.layout(viewport);
+
+            let pointer = fixture.touch(2, TouchPhase::Started, point).unwrap();
+            assert_eq!(fixture.captured(pointer), None);
+            fixture.touch(2, TouchPhase::Ended, point);
+            assert_eq!(fixture.captured(pointer), None);
+            assert_eq!(fixture.domain.focus_manager.focused(), Some(owner), "control {index}");
+            let widget = fixture.tree.node(node).unwrap().widget();
+            match index {
+                0 | 1 => assert_eq!(fixture.domain.keyboard_mode, KeyboardAuthorityMode::Capture),
+                2 => assert!(widget.wants_scroll()),
+                3 => assert!(widget.as_any().downcast_ref::<Checkbox>().unwrap().is_checked()),
+                4 => assert!(widget.as_any().downcast_ref::<Switch>().unwrap().is_on()),
+                5 => assert_eq!(widget.as_any().downcast_ref::<RadioGroup>().unwrap().selected(), Some(RadioId(1))),
+                6 => assert_eq!(widget.as_any().downcast_ref::<SpinBox>().unwrap().value(), 4),
+                7 => assert!(widget.as_any().downcast_ref::<Slider>().unwrap().value() < 0.5),
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+#[test]
+fn hal397_slider_drag_wins_on_its_declared_axis_and_cancelled_tap_is_inert() {
+    use halcyon::widgets::{checkbox::Checkbox, slider::Slider};
+
+    let viewport = Size::new(390.0, 200.0);
+    let (mut fixture, content) =
+        TouchButtonFixture::scrollable(viewport, Size::new(viewport.width, 800.0), false);
+    let slider = fixture.push_content_child(
+        content, RectF::new(20.0, 80.0, 200.0, 32.0), Box::new(Slider::new(0.0, 1.0)),
+    );
+    let checkbox = fixture.push_content_child(
+        content, RectF::new(20.0, 128.0, 160.0, 32.0), Box::new(Checkbox::new()),
+    );
+    fixture.layout(viewport);
+    fixture.render(1.0);
+    let position = Point::new(30.0, 90.0);
+    let pointer = fixture.touch(1, TouchPhase::Started, position).unwrap();
+    assert_eq!(fixture.captured(pointer), None);
+    fixture.touch(1, TouchPhase::Moved, Point::new(170.0, 90.0));
+    assert_eq!(fixture.captured(pointer), Some(fixture.owner(slider)));
+    assert_eq!(fixture.domain.gesture_registry.committed_candidate(pointer).unwrap().kind, GestureKind::Drag);
+    fixture.touch(1, TouchPhase::Ended, Point::new(180.0, 90.0));
+    assert_eq!(fixture.captured(pointer), None);
+    assert_eq!(fixture.area(fixture.root).visual_scroll_y(), 0.0);
+    assert!(
+        fixture.tree.node(slider).unwrap().widget().as_any()
+            .downcast_ref::<Slider>().unwrap().value() > 0.5
+    );
+
+    let position = Point::new(25.0, 140.0);
+    fixture.touch(2, TouchPhase::Started, position);
+    fixture.touch(2, TouchPhase::Cancelled, position);
+    fixture.touch(2, TouchPhase::Ended, position);
+    assert!(
+        !fixture.tree.node(checkbox).unwrap().widget().as_any()
+            .downcast_ref::<Checkbox>().unwrap().is_checked()
+    );
+}
+
+#[test]
+fn hal399_routed_flick_uses_the_final_up_and_the_same_curve_at_every_frame_rate() {
+    use TouchPhase::*;
+    let viewport = Size::new(390.0, 190.0);
+    let samples: Vec<Vec<f64>> = [30.0, 60.0, 120.0].into_iter()
+        .map(|rate| (1..=(rate * 0.5) as usize).map(|tick| tick as f64 / rate).collect())
+        .chain([vec![0.014, 0.033, 0.061, 0.173, 0.286, 0.391, 0.5]])
+        .collect();
+    for times in samples {
+        let (mut f, _) = TouchButtonFixture::scrollable(
+            viewport, Size::new(viewport.width, 1500.0), false,
+        );
+        let start = Instant::now();
+        let released_at = start + Duration::from_millis(25);
+        let pointer = f.touch_at(1, Started, Point::new(28.0, 54.0), start).unwrap();
+        assert_eq!(f.captured(pointer), Some(f.owner(f.buttons[0])));
+        f.touch_at(1, Moved, Point::new(28.0, 24.0), start + Duration::from_millis(20));
+        assert_eq!(f.area(f.root).visual_scroll_y(), 30.0);
+        f.touch_at(1, Ended, Point::new(28.0, 14.0), released_at);
+        assert_eq!(f.area(f.root).visual_scroll_y(), 40.0);
+        assert_eq!(f.captured(pointer), None);
+        assert_eq!(f.clicks[0].get(), 0);
+        for elapsed in times {
+            assert!(f.advance_kinetic_scroll(released_at + Duration::from_secs_f64(elapsed)));
+            let expected = 40.0 + 400.0 * (1.0 - (-4.0 * elapsed).exp());
+            assert!((f.area(f.root).visual_scroll_y() - expected as f32).abs() < 0.002);
+        }
+        assert!(!f.advance_kinetic_scroll(released_at + Duration::from_secs(2)));
+        assert_eq!(f.area(f.root).visual_scroll_y(), 440.0);
+        assert!(has_scroll_node(&f.render(2.0).0.root, (0.0, 440.0)));
+        assert!(!f.advance_kinetic_scroll(released_at + Duration::from_secs(3)));
+        assert_eq!(f.area(f.root).visual_scroll_y(), 440.0);
+    }
+}
+
+#[test]
+fn hal399_admitted_touch_wheel_and_programmatic_intents_interrupt_without_rewind() {
+    use TouchPhase::*;
+    let viewport = Size::new(320.0, 190.0);
+    let (mut f, _) = TouchButtonFixture::scrollable(
+        viewport, Size::new(viewport.width, 1500.0), false,
+    );
+    let origin = Point::new(15.0, 135.0);
+    let end = Point::new(15.0, 95.0);
+    let start = Instant::now();
+    for (index, interruption) in ["touch", "wheel", "jump", "reveal"].into_iter().enumerate() {
+        let root = f.root;
+        f.area_mut(root).jump_to_y(0.0);
+        f.layout(viewport);
+        let down = start + Duration::from_secs(index as u64 + 1);
+        let released = down + Duration::from_millis(30);
+        f.touch_at(3, Started, origin, down);
+        f.touch_at(3, Moved, end, down + Duration::from_millis(20));
+        f.touch_at(3, Ended, end, released);
+        assert!(f.advance_kinetic_scroll(released + Duration::from_millis(70)));
+        let before = f.area(root).visual_scroll_y();
+        match interruption {
+            "touch" => {
+                f.touch_at(4, Started, origin, released + Duration::from_millis(80));
+                f.touch_at(4, Cancelled, origin, released + Duration::from_millis(90));
+            }
+            "wheel" => f.wheel(origin, -22.0),
+            "jump" => f.area_mut(root).jump_to_y(220.0),
+            "reveal" => f.area_mut(root).resolve_reveal_rect(
+                RectF::new(0.0, 330.0, 25.0, 20.0),
+                halcyon::core::event::ScrollAlign::Start,
+            ),
+            _ => unreachable!(),
+        }
+        assert!(!f.advance_kinetic_scroll(released + Duration::from_millis(300)));
+        assert_eq!(f.area(root).visual_scroll_y(), if interruption == "jump" { 220.0 } else { before });
+        match interruption {
+            "wheel" => assert_eq!(f.area(root).target_scroll_y(), before + 22.0),
+            "reveal" => assert_eq!(f.area(root).target_scroll_y(), 330.0),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn hal399_slow_stale_cancelled_and_out_of_order_samples_do_not_invent_velocity() {
+    use TouchPhase::*;
+    let viewport = Size::new(320.0, 180.0);
+    let (mut f, _) = TouchButtonFixture::scrollable(
+        viewport, Size::new(viewport.width, 1400.0), false,
+    );
+    let start = Instant::now();
+    for (index, (dy, movement_ms, release_ms, terminal, expected)) in [
+        (5.0, 80, 80, Ended, 5.0),
+        (60.0, 20, 121, Ended, 60.0),
+        (60.0, 20, 30, Cancelled, 0.0),
+    ].into_iter().enumerate() {
+        let root = f.root;
+        f.area_mut(root).jump_to_y(0.0);
+        f.layout(viewport);
+        let down = start + Duration::from_secs(index as u64 + 1);
+        let position = Point::new(18.0, 130.0);
+        let moved = Point::new(position.x, position.y - dy);
+        f.touch_at(5, Started, position, down);
+        f.touch_at(5, Moved, moved, down + Duration::from_millis(movement_ms));
+        assert!(f.touch_at(5, Moved, Point::new(18.0, 0.0), down).is_none());
+        assert!(f.touch_at(5, Moved, Point::new(18.0, f32::NAN), down + Duration::from_millis(movement_ms)).is_none());
+        let release = down + Duration::from_millis(release_ms);
+        f.touch_at(5, terminal, moved, release);
+        assert!(!f.advance_kinetic_scroll(release + Duration::from_millis(500)));
+        assert_eq!(f.area(root).visual_scroll_y(), expected);
+    }
+}
+
+#[test]
+fn hal399_horizontal_flick_caps_velocity_and_stops_at_the_new_bound() {
+    use TouchPhase::*;
+    let viewport = Size::new(320.0, 180.0);
+    let (mut f, content) = TouchButtonFixture::scrollable(
+        viewport, Size::new(1200.0, 950.0), true,
+    );
+    let start = Instant::now();
+    let released = start + Duration::from_millis(11);
+    f.touch_at(3, Started, Point::new(125.0, 120.0), start);
+    f.touch_at(3, Moved, Point::new(25.0, 120.0), start + Duration::from_millis(10));
+    f.touch_at(3, Ended, Point::new(25.0, 120.0), released);
+    assert_eq!(f.area(f.root).target_scroll_x(), 100.0);
+    assert!(f.advance_kinetic_scroll(released + Duration::from_millis(100)));
+    let expected = 100.0 + 1000.0 * (1.0 - (-0.4_f32).exp());
+    assert!((f.area(f.root).target_scroll_x() - expected).abs() < 0.002);
+    assert_eq!(f.area(f.root).visual_scroll_y(), 0.0);
+    f.tree.node_mut(content).unwrap().widget_mut().as_any_mut()
+        .downcast_mut::<TouchScrollContent>().unwrap().extent.width = 520.0;
+    f.tree.mark_layout_dirty(content);
+    f.layout(viewport);
+    let bound = f.area(f.root).scroll_container().unwrap().max_scroll().0;
+    assert_eq!(bound, 210.0); // Opposing vertical rail occludes 10 logical pixels.
+    assert!(!f.advance_kinetic_scroll(released + Duration::from_millis(200)));
+    assert_eq!(f.area(f.root).target_scroll_x(), bound);
+    assert!(has_scroll_node(&f.render(3.0).0.root, (bound, 0.0)));
 }
 
 #[test]
