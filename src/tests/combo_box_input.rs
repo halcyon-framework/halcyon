@@ -1,22 +1,32 @@
+use crate::core::app::RetainedSceneTestHarness;
 use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, TextInputEvent,
+    FusedInputEvent, InteractionDomains, KeyCode, KeyboardAuthorityMode, Modifiers,
+    PhysicalKeyCode, WindowId,
 };
+use crate::core::event_router::EventRouter;
+use crate::core::icon::IconRegistry;
 use crate::core::layout::Constraints;
 use crate::core::math::Size;
 use crate::core::theme::Theme;
-use crate::core::widget::{EventContext, LayoutContext, Widget};
-use crate::core::widget_tree::WidgetTree;
+use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::model::default_selection_resolver::DefaultSelectionResolver;
 use crate::model::search_projection_harness::SearchProjectionHarness;
 use crate::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::utils::id::TreeWidgetId;
-use crate::widgets::ComboBox;
+use crate::runtime::actions::ActionId;
+use crate::runtime::binding_registry::BindingRegistry;
+use crate::widgets::{ComboBox, flex::Flex, text_field::TextField};
+use web_time::Instant;
 
 struct Harness {
-    combo: ComboBox,
     tree: WidgetTree,
+    root: NodeId,
+    combo_node: NodeId,
     text_engine: FontManagerTextEngine,
+    frame: RetainedSceneTestHarness,
+    router: EventRouter,
+    domains: InteractionDomains,
+    bindings: BindingRegistry,
 }
 
 impl Harness {
@@ -32,66 +42,112 @@ impl Harness {
         if projection {
             combo.set_search_harness(SearchProjectionHarness::new(&options));
         }
+
         let mut tree = WidgetTree::new();
-        let mut text_engine = FontManagerTextEngine::new();
-        let theme = Theme::light();
-        combo.layout(
-            &mut LayoutContext::new(&mut tree, &mut text_engine, &theme),
-            Constraints::tight(Size::new(240.0, 28.0)),
-            &[],
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let combo_node = tree.add_child(root, Box::new(combo), None, 0);
+        let owner = tree.node(combo_node).unwrap().id;
+        let children = tree.children(combo_node);
+        assert_eq!(children.len(), 1, "ComboBox must mount its TextField");
+        assert!(
+            tree.node(children[0]).unwrap().widget.as_any().is::<TextField>(),
+            "the mounted child must be the actual editor"
         );
-        let mut cx = event_context(&mut tree, &mut text_engine);
-        combo.on_focus(&mut cx);
-        combo.on_capture_enter(&mut cx);
+
+        let mut text_engine = FontManagerTextEngine::new();
+        let mut frame = RetainedSceneTestHarness::new();
+        let mut domains = InteractionDomains::new();
+        frame.frame_with_appearance(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(240.0, 180.0)),
+            &Theme::light(),
+            &mut text_engine,
+            &IconRegistry::new(&[]),
+            &domains,
+            WindowId::PRIMARY,
+        );
+
+        let mut router = EventRouter::new();
+        let domain = domains.primary_state_mut();
+        router.request_focus_for_widget(&mut tree, owner, domain);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::ENTER_WIDGET,
+            Some(root),
+            domain,
+            &mut text_engine,
+            Some(frame.animation_context()),
+        ));
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+
         Self {
-            combo,
             tree,
+            root,
+            combo_node,
             text_engine,
+            frame,
+            router,
+            domains,
+            bindings: BindingRegistry::new(),
         }
     }
 
-    fn dispatch(&mut self, event: Event) {
-        let mut cx = event_context(&mut self.tree, &mut self.text_engine);
-        assert!(self.combo.handle_event(&mut cx, &event, EventPhase::Target));
+    fn combo(&self) -> &ComboBox {
+        self.tree
+            .node(self.combo_node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ComboBox>()
+            .unwrap()
+    }
+
+    fn combo_mut(&mut self) -> &mut ComboBox {
+        self.tree
+            .node_mut(self.combo_node)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ComboBox>()
+            .unwrap()
+    }
+
+    fn dispatch(&mut self, event: FusedInputEvent) {
+        self.router.route_input_event(
+            &mut self.tree,
+            event,
+            Some(self.root),
+            &mut self.text_engine,
+            Some(self.frame.animation_context()),
+            self.domains.primary_state_mut(),
+            &mut self.bindings,
+        );
     }
 
     fn text(&mut self, text: &str) {
         for character in text.chars() {
-            self.dispatch(Event::Text(TextInputEvent {
+            self.dispatch(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
                 text: character.to_string(),
                 modifiers: Modifiers::default(),
-            }));
+            });
         }
     }
 
-    fn key(&mut self, key_code: KeyCode) {
-        self.dispatch(Event::Key(KeyEvent {
+    fn key(&mut self, key_code: KeyCode, physical_key: PhysicalKeyCode) {
+        self.dispatch(FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
             key_code,
-
-            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
-            is_down: true,
-            is_repeat: false,
+            physical_key,
+            reservation: None,
             modifiers: Modifiers::default(),
-            text: None,
-        }));
+            repeat: false,
+        });
     }
-}
-
-fn event_context<'a>(
-    tree: &mut WidgetTree,
-    text_engine: &'a mut FontManagerTextEngine,
-) -> EventContext<'a> {
-    EventContext::new(
-        TreeWidgetId::from_raw(1),
-        tree as *mut WidgetTree,
-        100,
-        std::ptr::null_mut(),
-        Some(text_engine),
-        None,
-        false,
-        false,
-        KeyboardAuthorityMode::Capture,
-    )
 }
 
 #[test]
@@ -100,65 +156,65 @@ fn combo_box_text_input_updates_search_and_completion_without_leaving_typing() {
         let mut harness = Harness::new(&["other", "jki-node"], true, projection);
 
         harness.text("j");
-        assert_eq!(harness.combo.input_text(), "j");
-        assert_eq!(harness.combo.test_highlighted_label(), Some("jki-node"));
-        assert_eq!(harness.combo.test_ghost_completion(), Some("ki-node"));
+        assert_eq!(harness.combo().input_text(), "j");
+        assert_eq!(harness.combo().test_highlighted_label(), Some("jki-node"));
+        assert_eq!(harness.combo().test_ghost_completion(), Some("ki-node"));
 
         harness.text("ki");
-        assert_eq!(harness.combo.input_text(), "jki");
-        assert_eq!(harness.combo.test_ghost_completion(), Some("-node"));
-        assert_eq!(harness.combo.take_committed(), None);
+        assert_eq!(harness.combo().input_text(), "jki");
+        assert_eq!(harness.combo().test_ghost_completion(), Some("-node"));
+        assert_eq!(harness.combo_mut().take_committed(), None);
 
-        harness.key(KeyCode::Enter);
+        harness.key(KeyCode::Enter, PhysicalKeyCode::Enter);
         assert_eq!(
-            harness.combo.take_committed(),
+            harness.combo_mut().take_committed(),
             None,
             "a search hint must not turn strict InputConfirm into Selection"
         );
-        assert_eq!(harness.combo.input_text(), "jki");
+        assert_eq!(harness.combo().input_text(), "jki");
     }
 }
 
 #[test]
 fn combo_box_option_list_jki_navigates_and_commits_without_typing() {
     let mut harness = Harness::new(&["Alpha", "Beta"], false, false);
-    harness.key(KeyCode::Down);
-    assert_eq!(harness.combo.test_highlighted_label(), Some("Alpha"));
+    harness.key(KeyCode::Down, PhysicalKeyCode::ArrowDown);
+    assert_eq!(harness.combo().test_highlighted_label(), Some("Alpha"));
 
     harness.text("j");
-    assert_eq!(harness.combo.test_highlighted_label(), Some("Beta"));
+    assert_eq!(harness.combo().test_highlighted_label(), Some("Beta"));
     harness.text("k");
-    assert_eq!(harness.combo.test_highlighted_label(), Some("Alpha"));
-    assert_eq!(harness.combo.input_text(), "");
+    assert_eq!(harness.combo().test_highlighted_label(), Some("Alpha"));
+    assert_eq!(harness.combo().input_text(), "");
 
     harness.text("i");
     assert_eq!(
-        harness.combo.take_committed(),
+        harness.combo_mut().take_committed(),
         Some(CommittedValue::ExistingOption(OptionId::from_raw(0)))
     );
-    assert_eq!(harness.combo.input_text(), "Alpha");
+    assert_eq!(harness.combo().input_text(), "Alpha");
 }
 
 #[test]
 fn combo_box_typing_after_list_navigation_restores_text_input_zone() {
     let mut harness = Harness::new(&["other", "local-jki"], true, true);
-    harness.key(KeyCode::Down);
-    assert_eq!(harness.combo.test_highlighted_label(), Some("other"));
+    harness.key(KeyCode::Down, PhysicalKeyCode::ArrowDown);
+    assert_eq!(harness.combo().test_highlighted_label(), Some("other"));
 
     harness.text("local-jki");
-    assert_eq!(harness.combo.input_text(), "local-jki");
-    assert_eq!(harness.combo.test_highlighted_label(), Some("local-jki"));
-    assert_eq!(harness.combo.take_committed(), None);
+    assert_eq!(harness.combo().input_text(), "local-jki");
+    assert_eq!(harness.combo().test_highlighted_label(), Some("local-jki"));
+    assert_eq!(harness.combo_mut().take_committed(), None);
 }
 
 #[test]
 fn combo_box_loading_keeps_text_editing_without_local_search() {
     let mut harness = Harness::new(&["jki-node"], true, true);
-    harness.combo.set_loading(true);
+    harness.combo_mut().set_loading(true);
 
     harness.text("jki");
-    assert_eq!(harness.combo.input_text(), "jki");
-    assert_eq!(harness.combo.test_highlighted_label(), None);
-    assert_eq!(harness.combo.test_ghost_completion(), None);
-    assert_eq!(harness.combo.take_committed(), None);
+    assert_eq!(harness.combo().input_text(), "jki");
+    assert_eq!(harness.combo().test_highlighted_label(), None);
+    assert_eq!(harness.combo().test_ghost_completion(), None);
+    assert_eq!(harness.combo_mut().take_committed(), None);
 }

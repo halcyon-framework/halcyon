@@ -1149,9 +1149,6 @@ impl ComboBox {
         match continuation {
             CompositeComboContinuation::Input { search } => {
                 if reply.handled && search {
-                    if self.popup_open.get() {
-                        self.focus_zone = PopupFocusZone::TextInput;
-                    }
                     self.handle_search_intent(SearchIntent {
                         query: self.text_field.text().to_owned(),
                         origin: SearchIntentOrigin::KeyAction,
@@ -1583,7 +1580,6 @@ impl ComboBox {
         }
         if let Some(ref harness) = self.search_harness {
             let output = harness.query(&intent.query, self.match_mode);
-            let has_hint = self.type_to_search && output.highlight_hint.is_some();
             let snapshot = OptionSnapshot {
                 items: output.items,
                 match_ranges: output.match_ranges,
@@ -1596,17 +1592,11 @@ impl ComboBox {
                 max_visible_rows: output.max_visible_rows,
             };
             self.replace_snapshot(snapshot);
-            if has_hint {
-                self.focus_zone = PopupFocusZone::OptionList;
-            }
         } else if self.type_to_search {
             self.highlighted_id = self
                 .prefix_preview
                 .first_highlight(&self.snapshot.items, &intent.query);
             self.highlight_from_hover = false;
-            if self.highlighted_id.is_some() {
-                self.focus_zone = PopupFocusZone::OptionList;
-            }
         }
 
         // Zero results: collapse popup unconditionally. Input background is the sole signal.
@@ -2069,6 +2059,11 @@ impl ComboBox {
             .iter()
             .find(|(id, _)| *id == highlighted_id)
             .map(|(_, label)| label.as_str())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_ghost_completion(&self) -> Option<&str> {
+        self.ghost_completion.as_deref()
     }
 
     #[cfg(test)]
@@ -3267,36 +3262,23 @@ impl Widget for ComboBox {
                     return previous != (self.highlighted_id, self.popup_scroll_row);
                 }
 
-                // When browsing popup options, translate hjkl to navigation.
-                // When typing in the text field, pass through as text.
-                if self.popup_open.get() {
+                // These shortcuts belong to popup browsing (HAL-328 §11.5).
+                if self.popup_open.get() && matches!(self.focus_zone, PopupFocusZone::OptionList) {
                     match te.text.as_str() {
                         "j" => {
                             self.highlight_next();
                             self.ensure_highlight_visible(cx);
-                            self.focus_zone = PopupFocusZone::OptionList;
                             cx.request_continuous_frames();
                             return true;
                         }
                         "k" => {
                             self.highlight_prev();
                             self.ensure_highlight_visible(cx);
-                            self.focus_zone = PopupFocusZone::OptionList;
                             cx.request_continuous_frames();
                             return true;
                         }
-                        // SPEC-HAL-176 + SPEC-HAL-328: `i` in Capture mode
-                        // with popup open commits the highlighted option,
-                        // mirroring Enter and matching the framework's
-                        // Navigation-mode `i → Enter` translation. Without
-                        // this arm, plain `i` falls through to TextField and
-                        // gets typed as a character into the input.
                         "i" => {
-                            let source = match self.focus_zone {
-                                PopupFocusZone::TextInput => CommitSource::InputConfirm,
-                                PopupFocusZone::OptionList => CommitSource::Selection,
-                            };
-                            self.attempt_commit(source, cx);
+                            self.attempt_commit(CommitSource::Selection, cx);
                             return true;
                         }
                         _ => {}
@@ -3307,8 +3289,18 @@ impl Widget for ComboBox {
                     return true;
                 }
 
-                // Default: forward to TextField for text input
-                self.forward_text(cx, false)
+                let typing = !te.text.is_empty()
+                    && !te.modifiers.ctrl
+                    && !te.modifiers.alt
+                    && !te.modifiers.meta;
+                if typing {
+                    // Restore editing eligibility before the engine delegates this input.
+                    self.focus_zone = PopupFocusZone::TextInput;
+                }
+                self.forward_text(
+                    cx,
+                    typing && (self.type_to_search || self.search_harness.is_some()),
+                )
             }
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
@@ -5426,7 +5418,6 @@ mod text_z_order_tests {
         assert!(combo!().popup_open.get());
         assert!(combo!().search_harness.is_none());
 
-        // Ordinary TextInput edits the child. The existing Backspace leg emits a search intent.
         let prefix = "i\u{0307}";
         route!(text("i\u{0307}x"));
         route!(backspace());
@@ -5493,7 +5484,7 @@ mod text_z_order_tests {
         assert_eq!(
             calls.borrow().as_slice(),
             &[ResolveCall {
-                source: CommitSource::Selection,
+                source: CommitSource::InputConfirm,
                 text: Some(prefix.into()),
                 highlighted: Some(first),
                 options: replacement

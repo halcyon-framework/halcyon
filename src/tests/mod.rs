@@ -113,6 +113,7 @@ mod authority_projection;
 mod binding_registry;
 mod button_4e_sdf_prototype;
 mod checkbox;
+mod combo_box_input;
 mod console_retained_scroll;
 mod custom_render_pass;
 mod custom_render_preparation;
