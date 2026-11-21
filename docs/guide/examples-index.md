@@ -231,10 +231,11 @@ Method and honesty rules:
   ListView: 4 columns (Severity pinned), SeverityPainter, selection,
   Ctrl+C structured copy, 200 entries across 6 levels (`:1-11`). APIs:
   EventLog, EventLogConfig, EventLogEntry, EventLogLevel.
-- `shaping.rs` (172 ln; SPEC-HAL-065; headless) — rustybuzz shaping
-  validation with Noto fonts; CLI arg selects
-  arabic/hebrew/devanagari/latin (`:1-14`). APIs: TextShaper,
-  ShapedCluster, TextDirection.
+- `shaping.rs` (177 ln; SPEC-HAL-050; headless) — shapes four samples per
+  mode with the bundled Noto fonts. Run from the workspace root.
+  Select `arabic` (default), `hebrew`, `devanagari`, or `latin` after `--`.
+  Empty output or glyph ID zero yields exit status 1.
+  Uses TextShaper, ShapedCluster, and TextDirection.
 - `text_area.rs` (172 ln; SPEC-HAL-108/018; A/S) — multi-line editing,
   vertical scrolling, cross-line selection (`:1-3`). APIs: TextArea.
 - `text_field.rs` (109 ln; SPEC-HAL-101/018; A/S) — caret timing via

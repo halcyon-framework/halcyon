@@ -1,9 +1,9 @@
-//! SPEC-HAL-065: Complex Text Shaping Validation
+//! SPEC-HAL-050 native-script shaping validation
 //!
-//! Validates rustybuzz shaping with Unicode-complete Noto fonts.
+//! Checks the shipped samples with the local Noto font fixtures.
 //!
 //! Usage:
-//!   cargo run --example shaping [font]
+//!   cargo run --example shaping -- [font]
 //!
 //! Font options:
 //!   arabic     - NotoSansArabic-Regular.ttf (default)
@@ -11,12 +11,13 @@
 //!   devanagari - NotoSansDevanagari-Regular.ttf
 //!   latin      - NotoSans-Regular.ttf
 //!
-//! Each font shapes its native script correctly with nonzero glyph IDs.
+//! Each sample must produce at least one glyph and no glyph ID zero.
 
 use halcyon::core::text_shaper::{ShapedCluster, TextDirection, TextShaper};
+use std::process::ExitCode;
 use std::sync::Arc;
 
-fn main() {
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let font_choice = args.get(1).map(|s| s.as_str()).unwrap_or("arabic");
 
@@ -66,24 +67,25 @@ fn main() {
                 "Unknown font: {}. Use: arabic, hebrew, devanagari, latin",
                 font_choice
             );
-            std::process::exit(1);
+            return ExitCode::FAILURE;
         }
     };
 
     // Load font from file
-    let font_data = std::fs::read(font_path).unwrap_or_else(|e| {
-        eprintln!("Failed to load font {}: {}", font_path, e);
-        std::process::exit(1);
-    });
-    let font_data = Arc::new(font_data);
-
-    let shaper = TextShaper::from_data(font_data).unwrap_or_else(|| {
+    let font_data = match std::fs::read(font_path) {
+        Ok(data) => Arc::new(data),
+        Err(error) => {
+            eprintln!("Failed to load font {}: {}", font_path, error);
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(shaper) = TextShaper::from_data(font_data) else {
         eprintln!("Failed to create TextShaper from {}", font_path);
-        std::process::exit(1);
-    });
+        return ExitCode::FAILURE;
+    };
 
     println!("═══════════════════════════════════════════════════════════════");
-    println!("  SPEC-HAL-065: Complex Text Shaping Validation");
+    println!("  SPEC-HAL-050 native-script shaping validation");
     println!("═══════════════════════════════════════════════════════════════");
     println!();
     println!("Font: {}", font_name);
@@ -109,12 +111,15 @@ fn main() {
     }
 
     println!("═══════════════════════════════════════════════════════════════");
-    if all_valid {
+    let status = if all_valid {
         println!("  ✓ All shaping tests PASSED - nonzero glyph IDs");
+        ExitCode::SUCCESS
     } else {
         println!("  ✗ Some tests FAILED - glyph_id=0 indicates missing glyphs");
-    }
+        ExitCode::FAILURE
+    };
     println!("═══════════════════════════════════════════════════════════════");
+    status
 }
 
 fn print_shaping_result(text: &str, direction: TextDirection, clusters: &[ShapedCluster]) -> bool {
@@ -162,7 +167,7 @@ fn print_shaping_result(text: &str, direction: TextDirection, clusters: &[Shaped
     if missing_count > 0 {
         println!();
         println!(
-            "⚠ WARNING: {} glyphs with glyph_id=0 (missing/unsupported)",
+            "ERROR: {} glyphs with glyph_id=0 (missing/unsupported)",
             missing_count
         );
         return false;
