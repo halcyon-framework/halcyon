@@ -1,21 +1,24 @@
-// SPEC-HAL-101 Stage-4: TextField Demo
-// Validates: proper caret timing via EngineTicker, vertical alignment
-// NO selection, NO editing
-// SPEC-HAL-018: Migrated to App + Screen pattern
+//! Single-line TextField editing and selection (SPEC-HAL-101).
+//!
+//! Click to focus and place the caret. Type or delete text, or drag to select
+//! a range. The status label counts the field's text-change notifications.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
 
 fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== TextField Stage-4 Demo ===");
-    println!("Click the TextField to focus it (caret visible, blinking)");
-    println!("Caret blink driven by EngineTicker, not Instant in paint");
+    println!("=== TextField Editing Demo ===");
+    println!("Click the field to focus it and place the blinking caret.");
+    println!("Type or press Backspace to edit. Drag across text to select it.");
+    println!("The label counts the field's text-change notifications.");
     println!("==============================\n");
 
     let app = App::new(AppConfig::new("TextField Demo").with_size(600.0, 200.0));
@@ -25,6 +28,9 @@ fn main() {
 struct TextFieldDemoScreen {
     needs_rebuild: bool,
     placeholder: Label,
+    text_changes: Rc<Cell<u64>>,
+    change_status: Option<NodeId>,
+    displayed_changes: u64,
 }
 
 impl TextFieldDemoScreen {
@@ -32,6 +38,9 @@ impl TextFieldDemoScreen {
         Self {
             needs_rebuild: true,
             placeholder: Label::new(""),
+            text_changes: Rc::new(Cell::new(0)),
+            change_status: None,
+            displayed_changes: 0,
         }
     }
 }
@@ -56,17 +65,18 @@ impl Screen for TextFieldDemoScreen {
         cx.tree
             .add_child(row, Box::new(FixedSpacer::horizontal(32.0)), None, 0);
 
-        // TextField with initial text
-        cx.tree.add_child(
-            row,
-            Box::new(
-                TextField::new()
-                    .with_text("Click here and select some text")
-                    .with_placeholder("Enter text..."),
-            ),
-            None,
-            1,
-        );
+        let mut field = TextField::new()
+            .with_text("Click here and select some text")
+            .with_placeholder("Enter text...");
+        let changes = Rc::clone(&self.text_changes);
+        field.set_on_change(move |_| {
+            let next = changes
+                .get()
+                .checked_add(1)
+                .expect("text change count overflow");
+            changes.set(next);
+        });
+        cx.tree.add_child(row, Box::new(field), None, 1);
 
         // Right margin
         cx.tree
@@ -78,13 +88,13 @@ impl Screen for TextFieldDemoScreen {
             .add_child(root, Box::new(FlexSpacer::new()), None, 2);
         cx.tree.set_flex(spacer2, FlexParams::flexible(1.0));
 
-        // Info label at bottom
-        cx.tree.add_child(
+        self.displayed_changes = self.text_changes.get();
+        self.change_status = Some(cx.tree.add_child(
             root,
-            Box::new(Label::new("Stage-4: Caret via EngineTicker")),
+            Box::new(Label::new(format!("Text changes: {}", self.displayed_changes))),
             None,
             3,
-        );
+        ));
 
         // Bottom padding
         cx.tree
@@ -97,6 +107,25 @@ impl Screen for TextFieldDemoScreen {
         false
     }
 
+    fn update(&mut self, tree: &mut WidgetTree) {
+        let count = self.text_changes.get();
+        if count == self.displayed_changes {
+            return;
+        }
+        let Some(status) = self.change_status else {
+            return;
+        };
+        tree.node_mut(status)
+            .expect("current text change status mount")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Label>()
+            .expect("text change status Label")
+            .set_text(format!("Text changes: {count}"));
+        tree.mark_layout_dirty(status);
+        self.displayed_changes = count;
+    }
+
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
 
     fn mark_rebuild(&mut self) {
@@ -105,5 +134,108 @@ impl Screen for TextFieldDemoScreen {
 
     fn take_rebuild_flag(&mut self) -> bool {
         std::mem::take(&mut self.needs_rebuild)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halcyon::core::event_router::EventRouter;
+    use halcyon::core::input_fusion::InputFusion;
+    use halcyon::core::rect_authority::{LayoutAuthorityGuard, UpdateAuthorityGuard};
+    use halcyon::runtime::actions::ActionId;
+    use halcyon::runtime::binding_registry::BindingRegistry;
+    use halcyon::widgets::screen_host::ScreenHost;
+    use std::time::Instant;
+
+    #[test]
+    fn mounted_text_field_counts_two_changes_before_screen_update() {
+        let theme = Theme::default();
+        let mut app = AppContext::new(theme.clone());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut screen = TextFieldDemoScreen::new();
+        screen.build(&mut ScreenFrameContext {
+            app: &mut app,
+            tree: &mut tree,
+            parent_node: root,
+        });
+
+        let mut text_engine = FontManagerTextEngine::new_with_system_ui();
+        let mut ticker = EngineTicker::new(Instant::now());
+        ticker.begin_frame();
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(600.0, 200.0)),
+                &theme,
+                &mut text_engine,
+                None,
+            );
+        }
+        let column = tree.children(root)[0];
+        let row = tree.children(column)[1];
+        let field = tree.children(row)[1];
+        let mut domain = InteractionDomainState::new();
+        let mut router = EventRouter::new();
+        for action in [ActionId::FOCUS_NEXT, ActionId::ENTER_WIDGET] {
+            assert!(router.handle_engine_action(
+                &mut tree,
+                action,
+                Some(root),
+                &mut domain,
+                &mut text_engine,
+                None,
+            ));
+        }
+        assert_eq!(domain.focus_manager.focused(), tree.widget_id_for_node(field));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+
+        let mut bindings = BindingRegistry::new();
+        let mut fusion = InputFusion::new();
+        let mut events = Vec::new();
+        for text in ["x", "y"] {
+            fusion.process_raw_with_gesture_sessions(
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    text: text.into(),
+                    modifiers: Modifiers::default(),
+                },
+                domain.focus_manager.interaction_domain_id(),
+                &mut domain.gesture_registry,
+                &tree,
+                None,
+                &mut events,
+            );
+        }
+        fusion.flush_with_gesture_sessions(&mut events);
+        for event in events {
+            router.route_session_input_event(
+                &mut tree,
+                event,
+                Some(root),
+                &mut text_engine,
+                None,
+                &mut domain,
+                &mut bindings,
+            );
+        }
+
+        let text_field = tree
+            .node(field)
+            .unwrap()
+            .widget()
+            .as_any()
+            .downcast_ref::<TextField>()
+            .unwrap();
+        assert_eq!(text_field.text(), "Click here and select some textxy");
+        assert_eq!(screen.text_changes.get(), 2);
+        assert_eq!(screen.displayed_changes, 0);
+        let _update = UpdateAuthorityGuard::enter();
+        screen.update(&mut tree);
+        assert_eq!(screen.displayed_changes, 2);
     }
 }
