@@ -420,12 +420,12 @@ impl App {
 
         // Get surface texture
         let output = match surface.get_current_texture() {
-            Ok(t) => t,
-            Err(wgpu::SurfaceError::Lost) => {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Lost => {
                 self.resize(self.size);
                 return;
             }
-            Err(e) => {
+            e => {
                 eprintln!("Surface error: {:?}", e);
                 return;
             }
@@ -442,6 +442,7 @@ impl App {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -455,6 +456,7 @@ impl App {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -494,7 +496,7 @@ impl App {
         }
 
         queue.submit(std::iter::once(encoder.finish()));
-        output.present();
+        queue.present(output);
     }
 }
 
@@ -520,9 +522,9 @@ impl ApplicationHandler for App {
         self.size = size;
 
         // Initialize wgpu — same as babylon-renderer
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
 
         let surface = instance.create_surface(window.clone()).unwrap();
@@ -530,6 +532,7 @@ impl ApplicationHandler for App {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
+            apply_limit_buckets: false,
             force_fallback_adapter: false,
         }))
         .unwrap();
@@ -541,6 +544,7 @@ impl ApplicationHandler for App {
                 max_buffer_size: 4_294_967_296, // 4 GB
                 ..wgpu::Limits::default()
             },
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints: Default::default(),
             trace: Default::default(),
         }))
@@ -548,15 +552,17 @@ impl ApplicationHandler for App {
 
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
-            .formats
+            .format_capabilities
             .iter()
-            .copied()
+            .map(|capability| capability.format)
+            .filter(|format| surface_caps.formats.contains(format))
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             width: size.width,
             height: size.height,
             present_mode: wgpu::PresentMode::AutoVsync,

@@ -514,8 +514,8 @@ impl Series for CandleSeries {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("CandleSeries Pipeline Layout"),
-            bind_group_layouts: &[&bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
         });
 
         // Alpha blend state (shared)
@@ -550,7 +550,7 @@ impl Series for CandleSeries {
             vertex: wgpu::VertexState {
                 module: &candle_shader,
                 entry_point: Some("vs_main"),
-                buffers: &[CandleInstance::desc()],
+                buffers: &[Some(CandleInstance::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -570,7 +570,7 @@ impl Series for CandleSeries {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -586,7 +586,7 @@ impl Series for CandleSeries {
             vertex: wgpu::VertexState {
                 module: &overlay_shader,
                 entry_point: Some("vs_main"),
-                buffers: &[Vertex::desc()],
+                buffers: &[Some(Vertex::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -606,7 +606,7 @@ impl Series for CandleSeries {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 

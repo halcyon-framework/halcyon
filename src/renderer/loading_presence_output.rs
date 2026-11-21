@@ -215,7 +215,7 @@ impl GpuResources {
         )
         .validate(&module)
         .map_err(|_| "HAL381 terminal shader validation")?;
-        self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -226,8 +226,8 @@ impl GpuResources {
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("HAL381 private one-clip terminal"),
-                bind_group_layouts: &[&layout.globals, &layout.image],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(&layout.globals), Some(&layout.image)],
+                immediate_size: 0,
             });
         let pipeline = self
             .device
@@ -237,7 +237,7 @@ impl GpuResources {
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[ImageVertex::desc()],
+                    buffers: &[Some(ImageVertex::desc())],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -253,10 +253,10 @@ impl GpuResources {
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
-        if pollster::block_on(self.device.pop_error_scope()).is_some() {
+        if pollster::block_on(validation_scope.pop()).is_some() {
             return Err("HAL381 terminal pipeline Device refusal");
         }
         Ok(PresenceTerminalPipeline {
@@ -289,7 +289,7 @@ impl WgpuRenderer {
             for entry in entries.values() {
                 entry.retired.store(true, Ordering::Release);
             }
-            self.queue.on_submitted_work_done(move || drop(entries));
+            crate::renderer::on_submitted_work_done(&self.queue, move || drop(entries));
         }
     }
 
@@ -342,7 +342,7 @@ impl WgpuRenderer {
                     self.unregister_image(*id);
                     self.queue.submit([write.command]);
                     let retained = write.retained;
-                    self.queue.on_submitted_work_done(move || drop(retained));
+                    crate::renderer::on_submitted_work_done(&self.queue, move || drop(retained));
                     self.register_image_from_view(*id, entry.generation.view.clone());
                 }
             }

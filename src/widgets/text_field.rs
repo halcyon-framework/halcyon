@@ -7351,10 +7351,11 @@ mod smooth_caret_tests {
                 slice.map_async(wgpu::MapMode::Read, move |status| {
                     ready.send(status).unwrap()
                 });
-                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
                 result.try_recv().unwrap().unwrap();
                 let pixels = slice
                     .get_mapped_range()
+                    .expect("mapped readback range")
                     .chunks_exact(stride as usize)
                     .flat_map(|row| row[..(width * 4) as usize].iter().copied())
                     .collect();

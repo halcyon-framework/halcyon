@@ -62,8 +62,8 @@ impl BloomPipelines {
             });
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(stage.name()),
-                bind_group_layouts: &[globals, &layouts[layout_index(stage)]],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(globals), Some(&layouts[layout_index(stage)])],
+                immediate_size: 0,
             });
             let composite = stage == BloomStage::Composite;
             let color = wgpu::ColorTargetState {
@@ -96,7 +96,7 @@ impl BloomPipelines {
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         });

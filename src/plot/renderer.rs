@@ -195,8 +195,8 @@ impl PlotRenderer {
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Plot Overlay Pipeline Layout"),
-                bind_group_layouts: &[&bgl],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
             });
 
         let overlay_pipeline = gpu
@@ -207,7 +207,7 @@ impl PlotRenderer {
                 vertex: wgpu::VertexState {
                     module: &overlay_shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[OverlayVertex::desc()],
+                    buffers: &[Some(OverlayVertex::desc())],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -227,7 +227,7 @@ impl PlotRenderer {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
 
@@ -268,8 +268,8 @@ impl PlotRenderer {
             gpu.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Plot Circle Marker Pipeline Layout"),
-                    bind_group_layouts: &[&circle_bind_group_layout],
-                    push_constant_ranges: &[],
+                    bind_group_layouts: &[Some(&circle_bind_group_layout)],
+                    immediate_size: 0,
                 });
 
         let circle_shader = gpu
@@ -287,7 +287,7 @@ impl PlotRenderer {
                 vertex: wgpu::VertexState {
                     module: &circle_shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[CircleVertex::desc()],
+                    buffers: &[Some(CircleVertex::desc())],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -311,7 +311,7 @@ impl PlotRenderer {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
 
@@ -920,6 +920,7 @@ impl PlotRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Plot Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -936,6 +937,7 @@ impl PlotRenderer {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });

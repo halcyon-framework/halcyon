@@ -879,6 +879,7 @@ mod tests {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("actual unadmitted front write"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -887,6 +888,7 @@ mod tests {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -1146,6 +1148,7 @@ mod tests {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("prepare authenticated front"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1154,6 +1157,7 @@ mod tests {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -1317,6 +1321,7 @@ mod tests {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("initialize eligibility front"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1325,6 +1330,7 @@ mod tests {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });

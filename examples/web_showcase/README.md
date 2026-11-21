@@ -17,7 +17,7 @@ Halcyon widget state or schedule frames.
 
 ## Build and serve locally
 
-From the Halcyon source root, use CMake, the installed WASM target and wasm-bindgen 0.2.116 on PATH.
+From the Halcyon source root, use CMake, the installed WASM target and wasm-bindgen 0.2.127 on PATH.
 The historical build was locked and offline.
 
 ```sh

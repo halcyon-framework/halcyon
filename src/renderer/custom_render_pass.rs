@@ -320,7 +320,7 @@ impl Drop for HdrFrontReadLease {
         // The last CPU reader ends only after its submitted reads are ordered.
         // Retain the write exclusion through actual same-Queue completion.
         if let Some(queue) = self.queue.upgrade() {
-            queue.on_submitted_work_done(move || {
+            crate::renderer::on_submitted_work_done(&queue, move || {
                 drop(retained);
                 wake.notify();
             });
@@ -407,7 +407,7 @@ impl UnadmittedSubmission {
             *last = Some(completion.clone());
             // Serialize record/callback registration, so the last record covers
             // every already-enqueued submission even with concurrent producers.
-            queue.on_submitted_work_done(move || {
+            crate::renderer::on_submitted_work_done(queue, move || {
                 completion.store(true, Ordering::Release);
             });
         }

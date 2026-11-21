@@ -107,7 +107,7 @@
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[GradientVertex::desc()],
+                    buffers: &[Some(GradientVertex::desc())],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -126,7 +126,7 @@
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
         let buffer = |label, bytes: &[u8], usage| {
@@ -210,6 +210,7 @@
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("gradient control"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -219,6 +220,7 @@
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&pipeline);
@@ -253,9 +255,9 @@
             .map_async(wgpu::MapMode::Read, move |result| {
                 send.send(result).unwrap()
             });
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         receive.recv().unwrap().unwrap();
-        let mapped = readback.slice(..).get_mapped_range();
+        let mapped = readback.slice(..).get_mapped_range().expect("mapped readback range");
         let pixels = mapped
             .chunks_exact(4)
             .map(|pixel| pixel.try_into().unwrap())

@@ -438,7 +438,7 @@ impl SdfImageCpuUse {
             .map_err(|_| SdfImageCustodyError::Uncertified)?
             .push(completion.clone());
         let callback = completion.completed.clone();
-        queue.on_submitted_work_done(move || {
+        crate::renderer::on_submitted_work_done(queue, move || {
             callback.store(true, Ordering::Release);
         });
         self.uses.cpu.fetch_sub(1, Ordering::Release);
@@ -530,6 +530,7 @@ mod tests {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("initialize staged record source"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -538,6 +539,7 @@ mod tests {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -625,6 +627,7 @@ mod tests {
                 let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("initialize custody source"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        depth_slice: None,
                         view,
                         resolve_target: None,
                         ops: wgpu::Operations {
@@ -633,6 +636,7 @@ mod tests {
                         },
                     })],
                     depth_stencil_attachment: None,
+                    multiview_mask: None,
                     occlusion_query_set: None,
                     timestamp_writes: None,
                 });
@@ -835,6 +839,7 @@ mod active_replacement_writer_tests {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("actual replacement write"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -843,6 +848,7 @@ mod active_replacement_writer_tests {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });

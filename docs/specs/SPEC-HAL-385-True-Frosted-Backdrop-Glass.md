@@ -219,15 +219,30 @@ Use the existing submit_and_present_after / submit_frame_command_with_receipt ow
 
 A renderer-created wrapper retains the actual Arc<wgpu::Queue> from its origin owner. Before consuming its raw command for submission, compare that queue ownership with the receiving renderer's queue and run existing SDF validation. Arc::ptr_eq here authenticates the retained queue owner; it is not an address-based CommandBuffer identity guess. A different queue produces the existing typed SdfImageCustodyError::QueueMismatch before submission/presentation. The public unit-returning submit_and_present reports a typed validation refusal through its existing error logging boundary and does not panic or present an invalid output. Internal fallible consumers preserve their error propagation. A public no-custody raw constructor makes no claim of renderer origin and retains the existing raw caller's queue-validity responsibility.
 
-Until all pre-submit validation succeeds, the sealed value still owns the exact unsubmitted command and can cancel by disposing of it. Immediately before handing the command to queue.submit, move its use into SubmissionUncertain, or the existing equivalent non-reclaimable state. Once queue.submit returns, associate Submitted and queue.on_submitted_work_done with THAT same use, on the authenticated queue, before later fallible receipts or discretionary callbacks. Only that callback may publish Complete. If submission unwinds, fails without proven nonacceptance, or loses its completion registration, leave the backing Unconfirmed/uncertain and charged, never Cancelled or Free.
+Until all pre-submit validation succeeds, the sealed value still owns the exact unsubmitted command and can cancel by disposing of it. Immediately before handing the command to queue.submit, move its use into SubmissionUncertain, or the existing equivalent non-reclaimable state. Once queue.submit returns, associate Submitted and the following terminal observation with THAT same use, on the authenticated queue, before later fallible receipts or discretionary callbacks. Only the authenticated terminal observation may publish Complete. If submission unwinds, fails without proven nonacceptance, or loses its completion registration, leave the backing Unconfirmed/uncertain and charged, never Cancelled or Free.
+
+The public wgpu 30.0.2 same-queue WebGPU transport is admitted under
+[HAL-295A §3.3](SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md#33-publication-boundary).
+Register the original queue Promise synchronously after the covered submit and
+defer its await. Other backends retain the upstream queue callback. Rejection
+retains captured custody, invokes no completion callback and propagates the
+original error. A fulfilled Promise settles only the exact covered submitted
+use. The existing device owner applies observed loss at its established cutoff.
 
 Normal returned submission need not block. Unrelated empty commands, another target, another renderer, later queue work, elapsed frames and callback registration alone cannot complete the original use. Any automatic drop after the raw command has been handed to the queue is not no-submit proof. Preserve the existing independent SDF, presence and HUD obligations; do not relabel them as frost completion or weaken their failure predicates.
 
 ### 9.4 Export, pool custody and recovery
 
-Export changes the original use to Unconfirmed while the sealed owner still possesses both command and lease. It then removes all reusable completion authority before returning raw parts. The pool permanently retains that entry's charge and excludes it from free/prepared reuse, even after a replacement output is submitted or cancelled, or the exported raw command is later dropped or submitted elsewhere. Only existing safe device teardown may retire unconfirmed backing; no guessed command identity, caller certification token, Debug parsing, pointer hash, queue-wide wait or wgpu dependency change is admitted.
+Export changes the original use to Unconfirmed while the sealed owner still possesses both command and lease. It then removes all reusable completion authority before returning raw parts. The pool permanently retains that entry's charge and excludes it from free/prepared reuse, even after a replacement output is submitted or cancelled, or the exported raw command is later dropped or submitted elsewhere. Only existing safe device teardown may retire unconfirmed backing. Guessed command identity, caller certification tokens, Debug parsing, pointer hashes and queue-wide waits supply no authority. The dependency change admits only the public original-queue transport in §9.3 and supplies no reclamation authority for exported or submission-uncertain backing.
 
 Dropping/cancelling a genuinely still-sealed unsubmitted command cancels only its own use, after command disposal. Real normal completion reclaims only its own backing on ordinary nonblocking maintenance. Warm completed normal-route workloads must stabilize allocations. Forgetting or leaking an owned command never grants reclamation. The existing 256 MiB per-plan and 768 MiB resident limits include all uncertain/exported entries; exhaustion remains the exact typed ResourceBudget refusal.
+
+`COMPLETE -> FREE` is normal-route pool bookkeeping within the original renderer
+and device. It grants eligibility for the existing format, extent, usage and
+device suitability checks. It certifies neither device health nor successful
+output and carries no pixels into a later frame. Exported, submission-uncertain,
+rejected, unregistered and unobserved uses stay unconfirmed, excluded from reuse
+and charged under the same budgets. [HAL-040 coordinated frost lifetime](SPEC-HAL-040-GPU-Resource-Lifetime-Management.md#scoped-frosted-glass-transient-backing-hal-385-section8-2026-11-13)
 
 ### 9.5 Recovery scope and required proof
 

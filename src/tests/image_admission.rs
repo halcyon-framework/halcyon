@@ -299,7 +299,7 @@ fn image_admission_renderer_destruction_expires_cpu_evidence_without_retaining_g
     assert_eq!(next.availability(), Ok(()));
     let next_device = next_renderer.device();
     next_device.destroy();
-    let _ = next_device.poll(wgpu::PollType::Wait);
+    let _ = next_device.poll(wgpu::PollType::wait_indefinitely());
     assert_eq!(next.availability(), Err(ImageBindingFailure::DeviceLost));
     assert_eq!(
         binding.availability(),
@@ -430,6 +430,6 @@ fn image_admission_survives_pipeline_revalidation_but_not_device_loss() {
     assert_eq!(binding.availability(), Ok(()));
     let device = renderer.device();
     device.destroy();
-    let _ = device.poll(wgpu::PollType::Wait);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
     assert_eq!(binding.availability(), Err(ImageBindingFailure::DeviceLost));
 }

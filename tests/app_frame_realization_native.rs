@@ -210,6 +210,7 @@ impl CustomRenderParticipant for ProbeWidget {
                 let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("generic candidate"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        depth_slice: None,
                         view,
                         resolve_target: None,
                         ops: wgpu::Operations {
@@ -224,6 +225,7 @@ impl CustomRenderParticipant for ProbeWidget {
                     })],
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
+                    multiview_mask: None,
                     occlusion_query_set: None,
                 });
             }

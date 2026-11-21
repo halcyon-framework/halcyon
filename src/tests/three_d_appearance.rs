@@ -450,13 +450,13 @@ fn valid_adapter_preserves_spans_roundtrips_and_constructs_direct_naga_sources()
         .admit_appearance_for_test(appearance.handle(), TEXTURED_SEMANTICS)
         .unwrap();
 
-    assert_eq!(WGPU_ADAPTER_VERSION, "25.0.2");
-    assert_eq!(NAGA_ADAPTER_VERSION, "25.0.1");
+    assert_eq!(WGPU_ADAPTER_VERSION, "30.0.2");
+    assert_eq!(NAGA_ADAPTER_VERSION, "30.0.2");
     let manifest = include_str!("../../Cargo.toml");
-    assert!(manifest.contains("wgpu = { version = \"=25.0.2\", features = [\"naga-ir\"] }"));
+    assert!(manifest.contains("wgpu = { version = \"=30.0.2\", features = [\"naga-ir\"] }"));
     assert!(
         manifest
-            .contains("naga = { version = \"=25.0.1\", features = [\"wgsl-in\", \"wgsl-out\"] }")
+            .contains("naga = { version = \"=30.0.2\", features = [\"wgsl-in\", \"wgsl-out\"] }")
     );
     assert_eq!(admitted.handle(), appearance.handle());
     assert_eq!(admitted.required_semantics(), TEXTURED_SEMANTICS);

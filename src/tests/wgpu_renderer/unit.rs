@@ -73,7 +73,7 @@
         assert!(matches!(
             renderer.resume_compile(&identity),
             Err(crate::renderer::RendererCompileError::Surface(
-                wgpu::SurfaceError::Outdated
+                crate::renderer::RendererSurfaceError::Outdated
             ))
         ));
         drop(ready);
@@ -87,7 +87,7 @@
         assert!(matches!(
             renderer.resume_compile(&identity),
             Err(crate::renderer::RendererCompileError::Surface(
-                wgpu::SurfaceError::OutOfMemory
+                crate::renderer::RendererSurfaceError::OutOfMemory
             ))
         ));
         assert!(renderer.suspended_compile.is_none());
@@ -111,7 +111,7 @@
         assert!(matches!(
             renderer.resume_compile(&identity),
             Err(crate::renderer::RendererCompileError::Surface(
-                wgpu::SurfaceError::Outdated
+                crate::renderer::RendererSurfaceError::Outdated
             ))
         ));
         assert!(renderer.is_current_preparation(&replacement));
@@ -127,7 +127,7 @@
         assert!(matches!(
             renderer.resume_compile(&identity),
             Err(crate::renderer::RendererCompileError::Surface(
-                wgpu::SurfaceError::Outdated
+                crate::renderer::RendererSurfaceError::Outdated
             ))
         ));
         assert!(renderer.suspended_compile.is_none());
@@ -421,6 +421,7 @@
                     let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("Window linear-color clear through sRGB view"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            depth_slice: None,
                             view: &view,
                             resolve_target: None,
                             ops: wgpu::Operations {
@@ -434,6 +435,7 @@
                             },
                         })],
                         depth_stencil_attachment: None,
+                        multiview_mask: None,
                         occlusion_query_set: None,
                         timestamp_writes: None,
                     });
@@ -886,6 +888,7 @@
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("HAL358 front opacity proof"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        depth_slice: None,
                         view: &view,
                         resolve_target: None,
                         ops: wgpu::Operations {
@@ -895,6 +898,7 @@
                     })],
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
+                    multiview_mask: None,
                     occlusion_query_set: None,
                 });
                 pass.set_pipeline(pipeline);
@@ -929,9 +933,9 @@
                 .map_async(wgpu::MapMode::Read, move |result| {
                     send.send(result).unwrap();
                 });
-            renderer.device.poll(wgpu::PollType::Wait).unwrap();
+            renderer.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             receive.recv().unwrap().unwrap();
-            let mapped = readback.slice(..).get_mapped_range();
+            let mapped = readback.slice(..).get_mapped_range().expect("mapped readback range");
             let pixels = mapped
                 .chunks_exact(4)
                 .map(|p| p.try_into().unwrap())
@@ -972,7 +976,7 @@
                 vertex: wgpu::VertexState {
                     module: &old_shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[ShapeVertex::desc()],
+                    buffers: &[Some(ShapeVertex::desc())],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -991,7 +995,7 @@
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
         let front = LuminousContourFront::try_new(27.5, 12.0, 1.0).unwrap();

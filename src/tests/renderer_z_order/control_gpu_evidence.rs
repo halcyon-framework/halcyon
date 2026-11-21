@@ -40,7 +40,7 @@ fn time_picker_default_gpu_evidence() {
             let (mut renderer, compositor, surface) = setup_with_size_and_scale(W, H, scale)
                 .expect("TimePicker evidence requires a real adapter and GPU readback");
             renderer.text_engine_mut().set_scale(scale);
-            renderer
+            let validation_scope = renderer
                 .gpu_resources()
                 .device
                 .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -313,7 +313,7 @@ fn time_picker_default_gpu_evidence() {
                 }
             }
             assert!(
-                pollster::block_on(renderer.gpu_resources().device.pop_error_scope()).is_none()
+                pollster::block_on(validation_scope.pop()).is_none()
             );
             write_ppm(
                 &directory.join(format!("{theme_name}-{scale}x-contact.ppm")),
@@ -374,7 +374,7 @@ fn tag_input_default_gpu_evidence() {
             let (mut renderer, compositor, surface) = setup_with_size_and_scale(W, H, scale)
                 .expect("TagInput evidence requires an actual GPU adapter and readback");
             renderer.text_engine_mut().set_scale(scale);
-            renderer
+            let validation_scope = renderer
                 .gpu_resources()
                 .device
                 .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -747,7 +747,7 @@ fn tag_input_default_gpu_evidence() {
                 let _settled = frame!();
             }
             assert!(
-                pollster::block_on(renderer.gpu_resources().device.pop_error_scope()).is_none()
+                pollster::block_on(validation_scope.pop()).is_none()
             );
             write_ppm(
                 &directory.join(format!("{theme_name}-{scale}x-contact.ppm")),
@@ -831,7 +831,7 @@ fn text_area_default_gpu_evidence() {
             let (mut renderer, compositor, surface) = setup_with_size_and_scale(W, H, scale)
                 .expect("TextArea evidence requires an actual GPU adapter and readback");
             renderer.text_engine_mut().set_scale(scale);
-            renderer
+            let validation_scope = renderer
                 .gpu_resources()
                 .device
                 .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1277,7 +1277,7 @@ fn text_area_default_gpu_evidence() {
                 let _settled = frame!();
             }
             assert!(
-                pollster::block_on(renderer.gpu_resources().device.pop_error_scope()).is_none()
+                pollster::block_on(validation_scope.pop()).is_none()
             );
             write_ppm(
                 &directory.join(format!("{theme_name}-{scale}x-contact.ppm")),
@@ -1337,7 +1337,7 @@ fn text_area_frame_gpu_evidence() {
             let (mut renderer, compositor, surface) = setup_with_size_and_scale(W, H, scale)
                 .expect("TextArea frame evidence requires an actual GPU adapter");
             renderer.text_engine_mut().set_scale(scale);
-            renderer
+            let validation_scope = renderer
                 .gpu_resources()
                 .device
                 .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1563,7 +1563,7 @@ fn text_area_frame_gpu_evidence() {
                 }
             }
             assert!(
-                pollster::block_on(renderer.gpu_resources().device.pop_error_scope()).is_none()
+                pollster::block_on(validation_scope.pop()).is_none()
             );
         }
     }

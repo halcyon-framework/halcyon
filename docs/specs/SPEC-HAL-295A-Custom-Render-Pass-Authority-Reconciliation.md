@@ -204,9 +204,10 @@ when a scene/draw plan containing that Image is
 assembled. Each CPU token ends only on terminal cancellation with no future
 submission, or actual successful Queue::submit of the command buffer containing
 that generation's sampling commands. The submit handoff SHALL establish GPU
-pending custody without a retirement-eligible gap; its completion callback SHALL
-be registered through Queue::on_submitted_work_done AFTER that exact submission
-on the same baseline queue. Nonblocking Device::poll(Poll) observes completion.
+pending custody without a retirement-eligible gap. The submission owner SHALL
+register the terminal observation after that exact submission on the same
+baseline queue, using the transport below. Native maintenance uses nonblocking
+Device::poll(Poll).
 Explicit unregister-before-drop is eligible only when no CPU queued, assembled
 or compiled use tokens remain AND all submitted sampling completion tokens through
 the generation's last use have been observed. Multiple in-flight generations
@@ -219,11 +220,44 @@ proof. This selects lifetime requirements, not a new GPU lease/fence API or
 production implementation. Uncertified integration cannot proceed. Publication
 ordering under INV-295A-008 is unchanged and acquires no GPU-completion
 prerequisite.
+
+**Observation-bounded terminality and same-queue transport.**
+A genuine authenticated post-submit terminal observation settles only the exact
+covered submitted-use obligation. For browser WebGPU, the renderer uses
+wgpu 30.0.2's public `Queue::as_webgpu()` to reach the original WebGPU queue.
+It calls that queue's `onSubmittedWorkDone()` synchronously after the covered
+submit and defers only awaiting the returned Promise. Other backends retain
+`Queue::on_submitted_work_done`. Rejection retains captured custody, invokes no
+completion callback and propagates the original error. Registration, elapsed
+time, other commands or queues, and dependency changes supply no terminal fact.
+
+WebGPU may fulfill the Promise on device loss. Fulfillment certifies settlement
+of the covered submitted use only. Successful execution, physical GPU idleness,
+device health, valid image contents, successful presentation, Ready and
+eligibility for another owner each require their own authority. Observed device
+loss leaves an authenticated terminal observation intact. Loss supplies no
+missing observation, settles no submission-uncertain or exported use, and
+satisfies no independent retirement predicate.
+
+An unresolved `device.lost` Promise supplies neither health nor failure evidence.
+Normal work on a healthy device does not await that Promise. Delayed loss delivery
+alone leaves authenticated queue observations valid. Observed loss denies current
+binding availability and operations requiring it at their existing owner cutoff.
+Later loss follows the existing frozen-snapshot, strict Compile and next
+authorized publication rules. See [WebGPU Promise Ordering](https://gpuweb.github.io/gpuweb/#promise-ordering),
+[device loss and timeline listeners](https://gpuweb.github.io/gpuweb/#lose-the-device)
+and [HAL-385 §9.3](SPEC-HAL-385-True-Frosted-Backdrop-Glass.md#93-actual-submission-and-failure-ordering).
+
 **Producer-write custody for the scoped active-size replacement.**
 Before admission, the existing resource owner retains authenticated writer-submission and pending/complete/uncertain evidence for the actual producer/reservation, written resources and baseline Device/Queue. Genuine admission associates that SAME record with its original actual ImageBinding generation. It survives cancellation, replacement, current-K certification and retirement without reset, duplication, relabelling or a custody gap, including registered generations never sampled. This is distinct from original admission, target eligibility, CPU-use custody and sampling-use custody, not a new public material status or API.
 Successful return of all relevant writer submits establishes submitted-pending/order evidence only. Immutable swapped fronts, complete genuine pair admission and no outstanding unsubmitted producer frame are required before Ready. Known ordered pending writes may publish and be sampled under INV-295A-008 without waiting for GPU completion. Unknown writer submission/cancellation cannot authenticate Ready or retirement.
 Writer Complete requires an authenticated resource-owner completion observation registered after the actual relevant writer submissions on the same baseline queue and covering all such writes to the resources being retired. Registering a callback is not observing completion. Submission return, swap, registration, current K/attempt, elapsed frames, an unrelated/replayed witness, terminal CPU cancellation or a sampling-use certificate cannot supply missing writer completion.
 Final unregister/destruction requires all submitted writes certified complete, no outstanding writer frame able to submit, terminal no-submit proof for cancelled unsubmitted work, no CPU use able to submit, and all actual sampling submissions settled under their existing exact post-submit certificates. These predicates are independent. Empty sampling custody cannot settle never-sampled writer work; earlier writer completion cannot settle a later sampling submission. Cancellation releases only the exact obligation whose future submission is terminally excluded, never submitted or submission-uncertain work.
+The final admission/unregister boundary also requires the exact current registered
+generation and its binding availability. Observed loss refuses this retirement.
+Queue terminal evidence overrides none of these predicates. Ordered pending
+writes retain the original INV-295A-008 publication path without a GPU-completion
+prerequisite.
 Missing/delayed completion alone remains unsettled and fabricates neither producer failure nor binding revocation. Actual errors keep their genuine owner-supplied causes; submission/cancellation or completion-observation uncertainty and device loss retain uncertified resources under existing failure rules. Late discovery preserves frozen-snapshot/strict Compile behavior. No timeout, forced drop or absent callback converts uncertainty into completion. The existing producer/resource owner carries this protection through the actual admission/retirement path; merely removing its staging wait is nonconformant. Existing initial optional behavior and all other custody protections remain unchanged.
 
 Fresh current-K eligibility evidence neither ends nor duplicates generation

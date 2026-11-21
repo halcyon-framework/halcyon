@@ -306,6 +306,7 @@ fn high_level_direct_deferred_and_custom_fronts_share_one_alpha_contract() {
         let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("SPEC-HAL-263A custom front clear"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -319,6 +320,7 @@ fn high_level_direct_deferred_and_custom_fronts_share_one_alpha_contract() {
                 },
             })],
             depth_stencil_attachment: None,
+            multiview_mask: None,
             occlusion_query_set: None,
             timestamp_writes: None,
         });

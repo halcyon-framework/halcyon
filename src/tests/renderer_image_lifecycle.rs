@@ -131,7 +131,7 @@ fn encode_surface(renderer: &WgpuRenderer, compiled: &MultiTargetDrawPlan, surfa
         )
         .expect("compiled image lifecycle surface");
     renderer.submit_compiled_target_for_test(command);
-    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
 }
 
 #[test]

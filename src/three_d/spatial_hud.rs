@@ -375,8 +375,8 @@ impl HudDepth3D {
             .into());
         }
         let charge = context.reserve_target_budget(0, depth_bytes)?;
-        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("HAL375 canonical sampled depth generation"),
             size: wgpu::Extent3d {
@@ -392,8 +392,8 @@ impl HudDepth3D {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
-        let validation = pollster::block_on(gpu.device.pop_error_scope());
-        let memory = pollster::block_on(gpu.device.pop_error_scope());
+        let validation = pollster::block_on(validation_scope.pop());
+        let memory = pollster::block_on(allocation_scope.pop());
         if let Some(error) = validation.or(memory) {
             return Err(PbrSourceError3D::Gpu(error.to_string()));
         }
@@ -580,8 +580,8 @@ impl HudProgram3D {
         )
         .validate(&ir)
         .map_err(|e| PbrSourceError3D::Gpu(e.emit_to_string(&source)))?;
-        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -598,8 +598,8 @@ impl HudProgram3D {
                 compilation_options: Default::default(),
                 cache: None,
             });
-        let validation = pollster::block_on(gpu.device.pop_error_scope());
-        let memory = pollster::block_on(gpu.device.pop_error_scope());
+        let validation = pollster::block_on(validation_scope.pop());
+        let memory = pollster::block_on(allocation_scope.pop());
         if let Some(error) = validation.or(memory) {
             return Err(PbrSourceError3D::Gpu(error.to_string()));
         }

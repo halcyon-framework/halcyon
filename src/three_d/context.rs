@@ -254,13 +254,13 @@ pub struct DeviceLimits3D {
     pub max_bind_groups: u32,
     pub max_sampled_textures_per_shader_stage: u32,
     pub max_samplers_per_shader_stage: u32,
-    pub max_uniform_buffer_binding_size: u32,
+    pub max_uniform_buffer_binding_size: u64,
     pub max_vertex_buffers: u32,
     pub max_buffer_size: u64,
     pub max_vertex_attributes: u32,
     pub max_vertex_buffer_array_stride: u32,
     pub min_uniform_buffer_offset_alignment: u32,
-    pub max_inter_stage_shader_components: u32,
+    pub max_inter_stage_shader_variables: u32,
 }
 
 impl DeviceLimits3D {
@@ -277,7 +277,7 @@ impl DeviceLimits3D {
             max_vertex_attributes: limits.max_vertex_attributes,
             max_vertex_buffer_array_stride: limits.max_vertex_buffer_array_stride,
             min_uniform_buffer_offset_alignment: limits.min_uniform_buffer_offset_alignment,
-            max_inter_stage_shader_components: limits.max_inter_stage_shader_components,
+            max_inter_stage_shader_variables: limits.max_inter_stage_shader_variables,
         }
     }
 
@@ -294,7 +294,7 @@ impl DeviceLimits3D {
             max_vertex_attributes: 16,
             max_vertex_buffer_array_stride: 2_048,
             min_uniform_buffer_offset_alignment: 256,
-            max_inter_stage_shader_components: 60,
+            max_inter_stage_shader_variables: 16,
         }
     }
 }
@@ -318,7 +318,7 @@ pub enum HardLimit3D {
     VertexAttributes,
     VertexBufferArrayStride,
     UniformBufferOffsetAlignment,
-    InterStageShaderComponents,
+    InterStageShaderVariables,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3032,7 +3032,10 @@ impl Context3D {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: descriptor.mag_filter().as_wgpu(),
             min_filter: descriptor.min_filter().as_wgpu(),
-            mipmap_filter: descriptor.min_filter().as_wgpu(),
+            mipmap_filter: match descriptor.min_filter().as_wgpu() {
+                wgpu::FilterMode::Nearest => wgpu::MipmapFilterMode::Nearest,
+                wgpu::FilterMode::Linear => wgpu::MipmapFilterMode::Linear,
+            },
             ..Default::default()
         });
         let sampler = Arc::new(MaterializedSampler { sampler });
@@ -3361,7 +3364,7 @@ fn validate_baseline_device(hard: DeviceLimits3D) -> Result<(), Context3DError> 
         ),
         (
             HardLimit3D::UniformBufferBindingSize,
-            u64::from(hard.max_uniform_buffer_binding_size),
+            hard.max_uniform_buffer_binding_size,
             112,
         ),
         (
@@ -3386,9 +3389,9 @@ fn validate_baseline_device(hard: DeviceLimits3D) -> Result<(), Context3DError> 
             1,
         ),
         (
-            HardLimit3D::InterStageShaderComponents,
-            u64::from(hard.max_inter_stage_shader_components),
-            12,
+            HardLimit3D::InterStageShaderVariables,
+            u64::from(hard.max_inter_stage_shader_variables),
+            5, // Four locations and the fragment front-facing builtin.
         ),
     ];
     if let Some((limit, maximum, requested)) = minimums
@@ -3819,14 +3822,14 @@ impl AppearanceGpuLease {
         )
         .validate(&ir)
         .map_err(|e| error(e.to_string()))?;
-        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = Arc::new(device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Halcyon controlled appearance R027 MRT4 output"),
             source: wgpu::ShaderSource::Naga(Cow::Owned(ir)),
         }));
-        let validation = pollster::block_on(device.pop_error_scope());
-        let allocation = pollster::block_on(device.pop_error_scope());
+        let validation = pollster::block_on(validation_scope.pop());
+        let allocation = pollster::block_on(allocation_scope.pop());
         if let Some(e) = validation.or(allocation) {
             return Err(error(e.to_string()).into());
         }

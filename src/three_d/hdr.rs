@@ -34,6 +34,7 @@ impl HdrScene3D {
     pub(crate) fn attachments(&self) -> [Option<wgpu::RenderPassColorAttachment<'_>>; 4] {
         std::array::from_fn(|i| {
             Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view: &self.views[i],
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -155,6 +156,7 @@ pub(crate) fn scene_fragment_outputs(
                             interpolation: None,
                             sampling: None,
                             blend_src: None,
+                            per_primitive: false,
                         }),
                         offset: i * 4,
                     })
@@ -297,7 +299,7 @@ impl HdrWriterCompletion3D {
         self.submitted
             .store(true, std::sync::atomic::Ordering::Release);
         let completion = self.clone();
-        queue.on_submitted_work_done(move || {
+        crate::renderer::on_submitted_work_done(queue, move || {
             completion
                 .complete
                 .store(true, std::sync::atomic::Ordering::Release);
@@ -349,7 +351,7 @@ impl ToneProgram3D {
         )
         .validate(&ir)
         .map_err(|e| HdrError3D::Shader(e.emit_to_string(&source)))?;
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -417,8 +419,8 @@ impl ToneProgram3D {
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Halcyon R027 private tone layout"),
-                bind_group_layouts: &[&layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
             });
         let pipeline = gpu
             .device
@@ -444,10 +446,10 @@ impl ToneProgram3D {
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
-        if let Some(error) = pollster::block_on(gpu.device.pop_error_scope()) {
+        if let Some(error) = pollster::block_on(validation_scope.pop()) {
             return Err(HdrError3D::Shader(error.to_string()));
         }
         let module_residency = reservation.commit_one();
@@ -671,8 +673,8 @@ impl HdrOutput3D {
             height,
             depth_or_array_layers: 1,
         };
-        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let textures = std::array::from_fn(|_| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Halcyon private R027 R/G/B/Coverage scene plane"),
@@ -743,8 +745,8 @@ impl HdrOutput3D {
             PhysicalRect::new(0, 0, width, height),
             Box::new(final_charge),
         );
-        let validation = pollster::block_on(gpu.device.pop_error_scope());
-        let allocation = pollster::block_on(gpu.device.pop_error_scope());
+        let validation = pollster::block_on(validation_scope.pop());
+        let allocation = pollster::block_on(allocation_scope.pop());
         let pass = pass.map_err(HdrError3D::Target)?;
         let result = Self {
             pass: Some(pass),
@@ -797,9 +799,7 @@ impl HdrOutput3D {
             let previous = std::mem::replace(&mut work.depth, HdrDepth3D::Sampled(depth));
             // Only the new attachment is used after this point. The old target
             // attachment stays charged until the last earlier writer completes.
-            self.gpu
-                .queue
-                .on_submitted_work_done(move || drop(previous));
+            crate::renderer::on_submitted_work_done(&self.gpu.queue, move || drop(previous));
         }
         Ok(())
     }
@@ -990,6 +990,7 @@ impl HdrOutput3D {
             let mut tone = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Halcyon R027 per-sample tone before coverage average"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: final_back,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -999,6 +1000,7 @@ impl HdrOutput3D {
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
             tone.set_pipeline(&work.program.pipeline);
@@ -1092,7 +1094,7 @@ impl Drop for HdrOutput3D {
             let _ = pass.destroy_deferred();
         }
         if let Some(work) = self.work.take() {
-            self.gpu.queue.on_submitted_work_done(move || drop(work));
+            crate::renderer::on_submitted_work_done(&self.gpu.queue, move || drop(work));
         }
     }
 }

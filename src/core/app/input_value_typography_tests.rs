@@ -480,7 +480,7 @@ fn export_compact_input_scene(
     let path = directory.join(format!("{name}.ppm"));
     let mut file = std::fs::File::create(&path).unwrap();
     write!(file, "P6\n{width} {height}\n255\n").unwrap();
-    let mapped = buffer.slice(..).get_mapped_range();
+    let mapped = buffer.slice(..).get_mapped_range().expect("mapped readback range");
     for row in mapped.chunks_exact(stride as usize).take(height as usize) {
         for pixel in row[..(width * 4) as usize].chunks_exact(4) {
             let rgb = match gpu.format {

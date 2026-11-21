@@ -260,7 +260,7 @@ impl Programs {
             .validate(&ir)
             .map_err(|e| PbrSourceError3D::Gpu(e.to_string()))?;
         }
-        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shaders: Vec<_> = sources
             .iter()
             .map(|source| {
@@ -288,18 +288,18 @@ impl Programs {
         let compose_input = layout(&[texture(0, samples), texture(1, 1), storage(2, true)]);
         let replay_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("HAL374 winner layout"),
-            bind_group_layouts: &[&view, &object, &tag],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&view), Some(&object), Some(&tag)],
+            immediate_size: 0,
         });
         let edge_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("HAL374 edge layout"),
-            bind_group_layouts: &[&view, &object, &edge_input],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&view), Some(&object), Some(&edge_input)],
+            immediate_size: 0,
         });
         let compose_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("HAL374 OVER-F layout"),
-            bind_group_layouts: &[&compose_input],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&compose_input)],
+            immediate_size: 0,
         });
         let replay = std::array::from_fn(|cull| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -309,7 +309,7 @@ impl Programs {
                     module: &shaders[0],
                     entry_point: Some("vertex"),
                     compilation_options: Default::default(),
-                    buffers: &[wgpu::VertexBufferLayout {
+                    buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: 52,
                         step_mode: wgpu::VertexStepMode::Vertex,
                         attributes: &[wgpu::VertexAttribute {
@@ -317,7 +317,7 @@ impl Programs {
                             offset: 0,
                             shader_location: 0,
                         }],
-                    }],
+                    })],
                 },
                 primitive: wgpu::PrimitiveState {
                     cull_mode: (cull == 1).then_some(wgpu::Face::Back),
@@ -325,8 +325,8 @@ impl Programs {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::Greater,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -344,7 +344,7 @@ impl Programs {
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         });
@@ -356,15 +356,15 @@ impl Programs {
         let edge = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("HAL374 analytic visible outer stroke MAX"), layout: Some(&edge_layout),
             vertex: wgpu::VertexState { module: &shaders[1], entry_point: Some("vertex"), compilation_options: Default::default(), buffers: &[
-                wgpu::VertexBufferLayout { array_stride: 36, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Uint32] },
+                Some(wgpu::VertexBufferLayout { array_stride: 36, step_mode: wgpu::VertexStepMode::Vertex, attributes: &wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Uint32] }),
             ]},
             primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState { format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Greater, stencil: Default::default(), bias: Default::default() }),
+            depth_stencil: Some(wgpu::DepthStencilState { format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Greater), stencil: Default::default(), bias: Default::default() }),
             multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
             fragment: Some(wgpu::FragmentState { module: &shaders[1], entry_point: Some("fragment"), compilation_options: Default::default(), targets: &[
                 Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: Some(wgpu::BlendState { color: maximum, alpha: maximum }), write_mask: wgpu::ColorWrites::ALL }),
-            ]}), multiview: None, cache: None,
+            ]}), multiview_mask: None, cache: None,
         });
         let compose = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("HAL374 display-space OVER original F"),
@@ -388,10 +388,10 @@ impl Programs {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
-        if let Some(e) = pollster::block_on(device.pop_error_scope()) {
+        if let Some(e) = pollster::block_on(validation_scope.pop()) {
             return Err(PbrSourceError3D::Gpu(e.to_string()));
         }
         let pipelines = pipelines
@@ -627,7 +627,7 @@ impl Drop for OutlineGpuTarget {
         // Actual private resources/charges, never Context/Device/Queue or Scene,
         // survive pending original-encoder writes and all following GPU reads.
         let work = self.work.clone();
-        self.gpu.queue.on_submitted_work_done(move || drop(work));
+        crate::renderer::on_submitted_work_done(&self.gpu.queue, move || drop(work));
     }
 }
 
@@ -917,8 +917,8 @@ impl OutlineGpuTarget {
             tag_data[slot * stride as usize..slot * stride as usize + 4]
                 .copy_from_slice(&((slot + 1) as f32).to_ne_bytes());
         }
-        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let tex = |format, samples, usage, label| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -1039,8 +1039,8 @@ impl OutlineGpuTarget {
                 },
             ],
         });
-        let validation = pollster::block_on(gpu.device.pop_error_scope());
-        let allocation = pollster::block_on(gpu.device.pop_error_scope());
+        let validation = pollster::block_on(validation_scope.pop());
+        let allocation = pollster::block_on(allocation_scope.pop());
         if let Some(error) = validation.or(allocation) {
             return Err(PbrSourceError3D::Gpu(error.to_string()));
         }
@@ -1108,6 +1108,7 @@ impl OutlineGpuTarget {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HAL374 SAME encoder complete opaque occurrence replay"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &w.tags_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1124,6 +1125,7 @@ impl OutlineGpuTarget {
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
             pass.set_bind_group(0, &capture.view, &[]);
@@ -1146,6 +1148,7 @@ impl OutlineGpuTarget {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HAL374 actual projected edges over READ-ONLY replay depth"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &w.stroke_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1159,6 +1162,7 @@ impl OutlineGpuTarget {
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&w.programs.edge);
@@ -1238,6 +1242,7 @@ impl OutlineGpuTarget {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HAL374 display-space MAX-stroke OVER original FP16 F"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: self.output.view(),
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1247,6 +1252,7 @@ impl OutlineGpuTarget {
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.work.programs.compose);

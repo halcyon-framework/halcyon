@@ -122,6 +122,13 @@ impl Drop for Proxy {
     }
 }
 
+#[derive(Clone, Copy)]
+enum CanvasFocusRestore {
+    Immediate,
+    Reporting,
+    Requested,
+}
+
 struct BrowserTextState {
     choice: Option<super::choice_picker::BrowserChoiceBridge>,
     canvas: HtmlCanvasElement,
@@ -130,6 +137,7 @@ struct BrowserTextState {
     trusted_up: RefCell<Option<PointerEvent>>,
     proxy: RefCell<Option<Proxy>>,
     projecting: Cell<bool>,
+    canvas_focus_restore: Cell<CanvasFocusRestore>,
     listeners: RefCell<Vec<Listener>>,
 }
 
@@ -153,6 +161,7 @@ impl BrowserTextBridge {
             trusted_up: RefCell::new(None),
             proxy: RefCell::new(None),
             projecting: Cell::new(false),
+            canvas_focus_restore: Cell::new(CanvasFocusRestore::Immediate),
             listeners: RefCell::new(Vec::new()),
         });
         let weak = Rc::downgrade(&state);
@@ -205,6 +214,7 @@ impl BrowserTextBridge {
         let Ok(mut handler) = handler.try_borrow_mut() else {
             return;
         };
+        self.0.canvas_focus_restore.set(CanvasFocusRestore::Reporting);
         if let Some(handler) = handler.as_mut() {
             handler(
                 AppLoopEvent::BrowserText {
@@ -213,6 +223,15 @@ impl BrowserTextBridge {
                 },
                 None,
             );
+        }
+        // Canvas focus can synchronously dispatch a winit event back to App.
+        drop(handler);
+        if let CanvasFocusRestore::Requested = self
+            .0
+            .canvas_focus_restore
+            .replace(CanvasFocusRestore::Immediate)
+        {
+            let _ = self.0.canvas.focus();
         }
     }
 
@@ -289,7 +308,14 @@ impl BrowserTextBridge {
     }
 
     pub(crate) fn restore_canvas_focus(&self) {
-        let _ = self.0.canvas.focus();
+        match self.0.canvas_focus_restore.get() {
+            CanvasFocusRestore::Immediate => {
+                let _ = self.0.canvas.focus();
+            }
+            CanvasFocusRestore::Reporting | CanvasFocusRestore::Requested => {
+                self.0.canvas_focus_restore.set(CanvasFocusRestore::Requested);
+            }
+        }
     }
 
     pub(crate) fn visible_canvas_size(&self) -> Option<Size> {

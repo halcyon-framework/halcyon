@@ -103,7 +103,7 @@ fn read_pixels(
         .take()
         .unwrap()
         .expect("readback mapping");
-    let bytes = buffer.slice(..).get_mapped_range();
+    let bytes = buffer.slice(..).get_mapped_range().expect("mapped readback range");
     let pixels = (0..height as usize)
         .flat_map(|y| {
             bytes[y * padded as usize..y * padded as usize + width as usize * 4]

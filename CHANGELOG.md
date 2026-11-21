@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Upstream wgpu 30.0.2** — Use the upstream wgpu/Naga 30.0.2 family with glyphon 0.12.0 and remove the old wgpu vendor override. Public GPU handles now use wgpu 30. Surface acquisition reports `RendererSurfaceError`, raw surface textures present through the original queue, and `DeviceLimits3D` reports a `u64` uniform binding limit and inter-stage shader variables. `HardLimit3D::InterStageShaderVariables` replaces the components variant. Browser editor exit restores canvas focus after the active App callback releases its borrow.
+
 - **App implementation layout** — Split the existing application runner, root container implementation and dedicated UI loop into private modules while retaining the public App API and runtime behavior.
 
 - **Native touch choice picker (HAL-400)** — Present ComboBox choices through the browser's native SELECT or UIKit's picker on an admitted finger tap. Apply the returned option through the existing Resolver and preserve the original Mouse, Pen and keyboard popup.

@@ -834,6 +834,7 @@ impl SdfMaterialStaging {
                                         label: Some("4E shadow below face"),
                                         color_attachments: &[Some(
                                             wgpu::RenderPassColorAttachment {
+                                                depth_slice: None,
                                                 view,
                                                 resolve_target: None,
                                                 ops: wgpu::Operations {
@@ -845,6 +846,7 @@ impl SdfMaterialStaging {
                                             },
                                         )],
                                         depth_stencil_attachment: None,
+                                        multiview_mask: None,
                                         occlusion_query_set: None,
                                         timestamp_writes: None,
                                     });
@@ -1334,7 +1336,7 @@ mod window_eligibility_tests {
             renderer
                 .gpu_resources()
                 .device
-                .poll(wgpu::PollType::Wait)
+                .poll(wgpu::PollType::wait_indefinitely())
                 .unwrap();
             staging.prepare_before_paint(&mut renderer, std::slice::from_ref(&a), &[]);
             staging.admit_after_paint(&mut renderer, std::slice::from_ref(&a));

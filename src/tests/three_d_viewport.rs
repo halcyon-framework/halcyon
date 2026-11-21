@@ -240,15 +240,15 @@ fn hal_arch_floor_current_path_resource_custody_n1_n4() {
             );
             previous_binding = Some(binding);
             previous_direct = Some(direct);
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (pixels, steady));
         }
         drop(previous_groups);
         viewport.prepare_custom_render(&inactive_metrics(355_540 + n, width, height));
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 16 * pixels));
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
         assert!(previous_binding.unwrap().availability().is_err());
         drop((viewport, scene));
@@ -300,7 +300,7 @@ fn r025_incremental_optional_seed_denial_preserves_full_path_and_last_good() {
     let flat_peak = charged.retained_cpu_bytes_high_water - seeded;
     drop(viewport);
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
 
     let mut policy = PolicyLimits3D::conservative();
     policy.max_retained_dynamic_cpu_bytes = flat_peak;
@@ -558,7 +558,7 @@ fn hal375_canonical_depth_sample_usage_n1_n4() {
     assert!(capabilities.allowed_usages.contains(usages));
     for n in [1, 4] {
         assert!(capabilities.flags.sample_count_supported(n));
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let depth = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("HAL375 exact canonical depth format and usage"),
             size: wgpu::Extent3d {
@@ -647,6 +647,7 @@ fn hal375_canonical_depth_sample_usage_n1_n4() {
                 stencil_ops: None,
             }),
             timestamp_writes: None,
+            multiview_mask: None,
             occlusion_query_set: None,
         }));
         {
@@ -656,17 +657,20 @@ fn hal375_canonical_depth_sample_usage_n1_n4() {
             pass.dispatch_workgroups(1, 1, 1);
         }
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
-        let error = pollster::block_on(gpu.device.pop_error_scope());
+        let error = pollster::block_on(validation_scope.pop());
         assert!(error.is_none(), "N{n} depth usage/load refused: {error:?}");
         let submission = gpu.queue.submit(Some(encoder.finish()));
         let slice = readback.slice(..);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         slice.map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
         gpu.device
-            .poll(wgpu::PollType::wait_for(submission))
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: None,
+            })
             .unwrap();
         rx.recv().unwrap().unwrap();
-        let bytes = slice.get_mapped_range();
+        let bytes = slice.get_mapped_range().expect("mapped readback range");
         let depths: &[f32] = bytemuck::cast_slice(&bytes);
         assert_eq!(depths, &vec![0.625; n as usize]);
         eprintln!("HAL375 actual Metal Features::empty N{n} Depth32Float loads {depths:?}");
@@ -1121,7 +1125,7 @@ fn hal372_independent_replacement_refusals_preserve_request_front_and_successor_
     );
     let c = hal372_independent_source(&context, 4, 372_405, 0.0);
     renderer.gpu_resources().device.destroy();
-    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::Wait);
+    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::wait_indefinitely());
     assert!(
         viewport
             .replace_pbr_scene(c, Viewport3DViewRevision::new(1), view)
@@ -1834,7 +1838,7 @@ fn hal372_capacity_last_good_disable_and_terminal_device() {
         .unwrap();
     let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
     gpu.device.destroy();
-    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     assert!(
         context
             .finish_pbr_object_reveal_extent(pending, result, &source)
@@ -2068,7 +2072,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
     assert_eq!(adapter.name, "Apple M4 Max");
     let gpu = renderer.gpu_resources();
-    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R024 ABC actual {adapter:?}; wgpu25.0.2/Naga25.0.1; original fixed frame/direct/HDR programs\n")).unwrap();
+    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R024 ABC actual {adapter:?}; wgpu30.0.2/Naga30.0.2; original fixed frame/direct/HDR programs\n")).unwrap();
     for n in [1, 4] {
         let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
         // The unchanged legal normal fixture already used by the original R025
@@ -2445,7 +2449,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
             std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R024 ABC N{n} case{case}: original production FP16={final_pixel:?}, ordinary WHITE Image={composed:?}; warm stable, compatible complete old front retained, incompatible resize withdrawn\n")).unwrap();
             drop(tree);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
         }
         assert!(
@@ -2678,7 +2682,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
             handedness_images[index] = image;
             drop(tree);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
         }
         assert!(
@@ -2890,7 +2894,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
             back_images[index] = image;
             drop(tree);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
         }
         assert!(
@@ -3128,7 +3132,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
             drop(tree);
             drop(source);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
             let usage = context.resource_usage().unwrap();
             assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
@@ -3415,7 +3419,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
             drop(tree);
             drop(source);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
             let usage = context.resource_usage().unwrap();
             assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
@@ -3660,7 +3664,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
                 .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-                "R024 B HANDEDNESS PRODUCTION device={} backend={:?} wgpu25.0.2/Naga25.0.1 N{n} H{sign}: observe=false original={original:?} certified B; material94001/1 structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; registered ordinary WHITE Image={image:?}\n",
+                "R024 B HANDEDNESS PRODUCTION device={} backend={:?} wgpu30.0.2/Naga30.0.2 N{n} H{sign}: observe=false original={original:?} certified B; material94001/1 structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; registered ordinary WHITE Image={image:?}\n",
                 adapter.name, adapter.backend,
             )).unwrap();
             assert!(pixel.iter().all(|v| v.is_finite()));
@@ -3716,7 +3720,7 @@ fn r024_abc_private_metal_source_frame_n1_n4() {
             drop(tree);
             drop(source);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
             let usage = context.resource_usage().unwrap();
             assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
@@ -3908,7 +3912,7 @@ fn material_writer_unlinked_truthful_source_family_fp16_image_n1_n4() {
         )).unwrap();
         drop(tree);
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
 }
@@ -4268,7 +4272,7 @@ fn material_writer_last_good_families_target_currentness_and_retirement() {
                 && t.status().committed().is_none())
     );
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
 }
 
@@ -4362,7 +4366,7 @@ impl R027SceneFixture {
 "#
         );
         let gpu = context.gpu_resources_for_test();
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut ir = naga::front::wgsl::parse_str(&wgsl).unwrap();
         crate::three_d::hdr::scene_fragment_outputs(&mut ir, &["fs"]).unwrap();
         let module = gpu
@@ -4376,7 +4380,7 @@ impl R027SceneFixture {
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("strict scene producer layout"),
                 bind_group_layouts: &[],
-                push_constant_ranges: &[],
+                immediate_size: 0,
             });
         let pipeline = gpu
             .device
@@ -4398,8 +4402,8 @@ impl R027SceneFixture {
                 primitive: Default::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::Greater,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -4408,11 +4412,11 @@ impl R027SceneFixture {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
         assert!(
-            pollster::block_on(gpu.device.pop_error_scope()).is_none(),
+            pollster::block_on(validation_scope.pop()).is_none(),
             "actual scene fixture must validate on Device"
         );
         Arc::new(Self {
@@ -4442,6 +4446,7 @@ impl R027SceneFixture {
                 stencil_ops: None,
             }),
             timestamp_writes: None,
+            multiview_mask: None,
             occlusion_query_set: None,
         });
         for layer in layers {
@@ -4479,6 +4484,7 @@ impl crate::three_d::hdr::HdrProofSceneWriter3D for R027SceneFixture {
                 stencil_ops: None,
             }),
             timestamp_writes: None,
+            multiview_mask: None,
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.pipeline);
@@ -4563,9 +4569,9 @@ fn read_r027_fp16_at(
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |r| send.send(r).unwrap());
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receive.recv().unwrap().unwrap();
-    let bytes = buffer.slice(..).get_mapped_range();
+    let bytes = buffer.slice(..).get_mapped_range().expect("mapped readback range");
     let result = std::array::from_fn(|channel| {
         let bits = u16::from_le_bytes([bytes[channel * 2], bytes[channel * 2 + 1]]);
         let exponent = (bits >> 10) & 31;
@@ -4594,7 +4600,7 @@ fn r027_encoder_upload_fixture(
         mapped_at_creation: true,
     });
     {
-        let mut mapped = staging.slice(..).get_mapped_range_mut();
+        let mut mapped = staging.slice(..).get_mapped_range_mut().unwrap();
         mapped.copy_from_slice(&bytes);
     }
     staging.unmap();
@@ -4631,11 +4637,11 @@ fn read_r027_upload_bytes(
         .map_async(wgpu::MapMode::Read, move |result| {
             send.send(result).unwrap();
         });
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receive.recv().unwrap().unwrap();
     let bytes = readback
         .slice(..)
-        .get_mapped_range()
+        .get_mapped_range().expect("mapped readback range")
         .as_ref()
         .try_into()
         .unwrap();
@@ -4694,7 +4700,7 @@ fn r027_reusable_mapped_upload_controls(
     let (send, receive) = std::sync::mpsc::channel();
     gpu.queue
         .on_submitted_work_done(move || send.send(()).unwrap());
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receive.recv().unwrap();
     let mut completions = 1;
     assert_eq!(read_r027_upload_bytes(gpu, &first_destination), first_bytes);
@@ -4704,11 +4710,8 @@ fn r027_reusable_mapped_upload_controls(
     let mut previous = first_bytes;
     let mut remaps = 0;
     let mut abandoned = 0;
-    for bytes in [std::array::from_fn(|i| 32 + i as u8), first_bytes] {
-        assert_eq!(
-            staging, identity,
-            "the actual wgpu Buffer remains identical"
-        );
+    let mut preserved_readbacks = 0;
+    let rearm = || {
         let (send, receive) = std::sync::mpsc::channel();
         staging
             .slice(..)
@@ -4721,10 +4724,23 @@ fn r027_reusable_mapped_upload_controls(
             .try_recv()
             .expect("completed source remap must progress without another submit")
             .unwrap();
+    };
+    for bytes in [std::array::from_fn(|i| 32 + i as u8), first_bytes] {
+        assert_eq!(
+            staging, identity,
+            "the actual wgpu Buffer remains identical"
+        );
+        rearm();
         remaps += 1;
+        // A write mapping cannot be read. Close the successful rearm without
+        // writing and check the same source's old bytes on the actual GPU
+        // before taking the write mapping for the next upload.
+        staging.unmap();
+        assert_eq!(read_r027_upload_bytes(gpu, &staging), previous);
+        preserved_readbacks += 1;
+        rearm();
         {
-            let mut mapped = staging.slice(..).get_mapped_range_mut();
-            assert_eq!(&mapped[..], &previous);
+            let mut mapped = staging.slice(..).get_mapped_range_mut().unwrap();
             mapped.copy_from_slice(&bytes);
         }
         staging.unmap();
@@ -4757,7 +4773,7 @@ fn r027_reusable_mapped_upload_controls(
         let (send, receive) = std::sync::mpsc::channel();
         gpu.queue
             .on_submitted_work_done(move || send.send(()).unwrap());
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         receive.recv().unwrap();
         completions += 1;
         let actual = read_r027_upload_bytes(gpu, &destination);
@@ -4770,12 +4786,12 @@ fn r027_reusable_mapped_upload_controls(
         )).unwrap();
     }
     assert_eq!(
-        (copy_submits, completions, remaps, abandoned, readbacks),
-        (3, 3, 2, 2, 5)
+        (copy_submits, completions, remaps, abandoned, readbacks, preserved_readbacks),
+        (3, 3, 2, 2, 5, 2)
     );
     std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-        "R027 STAGING REARM N{n}: staging_buffers_created=1 staging_bytes=64 same_buffer_for_3_uses=true actual_copy_submits={copy_submits} completion_callbacks={completions} map_callbacks={remaps} abandoned_encoders={abandoned} independent_readback_submits={readbacks} total_submits={} no_staging_Queue_write no_sleep no_extra_remap_submit\n",
-        copy_submits + readbacks,
+        "R027 STAGING REARM N{n}: staging_buffers_created=1 staging_bytes=64 same_buffer_for_3_uses=true actual_copy_submits={copy_submits} completion_callbacks={completions} rearm_map_callbacks={remaps} witness_remaps={preserved_readbacks} abandoned_encoders={abandoned} independent_readback_submits={readbacks} preserved_source_readbacks={preserved_readbacks} total_submits={} no_staging_Queue_write no_sleep no_extra_remap_submit\n",
+        copy_submits + readbacks + preserved_readbacks,
     )).unwrap();
 }
 
@@ -5073,7 +5089,7 @@ fn r027_mrt4_feature_free_pair_stress_and_late_depth_n1_n4() {
         .unwrap();
     }
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
 }
 
@@ -5202,7 +5218,7 @@ fn r027_mrt4_production_mapped_pbr_emission_and_four_spots_n1_n4() {
                 }
                 drop(viewport);
                 renderer.drain_pending_image_registrations();
-                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             }
             assert_eq!(
                 pair[0], pair[1],
@@ -5237,7 +5253,7 @@ fn r027_mrt4_real_payload_and_oversized_direct_refusal_before_target_allocation(
         );
         drop(output);
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
     let scene = r025_source(&context, 4, 2, 1.0);
@@ -5370,7 +5386,7 @@ fn r027_mrt4_legacy_appearance_keeps_single_target_and_hdr_pipeline_variants_sep
         );
         drop((baseline, hdr));
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
 }
@@ -5386,7 +5402,7 @@ fn r027_actual_n1_n4_tone_fp16_and_target_bound_image_composition() {
     // ordinary Grip test log; libtest captures println output on passing tests.
     std::io::Write::write_fmt(
         &mut std::io::stderr(),
-        format_args!("R027 actual Device: {adapter:?}; pinned wgpu25/Naga25\n"),
+        format_args!("R027 actual Device: {adapter:?}; pinned wgpu30.0.2/Naga30.0.2\n"),
     )
     .unwrap();
     let gpu = renderer.gpu_resources();
@@ -5519,7 +5535,7 @@ fn r027_actual_n1_n4_tone_fp16_and_target_bound_image_composition() {
         drop(compiled);
         drop(tree);
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
         assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 0);
     }
@@ -5591,7 +5607,7 @@ fn r027_stable_target_failures_resize_inactive_and_retirement_keep_exact_front_p
         .unwrap();
     assert_ne!(next, id);
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let one = R027SceneFixture::new(&context, 1, 2, [[1.0; 3]; 4], 1, -16.0);
     viewport
         .set_hdr_fixture_for_test(one, SampleCount3D::ONE)
@@ -5611,7 +5627,7 @@ fn r027_stable_target_failures_resize_inactive_and_retirement_keep_exact_front_p
     assert_eq!(custom_render_audit::snapshot(), before);
     assert_eq!(context.target_charges_for_test().0, 0);
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
 }
 
@@ -5641,7 +5657,7 @@ fn r027_actual_old_final_pair_blocks_successor_until_renderer_removal_and_queue_
             .all(|rgb| *rgb <= actual[3] && (rgb - 0.5).abs() <= 1.0 / 1024.0)
     );
     a.prepare_custom_render(&inactive_metrics(271, 32, 32));
-    gpu.device.poll(wgpu::PollType::Wait).unwrap(); // Completion FIRST cannot release final custody.
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap(); // Completion FIRST cannot release final custody.
     assert_eq!(context.target_charges_for_test(), (0, 16_384));
     b.prepare_custom_render(&second);
     assert!(matches!(
@@ -5658,7 +5674,7 @@ fn r027_actual_old_final_pair_blocks_successor_until_renderer_removal_and_queue_
     ));
     assert!(b.target_texture_id_for_test(second.surface_id).is_none());
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
     // Actual capacity release retries the SAME immutable B request; a synthetic
     // source revision is neither needed nor permitted as a retirement signal.
@@ -5667,7 +5683,7 @@ fn r027_actual_old_final_pair_blocks_successor_until_renderer_removal_and_queue_
     assert_eq!(context.target_charges_for_test(), (1024, 98_304));
     drop((a, b));
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
 }
 
@@ -5709,7 +5725,7 @@ fn r027_renderer_shutdown_withdraws_target_and_blocks_idle_or_first_use_gpu_work
     assert_eq!(retired.custom_submissions, before.custom_submissions);
     viewport.prepare_custom_render(&metrics);
     assert_eq!(custom_render_audit::snapshot(), retired);
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
     assert_eq!(context.resource_usage().unwrap().admitted_shader_modules, 0);
     let before = viewport_audit::snapshot();
@@ -5798,13 +5814,13 @@ fn render_compiled_surface_center_pixel(
         done_for_callback.store(true, Ordering::Release);
     });
     while !done.load(Ordering::Acquire) {
-        let _ = gpu.device.poll(wgpu::PollType::Wait);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     }
     assert!(
         succeeded.load(Ordering::Acquire),
         "retained composition readback failed"
     );
-    let data = slice.get_mapped_range();
+    let data = slice.get_mapped_range().expect("mapped readback range");
     let offset = ((height / 2) * padded_bytes_per_row + (width / 2) * 4) as usize;
     let stored = [
         data[offset],
@@ -6470,7 +6486,7 @@ fn terminal_device_failure_withdraws_every_front_and_preserves_target_truth() {
 
     let gpu = renderer.gpu_resources();
     gpu.device.destroy();
-    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     let context_failure = context
         .device_failure()
         .expect("destroying the captured device must publish terminal status");
@@ -6637,7 +6653,7 @@ fn renderer_and_gpu_resources_stay_observer_free_until_shared_context_admission(
     assert_eq!(custom_render_audit::snapshot(), after_first);
 
     gpu.device.destroy();
-    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     let first_failure = first
         .device_failure()
         .expect("first context must observe the shared terminal event");
@@ -8029,7 +8045,7 @@ fn viewport_structural_replacement_tracks_dynamic_high_water_and_releases_every_
         warm.retained_cpu_bytes.checked_mul(2).unwrap()
     );
     assert_eq!(in_flight.retained_model_states, 1);
-    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::Wait);
+    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::wait_indefinitely());
 
     let replaced = context.dynamic_state_accounting_for_test().unwrap();
     assert_eq!(replaced.dynamic_storage_bytes, warm.dynamic_storage_bytes);
@@ -8050,7 +8066,7 @@ fn viewport_structural_replacement_tracks_dynamic_high_water_and_releases_every_
     assert_eq!(replaced.retained_model_states_high_water, 2);
 
     drop(viewport);
-    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::Wait);
+    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::wait_indefinitely());
     let released = context.dynamic_state_accounting_for_test().unwrap();
     assert_eq!(released.dynamic_storage_bytes, 0);
     assert_eq!(released.dynamic_object_capacity, 0);
@@ -8149,7 +8165,7 @@ fn viewport_aggregate_object_capacity_failure_preserves_the_prior_surface_and_ac
             .prepare_custom_render(&inactive_metrics(1, 96, 72))
             .front_publication_changed
     );
-    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::Wait);
+    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::wait_indefinitely());
     assert!(
         viewport
             .prepare_custom_render(&active_metrics(2, 96, 72, 1.0))

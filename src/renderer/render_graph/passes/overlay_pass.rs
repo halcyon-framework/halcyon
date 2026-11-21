@@ -47,6 +47,7 @@ impl PassExecutor for OverlayPassExecutor {
             let mut overlay_pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Overlay Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: output_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -56,6 +57,7 @@ impl PassExecutor for OverlayPassExecutor {
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
 

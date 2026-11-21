@@ -990,6 +990,11 @@ modules. The admitted source module remains the one module. A version-specific,
 Halcyon-private compiler adapter appends only the fixed wrapper nodes to that
 module and exposes no Naga type or handle through the public 3D API.
 
+Halcyon 0.267.0-beta uses upstream wgpu 30.0.2 and Naga 30.0.2. The
+version-coupled adapter retains this controlled IR path and its source spans.
+Split barrier variants and cooperative matrix and ray-pipeline operations
+remain outside source admission. The qualified upgrade proof is recorded in §16.2.
+
 The source-level feasibility basis at adoption is the repository's locked
 `wgpu` 25.0.2 and its re-exported Naga 25.0.1. That exact public API provides:
 
@@ -1730,6 +1735,13 @@ for every item below.
     optional-input use cannot exceed the declared semantic requirement set. Any
     wgpu/Naga upgrade must pass this probe before the implementation can claim
     conformance.
+
+    For 0.267.0-beta, all 16 existing `tests::three_d_appearance::` tests passed
+    with upstream wgpu 30.0.2 and Naga 30.0.2. The integrated source retains the
+    reviewed controlled adapter, test bodies and resolved graphics dependency
+    family. This proof covers the 80/112/16 ABI, admission and span integrity,
+    direct Naga source construction, and emitted WGSL round-trip validation.
+
 12. The Halcyon wrapper maps non-finite RGB to zero, clamps finite RGB, forces
     alpha one for surviving fragments, preserves mask discard, and allows no
     appearance depth or sample-mask output.

@@ -272,9 +272,9 @@ fn hal374_half_pixels(
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     rx.recv().unwrap().unwrap();
-    let mapped = buffer.slice(..).get_mapped_range();
+    let mapped = buffer.slice(..).get_mapped_range().expect("mapped readback range");
     let mut result = Vec::new();
     for y in 0..texture.height() {
         for x in 0..texture.width() {
@@ -353,8 +353,8 @@ fn hal374_float_samples(
         .device
         .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
     let pipeline = gpu
         .device
@@ -407,9 +407,9 @@ fn hal374_float_samples(
     readback
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     rx.recv().unwrap().unwrap();
-    let data = readback.slice(..).get_mapped_range();
+    let data = readback.slice(..).get_mapped_range().expect("mapped readback range");
     let values = data
         .chunks_exact(16)
         .map(|v| {
@@ -1218,7 +1218,7 @@ fn hal375_depth_lease_survives_resize_and_device_withdrawal() {
         assert_ne!(current.request, old.request);
         assert!(!Arc::ptr_eq(&old.depth, &current.depth));
         assert!(current.front.registered().unwrap().is_some());
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let p = 1200 * 900;
         let current_bytes = p * (20 * u64::from(samples) + 16);
         let (pixels, resident) = context.target_charges_for_test();
@@ -1228,16 +1228,16 @@ fn hal375_depth_lease_survives_resize_and_device_withdrawal() {
             "old depth is still retained and charged"
         );
         drop(old);
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (p, current_bytes));
         let program = Arc::downgrade(&current.program);
         drop(current);
         assert!(prepare(&mut renderer, &mut tree, 1200, 900, 1.5, false).is_none());
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert!(
             program.upgrade().is_none(),
             "inactive target retains no HUD program"
@@ -1245,7 +1245,7 @@ fn hal375_depth_lease_survives_resize_and_device_withdrawal() {
         assert_eq!(context.target_charges_for_test(), (0, 0));
         assert!(prepare(&mut renderer, &mut tree, 1200, 900, 1.5, true).is_some());
         gpu.device.destroy();
-        let _ = gpu.device.poll(wgpu::PollType::Wait);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         assert!(prepare(&mut renderer, &mut tree, 1200, 900, 1.5, true).is_none());
         assert_eq!(
             tree_viewport(&tree, root)
@@ -1322,7 +1322,7 @@ fn hal374_exact_physical_two_pixel_aa_n1_and_n4_sample_stroke() {
         assert!(!viewport.needs_animation());
         let dpr2 = active_metrics(37403, 64, 64, 2.0);
         hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &dpr2, 0.);
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &dpr2, 0.);
         let (_, _, stroke2) = viewport.outline_textures_for_test(dpr2.surface_id).unwrap();
         assert!(
@@ -1331,7 +1331,7 @@ fn hal374_exact_physical_two_pixel_aa_n1_and_n4_sample_stroke() {
         );
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }
 
@@ -1400,13 +1400,13 @@ fn hal374_membership_refuses_foreign_duplicate_mask_and_source_regression() {
     renderer
         .gpu_resources()
         .device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
     renderer.drain_pending_image_registrations();
     renderer
         .gpu_resources()
         .device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
     hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
     assert!(
@@ -1452,13 +1452,13 @@ fn hal374_membership_refuses_foreign_duplicate_mask_and_source_regression() {
     renderer
         .gpu_resources()
         .device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
     renderer.drain_pending_image_registrations();
     renderer
         .gpu_resources()
         .device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
     hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.);
     assert!(
@@ -1625,7 +1625,7 @@ fn hal374_union_hidden_orbit_resize_inactive_and_device_lifetimes_n1_n4() {
         );
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert!(
             viewport
                 .outline_textures_for_test(large.surface_id)
@@ -1713,7 +1713,7 @@ fn hal374_union_hidden_orbit_resize_inactive_and_device_lifetimes_n1_n4() {
             "retired source generation cannot admit a new selected association"
         );
         gpu.device.destroy();
-        let _ = gpu.device.poll(wgpu::PollType::Wait);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         hidden_view.prepare_custom_render(&small);
         assert!(
             hidden_view
@@ -1772,7 +1772,7 @@ fn hal374_same_cap_preflight_denies_only_outline_and_charges_real_overlap() {
         viewport.on_unmount();
         drop(viewport);
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
 }
@@ -1900,7 +1900,7 @@ fn hal374_actual_same_sample_canonical_winner_occlusion_max_and_copy_n1_n4() {
         );
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }
 
@@ -2011,7 +2011,7 @@ fn hal374_original_multi_pbr_selection_ab_none_n1_n4() {
         );
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }
 
@@ -2102,14 +2102,14 @@ fn hal374_exclusive_output_one_rounded_clip_and_real_compiled_retirement_n1_n4()
         viewport.on_unmount();
         drop(viewport);
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert!(
             context.target_charges_for_test().1 >= 64 * 64 * (16 * n as u64 + 8),
             "compiled old private output still owns its actual allocations"
         );
         drop(retained);
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
 }
@@ -2435,10 +2435,10 @@ fn hal381_actual_early_proxy_then_registered_full_front_n1_n4() {
                 .is_some()
         );
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }
 
@@ -2619,9 +2619,9 @@ fn read_surface_pixels(
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |r| send.send(r).unwrap());
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receive.recv().unwrap().unwrap();
-    let bytes = buffer.slice(..).get_mapped_range();
+    let bytes = buffer.slice(..).get_mapped_range().expect("mapped readback range");
     let mut pixels = Vec::new();
     for y in 0..h {
         for x in 0..w {
@@ -2768,7 +2768,7 @@ fn hal381_one_clip_terminal_matches_true_front_at_fractional_rounded_edge_n1_n4(
         renderer
             .gpu_resources()
             .device
-            .poll(wgpu::PollType::Wait)
+            .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
     }
 }
@@ -3121,7 +3121,7 @@ fn hal381_transition_duration_uses_registered_front_and_freezes_per_occurrence_n
             }
             viewport.on_unmount();
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         }
     }
 }
@@ -3199,7 +3199,7 @@ fn hal381_two_targets_have_independent_ready_times_on_one_timeline_n1_n4() {
         renderer
             .gpu_resources()
             .device
-            .poll(wgpu::PollType::Wait)
+            .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
     }
 }
@@ -3352,7 +3352,7 @@ fn hal381_static_wait_cancel_retone_and_target_retirement_n1_n4() {
         );
         assert_eq!(viewport.loading_presence_weight_for_test(), Some(0.0));
         gpu.device.destroy();
-        let _ = gpu.device.poll(wgpu::PollType::Wait);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         let failed = viewport.prepare_custom_render(&resized);
         assert!(
             failed.presentation_binding().is_none(),
@@ -3430,7 +3430,7 @@ fn hal381_preview_budget_refuses_before_allocating_single_and_aggregate() {
     drop(held);
     drop(viewport);
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), before);
 }
 
@@ -3510,7 +3510,7 @@ fn hal381_combined_single_cap_refusal_preserves_current_pbr_n1_n4() {
         assert_eq!(context.target_charges_for_test(), (pixels, combined));
 
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (pixels, canonical_bytes));
         assert_eq!(
             read_r027_fp16(viewport.hdr_front_for_test(surface), &gpu)[3],
@@ -3524,7 +3524,7 @@ fn hal381_combined_single_cap_refusal_preserves_current_pbr_n1_n4() {
         viewport.on_unmount();
         drop(viewport);
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
 }
@@ -3626,9 +3626,9 @@ fn hal381_compiled_reader_pins_real_old_front_across_retone_and_release_n1_n4() 
             "B remains attributable last-good, never C"
         );
         drop(held);
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         hal381_resolve_front(&mut viewport, &mut renderer, &mut timeline, &metrics, 0.0);
         assert!(
             viewport.pbr_failure(surface).is_none(),
@@ -3647,7 +3647,7 @@ fn hal381_compiled_reader_pins_real_old_front_across_retone_and_release_n1_n4() 
         assert!(viewport.loading_presence_terminal_for_test(surface));
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }
 
@@ -3775,7 +3775,7 @@ fn hal381_owner_entry_time_survives_view_resize_and_inactive_targets_n1_n4() {
         );
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
 }
@@ -3816,7 +3816,7 @@ fn hal381_timeline_refusal_retires_private_targets_without_another_update() {
     renderer
         .gpu_resources()
         .device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
 }

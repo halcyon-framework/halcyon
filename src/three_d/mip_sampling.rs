@@ -42,11 +42,11 @@ impl MipMin3D {
             wgpu::FilterMode::Linear
         }
     }
-    fn between(self) -> wgpu::FilterMode {
+    fn between(self) -> wgpu::MipmapFilterMode {
         if matches!(self, Self::NearestMipLinear | Self::LinearMipLinear) {
-            wgpu::FilterMode::Linear
+            wgpu::MipmapFilterMode::Linear
         } else {
-            wgpu::FilterMode::Nearest
+            wgpu::MipmapFilterMode::Nearest
         }
     }
 }
@@ -2403,7 +2403,7 @@ pub(super) fn verify_normal_domain_cpu<
             lower: 0,
             upper: 0,
         });
-    } else if policy.min.between() == wgpu::FilterMode::Linear && levels > 1 {
+    } else if policy.min.between() == wgpu::MipmapFilterMode::Linear && levels > 1 {
         for l in 0..levels - 1 {
             branches.push(NormalBranch3D {
                 mag: false,
@@ -3953,7 +3953,7 @@ pub(crate) fn sample_probe_for_test(
     let mut pipeline_charge = context
         .raster_gpu()?
         .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
-    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = gpu
         .device
         .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -4015,7 +4015,7 @@ pub(crate) fn sample_probe_for_test(
             },
         ],
     });
-    if let Some(e) = pollster::block_on(gpu.device.pop_error_scope()) {
+    if let Some(e) = pollster::block_on(validation_scope.pop()) {
         return Err(PbrError3D::Shader(e.to_string()));
     }
     let module_charge = reservation.commit_one();
@@ -4038,13 +4038,14 @@ pub(crate) fn sample_probe_for_test(
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |v| send.send(v).unwrap());
     gpu.device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|e| PbrError3D::Shader(e.to_string()))?;
     receive
         .recv()
         .map_err(|e| PbrError3D::Shader(e.to_string()))?
         .map_err(|e| PbrError3D::Shader(e.to_string()))?;
-    let data = readback.slice(..).get_mapped_range();
+    let data = readback.slice(..).get_mapped_range()
+        .map_err(|error| PbrError3D::Shader(error.to_string()))?;
     let result = data
         .chunks_exact(16)
         .map(bytemuck::pod_read_unaligned)

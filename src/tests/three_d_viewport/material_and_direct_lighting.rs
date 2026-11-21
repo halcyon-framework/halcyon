@@ -148,7 +148,7 @@ fn pbr_direct_warm_fov_coarse_receipt_n1_n4() {
         // Test-only completion observation warms two real retained slots. It is
         // outside every measured preparation and is not runtime maintenance.
         for fov in [52.0, 48.0, 44.0, 48.0] {
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             revision += 1;
             viewport
                 .set_material_source(
@@ -163,7 +163,7 @@ fn pbr_direct_warm_fov_coarse_receipt_n1_n4() {
         let mut baseline = None;
         let mut detailed = None;
         for mode in ["OFF", "DETAILED", "COARSE"] {
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             match mode {
                 "DETAILED" => viewport.set_pbr_timing_for_test(true),
                 "COARSE" => viewport.set_pbr_coarse_timing_for_test(true),
@@ -307,7 +307,7 @@ fn pbr_direct_warm_fov_coarse_receipt_n1_n4() {
             }
             viewport.set_pbr_timing_for_test(false);
             viewport.set_pbr_coarse_timing_for_test(false);
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             revision += 1;
             viewport
                 .set_material_source(
@@ -406,7 +406,7 @@ fn pbr_direct_warm_fov_coarse_receipt_n1_n4() {
         );
         let mut counts = next_admitted;
         for fov in [52.0, 48.0, 44.0, 48.0] {
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             revision += 1;
             viewport.set_pbr_timing_for_test(true);
             viewport
@@ -571,9 +571,9 @@ fn pbr_direct_warm_fov_retained_capacity_encoder_bound_n1_n4() {
             .map_async(wgpu::MapMode::Read, move |result| {
                 send.send(result).unwrap();
             });
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         receive.recv().unwrap().unwrap();
-        let result = readback.slice(..).get_mapped_range().to_vec();
+        let result = readback.slice(..).get_mapped_range().expect("mapped readback range").to_vec();
         readback.unmap();
         result
     }
@@ -656,7 +656,7 @@ fn pbr_direct_warm_fov_retained_capacity_encoder_bound_n1_n4() {
             objects.push(current);
         }
         assert!(viewport.capacity_counts_for_test(surface).0 >= 2);
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         viewport.set_pbr_timing_for_test(true);
         viewport
             .set_material_source(source.clone(), Viewport3DViewRevision::new(6), view(40.0))
@@ -939,7 +939,7 @@ fn pbr_direct_warm_fov_retained_capacity_encoder_bound_n1_n4() {
         );
         fresh.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         r024_prepare(&mut viewport, &other_metrics);
         viewport
             .set_material_source(next_source, Viewport3DViewRevision::new(13), view(44.0))
@@ -968,7 +968,7 @@ fn pbr_direct_warm_fov_retained_capacity_encoder_bound_n1_n4() {
         drop((objects, reused, fresh_objects, one, two));
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(
             context
                 .dynamic_state_accounting_for_test()
@@ -1021,7 +1021,7 @@ fn pbr_direct_warm_fov_retained_capacity_encoder_bound_n1_n4() {
                 old_front
             );
             assert_eq!(limited.hdr_swaps_for_test(metrics.surface_id), old_swaps);
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             let rolled_back = bounded.dynamic_state_accounting_for_test().unwrap();
             let staging_bytes = limited
                 .capacity_objects_for_test(metrics.surface_id)
@@ -1039,7 +1039,7 @@ fn pbr_direct_warm_fov_retained_capacity_encoder_bound_n1_n4() {
             );
             limited.on_unmount();
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(
                 bounded
                     .dynamic_state_accounting_for_test()
@@ -1323,7 +1323,7 @@ fn r025_actual_directional_point_spot_material_to_r027_fp16_n1_n4() {
     let gpu = renderer.gpu_resources();
     std::io::Write::write_fmt(
         &mut std::io::stderr(),
-        format_args!("R025 captured actual Device {adapter:?}; wgpu25.0.2/Naga25.0.1\n"),
+        format_args!("R025 captured actual Device {adapter:?}; wgpu30.0.2/Naga30.0.2\n"),
     )
     .unwrap();
     for n in [1, 4] {
@@ -1368,7 +1368,7 @@ fn r025_actual_directional_point_spot_material_to_r027_fp16_n1_n4() {
                 assert_eq!(usage, context.resource_usage().unwrap());
                 std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 actual N{n} kind{kind} k{k}: FP16={pixel:?}; source bound64; full depth pool={}B\n",crate::three_d::direct_shadow::POOL_BYTES)).unwrap();
                 viewport.on_unmount();
-                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             }
         }
     }
@@ -2025,7 +2025,7 @@ fn r025_actual_v2_shadow_mask_base_uv_opaque_and_absence_n1_n4() {
             viewport.on_unmount();
         }
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
         let usage = context.resource_usage().unwrap();
         assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
@@ -2125,7 +2125,7 @@ fn r025_actual_off_camera_opaque_mask_movement_and_six_cube_depth_orientations()
                 }
                 std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 actual geometry N{n} kind{kind} rotation{r} off-camera caster: lit={lit:?}, successors={results:?}\n")).unwrap();
                 viewport.on_unmount();
-                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
                 assert_eq!(
                     context.resource_usage().unwrap().resident_geometry_bytes,
                     0,
@@ -2137,7 +2137,7 @@ fn r025_actual_off_camera_opaque_mask_movement_and_six_cube_depth_orientations()
                     "D/tone modules outlived Queue completion"
                 );
                 renderer.drain_pending_image_registrations();
-                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
                 assert_eq!(context.target_charges_for_test(), (0, 0));
             }
         }
@@ -2436,7 +2436,7 @@ fn r025_incremental_local_lights_preserve_mask_and_near_cap_refusal_n1_n4() {
             );
             viewport.on_unmount();
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         }
     }
 }
@@ -2582,7 +2582,7 @@ fn r025_actual_full_nine_sources_and_budget_failure_preserve_old_front_then_zero
             [0.0, 0.0, 0.0, 1.0]
         );
         assert!(viewport.direct_proof_for_test(metrics.surface_id).is_none());
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert!(context.resource_usage().unwrap().resident_texture_bytes < POOL_BYTES);
         assert_eq!(
             context.target_charges_for_test().1,
@@ -2591,7 +2591,7 @@ fn r025_actual_full_nine_sources_and_budget_failure_preserve_old_front_then_zero
         std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 N{n} all9 sources/31 actual faces: {pixel:?}; failed full-pool successor kept original source/front; D=0 covered black and shadow charges retired\n")).unwrap();
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
 }
@@ -2699,7 +2699,7 @@ fn r025_actual_last_local_slot_light_movement_and_three_directional_cascades() {
             .unwrap();
             viewport.as_mut().unwrap().on_unmount();
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
         }
         let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
@@ -2760,7 +2760,7 @@ fn r025_actual_last_local_slot_light_movement_and_three_directional_cascades() {
                     ));
                     viewport.on_unmount();
                     renderer.drain_pending_image_registrations();
-                    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
                 }
                 assert!(values[0][0] > 0.01);
                 assert_eq!(
@@ -2864,7 +2864,7 @@ fn r025_actual_depth_envelopes_cover_rotated_scaled_origins_and_refuse_extreme_c
             std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 actual N{n} envelope rotation/origin/scale case{case}: {pixel:?}; three complete strict depth intervals\n")).unwrap();
             viewport.on_unmount();
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
         }
         let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
@@ -2970,7 +2970,7 @@ fn r025_actual_depth_envelopes_cover_rotated_scaled_origins_and_refuse_extreme_c
         std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 N{n} extreme cancellation: {refusal:?}; no encode/submit/publication, original source/front/charges preserved\n")).unwrap();
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
 }
@@ -3003,9 +3003,9 @@ pub(super) fn r025_observation_at(
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     rx.recv().unwrap().unwrap();
-    let bytes = buffer.slice(..).get_mapped_range();
+    let bytes = buffer.slice(..).get_mapped_range().expect("mapped readback range");
     let result = bytemuck::pod_read_unaligned(&bytes);
     drop(bytes);
     buffer.unmap();
@@ -3217,7 +3217,7 @@ fn r025_actual_flat_shared_faces_nonuniform_backface_clipping_and_partial_centro
             std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 N{n} actual clipped shared faces k2 scale(2,1,4) back{back}: NgA={:?},NgB={:?},shadeB={:?}\n",a[0],b[0],b[1])).unwrap();
             viewport.on_unmount();
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         }
         let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
         let (source, view) = r025_observed_source(&context, n, true, false);
@@ -3252,7 +3252,7 @@ fn r025_actual_flat_shared_faces_nonuniform_backface_clipping_and_partial_centro
         std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R025 actual center-outside N{n}: FP16={pixel:?}; flatNg={:?}; local bounds={}/{}; color={:?}; receiver={:?}; centerUV={:?}\n",row[0],row[7][3],row[8][3],row[4],row[3],row[9])).unwrap();
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }
 
@@ -3279,9 +3279,9 @@ fn r024_observation(
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |v| s.send(v).unwrap());
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     r.recv().unwrap().unwrap();
-    let bytes = buffer.slice(..).get_mapped_range();
+    let bytes = buffer.slice(..).get_mapped_range().expect("mapped readback range");
     let out = bytemuck::pod_read_unaligned(&bytes);
     drop(bytes);
     buffer.unmap();
@@ -3465,11 +3465,11 @@ fn r025_explicit_d_on_empty_geometry_still_owns_full_pool_and_zero_d_withdraws_i
         .unwrap();
     r024_prepare(&mut viewport, &metrics);
     assert!(viewport.direct_proof_for_test(metrics.surface_id).is_none());
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert!(context.resource_usage().unwrap().resident_texture_bytes < POOL_BYTES);
     viewport.on_unmount();
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
 }
 
@@ -3499,7 +3499,7 @@ fn r024_actual_geometry_material_centroid_n1_n4_frame_color_and_receiver() {
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
     std::io::Write::write_fmt(
         &mut std::io::stderr(),
-        format_args!("R024 captured Device {adapter:?}; wgpu25.0.2/Naga25.0.1\n"),
+        format_args!("R024 captured Device {adapter:?}; wgpu30.0.2/Naga30.0.2\n"),
     )
     .unwrap();
     let gpu = renderer.gpu_resources();
@@ -4133,7 +4133,7 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
     // pair uses the exact A/B/A counterexample and observes only FP16/Image.
     drop(viewport);
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
     let adapter = renderer.headless_adapter_for_test().clone();
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
@@ -4370,7 +4370,7 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
             drop(tree);
             drop(source);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
             let usage = context.resource_usage().unwrap();
             assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
@@ -4571,7 +4571,7 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
                 .expect_ready("native Compile must be ready");
             let image = render_compiled_surface_center_pixel(&renderer, &compiled, surface);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-                "R024 MAX64 PRODUCTION device={} backend={:?} wgpu25.0.2/Naga25.0.1 N{n} {label}: observe=false unchanged A/B/A geometry; model={maximum_placement:?}, material/structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; registered ordinary WHITE Image={image:?}\n",
+                "R024 MAX64 PRODUCTION device={} backend={:?} wgpu30.0.2/Naga30.0.2 N{n} {label}: observe=false unchanged A/B/A geometry; model={maximum_placement:?}, material/structural/model/direct/HDRrev{revision} request{request} key={key:?} front#{front}; FP16(16,16)={pixel:?}; registered ordinary WHITE Image={image:?}\n",
                 adapter.name, adapter.backend,
             )).unwrap();
             assert_eq!(pixel[3], 1.0, "covered opaque MAX64 N{n} {label}");
@@ -4628,7 +4628,7 @@ fn r024_actual_local_first_dual_transform_and_full_backface_normal_flip() {
             drop(tree);
             drop(source);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
             let usage = context.resource_usage().unwrap();
             assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
@@ -4892,7 +4892,7 @@ fn halcyon_appearance(position_render_relative:vec3<f32>,normal_world_interpolat
         "only the context's resident raster owner was added; pending source/resource completion cannot hold a strong Device callback cycle"
     );
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let retired = context.resource_usage().unwrap();
     assert_eq!(retired.admitted_shader_modules, 0);
     assert_eq!(retired.resident_pipeline_variants, 0);

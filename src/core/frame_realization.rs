@@ -71,7 +71,7 @@ impl AppSurfaceRealization {
         self.submitted
     }
 
-    /// Whether `SurfaceTexture::present` was called; not display completion.
+    /// Whether `Queue::present` was called; not display completion.
     pub const fn presented_called(&self) -> bool {
         self.presented_called
     }
@@ -511,7 +511,7 @@ mod tests {
         );
         assert_ne!(
             pending.compile_outcome(),
-            &AppFrameCompileOutcome::Failed(wgpu::SurfaceError::OutOfMemory.into())
+            &AppFrameCompileOutcome::Failed(crate::renderer::RendererSurfaceError::OutOfMemory.into())
         );
     }
 
@@ -742,7 +742,7 @@ mod tests {
             AppFrameCompileOutcome::SceneUnchanged,
             AppFrameCompileOutcome::LayoutDeferred,
             AppFrameCompileOutcome::NoTargets,
-            AppFrameCompileOutcome::Failed(wgpu::SurfaceError::Timeout.into()),
+            AppFrameCompileOutcome::Failed(crate::renderer::RendererSurfaceError::Timeout.into()),
         ] {
             let mut recorder =
                 AppFrameRecorder::new(attempts.next(), [SurfaceId::test_id(361)].into_iter());

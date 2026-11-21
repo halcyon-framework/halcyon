@@ -1185,14 +1185,14 @@ mod plot_resize_pending {
             slice.map_async(wgpu::MapMode::Read, move |result| {
                 send.send(result).unwrap()
             });
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             ready
                 .recv_timeout(Duration::from_secs(10))
                 .unwrap()
                 .unwrap();
             let plot_width = self.tree.get_absolute_paint_rect(self.plot).unwrap().width as usize;
             slice
-                .get_mapped_range()
+                .get_mapped_range().expect("mapped readback range")
                 .chunks_exact(stride as usize)
                 .flat_map(|row| row.chunks_exact(4).take(plot_width))
                 // Only the close-tag text uses yellow. This predicate works for RGBA and BGRA.

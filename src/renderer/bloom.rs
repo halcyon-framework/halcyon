@@ -301,7 +301,7 @@ impl BloomPlan {
         let scale = f64::from(target.scale_factor);
         if size.0 == 0 || size.1 == 0 || !scale.is_finite() || scale <= 0.0
             || size.0 > limits.max_texture_dimension_2d || size.1 > limits.max_texture_dimension_2d
-            || limits.max_uniform_buffer_binding_size < BloomStage::Horizontal.uniform_size() as u32
+            || limits.max_uniform_buffer_binding_size < BloomStage::Horizontal.uniform_size() as u64
             || limits.max_dynamic_uniform_buffers_per_pipeline_layout < 2
             || !clip_aa.is_finite() || clip_aa < 0.0
         {

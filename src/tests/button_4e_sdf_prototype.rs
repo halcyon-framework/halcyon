@@ -133,7 +133,7 @@ fn pipeline(
             primitive: Default::default(),
             depth_stencil: None,
             multisample: Default::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         })
 }
@@ -189,7 +189,7 @@ fn write_readback(
             *callback.lock().unwrap() = Some(result);
         });
     gpu.device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .expect("GPU readback poll");
     completion
         .lock()
@@ -197,7 +197,7 @@ fn write_readback(
         .take()
         .expect("GPU readback callback")
         .expect("GPU readback mapping");
-    let data = buffer.slice(..).get_mapped_range();
+    let data = buffer.slice(..).get_mapped_range().expect("mapped readback range");
     let mut file = std::fs::File::create(path).expect("preview file");
     write!(file, "P6\n{width} {height}\n255\n").unwrap();
     for y in 0..height as usize {
@@ -502,7 +502,7 @@ fn button_4e_sdf_prototype_renders_rest() {
         .expect("GPU unavailable: no preview may be claimed");
     let gpu = renderer.gpu_resources();
     assert_eq!(gpu.format, wgpu::TextureFormat::Bgra8UnormSrgb);
-    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let shader = gpu
         .device
         .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -528,12 +528,12 @@ fn button_4e_sdf_prototype_renders_rest() {
         .device
         .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("4E private pipeline layout"),
-            bind_group_layouts: &[&bindings],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bindings)],
+            immediate_size: 0,
         });
     let shadow_pipeline = pipeline(&gpu, &shader, &layout, "fs_shadow");
     let face_pipeline = pipeline(&gpu, &shader, &layout, "fs_face");
-    let error = pollster::block_on(gpu.device.pop_error_scope());
+    let error = pollster::block_on(validation_scope.pop());
     assert!(
         error.is_none(),
         "experimental shader GPU validation: {error:?}"
@@ -586,6 +586,7 @@ fn button_4e_sdf_prototype_renders_rest() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("4E shadow below face"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -594,6 +595,7 @@ fn button_4e_sdf_prototype_renders_rest() {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -861,6 +863,7 @@ fn button_4e_sdf_generation_custody_waits_for_sampling_completion() {
         let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("initialize custody source"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -869,6 +872,7 @@ fn button_4e_sdf_generation_custody_waits_for_sampling_completion() {
                 },
             })],
             depth_stencil_attachment: None,
+            multiview_mask: None,
             occlusion_query_set: None,
             timestamp_writes: None,
         });

@@ -109,10 +109,10 @@ impl RendererPreparationIdentity {
 
     pub(crate) fn qualification(&self) -> Result<bool, RendererCompileError> {
         if self.0.cancelled.load(Ordering::Acquire) {
-            return Err(wgpu::SurfaceError::Outdated.into());
+            return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         }
         if self.0.out_of_memory.load(Ordering::Acquire) {
-            return Err(wgpu::SurfaceError::OutOfMemory.into());
+            return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
         }
         Ok(self.0.scopes.load(Ordering::Acquire) == 0)
     }
@@ -175,7 +175,7 @@ pub enum FrostedGlassCompileRefusal {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RendererCompileError {
-    Surface(wgpu::SurfaceError),
+    Surface(crate::renderer::RendererSurfaceError),
     FrostedGlass {
         surface_id: SurfaceId,
         node_key: Option<SceneNodeKey>,
@@ -221,8 +221,8 @@ impl std::error::Error for RendererCompileError {
         }
     }
 }
-impl From<wgpu::SurfaceError> for RendererCompileError {
-    fn from(value: wgpu::SurfaceError) -> Self {
+impl From<crate::renderer::RendererSurfaceError> for RendererCompileError {
+    fn from(value: crate::renderer::RendererSurfaceError) -> Self {
         Self::Surface(value)
     }
 }
@@ -304,7 +304,7 @@ mod tests {
         identity.finish_scope(true);
         assert_eq!(
             identity.qualification(),
-            Err(wgpu::SurfaceError::OutOfMemory.into())
+            Err(crate::renderer::RendererSurfaceError::OutOfMemory.into())
         );
         let cancelled = RendererPreparationIdentity::new(Arc::new(()));
         cancelled.add_scope();
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(wakes.load(Ordering::Acquire), 0);
         assert_eq!(
             cancelled.qualification(),
-            Err(wgpu::SurfaceError::Outdated.into())
+            Err(crate::renderer::RendererSurfaceError::Outdated.into())
         );
         assert!(!cancelled.take_completion_notice());
     }

@@ -1,13 +1,14 @@
 #[cfg(target_os = "macos")]
 #[test]
 fn metal_backend_conformance_gate_requires_an_actual_default_profile_device() {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::METAL,
-        ..Default::default()
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
+        apply_limit_buckets: false,
         force_fallback_adapter: false,
     }))
     .expect("SPEC-HAL-355 Metal conformance cannot pass when no Metal adapter is available");
@@ -17,6 +18,7 @@ fn metal_backend_conformance_gate_requires_an_actual_default_profile_device() {
     let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: wgpu::Features::empty(),
         required_limits: wgpu::Limits::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: Default::default(),
         label: Some("SPEC-HAL-355 Metal Conformance Gate"),
         trace: Default::default(),

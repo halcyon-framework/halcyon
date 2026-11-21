@@ -19,6 +19,8 @@ pub mod path;
 pub mod path_renderer;
 pub mod pipelines;
 pub(crate) mod pixel_coverage;
+mod queue_completion;
+pub(crate) use queue_completion::on_submitted_work_done;
 pub mod render_graph;
 pub mod render_target;
 mod sdf_champagne_material;
@@ -99,7 +101,7 @@ pub use draw_plan_builder::DrawPlanBuilder;
 pub use pixel_coverage::PhysicalExtent;
 pub use render_target::{
     AcquiredTargetGuard, RenderTarget, RenderTargetError, RenderTargetRegistry, SurfaceBundle,
-    TargetDescriptor,
+    RendererSurfaceError, TargetDescriptor,
 };
 pub use text_realization::{
     SurfaceTextRealization, TextRealizationFailure, TextRealizationFailureReason,
@@ -133,7 +135,7 @@ pub use render_graph::{
 ///
 /// ## Invariants
 ///
-/// - Epoch advances only after `queue.submit()` and `output.present()` succeed.
+/// - Epoch advances only after `queue.submit()` and `queue.present(output)` succeed.
 /// - Epoch does NOT advance on skipped frames (unfocused, surface error before submit).
 /// - Only `WgpuRenderer::advance_frame()` may advance the epoch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

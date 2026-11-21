@@ -4041,7 +4041,7 @@ fn hal380_actual_context_n1_n4_source_admission_and_device_failure() {
         .unwrap();
     let result = job.verify(Arc::new(AtomicBool::new(false))).unwrap();
     gpu.device.destroy();
-    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     assert!(context
         .finish_pbr_geometry_cpu_admission(pending, result, Some(&geometry))
         .is_err());
@@ -5053,7 +5053,7 @@ fn hal373_cpu_normal_source_device_failure_is_live_at_finish() {
         .unwrap();
     let result = f::verify(job);
     gpu.device.destroy();
-    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     assert!(
         context.device_failure().is_some(),
         "actual renderer-owned callback observed loss"

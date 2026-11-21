@@ -760,7 +760,7 @@ impl PresenceGpuPrograms {
             || limits.max_bind_groups < 2
             || limits.max_vertex_attributes < 3
             || limits.max_vertex_buffer_array_stride < 36
-            || limits.max_inter_stage_shader_components < 9
+            || limits.max_inter_stage_shader_variables < 3
             || limits.max_uniform_buffer_binding_size < 112
             || limits.max_uniform_buffers_per_shader_stage < 3
             || limits.max_sampled_textures_per_shader_stage < 2
@@ -793,8 +793,8 @@ impl PresenceGpuPrograms {
             .map_err(|e| LoadingPresenceError3D::Device(e.emit_to_string(source)))?;
             ir.push(module);
         }
-        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let modules: [wgpu::ShaderModule; 3] = std::array::from_fn(|_| {
             gpu.device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -837,20 +837,20 @@ impl PresenceGpuPrograms {
                 ],
             });
         let make =
-            |module: &wgpu::ShaderModule, layouts: &[&wgpu::BindGroupLayout], geometry: bool| {
+            |module: &wgpu::ShaderModule, layouts: &[Option<&wgpu::BindGroupLayout>], geometry: bool| {
                 let layout = gpu
                     .device
                     .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                         label: Some("HAL381 distinct private layout"),
                         bind_group_layouts: layouts,
-                        push_constant_ranges: &[],
+                        immediate_size: 0,
                     });
                 let attributes = wgpu::vertex_attr_array![0=>Float32x3, 1=>Float32x3, 2=>Float32x3];
-                let buffer = wgpu::VertexBufferLayout {
+                let buffer = Some(wgpu::VertexBufferLayout {
                     array_stride: 36,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &attributes,
-                };
+                });
                 gpu.device
                     .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: Some("HAL381 private viewport evaluator"),
@@ -871,8 +871,8 @@ impl PresenceGpuPrograms {
                         },
                         depth_stencil: geometry.then_some(wgpu::DepthStencilState {
                             format: wgpu::TextureFormat::Depth32Float,
-                            depth_write_enabled: true,
-                            depth_compare: wgpu::CompareFunction::Greater,
+                            depth_write_enabled: Some(true),
+                            depth_compare: Some(wgpu::CompareFunction::Greater),
                             stencil: Default::default(),
                             bias: Default::default(),
                         }),
@@ -890,15 +890,15 @@ impl PresenceGpuPrograms {
                                 write_mask: wgpu::ColorWrites::ALL,
                             })],
                         }),
-                        multiview: None,
+                        multiview_mask: None,
                         cache: None,
                     })
             };
-        let preview = make(&modules[0], &[&style_view, &object], true);
-        let waiting = make(&modules[1], &[&waiting_input], false);
-        let ready = make(&modules[2], &[&ready_input], false);
-        let validation = pollster::block_on(gpu.device.pop_error_scope());
-        let allocation = pollster::block_on(gpu.device.pop_error_scope());
+        let preview = make(&modules[0], &[Some(&style_view), Some(&object)], true);
+        let waiting = make(&modules[1], &[Some(&waiting_input)], false);
+        let ready = make(&modules[2], &[Some(&ready_input)], false);
+        let validation = pollster::block_on(validation_scope.pop());
+        let allocation = pollster::block_on(allocation_scope.pop());
         if let Some(error) = validation.or(allocation) {
             return Err(LoadingPresenceError3D::Device(error.to_string()));
         }
@@ -1176,8 +1176,8 @@ impl PresenceGpuTarget {
             })
             .map_err(|s| LoadingPresenceError3D::Device(s.into()))?,
         );
-        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let texture = |format, samples, usage, label| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -1273,8 +1273,8 @@ impl PresenceGpuTarget {
                 },
             ],
         });
-        let validation = pollster::block_on(gpu.device.pop_error_scope());
-        let allocation = pollster::block_on(gpu.device.pop_error_scope());
+        let validation = pollster::block_on(validation_scope.pop());
+        let allocation = pollster::block_on(allocation_scope.pop());
         if let Some(e) = validation.or(allocation) {
             return Err(LoadingPresenceError3D::Device(e.to_string()));
         }
@@ -1452,6 +1452,7 @@ impl PresenceGpuTarget {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HAL381 real proxy self-occlusion"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &w.proxy_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1468,6 +1469,7 @@ impl PresenceGpuTarget {
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&w.programs.preview);
@@ -1480,6 +1482,7 @@ impl PresenceGpuTarget {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HAL381 G/H one private output"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: self.output.view(),
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1489,6 +1492,7 @@ impl PresenceGpuTarget {
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
             pass.set_pipeline(if ready.is_some() {
@@ -1888,7 +1892,7 @@ mod tests {
                 );
                 let encoded = start.elapsed();
                 renderer.drain_pending_image_registrations();
-                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
                 if frame >= 3 {
                     encode[(frame - 3) as usize] = encoded.as_micros();
                     completion[(frame - 3) as usize] = start.elapsed().as_micros();
@@ -1902,7 +1906,7 @@ mod tests {
             );
             drop(target);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         }
     }
 
@@ -1987,9 +1991,9 @@ mod tests {
         let (send, receive) = std::sync::mpsc::channel();
         read.slice(..)
             .map_async(wgpu::MapMode::Read, move |r| send.send(r).unwrap());
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         receive.recv().unwrap().unwrap();
-        let data = read.slice(..).get_mapped_range();
+        let data = read.slice(..).get_mapped_range().expect("mapped readback range");
         let result = bytemuck::cast_slice::<u8, [f32; 4]>(&data).to_vec();
         drop(data);
         read.unmap();
@@ -2142,7 +2146,7 @@ mod tests {
                 }
                 drop(target);
                 renderer.drain_pending_image_registrations();
-                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             }
         }
     }
@@ -2217,7 +2221,7 @@ mod tests {
                 }
                 drop(target);
                 renderer.drain_pending_image_registrations();
-                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             }
             assert_eq!(
                 observations[1], observations[2],

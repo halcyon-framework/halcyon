@@ -47,7 +47,7 @@ impl FrostUse {
             "INV-385-CUSTODY: completion belongs to the actual queue handoff"
         );
         let state = self.state.clone();
-        queue.on_submitted_work_done(move || state.store(COMPLETE, Ordering::Release));
+        crate::renderer::on_submitted_work_done(queue, move || state.store(COMPLETE, Ordering::Release));
     }
     fn export(self) {
         self.state.store(UNCONFIRMED, Ordering::Release);
@@ -238,8 +238,8 @@ impl FrostedPipelines {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("HAL385 direct filter ABI"),
-            bind_group_layouts: &[globals, &layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(globals), Some(&layout)],
+            immediate_size: 0,
         });
         let make = |label, source: String, target| {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -268,7 +268,7 @@ impl FrostedPipelines {
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             })
         };
@@ -422,15 +422,15 @@ impl FrostPool {
     ) -> Result<(), RendererCompileError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let allocation_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let result = self.prepare_inner(device, queue, globals, surface, plan, preparation);
-        if pollster::block_on(device.pop_error_scope()).is_some() {
+        if pollster::block_on(allocation_scope.pop()).is_some() {
             self.pipelines = None;
             self.bloom_pipelines = None;
             if let Some(&index) = self.prepared.get(&surface) {
                 self.entries[index].qualification.store(SCOPE_OOM, Ordering::Release);
             }
-            return Err(wgpu::SurfaceError::OutOfMemory.into());
+            return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
         }
         result
         }
@@ -518,7 +518,7 @@ impl FrostPool {
                 });
             }
             #[cfg(target_arch = "wasm32")]
-            device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let allocation_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
             if self.pipelines.is_none() {
                 self.pipelines = Some(Arc::new(FrostedPipelines::new(
                     device,
@@ -628,7 +628,7 @@ impl FrostPool {
                 preparation.add_scope();
                 // Pop now, before any other allocation scope is opened. Polling
                 // the resulting JS Promise belongs to the browser event loop.
-                let scope = device.pop_error_scope();
+                let scope = allocation_scope.pop();
                 let qualification = qualification.clone();
                 let preparation = preparation.clone();
                 let pipeline_fault = self.pipeline_fault.clone();
@@ -860,7 +860,7 @@ mod tests {
                 .unwrap();
             let state = command.frost_use.as_ref().unwrap().state.clone();
             renderer.submit_compiled_target_for_test(command);
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(
                 state.load(Ordering::Acquire),
                 COMPLETE,

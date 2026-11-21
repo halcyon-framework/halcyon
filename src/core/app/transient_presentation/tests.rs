@@ -274,7 +274,7 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
                 renderer.frame_counter(),
             )
             .expect("scene must satisfy DrawPlan Build admission");
-        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let compiled = renderer
             .compile_multi(&plan)
             .unwrap()
@@ -292,8 +292,8 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
             .encode_compiled_target_for_test(&compiled, surface, &view)
             .expect("complete Exchange command buffer");
         renderer.submit_compiled_target_for_test(commands);
-        assert!(device.poll(wgpu::PollType::Wait).is_ok());
-        assert!(pollster::block_on(device.pop_error_scope()).is_none());
+        assert!(device.poll(wgpu::PollType::wait_indefinitely()).is_ok());
+        assert!(pollster::block_on(validation_scope.pop()).is_none());
         renderer.advance_frame();
         previous = scenes.into_values().next();
     }

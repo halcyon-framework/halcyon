@@ -175,9 +175,14 @@ fn bloom_read_hdr(gpu: &crate::renderer::wgpu_renderer::GpuResources, texture: &
     let slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     slice.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
-    gpu.device.poll(wgpu::PollType::wait_for(submission)).unwrap();
+    gpu.device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        })
+        .unwrap();
     rx.recv().unwrap().unwrap();
-    let data = slice.get_mapped_range();
+    let data = slice.get_mapped_range().expect("mapped readback range");
     data.chunks_exact(padded as usize).flat_map(|line| {
         line[..row as usize].chunks_exact(8).map(|rgba| [0, 1, 2, 3].map(|channel| {
             let bits = u16::from_le_bytes([rgba[channel * 2], rgba[channel * 2 + 1]]);
@@ -2703,9 +2708,14 @@ const inputs = array({vectors});
     let mapped = readback.slice(..);
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     mapped.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
-    device.poll(wgpu::PollType::wait_for(submission)).unwrap();
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        })
+        .unwrap();
     rx.recv().unwrap().unwrap();
-    let bytes = mapped.get_mapped_range();
+    let bytes = mapped.get_mapped_range().expect("mapped readback range");
     let values: &[[f32; 4]] = bytemuck::cast_slice(&bytes);
     let mut maximum_error = 0.0_f64;
     for ([ci, nm, ior], samples) in inputs.into_iter().zip(values) {
@@ -3252,7 +3262,7 @@ fn frosted_glass_raw_command_replacement_retains_unconfirmed_backing() {
     // while keeping A, then exercise the explicit consuming raw-export threat.
     let replacement=gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("HAL385 replacement empty command")}).finish();
     renderer.submit_compiled_target_for_test(crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(replacement));
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let successor=renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
     let after=renderer.frosted_pool_for_test();
     println!("HAL385_COMMAND_PROVENANCE original_still_owned=true original_submitted=false replacement_completed=true before={before:?} after={after:?}");
@@ -3265,12 +3275,12 @@ fn frosted_glass_raw_command_replacement_retains_unconfirmed_backing() {
     assert_eq!(renderer.frosted_pool_states_for_test()[6],1,"raw export quarantines before extraction");
     let reconstructed=gpu.device.create_command_encoder(&Default::default()).finish();
     renderer.submit_compiled_target_for_test(crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(reconstructed));
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(renderer.frosted_pool_states_for_test()[6],1);
     // Even rewrapping and genuinely submitting original raw A has no reusable
     // custody authority. Its exported entry remains charged, never reattached.
     renderer.submit_compiled_target_for_test(crate::renderer::frosted_glass::EncodedTargetCommands::unmanaged(raw_original));
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(renderer.frosted_pool_states_for_test()[6],1,"late actual raw completion cannot reauthenticate an exported lease");
     let final_plan=renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
     assert_eq!(renderer.frosted_pool_for_test(),after);
@@ -3447,14 +3457,14 @@ pub(super) fn read_compiled_surface(
         done_for_callback.store(true, Ordering::Release);
     });
     while !done.load(Ordering::Acquire) {
-        let _ = gpu.device.poll(wgpu::PollType::Wait);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     }
     assert!(
         succeeded.load(Ordering::Acquire),
         "SPEC-HAL-359 readback failed"
     );
 
-    let mapped = slice.get_mapped_range();
+    let mapped = slice.get_mapped_range().expect("mapped readback range");
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for row in 0..height as usize {
         let start = row * padded_bytes_per_row as usize;
@@ -6563,7 +6573,7 @@ fn gradient_multi_surface_parameter_capacity_refuses_without_aliasing_and_recove
     assert!(
         matches!(
             renderer.compile_multi(&plan),
-            Err(crate::renderer::RendererCompileError::Surface(wgpu::SurfaceError::OutOfMemory))
+            Err(crate::renderer::RendererCompileError::Surface(crate::renderer::RendererSurfaceError::OutOfMemory))
         ),
         "the bounded Gradient table must refuse instead of substituting another uniform"
     );

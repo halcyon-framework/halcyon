@@ -20,6 +20,25 @@ use crate::compositor::SurfaceId;
 use std::cell::Cell;
 use std::collections::HashMap;
 
+/// Acquisition and target failures reported by the renderer.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RendererSurfaceError {
+    #[error("A timeout was encountered while trying to acquire the next frame")]
+    Timeout,
+    #[error("The underlying surface has changed, and therefore the swap chain must be updated")]
+    Outdated,
+    #[error("The swap chain has been lost and needs to be recreated")]
+    Lost,
+    #[error("There is no more memory left to allocate a new frame")]
+    OutOfMemory,
+    #[error("Acquiring a texture failed with a generic error. Check error callbacks for more information")]
+    Other,
+    #[error("The surface is occluded")]
+    Occluded,
+    #[error("Surface texture acquisition failed validation")]
+    Validation,
+}
+
 // ============================================================================
 // Error Types (INV-RT-002, INV-RT-004, INV-RT-006, INV-RT-009)
 // ============================================================================
@@ -154,8 +173,17 @@ impl SurfaceBundle {
     /// Get the current texture for this frame.
     ///
     /// Returns the acquired surface texture or a surface error.
-    pub fn get_current_texture(&self) -> Result<wgpu::SurfaceTexture, wgpu::SurfaceError> {
-        self.surface.get_current_texture()
+    pub fn get_current_texture(&self) -> Result<wgpu::SurfaceTexture, RendererSurfaceError> {
+        use wgpu::CurrentSurfaceTexture;
+        match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(texture)
+            | CurrentSurfaceTexture::Suboptimal(texture) => Ok(texture),
+            CurrentSurfaceTexture::Timeout => Err(RendererSurfaceError::Timeout),
+            CurrentSurfaceTexture::Occluded => Err(RendererSurfaceError::Occluded),
+            CurrentSurfaceTexture::Outdated => Err(RendererSurfaceError::Outdated),
+            CurrentSurfaceTexture::Lost => Err(RendererSurfaceError::Lost),
+            CurrentSurfaceTexture::Validation => Err(RendererSurfaceError::Validation),
+        }
     }
 }
 
@@ -630,7 +658,7 @@ impl<'a> AcquiredTargetGuard<'a> {
     /// Get the current texture for rendering.
     ///
     /// INV-RT-008: This is the ONLY way to get a texture for rendering.
-    pub fn get_current_texture(&self) -> Result<wgpu::SurfaceTexture, wgpu::SurfaceError> {
+    pub fn get_current_texture(&self) -> Result<wgpu::SurfaceTexture, RendererSurfaceError> {
         self.bundle().get_current_texture()
     }
 }

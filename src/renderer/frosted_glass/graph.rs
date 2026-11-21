@@ -482,6 +482,7 @@ impl PassExecutor for NormalSegment {
         let mut p = c.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(c.pass_name),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -500,6 +501,7 @@ impl PassExecutor for NormalSegment {
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
+            multiview_mask: None,
             occlusion_query_set: None,
         });
         super::super::render_graph::passes::pipeline_dispatch::encode_draw_commands_range_for_scope(
@@ -599,6 +601,7 @@ impl PassExecutor for FilterPass {
         let mut p = c.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(c.pass_name),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -612,6 +615,7 @@ impl PassExecutor for FilterPass {
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
+            multiview_mask: None,
             occlusion_query_set: None,
         });
         p.set_pipeline(pipeline);

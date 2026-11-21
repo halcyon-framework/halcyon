@@ -611,13 +611,14 @@ fn r028_uv_gradient_original_attribution() {
 #[cfg(target_os = "macos")]
 #[test]
 fn r028_metal_timestamp_query_adapter_capability_preflight() {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::PRIMARY,
-        ..Default::default()
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
+        apply_limit_buckets: false,
         force_fallback_adapter: false,
     }))
     .expect("UNVERIFIED R028 timestamp capability: selected adapter required");
@@ -956,7 +957,7 @@ fn r028_actual_metal_isolated_five_role_gpu_timestamp_ratio_n1_n4() {
         )).unwrap();
         ratios.push((n, ratio));
         drop(benchmark);
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
         assert_eq!(role_leases.len(), 10);
     }
@@ -1285,7 +1286,7 @@ fn r028_actual_multiscale_explicit_levels_gradient_lod_six_min_independent_mag_a
         0,
         "fixed probes retire real modules after observed completion"
     );
-    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 {adapter:?}; wgpu25.0.2/Naga25.0.1: 6MIN x2MAG x3UV policies, max linear error={maximum_error}; multiscale L0..8={actual:?}; checker LOD3/grad8={checker_values:?}\n")).unwrap();
+    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 {adapter:?}; wgpu30.0.2/Naga30.0.2: 6MIN x2MAG x3UV policies, max linear error={maximum_error}; multiscale L0..8={actual:?}; checker LOD3/grad8={checker_values:?}\n")).unwrap();
 }
 
 #[test]

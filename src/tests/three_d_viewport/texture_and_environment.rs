@@ -11,7 +11,7 @@ fn r028_actual_1024_five_role_gradient8_source_stage_roi_and_fp16_n1_n4() {
     let adapter = renderer.headless_adapter_for_test();
     #[cfg(target_os = "macos")]
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
-    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 actual {adapter:?}; wgpu25.0.2/Naga25.0.1; source ROI x/y8..24, linear error<=.03\n")).unwrap();
+    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 actual {adapter:?}; wgpu30.0.2/Naga30.0.2; source ROI x/y8..24, linear error<=.03\n")).unwrap();
     let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
     let solid = |pixel: [u8; 4]| pixel.repeat(1024 * 1024);
     let chains = [
@@ -123,7 +123,7 @@ fn r028_actual_1024_five_role_gradient8_source_stage_roi_and_fp16_n1_n4() {
         std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 N{n} real gradient8 source error={max_error}, rawBase={:?}, MR/AO={:?}, dq={:?}, FP16={pixel:?}; five chains27962020B\n",observations[16*32+16][6],observations[16*32+16][7],observations[16*32+16][9])).unwrap();
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }
 
@@ -234,7 +234,7 @@ fn r028_actual_nonconstant_multiscale_production_fragment_integer_fractional_gra
             std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 actual production sample_surface N{n} lambda{lambda}: dxdy={:?}, rawBase={:?}, FP16={final_pixel:?}\n",o[9],o[6])).unwrap();
             viewport.on_unmount();
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         }
     }
     std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 nonconstant production fragment N1/N4 integer/fractional LOD max source-linear error={maximum_error}\n")).unwrap();
@@ -428,7 +428,7 @@ fn r028_actual_120_frame_multiscale_temporal_reprojected_area_reference_n1_n4() 
         let mut nonconstant = false;
         let mut crossed = [false; 8];
         std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-            "R028 Q12.2 PREDECLARED N{n} {adapter:?}; wgpu25.0.2/Naga25.0.1; 120frames/ROI14..=17/16subareas/rank1824/limit.05; image28011r1 producer{}r{} generator{}r{}; original_FNV1a64={original_fingerprint:016x}; chain_FNV1a64={chain_fingerprint:016x}; chain5592404B/11levels; LinearMipLinear/Linear/ClampToEdge/anisotropy1\n",
+            "R028 Q12.2 PREDECLARED N{n} {adapter:?}; wgpu30.0.2/Naga30.0.2; 120frames/ROI14..=17/16subareas/rank1824/limit.05; image28011r1 producer{}r{} generator{}r{}; original_FNV1a64={original_fingerprint:016x}; chain_FNV1a64={chain_fingerprint:016x}; chain5592404B/11levels; LinearMipLinear/Linear/ClampToEdge/anisotropy1\n",
             chain.provenance.producer_identity, chain.provenance.producer_revision,
             chain.provenance.generator_identity, chain.provenance.generator_revision,
         )).unwrap();
@@ -657,7 +657,7 @@ fn r028_actual_120_frame_multiscale_temporal_reprojected_area_reference_n1_n4() 
         results.push((n, p95, maximum));
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
     }
     assert!(
@@ -766,7 +766,7 @@ fn r028_actual_eight_de_g_v2_production_profiles_n1_n4_and_ordinary_white_image(
             let v1_pixel = read_r027_fp16(baseline.hdr_front_for_test(metrics.surface_id), &gpu);
             baseline.on_unmount();
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             drop(baseline);
             let context = Arc::new(Context3D::new(gpu.clone()).unwrap());
             let source = r028_presence_scene(&context, n, bits);
@@ -865,7 +865,7 @@ fn r028_actual_eight_de_g_v2_production_profiles_n1_n4_and_ordinary_white_image(
             drop(compiled);
             drop(tree);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
         }
     }
@@ -1017,7 +1017,7 @@ fn r028_actual_retained_chain_capacity_failure_preserves_old_front_and_warm_no_w
     );
     viewport.on_unmount();
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(context.target_charges_for_test(), (0, 0));
     assert_eq!(
         context.resource_usage().unwrap().resident_texture_bytes,
@@ -1255,7 +1255,7 @@ fn r028_actual_mask_derivatives_precede_discard_and_helper_lanes_n1_n4() {
         );
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
         let usage = context.resource_usage().unwrap();
         assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));
@@ -1503,7 +1503,7 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
         }
         viewport.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
         std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
             "R028 viewport host prewrite/last-good: {adapter:?}; initialN{n} failedTargetN{} at16x16; finite camera requires unrepresentable actual packed object translation; exact {expected:?}; no new encode/HDR swap; retained exact prior source Image#{last_good_id} RGBA8={last_good_image:?} FP16={initial:?}; zero/4096 UV, sample/resize/inactive/retirement checks passed; no original Vera GPU claim\n",
@@ -2048,7 +2048,7 @@ fn pbr_unlinked_material_source_all_eight_presence_rows_n1_n4() {
             viewport.on_unmount();
             drop(viewport);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
         }
     }
@@ -2068,7 +2068,7 @@ fn r026_actual_eight_profiles_n1_n4_production_pbr_fp16_and_ordinary_image() {
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
     std::io::Write::write_fmt(
         &mut std::io::stderr(),
-        format_args!("R026 actual Device {adapter:?}; wgpu25.0.2/Naga25.0.1\n"),
+        format_args!("R026 actual Device {adapter:?}; wgpu30.0.2/Naga30.0.2\n"),
     )
     .unwrap();
     for n in [1, 4] {
@@ -2334,7 +2334,7 @@ fn r026_actual_eight_profiles_n1_n4_production_pbr_fp16_and_ordinary_image() {
             }
             drop(tree);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         }
     }
 }
@@ -2378,7 +2378,7 @@ fn r026_actual_source_capture_rejects_foreign_and_retired_context_n1_n4() {
         assert_eq!(after.custom_command_encoders, audit.custom_command_encoders);
         viewport.prepare_custom_render(&metrics);
         assert_eq!(custom_render_audit::snapshot(), after);
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
         std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
             "R026 SOURCE CUSTODY N{n}: full actual D/E/G capture; foreign Context on same Device misses and preserves original first refusal; actual renderer shutdown invalidates capture and withdraws front; retired preparation submits/encodes=0\n",
@@ -2520,7 +2520,7 @@ fn r026_actual_independent_e_exposure_and_d_revisions_reuse_only_current_shadow_
         assert_eq!(viewport_events, viewport_audit::snapshot());
         std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R026 N{n} independent E/D/HDR revisions: {first:?}->{second:?}->{exposed:?}->{changed:?}; E/exposure shadow pool={} passes={} unchanged\n",proof.pool_identity,proof.passes_encoded)).unwrap();
         viewport.on_unmount();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }
 
@@ -2571,7 +2571,7 @@ fn r026_actual_exhausted_e_successor_preserves_original_front_and_inflight_charg
     );
     viewport.on_unmount();
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(
         context.resource_usage().unwrap().resident_texture_bytes,
         24,
@@ -2784,6 +2784,6 @@ fn r026_actual_per_draw_world_g_slots_material_ao_and_current_bake_provenance_n1
         );
         std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R026 N{n} per-draw WORLD G10/G20 and numeric AO.R128: {pixels:?}; original E retained, moved-model G refused\n")).unwrap();
         viewport.on_unmount();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }

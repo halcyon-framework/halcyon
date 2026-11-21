@@ -7,7 +7,7 @@ startup errors.
 ## Start a foreground session
 
 From the Halcyon repository root on the Mac, use the registered Grip workspace
-and the installed `wasm-bindgen` 0.2.116 that matches `Cargo.lock`.
+and the verified isolated `wasm-bindgen` 0.2.127 executable that matches `Cargo.lock`.
 
 ```sh
 CMAKE=/opt/homebrew/bin/cmake python3 scripts/web_dev.py examples/web_touch_input/live_reload.json \

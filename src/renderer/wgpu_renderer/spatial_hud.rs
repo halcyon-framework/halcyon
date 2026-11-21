@@ -1088,8 +1088,8 @@ impl SpatialHudWork {
             upload,
             (std::mem::size_of::<Self>() + 2 * std::mem::size_of::<usize>()) as u64,
         )?;
-        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let buffers = std::array::from_fn(|i| {
             gpu.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1128,8 +1128,8 @@ impl SpatialHudWork {
                 },
             ],
         });
-        let validation = pollster::block_on(gpu.device.pop_error_scope());
-        let memory = pollster::block_on(gpu.device.pop_error_scope());
+        let validation = pollster::block_on(validation_scope.pop());
+        let memory = pollster::block_on(allocation_scope.pop());
         if let Some(error) = validation.or(memory) {
             return Err(PbrSourceError3D::Gpu(error.to_string()));
         }
@@ -1176,9 +1176,9 @@ impl SpatialHudWork {
             .map_async(wgpu::MapMode::Read, move |result| {
                 send.send(result).unwrap()
             });
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         receive.recv().unwrap().unwrap();
-        let data = copy.slice(..).get_mapped_range();
+        let data = copy.slice(..).get_mapped_range().expect("mapped readback range");
         let flags = data
             .chunks_exact(RESULT_STRIDE as usize)
             .map(|record| u32::from_ne_bytes(record[..4].try_into().unwrap()))
@@ -1232,6 +1232,6 @@ pub(crate) struct PresentationCompanionUse(Arc<Vec<Arc<SpatialHudWork>>>);
 impl PresentationCompanionUse {
     pub(super) fn retire_submitted(self, queue: &wgpu::Queue) {
         let Self(work) = self;
-        queue.on_submitted_work_done(move || drop(work));
+        crate::renderer::on_submitted_work_done(queue, move || drop(work));
     }
 }

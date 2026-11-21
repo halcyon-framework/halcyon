@@ -174,7 +174,7 @@ impl AnalyticSurfacePipeline {
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         globals: &wgpu::BindGroupLayout,
-    ) -> Result<Self, wgpu::SurfaceError> {
+    ) -> Result<Self, crate::renderer::RendererSurfaceError> {
         let limits = device.limits();
         let alignment = u64::from(limits.min_uniform_buffer_offset_alignment).max(1);
         let size = std::mem::size_of::<AnalyticSurfaceParams>() as u64;
@@ -183,7 +183,7 @@ impl AnalyticSurfacePipeline {
             || stride * CAPACITY as u64 > limits.max_buffer_size
             || stride * CAPACITY as u64 > u64::from(u32::MAX)
         {
-            return Err(wgpu::SurfaceError::OutOfMemory);
+            return Err(crate::renderer::RendererSurfaceError::OutOfMemory);
         }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("HAL386 analytic params"),
@@ -204,8 +204,8 @@ impl AnalyticSurfacePipeline {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("HAL386 analytic surface"),
-            bind_group_layouts: &[globals, &layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(globals), Some(&layout)],
+            immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("HAL386 analytic surface"),
@@ -213,7 +213,7 @@ impl AnalyticSurfacePipeline {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[GradientVertex::desc()],
+                buffers: &[Some(GradientVertex::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -232,7 +232,7 @@ impl AnalyticSurfacePipeline {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let buffer = |label, size, usage| {

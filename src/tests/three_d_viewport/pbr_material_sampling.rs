@@ -77,9 +77,9 @@ pub(super) fn r028_observations(
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |v| send.send(v).unwrap());
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receive.recv().unwrap().unwrap();
-    let data = buffer.slice(..).get_mapped_range();
+    let data = buffer.slice(..).get_mapped_range().expect("mapped readback range");
     let result = data
         .chunks_exact(176)
         .map(bytemuck::pod_read_unaligned)
@@ -101,7 +101,7 @@ fn r028_certified_negative_blue_metal_n1_n4() {
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
     assert_eq!(adapter.name, "Apple M4 Max");
     let gpu = renderer.gpu_resources();
-    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 certified normal actual {adapter:?}; wgpu25.0.2/Naga25.0.1; same sample_surface/frame/direct/HDR programs\n")).unwrap();
+    std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 certified normal actual {adapter:?}; wgpu30.0.2/Naga30.0.2; same sample_surface/frame/direct/HDR programs\n")).unwrap();
     let captured = |s: &MaterialSceneSource3D| MaterialSceneSource3D {
         snapshot: s.snapshot.clone(),
         model: s.model.clone(),
@@ -511,7 +511,7 @@ fn r028_certified_negative_blue_metal_n1_n4() {
             std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("R028 certified N{n} correlated{correlated}: same production FP16={last_pixel:?} -> ordinary WHITE Image={composed:?}; max observed source error={maximum_sample_error}; warm stable, exact compatible original front retained, incompatible resize withdrawn\n")).unwrap();
             drop(tree);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
         }
     }
@@ -1505,7 +1505,7 @@ fn pbr_direct_warm_fov_no_gpu_model_or_retained_intervals_n1_n4() {
                 assert_eq!(t.raster.gpu_creations, [0; 5]);
             }
         }
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         viewport.set_pbr_timing_for_test(true);
         viewport
             .set_material_source(source.clone(), Viewport3DViewRevision::new(6), view(40.0))
@@ -1587,7 +1587,7 @@ fn pbr_direct_warm_fov_no_gpu_model_or_retained_intervals_n1_n4() {
         viewport.on_unmount();
         fresh.on_unmount();
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(
             context
                 .dynamic_state_accounting_for_test()
@@ -2051,7 +2051,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             // Compare settled lifecycle boundaries on both sides. The Image
             // readback submits work too and can finish earlier front retirement.
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             let charges_before_reference = context.target_charges_for_test();
             let source_checks = MaterialSceneSource3D::full_validation_count_for_test();
             let direct_checks =
@@ -2173,7 +2173,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             );
             drop(reference);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), charges_before_reference);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "PBR RETAINED DIRECT SOURCE {adapter:?} N{n} view={revision:?}: source_basis_reused=true fresh_source_basis_reused=false FP16={pixel:?} fresh_FP16={reference_pixel:?} Image={cached_image:?} fresh_Image={reference_image:?}; exact outputs, current source/view/target/serial and reference retirement checked\n",
@@ -2272,7 +2272,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         {
             use crate::three_d::pbr::MaterialSceneSource3D;
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             let charges_before = context.target_charges_for_test();
             let source_checks = MaterialSceneSource3D::full_validation_count_for_test();
             let direct_checks =
@@ -2448,7 +2448,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
                 );
                 drop(fresh);
                 renderer.drain_pending_image_registrations();
-                gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             }
             enable_timing(&mut control, true);
             control
@@ -2470,7 +2470,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             assert_eq!(tuple.view_revision(), Viewport3DViewRevision::new(4));
             drop(control);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), charges_before);
             std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
                 "PBR RADIANCE RECEIPT {adapter:?} N{n}: same-ID/revision invalid HDR typed refusal/no writes/old FP16+Image retained; corrected HDR full scan with geometry reuse; new material/texture generation full qualification, then warm validation reuse; complete current tuples and retirement checked\n",
@@ -2556,7 +2556,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         drop(compiled);
         drop(tree);
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
 
         // After retirement, the entire existing CPU staging budget is available:
@@ -2908,7 +2908,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
             drop(tree);
             drop(source);
             renderer.drain_pending_image_registrations();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(context.target_charges_for_test(), (0, 0));
             let usage = context.resource_usage().unwrap();
             assert_eq!((usage.pending_requests, usage.pending_publications), (0, 0));

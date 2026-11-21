@@ -167,8 +167,8 @@ impl DepthStateKey {
     const fn as_wgpu(self) -> wgpu::DepthStencilState {
         wgpu::DepthStencilState {
             format: self.format,
-            depth_write_enabled: self.write_enabled,
-            depth_compare: self.compare,
+            depth_write_enabled: Some(self.write_enabled),
+            depth_compare: Some(self.compare),
             stencil: wgpu::StencilState {
                 front: wgpu::StencilFaceState::IGNORE,
                 back: wgpu::StencilFaceState::IGNORE,
@@ -531,8 +531,8 @@ impl GpuState3D {
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Halcyon 3D Canonical Pipeline Layout"),
-                bind_group_layouts: &[&view, &object, &appearance],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(&view), Some(&object), Some(&appearance)],
+                immediate_size: 0,
             });
 
         let fallback_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -576,7 +576,7 @@ impl GpuState3D {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
 
@@ -779,11 +779,11 @@ impl GpuState3D {
                     vertex: wgpu::VertexState {
                         module: &vertex_module,
                         entry_point: Some(VERTEX_ENTRY_POINT_NAME),
-                        buffers: &[wgpu::VertexBufferLayout {
+                        buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: CANONICAL_VERTEX_STRIDE,
                             step_mode: wgpu::VertexStepMode::Vertex,
                             attributes: &VERTEX_ATTRIBUTES,
-                        }],
+                        })],
                         compilation_options: Default::default(),
                     },
                     fragment: Some(wgpu::FragmentState {
@@ -808,7 +808,7 @@ impl GpuState3D {
                         mask: !0,
                         alpha_to_coverage_enabled: false,
                     },
-                    multiview: None,
+                    multiview_mask: None,
                     cache: None,
                 }),
         );
@@ -1516,6 +1516,7 @@ fn encode_direct_shadows(
                 stencil_ops: None,
             }),
             timestamp_writes: None,
+            multiview_mask: None,
             occlusion_query_set: None,
         });
         for (i, draw) in state.draws.iter().enumerate() {
@@ -2249,7 +2250,7 @@ impl Drop for MaterialCapacitySlot3D {
         if self.completion.submitted() && !self.completion.complete() {
             // This is after a known covering submit. The payload owns no Queue,
             // Context3D or Device, and cannot keep its callback's Queue alive.
-            self.queue.on_submitted_work_done(move || drop(held));
+            crate::renderer::on_submitted_work_done(&self.queue, move || drop(held));
         }
     }
 }
@@ -2267,17 +2268,18 @@ impl MaterialCapacitySlot3D {
         let inner = self.inner.as_ref().expect("live target capacity");
         assert!(self.mapped.swap(false, Ordering::AcqRel));
         {
-            let mut mapped = inner.staging.slice(..).get_mapped_range_mut();
-            mapped[..16].copy_from_slice(tone_bytes);
+            let mut mapped = inner.staging.slice(..).get_mapped_range_mut()
+                .expect("rearmed capacity has a writable staging range");
+            mapped.slice(..16).copy_from_slice(tone_bytes);
             let view_end = 16 + inner.packed.view.len();
-            mapped[16..view_end].copy_from_slice(&inner.ledger[16..view_end]);
+            mapped.slice(16..view_end).copy_from_slice(&inner.ledger[16..view_end]);
             let constants_end =
                 view_end + inner.packed.objects.len() + inner.packed.materials.len();
             if !inner.initialized {
-                mapped[view_end..constants_end]
+                mapped.slice(view_end..constants_end)
                     .copy_from_slice(&inner.ledger[view_end..constants_end]);
             }
-            mapped[constants_end..].copy_from_slice(&inner.ledger[constants_end..]);
+            mapped.slice(constants_end..).copy_from_slice(&inner.ledger[constants_end..]);
         }
         inner.staging.unmap();
         let mut offset = 0;
@@ -2506,8 +2508,8 @@ impl MaterialCapacity3D {
             )
             .map_err(|_| PbrError3D::Association("capacity ledger storage unavailable"))?;
         ledger.resize(size as usize, 0);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("D target retained encoder-bound staging"),
             size,
@@ -2518,8 +2520,8 @@ impl MaterialCapacity3D {
         if let Some(t) = timing.as_deref_mut() {
             t.gpu_creations[0] += 1;
         }
-        let validation = pollster::block_on(gpu.device.pop_error_scope());
-        let allocation = pollster::block_on(gpu.device.pop_error_scope());
+        let validation = pollster::block_on(validation_scope.pop());
+        let allocation = pollster::block_on(allocation_scope.pop());
         if let Some(error) = validation.or(allocation) {
             return Err(PbrError3D::Shader(error.to_string()));
         }
@@ -2849,8 +2851,7 @@ impl Drop for PreparedMaterialScene3D {
                 .direct
                 .take()
                 .map(|target| target.resources.clone());
-            self.queue
-                .on_submitted_work_done(move || drop((retained, direct)));
+            crate::renderer::on_submitted_work_done(&self.queue, move || drop((retained, direct)));
         }
     }
 }
@@ -3071,6 +3072,7 @@ fn encode_material_scene(
             stencil_ops: None,
         }),
         timestamp_writes: None,
+        multiview_mask: None,
         occlusion_query_set: None,
     });
     let Some(state) = state else {
@@ -4132,8 +4134,8 @@ fn prepare_material_scene_with_reveal(
         #[cfg(test)]
         header: None,
     };
-    gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     #[cfg(any(test, feature = "test-harness"))]
     let creations = GpuCreations3D::default();
     let built = (|| -> Result<(MaterialGpuRetention3D, MaterialSceneUploads3D), PbrError3D> {
@@ -4809,8 +4811,8 @@ fn prepare_material_scene_with_reveal(
             uploads,
         ))
     })();
-    let validation = pollster::block_on(gpu.device.pop_error_scope());
-    let allocation = pollster::block_on(gpu.device.pop_error_scope());
+    let validation = pollster::block_on(validation_scope.pop());
+    let allocation = pollster::block_on(allocation_scope.pop());
     if let Some(error) = validation.or(allocation) {
         return Err(PbrError3D::Shader(error.to_string()));
     }
@@ -4872,7 +4874,7 @@ impl PbrProgram3D {
             offset: 0,
             shader_location: 5,
         }];
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipeline = gpu
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -4882,16 +4884,16 @@ impl PbrProgram3D {
                     module: &self.module,
                     entry_point: Some("pbr_vertex"),
                     buffers: &[
-                        wgpu::VertexBufferLayout {
+                        Some(wgpu::VertexBufferLayout {
                             array_stride: 52,
                             step_mode: wgpu::VertexStepMode::Vertex,
                             attributes: &PRIMARY,
-                        },
-                        wgpu::VertexBufferLayout {
+                        }),
+                        Some(wgpu::VertexBufferLayout {
                             array_stride: 12,
                             step_mode: wgpu::VertexStepMode::Vertex,
                             attributes: &FACE,
-                        },
+                        }),
                     ],
                     compilation_options: Default::default(),
                 },
@@ -4915,16 +4917,16 @@ impl PbrProgram3D {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
-                    depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::Greater,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
                 multisample: Default::default(),
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
-        if let Some(e) = pollster::block_on(gpu.device.pop_error_scope()) {
+        if let Some(e) = pollster::block_on(validation_scope.pop()) {
             return Err(PbrError3D::Shader(e.to_string()));
         }
         charge.commit();
@@ -4987,10 +4989,10 @@ impl PbrProgram3D {
             || limits.max_sampled_textures_per_shader_stage < 5
             || limits.max_samplers_per_shader_stage < 5
             || limits.max_uniform_buffers_per_shader_stage < 3
-            || u64::from(limits.max_uniform_buffer_binding_size) < object_binding_bytes
+            || limits.max_uniform_buffer_binding_size < object_binding_bytes
             || limits.max_vertex_attributes < 5
             || limits.max_vertex_buffer_array_stride < 52
-            || limits.max_inter_stage_shader_components < 16
+            || limits.max_inter_stage_shader_variables < 6 // Five locations and front-facing.
         {
             return Err(PbrError3D::Association(
                 "Device cannot admit exact R024 ABI/stage limits",
@@ -5000,7 +5002,7 @@ impl PbrProgram3D {
             && (limits.max_bind_groups < 4
                 || limits.max_vertex_buffers < 2
                 || limits.max_vertex_attributes < 6
-                || limits.max_inter_stage_shader_components < 19
+                || limits.max_inter_stage_shader_variables < 7 // Also carries the face normal.
                 || limits.max_sampled_textures_per_shader_stage < 7
                 || limits.max_samplers_per_shader_stage < 7
                 || limits.max_uniform_buffers_per_shader_stage < 5
@@ -5084,8 +5086,8 @@ impl PbrProgram3D {
         )
         .validate(&ir)
         .map_err(|e| PbrError3D::Shader(e.emit_to_string(&source)))?;
-        gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -5160,16 +5162,16 @@ impl PbrProgram3D {
         } else {
             direct_layout.clone()
         };
-        let mut group_layouts = vec![&layouts[0], &layouts[1], &layouts[2]];
+        let mut group_layouts = vec![Some(&layouts[0]), Some(&layouts[1]), Some(&layouts[2])];
         if let Some(d) = &color_layout {
-            group_layouts.push(d);
+            group_layouts.push(Some(d));
         }
         let layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("R024 exact three groups; group3 absent"),
                 bind_group_layouts: &group_layouts,
-                push_constant_ranges: &[],
+                immediate_size: 0,
             });
         let shadow_layout = if direct_enabled {
             Some(
@@ -5178,8 +5180,8 @@ impl PbrProgram3D {
                         label: Some(
                             "R025 shadow depth reads material/source only, never writable depth",
                         ),
-                        bind_group_layouts: &[&layouts[0], &layouts[1], &layouts[2]],
-                        push_constant_ranges: &[],
+                        bind_group_layouts: &[Some(&layouts[0]), Some(&layouts[1]), Some(&layouts[2])],
+                        immediate_size: 0,
                     }),
             )
         } else {
@@ -5224,9 +5226,9 @@ impl PbrProgram3D {
         };
         #[cfg(test)]
         let observation_groups = if let Some(direct) = &direct_layout {
-            vec![&observation_layout, &layouts[1], &layouts[2], direct]
+            vec![Some(&observation_layout), Some(&layouts[1]), Some(&layouts[2]), Some(direct)]
         } else {
-            vec![&layouts[0], &layouts[1], &layouts[2], &observation_layout]
+            vec![Some(&layouts[0]), Some(&layouts[1]), Some(&layouts[2]), Some(&observation_layout)]
         };
         #[cfg(test)]
         let observation_pipeline_layout =
@@ -5234,10 +5236,10 @@ impl PbrProgram3D {
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("private numeric observation of exact PBR routines"),
                     bind_group_layouts: &observation_groups,
-                    push_constant_ranges: &[],
+                    immediate_size: 0,
                 });
-        let validation = pollster::block_on(gpu.device.pop_error_scope());
-        let allocation = pollster::block_on(gpu.device.pop_error_scope());
+        let validation = pollster::block_on(validation_scope.pop());
+        let allocation = pollster::block_on(allocation_scope.pop());
         if let Some(error) = validation.or(allocation) {
             return Err(PbrError3D::Shader(error.to_string()));
         }
@@ -5337,23 +5339,23 @@ impl PbrProgram3D {
                 "pbr_observe_fragment"
             };
         }
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let face_attributes = [wgpu::VertexAttribute {
             format: wgpu::VertexFormat::Float32x3,
             offset: 0,
             shader_location: 5,
         }];
-        let mut vertex_buffers = vec![wgpu::VertexBufferLayout {
+        let mut vertex_buffers = vec![Some(wgpu::VertexBufferLayout {
             array_stride: 52,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &ATTRIBUTES,
-        }];
+        })];
         if self.direct_layout.is_some() {
-            vertex_buffers.push(wgpu::VertexBufferLayout {
+            vertex_buffers.push(Some(wgpu::VertexBufferLayout {
                 array_stride: 12,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &face_attributes,
-            });
+            }));
         }
         let pipeline = gpu
             .device
@@ -5379,8 +5381,8 @@ impl PbrProgram3D {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
-                    depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::Greater,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -5389,10 +5391,10 @@ impl PbrProgram3D {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             });
-        if let Some(e) = pollster::block_on(gpu.device.pop_error_scope()) {
+        if let Some(e) = pollster::block_on(validation_scope.pop()) {
             return Err(PbrError3D::Shader(e.to_string()));
         }
         charge.commit();
@@ -5489,9 +5491,7 @@ impl Drop for R028IsolatedSamplingForTest<'_> {
         if let Some(resources) = self.resources.take() {
             // Same existing Queue-safe custody pattern: no Context/Device/Queue
             // strong owner enters the completion closure.
-            self.gpu
-                .queue
-                .on_submitted_work_done(move || drop(resources));
+            crate::renderer::on_submitted_work_done(&self.gpu.queue, move || drop(resources));
         }
     }
 }
@@ -5631,7 +5631,7 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
         )
         .validate(&ir)
         .unwrap();
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -5659,23 +5659,23 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("R028 isolated sampling groups0–2"),
                 bind_group_layouts: &[
-                    &program.layouts[0],
-                    &program.layouts[1],
-                    &program.layouts[2],
+                    Some(&program.layouts[0]),
+                    Some(&program.layouts[1]),
+                    Some(&program.layouts[2]),
                 ],
-                push_constant_ranges: &[],
+                immediate_size: 0,
             });
         let observed_layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("R028 untimed observations, absent from timed pipeline"),
                 bind_group_layouts: &[
-                    &program.layouts[0],
-                    &program.layouts[1],
-                    &program.layouts[2],
-                    &observation_layout,
+                    Some(&program.layouts[0]),
+                    Some(&program.layouts[1]),
+                    Some(&program.layouts[2]),
+                    Some(&observation_layout),
                 ],
-                push_constant_ranges: &[],
+                immediate_size: 0,
             });
         let create_pipeline = |layout: &wgpu::PipelineLayout, entry: &str| {
             let mut charge = context
@@ -5694,11 +5694,11 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
                     vertex: wgpu::VertexState {
                         module: &module,
                         entry_point: Some("pbr_vertex"),
-                        buffers: &[wgpu::VertexBufferLayout {
+                        buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: 52,
                             step_mode: wgpu::VertexStepMode::Vertex,
                             attributes: &ATTRIBUTES,
-                        }],
+                        })],
                         compilation_options: Default::default(),
                     },
                     fragment: Some(wgpu::FragmentState {
@@ -5722,7 +5722,7 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
                         mask: !0,
                         alpha_to_coverage_enabled: false,
                     },
-                    multiview: None,
+                    multiview_mask: None,
                     cache: None,
                 });
             charge.commit();
@@ -5789,7 +5789,7 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
             QUERY_BYTES,
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
-        assert!(pollster::block_on(gpu.device.pop_error_scope()).is_none());
+        assert!(pollster::block_on(validation_scope.pop()).is_none());
         Self {
             context,
             gpu,
@@ -5834,6 +5834,7 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("R028 fixed raster/five texture samples/short ALU/attachment only"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view: &r.view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -5847,6 +5848,7 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
                 beginning_of_pass_write_index: Some(q),
                 end_of_pass_write_index: Some(q + 1),
             }),
+            multiview_mask: None,
             occlusion_query_set: None,
         });
         pass.set_pipeline(if observe {
@@ -5880,9 +5882,9 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
             .map_async(wgpu::MapMode::Read, move |result| {
                 send.send(result).unwrap();
             });
-        self.gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         receive.recv().unwrap().unwrap();
-        let bytes = buffer.slice(..).get_mapped_range().to_vec();
+        let bytes = buffer.slice(..).get_mapped_range().expect("mapped readback range").to_vec();
         buffer.unmap();
         bytes
     }
@@ -5923,7 +5925,7 @@ impl<'a> R028IsolatedSamplingForTest<'a> {
                         Some(pair * 4 + within as u32 * 2),
                     );
                     self.gpu.queue.submit([encoder.finish()]);
-                    self.gpu.device.poll(wgpu::PollType::Wait).unwrap();
+                    self.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
                 }
             }
         };
@@ -6020,7 +6022,7 @@ fn direct_comparison_sampler(device: &wgpu::Device) -> wgpu::Sampler {
         address_mode_w: wgpu::AddressMode::ClampToEdge,
         mag_filter: wgpu::FilterMode::Nearest,
         min_filter: wgpu::FilterMode::Nearest,
-        mipmap_filter: wgpu::FilterMode::Nearest,
+        mipmap_filter: wgpu::MipmapFilterMode::Nearest,
         lod_min_clamp: 0.0,
         lod_max_clamp: 0.0,
         compare: Some(wgpu::CompareFunction::GreaterEqual),
@@ -6096,8 +6098,8 @@ pub(crate) fn direct_compare_probe_for_test(
         raster.reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
     let mut compute_charge =
         raster.reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
-    gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let allocation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let create_buffer = |label, size, usage| {
         gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
@@ -6269,8 +6271,8 @@ pub(crate) fn direct_compare_probe_for_test(
         .device
         .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("actual R025 functions; four groups"),
-            bind_group_layouts: &[&io_layout, &empty, &empty, &compute_direct],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&io_layout), Some(&empty), Some(&empty), Some(&compute_direct)],
+            immediate_size: 0,
         });
     let compute = gpu
         .device
@@ -6313,8 +6315,8 @@ pub(crate) fn direct_compare_probe_for_test(
         .device
         .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[&config_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&config_layout)],
+            immediate_size: 0,
         });
     let fixture = gpu
         .device
@@ -6336,17 +6338,17 @@ pub(crate) fn direct_compare_probe_for_test(
             primitive: Default::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Greater,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
             multisample: Default::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
-    let error = pollster::block_on(gpu.device.pop_error_scope())
-        .or(pollster::block_on(gpu.device.pop_error_scope()));
+    let error = pollster::block_on(validation_scope.pop())
+        .or(pollster::block_on(allocation_scope.pop()));
     if let Some(e) = error {
         return Err(PbrError3D::Shader(e.to_string()));
     }
@@ -6435,6 +6437,7 @@ pub(crate) fn direct_compare_probe_for_test(
                 stencil_ops: None,
             }),
             timestamp_writes: None,
+            multiview_mask: None,
             occlusion_query_set: None,
         });
         pass.set_pipeline(&fixture);
@@ -6457,12 +6460,13 @@ pub(crate) fn direct_compare_probe_for_test(
         let _ = tx.send(r);
     });
     gpu.device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|e| PbrError3D::Shader(e.to_string()))?;
     rx.recv()
         .map_err(|e| PbrError3D::Shader(e.to_string()))?
         .map_err(|e| PbrError3D::Shader(e.to_string()))?;
-    let bytes = readback.slice(..).get_mapped_range();
+    let bytes = readback.slice(..).get_mapped_range()
+        .map_err(|error| PbrError3D::Shader(error.to_string()))?;
     let result = bytes
         .chunks_exact(320)
         .map(bytemuck::pod_read_unaligned)
@@ -6514,7 +6518,7 @@ pub(crate) fn material_brdf_probe_for_test(
     let mut charge = context
         .raster_gpu()?
         .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
-    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let empty = gpu
         .device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -6541,8 +6545,8 @@ pub(crate) fn material_brdf_probe_for_test(
         .device
         .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("test observation only"),
-            bind_group_layouts: &[&empty, &empty, &empty, &layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&empty), Some(&empty), Some(&empty), Some(&layout)],
+            immediate_size: 0,
         });
     let pipeline = gpu
         .device
@@ -6596,7 +6600,7 @@ pub(crate) fn material_brdf_probe_for_test(
         layout: &empty,
         entries: &[],
     });
-    if let Some(e) = pollster::block_on(gpu.device.pop_error_scope()) {
+    if let Some(e) = pollster::block_on(validation_scope.pop()) {
         return Err(PbrError3D::Shader(e.to_string()));
     }
     charge.commit();
@@ -6618,12 +6622,13 @@ pub(crate) fn material_brdf_probe_for_test(
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |v| s.send(v).unwrap());
     gpu.device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|e| PbrError3D::Shader(e.to_string()))?;
     r.recv()
         .map_err(|e| PbrError3D::Shader(e.to_string()))?
         .map_err(|e| PbrError3D::Shader(e.to_string()))?;
-    let bytes = readback.slice(..).get_mapped_range();
+    let bytes = readback.slice(..).get_mapped_range()
+        .map_err(|error| PbrError3D::Shader(error.to_string()))?;
     let values = bytemuck::cast_slice::<u8, [f32; 4]>(&bytes).to_vec();
     drop(bytes);
     readback.unmap();
@@ -6728,7 +6733,7 @@ pub(crate) fn indirect_probe_for_test(
     let mut pipeline_charge = context
         .raster_gpu()?
         .reserve_controlled_pipeline(context.limits().policy.max_pipeline_variants)?;
-    gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let empty = gpu
         .device
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -6757,8 +6762,8 @@ pub(crate) fn indirect_probe_for_test(
         .device
         .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("numeric observation, production evaluator"),
-            bind_group_layouts: &[&io, &empty, &empty, &layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&io), Some(&empty), Some(&empty), Some(&layout)],
+            immediate_size: 0,
         });
     let pipeline = gpu
         .device
@@ -6865,7 +6870,7 @@ pub(crate) fn indirect_probe_for_test(
         layout: &empty,
         entries: &[],
     });
-    if let Some(e) = pollster::block_on(gpu.device.pop_error_scope()) {
+    if let Some(e) = pollster::block_on(validation_scope.pop()) {
         return Err(PbrError3D::Shader(e.to_string()));
     }
     pipeline_charge.commit();
@@ -6913,12 +6918,13 @@ pub(crate) fn indirect_probe_for_test(
         let _ = s.send(v);
     });
     gpu.device
-        .poll(wgpu::PollType::Wait)
+        .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|e| PbrError3D::Shader(e.to_string()))?;
     r.recv()
         .map_err(|e| PbrError3D::Shader(e.to_string()))?
         .map_err(|e| PbrError3D::Shader(e.to_string()))?;
-    let bytes = readback.slice(..).get_mapped_range();
+    let bytes = readback.slice(..).get_mapped_range()
+        .map_err(|error| PbrError3D::Shader(error.to_string()))?;
     let values = bytemuck::cast_slice::<u8, [f32; 4]>(&bytes).to_vec();
     drop(bytes);
     readback.unmap();
@@ -7698,7 +7704,7 @@ impl PreparedRaster3D {
         // The buffers may outlive their Rust handles while submitted work is in flight.
         // Keep their aggregate budget charged until the queue confirms completion.
         let queue = self._raster_gpu.queue.clone();
-        queue.on_submitted_work_done(move || drop(dynamic_storage));
+        crate::renderer::on_submitted_work_done(&queue, move || drop(dynamic_storage));
     }
 
     pub(super) fn update_dynamic(
@@ -7754,6 +7760,7 @@ impl PreparedRaster3D {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Halcyon 3D Offscreen Pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view: color_view,
                 resolve_target,
                 ops: wgpu::Operations {
@@ -7769,6 +7776,7 @@ impl PreparedRaster3D {
                 }),
                 stencil_ops: None,
             }),
+            multiview_mask: None,
             occlusion_query_set: None,
             timestamp_writes: None,
         });
@@ -8087,12 +8095,14 @@ impl HeadlessRasterOutput {
             done_callback.store(true, Ordering::Release);
         });
         while !done.load(Ordering::Acquire) {
-            let _ = gpu.device.poll(wgpu::PollType::Wait);
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
         }
         if !succeeded.load(Ordering::Acquire) {
             return Err(HeadlessRaster3DError::ReadbackFailed);
         }
-        let mapped = slice.get_mapped_range();
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|_| HeadlessRaster3DError::ReadbackFailed)?;
         let pixel_count = usize::try_from(
             u64::from(self.extent[0])
                 .checked_mul(u64::from(self.extent[1]))

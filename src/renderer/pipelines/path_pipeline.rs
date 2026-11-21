@@ -329,8 +329,8 @@ impl PathPipeline {
         // Create pipeline layout
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Path Pipeline Layout"),
-            bind_group_layouts: &[&bind_group_layouts.globals, &bind_group_layouts.clips],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bind_group_layouts.globals), Some(&bind_group_layouts.clips)],
+            immediate_size: 0,
         });
 
         // Build vertex buffer layouts
@@ -353,8 +353,8 @@ impl PathPipeline {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 buffers: &[
-                    PathVertex::vertex_buffer_layout(),
-                    PathInstance::instance_buffer_layout(),
+                    Some(PathVertex::vertex_buffer_layout()),
+                    Some(PathInstance::instance_buffer_layout()),
                 ],
                 compilation_options: Default::default(),
             },
@@ -381,7 +381,7 @@ impl PathPipeline {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -727,6 +727,7 @@ impl PathPipeline {
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             width: 1,
             height: 1,
             present_mode: wgpu::PresentMode::Fifo,
@@ -765,10 +766,11 @@ mod tests {
     // ========================================================================
 
     fn create_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             compatible_surface: None,
+            apply_limit_buckets: false,
             force_fallback_adapter: false,
         }))
         .ok()?;
@@ -777,6 +779,7 @@ mod tests {
             label: Some("Test Device"),
             required_features: wgpu::Features::empty(),
             required_limits: wgpu::Limits::downlevel_defaults(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints: Default::default(),
             trace: Default::default(),
         }))
@@ -794,6 +797,7 @@ mod tests {
         let dummy_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             width: 1,
             height: 1,
             present_mode: wgpu::PresentMode::Fifo,
@@ -873,6 +877,7 @@ mod tests {
         let dummy_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             width: 1,
             height: 1,
             present_mode: wgpu::PresentMode::Fifo,
@@ -966,6 +971,7 @@ mod tests {
         let dummy_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             width: 64,
             height: 64,
             present_mode: wgpu::PresentMode::Fifo,
@@ -1008,6 +1014,7 @@ mod tests {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Test Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1017,6 +1024,7 @@ mod tests {
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
 
@@ -1036,6 +1044,7 @@ mod tests {
         let dummy_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             width: 64,
             height: 64,
             present_mode: wgpu::PresentMode::Fifo,
@@ -1097,6 +1106,7 @@ mod tests {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Test Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1106,6 +1116,7 @@ mod tests {
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
             });
 

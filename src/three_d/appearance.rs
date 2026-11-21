@@ -14,8 +14,8 @@ use thiserror::Error;
 
 use super::{AppearanceMode, AppearanceSourceDescriptor, GeometrySemantics};
 
-pub const WGPU_ADAPTER_VERSION: &str = "25.0.2";
-pub const NAGA_ADAPTER_VERSION: &str = "25.0.1";
+pub const WGPU_ADAPTER_VERSION: &str = "30.0.2";
+pub const NAGA_ADAPTER_VERSION: &str = "30.0.2";
 pub const VIEW_BLOCK_SIZE: u64 = 80;
 pub const OBJECT_BLOCK_SIZE: u64 = 112;
 pub const APPEARANCE_BLOCK_SIZE: u64 = 16;
@@ -852,6 +852,7 @@ fn inspect_source_types(module: &Module, source: &str) -> Result<(), Appearance3
             TypeInner::Sampler { comparison } => *comparison,
             TypeInner::AccelerationStructure { .. }
             | TypeInner::RayQuery { .. }
+            | TypeInner::CooperativeMatrix { .. }
             | TypeInner::BindingArray { .. } => true,
         };
         if forbidden {
@@ -911,6 +912,8 @@ fn inspect_source_functions(
                     depth_ref: Some(_), ..
                 } => Some("depth comparison sampling"),
                 Expression::AtomicResult { .. } => Some("atomic result"),
+                Expression::CooperativeLoad { .. }
+                | Expression::CooperativeMultiplyAdd { .. } => Some("cooperative matrix operation"),
                 Expression::WorkGroupUniformLoadResult { .. } => {
                     Some("workgroup uniform-load result")
                 }
@@ -950,7 +953,9 @@ fn inspect_source_block(
 ) -> Result<(), Appearance3DAdmissionError> {
     for (statement, span) in block.span_iter() {
         let detail = match statement {
-            Statement::Barrier(_) => Some("barrier"),
+            Statement::ControlBarrier(_) | Statement::MemoryBarrier(_) => Some("barrier"),
+            Statement::CooperativeStore { .. } => Some("cooperative matrix store"),
+            Statement::RayPipelineFunction(_) => Some("ray-pipeline operation"),
             Statement::ImageStore { .. } => Some("texture store"),
             Statement::Atomic { .. } | Statement::ImageAtomic { .. } => Some("atomic operation"),
             Statement::WorkGroupUniformLoad { .. } => Some("workgroup uniform load"),
@@ -1510,6 +1515,7 @@ fn append_fragment_wrapper(
             }),
             ty: view_block,
             init: None,
+            memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
@@ -1523,6 +1529,7 @@ fn append_fragment_wrapper(
             }),
             ty: appearance_block,
             init: None,
+            memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
@@ -1536,6 +1543,7 @@ fn append_fragment_wrapper(
             }),
             ty: texture_ty,
             init: None,
+            memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
@@ -1549,6 +1557,7 @@ fn append_fragment_wrapper(
             }),
             ty: sampler_ty,
             init: None,
+            memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
@@ -1573,6 +1582,7 @@ fn append_fragment_wrapper(
                 interpolation: None,
                 sampling: None,
                 blend_src: None,
+                per_primitive: false,
             }),
         }),
         ..Function::default()
@@ -1736,6 +1746,9 @@ fn append_fragment_wrapper(
         workgroup_size: [0, 0, 0],
         workgroup_size_overrides: None,
         function,
+        mesh_info: None,
+        task_payload: None,
+        incoming_ray_payload: None,
     });
 
     Ok(FragmentSyntheticHandles {
@@ -1910,6 +1923,7 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
             }),
             ty: view_block,
             init: None,
+            memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
@@ -1923,6 +1937,7 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
             }),
             ty: object_block,
             init: None,
+            memory_decorations: naga::MemoryDecorations::empty(),
         },
         Span::UNDEFINED,
     );
@@ -2056,6 +2071,9 @@ fn build_vertex_module() -> Result<(Module, VertexSyntheticHandles), Appearance3
         workgroup_size: [0, 0, 0],
         workgroup_size_overrides: None,
         function,
+        mesh_info: None,
+        task_payload: None,
+        incoming_ray_payload: None,
     });
 
     Ok((
@@ -2096,6 +2114,7 @@ fn location_binding(location: u32) -> Binding {
         interpolation: Some(Interpolation::Perspective),
         sampling: Some(Sampling::Center),
         blend_src: None,
+        per_primitive: false,
     }
 }
 
@@ -2116,6 +2135,7 @@ fn vertex_argument(name: &'static str, ty: Handle<Type>, location: u32) -> Funct
             interpolation: None,
             sampling: None,
             blend_src: None,
+            per_primitive: false,
         }),
     }
 }
@@ -2212,6 +2232,7 @@ fn validate_fragment_structure(
                 interpolation: None,
                 sampling: None,
                 blend_src: None,
+                per_primitive: false,
             })
     {
         return Err(internal_structure("fragment interface is incorrect"));

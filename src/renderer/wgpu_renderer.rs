@@ -127,11 +127,12 @@ pub(crate) fn mapped_test_pixel_bytes(
         buffer.unmap();
         return Err(error);
     }
-    let bytes = slice.get_mapped_range();
-    let result = bytes.to_vec();
-    drop(bytes);
+    let result = slice
+        .get_mapped_range()
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| TestHarnessImageProofError::Readback(error.to_string()));
     buffer.unmap();
-    Ok(result)
+    result
 }
 
 #[allow(dead_code)] // Explicit resource capability; canonical App invocation is not wired.
@@ -326,6 +327,7 @@ fn window_surface_configuration(
     wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
         width: physical_size.0,
         height: physical_size.1,
         present_mode,
@@ -987,8 +989,7 @@ impl GpuResources {
             // The renderer already removed its registry and retained its custody
             // through queue completion. A still-live pass retains its own charge.
             let custody = custody.clone();
-            self.queue
-                .on_submitted_work_done(move || drop((textures, custody)));
+            crate::renderer::on_submitted_work_done(&self.queue, move || drop((textures, custody)));
             return;
         }
         let entry = state
@@ -1308,10 +1309,14 @@ fn stage_buffer_upload_parts(
     let handle = staging_pool.alloc(device, gpu_arena, frame_epoch, map_size);
 
     {
-        let mut mapped = handle.buffer.slice(0..map_size).get_mapped_range_mut();
+        let mut mapped = handle
+            .buffer
+            .slice(0..map_size)
+            .get_mapped_range_mut()
+            .expect("staging pool allocated a mapped writable upload");
         let data_len = data.len();
-        mapped[..data_len].copy_from_slice(data);
-        mapped[data_len..map_size as usize].fill(0);
+        mapped.slice(..data_len).copy_from_slice(data);
+        mapped.slice(data_len..map_size as usize).fill(0);
     }
     handle.buffer.unmap();
 
@@ -1592,7 +1597,7 @@ impl Drop for WgpuRenderer {
                 removals.retain(|removal| !held.contains_key(&removal.texture_id));
                 drop(state);
                 drop(removals);
-                self.queue.on_submitted_work_done(move || drop(held));
+                crate::renderer::on_submitted_work_done(&self.queue, move || drop(held));
             }
         }
         let cancelled_pixels = if let Some(queue) = self.pending_rgba8_registrations.get() {
@@ -1671,9 +1676,9 @@ impl WgpuRenderer {
     ) -> Self {
         let scale_factor = window.scale_factor() as f32;
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
 
         let surface = instance.create_surface(window.clone()).unwrap();
@@ -1682,6 +1687,7 @@ impl WgpuRenderer {
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
                 force_fallback_adapter: false,
             })
             .await
@@ -1700,6 +1706,7 @@ impl WgpuRenderer {
             .request_device(&wgpu::DeviceDescriptor {
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: Default::default(),
                 label: None,
                 trace: Default::default(),
@@ -1708,7 +1715,7 @@ impl WgpuRenderer {
             .unwrap();
 
         #[cfg(target_arch = "wasm32")]
-        device.on_uncaptured_error(Box::new(|error| {
+        device.on_uncaptured_error(Arc::new(|error| {
             panic!("Halcyon WebGPU operation failed: {error}");
         }));
 
@@ -1720,9 +1727,10 @@ impl WgpuRenderer {
         // Actual render targets are registered via register_render_target().
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
-            .formats
+            .format_capabilities
             .iter()
-            .copied()
+            .map(|capability| capability.format)
+            .filter(|format| surface_caps.formats.contains(format))
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
         #[cfg(target_arch = "wasm32")]
@@ -1756,15 +1764,16 @@ impl WgpuRenderer {
     /// The renderer can compile draw plans but cannot present to a surface.
     /// Use `register_headless_render_target()` to register compile-phase targets.
     pub async fn new_headless() -> Option<Self> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: None,
+                apply_limit_buckets: false,
                 force_fallback_adapter: false,
             })
             .await
@@ -1776,6 +1785,7 @@ impl WgpuRenderer {
             .request_device(&wgpu::DeviceDescriptor {
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: Default::default(),
                 label: None,
                 trace: Default::default(),
@@ -1815,14 +1825,15 @@ impl WgpuRenderer {
     #[cfg(test)]
     pub(crate) async fn new_headless_timestamp_for_test()
     -> Result<(Self, wgpu::Features, wgpu::TextureFormatFeatures), String> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
-            ..Default::default()
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: None,
+                apply_limit_buckets: false,
                 force_fallback_adapter: false,
             })
             .await
@@ -1843,6 +1854,7 @@ impl WgpuRenderer {
             .request_device(&wgpu::DeviceDescriptor {
                 required_features: wgpu::Features::TIMESTAMP_QUERY,
                 required_limits: wgpu::Limits::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
                 memory_hints: Default::default(),
                 label: Some("R028 test-only hardware timestamp Device"),
                 trace: Default::default(),
@@ -2067,7 +2079,7 @@ impl WgpuRenderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
 
@@ -2078,7 +2090,7 @@ impl WgpuRenderer {
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
             ..Default::default()
         });
 
@@ -2428,8 +2440,8 @@ impl WgpuRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Rect Pipeline Layout"),
-            bind_group_layouts: &[&globals_bind_group_layout, &rounded_clip_bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&globals_bind_group_layout), Some(&rounded_clip_bind_group_layout)],
+            immediate_size: 0,
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2438,7 +2450,7 @@ impl WgpuRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[RectVertex::desc()],
+                buffers: &[Some(RectVertex::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -2465,7 +2477,7 @@ impl WgpuRenderer {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -2533,8 +2545,8 @@ impl WgpuRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Image Pipeline Layout"),
-            bind_group_layouts: &[globals_layout, &image_bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(globals_layout), Some(&image_bind_group_layout)],
+            immediate_size: 0,
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2543,7 +2555,7 @@ impl WgpuRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[ImageVertex::desc()],
+                buffers: &[Some(ImageVertex::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -2568,7 +2580,7 @@ impl WgpuRenderer {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -2609,8 +2621,8 @@ impl WgpuRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Shadow Pipeline Layout"),
-            bind_group_layouts: &[globals_layout, &shadow_params_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(globals_layout), Some(&shadow_params_layout)],
+            immediate_size: 0,
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2619,7 +2631,7 @@ impl WgpuRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[ShadowVertex::desc()],
+                buffers: &[Some(ShadowVertex::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -2644,7 +2656,7 @@ impl WgpuRenderer {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -2685,8 +2697,8 @@ impl WgpuRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Gradient Pipeline Layout"),
-            bind_group_layouts: &[globals_layout, &gradient_params_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(globals_layout), Some(&gradient_params_layout)],
+            immediate_size: 0,
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2695,7 +2707,7 @@ impl WgpuRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[GradientVertex::desc()],
+                buffers: &[Some(GradientVertex::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -2720,7 +2732,7 @@ impl WgpuRenderer {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -2759,8 +2771,8 @@ impl WgpuRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ColorPicker SV Pipeline Layout"),
-            bind_group_layouts: &[rect_globals_layout, &params_bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(rect_globals_layout), Some(&params_bind_group_layout)],
+            immediate_size: 0,
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2769,7 +2781,7 @@ impl WgpuRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[ColorPickerSvVertex::desc()],
+                buffers: &[Some(ColorPickerSvVertex::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -2800,7 +2812,7 @@ impl WgpuRenderer {
                 mask: !0,
                 alpha_to_coverage_enabled: false,
             },
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -2840,8 +2852,8 @@ impl WgpuRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("RadialGauge Pipeline Layout"),
-            bind_group_layouts: &[rect_globals_layout, &params_bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(rect_globals_layout), Some(&params_bind_group_layout)],
+            immediate_size: 0,
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2850,7 +2862,7 @@ impl WgpuRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[RadialGaugeVertex::desc()],
+                buffers: &[Some(RadialGaugeVertex::desc())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -2881,7 +2893,7 @@ impl WgpuRenderer {
                 mask: !0,
                 alpha_to_coverage_enabled: false,
             },
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -3281,7 +3293,7 @@ impl WgpuRenderer {
     ///
     /// This MUST be called by the platform layer after:
     /// 1. queue.submit() with the command buffer
-    /// 2. surface_output.present()
+    /// 2. queue.present(surface_output)
     ///
     /// # SPEC-HAL-040 Semantics
     ///
@@ -3357,7 +3369,7 @@ impl WgpuRenderer {
     ) -> Result<(), SdfImageCustodyError> {
         self.submit_and_present_after(output, custody, Vec::new(), None, || {
             self.device
-                .poll(wgpu::PollType::Wait)
+                .poll(wgpu::PollType::wait_indefinitely())
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
             reveal();
         })
@@ -3389,7 +3401,7 @@ impl WgpuRenderer {
             output.companion,
             || {
                 self.device
-                    .poll(wgpu::PollType::Wait)
+                    .poll(wgpu::PollType::wait_indefinitely())
                     .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
                 reveal();
             },
@@ -3415,13 +3427,13 @@ impl WgpuRenderer {
         if !presence.is_empty() {
             // Register at the actual submit owner before presentation, including
             // a typed post-submit SDF failure. No read lease escapes early.
-            self.queue.on_submitted_work_done(move || drop(presence));
+            crate::renderer::on_submitted_work_done(&self.queue, move || drop(presence));
         }
         submitted?;
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_submission();
         before_present();
-        surface_output.present();
+        self.queue.present(surface_output);
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_presentation();
         Ok(())
@@ -3502,7 +3514,7 @@ impl WgpuRenderer {
 
         let done = Arc::new(AtomicBool::new(false));
         let done_for_callback = done.clone();
-        self.queue.on_submitted_work_done(move || {
+        crate::renderer::on_submitted_work_done(&self.queue, move || {
             done_for_callback.store(true, Ordering::Release);
         });
 
@@ -4629,8 +4641,8 @@ impl WgpuRenderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("SDF Rect Pipeline Layout"),
-            bind_group_layouts: &[globals_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(globals_layout)],
+            immediate_size: 0,
         });
 
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -4639,7 +4651,7 @@ impl WgpuRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[SdfRectVertex::desc()],
+                buffers: &[Some(SdfRectVertex::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -4664,7 +4676,7 @@ impl WgpuRenderer {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         })
     }
@@ -5329,7 +5341,7 @@ impl WgpuRenderer {
     #[cfg(test)]
     pub(crate) fn wait_for_staging_recycles_for_test(&mut self) {
         for _ in 0..3 {
-            let _ = self.device.poll(wgpu::PollType::Wait);
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
             self.poll_staging_recycles();
         }
         assert!(self.pending_staging_submissions.is_empty());
@@ -5667,8 +5679,7 @@ impl WgpuRenderer {
                     }
                 });
             if let Some(custody) = custody {
-                self.queue
-                    .on_submitted_work_done(move || drop((retained_textures, custody)));
+                crate::renderer::on_submitted_work_done(&self.queue, move || drop((retained_textures, custody)));
             } else {
                 drop(retained_textures);
             }
@@ -6036,6 +6047,7 @@ impl WgpuRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("SPEC-HAL-263A production image pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &target_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -6044,6 +6056,7 @@ impl WgpuRenderer {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -6222,6 +6235,7 @@ impl WgpuRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("SPEC-HAL-266A production image coverage pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    depth_slice: None,
                     view: &target_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -6230,6 +6244,7 @@ impl WgpuRenderer {
                     },
                 })],
                 depth_stencil_attachment: None,
+                multiview_mask: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
@@ -6276,14 +6291,16 @@ impl WgpuRenderer {
             done_for_callback.store(true, Ordering::Release);
         });
         while !done.load(Ordering::Acquire) {
-            let _ = self.device.poll(wgpu::PollType::Wait);
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
         }
         assert!(
             succeeded.load(Ordering::Acquire),
             "SPEC-HAL-266A: production coverage readback failed"
         );
 
-        let data = slice.get_mapped_range();
+        let data = slice
+            .get_mapped_range()
+            .expect("mapped production coverage readback range");
         let mut min_x = physical_extent.width;
         let mut min_y = physical_extent.height;
         let mut max_x = 0;
@@ -7070,7 +7087,7 @@ impl WgpuRenderer {
                                 capacity = MAX_GRADIENT_PARAMS_PER_FRAME,
                                 "Gradient parameter capacity exceeded before GPU preparation"
                             );
-                            return Err(wgpu::SurfaceError::OutOfMemory.into());
+                            return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
                         }
                         gradient_params.entry(hash).or_insert(uniform);
                         hashes.push(hash);
@@ -7379,7 +7396,7 @@ impl WgpuRenderer {
                             continue;
                         };
                         if all_analytic_params.len() == CAPACITY {
-                            return Err(wgpu::SurfaceError::OutOfMemory.into());
+                            return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
                         }
                         let slot = all_analytic_params.len() as u32;
                         let previous =
@@ -7403,7 +7420,7 @@ impl WgpuRenderer {
                             rect.y + rect.height + margin,
                         ];
                         let vertex = u16::try_from(all_analytic_vertices.len())
-                            .map_err(|_| wgpu::SurfaceError::OutOfMemory)?;
+                            .map_err(|_| crate::renderer::RendererSurfaceError::OutOfMemory)?;
                         all_analytic_vertices.extend(
                             [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(GradientVertex::new),
                         );
@@ -8588,7 +8605,7 @@ impl WgpuRenderer {
             // Acquire the surface texture just-in-time via the guard
             let surface_output = match guard.get_current_texture() {
                 Ok(output) => output,
-                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                Err(crate::renderer::RendererSurfaceError::Lost | crate::renderer::RendererSurfaceError::Outdated) => {
                     // Surface needs reconfiguration - skip this target
                     tracing::warn!(
                         "SPEC-HAL-081B: Surface {:?} lost/outdated, skipping",
@@ -8596,8 +8613,8 @@ impl WgpuRenderer {
                     );
                     continue;
                 }
-                Err(wgpu::SurfaceError::Timeout) => {
-                    // Timeout - skip this target
+                Err(crate::renderer::RendererSurfaceError::Timeout | crate::renderer::RendererSurfaceError::Occluded) => {
+                    // The target is temporarily unavailable.
                     continue;
                 }
                 Err(e) => {
@@ -8752,10 +8769,10 @@ impl WgpuRenderer {
                 .as_ref()
                 .is_none_or(|current| !Arc::ptr_eq(current, identity.token()))
         {
-            return Err(wgpu::SurfaceError::Outdated.into());
+            return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         }
         let Some(suspended) = self.suspended_compile.as_ref() else {
-            return Err(wgpu::SurfaceError::Outdated.into());
+            return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         };
         let plan = suspended.plan();
         let valid = plan.preparation_epoch == self.frame_epoch
@@ -8768,7 +8785,7 @@ impl WgpuRenderer {
             });
         if !valid {
             self.invalidate_compile_preparation();
-            return Err(wgpu::SurfaceError::Outdated.into());
+            return Err(crate::renderer::RendererSurfaceError::Outdated.into());
         }
         if self
             .gpu_resources()
@@ -8777,7 +8794,7 @@ impl WgpuRenderer {
             .is_some()
         {
             self.invalidate_compile_preparation();
-            return Err(wgpu::SurfaceError::Lost.into());
+            return Err(crate::renderer::RendererSurfaceError::Lost.into());
         }
         match identity.qualification() {
             Ok(false) => Ok(None),
@@ -8799,7 +8816,7 @@ impl WgpuRenderer {
             Some(SuspendedCompile::Multi(plan)) => Ok(Outcome::Ready(plan)),
             Some(other) => {
                 self.suspended_compile = Some(other);
-                Err(wgpu::SurfaceError::Outdated.into())
+                Err(crate::renderer::RendererSurfaceError::Outdated.into())
             }
         }
     }
@@ -8812,7 +8829,7 @@ impl WgpuRenderer {
             Some(SuspendedCompile::Sdf(frame)) => Ok(Outcome::Ready(frame)),
             Some(other) => {
                 self.suspended_compile = Some(other);
-                Err(wgpu::SurfaceError::Outdated.into())
+                Err(crate::renderer::RendererSurfaceError::Outdated.into())
             }
         }
     }

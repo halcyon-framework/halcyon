@@ -195,8 +195,8 @@ pub(super) fn material_shader_layout(
     });
     let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Button SDF private pipeline layout"),
-        bind_group_layouts: &[&bindings],
-        push_constant_ranges: &[],
+        bind_group_layouts: &[Some(&bindings)],
+        immediate_size: 0,
     });
     (shader, bindings, layout)
 }
@@ -230,7 +230,7 @@ pub(super) fn pipeline(
             primitive: Default::default(),
             depth_stencil: None,
             multisample: Default::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         })
 }
@@ -280,7 +280,7 @@ mod tests {
         );
         let renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("headless GPU");
         let gpu = renderer.gpu_resources();
-        gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let validation_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipelines = StaticSdfPipelines::new(&gpu);
         for dark in [false, true] {
             for scale in [1.0, 2.0] {
@@ -304,7 +304,7 @@ mod tests {
             }
         }
         assert!(
-            pollster::block_on(gpu.device.pop_error_scope()).is_none(),
+            pollster::block_on(validation_scope.pop()).is_none(),
             "promoted static shader pipelines and ABI must validate"
         );
     }

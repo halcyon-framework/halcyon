@@ -185,8 +185,8 @@ impl ShapePipeline {
         let layout = Arc::new(
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Shape Pipeline Layout"),
-                bind_group_layouts: &[globals_layout],
-                push_constant_ranges: &[],
+                bind_group_layouts: &[Some(globals_layout)],
+                immediate_size: 0,
             }),
         );
 
@@ -196,7 +196,7 @@ impl ShapePipeline {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[ShapeVertex::desc()],
+                buffers: &[Some(ShapeVertex::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -221,7 +221,7 @@ impl ShapePipeline {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 

@@ -69,6 +69,7 @@ fn publish_private_hdr_clear(pass: &mut CustomRenderPass) {
         let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("premultiplied clear final for lifecycle owner proof"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -78,6 +79,7 @@ fn publish_private_hdr_clear(pass: &mut CustomRenderPass) {
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
+            multiview_mask: None,
             occlusion_query_set: None,
         });
     }
@@ -97,7 +99,7 @@ fn hdr_final_custody_requires_both_actual_removal_and_queue_completion_in_both_o
         assert!(renderer.admit_image(id).is_ok());
         pass.destroy_deferred().unwrap();
         if complete_first {
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(
                 alive.load(Ordering::Acquire),
                 1,
@@ -117,10 +119,10 @@ fn hdr_final_custody_requires_both_actual_removal_and_queue_completion_in_both_o
                 "drain alone cannot release unobserved GPU completion"
             );
         }
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(alive.load(Ordering::Acquire), 0);
         renderer.drain_pending_image_registrations();
-        gpu.device.poll(wgpu::PollType::Wait).unwrap();
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(alive.load(Ordering::Acquire), 0, "no repeated release");
     }
     let legacy =
@@ -151,7 +153,7 @@ fn hdr_private_custody_rejects_duplicate_and_protected_removal_without_losing_cl
         .is_err()
     );
     assert_eq!(gpu.pending_unregistrations.lock().unwrap().len(), 2);
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(alive_a.load(Ordering::Acquire), 1);
     assert_eq!(alive_b.load(Ordering::Acquire), 1);
     renderer.set_hdr_removal_protected_for_test(id, false);
@@ -196,7 +198,7 @@ fn hdr_private_custody_rejects_duplicate_and_protected_removal_without_losing_cl
         .retained_textures = retained;
     assert!(renderer.admit_image(id).is_ok());
     renderer.drain_pending_image_registrations();
-    gpu.device.poll(wgpu::PollType::Wait).unwrap();
+    gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(alive_a.load(Ordering::Acquire), 0);
     assert_eq!(alive_b.load(Ordering::Acquire), 0);
 }
@@ -212,11 +214,11 @@ fn hdr_renderer_shutdown_retires_registry_and_custody_without_a_queue_cycle_or_l
         if queued {
             pass.destroy_deferred().unwrap();
             drop(renderer);
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(alive.load(Ordering::Acquire), 0);
         } else {
             drop(renderer);
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(
                 alive.load(Ordering::Acquire),
                 1,
@@ -227,7 +229,7 @@ fn hdr_renderer_shutdown_retires_registry_and_custody_without_a_queue_cycle_or_l
                 "closed renderer cannot accept another HDR write"
             );
             pass.destroy_deferred().unwrap();
-            gpu.device.poll(wgpu::PollType::Wait).unwrap();
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(alive.load(Ordering::Acquire), 0);
         }
         assert!(gpu.pending_unregistrations.lock().unwrap().is_empty());
@@ -349,11 +351,11 @@ fn read_front_pixel(pass: &CustomRenderPass, gpu: &GpuResources) -> [u8; 4] {
         done_for_callback.store(true, Ordering::Release);
     });
     while !done.load(Ordering::Acquire) {
-        let _ = gpu.device.poll(wgpu::PollType::Wait);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     }
     assert!(succeeded.load(Ordering::Acquire));
 
-    let data = slice.get_mapped_range();
+    let data = slice.get_mapped_range().expect("mapped readback range");
     let pixel = [data[0], data[1], data[2], data[3]];
     drop(data);
     output.unmap();
@@ -369,6 +371,7 @@ fn clear_back_texture(pass: &CustomRenderPass, color: wgpu::Color) -> CustomRend
         let _render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("custom render ordering test clear"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -377,6 +380,7 @@ fn clear_back_texture(pass: &CustomRenderPass, color: wgpu::Color) -> CustomRend
                 },
             })],
             depth_stencil_attachment: None,
+            multiview_mask: None,
             occlusion_query_set: None,
             timestamp_writes: None,
         });
@@ -437,8 +441,8 @@ fn fs_main() -> @location(0) vec4<f32> {
         .device
         .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("custom render same-queue sampling pipeline layout"),
-            bind_group_layouts: &[&bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
         });
     let pipeline = gpu
         .device
@@ -464,7 +468,7 @@ fn fs_main() -> @location(0) vec4<f32> {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -510,6 +514,7 @@ fn fs_main() -> @location(0) vec4<f32> {
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("custom render same-queue sampling pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view: &sampled_view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -518,6 +523,7 @@ fn fs_main() -> @location(0) vec4<f32> {
                 },
             })],
             depth_stencil_attachment: None,
+            multiview_mask: None,
             occlusion_query_set: None,
             timestamp_writes: None,
         });
@@ -559,11 +565,11 @@ fn fs_main() -> @location(0) vec4<f32> {
         done_for_callback.store(true, Ordering::Release);
     });
     while !done.load(Ordering::Acquire) {
-        let _ = gpu.device.poll(wgpu::PollType::Wait);
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     }
     assert!(succeeded.load(Ordering::Acquire));
 
-    let data = slice.get_mapped_range();
+    let data = slice.get_mapped_range().expect("mapped readback range");
     let pixel = [data[0], data[1], data[2], data[3]];
     drop(data);
     output.unmap();
@@ -927,6 +933,7 @@ fn custom_render_pass_renders_to_back_then_swaps_front() {
         let _render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("custom render pass test clear"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -940,6 +947,7 @@ fn custom_render_pass_renders_to_back_then_swaps_front() {
                 },
             })],
             depth_stencil_attachment: None,
+            multiview_mask: None,
             occlusion_query_set: None,
             timestamp_writes: None,
         });
@@ -1023,7 +1031,7 @@ fn fs_main() -> @location(0) vec4<f32> {
         .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("custom render pass wgsl test pipeline layout"),
             bind_group_layouts: &[],
-            push_constant_ranges: &[],
+            immediate_size: 0,
         });
     let pipeline = gpu
         .device
@@ -1052,7 +1060,7 @@ fn fs_main() -> @location(0) vec4<f32> {
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -1064,6 +1072,7 @@ fn fs_main() -> @location(0) vec4<f32> {
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("custom render pass wgsl test pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                depth_slice: None,
                 view,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -1072,6 +1081,7 @@ fn fs_main() -> @location(0) vec4<f32> {
                 },
             })],
             depth_stencil_attachment: None,
+            multiview_mask: None,
             occlusion_query_set: None,
             timestamp_writes: None,
         });
