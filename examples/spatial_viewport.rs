@@ -4,7 +4,7 @@
 //! - Hold Space and primary-drag, or middle-drag, to pan.
 //! - Scroll to zoom around the cursor.
 //! - Resize the window to verify equal X/Y scale remains intact.
-//! - Escape exits.
+//! - Close the window to exit.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -57,7 +57,7 @@ fn main() {
     println!("Pan: Space + primary drag, or middle drag");
     println!("Zoom: wheel at cursor");
     println!("Resize the window; the circle must remain circular");
-    println!("Escape exits");
+    println!("Close the window to exit");
     println!("========================");
 
     App::new(AppConfig::new("Spatial Viewport").with_size(WINDOW_WIDTH, WINDOW_HEIGHT))
@@ -91,12 +91,8 @@ impl Screen for SpatialViewportScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         match event {
-            FusedInputEvent::KeyDown { key_code, .. } if *key_code == KeyCode::Escape => {
-                cx.request_exit();
-                true
-            }
             FusedInputEvent::KeyDown { key_code, .. } if *key_code == KeyCode::Space => {
                 self.space_pressed.set(true);
                 true
@@ -403,7 +399,7 @@ impl SpatialViewportSurface {
             viewport.world_center().y,
             viewport.pixels_per_world_unit(),
         );
-        let controls_text = "Pan: Space + primary drag or middle drag    Zoom: wheel    Esc: exit";
+        let controls_text = "Pan: Space + primary drag or middle drag    Zoom: wheel    Close the window to exit";
         let error = frame_error.or(state.last_error);
         let error_text = error.map(|error| format!("Viewport update rejected: {error:?}"));
 
