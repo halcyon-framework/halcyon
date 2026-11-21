@@ -647,7 +647,11 @@ impl App {
                             // geometry; an old completion cannot publish it.
                             return;
                         }
-                        match renderer.resume_sdf_compile(&waiting.identity) {
+                        let resumed = renderer.resume_sdf_compile(&waiting.identity);
+                        waiting.attempt.check_compile_outcome(
+                            &resumed, primary_visible, base_surface_id,
+                        );
+                        match resumed {
                             Ok(crate::renderer::RendererCompileOutcome::Ready(frame)) => {
                                 finish_compiled_app_attempt(
                                     &mut renderer,
@@ -670,19 +674,12 @@ impl App {
                                 suspended_app_compile = Some(waiting);
                                 return;
                             }
-                            Ok(crate::renderer::RendererCompileOutcome::NoTargets) => {
-                                if let Some(recorder) = &mut waiting.attempt.recorder {
-                                    recorder.unavailable(AppFrameCompileOutcome::NoTargets);
-                                }
-                            }
+                            Ok(crate::renderer::RendererCompileOutcome::NoTargets) => {}
                             Err(error) => {
                                 tracing::error!(target: "halcyon::core::app",
                                     ?error,
                                     "Suspended Compile failed; no frame encoded"
                                 );
-                                if let Some(recorder) = &mut waiting.attempt.recorder {
-                                    recorder.unavailable(AppFrameCompileOutcome::Failed(error));
-                                }
                             }
                         }
                         required_text_faults.emit_diagnostics();
@@ -2127,6 +2124,10 @@ impl App {
                         ) {
                             Ok(plan) => plan,
                             Err(error) => {
+                                NativeStartupOutput::new(
+                                    attempt_id, base_surface_id, primary_visible,
+                                    startup_ready, primary_output_ready,
+                                ).reject(format_args!("{error}"));
                                 tracing::error!(target: "halcyon::core::app", %error, "DrawPlan Build refused");
                                 return;
                             }
@@ -2164,6 +2165,9 @@ impl App {
                             startup_ready, should_present, render_time: frame_time.now,
                             build_scene_started: build_scene_start, compile_started: compile_start, draw_plan_us,
                         };
+                        compile_attempt.check_compile_outcome(
+                            &compiled, primary_visible, base_surface_id,
+                        );
                         match compiled {
                             Ok(crate::renderer::RendererCompileOutcome::Ready(frame)) => {
                                 compiled_frame = Some(frame);
@@ -2187,17 +2191,9 @@ impl App {
                                 }
                                 return;
                             }
-                            Ok(crate::renderer::RendererCompileOutcome::NoTargets) => {
-                                // Frame skipped (no registered targets)
-                                if let Some(recorder) = &mut compile_attempt.recorder {
-                                    recorder.unavailable(AppFrameCompileOutcome::NoTargets);
-                                }
-                            }
+                            Ok(crate::renderer::RendererCompileOutcome::NoTargets) => {}
                             Err(e) => {
                                 tracing::error!(target: "halcyon::core::app", "Multi-surface compile error: {:?}", e);
-                                if let Some(recorder) = &mut compile_attempt.recorder {
-                                    recorder.unavailable(AppFrameCompileOutcome::Failed(e));
-                                }
                             }
                         }
                         drop(_frame_critical_section);

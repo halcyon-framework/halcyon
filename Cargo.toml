@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.267.0-beta"
+version = "0.267.1-beta"
 edition = "2024"
 
 [features]
@@ -52,6 +52,7 @@ wgpu = { version = "=30.0.2", features = ["fragile-send-sync-non-atomic-wasm"] }
 
 [patch.crates-io]
 winit = { path = "vendor/winit-0.30.12" }
+wgpu-hal = { path = "vendor/wgpu-hal-30.0.2" }
 
 [target.'cfg(windows)'.dependencies]
 dwrote = "0.11.5"

@@ -120,3 +120,156 @@
             );
         }
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    mod native_output {
+        use super::super::CompiledAppAttempt;
+        use crate::compositor::SurfaceId;
+        use crate::core::frame_realization::{
+            AppFrameAttempts, AppFrameCompileOutcome, AppFrameRecorder,
+        };
+        use crate::renderer::image_binding::{ImageAdmissionError, ImageBindingFailure};
+        use crate::renderer::{
+            RendererCompileError, RendererCompileOutcome, RendererPreparationIdentity,
+            RendererSurfaceError,
+        };
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use std::time::Instant;
+
+        fn attempt(startup_ready: bool, primary_output_ready: bool) -> CompiledAppAttempt {
+            let now = Instant::now();
+            CompiledAppAttempt {
+                id: AppFrameAttempts::new().next(),
+                plots: Vec::new(),
+                recorder: None,
+                primary_output_ready,
+                startup_ready,
+                should_present: true,
+                render_time: now,
+                build_scene_started: now,
+                compile_started: now,
+                draw_plan_us: 0,
+            }
+        }
+
+        fn diagnostic(action: impl FnOnce()) -> String {
+            let panic = catch_unwind(AssertUnwindSafe(action)).expect_err("startup must fail");
+            *panic.downcast::<String>().expect("formatted startup diagnostic")
+        }
+
+        #[test]
+        fn startup_ready_requires_primary_in_render_outputs() {
+            let attempt = attempt(true, true);
+            let primary = SurfaceId::test_id(3);
+            let secondary = SurfaceId::test_id(4);
+            let startup = attempt.native_startup_output(false, primary);
+
+            for outputs in [Vec::new(), vec![secondary]] {
+                let message = diagnostic(|| startup.require_primary(outputs.into_iter()));
+                assert!(message.contains(&format!("{:?}", attempt.id)), "{message}");
+                assert!(message.contains(&format!("expected primary {primary:?}")), "{message}");
+                assert!(message.contains("Render produced no primary output"), "{message}");
+            }
+            startup.require_primary([secondary, primary].into_iter());
+        }
+
+        #[test]
+        fn startup_render_and_submission_preserve_supplied_custody_causes() {
+            let startup_attempt = attempt(true, true);
+            let primary = SurfaceId::test_id(3);
+            let startup = startup_attempt.native_startup_output(false, primary);
+            let shown = startup_attempt.native_startup_output(true, primary);
+            for (operation, cause) in [
+                ("Render failed", ImageAdmissionError::MissingRegistration(41)),
+                (
+                    "Startup submission failed",
+                    ImageAdmissionError::Unavailable(ImageBindingFailure::DeviceLost),
+                ),
+            ] {
+                let message = diagnostic(|| {
+                    let _ = startup.require_success(operation, Err::<(), _>(cause.clone()));
+                });
+                assert!(message.contains(&format!("{operation}: {cause:?}")), "{message}");
+                assert_eq!(
+                    shown.require_success(operation, Err::<(), _>(cause.clone())),
+                    Err(cause),
+                );
+            }
+        }
+
+        #[test]
+        fn startup_terminal_compile_records_no_targets_and_original_error() {
+            let primary = SurfaceId::test_id(3);
+            let error = RendererCompileError::Surface(RendererSurfaceError::OutOfMemory);
+            for (outcome, recorded, detail) in [
+                (
+                    Ok(RendererCompileOutcome::<()>::NoTargets),
+                    AppFrameCompileOutcome::NoTargets,
+                    "Compile returned NoTargets",
+                ),
+                (
+                    Err(error.clone()),
+                    AppFrameCompileOutcome::Failed(error),
+                    "Compile failed: Surface(OutOfMemory)",
+                ),
+            ] {
+                let mut attempt = attempt(true, true);
+                attempt.recorder = Some(AppFrameRecorder::new(attempt.id, [primary].into_iter()));
+                let message =
+                    diagnostic(|| attempt.check_compile_outcome(&outcome, false, primary));
+                assert!(message.contains(detail), "{message}");
+                assert_eq!(
+                    attempt.recorder.unwrap().snapshot().compile_outcome(),
+                    &recorded,
+                );
+            }
+        }
+
+        #[test]
+        fn startup_pending_readiness_and_visible_attempts_allow_no_primary() {
+            let primary = SurfaceId::test_id(3);
+            for (visible, startup_ready, primary_output_ready) in
+                [(false, false, true), (false, true, false), (true, true, true)]
+            {
+                let mut attempt = attempt(startup_ready, primary_output_ready);
+                attempt
+                    .native_startup_output(visible, primary)
+                    .require_primary(std::iter::empty());
+                attempt.check_compile_outcome(
+                    &Ok(RendererCompileOutcome::<()>::NoTargets),
+                    visible,
+                    primary,
+                );
+            }
+        }
+
+        #[test]
+        fn startup_pending_compile_keeps_its_original_wake() {
+            let primary = SurfaceId::test_id(3);
+            let mut attempt = attempt(true, true);
+            let identity = RendererPreparationIdentity::new(Arc::new(()));
+            identity.add_scope();
+            let wake_count = Arc::new(AtomicUsize::new(0));
+            let count = wake_count.clone();
+            identity.on_completed(move || {
+                count.fetch_add(1, Ordering::Relaxed);
+            });
+
+            attempt.check_compile_outcome(
+                &Ok(RendererCompileOutcome::<()>::Pending(identity.clone())),
+                false,
+                primary,
+            );
+            assert_eq!(identity.qualification(), Ok(false));
+            assert!(!identity.take_completion_notice());
+            assert_eq!(wake_count.load(Ordering::Relaxed), 0);
+
+            identity.finish_scope(false);
+            assert!(identity.take_completion_notice());
+            assert_eq!(wake_count.load(Ordering::Relaxed), 1);
+        }
+    }

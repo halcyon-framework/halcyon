@@ -6361,6 +6361,54 @@ pub(crate) fn drain_requested_images_for_reused_scene(renderer: &mut WgpuRendere
     }
 }
 
+struct NativeStartupOutput {
+    required: bool,
+    attempt_id: crate::core::frame_realization::AppFrameAttemptId,
+    primary: SurfaceId,
+}
+
+impl NativeStartupOutput {
+    fn new(
+        attempt_id: crate::core::frame_realization::AppFrameAttemptId,
+        primary: SurfaceId,
+        primary_visible: bool,
+        startup_ready: bool,
+        primary_output_ready: bool,
+    ) -> Self {
+        Self {
+            required: cfg!(not(target_arch = "wasm32"))
+                && !primary_visible
+                && startup_ready
+                && primary_output_ready,
+            attempt_id,
+            primary,
+        }
+    }
+
+    fn reject(&self, cause: std::fmt::Arguments<'_>) {
+        if self.required {
+            panic!(
+                "SPEC-HAL-018 §16: native startup attempt {:?}, expected primary {:?}: {cause}",
+                self.attempt_id, self.primary
+            );
+        }
+    }
+
+    fn require_success<T, E: std::fmt::Debug>(
+        &self,
+        operation: &str,
+        result: Result<T, E>,
+    ) -> Result<T, E> {
+        result.inspect_err(|cause| self.reject(format_args!("{operation}: {cause:?}")))
+    }
+
+    fn require_primary(&self, mut outputs: impl Iterator<Item = SurfaceId>) {
+        if self.required && !outputs.any(|surface| surface == self.primary) {
+            self.reject(format_args!("Render produced no primary output"));
+        }
+    }
+}
+
 struct CompiledAppAttempt {
     id: crate::core::frame_realization::AppFrameAttemptId,
     plots: Vec<crate::plot::PlotPreparationEvidence>,
@@ -6372,6 +6420,49 @@ struct CompiledAppAttempt {
     build_scene_started: Instant,
     compile_started: Instant,
     draw_plan_us: u128,
+}
+
+impl CompiledAppAttempt {
+    fn native_startup_output(
+        &self,
+        primary_visible: bool,
+        base_surface_id: SurfaceId,
+    ) -> NativeStartupOutput {
+        NativeStartupOutput::new(
+            self.id,
+            base_surface_id,
+            primary_visible,
+            self.startup_ready,
+            self.primary_output_ready,
+        )
+    }
+
+    fn check_compile_outcome<T>(
+        &mut self,
+        result: &Result<
+            crate::renderer::RendererCompileOutcome<T>,
+            crate::renderer::RendererCompileError,
+        >,
+        primary_visible: bool,
+        base_surface_id: SurfaceId,
+    ) {
+        let startup = self.native_startup_output(primary_visible, base_surface_id);
+        match result {
+            Ok(crate::renderer::RendererCompileOutcome::NoTargets) => {
+                if let Some(recorder) = &mut self.recorder {
+                    recorder.unavailable(AppFrameCompileOutcome::NoTargets);
+                }
+                startup.reject(format_args!("Compile returned NoTargets"));
+            }
+            Err(error) => {
+                if let Some(recorder) = &mut self.recorder {
+                    recorder.unavailable(AppFrameCompileOutcome::Failed(error.clone()));
+                }
+                startup.reject(format_args!("Compile failed: {error:?}"));
+            }
+            _ => {}
+        }
+    }
 }
 
 struct SuspendedAppCompile {
@@ -6415,6 +6506,7 @@ fn finish_compiled_app_attempt(
     retained_scene_cache: &mut RetainedSceneCache,
     context: &mut AppContext,
 ) {
+    let startup = attempt.native_startup_output(*primary_visible, base_surface_id);
     let compile_us = attempt.compile_started.elapsed().as_micros();
     resize_profiler::add_compile_time_us(compile_us as u64);
     required_text_faults.compiled(attempt.id, compiled.plan());
@@ -6427,13 +6519,16 @@ fn finish_compiled_app_attempt(
     } else { Vec::new() };
     if let Some(recorder) = &mut attempt.recorder { recorder.compiled_frame(&compiled); }
     let render_start = Instant::now();
-    let outputs = renderer.render_sdf_frame(compiled).unwrap_or_else(|error| {
-        tracing::error!(
-            ?error,
-            "SDF output custody failed; frame cancelled before submission"
-        );
-        Vec::new()
-    });
+    let outputs = startup
+        .require_success("Render failed", renderer.render_sdf_frame(compiled))
+        .unwrap_or_else(|error| {
+            tracing::error!(
+                ?error,
+                "SDF output custody failed; frame cancelled before submission"
+            );
+            Vec::new()
+        });
+    startup.require_primary(outputs.iter().map(|output| output.surface_id()));
     let render_us = render_start.elapsed().as_micros();
     resize_profiler::add_render_time_us(render_us as u64);
     let submit_start = Instant::now();
@@ -6441,12 +6536,15 @@ fn finish_compiled_app_attempt(
         let surface_id = output.surface_id();
         required_text_faults.assert_output_allowed(attempt.id, surface_id);
         if surface_id == base_surface_id {
-            let mut coherent = true;
+            let mut first_refusal = None;
             for (front, binding) in &plot_images {
-                if let Some(required) = front.required_binding()
-                    && (Some(required.identity()) != *binding || required.availability().is_err())
-                {
-                    coherent = false;
+                let Some(required) = front.required_binding() else {
+                    continue;
+                };
+                let expected = required.identity();
+                let availability = (Some(expected) == *binding).then(|| required.availability());
+                if availability != Some(Ok(())) {
+                    first_refusal.get_or_insert((front.texture_id(), expected, *binding, availability));
                     front.withdraw();
                     tracing::warn!(
                         texture_id = front.texture_id(),
@@ -6454,8 +6552,11 @@ fn finish_compiled_app_attempt(
                     );
                 }
             }
-            if !coherent {
+            if let Some((texture_id, expected, compiled, availability)) = first_refusal {
                 renderer.gpu_resources().image_admission.notify();
+                startup.reject(format_args!(
+                    "Plot texture {texture_id} refused: required binding {expected:?}, compiled binding {compiled:?}, availability check {availability:?}"
+                ));
                 continue;
             }
         }
@@ -6464,9 +6565,10 @@ fn finish_compiled_app_attempt(
         }
         if !*primary_visible && attempt.startup_ready && surface_id == base_surface_id {
             crate::platform::window::prepare_startup_visibility(window);
-            if let Err(error) =
-                renderer.submit_sdf_output_startup(output, || window.set_visible(true))
-            {
+            if let Err(error) = startup.require_success(
+                "Startup submission failed",
+                renderer.submit_sdf_output_startup(output, || window.set_visible(true)),
+            ) {
                 tracing::error!(
                     ?error,
                     "Startup Image custody validation failed; target not presented"
