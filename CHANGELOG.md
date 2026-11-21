@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Single-surface compositor example** — Show blue and red rectangle ordering by scene Z and identify the standalone compositor snapshot as console-only.
+
 - **Compositor surface order example** — Describe the three overlapping rectangles as a same-surface Scene Z demonstration and label the standalone compositor snapshot separately.
 
 - **Icon gallery example** — Show all 20 registered built-in icons at S, L, and XL in a 760×460 window, for 60 visible samples.

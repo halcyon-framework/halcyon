@@ -1,61 +1,32 @@
-//! SPEC-HAL-081A: Compositor Single-Surface Demo
+//! Scene Z order on one App base surface (SPEC-HAL-359).
 //!
-//! **SPEC-HAL-081A is the frozen compositor contract.**
+//! Blue (Z=1) and red (Z=2) overlap on the App's base surface.
 //!
-//! This example demonstrates the compositor with correct architecture:
-//! - Single base surface (current contract: exactly 1 surface)
-//! - Widget stores surface properties from creation (NOT iterating during paint)
-//! - Compositor snapshot flows to renderer via SceneFrame (one-way data flow)
-//! - No input routing, capture, or focus logic in compositor
-//!
-//! # SPEC-HAL-081A Contract Constraints
-//!
-//! Current contract enforces single-surface rendering:
-//! - Maximum 1 surface (enforced at type level and runtime)
-//! - Multi-surface composition requires future SPEC implementation (081B)
-//! - Compositor snapshot is MANDATORY for all rendering paths
-//!
-//! # Architectural Correctness
-//!
-//! - Widget creates base surface at construction, stores ID and properties
-//! - Widget pushes scene content using stored properties (NOT by iterating)
-//! - Compositor exposes SurfaceStackSnapshot for renderer consumption
-//! - One-way data flow: Compositor → SceneFrame → DrawPlanBuilder → Renderer
-//!
-//! # Visual Result
-//!
-//! Single base surface with overlapping rectangles (z-order via scene primitives):
-//! - Blue rectangle at (50, 50)
-//! - Red rectangle at (150, 150) - appears on top via higher z-index in scene
+//! A standalone Compositor supplies a console-only descriptor snapshot
+//! (SPEC-HAL-081A INV-COMP-P03). The App's own compositor supplies the
+//! renderer's live surface stack. SPEC-HAL-081B multi-surface support is
+//! implemented.
 
-use halcyon::compositor::{Compositor, SceneKey, SurfaceId};
+use halcyon::compositor::{Compositor, SceneKey};
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::Color;
+use halcyon::core::paint::{Color, PaintSink};
+use halcyon::core::scene_identity::SceneNodeKey;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::Label;
 use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
-    println!("=== SPEC-HAL-081A: Compositor Single-Surface Demo ===");
+    println!("=== Single-surface Scene Z Order (HAL-359) ===");
     println!();
-    println!("This demo shows compositor with single-surface constraint.");
-    println!();
-    println!("Expected result:");
-    println!("  - Single compositor surface (current contract)");
-    println!("  - Blue rectangle at top-left");
-    println!("  - Red rectangle overlapping, on top (via scene z-index)");
-    println!();
-    println!("Current contract constraints:");
-    println!("  - Exactly 1 surface allowed");
-    println!("  - Compositor snapshot MANDATORY");
-    println!("  - Z-ordering via scene primitives");
+    println!("Red (Z=2) overlaps blue (Z=1) on the App's base surface.");
+    println!("HAL-081B multi-surface support is implemented.");
     println!("================================================");
 
-    let app = App::new(AppConfig::new("Compositor Single Surface Demo").with_size(600.0, 500.0));
+    let app = App::new(AppConfig::new("Single-surface Scene Z Order").with_size(600.0, 500.0));
     app.run(CompositorDemoScreen::new());
 }
 
@@ -82,48 +53,23 @@ impl Screen for CompositorDemoScreen {
     }
 }
 
-/// SPEC-HAL-081A: Widget stores surface info from creation.
-///
-/// Architectural correctness:
-/// - Widget creates surfaces at construction (stores IDs and properties)
-/// - Widget pushes scene content using stored properties (NOT by iterating)
-/// - Compositor snapshot goes to renderer (NOT used during paint)
+/// Paints overlapping scene primitives on the App's base surface.
 struct CompositorDemoWidget {
     id: WidgetInternalId,
-    compositor: Compositor,
-    // Surface properties stored from creation (widget does NOT iterate during paint)
-    // Current contract: Only ONE surface allowed
-    // These fields demonstrate architectural correctness - widget stores surface info
-    #[allow(dead_code)]
-    base_surface_id: SurfaceId,
-    #[allow(dead_code)]
-    base_surface_bounds: RectF,
-    #[allow(dead_code)]
-    base_surface_z: i32,
 }
 
 impl CompositorDemoWidget {
     fn new() -> Self {
         let viewport = RectF::new(0.0, 0.0, 600.0, 500.0);
         let mut compositor = Compositor::new(viewport);
+        let base_surface = compositor.create_surface(0, viewport, SceneKey::BASE);
 
-        // SPEC-HAL-081A: Create exactly ONE surface
-        // Multi-surface composition requires future SPEC implementation
+        println!("\nConsole-only snapshot from a standalone compositor (INV-COMP-P03)");
+        println!("The App's compositor supplies the renderer's live surface stack.");
+        println!("  Base surface: {base_surface:?}");
+        println!("  Surface count: {}", compositor.surface_count());
 
-        // Base surface: covers viewport (single surface for current contract)
-        let base_bounds = RectF::new(0.0, 0.0, 600.0, 500.0);
-        let base_z = 0;
-        let base_surface = compositor.create_surface(base_z, base_bounds, SceneKey::BASE);
-
-        println!();
-        println!("Compositor initialized (single-surface):");
-        println!("  - Base surface (z=0): {:?}", base_surface);
-        println!("  - Surface count: {}", compositor.surface_count());
-
-        // Demonstrate snapshot API (INV-COMP-P03) - at construction, not paint
         let snapshot = compositor.snapshot();
-        println!();
-        println!("Surface stack snapshot (exactly 1 surface):");
         for (i, surface) in snapshot.iter().enumerate() {
             println!(
                 "  [{}] id={:?}, z={}, bounds={:?}, scene_key={}",
@@ -137,13 +83,23 @@ impl CompositorDemoWidget {
 
         Self {
             id: WidgetInternalId::new(),
-            compositor,
-            // Store surface properties - widget uses these during paint, NOT snapshot iteration
-            base_surface_id: base_surface,
-            base_surface_bounds: base_bounds,
-            base_surface_z: base_z,
         }
     }
+}
+
+fn push_demo_rectangles(scene: &mut dyn PaintSink, scene_key: Option<SceneNodeKey>) {
+    scene.push_rect(
+        RectF::new(50.0, 50.0, 200.0, 200.0),
+        Color::from_srgb(0.2, 0.4, 0.8, 1.0),
+        1,
+        scene_key,
+    );
+    scene.push_rect(
+        RectF::new(150.0, 150.0, 200.0, 200.0),
+        Color::from_srgb(0.8, 0.2, 0.2, 1.0),
+        2,
+        scene_key,
+    );
 }
 
 impl WidgetDowncast for CompositorDemoWidget {
@@ -166,59 +122,36 @@ impl Widget for CompositorDemoWidget {
     }
 
     fn paint(&self, cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // SPEC-HAL-081A:
-        // Widget pushes content using STORED surface properties, NOT by iterating compositor.
-        // Compositor snapshot flows to renderer separately (via SceneFrame).
-        // Single surface, z-ordering via scene primitive z-index.
-
         // Dark background
         let bg_rect = RectF::new(0.0, 0.0, 600.0, 500.0);
         let bg_color = Color::from_srgb(0.15, 0.15, 0.15, 1.0);
         cx.scene.push_rect(bg_rect, bg_color, 0, cx.scene_key);
 
-        // Push blue rectangle (lower z-index in scene)
-        let blue = Color::from_srgb(0.2, 0.4, 0.8, 1.0);
-        let blue_rect = RectF::new(50.0, 50.0, 200.0, 200.0);
-        cx.scene.push_rect(blue_rect, blue, 1, cx.scene_key);
+        push_demo_rectangles(cx.scene, cx.scene_key);
 
-        // Push red rectangle (higher z-index in scene - appears on top)
-        let red = Color::from_srgb(0.8, 0.2, 0.2, 1.0);
-        let red_rect = RectF::new(150.0, 150.0, 200.0, 200.0);
-        cx.scene.push_rect(red_rect, red, 2, cx.scene_key);
-
-        // NOTE: Single compositor surface; z-ordering is via scene primitives.
-        // Future SPEC (081B) will add multi-surface composition for overlay, modal, etc.
-        // Widget does NOT iterate compositor during paint - this is architectural correctness.
-
-        // Label showing compositor info
         #[cfg(debug_assertions)]
         {
             cx.scene.push_text_probe(
                 (20.0, 20.0),
-                &format!(
-                    "Single surface ({}) | Z-order via scene primitives | Compositor snapshot mandatory",
-                    self.compositor.surface_count()
-                ),
+                "Scene Z order on the App's base surface (HAL-359)",
                 14.0,
                 Color::WHITE,
                 100,
                 cx.scene_key,
             );
 
-            // Explanation text
             cx.scene.push_text_probe(
                 (20.0, 450.0),
-                "Red appears ON TOP of blue via scene primitive z-index (single surface)",
+                "Red (Z=2) draws above blue (Z=1) on this surface.",
                 14.0,
                 Color::from_srgb(0.7, 0.7, 0.7, 1.0),
                 100,
                 cx.scene_key,
             );
 
-            // Architecture note
             cx.scene.push_text_probe(
                 (20.0, 470.0),
-                "SPEC-HAL-081A: Widget does NOT iterate compositor during paint",
+                "The standalone compositor snapshot is console-only.",
                 12.0,
                 Color::from_srgb(0.5, 0.5, 0.5, 1.0),
                 100,
@@ -233,12 +166,38 @@ impl Widget for CompositorDemoWidget {
         _event: &halcyon::core::event::Event,
         _phase: halcyon::core::event::EventPhase,
     ) -> bool {
-        // Compositor does NOT handle input events (INV-COMP-N11, INV-COMP-N12)
-        // This widget could handle events, but the compositor itself never does.
         false
     }
 
     fn id(&self) -> WidgetInternalId {
         self.id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halcyon::core::scene::{Color as SceneColor, SceneBuilder, SceneNode};
+
+    #[test]
+    fn blue_and_red_rectangles_keep_their_scene_z_values() {
+        let mut builder = SceneBuilder::new();
+        // The widget uses PaintContext's default ephemeral key.
+        let scene_key = None;
+        push_demo_rectangles(&mut builder, scene_key);
+        let scene = builder.build();
+        let [SceneNode::Rect(blue), SceneNode::Rect(red)] = scene.root.as_slice() else {
+            panic!("Expected exactly two rectangles in one scene");
+        };
+
+        assert_eq!(blue.rect, RectF::new(50.0, 50.0, 200.0, 200.0));
+        assert_eq!(blue.color, SceneColor::from(Color::from_srgb(0.2, 0.4, 0.8, 1.0)));
+        assert_eq!(blue.z_index, 1);
+        assert_eq!(blue.key, scene_key);
+
+        assert_eq!(red.rect, RectF::new(150.0, 150.0, 200.0, 200.0));
+        assert_eq!(red.color, SceneColor::from(Color::from_srgb(0.8, 0.2, 0.2, 1.0)));
+        assert_eq!(red.z_index, 2);
+        assert_eq!(red.key, scene_key);
     }
 }
