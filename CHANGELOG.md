@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Native touch choice picker (HAL-400)** — Present ComboBox choices through the browser's native SELECT or UIKit's picker on an admitted finger tap. Apply the returned option through the existing Resolver and preserve the original Mouse, Pen and keyboard popup.
+
 - **Touch Input example verification** — Check that pans from the mounted TextField and Button scroll, and that only Button taps increment the count.
 
 - **TextField example history verification** — Verify the mounted demo counts successful Undo and Redo notifications and preserves the new document after redo is invalidated.

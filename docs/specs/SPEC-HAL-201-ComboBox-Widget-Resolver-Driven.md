@@ -1,6 +1,7 @@
 # SPEC-HAL-201: ComboBox Widget (Resolver-Driven, Zero Semantics)
 
 **Status:** Binding
+*Touch picker supersession (2026-11-21):* Binding HAL-400 authorizes host-native device choice presentation only for an admitted genuine Touch choice interaction. This changes neither this SPEC's Resolver Selection semantics nor its existing Mouse/Pen/physical-keyboard popup, focus and navigation behavior. Native platform UI reports a qualified OptionId or Cancel; Halcyon exclusively decides acceptance.
 **Layer:** Widget / Interaction
 **Scope:** ComboBox widget structure, input forwarding, popup lifecycle
 **Depends On:** SPEC-HAL-199, SPEC-HAL-002

@@ -17,6 +17,8 @@ type Handler = Box<dyn FnMut(AppLoopEvent, Option<&ActiveEventLoop>)>;
 
 mod text_input;
 pub(crate) use text_input::{BrowserTextBridge, BrowserTextReport};
+mod choice_picker;
+pub(crate) use choice_picker::create_input_overlay;
 
 struct PasteListener {
     canvas: web_sys::HtmlCanvasElement,
@@ -177,10 +179,14 @@ impl BrowserAppLoop {
     pub(crate) fn install(
         self,
         window: &winit::window::Window,
+        choice_overlay: Option<web_sys::HtmlElement>,
         mut handler: impl FnMut(AppLoopEvent, Option<&ActiveEventLoop>) + 'static,
     ) -> Result<(), JsValue> {
         let listener = PasteListener::install(window, &self.handler)?;
-        let text = BrowserTextBridge::install(window, &self.handler)?;
+        let choice = choice_overlay.and_then(|overlay| {
+            choice_picker::BrowserChoiceBridge::install(window, overlay, &self.handler).ok()
+        });
+        let text = BrowserTextBridge::install(window, &self.handler, choice)?;
         let previous = self.handler.replace(Some(Box::new(move |event, active| {
             let _listener_lifetime = &listener;
             let event = match event {

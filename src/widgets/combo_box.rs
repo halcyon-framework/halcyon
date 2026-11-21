@@ -709,6 +709,8 @@ pub struct ComboBox {
     in_capture: bool,
     // Latched commit output (one-shot retrieval by parent)
     committed_latch: Option<CommittedValue>,
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    host_selected_option: Option<(OptionId, u64)>,
     // Whether the current highlight was set by hover (vs keyboard)
     highlight_from_hover: bool,
     // Type-to-search: prefix-match bias (does not filter options)
@@ -1264,6 +1266,8 @@ impl ComboBox {
             focused: false,
             in_capture: false,
             committed_latch: None,
+            #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+            host_selected_option: None,
             highlight_from_hover: false,
             type_to_search: false,
             prefix_preview: LegacyPrefixPreview::default(),
@@ -1515,7 +1519,12 @@ impl ComboBox {
     /// Used by consumers (e.g. PropertyEditor) to project an initial
     /// selection's label so the closed control shows the current value.
     pub fn set_input_text(&mut self, text: String) -> Result<(), CompositeEditOutcome> {
-        self.text_field.set_initial_text(text)
+        self.text_field.set_initial_text(text)?;
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+        {
+            self.host_selected_option = None;
+        }
+        Ok(())
     }
 
     /// One-shot retrieval: returns and clears latch.
@@ -1640,11 +1649,48 @@ impl ComboBox {
     }
 
     /// Single auditable commit function. Called only on explicit user action.
-    fn attempt_commit(&mut self, source: CommitSource, cx: &mut EventContext) {
-        let _ = cx.request_composite_edit(
+    fn attempt_commit(&mut self, source: CommitSource, cx: &mut EventContext) -> bool {
+        cx.request_composite_edit(
             CompositeEditOperation::ObserveAndActivity,
             CompositeHostContinuation::Combo(CompositeComboContinuation::Resolve { source }),
-        );
+        ).is_ok()
+    }
+
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    pub(crate) fn host_choice_options(&self) -> Option<crate::core::event_router::host_choice::ChoiceOptions<'_>> {
+        if !self.enabled || !self.has_popup_content() {
+            return None;
+        }
+        let selected = self.host_selected_option.and_then(|(id, revision)| {
+            (self.text_field.snapshot.as_ref().is_some_and(|snapshot| snapshot.revision == revision)
+                && self.snapshot.items.iter().any(|(item, _)| *item == id)).then_some(id)
+        });
+        Some(crate::core::event_router::host_choice::ChoiceOptions {
+            revision: self.popup_input_revision,
+            items: &self.snapshot.items,
+            selected,
+            popup_open: self.popup_open.get(),
+            #[cfg(any(target_arch = "wasm32", test))]
+            affordance: self.text_input_enabled.then_some(self.affordance_width),
+        })
+    }
+
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    pub(crate) fn select_host_option(&mut self, cx: &mut EventContext, id: OptionId) -> bool {
+        if !self.host_choice_options().is_some_and(|options| {
+            !options.popup_open && options.items.iter().any(|(item, _)| *item == id)
+        }) {
+            return false;
+        }
+        let previous = self.highlighted_id.replace(id);
+        let previous_hover = self.highlight_from_hover;
+        self.highlight_from_hover = false;
+        let admitted = self.attempt_commit(CommitSource::Selection, cx);
+        if !admitted {
+            self.highlighted_id = previous;
+            self.highlight_from_hover = previous_hover;
+        }
+        admitted
     }
 
     fn resolve_commit(&mut self, source: CommitSource, cx: &mut EventContext) -> CompositeHostStep {
@@ -1693,6 +1739,14 @@ impl ComboBox {
     }
 
     fn finish_commit(&mut self, value: CommittedValue, cx: &mut EventContext) {
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+        {
+            self.host_selected_option = match &value {
+                CommittedValue::ExistingOption(id) => self.text_field.snapshot.as_ref()
+                    .map(|snapshot| (*id, snapshot.revision)),
+                CommittedValue::CustomValue(_) => None,
+            };
+        }
         self.committed_latch = Some(value);
         self.set_popup_open(false, true);
         self.highlighted_id = None;
@@ -3559,7 +3613,7 @@ impl Widget for ComboBox {
         if self.text_input_enabled && hit.local_position.x < hit.size.width - self.affordance_width {
             Some(TouchTarget::Editor)
         } else {
-            Some(TouchTarget::Control)
+            self.has_popup_content().then_some(TouchTarget::Control)
         }
     }
 
@@ -6016,6 +6070,276 @@ mod text_z_order_tests {
         touch!(5, Ended, outside);
         assert!(!combo!().popup_open.get());
         assert_eq!(clicks.get(), 0);
+    }
+
+    struct MountedHostChoice {
+        tree: WidgetTree,
+        root: NodeId,
+        scroll: NodeId,
+        combo: NodeId,
+        domains: crate::core::event::InteractionDomains,
+        router: crate::core::event_router::EventRouter,
+        fusion: crate::core::input_fusion::InputFusion,
+        text: FontManagerTextEngine,
+        bindings: crate::runtime::binding_registry::BindingRegistry,
+        frame: RetainedSceneTestHarness,
+        calls: std::rc::Rc<std::cell::RefCell<Vec<(CommitSource, Option<OptionId>)>>>,
+    }
+
+    impl MountedHostChoice {
+        const OPTIONS: [(OptionId, &'static str); 3] = [
+            (OptionId::from_raw(912), "Same"),
+            (OptionId::from_raw(0), "Same"),
+            (OptionId::from_raw(u64::MAX), "Other"),
+        ];
+        const VIEWPORT: RectF = RectF::new(0.0, 0.0, 390.0, 160.0);
+
+        fn new(editable: bool) -> Self {
+            use crate::core::event::{InteractionDomains, WindowId};
+            use crate::core::event_router::{EventRouter, host_choice::HostOffer};
+            use crate::core::input_fusion::InputFusion;
+            use crate::core::layout::FlexParams;
+            use crate::model::selection_resolver::{RejectionReason, SelectionResolver};
+            use crate::runtime::binding_registry::BindingRegistry;
+            use crate::widgets::{fixed_spacer::FixedSpacer, flex::Flex, scroll_area::ScrollArea};
+            use std::{cell::RefCell, rc::Rc};
+
+            struct Resolver(Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>);
+            impl SelectionResolver for Resolver {
+                fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
+                    self.0.borrow_mut().push((input.commit_source, input.highlighted_id));
+                    match input.highlighted_id {
+                        Some(id) if id != OptionId::from_raw(u64::MAX) => {
+                            ResolverDecision::Commit(CommittedValue::ExistingOption(id))
+                        }
+                        _ => ResolverDecision::Reject(RejectionReason::NoMatch),
+                    }
+                }
+            }
+
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+            tree.set_flex(scroll, FlexParams::flexible(1.0));
+            let column = tree.add_child(scroll, Box::new(Flex::column()), None, 0);
+            tree.node_mut(scroll).unwrap().widget.as_any_mut()
+                .downcast_mut::<ScrollArea>().unwrap().wire_content(column);
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let mut combo = ComboBox::new(ResolverHandle::new(Resolver(calls.clone())));
+            combo.set_options(&Self::OPTIONS);
+            combo.set_text_input_enabled(editable);
+            let combo = tree.add_child(column, Box::new(combo), None, 0);
+            tree.add_child(column, Box::new(FixedSpacer::vertical(600.0)), None, 1);
+            let mut router = EventRouter::new();
+            router.set_host_choice_offer(Some(HostOffer::Native(WindowId::PRIMARY)));
+            let mut fixture = Self {
+                tree, root, scroll, combo, calls, router,
+                domains: InteractionDomains::new(),
+                fusion: InputFusion::new(),
+                text: FontManagerTextEngine::new(),
+                bindings: BindingRegistry::new(),
+                frame: RetainedSceneTestHarness::new(),
+            };
+            fixture.layout(Self::VIEWPORT);
+            fixture
+        }
+
+        fn layout(&mut self, viewport: RectF) {
+            self.frame.frame_with_appearance(
+                &mut self.tree, self.root, Constraints::tight(viewport.size()),
+                &Theme::dark(), &mut self.text, &IconRegistry::new(&[]),
+                &self.domains, crate::core::event::WindowId::PRIMARY,
+            );
+        }
+
+        fn combo(&self) -> &ComboBox {
+            self.tree.node(self.combo).unwrap().widget.as_any().downcast_ref().unwrap()
+        }
+
+        fn combo_mut(&mut self) -> &mut ComboBox {
+            self.tree.node_mut(self.combo).unwrap().widget.as_any_mut().downcast_mut().unwrap()
+        }
+
+        fn touch(&mut self, contact_id: u64, phase: crate::core::event::TouchPhase, pos: Point) {
+            use crate::core::event::{RawInputEvent, WindowId};
+            let state = self.domains.primary_state_mut();
+            let mut events = Vec::new();
+            self.fusion.process_raw_with_gesture_sessions(
+                RawInputEvent::Touch { window_id: WindowId::PRIMARY, time: web_time::Instant::now(),
+                    contact_id, phase, pos },
+                state.focus_manager.interaction_domain_id(), &mut state.gesture_registry,
+                &self.tree, None, &mut events,
+            );
+            self.fusion.flush_with_gesture_sessions(&mut events);
+            for event in events {
+                self.router.route_session_input_event(
+                    &mut self.tree, event, Some(self.root), &mut self.text,
+                    Some(self.frame.animation_context()), state, &mut self.bindings,
+                );
+            }
+        }
+
+        fn tap(&mut self, id: u64, point: Point) {
+            use crate::core::event::TouchPhase;
+            self.touch(id, TouchPhase::Started, point);
+            assert!(self.router.take_host_choice_request().is_none());
+            self.touch(id, TouchPhase::Ended, point);
+        }
+
+        fn reply(&mut self, lease: crate::core::event_router::host_choice::ChoiceLease, selection: Option<OptionId>) -> bool {
+            use crate::core::event_router::host_choice::ChoiceReply;
+            self.router.route_host_choice(
+                &mut self.tree, self.root, self.domains.primary_state_mut(),
+                ChoiceReply { lease, selection }, &mut self.text, Some(self.frame.animation_context()),
+            )
+        }
+
+        fn center(&self) -> Point {
+            self.tree.get_absolute_paint_rect(self.combo).unwrap().center()
+        }
+    }
+
+    #[test]
+    fn hal400_picker_forwards_one_exact_id_through_the_resolver() {
+        let mut f = MountedHostChoice::new(false);
+        let chosen = MountedHostChoice::OPTIONS[1].0;
+        f.tap(11, f.center());
+        let request = f.router.take_host_choice_request().expect("qualified Touch Up opens a host picker");
+        assert_eq!(request.items, MountedHostChoice::OPTIONS.map(|(id, label)| (id, String::from(label))));
+        assert_eq!(request.selected, None);
+        assert!(!f.combo().popup_open.get());
+        assert!(f.calls.borrow().is_empty());
+        assert!(f.reply(request.lease.clone(), Some(chosen)));
+        assert!(!f.reply(request.lease, Some(chosen)));
+        assert_eq!(&*f.calls.borrow(), &[(CommitSource::Selection, Some(chosen))]);
+        assert!(matches!(f.combo_mut().take_committed(), Some(CommittedValue::ExistingOption(id)) if id == chosen));
+
+        f.tap(12, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        assert_eq!(request.selected, Some(chosen));
+        assert!(!f.reply(request.lease.clone(), None));
+        assert!(!f.reply(request.lease, Some(MountedHostChoice::OPTIONS[0].0)));
+        assert_eq!(f.calls.borrow().len(), 1);
+        assert_eq!(f.combo().input_text(), "Same");
+
+        f.tap(13, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        let rejected = MountedHostChoice::OPTIONS[2].0;
+        assert!(f.reply(request.lease, Some(rejected)));
+        assert_eq!(f.calls.borrow().last(), Some(&(CommitSource::Selection, Some(rejected))));
+        assert!(f.combo_mut().take_committed().is_none());
+        assert_eq!(f.combo().input_text(), "Same");
+    }
+
+    #[test]
+    fn hal400_picker_rejects_replaced_options_resize_and_retired_mounts() {
+        use crate::core::widget_tree::OverlayHitRegion;
+        let mut f = MountedHostChoice::new(false);
+        let option = MountedHostChoice::OPTIONS[1].0;
+        f.tap(1, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        assert!(!f.reply(request.lease, Some(OptionId::from_raw(42))));
+        f.tap(2, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        f.combo_mut().set_options(&[MountedHostChoice::OPTIONS[1]]);
+        assert!(!f.reply(request.lease, Some(option)));
+        f.tap(3, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        f.layout(RectF::new(0.0, 0.0, 320.0, 100.0));
+        assert!(!f.reply(request.lease, Some(option)));
+        f.tap(4, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        let overlay = f.tree.get_absolute_paint_rect(f.combo).unwrap();
+        f.tree.set_overlay_hit_regions(vec![OverlayHitRegion {
+            abs_rect: overlay,
+            owner_abs_rect: overlay,
+            widget_id: f.tree.node(f.root).unwrap().id,
+        }]);
+        assert!(!f.reply(request.lease, Some(option)));
+        f.tree.set_overlay_hit_regions(Vec::new());
+        f.tap(5, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        f.tree.remove_node(f.combo);
+        assert!(!f.reply(request.lease, Some(option)));
+        assert!(f.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn hal400_second_contact_cannot_replace_or_cancel_the_first_lease() {
+        use crate::core::event::TouchPhase;
+        let mut f = MountedHostChoice::new(false);
+        let (first, second) = (10, 23);
+        let point = f.center();
+        f.touch(first, TouchPhase::Started, point);
+        f.touch(second, TouchPhase::Started, point);
+        f.touch(first, TouchPhase::Ended, point);
+        let request = f.router.take_host_choice_request().expect("first touch lease");
+        f.touch(second, TouchPhase::Cancelled, point);
+        assert!(f.router.take_host_choice_request().is_none());
+        assert!(f.reply(request.lease, Some(MountedHostChoice::OPTIONS[1].0)));
+        assert_eq!(f.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn hal400_pan_from_the_choice_does_not_open_and_uses_current_scroll_clip() {
+        use crate::core::event::TouchPhase;
+        use crate::widgets::scroll_area::ScrollArea;
+        let mut f = MountedHostChoice::new(false);
+        let before = f.tree.host_choice_placements(f.root, MountedHostChoice::VIEWPORT);
+        let start = f.center();
+        assert!(before[0].exposed.iter().any(|rect| rect.contains(start)));
+        let end = Point::new(start.x, start.y - 12.0);
+        f.touch(1, TouchPhase::Started, start);
+        f.touch(1, TouchPhase::Moved, end);
+        f.touch(1, TouchPhase::Ended, end);
+        assert!(f.router.take_host_choice_request().is_none());
+        assert!(!f.combo().popup_open.get());
+        let area = f.tree.node(f.scroll).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
+        assert!(area.visual_scroll_y() > 0.0);
+        let clipped = f.tree.host_choice_placements(f.root, MountedHostChoice::VIEWPORT);
+        assert_eq!(clipped[0].rect.y, before[0].rect.y - area.visual_scroll_y());
+        assert!(clipped[0].exposed.iter().all(|rect| rect.y >= 0.0));
+        assert!(f.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn hal400_editor_region_keeps_keyboard_and_only_the_affordance_projects() {
+        use crate::core::event::{KeyboardAuthorityMode, WindowId};
+        use crate::core::event_router::host_choice::HostOffer;
+        let mut f = MountedHostChoice::new(true);
+        let bounds = f.tree.get_absolute_paint_rect(f.combo).unwrap();
+        let places = f.tree.host_choice_placements(f.root, MountedHostChoice::VIEWPORT);
+        assert_eq!(places.len(), 1);
+        assert!(places[0].rect.x > bounds.x);
+        assert_eq!(places[0].rect.right(), bounds.right());
+        assert!(!places[0].rect.contains(bounds.center()));
+        f.tap(1, bounds.center());
+        assert!(f.router.take_host_choice_request().is_none());
+        assert!(f.router.take_touch_keyboard_activation().is_some());
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        f.layout(MountedHostChoice::VIEWPORT);
+        let placement = f.tree.host_choice_placements(f.root, MountedHostChoice::VIEWPORT).remove(0);
+        let point = placement.exposed[0].center();
+        let (hit, origin) = f.tree.hit_test_for_routing(point.x, point.y).unwrap();
+        assert_eq!(origin, PointerRouteOrigin::Regular);
+        assert_eq!(hit.widget_id, placement.target.mount.owner());
+        f.router.set_host_choice_offer(Some(HostOffer::RenderedSelect {
+            contact: 2,
+            target: placement.target.clone(),
+        }));
+        f.tap(2, point);
+        let request = f.router.take_host_choice_request().unwrap_or_else(|| {
+            panic!(
+                "affordance SELECT revision {} became {} with popup={} and keyboard={:?}",
+                placement.target.revision, f.combo().popup_input_revision, f.combo().popup_open.get(),
+                f.domains.primary_state().keyboard_mode,
+            )
+        });
+        assert_eq!(request.projected, placement.target);
+        assert!(!f.combo().popup_open.get());
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(request.lease.press.window, WindowId::PRIMARY);
+        assert!(f.reply(request.lease, Some(MountedHostChoice::OPTIONS[0].0)));
     }
 
     #[test]

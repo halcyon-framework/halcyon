@@ -51,7 +51,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 #[cfg(web_platform)]
-use web_sys::HtmlCanvasElement;
+use web_sys::{HtmlCanvasElement, HtmlElement};
 
 use crate::application::ApplicationHandler;
 use crate::cursor::CustomCursorSource;
@@ -112,6 +112,10 @@ pub trait WindowAttributesExtWebSys {
     #[cfg_attr(not(web_platform), doc = "", doc = "[`HtmlCanvasElement`]: #only-available-on-wasm")]
     fn with_canvas(self, canvas: Option<HtmlCanvasElement>) -> Self;
 
+    /// Routes pointer and keyboard events from a sibling host input surface
+    /// through this window's canvas handlers. The element stays caller-owned.
+    fn with_input_overlay(self, overlay: Option<HtmlElement>) -> Self;
+
     /// Sets whether `event.preventDefault()` should be called on events on the
     /// canvas that have side effects.
     ///
@@ -135,6 +139,11 @@ pub trait WindowAttributesExtWebSys {
 impl WindowAttributesExtWebSys for WindowAttributes {
     fn with_canvas(mut self, canvas: Option<HtmlCanvasElement>) -> Self {
         self.platform_specific.set_canvas(canvas);
+        self
+    }
+
+    fn with_input_overlay(mut self, overlay: Option<HtmlElement>) -> Self {
+        self.platform_specific.set_input_overlay(overlay);
         self
     }
 

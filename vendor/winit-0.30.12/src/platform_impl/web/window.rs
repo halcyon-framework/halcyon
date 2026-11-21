@@ -10,7 +10,7 @@ use super::main_thread::{MainThreadMarker, MainThreadSafe};
 use super::monitor::MonitorHandle;
 use super::r#async::Dispatcher;
 use super::{backend, ActiveEventLoop, Fullscreen};
-use web_sys::HtmlCanvasElement;
+use web_sys::{HtmlCanvasElement, HtmlElement};
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -451,12 +451,20 @@ impl From<u64> for WindowId {
 #[derive(Clone, Debug)]
 pub struct PlatformSpecificWindowAttributes {
     pub(crate) canvas: Option<Arc<MainThreadSafe<backend::RawCanvasType>>>,
+    pub(crate) input_overlay: Option<Arc<MainThreadSafe<HtmlElement>>>,
     pub(crate) prevent_default: bool,
     pub(crate) focusable: bool,
     pub(crate) append: bool,
 }
 
 impl PlatformSpecificWindowAttributes {
+    pub(crate) fn set_input_overlay(&mut self, overlay: Option<HtmlElement>) {
+        self.input_overlay = overlay.map(|element| {
+            let main_thread = MainThreadMarker::new().expect("received a DOM element off main thread");
+            Arc::new(MainThreadSafe::new(main_thread, element))
+        });
+    }
+
     pub(crate) fn set_canvas(&mut self, canvas: Option<backend::RawCanvasType>) {
         let Some(canvas) = canvas else {
             self.canvas = None;
@@ -472,6 +480,6 @@ impl PlatformSpecificWindowAttributes {
 
 impl Default for PlatformSpecificWindowAttributes {
     fn default() -> Self {
-        Self { canvas: None, prevent_default: true, focusable: true, append: false }
+        Self { canvas: None, input_overlay: None, prevent_default: true, focusable: true, append: false }
     }
 }

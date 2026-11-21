@@ -26,8 +26,10 @@ an occupied port. The loopback address limits access to the host Mac.
 - On a qualified physical touch device, tap the Email field once and observe
   whether the software keyboard opens. Enter and delete text, try IME
   composition, then edit Notes with a newline and an emoji.
-- Open Profile. Tap a row to select it, then open the popup again and pan its
-  list. Panning should scroll the list without making a selection.
+- Tap Profile with a finger on a supported host. Choose an option in the
+  system picker, then reopen it and dismiss it. Start a pan on Profile and
+  check that the page scrolls. Use the mouse or physical keyboard to open
+  and navigate the Halcyon popup.
 - Tap **Send me updates** and **Include notifications** and check that each
   toggles once. Try the Volume slider and Quantity stepper.
 - At **Test tap**, note the count, tap once, and expect an increase of one.

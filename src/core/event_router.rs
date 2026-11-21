@@ -42,6 +42,8 @@ use std::cell::Cell;
 pub(crate) mod browser_paste;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod browser_text;
+#[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+pub(crate) mod host_choice;
 
 /// SPEC-HAL-268: Double-tap Ctrl detection for proximity scroll
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -208,12 +210,16 @@ enum WidgetInput {
     TouchTap(TouchTap),
     #[cfg(any(target_arch = "wasm32", test))]
     BrowserText(browser_text::BrowserTextAction),
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    HostChoice(crate::model::selection_resolver::OptionId),
 }
 
 pub struct EventRouter {
     composite_transaction_active: bool,
     #[cfg(any(target_arch = "wasm32", test))]
     touch_keyboard_activation: Option<(QualifiedTouchMotion, TreeWidgetId)>,
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    host_choice: host_choice::HostChoice,
     /// SPEC-HAL-128 Stage 3: Gesture arbiter for commit decisions (stateless)
     gesture_arbiter: GestureArbiter,
     /// SPEC-HAL-101 Stage-4: Current frame time in ms for caret blinking
@@ -274,6 +280,8 @@ impl EventRouter {
             composite_transaction_active: false,
             #[cfg(any(target_arch = "wasm32", test))]
             touch_keyboard_activation: None,
+            #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+            host_choice: host_choice::HostChoice::default(),
             gesture_arbiter: GestureArbiter::new(),
             frame_time_ms: 0,
             clipboard: crate::platform::clipboard::Clipboard::new(),
@@ -1673,7 +1681,7 @@ impl EventRouter {
         animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) -> bool {
         self.dispatch_widget_input(
-            tree, widget_id, event, phase, route_origin, text_engine_ptr,
+            tree, widget_id, Some(event), phase, route_origin, text_engine_ptr,
             domain_state, animation, WidgetInput::Ordinary,
         )
     }
@@ -1682,7 +1690,7 @@ impl EventRouter {
         &mut self,
         tree: &mut WidgetTree,
         widget_id: TreeWidgetId,
-        event: &Event,
+        event: Option<&Event>,
         phase: EventPhase,
         route_origin: PointerRouteOrigin,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
@@ -1692,32 +1700,37 @@ impl EventRouter {
     ) -> bool {
         use crate::core::composite_text_edit::{CompositeEditOrigin, CompositeEditOutcome};
         use crate::core::widget::EventContext;
+        let origin = match &input {
+            #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+            WidgetInput::HostChoice(_) => CompositeEditOrigin::HostChoice,
+            _ => CompositeEditOrigin::CurrentInput,
+        };
         self.assert_routing_phase();
         let Some(node_id) = tree.find_node_by_widget_id(widget_id) else {
             return false;
         };
-        if !matches!(event, Event::Focus(_) | Event::Window(_) | Event::Ime(crate::core::event::ImeEvent::Cancel))
+        if !matches!(event, Some(Event::Focus(_) | Event::Window(_) | Event::Ime(crate::core::event::ImeEvent::Cancel)))
             && tree.node(node_id).is_some_and(|node| !tree.composite_choice_input_ready(node))
         {
             return false;
         }
         let pointer_id = match event {
-            Event::Pointer(p) => p.id,
+            Some(Event::Pointer(p)) => p.id,
             _ => PointerId::MOUSE,
         };
         let is_scroll =
-            matches!(event, Event::Pointer(p) if matches!(p.kind, PointerEventKind::Scroll { .. }));
+            matches!(event, Some(Event::Pointer(p)) if matches!(p.kind, PointerEventKind::Scroll { .. }));
         let has_capture = domain_state
             .pointer_capture_manager
             .current_capture(pointer_id)
             == Some(widget_id)
             || (is_scroll && domain_state.scroll_capture_owner == Some(widget_id));
-        let combo_popup_hit = if phase == EventPhase::Target && matches!(event, Event::Pointer(_)) {
+        let combo_popup_hit = if phase == EventPhase::Target && matches!(event, Some(Event::Pointer(_))) {
             tree.combo_popup_input_geometry(widget_id)
         } else {
             None
         };
-        let scrollbar_rail_point = if let Event::Pointer(pointer) = event
+        let scrollbar_rail_point = if let Some(Event::Pointer(pointer)) = event
             && matches!(pointer.kind, PointerEventKind::Move | PointerEventKind::Up)
             && pointer.pointer_type != PointerType::Touch
             && (phase == EventPhase::Target
@@ -1740,7 +1753,7 @@ impl EventRouter {
                 return false;
             };
             if matches!(&input, WidgetInput::Ordinary)
-                && matches!(event, Event::Pointer(p) if p.pointer_type == PointerType::Touch)
+                && matches!(event, Some(Event::Pointer(p)) if p.pointer_type == PointerType::Touch)
                 && !node.widget.accepts_touch_pointer_input()
             {
                 return false;
@@ -1761,12 +1774,18 @@ impl EventRouter {
             cx.set_combo_popup_hit(combo_popup_hit);
             cx.set_scrollbar_rail_point(scrollbar_rail_point);
             let handled = match input {
-                WidgetInput::Ordinary => node.widget.handle_event(&mut cx, event, phase),
+                WidgetInput::Ordinary => node.widget.handle_event(
+                    &mut cx, event.expect("ordinary widget dispatch requires an event"), phase,
+                ),
                 WidgetInput::TouchTap(tap) => node.widget.on_touch_tap(&mut cx, tap),
                 #[cfg(any(target_arch = "wasm32", test))]
                 WidgetInput::BrowserText(action) => {
                     browser_text::dispatch_text(node.widget.as_mut(), &mut cx, action)
                 }
+                #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+                WidgetInput::HostChoice(option) => node.widget.as_any_mut()
+                    .downcast_mut::<crate::widgets::combo_box::ComboBox>()
+                    .is_some_and(|combo| combo.select_host_option(&mut cx, option)),
             };
             (
                 handled,
@@ -1790,7 +1809,7 @@ impl EventRouter {
                 let pointer_entry = phase == EventPhase::Target
                     && route_origin != PointerRouteOrigin::Overlay
                     && !has_capture
-                    && matches!(event, Event::Pointer(p) if p.kind == PointerEventKind::Down && p.button == Some(PointerButton::Primary));
+                    && matches!(event, Some(Event::Pointer(p)) if p.kind == PointerEventKind::Down && p.button == Some(PointerButton::Primary));
                 if domain_state.focus_manager.focused() == Some(widget_id)
                     && domain_state.keyboard_mode != KeyboardAuthorityMode::Capture
                     && (effects.keyboard_capture_requested || pointer_entry)
@@ -1842,8 +1861,8 @@ impl EventRouter {
                             tree,
                             &id,
                             request,
-                            CompositeEditOrigin::CurrentInput,
-                            Some(event),
+                            origin,
+                            event,
                             route_origin,
                             domain_state,
                             text_engine_ptr,
@@ -1892,7 +1911,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         node_id: NodeId,
         widget_id: TreeWidgetId,
-        event: &Event,
+        event: Option<&Event>,
         phase: EventPhase,
         route_origin: PointerRouteOrigin,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
@@ -1902,7 +1921,7 @@ impl EventRouter {
         effects: crate::core::widget::EventContextEffects,
     ) -> bool {
         let pointer_id = match event {
-            Event::Pointer(p) => p.id,
+            Some(Event::Pointer(p)) => p.id,
             _ => PointerId::MOUSE,
         };
         let mut relative_release = None;
@@ -1930,7 +1949,7 @@ impl EventRouter {
             } else if pointer_id == PointerId::MOUSE {
                 // Keep legacy pointer_capture in sync
                 domain_state.pointer_capture.capture(widget_id, button);
-            } else if matches!(event, Event::Pointer(p) if p.pointer_type == PointerType::Touch && p.kind == PointerEventKind::Down)
+            } else if matches!(event, Some(Event::Pointer(p)) if p.pointer_type == PointerType::Touch && p.kind == PointerEventKind::Down)
                 && let Some(press) = domain_state.gesture_registry.physical_press(pointer_id)
                 && let Some(mount) = tree.concrete_mount(widget_id)
             {
@@ -1958,11 +1977,11 @@ impl EventRouter {
                 relative_release = Some(
                     if matches!(
                         event,
-                        Event::Pointer(PointerEvent {
+                        Some(Event::Pointer(PointerEvent {
                             kind: PointerEventKind::Up,
                             button: Some(button),
                             ..
-                        }) if *button == binding.pointer_button()
+                        })) if *button == binding.pointer_button()
                     ) {
                         RelativePointerExit::Completed
                     } else {
@@ -2089,7 +2108,7 @@ impl EventRouter {
         if phase == EventPhase::Target
             && route_origin != PointerRouteOrigin::Overlay
             && !has_capture
-            && matches!(event, Event::Pointer(pe) if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary))
+            && matches!(event, Some(Event::Pointer(pe)) if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary))
             && domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Navigation
             && domain_state.focus_manager.focused() == Some(widget_id)
             && effects.focus_redirect.is_none()
@@ -5887,6 +5906,14 @@ impl EventRouter {
         if !self.prepare_session_input(tree, &event, domain_state) {
             return CapturedAppKeyOutcome::NotEligible;
         }
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+        if matches!(event.event(), FusedInputEvent::PointerDown { .. } | FusedInputEvent::KeyDown { .. }
+                | FusedInputEvent::FocusChanged { focused: false, .. })
+            || matches!(event.event(), FusedInputEvent::TouchDown { .. })
+                && event.touch_motion().is_some_and(|motion| motion.first_contact)
+        {
+            self.retire_host_choice_window(event.event().window_id());
+        }
         if let (
             Some(press),
             FusedInputEvent::PointerDown {
@@ -6918,6 +6945,12 @@ impl EventRouter {
                                     tree, hit.widget_id, domain_state, Some(text_engine),
                                 );
                             }
+                            #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+                            let host_choice = self.request_host_choice(
+                                tree, root, domain_state, &pending, motion, text_engine,
+                            );
+                            #[cfg(not(any(target_arch = "wasm32", target_os = "ios", test)))]
+                            let host_choice = false;
                             let editor_tap = pending.target == crate::core::event::TouchTarget::Editor;
                             if editor_tap
                                 && domain_state.focus_manager.focused() == Some(hit.widget_id)
@@ -6928,14 +6961,18 @@ impl EventRouter {
                                     tree, hit.widget_id, node, domain_state, Some(text_engine),
                                 );
                             }
-                            let _handled = self.dispatch_widget_input(
-                                tree, hit.widget_id, &Event::Pointer(pointer_event),
-                                EventPhase::Target, *origin, text_engine_ptr, domain_state, animation,
-                                WidgetInput::TouchTap(TouchTap {
-                                    press: motion.press, target: pending.target,
-                                    local_position: Point::new(hit.local_pos.0, hit.local_pos.1),
-                                }),
-                            );
+                            let _handled = if host_choice {
+                                true
+                            } else {
+                                self.dispatch_widget_input(
+                                    tree, hit.widget_id, Some(&Event::Pointer(pointer_event)),
+                                    EventPhase::Target, *origin, text_engine_ptr, domain_state, animation,
+                                    WidgetInput::TouchTap(TouchTap {
+                                        press: motion.press, target: pending.target,
+                                        local_position: Point::new(hit.local_pos.0, hit.local_pos.1),
+                                    }),
+                                )
+                            };
                             #[cfg(any(target_arch = "wasm32", test))]
                             if _handled && editor_tap {
                                 self.touch_keyboard_activation = Some((motion, hit.widget_id));

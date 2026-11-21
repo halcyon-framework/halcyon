@@ -4,7 +4,7 @@ Authority: JC's direct priority for fully usable Halcyon TextField, TextArea and
 Owner: existing Halcyon browser/window input transport, Focus/KeyboardAuthority, EventRouter and text-editing substrate. Sole runtime executor: existing Halcyon Actual.
 
 ## Pre-Flight
-- Objective: After one physical tap on the actual canvas TextField, the mobile soft keyboard appears and Unicode input edits the original Halcyon document; ComboBox popup remains Halcyon-owned; no desktop keyboard/focus regression.
+- Objective: After one physical tap on an actual canvas TextField, the mobile soft keyboard appears and Unicode input edits the original Halcyon document; ComboBox retains Halcyon/Resolver choice authority while HAL-400 governs the device-native Touch picker projection; no desktop keyboard/focus regression.
 - Consumer scenario: Text entry, choice selection and one-finger scrolling work together in the same Halcyon runtime, including a mobile form with an email field and selection-only controls.
 - Governing: HAL-002/002A engine sovereignty, HAL-052 editing model, HAL-101 TextField, HAL-108 policy, HAL-201 ComboBox, HAL-397 touch activation, HAL-396 scroll, PM-014/023 composite ownership, current native IME action mapping.
 - Live source: Halcyon src/platform/web/mod.rs implements BrowserAppLoop and PasteListener but no browser text-input owner; vendored winit-0.30.12 Web set_ime_allowed and set_ime_purpose are no-ops. TextField and TextArea already process typed Event::Text and Event::Ime under KeyboardAuthorityMode::Capture. Existing Windows/macOS/native iOS app shell paths must remain intact.
@@ -52,5 +52,5 @@ Owner: existing Halcyon browser/window input transport, Focus/KeyboardAuthority,
 
 ## 5. Acceptance
 1. Native route tests: one tap on TextField requests matching keyboard lease; pan on same field does not; blur/unmount clears it; stale session cannot edit another field. TextArea newlines, backspace, Unicode/emoji, combining characters, IME preedit/commit/cancel, autocorrect replacement, selection, password, composition ordering, no duplicate key events.
-2. Real browser test at 320/390 CSS logical widths on iPhone Safari and iPhone Brave: field activates at FIRST tap, keyboard visibly appears, user types and deletes into same Halcyon TextField, Email draft retains content after language change and navigation; ComboBox selection works via the Halcyon popup without native HTML select; Escape/physical keyboard remain correct.
+2. Real browser test at 320/390 CSS logical widths on iPhone Safari and iPhone Brave: field activates at FIRST tap, keyboard visibly appears, user types/deletes into the same Halcyon TextField, Email draft remains across language/navigation; HAL-400 native picker handles genuine Touch selection-only ComboBox, original Halcyon popup remains for Mouse/Pen/physical keyboard; Escape and physical keyboard still behave correctly.
 3. Browser keyboard occlusion/reveal checked with focus and scrolling, including device rotation. No JS/DOM hidden proxy visual artifacts. WASM release and ordinary native widget tests remain green.

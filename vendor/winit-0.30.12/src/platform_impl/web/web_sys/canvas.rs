@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -7,8 +7,8 @@ use smol_str::SmolStr;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use web_sys::{
-    CssStyleDeclaration, Document, Event, FocusEvent, HtmlCanvasElement, KeyboardEvent,
-    PointerEvent, WheelEvent,
+    CssStyleDeclaration, Document, Event, FocusEvent, HtmlCanvasElement, HtmlElement,
+    KeyboardEvent, Node, PointerEvent, WheelEvent,
 };
 
 use crate::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize};
@@ -37,10 +37,10 @@ pub struct Canvas {
     pub is_intersecting: Option<bool>,
     on_touch_start: Option<EventListenerHandle<dyn FnMut(Event)>>,
     on_focus: Option<EventListenerHandle<dyn FnMut(FocusEvent)>>,
-    on_blur: Option<EventListenerHandle<dyn FnMut(FocusEvent)>>,
-    on_keyboard_release: Option<EventListenerHandle<dyn FnMut(KeyboardEvent)>>,
-    on_keyboard_press: Option<EventListenerHandle<dyn FnMut(KeyboardEvent)>>,
-    on_mouse_wheel: Option<EventListenerHandle<dyn FnMut(WheelEvent)>>,
+    on_blur: Option<InputListeners<FocusEvent>>,
+    on_keyboard_release: Option<InputListeners<KeyboardEvent>>,
+    on_keyboard_press: Option<InputListeners<KeyboardEvent>>,
+    on_mouse_wheel: Option<InputListeners<WheelEvent>>,
     on_dark_mode: Option<MediaQueryListHandle>,
     pointer_handler: PointerHandler,
     on_resize_scale: Option<ResizeScaleHandle>,
@@ -58,9 +58,15 @@ pub struct Common {
     /// the DPI factor is maintained. Note: this is read-only because we use a pointer to this
     /// for [`WindowHandle`][rwh_06::WindowHandle].
     raw: Rc<HtmlCanvasElement>,
+    input_overlay: Option<HtmlElement>,
     style: Style,
     old_size: Rc<Cell<PhysicalSize<u32>>>,
     current_size: Rc<Cell<PhysicalSize<u32>>>,
+}
+
+pub(super) struct InputListeners<E: 'static> {
+    _canvas: EventListenerHandle<dyn FnMut(E)>,
+    _overlay: Option<EventListenerHandle<dyn FnMut(E)>>,
 }
 
 #[derive(Clone, Debug)]
@@ -116,6 +122,8 @@ impl Canvas {
             window: window.clone(),
             document: document.clone(),
             raw: Rc::new(canvas.clone()),
+            input_overlay: attr.platform_specific.input_overlay.take()
+                .map(|overlay| overlay.get(main_thread).clone()),
             style,
             old_size: Rc::default(),
             current_size: Rc::default(),
@@ -255,9 +263,25 @@ impl Canvas {
     where
         F: 'static + FnMut(),
     {
-        self.on_blur = Some(self.common.add_event("blur", move |_: FocusEvent| {
-            handler();
-        }));
+        self.on_blur = Some(if let Some(overlay) = self.common.input_overlay().cloned() {
+            let canvas = self.common.raw().clone();
+            // A transition between parts of the same window retains its focus.
+            // focusout bubbles from a native control through the input overlay.
+            self.common.add_input_event("focusout", move |event: FocusEvent| {
+                let remains_in_window = event.related_target().is_some_and(|target| {
+                    target == *canvas.as_ref()
+                        || target.dyn_ref::<Node>().is_some_and(|node| overlay.contains(Some(node)))
+                });
+                if !remains_in_window {
+                    handler();
+                }
+            })
+        } else {
+            InputListeners {
+                _canvas: self.common.add_event("blur", move |_: FocusEvent| handler()),
+                _overlay: None,
+            }
+        });
     }
 
     pub fn on_focus<F>(&mut self, mut handler: F)
@@ -275,7 +299,7 @@ impl Canvas {
     {
         let prevent_default = Rc::clone(&self.prevent_default);
         self.on_keyboard_release =
-            Some(self.common.add_event("keyup", move |event: KeyboardEvent| {
+            Some(self.common.add_input_event("keyup", move |event: KeyboardEvent| {
                 if prevent_default.get() {
                     event.prevent_default();
                 }
@@ -298,7 +322,7 @@ impl Canvas {
     {
         let prevent_default = Rc::clone(&self.prevent_default);
         self.on_keyboard_press =
-            Some(self.common.add_event("keydown", move |event: KeyboardEvent| {
+            Some(self.common.add_input_event("keydown", move |event: KeyboardEvent| {
                 // Let the browser produce its original trusted ClipboardEvent.
                 let primary_paste = (event.meta_key() || event.ctrl_key())
                     && !event.alt_key()
@@ -384,7 +408,7 @@ impl Canvas {
     {
         let window = self.common.window.clone();
         let prevent_default = Rc::clone(&self.prevent_default);
-        self.on_mouse_wheel = Some(self.common.add_event("wheel", move |event: WheelEvent| {
+        self.on_mouse_wheel = Some(self.common.add_input_event("wheel", move |event: WheelEvent| {
             if prevent_default.get() {
                 event.prevent_default();
             }
@@ -524,6 +548,32 @@ impl Canvas {
 }
 
 impl Common {
+    pub(super) fn add_input_event<E, F>(&self, name: &'static str, handler: F) -> InputListeners<E>
+    where
+        E: 'static + AsRef<web_sys::Event> + wasm_bindgen::convert::FromWasmAbi,
+        F: 'static + FnMut(E),
+    {
+        let Some(target) = self.input_overlay.as_ref() else {
+            return InputListeners { _canvas: self.add_event(name, handler), _overlay: None };
+        };
+        let handler = Rc::new(RefCell::new(handler));
+        let canvas_handler = handler.clone();
+        InputListeners {
+            _canvas: self.add_event(name, move |event| canvas_handler.borrow_mut()(event)),
+            _overlay: Some(EventListenerHandle::new(
+                target.clone(), name, Closure::new(move |event: E| {
+                    if event.as_ref().is_trusted() {
+                        handler.borrow_mut()(event);
+                    }
+                }),
+            )),
+        }
+    }
+
+    pub(super) fn input_overlay(&self) -> Option<&HtmlElement> {
+        self.input_overlay.as_ref()
+    }
+
     pub fn add_event<E, F>(
         &self,
         event_name: &'static str,

@@ -117,6 +117,8 @@ pub(crate) struct CompositeEditRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompositeEditOrigin {
     CurrentInput,
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    HostChoice,
     Lifecycle,
     OwnerProperty,
 }
@@ -699,6 +701,14 @@ impl WidgetTree {
         }
         if cx.composite_edit_origin() == Some(CompositeEditOrigin::CurrentInput)
             && (!cx.composite_edit_has_capture() || !self.composite_editor_ready(id))
+        {
+            return CompositeEditReply::failure_for(id, CompositeEditOutcome::Unavailable);
+        }
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+        if cx.composite_edit_origin() == Some(CompositeEditOrigin::HostChoice)
+            && (!self.composite_editor_ready(id)
+                || !matches!(operation, CompositeEditOperation::ObserveAndActivity
+                    | CompositeEditOperation::ResetAfterResolverCommit { .. }))
         {
             return CompositeEditReply::failure_for(id, CompositeEditOutcome::Unavailable);
         }

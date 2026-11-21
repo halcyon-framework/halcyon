@@ -26,6 +26,10 @@ pub(crate) enum AppLoopEvent {
         event: crate::platform::web::BrowserTextReport,
     },
     #[cfg(target_arch = "wasm32")]
+    BrowserChoice(crate::core::event_router::host_choice::ChoiceReply),
+    #[cfg(target_arch = "wasm32")]
+    BrowserChoiceGeometry(winit::window::WindowId),
+    #[cfg(target_arch = "wasm32")]
     Paste { window: winit::window::WindowId, event: web_sys::ClipboardEvent },
 }
 
@@ -87,7 +91,11 @@ impl Window {
         height: u32,
         endpoint: Option<SignalEndpoint>,
     ) -> Self {
-        Self::with_endpoint_and_fullscreen(event_loop, title, width, height, endpoint, false, true)
+        Self::with_endpoint_and_fullscreen(
+            event_loop, title, width, height, endpoint, false, true,
+            #[cfg(target_arch = "wasm32")]
+            None,
+        )
     }
 
     pub(crate) fn with_endpoint_and_fullscreen(
@@ -98,9 +106,15 @@ impl Window {
         endpoint: Option<SignalEndpoint>,
         fullscreen: bool,
         visible: bool,
+        #[cfg(target_arch = "wasm32")] input_overlay: Option<web_sys::HtmlElement>,
     ) -> Self {
         let window_attributes =
             Self::creation_attributes(title, width, height, fullscreen, visible);
+        #[cfg(target_arch = "wasm32")]
+        let window_attributes = {
+            use winit::platform::web::WindowAttributesExtWebSys;
+            window_attributes.with_input_overlay(input_overlay)
+        };
 
         #[allow(deprecated)]
         let winit_window = event_loop.create_window(window_attributes).unwrap();
@@ -414,8 +428,17 @@ pub fn convert_window_event(
     last_cursor_pos: (f32, f32),
     current_modifiers: Modifiers,
 ) -> Vec<HalcyonEvent> {
-    let time = Instant::now();
+    convert_window_event_at(event, window_id, scale_factor, last_cursor_pos, current_modifiers, Instant::now())
+}
 
+pub(crate) fn convert_window_event_at(
+    event: &WinitWindowEvent,
+    window_id: WindowId,
+    scale_factor: f32,
+    last_cursor_pos: (f32, f32),
+    current_modifiers: Modifiers,
+    time: Instant,
+) -> Vec<HalcyonEvent> {
     match event {
         // Window lifecycle events -> HalcyonEvent::Window
         // SPEC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
@@ -1003,6 +1026,35 @@ mod tests {
                     assert_eq!((pos.x, pos.y), expected_pos);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn hal400_projected_touch_has_one_raw_sample_with_original_time() {
+        use super::{HalcyonEvent, convert_window_event_at};
+        use winit::event::{DeviceId, Touch, TouchPhase as NativeTouchPhase, WindowEvent};
+
+        let start = web_time::Instant::now();
+        for (step, (native, phase)) in [
+            (NativeTouchPhase::Started, TouchPhase::Started),
+            (NativeTouchPhase::Moved, TouchPhase::Moved),
+            (NativeTouchPhase::Ended, TouchPhase::Ended),
+        ].into_iter().enumerate() {
+            let time = start + std::time::Duration::from_millis(step as u64 * 20);
+            let point = PhysicalPosition::new(402.75, 350.25 - 12.0 * step as f64);
+            let raw = convert_window_event_at(
+                &WindowEvent::Touch(Touch {
+                    device_id: DeviceId::dummy(), id: 73, phase: native, force: None, location: point,
+                }),
+                WindowId(17), 3.0, (0.0, 0.0), Modifiers::default(), time,
+            );
+            let [HalcyonEvent::RawInput(RawInputEvent::Touch {
+                window_id, contact_id, phase: actual_phase, pos, time: actual_time,
+            })] = raw.as_slice() else {
+                panic!("A projected contact must produce exactly one original raw sample");
+            };
+            assert_eq!((*window_id, *contact_id, *actual_phase, *actual_time), (WindowId(17), 73, phase, time));
+            assert_eq!((pos.x, pos.y), (point.x as f32 / 3.0, point.y as f32 / 3.0));
         }
     }
 

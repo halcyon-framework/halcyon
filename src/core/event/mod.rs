@@ -1028,7 +1028,7 @@ pub(crate) enum PointerRouteOrigin {
 #[derive(Debug)]
 pub struct FocusManager {
     pub(crate) focused: Option<TreeWidgetId>,
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     browser_focus_epoch: u64,
     keyboard_focus_cue: Option<WidgetMountToken>,
     pub(crate) interaction_domain_id: InteractionDomainId,
@@ -1057,7 +1057,7 @@ impl FocusManager {
     pub(crate) fn new_for_domain(interaction_domain_id: InteractionDomainId) -> Self {
         Self {
             focused: None,
-            #[cfg(any(target_arch = "wasm32", test))]
+            #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             browser_focus_epoch: 0,
             keyboard_focus_cue: None,
             interaction_domain_id,
@@ -1111,7 +1111,7 @@ impl FocusManager {
     ) {
         if self.active_focus_domain != domain || self.focused != owner {
             self.keyboard_focus_cue = None;
-            #[cfg(any(target_arch = "wasm32", test))]
+            #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             self.advance_browser_focus_epoch();
         }
         self.active_focus_domain = domain;
@@ -1119,7 +1119,7 @@ impl FocusManager {
     }
 
     pub fn set_focus(&mut self, new_focus: Option<TreeWidgetId>) {
-        #[cfg(any(target_arch = "wasm32", test))]
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if self.focused != new_focus {
             self.advance_browser_focus_epoch();
         }
@@ -1152,7 +1152,7 @@ impl FocusManager {
             (None, None)
         } else {
             let old = self.focused;
-            #[cfg(any(target_arch = "wasm32", test))]
+            #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             self.advance_browser_focus_epoch();
             self.focused = Some(id);
             self.keyboard_focus_cue = None;
@@ -1166,7 +1166,7 @@ impl FocusManager {
     /// Returns the previously focused widget ID (if any) so caller can handle lifecycle.
     /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
     pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
-        #[cfg(any(target_arch = "wasm32", test))]
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         if self.focused.is_some() {
             self.advance_browser_focus_epoch();
         }
@@ -1174,12 +1174,12 @@ impl FocusManager {
         self.focused.take()
     }
 
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     pub(crate) fn browser_focus_epoch(&self) -> u64 {
         self.browser_focus_epoch
     }
 
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     fn advance_browser_focus_epoch(&mut self) {
         self.browser_focus_epoch = self.browser_focus_epoch.checked_add(1)
             .expect("HAL-398 focus generation exhausted");

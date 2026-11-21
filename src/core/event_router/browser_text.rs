@@ -487,7 +487,7 @@ impl EventRouter {
         self.dispatch_widget_input(
             tree,
             target.owner(),
-            &event,
+            Some(&event),
             EventPhase::Target,
             PointerRouteOrigin::Regular,
             Some(text_engine as *mut _),

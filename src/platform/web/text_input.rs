@@ -12,7 +12,7 @@ use winit::platform::web::WindowExtWebSys;
 
 pub(crate) use crate::core::event_router::browser_text::BrowserTextReport;
 
-struct Listener {
+pub(super) struct Listener {
     target: EventTarget,
     kind: &'static str,
     capture: bool,
@@ -20,7 +20,7 @@ struct Listener {
 }
 
 impl Listener {
-    fn install(
+    pub(super) fn install(
         target: &EventTarget,
         kind: &'static str,
         capture: bool,
@@ -123,6 +123,7 @@ impl Drop for Proxy {
 }
 
 struct BrowserTextState {
+    choice: Option<super::choice_picker::BrowserChoiceBridge>,
     canvas: HtmlCanvasElement,
     window: winit::window::WindowId,
     handler: Weak<RefCell<Option<Handler>>>,
@@ -139,11 +140,13 @@ impl BrowserTextBridge {
     pub(super) fn install(
         window: &winit::window::Window,
         handler: &Rc<RefCell<Option<Handler>>>,
+        choice: Option<super::choice_picker::BrowserChoiceBridge>,
     ) -> Result<Self, JsValue> {
         let canvas = window
             .canvas()
             .ok_or_else(|| JsValue::from_str("App canvas unavailable"))?;
         let state = Rc::new(BrowserTextState {
+            choice,
             canvas,
             window: window.id(),
             handler: Rc::downgrade(handler),
@@ -180,6 +183,9 @@ impl BrowserTextBridge {
                         let Some(state) = weak.upgrade() else {
                             return;
                         };
+                        if let Some(choice) = &state.choice {
+                            choice.geometry_changed();
+                        }
                         if state.proxy.borrow().is_none() {
                             return;
                         }
@@ -208,6 +214,10 @@ impl BrowserTextBridge {
                 None,
             );
         }
+    }
+
+    pub(crate) fn choice(&self) -> Option<&super::choice_picker::BrowserChoiceBridge> {
+        self.0.choice.as_ref()
     }
 
     pub(crate) fn trusted_touch_up(&self, window: winit::window::WindowId, contact: u64) -> bool {

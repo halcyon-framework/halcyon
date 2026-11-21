@@ -3645,6 +3645,76 @@ impl WidgetTree {
             .any(|region| region.abs_rect.width >= 100_000.0 || region.abs_rect.height >= 100_000.0)
     }
 
+    /// The host picker uses the same front-to-back hit rectangles as input.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn host_choice_placements(
+        &self,
+        input_root: NodeId,
+        viewport: RectF,
+    ) -> Vec<crate::core::event_router::host_choice::ChoicePlacement> {
+        use crate::core::event_router::host_choice::{ChoicePlacement, ChoiceTarget, choice_options};
+        let Some(root) = self.root else {
+            return Vec::new();
+        };
+        self.assert_control_subtree_orders_current();
+        let mut hit_nodes = Vec::new();
+        self.collect_hit_test_nodes_recursive_static(
+            root, (0.0, 0.0), Some(viewport), &mut hit_nodes,
+        );
+        let mut covering = Vec::new();
+        for entry in &self.overlay_hit_regions {
+            let bounds = entry.region.abs_rect;
+            let point = Point::new(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+            if let Some(region) = self.current_overlay_hit_region(entry, point) {
+                covering.push(region.abs_rect);
+            }
+        }
+
+        let mut placements = Vec::new();
+        for (id, region) in hit_nodes.into_iter().rev() {
+            let node = self.node(id).expect("collected current hit node");
+            if self.is_descendant_of_node(node.id, input_root)
+                && let Some(mount) = self.concrete_mount(node.id)
+                && let Some(options) = choice_options(self, &mount)
+            {
+                let (sx, sy) = self.cumulative_scroll_offset(id);
+                let mut rect = node.absolute_paint_rect.translate(-sx, -sy);
+                if let Some(width) = options.affordance {
+                    let width = width.clamp(0.0, rect.width);
+                    rect.x += rect.width - width;
+                    rect.width = width;
+                }
+                if let Some(mut visible) = rect.intersection(&region) {
+                    let center = Point::new(
+                        visible.x + visible.width / 2.0, visible.y + visible.height / 2.0,
+                    );
+                    if self.touch_dismissible_popup(center, Some(node.id)).is_none() {
+                        visible = visible.intersection(&viewport).unwrap_or(RectF::zero());
+                        let mut exposed = vec![visible];
+                        for cover in &covering {
+                            exposed = exposed.into_iter()
+                                .flat_map(|piece| crate::core::event_router::host_choice::subtract_cover(piece, *cover))
+                                .collect();
+                            if exposed.is_empty() {
+                                break;
+                            }
+                        }
+                        exposed.retain(|piece| piece.width > 0.0 && piece.height > 0.0);
+                        if !exposed.is_empty() {
+                            placements.push(ChoicePlacement {
+                                target: ChoiceTarget { mount, revision: options.revision },
+                                rect,
+                                exposed,
+                            });
+                        }
+                    }
+                }
+            }
+            covering.push(region);
+        }
+        placements
+    }
+
     pub(crate) fn dismiss_nonmodal_popup_for_press(
         &mut self,
         point: Point,

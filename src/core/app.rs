@@ -2222,6 +2222,8 @@ enum DeferredAppInput {
     },
     #[cfg(any(target_arch = "wasm32", test))]
     ProxyPaste,
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    HostChoice(crate::core::event_router::host_choice::ChoiceReply),
 }
 
 /// The raw prefix has already reached App ingress. Stop at a browser report,
@@ -2300,6 +2302,8 @@ struct AppInputDelivery<'a> {
     browser: &'a mut AppBrowserEditor,
     #[cfg(target_arch = "wasm32")]
     browser_text: Option<&'a crate::platform::web::BrowserTextBridge>,
+    #[cfg(target_os = "ios")]
+    ios_choice: &'a mut crate::platform::native_choice_ios::NativeChoiceHost,
     #[cfg(all(target_os = "macos", debug_assertions))]
     engine_conformance:
         Option<&'a crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
@@ -2322,6 +2326,24 @@ impl AppInputDelivery<'_> {
                 _geometry_pending,
                 default_cursor_event,
             );
+        }
+        #[cfg(all(target_os = "ios", not(test)))]
+        if status == AppInputDrain::Drained && !_geometry_pending {
+            while !self.widget_tree.has_pending_widget_availability() {
+                fuse_deferred_raw_prefix(
+                    _deferred, fused, self.input_fusion, self.widget_tree, self.interaction_domains,
+                );
+                self.input_fusion.flush_with_gesture_sessions(fused);
+                let status = self.drain_ready(fused, default_cursor_event);
+                if status != AppInputDrain::Drained {
+                    return status;
+                }
+                match _deferred.pop_front() {
+                    Some(DeferredAppInput::HostChoice(reply)) => self.apply_host_choice(reply),
+                    Some(DeferredAppInput::Raw(_)) => unreachable!("the raw prefix was just drained"),
+                    None => break,
+                }
+            }
         }
         status
     }
@@ -2350,6 +2372,8 @@ impl AppInputDelivery<'_> {
             browser,
             #[cfg(target_arch = "wasm32")]
             browser_text,
+            #[cfg(target_os = "ios")]
+            ios_choice,
             #[cfg(all(target_os = "macos", debug_assertions))]
             engine_conformance,
         } = self;
@@ -2380,6 +2404,26 @@ impl AppInputDelivery<'_> {
             *default_cursor_event = false;
             let _delivery = SessionInputDelivery(&qualified);
             let event = qualified.event().clone();
+            #[cfg(target_arch = "wasm32")]
+            event_router.set_host_choice_offer(
+                if let (Some(text), Some(window), Some(motion)) = (*browser_text, *window, qualified.touch_motion())
+                    && matches!(&event, FusedInputEvent::TouchUp { .. })
+                {
+                    text.choice().map(|choice| {
+                        choice.offer(window.id(), motion.native_contact).unwrap_or(
+                            crate::core::event_router::host_choice::HostOffer::MissingTrustedSelect,
+                        )
+                    })
+                } else {
+                    None
+                },
+            );
+            #[cfg(target_os = "ios")]
+            event_router.set_host_choice_offer(
+                window.as_ref().filter(|_| matches!(&event, FusedInputEvent::TouchUp { .. }))
+                    .filter(|window| ios_choice.available(window))
+                    .map(|_| crate::core::event_router::host_choice::HostOffer::Native(event.window_id())),
+            );
             // SPEC-HAL-226A: Track pointer position for tooltip hover detection
             match &event {
                 FusedInputEvent::PointerMove { pos, .. }
@@ -2650,6 +2694,32 @@ impl AppInputDelivery<'_> {
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
             #[cfg(target_arch = "wasm32")]
+            if let Some(choice) = browser_text.and_then(|text| text.choice()) {
+                if let Some(request) = event_router.take_host_choice_request()
+                    && (event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id())
+                        != Some(&request.lease) || !choice.arm(&request))
+                {
+                    event_router.retire_host_choice(&request.lease);
+                }
+                choice.retain(event_router.current_host_choice(
+                    widget_tree, input_root, domain_state, event.window_id(),
+                ));
+            }
+            #[cfg(target_os = "ios")]
+            if let Some(window) = *window {
+                if let Some(request) = event_router.take_host_choice_request() {
+                    let lease = request.lease.clone();
+                    if event_router.current_host_choice(widget_tree, input_root, domain_state, event.window_id())
+                        != Some(&lease) || !ios_choice.present(window, request)
+                    {
+                        event_router.retire_host_choice(&lease);
+                    }
+                }
+                ios_choice.retain(event_router.current_host_choice(
+                    widget_tree, input_root, domain_state, event.window_id(),
+                ));
+            }
+            #[cfg(target_arch = "wasm32")]
             if let (Some(text), Some(window)) = (*browser_text, *window)
                 && let Some((motion, owner)) = event_router.take_touch_keyboard_activation()
                 && text.trusted_touch_up(window.id(), motion.native_contact)
@@ -2680,6 +2750,24 @@ impl AppInputDelivery<'_> {
         } else {
             AppInputDrain::Drained
         }
+    }
+
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    fn apply_host_choice(&mut self, reply: crate::core::event_router::host_choice::ChoiceReply) {
+        let Some(state) = self.interaction_domains.resolve_window_mut(reply.lease.press.window) else {
+            return;
+        };
+        let root = self.app_root.active_input_root_node();
+        self.event_router.route_host_choice(
+            self.widget_tree, root, state, reply, self.text_engine,
+            Some(self.transition_layer.animation_context()),
+        );
+        let pending_focus = self.event_router.geometry_pending_focus_reveal();
+        geometry_effect_checkpoint(
+            self.widget_tree, self.event_router, state,
+            Some((self.active_layout_transitions, self.transition_layer)),
+            pending_focus,
+        );
     }
 }
 
@@ -2749,6 +2837,7 @@ impl AppInputDelivery<'_> {
                     self.apply_browser_report(source, report, fused);
                 }
                 Some(DeferredAppInput::ProxyPaste) => self.settle_browser_paste(),
+                Some(DeferredAppInput::HostChoice(reply)) => self.apply_host_choice(reply),
                 Some(DeferredAppInput::Raw(_)) => unreachable!("the raw prefix was just drained"),
                 None => {
                     self.refresh_browser_projection();
@@ -18156,7 +18245,8 @@ impl App {
         use crate::core::event::{InteractionDomainId, Modifiers, WindowId};
         use crate::core::math::Point;
         use crate::platform::window::{
-            HalcyonEvent, Window, convert_modifiers, convert_window_event, create_app_event_loop,
+            HalcyonEvent, Window, convert_modifiers, convert_window_event, convert_window_event_at,
+            create_app_event_loop,
         };
         use crate::renderer::DrawPlanBuilder;
         use crate::renderer::wgpu_renderer::WgpuRenderer;
@@ -18223,6 +18313,8 @@ impl App {
         }
 
         let event_loop = create_app_event_loop();
+        #[cfg(target_arch = "wasm32")]
+        let choice_overlay = crate::platform::web::create_input_overlay();
         let window_obj = Window::with_endpoint_and_fullscreen(
             &event_loop,
             &self.config.title,
@@ -18231,11 +18323,15 @@ impl App {
             None,
             self.config.fullscreen,
             false,
+            #[cfg(target_arch = "wasm32")]
+            choice_overlay.clone(),
         );
         #[cfg(not(target_arch = "wasm32"))]
         let mut platform_density = window_obj.scale_factor;
         let window = Arc::new(window_obj.winit_window);
         let event_loop_proxy = event_loop.create_proxy();
+        #[cfg(target_os = "ios")]
+        let mut ios_choice = crate::platform::native_choice_ios::NativeChoiceHost::new(event_loop_proxy.clone());
         #[cfg(target_arch = "wasm32")]
         let mut browser_loop = crate::platform::web::BrowserAppLoop::start(event_loop, window.id());
         #[cfg(target_arch = "wasm32")]
@@ -18599,6 +18695,25 @@ impl App {
                 let (event, browser_text) = match input {
                     AppLoopEvent::Native(event) => (event, None),
                     AppLoopEvent::BrowserNative { event, text } => (event, Some(text)),
+                    AppLoopEvent::BrowserChoice(reply) => {
+                        if !app_root.context.exit_requested() {
+                            cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
+                            deferred_scale_input.push_back(DeferredAppInput::HostChoice(reply));
+                            pending_render = true;
+                            ticker.notify_reason(FrameReason::Input);
+                            window.request_redraw();
+                        }
+                        return;
+                    }
+                    AppLoopEvent::BrowserChoiceGeometry(origin) => {
+                        if origin == window.id() {
+                            event_router.retire_host_choice_window(WindowId::PRIMARY);
+                            pending_render = true;
+                            ticker.notify_reason(FrameReason::Input);
+                            window.request_redraw();
+                        }
+                        return;
+                    }
                     AppLoopEvent::BrowserText { text, event } => {
                         if app_root.context.exit_requested() || browser.session.is_none() {
                             return;
@@ -18676,11 +18791,24 @@ impl App {
                 let AppLoopEvent::Native(event) = input;
                 let Some(elwt) = active else { return; };
                 #[cfg(target_arch = "wasm32")]
+                let projected_touch_time = match &event {
+                    WinitEvent::WindowEvent { window_id, event: WinitWindowEvent::Touch(touch) }
+                        if *window_id == window.id() => browser_text.as_ref()
+                            .and_then(|text| text.choice())
+                            .and_then(|choice| choice.take_input_time(touch)),
+                    _ => None,
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let projected_touch_time: Option<Instant> = None;
+                #[cfg(target_arch = "wasm32")]
                 if matches!(&event, WinitEvent::WindowEvent { window_id, event: WinitWindowEvent::Focused(false) } if *window_id == window.id()) {
                     if browser_text.as_ref().is_some_and(|text| text.has_proxy_focus())
                         && browser.session.is_some()
                     {
                         // A canvas-to-proxy transition remains inside this window.
+                        return;
+                    }
+                    if browser_text.as_ref().and_then(|text| text.choice()).is_some_and(|choice| choice.has_focus()) {
                         return;
                     }
                     if let Some(text) = &browser_text { text.retire(); }
@@ -18689,6 +18817,20 @@ impl App {
                     browser.restore_canvas_focus = false;
                     browser.pending_paste = None;
                     deferred_scale_input.retain(|input| matches!(input, DeferredAppInput::Raw(_)));
+                }
+                #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+                if matches!(&event, WinitEvent::WindowEvent {
+                    window_id,
+                    event: WinitWindowEvent::Focused(false) | WinitWindowEvent::Resized(_)
+                        | WinitWindowEvent::ScaleFactorChanged { .. } | WinitWindowEvent::CloseRequested,
+                } if *window_id == window.id()) {
+                    event_router.retire_host_choice_window(WindowId::PRIMARY);
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(choice) = browser_text.as_ref().and_then(|text| text.choice()) {
+                        choice.clear(&widget_tree);
+                    }
+                    #[cfg(target_os = "ios")]
+                    ios_choice.retain(None);
                 }
                 // Winit may deliver queued callbacks after stop was requested.
                 // A consumed (now empty) role must not admit another UI frame.
@@ -18857,10 +18999,12 @@ impl App {
                     && let WinitEvent::WindowEvent { window_id, event: window_event @ WinitWindowEvent::Touch(touch) } = &event
                     && *window_id == window.id()
                     && touch.phase == winit::event::TouchPhase::Ended
-                    && text.trusted_touch_up(*window_id, touch.id)
+                    && (text.trusted_touch_up(*window_id, touch.id)
+                        || text.choice().is_some_and(|choice| choice.offer(*window_id, touch.id).is_some()))
                 {
-                    for converted in convert_window_event(
+                    for converted in convert_window_event_at(
                         window_event, WindowId::PRIMARY, scale_factor, last_cursor_pos, current_modifiers,
+                        projected_touch_time.unwrap_or_else(Instant::now),
                     ) {
                         if let HalcyonEvent::RawInput(raw) = converted {
                             if scale_geometry_pending || !deferred_scale_input.is_empty() {
@@ -18886,6 +19030,8 @@ impl App {
                 match event {
                     #[cfg(target_os = "ios")]
                     WinitEvent::Suspended => {
+                        event_router.retire_host_choice_window(WindowId::PRIMARY);
+                        ios_choice.retain(None);
                         cancel_window_touch_input(
                             &mut app_root,
                             &mut widget_tree,
@@ -19145,6 +19291,8 @@ impl App {
                                 browser: &mut browser,
                                 #[cfg(target_arch = "wasm32")]
                                 browser_text: browser_text.as_ref(),
+                                #[cfg(target_os = "ios")]
+                                ios_choice: &mut ios_choice,
                                 #[cfg(all(target_os = "macos", debug_assertions))]
                                 engine_conformance: engine_conformance.as_ref(),
                             };
@@ -19909,6 +20057,24 @@ impl App {
                             interaction_domains.primary_state_mut(), renderer.text_engine_mut(),
                         );
                         }
+                        #[cfg(target_arch = "wasm32")]
+                        if let Some(choice) = browser_text.as_ref().and_then(|text| text.choice()) {
+                            let root = app_root.active_input_root_node();
+                            let live = event_router.current_host_choice(
+                                &widget_tree, root, interaction_domains.primary_state(), WindowId::PRIMARY,
+                            );
+                            choice.retain(live);
+                            if primary_geometry_ready {
+                                choice.synchronize(&widget_tree, root, compositor.viewport());
+                            } else {
+                                choice.clear(&widget_tree);
+                            }
+                        }
+                        #[cfg(target_os = "ios")]
+                        ios_choice.retain(event_router.current_host_choice(
+                            &widget_tree, app_root.active_input_root_node(),
+                            interaction_domains.primary_state(), WindowId::PRIMARY,
+                        ));
                         for child in runtime_child_windows.values() {
                             let size = child.physical_size;
                             let output = if size.width == 0 || size.height == 0 {
@@ -20651,12 +20817,13 @@ impl App {
                                 position.x as f32 / scale_factor,
                                 position.y as f32 / scale_factor,
                             );
-                            for halcyon_event in convert_window_event(
+                            for halcyon_event in convert_window_event_at(
                                 &win_event,
                                 WindowId::PRIMARY,
                                 scale_factor,
                                 last_cursor_pos,
                                 current_modifiers,
+                                projected_touch_time.unwrap_or_else(Instant::now),
                             ) {
                                 if let HalcyonEvent::RawInput(raw) = halcyon_event {
                                     if scale_geometry_pending || !deferred_scale_input.is_empty() {
@@ -20866,6 +21033,10 @@ impl App {
                         // Wake-only ingress for resource dependency changes.
                         pending_render = true;
                         ticker.notify_reason(FrameReason::Forced);
+                        #[cfg(target_os = "ios")]
+                        if let Some(reply) = ios_choice.take_reply() {
+                            deferred_scale_input.push_back(DeferredAppInput::HostChoice(reply));
+                        }
                     }
                     WinitEvent::AboutToWait => {
                         if !primary_visible {
@@ -20965,7 +21136,7 @@ impl App {
             };
         #[cfg(target_arch = "wasm32")]
         {
-            if browser_loop.install(browser_window.as_ref(), event_handler).is_err() {
+            if browser_loop.install(browser_window.as_ref(), choice_overlay, event_handler).is_err() {
                 tracing::error!("Browser input listener installation failed; App runtime not activated");
             }
         }
