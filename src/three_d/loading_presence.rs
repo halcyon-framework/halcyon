@@ -533,7 +533,7 @@ impl LoadingPresenceProxy3D {
         Ok(())
     }
 
-    pub(crate) fn snapshot(
+    fn snapshot(
         &self,
         context: &super::Context3D,
     ) -> Result<(Arc<ProxyCpu>, super::context::ControlledResourceLease3D), LoadingPresenceError3D>

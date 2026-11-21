@@ -561,7 +561,7 @@ impl HdrOutput3D {
         Self::new_with_presence(context, width, height, samples, source, None, 0)
     }
 
-    pub(crate) fn new_with_presence(
+    pub(super) fn new_with_presence(
         context: &Context3D,
         width: u32,
         height: u32,
@@ -808,7 +808,7 @@ impl HdrOutput3D {
         self.pass.as_ref().expect("live HDR output").texture_id()
     }
 
-    pub(crate) fn active_credit(&self) -> Option<Arc<TargetBudgetLease3D>> {
+    pub(super) fn active_credit(&self) -> Option<Arc<TargetBudgetLease3D>> {
         self.active.clone()
     }
     pub(crate) fn back_writable(&self) -> bool {

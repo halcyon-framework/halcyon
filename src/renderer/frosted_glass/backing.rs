@@ -92,7 +92,7 @@ impl EncodedTargetCommands {
             usage.cancel_encoded();
         }
     }
-    pub(crate) fn validate_submission(
+    pub(in crate::renderer) fn validate_submission(
         &self,
         queue: &Arc<wgpu::Queue>,
     ) -> Result<(), crate::renderer::sdf_image_generation_custody::SdfImageCustodyError> {
@@ -107,7 +107,7 @@ impl EncodedTargetCommands {
         }
         Ok(())
     }
-    pub(crate) fn submit(
+    pub(in crate::renderer) fn submit(
         mut self,
         queue: &Arc<wgpu::Queue>,
     ) -> Result<
