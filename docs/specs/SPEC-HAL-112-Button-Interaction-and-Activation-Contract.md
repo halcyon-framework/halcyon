@@ -79,8 +79,11 @@ registration. This does not admit existing direct selection/resize handlers
 merely because transport now carries touch. Widgets do not branch on device
 type or implement a second router. Touch does not manufacture desktop hover.
 
-HAL-128 owns contact identity, qualified press provenance and terminal teardown;
-its Touch+Select legality and touch-recognition non-goals are unchanged.
+HAL-128 owns contact identity, qualified press provenance and terminal teardown.
+For the scoped contact-activation baseline above, its Touch+Select legality is
+unchanged.
+
+The accepted direct touch-content-scroll profile in [HAL-396](SPEC-HAL-396-Touch-Content-Scrolling.md) separately extends touch recognition and adds one engine-owned cancellation of an unfinished Button press, including its first-exit-disarmed state, for the first eligible ScrollArea winner of the same qualified press. It does not re-arm activation, change ordinary taps or keyboard input, or permit replacing an existing gesture winner.
 
 ---
 

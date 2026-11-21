@@ -85,6 +85,11 @@ Existing widgets receive touch only through HAL-112's static participation
 declaration. A native transport adapter never mutates focus/capture or invokes
 widgets. No Reader-specific route or touch-to-Mouse translation is admitted.
 
+### 2.1.2 Direct touch content scrolling
+
+[SPEC-HAL-396](SPEC-HAL-396-Touch-Content-Scrolling.md) supplies the accepted direct touch-content-scroll profile: immutable qualified motion facts, gesture-only ScrollArea admission, exact recognition and pending priority, exclusive domain authority, and the audited transfer of an unfinished Button press. The same qualified contact route and existing owners remain canonical. HAL-396 explicitly supplements the existing Touch admission and priority rules for this profile; other gesture profiles retain their existing contracts.
+
+
 ---
 
 ### 2.2 Pointer Capture
