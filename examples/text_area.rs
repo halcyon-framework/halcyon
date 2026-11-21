@@ -265,6 +265,7 @@ mod tests {
                     &mut bindings,
                 );
             }
+            (domain.focus_manager.focused(), domain.keyboard_mode)
         };
 
         let area = mounted_area(&tree, area_node);
@@ -343,12 +344,84 @@ mod tests {
         }
         let area = mounted_area(&tree, area_node);
         let (anchor, head) = area.selection_range_for_test();
+        let selected_caret = area.cursor_byte_pos_for_test();
         assert_ne!(anchor, head);
         assert_eq!(area.text(), inserted);
 
         route(&mut tree, text("Ω"));
-        let expected = format!("{}Ω", initial.strip_suffix('=').unwrap());
-        assert_eq!(mounted_area(&tree, area_node).text(), expected);
+        let prefix = initial.strip_suffix('=').unwrap();
+        let expected = format!("{prefix}Ω");
+        let replacement_caret = expected.len();
+        let replacement_selection = (replacement_caret, replacement_caret);
+        let area = mounted_area(&tree, area_node);
+        assert_eq!(area.text(), expected);
+        assert_eq!(area.cursor_byte_pos_for_test(), replacement_caret);
+        assert_eq!(area.selection_range_for_test(), replacement_selection);
+
+        let history_shortcut = |redo| {
+            let modifiers = Modifiers {
+                meta: cfg!(target_os = "macos"),
+                ctrl: !cfg!(target_os = "macos"),
+                shift: redo,
+                ..Modifiers::default()
+            };
+            let pressed_at = Instant::now();
+            let key = |state, time| RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time,
+                key_code: KeyCode::Character('z'),
+                physical_key: PhysicalKeyCode::KeyZ,
+                reservation: Some(KeyboardKeyReservation::Clipboard),
+                state,
+                repeat: false,
+                modifiers,
+            };
+            // The native converter reserves the key and emits printable text at the press time.
+            [
+                key(KeyState::Down, pressed_at),
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: pressed_at,
+                    text: (if redo { "Z" } else { "z" }).into(),
+                    modifiers,
+                },
+                key(KeyState::Up, Instant::now()),
+            ]
+        };
+
+        let captured = (Some(owner), KeyboardAuthorityMode::Capture);
+        for (redo, document, caret, selection) in [
+            (false, inserted.as_str(), selected_caret, (anchor, head)),
+            (
+                true,
+                expected.as_str(),
+                replacement_caret,
+                replacement_selection,
+            ),
+            (false, inserted.as_str(), selected_caret, (anchor, head)),
+        ] {
+            for raw in history_shortcut(redo) {
+                assert_eq!(route(&mut tree, raw), captured);
+            }
+            let area = mounted_area(&tree, area_node);
+            assert_eq!(area.text(), document);
+            assert_eq!(area.cursor_byte_pos_for_test(), caret);
+            assert_eq!(area.selection_range_for_test(), selection);
+        }
+
+        assert_eq!(route(&mut tree, text("β")), captured);
+        let new_edit = format!("{prefix}β");
+        assert_eq!(mounted_area(&tree, area_node).text(), new_edit);
+        for raw in history_shortcut(true) {
+            assert_eq!(route(&mut tree, raw), captured);
+        }
+        let area = mounted_area(&tree, area_node);
+        assert_eq!(area.text(), new_edit);
+        assert_eq!(area.cursor_byte_pos_for_test(), new_edit.len());
+        assert_eq!(
+            area.selection_range_for_test(),
+            (new_edit.len(), new_edit.len()),
+        );
         assert_eq!(domain.focus_manager.focused(), Some(owner));
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
     }

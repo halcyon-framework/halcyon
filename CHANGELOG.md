@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TextArea example history verification** — Verify mounted Undo and Redo restore the document, caret, and selection, and a new edit clears redo.
+
 - **TextArea example verification** — Route Enter, Unicode input, selection replacement, and wheel scrolling through the mounted multiline example.
 
 - **TextField example** — Demonstrate single-line editing and selection, with a visible count of each text-change callback.
