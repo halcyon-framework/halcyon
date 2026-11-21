@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Touch Input example verification** — Check that pans from the mounted TextField and Button scroll, and that only Button taps increment the count.
+
 - **TextField example history verification** — Verify the mounted demo counts successful Undo and Redo notifications and preserves the new document after redo is invalidated.
 
 - **TextArea example history verification** — Verify mounted Undo and Redo restore the document, caret, and selection, and a new edit clears redo.
