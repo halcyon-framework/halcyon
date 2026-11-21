@@ -9,7 +9,7 @@ clipboard operations and native agent/network services are unavailable. Native
 builds retain their original services and clipboard implementation.
 
 From the Halcyon repository root, use the matching wasm-bindgen CLI
-0.2.116 and make CMake available on PATH. The historical build was locked
+0.2.127 and make CMake available on PATH. The historical build was locked
 and offline. Its local test server bound only to 127.0.0.1 and disabled caching.
 The following commands build, export and serve the same canvas locally.
 
