@@ -33,7 +33,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::core::deferred_wiring::{Deferred, DeferredWiring};
-use crate::core::event::{Event, EventPhase, PointerEvent, PointerEventKind, PointerType};
+use crate::core::event::{
+    Event, EventPhase, GestureAxis, GestureKind, PointerEvent, PointerEventKind, PointerType,
+    QualifiedTouchMotion, ScrollIntentAdmission, TouchPressIdentity, TouchScrollMotion,
+};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{Color, LAYER_SCROLLBAR};
@@ -149,6 +152,13 @@ pub enum ScrollAreaScrollbarRevealPolicy {
     AutoHideOnScrollOrRailProximity,
 }
 
+struct TouchScroll {
+    press: TouchPressIdentity,
+    axis: GestureAxis,
+    original_offset: f32,
+    original_anchor: Option<ScrollAnchor>,
+}
+
 /// See SPEC-HAL-088 Section 15 for full documentation.
 pub struct ScrollArea {
     id: WidgetInternalId,
@@ -178,6 +188,8 @@ pub struct ScrollArea {
     /// Input events update state.logical_offset (the target), frame loop smooths
     /// visual_offset toward it via update_visual(). scroll_offset() returns visual.
     smooth: ScrollContainer,
+    scroll_intent_admission: ScrollIntentAdmission,
+    touch_scroll: Option<TouchScroll>,
     /// SPEC-HAL-086 Stage N: Optional horizontal scroll link for external alignment.
     /// When set, ScrollArea writes its visual horizontal offset to this link.
     /// Header/footer widgets read it to apply the same X translation.
@@ -286,6 +298,8 @@ impl ScrollArea {
             scroll_group: None,
             link_frame_token: 0,
             smooth: ScrollContainer::new(),
+            scroll_intent_admission: ScrollIntentAdmission::default(),
+            touch_scroll: None,
             horizontal_scroll_link: None,
             pending_horizontal_restore: false,
             vertical_scroll_link: None,
@@ -369,7 +383,8 @@ impl ScrollArea {
         let blocked = self.scrollbar_v.dragging
             || self.scrollbar_h.dragging
             || self.proximity.active
-            || self.smooth.needs_animation();
+            || self.smooth.needs_animation()
+            || self.scroll_intent_admission.blocks_competing_scroll();
         let size = self.layout_anchor_final_container_size;
         if blocked
             || !size.width.is_finite()
@@ -416,6 +431,64 @@ impl ScrollArea {
     fn retire_layout_anchor_for_scroll_intent(&mut self) {
         self.clear_layout_anchor();
         self.cancel_pending_retained_restore();
+    }
+
+    pub(crate) fn bind_scroll_intent_admission(&mut self, admission: ScrollIntentAdmission) {
+        self.scroll_intent_admission = admission;
+    }
+
+    /// HAL-396: the winning axis tracks the finger immediately. The existing
+    /// scroll state clamps against current metrics, including after relayout.
+    fn jump_touch_scroll(
+        &mut self,
+        cx: &mut EventContext,
+        axis: GestureAxis,
+        position: f32,
+        previous: Point,
+    ) {
+        match axis {
+            GestureAxis::Horizontal => {
+                self.state.set_offset_x(position);
+                self.smooth.jump_to_offset_x(self.state.logical_offset.x);
+            }
+            GestureAxis::Vertical => {
+                self.state.set_offset_y(position);
+                self.smooth.jump_to_offset_y(self.state.logical_offset.y);
+            }
+            GestureAxis::Any => unreachable!("HAL-396 locks the selected axis"),
+        }
+        let current = self.touch_scroll_visual_offset();
+        if current != previous {
+            self.scrollbar_activity = true;
+            self.publish_vertical_scroll_position();
+            cx.invalidate_scroll_projection();
+            if current.y != previous.y {
+                cx.invalidate_scroll_dependent_ancestor_layout();
+            }
+        }
+    }
+
+    fn touch_scroll_visual_offset(&self) -> Point {
+        Point::new(
+            self.smooth.visual_offset().0,
+            self.effective_visual_scroll_y(),
+        )
+    }
+
+    fn apply_touch_scroll_motion(
+        &mut self,
+        cx: &mut EventContext,
+        motion: TouchScrollMotion,
+        previous: Point,
+    ) {
+        let position = match motion.axis {
+            GestureAxis::Horizontal => previous.x - motion.delta.x,
+            GestureAxis::Vertical => previous.y - motion.delta.y,
+            GestureAxis::Any => unreachable!("HAL-396 locks the selected axis"),
+        };
+        if position.is_finite() {
+            self.jump_touch_scroll(cx, motion.axis, position, previous);
+        }
     }
 
     fn cancel_pending_retained_restore(&mut self) {
@@ -906,7 +979,9 @@ impl ScrollArea {
     /// Returns true if offset changed.
     pub fn receive_linked_offset(&mut self, offset: Point, frame_token: u64) -> bool {
         // INV-LINK-LOOP-1: Skip if already processed this frame
-        if self.link_frame_token == frame_token {
+        if self.link_frame_token == frame_token
+            || self.scroll_intent_admission.blocks_competing_scroll()
+        {
             return false;
         }
         self.link_frame_token = frame_token;
@@ -1054,6 +1129,9 @@ impl ScrollArea {
     ///
     /// Use this to reveal focused items in virtualized lists.
     pub fn scroll_to_y(&mut self, y: f32) {
+        if self.scroll_intent_admission.blocks_competing_scroll() {
+            return;
+        }
         self.cancel_pending_retained_restore();
         let clamped = y.clamp(0.0, self.state.max_scroll().y);
         if (clamped - self.state.logical_offset.y).abs() > 0.001 {
@@ -1069,6 +1147,9 @@ impl ScrollArea {
     /// Scroll to specific X and Y offsets. Both axes clamped to [0, max_scroll].
     /// Use when resetting both axes (e.g., return to Live mode).
     pub fn scroll_to(&mut self, x: f32, y: f32) {
+        if self.scroll_intent_admission.blocks_competing_scroll() {
+            return;
+        }
         self.cancel_pending_retained_restore();
         let max = self.state.max_scroll();
         let clamped = Point::new(x.clamp(0.0, max.x), y.clamp(0.0, max.y));
@@ -1088,6 +1169,9 @@ impl ScrollArea {
     /// No smooth animation. Use for auto-follow where entries should
     /// "pop" into view rather than slide.
     pub fn jump_to_y(&mut self, y: f32) {
+        if self.scroll_intent_admission.blocks_competing_scroll() {
+            return;
+        }
         self.cancel_pending_retained_restore();
         let clamped = y.clamp(0.0, self.state.max_scroll().y);
         if (clamped - self.state.logical_offset.y).abs() > 0.001 {
@@ -1183,6 +1267,9 @@ impl ScrollArea {
         rect: crate::core::math::RectF,
         align: crate::core::event::ScrollAlign,
     ) -> Option<f32> {
+        if self.scroll_intent_admission.blocks_competing_scroll() {
+            return None;
+        }
         use crate::core::event::ScrollAlign;
 
         // FIX A1: viewport_extent is container_size, but the VISIBLE viewport is
@@ -1279,6 +1366,9 @@ impl ScrollArea {
     ///
     /// INV-ANCHOR-CREATE-1: Calling twice replaces the existing anchor.
     pub fn set_anchor_at_viewport_y(&mut self, target_id: u64, viewport_y: f32) {
+        if self.scroll_intent_admission.blocks_competing_scroll() {
+            return;
+        }
         self.retire_layout_anchor_for_scroll_intent();
         let anchor = ScrollAnchor::new(
             AnchorId::new(target_id),
@@ -1318,6 +1408,9 @@ impl ScrollArea {
     /// - Horizontal intent: only horizontal components used
     /// - Both: requires dual-axis support
     pub fn set_linked_anchor(&mut self, anchor: ScrollAnchor, intent_axis: ScrollAxis) {
+        if self.scroll_intent_admission.blocks_competing_scroll() {
+            return;
+        }
         // INV-LINK-CONTRACT-1: Reject if no scroll group
         if self.scroll_group.is_none() {
             debug_assert!(
@@ -2222,6 +2315,15 @@ impl Widget for ScrollArea {
 
         match event {
             Event::Pointer(pe) => {
+                let competing_scroll = self.scroll_intent_admission.blocks_competing_scroll();
+                if competing_scroll
+                    && matches!(
+                        pe.kind,
+                        PointerEventKind::Down | PointerEventKind::Scroll { .. }
+                    )
+                {
+                    return false;
+                }
                 // A descendant overlay is logically parented through this
                 // ScrollArea, but it is not part of the covered scroll surface.
                 // ScrollArea-owned scrollbar overlays arrive in Target phase.
@@ -2305,7 +2407,7 @@ impl Widget for ScrollArea {
                         }
                     }
                     // Not active: check for new activation (only when no capture held)
-                    else if !cx.has_pointer_capture() {
+                    else if !cx.has_pointer_capture() && !competing_scroll {
                         let source = self
                             .check_proximity_activation(&pe.modifiers, cx.ctrl_double_tap_active());
                         if source != ProximityScrollSource::None {
@@ -2660,6 +2762,91 @@ impl Widget for ScrollArea {
 
     fn wants_scroll(&self) -> bool {
         true
+    }
+
+    fn gesture_surface(&self) -> &'static [GestureKind] {
+        &[GestureKind::Scroll]
+    }
+
+    fn accepts_touch_scroll_gesture(&self) -> bool {
+        true
+    }
+
+    fn touch_scroll_intent(&self, _motion: QualifiedTouchMotion, axis: GestureAxis) -> bool {
+        let max = self.state.max_scroll();
+        match axis {
+            GestureAxis::Horizontal => self.enable_scrollbar_h && max.x > 0.0,
+            GestureAxis::Vertical => {
+                self.supported_scroll_axis() != ScrollAxis::Horizontal && max.y > 0.0
+            }
+            GestureAxis::Any => false,
+        }
+    }
+
+    fn on_gesture_commit(&mut self, cx: &mut EventContext, kind: GestureKind) {
+        if kind != GestureKind::Scroll {
+            return;
+        }
+        let Some(motion) = cx.touch_scroll_motion() else {
+            return;
+        };
+        let original_offset = match motion.axis {
+            GestureAxis::Horizontal => self.state.logical_offset.x,
+            GestureAxis::Vertical => self.target_scroll_y(),
+            GestureAxis::Any => unreachable!("HAL-396 locks the selected axis"),
+        };
+        self.touch_scroll = Some(TouchScroll {
+            press: motion.press,
+            axis: motion.axis,
+            original_offset,
+            original_anchor: self.state.anchor,
+        });
+        // Sample the effective visible offset before retiring anchor tail slack.
+        let previous = self.touch_scroll_visual_offset();
+        if motion.axis == GestureAxis::Vertical {
+            self.clear_layout_anchor();
+            self.pending_vertical_restore = false;
+        } else {
+            self.pending_horizontal_restore = false;
+        }
+        self.state.clear_anchor();
+        self.apply_touch_scroll_motion(cx, motion, previous);
+    }
+
+    fn on_touch_scroll_motion(&mut self, cx: &mut EventContext) {
+        let Some(motion) = cx.touch_scroll_motion() else {
+            return;
+        };
+        if self
+            .touch_scroll
+            .as_ref()
+            .is_some_and(|pan| pan.press == motion.press && pan.axis == motion.axis)
+        {
+            self.apply_touch_scroll_motion(cx, motion, self.touch_scroll_visual_offset());
+            if motion.is_release {
+                self.touch_scroll = None;
+            }
+        }
+    }
+
+    fn on_gesture_cancel(&mut self, cx: &mut EventContext, kind: GestureKind) {
+        if kind == GestureKind::Scroll
+            && self
+                .touch_scroll
+                .as_ref()
+                .is_some_and(|pan| Some(pan.press) == cx.touch_gesture_press())
+        {
+            let pan = self.touch_scroll.take().expect("same qualified pan");
+            self.jump_touch_scroll(
+                cx,
+                pan.axis,
+                pan.original_offset,
+                self.touch_scroll_visual_offset(),
+            );
+            if let Some(anchor) = pan.original_anchor {
+                self.state.set_anchor(anchor);
+            }
+        }
     }
 
     fn scroll_container(&self) -> Option<&ScrollContainer> {

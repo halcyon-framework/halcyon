@@ -1592,6 +1592,10 @@ impl Widget for Button {
         true
     }
 
+    fn has_unfinished_touch_press(&self, pointer: crate::core::event::PointerId) -> bool {
+        self.enabled && self.pointer_activation.owns(pointer)
+    }
+
     // ========================================================================
     // SPEC-HAL-038: Focus System
     // ========================================================================

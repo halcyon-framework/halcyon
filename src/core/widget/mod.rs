@@ -1959,6 +1959,8 @@ pub struct EventContext<'a> {
     pointer_route_origin: crate::core::event::PointerRouteOrigin,
     combo_popup_hit: Option<ComboPopupInputGeometry>,
     scrollbar_rail_point: Option<crate::core::math::Point>,
+    touch_gesture_press: Option<crate::core::event::TouchPressIdentity>,
+    touch_scroll_motion: Option<crate::core::event::TouchScrollMotion>,
 
     /// Stage 42G: Request continuous redraws.
     ///
@@ -2040,6 +2042,8 @@ impl<'a> EventContext<'a> {
             pointer_route_origin: crate::core::event::PointerRouteOrigin::Regular,
             combo_popup_hit: None,
             scrollbar_rail_point: None,
+            touch_gesture_press: None,
+            touch_scroll_motion: None,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -2105,6 +2109,8 @@ impl<'a> EventContext<'a> {
             pointer_route_origin: crate::core::event::PointerRouteOrigin::Regular,
             combo_popup_hit: None,
             scrollbar_rail_point: None,
+            touch_gesture_press: None,
+            touch_scroll_motion: None,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -2436,6 +2442,32 @@ impl<'a> EventContext<'a> {
         self.scrollbar_rail_point
     }
 
+    /// The qualified press for this gesture lifecycle notification (HAL-396).
+    pub fn touch_gesture_press(&self) -> Option<crate::core::event::TouchPressIdentity> {
+        self.touch_gesture_press
+    }
+
+    /// Motion belonging to a winning content scroll. At commit this is the
+    /// first, accumulated sample and is delivered only in the commit callback.
+    pub fn touch_scroll_motion(&self) -> Option<crate::core::event::TouchScrollMotion> {
+        self.touch_scroll_motion
+    }
+
+    pub(crate) fn set_touch_gesture_press(
+        &mut self,
+        press: Option<crate::core::event::TouchPressIdentity>,
+    ) {
+        self.touch_gesture_press = press;
+    }
+
+    pub(crate) fn set_touch_scroll_motion(
+        &mut self,
+        motion: crate::core::event::TouchScrollMotion,
+    ) {
+        self.touch_gesture_press = Some(motion.press);
+        self.touch_scroll_motion = Some(motion);
+    }
+
     /// SPEC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
     pub fn ctrl_double_tap_active(&self) -> bool {
         self.ctrl_double_tap_active
@@ -2659,6 +2691,18 @@ impl<'a> EventContext<'a> {
         unsafe {
             if let Some(tree) = self.tree.as_mut() {
                 tree.mark_paint_dirty_by_widget_id(self.widget_id);
+            }
+        }
+    }
+
+    /// An immediate scroll jump changes both retained paint and input geometry.
+    pub(crate) fn invalidate_scroll_projection(&mut self) {
+        unsafe {
+            if let Some(tree) = self.tree.as_mut()
+                && let Some(node) = tree.find_node_by_widget_id(self.widget_id)
+            {
+                tree.record_geometry_origin(node);
+                tree.mark_paint_dirty(node);
             }
         }
     }
@@ -3827,6 +3871,31 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
     /// Static admission for native touch pointer delivery through the input router.
     fn accepts_touch_pointer_input(&self) -> bool {
+        false
+    }
+
+    /// Static, gesture-only participation in HAL-396 content scrolling.
+    /// Ordinary pointer delivery still requires `accepts_touch_pointer_input`.
+    fn accepts_touch_scroll_gesture(&self) -> bool {
+        false
+    }
+
+    /// Request the registered Scroll candidate for a qualified motion sample.
+    /// The router owns the movement threshold, axis choice and arbitration.
+    fn touch_scroll_intent(
+        &self,
+        _motion: crate::core::event::QualifiedTouchMotion,
+        _axis: crate::core::event::GestureAxis,
+    ) -> bool {
+        false
+    }
+
+    /// Apply a subsequent sample for the winning press, including final Up.
+    fn on_touch_scroll_motion(&mut self, _cx: &mut EventContext) {}
+
+    /// HAL-396 unfinished Button press policy. An exit-disarmed press remains
+    /// owned by its initiating pointer until release or cancellation.
+    fn has_unfinished_touch_press(&self, _pointer: crate::core::event::PointerId) -> bool {
         false
     }
 

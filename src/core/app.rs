@@ -2446,6 +2446,18 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
         );
         return true.into();
     }
+    if matches!(
+        input.event(),
+        FusedInputEvent::TouchMove { .. } | FusedInputEvent::TouchUp { .. }
+    ) && state.touch_scroll_source().is_some_and(|source| {
+        input
+            .touch_motion()
+            .is_some_and(|motion| motion.press == source.press)
+    }) {
+        // HAL-396: subsequent samples and final Up belong to the qualified
+        // capture. The ordinary router still checks the current input root.
+        return false.into();
+    }
     if let FusedInputEvent::TextInput { time, .. } = input.event() {
         if state.swallow_text_at.take() == Some(*time) {
             input.finish_delivery(true);
@@ -2724,6 +2736,7 @@ fn geometry_effect_checkpoint(
     transitions: Option<(&ActiveLayoutTransitions, &TransitionLayer)>,
     pending_focus: Option<TreeWidgetId>,
 ) {
+    router.retire_stale_touch_scroll(tree, state);
     let watches = state.gesture_registry.geometry_watches();
     if watches.is_empty() {
         return;

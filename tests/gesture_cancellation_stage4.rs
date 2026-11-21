@@ -9,10 +9,12 @@
 // Stage 4 scope: cancellation, teardown, overlay supremacy.
 
 use halcyon::core::animation::Timeline;
+use halcyon::core::app::{EngineTicker, layout_tree};
 use halcyon::core::event::{
     CancellationReason, Event, EventPhase, FusedInputEvent, GestureKind, GestureRegistry,
     InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerButtonsState, PointerDevice,
-    PointerEventKind, PointerId, PointerType, WindowId,
+    PointerEventKind, PointerId, PointerType, SessionQualifiedInput, TouchPhase, WheelDelta,
+    WindowId,
 };
 use halcyon::core::event::{KeyboardAuthorityMode, RawButtonState, RawInputEvent};
 use halcyon::core::event_router::EventRouter;
@@ -28,7 +30,7 @@ use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::prelude::{Button, Flex, Label};
+use halcyon::prelude::{Button, Flex, Label, ScrollArea};
 use halcyon::runtime::binding_registry::BindingRegistry;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::cell::{Cell, RefCell};
@@ -45,6 +47,8 @@ struct TouchButtonFixture {
     fusion: InputFusion,
     text: FontManagerTextEngine,
     bindings: BindingRegistry,
+    window: WindowId,
+    ticker: EngineTicker,
 }
 
 impl TouchButtonFixture {
@@ -63,17 +67,17 @@ impl TouchButtonFixture {
                 index as i16,
             )
         });
-        let mut text = FontManagerTextEngine::new();
-        {
-            let _layout = LayoutAuthorityGuard::enter();
-            let theme = Theme::dark();
-            LayoutContext::new(&mut tree, &mut text, &theme)
-                .layout_child(root, Constraints::tight(Size::new(320.0, 80.0)));
-            halcyon::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
-            halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
-            tree.compute_viewports(root);
-        }
-        Self {
+        Self::with_tree(tree, root, buttons, clicks, Size::new(320.0, 80.0))
+    }
+
+    fn with_tree(
+        tree: WidgetTree,
+        root: NodeId,
+        buttons: [NodeId; 2],
+        clicks: [Rc<Cell<usize>>; 2],
+        viewport: Size,
+    ) -> Self {
+        let mut fixture = Self {
             tree,
             root,
             buttons,
@@ -81,9 +85,28 @@ impl TouchButtonFixture {
             domain: InteractionDomainState::new(),
             router: EventRouter::new(),
             fusion: InputFusion::new(),
-            text,
+            text: FontManagerTextEngine::new(),
             bindings: BindingRegistry::new(),
-        }
+            window: WindowId::PRIMARY,
+            ticker: EngineTicker::new(Instant::now()),
+        };
+        fixture.layout(viewport);
+        fixture
+    }
+
+    fn layout(&mut self, viewport: Size) {
+        self.ticker.begin_frame();
+        let _layout = LayoutAuthorityGuard::enter();
+        let theme = Theme::dark();
+        let layout_root = self.tree.root().unwrap();
+        layout_tree(
+            &mut self.tree,
+            layout_root,
+            Constraints::tight(viewport),
+            &theme,
+            &mut self.text,
+            None,
+        );
     }
 
     fn center(&self, index: usize) -> Point {
@@ -96,27 +119,35 @@ impl TouchButtonFixture {
 
     fn input(&mut self, raw: RawInputEvent) -> Vec<halcyon::core::event::SessionQualifiedInput> {
         let mut events = Vec::new();
+        self.ingest(raw, &mut events);
+        self.fusion.flush_with_gesture_sessions(&mut events);
+        for event in &events {
+            self.deliver(event.clone());
+        }
+        events
+    }
+
+    fn ingest(&mut self, raw: RawInputEvent, events: &mut Vec<SessionQualifiedInput>) {
         self.fusion.process_raw_with_gesture_sessions(
             raw,
-            halcyon::core::event::InteractionDomainId::PRIMARY,
+            self.domain.focus_manager.interaction_domain_id(),
             &mut self.domain.gesture_registry,
             &self.tree,
             None,
-            &mut events,
+            events,
         );
-        self.fusion.flush_with_gesture_sessions(&mut events);
-        for event in &events {
-            self.router.route_session_input_event(
-                &mut self.tree,
-                event.clone(),
-                Some(self.root),
-                &mut self.text,
-                None,
-                &mut self.domain,
-                &mut self.bindings,
-            );
-        }
-        events
+    }
+
+    fn deliver(&mut self, event: SessionQualifiedInput) {
+        self.router.route_session_input_event(
+            &mut self.tree,
+            event,
+            Some(self.root),
+            &mut self.text,
+            None,
+            &mut self.domain,
+            &mut self.bindings,
+        );
     }
 
     fn touch(
@@ -126,7 +157,7 @@ impl TouchButtonFixture {
         pos: Point,
     ) -> Option<PointerId> {
         self.input(RawInputEvent::Touch {
-            window_id: WindowId::PRIMARY,
+            window_id: self.window,
             time: Instant::now(),
             contact_id,
             phase,
@@ -141,6 +172,920 @@ impl TouchButtonFixture {
             _ => None,
         })
     }
+}
+
+struct TouchScrollContent {
+    id: WidgetInternalId,
+    extent: Size,
+    children: Vec<RectF>,
+    requested_scroll_y: Option<f32>,
+}
+
+impl WidgetDowncast for TouchScrollContent {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for TouchScrollContent {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        assert_eq!(children.len(), self.children.len());
+        for (&child, &rect) in children.iter().zip(&self.children) {
+            cx.layout_child(
+                child,
+                Constraints::tight(Size::new(rect.width, rect.height)),
+            );
+            cx.set_child_rect(child, rect);
+        }
+        LayoutResult::new(constraints.constrain(self.extent), self.extent)
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn take_requested_scroll_y(&mut self) -> Option<f32> {
+        self.requested_scroll_y.take()
+    }
+}
+
+impl TouchButtonFixture {
+    fn scrollable(viewport: Size, extent: Size, horizontal: bool) -> (Self, NodeId) {
+        let mut tree = WidgetTree::new();
+        let screen = tree.create_root(
+            Box::new(TouchScrollContent {
+                id: WidgetInternalId::new(),
+                extent: viewport,
+                children: vec![RectF::new(0.0, 0.0, viewport.width, viewport.height)],
+                requested_scroll_y: None,
+            }),
+            None,
+            0,
+        );
+        let root = tree.add_child(
+            screen,
+            Box::new(ScrollArea::new_unwired().enable_horizontal_scrollbar(horizontal)),
+            None,
+            0,
+        );
+        let content = tree.add_child(
+            root,
+            Box::new(TouchScrollContent {
+                id: WidgetInternalId::new(),
+                extent,
+                children: vec![
+                    RectF::new(20.0, 40.0, 86.0, 24.0),
+                    RectF::new(120.0, 40.0, 86.0, 24.0),
+                ],
+                requested_scroll_y: None,
+            }),
+            None,
+            0,
+        );
+        tree.node_mut(root)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(content);
+        let clicks = std::array::from_fn(|_| Rc::new(Cell::new(0)));
+        let buttons = std::array::from_fn(|index| {
+            let clicks = clicks[index].clone();
+            tree.add_child(
+                content,
+                Box::new(Button::with_text("Tap").on_click(move || clicks.set(clicks.get() + 1))),
+                None,
+                1,
+            )
+        });
+        (
+            Self::with_tree(tree, root, buttons, clicks, viewport),
+            content,
+        )
+    }
+
+    fn push_content_child(
+        &mut self,
+        parent: NodeId,
+        rect: RectF,
+        widget: Box<dyn Widget>,
+    ) -> NodeId {
+        self.tree
+            .node_mut(parent)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<TouchScrollContent>()
+            .unwrap()
+            .children
+            .push(rect);
+        self.tree.add_child(parent, widget, None, 2)
+    }
+
+    fn add_nested_scroll(
+        &mut self,
+        content: NodeId,
+        viewport: Size,
+        extent: Size,
+        horizontal: bool,
+    ) -> NodeId {
+        let nested = self.push_content_child(
+            content,
+            RectF::new(110.0, 100.0, 180.0, 120.0),
+            Box::new(ScrollArea::new_unwired().enable_horizontal_scrollbar(horizontal)),
+        );
+        let child = self.tree.add_child(
+            nested,
+            Box::new(TouchScrollContent {
+                id: WidgetInternalId::new(),
+                extent,
+                children: Vec::new(),
+                requested_scroll_y: None,
+            }),
+            None,
+            0,
+        );
+        self.area_mut(nested).wire_content(child);
+        self.layout(viewport);
+        nested
+    }
+
+    fn area(&self, node: NodeId) -> &ScrollArea {
+        self.tree
+            .node(node)
+            .unwrap()
+            .widget()
+            .as_any()
+            .downcast_ref::<ScrollArea>()
+            .unwrap()
+    }
+
+    fn area_mut(&mut self, node: NodeId) -> &mut ScrollArea {
+        self.tree
+            .node_mut(node)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+    }
+
+    fn owner(&self, node: NodeId) -> TreeWidgetId {
+        self.tree.node(node).unwrap().id()
+    }
+
+    fn captured(&self, pointer: PointerId) -> Option<TreeWidgetId> {
+        self.domain.pointer_capture_manager.current_capture(pointer)
+    }
+
+    fn wheel(&mut self, pos: Point, delta: f32) {
+        self.input(RawInputEvent::PointerWheel {
+            window_id: self.window,
+            time: Instant::now(),
+            delta: WheelDelta::Pixels(0.0, delta),
+            position: pos,
+            device: PointerDevice::Mouse,
+        });
+    }
+
+    fn mouse_button(&mut self, state: RawButtonState, position: Point) {
+        self.input(RawInputEvent::PointerButton {
+            window_id: self.window,
+            time: Instant::now(),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            state,
+            position,
+        });
+    }
+
+    fn render(
+        &mut self,
+        dpr: f32,
+    ) -> (
+        halcyon::core::scene::SceneGraph,
+        Vec<halcyon::core::widget_tree::OverlayHitRegion>,
+    ) {
+        let (scene, hits) = halcyon::core::app::paint_tree(
+            &self.tree,
+            self.tree.root().unwrap(),
+            &Theme::dark(),
+            &mut self.text,
+            &IconRegistry::new(&[]),
+            0,
+            &Timeline::new(),
+            &InterpolatedVisualRects::default(),
+            dpr,
+            None,
+            &mut Vec::new(),
+            None,
+            self.domain.focus_manager.focused(),
+            self.domain.keyboard_mode,
+        );
+        self.tree.set_overlay_hit_regions(hits.clone());
+        (scene, hits)
+    }
+}
+
+fn has_scroll_node(nodes: &[SceneNode], offset: (f32, f32)) -> bool {
+    nodes.iter().any(|node| match node {
+        SceneNode::Scroll(scroll) => {
+            scroll.offset == offset || has_scroll_node(&scroll.children, offset)
+        }
+        SceneNode::Clip(clip) => has_scroll_node(&clip.children, offset),
+        _ => false,
+    })
+}
+
+#[test]
+fn touch_scroll_threshold_and_incremental_delta() {
+    for (width, dpr) in [(320.0, 2.0), (390.0, 3.0), (900.0, 1.0)] {
+        let (mut f, _) =
+            TouchButtonFixture::scrollable(Size::new(width, 170.0), Size::new(width, 800.0), false);
+        let root = f.root;
+        let owner = f.owner(root);
+        let start = Point::new(200.0, 88.0);
+        let pointer = f.touch(9, TouchPhase::Started, start).unwrap();
+        f.touch(9, TouchPhase::Moved, Point::new(200.0, 84.01));
+        assert_eq!(f.captured(pointer), None);
+        assert_eq!(f.area(root).visual_scroll_y(), 0.0);
+        f.tree.node_mut(root).unwrap().dirty_paint = false;
+        f.touch(9, TouchPhase::Moved, Point::new(200.0, 84.0));
+        assert_eq!(f.captured(pointer), Some(owner));
+        assert_eq!(f.domain.scroll_capture_owner, Some(owner));
+        assert!(f.domain.gesture_registry.is_committed(pointer));
+        assert_eq!(f.area(root).visual_scroll_y(), 4.0);
+        assert!(f.tree.node(root).unwrap().dirty_paint);
+        assert!(has_scroll_node(&f.render(dpr).0.root, (0.0, 4.0)));
+        f.tree.node_mut(root).unwrap().dirty_paint = false;
+        f.touch(9, TouchPhase::Moved, Point::new(200.0, 84.0));
+        assert!(!f.tree.node(root).unwrap().dirty_paint);
+        f.touch(9, TouchPhase::Moved, Point::new(200.0, 72.0));
+        assert_eq!(f.area(root).visual_scroll_y(), 16.0);
+        f.touch(9, TouchPhase::Moved, Point::new(200.0, -1000.0));
+        let max = f.area(root).scroll_container().unwrap().max_scroll().1;
+        assert_eq!(f.area(root).visual_scroll_y(), max);
+        f.touch(9, TouchPhase::Moved, Point::new(200.0, -999.0));
+        assert_eq!(f.area(root).visual_scroll_y(), max - 1.0);
+        f.touch(9, TouchPhase::Ended, Point::new(200.0, -996.0));
+        assert_eq!(f.area(root).visual_scroll_y(), max - 4.0);
+        assert_eq!(f.captured(pointer), None);
+        assert_eq!(f.domain.scroll_capture_owner, None);
+    }
+}
+
+#[test]
+fn touch_scroll_button_handoff_armed_and_disarmed() {
+    for disarm_first in [false, true] {
+        let (mut f, _) =
+            TouchButtonFixture::scrollable(Size::new(320.0, 170.0), Size::new(320.0, 800.0), false);
+        let root = f.root;
+        let owner = f.owner(root);
+        let button = f.buttons[0];
+        let button_owner = f.owner(button);
+        let center = f.center(0);
+        let start = if disarm_first {
+            Point::new(center.x, 41.0)
+        } else {
+            center
+        };
+        let pointer = f.touch(7, TouchPhase::Started, start).unwrap();
+        let session = f.domain.gesture_registry.session_id(pointer).unwrap();
+        assert_eq!(f.captured(pointer), Some(button_owner));
+        if disarm_first {
+            f.touch(7, TouchPhase::Moved, Point::new(start.x, start.y - 2.0));
+            assert_eq!(f.captured(pointer), Some(button_owner));
+        }
+        assert!(
+            f.tree
+                .node(button)
+                .unwrap()
+                .widget()
+                .has_unfinished_touch_press(pointer)
+        );
+        f.tree.node_mut(button).unwrap().dirty_paint = false;
+        let end = Point::new(start.x, start.y - 4.0);
+        f.touch(7, TouchPhase::Moved, end);
+        assert_eq!(f.captured(pointer), Some(owner));
+        assert_eq!(f.domain.gesture_registry.session_id(pointer), Some(session));
+        let committed = f
+            .domain
+            .gesture_registry
+            .committed_candidate(pointer)
+            .unwrap();
+        assert_eq!(
+            (committed.widget_id, committed.kind),
+            (owner, GestureKind::Scroll)
+        );
+        assert!(
+            !f.tree
+                .node(button)
+                .unwrap()
+                .widget()
+                .has_unfinished_touch_press(pointer)
+        );
+        assert!(f.tree.node(button).unwrap().dirty_paint);
+        assert_eq!(f.area(root).visual_scroll_y(), 4.0);
+        f.touch(7, TouchPhase::Ended, end);
+        assert_eq!(f.clicks[0].get(), 0);
+        let tapped = Point::new(center.x, center.y - 4.0);
+        f.touch(7, TouchPhase::Started, tapped);
+        f.touch(7, TouchPhase::Ended, tapped);
+        assert_eq!(f.clicks[0].get(), 1);
+    }
+}
+
+#[derive(Default)]
+struct TouchDragTrace {
+    moves: Cell<usize>,
+    commits: Cell<usize>,
+    cancels: Cell<usize>,
+    releases: Cell<usize>,
+}
+
+struct TouchDragProbe {
+    id: WidgetInternalId,
+    trace: Rc<TouchDragTrace>,
+    capture_on_down: bool,
+    request_drag: bool,
+}
+
+impl WidgetDowncast for TouchDragProbe {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for TouchDragProbe {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        let size = constraints.constrain(Size::new(60.0, 50.0));
+        for &child in children {
+            cx.layout_child(child, Constraints::tight(size));
+            cx.set_child_rect(child, RectF::new(0.0, 0.0, size.width, size.height));
+        }
+        LayoutResult::fit(size)
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+    fn hit_testable(&self) -> bool {
+        true
+    }
+    fn accepts_touch_pointer_input(&self) -> bool {
+        true
+    }
+    fn gesture_surface(&self) -> &'static [GestureKind] {
+        &[GestureKind::Drag]
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        let Event::Pointer(pointer) = event else {
+            return false;
+        };
+        match pointer.kind {
+            PointerEventKind::Down if phase == EventPhase::Target && self.capture_on_down => {
+                cx.capture_pointer(PointerButton::Primary)
+            }
+            PointerEventKind::Move | PointerEventKind::DragStart => {
+                self.trace.moves.set(self.trace.moves.get() + 1);
+                if self.request_drag {
+                    cx.request_gesture_commit();
+                }
+            }
+            PointerEventKind::Up if phase == EventPhase::Target => {
+                self.trace.releases.set(self.trace.releases.get() + 1)
+            }
+            _ => (),
+        }
+        false
+    }
+
+    fn on_gesture_commit(&mut self, cx: &mut EventContext, kind: GestureKind) {
+        assert_eq!(kind, GestureKind::Drag);
+        assert!(cx.has_pointer_capture());
+        self.trace.commits.set(self.trace.commits.get() + 1);
+    }
+
+    fn on_gesture_cancel(&mut self, _cx: &mut EventContext, _kind: GestureKind) {
+        self.trace.cancels.set(self.trace.cancels.get() + 1);
+    }
+}
+
+#[test]
+fn positioned_consumer_absolute_button_capture_excludes_ancestor_motion() {
+    let viewport = Size::new(320.0, 170.0);
+    let (mut f, content) = TouchButtonFixture::scrollable(viewport, Size::new(320.0, 800.0), false);
+    let trace = Rc::new(TouchDragTrace::default());
+    let ancestor = f.push_content_child(
+        content,
+        RectF::new(220.0, 55.0, 70.0, 55.0),
+        Box::new(TouchDragProbe {
+            id: WidgetInternalId::new(),
+            trace: trace.clone(),
+            capture_on_down: false,
+            request_drag: true,
+        }),
+    );
+    let clicks = Rc::new(Cell::new(0));
+    let click_count = clicks.clone();
+    let button = f.tree.add_child(
+        ancestor,
+        Box::new(Button::with_text("Tap").on_click(move || click_count.set(click_count.get() + 1))),
+        None,
+        0,
+    );
+    f.layout(viewport);
+    let down = Point::new(235.0, 80.0);
+    let end = Point::new(243.0, 80.0);
+    f.mouse_button(RawButtonState::Pressed, down);
+    assert_eq!(f.captured(PointerId::MOUSE), Some(f.owner(button)));
+    assert!(
+        f.domain
+            .gesture_registry
+            .candidates(PointerId::MOUSE)
+            .iter()
+            .any(|candidate| candidate.widget_id == f.owner(ancestor))
+    );
+    let events = f.input(RawInputEvent::PointerMoved {
+        window_id: f.window,
+        time: Instant::now(),
+        device: PointerDevice::Mouse,
+        position: end,
+        delta: (8.0, 0.0),
+    });
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event.event(), FusedInputEvent::DragStart { .. }))
+    );
+    assert_eq!(
+        trace.moves.get(),
+        0,
+        "captured DragStart/Move cannot reach the ancestor"
+    );
+    assert!(!f.domain.gesture_registry.is_committed(PointerId::MOUSE));
+    assert_eq!((trace.commits.get(), trace.cancels.get()), (0, 0));
+    assert_eq!(f.captured(PointerId::MOUSE), Some(f.owner(button)));
+    f.mouse_button(RawButtonState::Released, end);
+    assert_eq!(clicks.get(), 1);
+    assert_eq!(f.captured(PointerId::MOUSE), None);
+}
+
+#[test]
+fn touch_scroll_capture_refusal_preserves_source() {
+    let viewport = Size::new(320.0, 170.0);
+    let (mut f, content) = TouchButtonFixture::scrollable(viewport, Size::new(320.0, 900.0), false);
+    let trace = Rc::new(TouchDragTrace::default());
+    let probe = f.push_content_child(
+        content,
+        RectF::new(220.0, 55.0, 70.0, 55.0),
+        Box::new(TouchDragProbe {
+            id: WidgetInternalId::new(),
+            trace: trace.clone(),
+            capture_on_down: true,
+            request_drag: false,
+        }),
+    );
+    f.layout(viewport);
+    let pointer = f
+        .touch(6, TouchPhase::Started, Point::new(245.0, 85.0))
+        .unwrap();
+    let source_owner = f.owner(probe);
+    assert_eq!(f.captured(pointer), Some(source_owner));
+    let session = f.domain.gesture_registry.session_id(pointer);
+    assert_eq!(f.domain.gesture_registry.candidates(pointer).len(), 2);
+    f.touch(6, TouchPhase::Moved, Point::new(245.0, 74.0));
+    assert_eq!(f.captured(pointer), Some(source_owner));
+    assert_eq!(f.domain.gesture_registry.session_id(pointer), session);
+    assert!(
+        f.domain
+            .gesture_registry
+            .committed_candidate(pointer)
+            .is_none()
+    );
+    assert_eq!(f.domain.gesture_registry.candidates(pointer).len(), 2);
+    assert!(
+        f.domain
+            .gesture_registry
+            .take_commit_requests(pointer)
+            .is_empty()
+    );
+    assert_eq!(
+        (trace.moves.get(), trace.commits.get(), trace.cancels.get()),
+        (1, 0, 0)
+    );
+    assert_eq!(f.area(f.root).visual_scroll_y(), 0.0);
+    f.touch(6, TouchPhase::Ended, Point::new(245.0, 74.0));
+    assert_eq!(trace.releases.get(), 1);
+    assert_eq!(f.captured(pointer), None);
+}
+
+#[test]
+fn touch_scroll_pending_non_scroll_wins_and_is_not_replaced() {
+    for capture_on_down in [false, true] {
+        let viewport = Size::new(320.0, 170.0);
+        let (mut f, content) =
+            TouchButtonFixture::scrollable(viewport, Size::new(320.0, 900.0), false);
+        let trace = Rc::new(TouchDragTrace::default());
+        let probe = f.push_content_child(
+            content,
+            RectF::new(220.0, 55.0, 70.0, 55.0),
+            Box::new(TouchDragProbe {
+                id: WidgetInternalId::new(),
+                trace: trace.clone(),
+                capture_on_down,
+                request_drag: true,
+            }),
+        );
+        f.layout(viewport);
+        let pointer = f
+            .touch(6, TouchPhase::Started, Point::new(245.0, 85.0))
+            .unwrap();
+        assert_eq!(f.captured(pointer), capture_on_down.then(|| f.owner(probe)));
+        assert_eq!(f.domain.gesture_registry.candidates(pointer).len(), 2);
+        f.touch(6, TouchPhase::Moved, Point::new(245.0, 74.0));
+        let winner = *f
+            .domain
+            .gesture_registry
+            .committed_candidate(pointer)
+            .unwrap();
+        assert_eq!(
+            (winner.widget_id, winner.kind),
+            (f.owner(probe), GestureKind::Drag)
+        );
+        assert_eq!(f.captured(pointer), Some(winner.widget_id));
+        f.touch(6, TouchPhase::Moved, Point::new(245.0, 67.0));
+        assert_eq!(
+            f.domain
+                .gesture_registry
+                .committed_candidate(pointer)
+                .unwrap()
+                .candidate_id,
+            winner.candidate_id
+        );
+        assert_eq!((trace.commits.get(), trace.cancels.get()), (1, 0));
+        assert_eq!(f.area(f.root).visual_scroll_y(), 0.0);
+        f.touch(6, TouchPhase::Ended, Point::new(245.0, 60.0));
+        assert_eq!(trace.releases.get(), 1);
+    }
+}
+
+#[test]
+fn touch_scroll_nested_axis_and_exclusive_bounds() {
+    let viewport = Size::new(390.0, 300.0);
+    let (mut f, content) = TouchButtonFixture::scrollable(viewport, Size::new(640.0, 980.0), true);
+    let root = f.root;
+    let nested = f.add_nested_scroll(content, viewport, Size::new(180.0, 480.0), false);
+    let start = Point::new(180.0, 150.0);
+    let pointer = f.touch(12, TouchPhase::Started, start).unwrap();
+    f.touch(12, TouchPhase::Moved, Point::new(184.0, 154.0));
+    assert_eq!(
+        f.captured(pointer),
+        Some(f.owner(nested)),
+        "vertical tie and deepest positive range at the top bound"
+    );
+    assert_eq!(f.area(nested).visual_scroll_y(), 0.0);
+    f.touch(12, TouchPhase::Moved, Point::new(204.0, 154.0));
+    assert_eq!(
+        f.area(nested).visual_scroll_y(),
+        0.0,
+        "axis remains vertical"
+    );
+    f.touch(12, TouchPhase::Moved, Point::new(204.0, 150.0));
+    assert_eq!(
+        f.area(nested).visual_scroll_y(),
+        4.0,
+        "reverse immediately from the bound"
+    );
+    assert_eq!(f.area(root).scroll_offset(), Some((0.0, 0.0)));
+    f.touch(12, TouchPhase::Ended, Point::new(204.0, 150.0));
+
+    let pointer = f.touch(13, TouchPhase::Started, start).unwrap();
+    f.touch(13, TouchPhase::Moved, Point::new(174.0, 151.0));
+    assert_eq!(
+        f.captured(pointer),
+        Some(f.owner(root)),
+        "inner supports no horizontal scroll"
+    );
+    assert_eq!(f.area(root).scroll_offset(), Some((6.0, 0.0)));
+    f.touch(13, TouchPhase::Ended, Point::new(174.0, 151.0));
+
+    let inner_content = f.area(nested).content();
+    f.tree
+        .node_mut(inner_content)
+        .unwrap()
+        .widget_mut()
+        .as_any_mut()
+        .downcast_mut::<TouchScrollContent>()
+        .unwrap()
+        .extent
+        .height = 100.0;
+    f.tree.mark_layout_dirty(inner_content);
+    f.layout(viewport);
+    let pointer = f.touch(14, TouchPhase::Started, start).unwrap();
+    f.touch(14, TouchPhase::Moved, Point::new(180.0, 145.0));
+    assert_eq!(
+        f.captured(pointer),
+        Some(f.owner(root)),
+        "zero range excludes the inner owner"
+    );
+    assert_eq!(f.area(root).scroll_offset(), Some((6.0, 5.0)));
+    f.touch(14, TouchPhase::Ended, Point::new(180.0, 145.0));
+}
+
+#[test]
+fn touch_scroll_contact_lifecycle_isolation() {
+    let (mut f, _) =
+        TouchButtonFixture::scrollable(Size::new(320.0, 170.0), Size::new(320.0, 800.0), false);
+    let owner = f.owner(f.root);
+    let start = Point::new(245.0, 90.0);
+    let pointer = f.touch(20, TouchPhase::Started, start).unwrap();
+    f.touch(20, TouchPhase::Moved, Point::new(245.0, 80.0));
+    let later = f.touch(21, TouchPhase::Started, start).unwrap();
+    f.touch(21, TouchPhase::Moved, Point::new(245.0, 60.0));
+    assert_eq!(f.captured(later), None);
+    f.touch(21, TouchPhase::Cancelled, start);
+    assert_eq!(f.captured(pointer), Some(owner));
+    assert_eq!(f.area(f.root).target_scroll_y(), 10.0);
+
+    let button = f.center(0);
+    let tap = Point::new(button.x, button.y - 10.0);
+    f.touch(22, TouchPhase::Started, tap);
+    f.touch(22, TouchPhase::Ended, tap);
+    assert_eq!(f.clicks[0].get(), 1);
+
+    let later = f.touch(23, TouchPhase::Started, start).unwrap();
+    f.touch(20, TouchPhase::Ended, Point::new(245.0, 80.0));
+    f.touch(23, TouchPhase::Moved, Point::new(245.0, 60.0));
+    assert_eq!(
+        f.captured(later),
+        None,
+        "a later contact never gains eligibility"
+    );
+    f.touch(23, TouchPhase::Ended, start);
+    let fresh = f.touch(24, TouchPhase::Started, start).unwrap();
+    f.touch(24, TouchPhase::Moved, Point::new(245.0, 80.0));
+    assert_eq!(f.captured(fresh), Some(owner));
+    f.input(RawInputEvent::FocusChanged {
+        window_id: f.window,
+        time: Instant::now(),
+        focused: false,
+    });
+    assert_eq!(f.captured(fresh), None);
+    assert_eq!(
+        f.area(f.root).target_scroll_y(),
+        10.0,
+        "focus loss rolls back the matching live pan"
+    );
+}
+
+#[test]
+fn touch_scroll_batched_terminal_order() {
+    let (mut f, _) =
+        TouchButtonFixture::scrollable(Size::new(320.0, 170.0), Size::new(320.0, 800.0), false);
+    let mut events = Vec::new();
+    for (phase, y) in [
+        (TouchPhase::Started, 90.0),
+        (TouchPhase::Moved, 80.0),
+        (TouchPhase::Ended, 70.0),
+    ] {
+        f.ingest(
+            RawInputEvent::Touch {
+                window_id: f.window,
+                time: Instant::now(),
+                contact_id: 0,
+                phase,
+                pos: Point::new(240.0, y),
+            },
+            &mut events,
+        );
+    }
+    let pointer = events[0].touch_motion().unwrap().press.pointer;
+    f.deliver(events[0].clone());
+    f.deliver(events[1].clone());
+    assert_eq!(f.captured(pointer), Some(f.owner(f.root)));
+    assert_eq!(f.area(f.root).visual_scroll_y(), 10.0);
+    f.deliver(events[2].clone());
+    assert_eq!(f.area(f.root).visual_scroll_y(), 20.0);
+    assert_eq!(f.captured(pointer), None);
+
+    let next = f
+        .touch(0, TouchPhase::Started, Point::new(240.0, 90.0))
+        .unwrap();
+    assert_ne!(next, pointer);
+    f.deliver(events[2].clone());
+    assert!(f.domain.gesture_registry.has_session(next));
+    f.touch(0, TouchPhase::Ended, Point::new(240.0, 65.0));
+    assert_eq!(
+        f.area(f.root).visual_scroll_y(),
+        20.0,
+        "Up alone cannot recognize a pan"
+    );
+}
+
+#[test]
+fn touch_scroll_cancel_restores_current_geometry_clamp() {
+    let viewport = Size::new(320.0, 170.0);
+    let (mut f, content) = TouchButtonFixture::scrollable(viewport, Size::new(320.0, 800.0), false);
+    let root = f.root;
+    f.area_mut(root).jump_to_y(80.0);
+    let start = Point::new(240.0, 90.0);
+    f.touch(11, TouchPhase::Started, start);
+    f.touch(11, TouchPhase::Moved, Point::new(240.0, 70.0));
+    assert_eq!(f.area(root).visual_scroll_y(), 100.0);
+    f.tree
+        .node_mut(content)
+        .unwrap()
+        .widget_mut()
+        .as_any_mut()
+        .downcast_mut::<TouchScrollContent>()
+        .unwrap()
+        .extent
+        .height = 195.0;
+    f.tree.mark_layout_dirty(content);
+    f.layout(viewport);
+    assert_eq!(f.area(root).content_extent_height(), 195.0);
+    let max = f.area(root).scroll_container().unwrap().max_scroll().1;
+    assert_eq!(max, 25.0);
+    f.touch(11, TouchPhase::Moved, Point::new(240.0, 82.0));
+    assert_eq!(f.area(root).visual_scroll_y(), 13.0);
+    f.touch(11, TouchPhase::Cancelled, start);
+    assert_eq!(f.area(root).visual_scroll_y(), max);
+    assert_eq!(f.area(root).content_extent_height(), 195.0);
+    assert_eq!(f.domain.scroll_capture_owner, None);
+    f.touch(12, TouchPhase::Started, start);
+    f.touch(12, TouchPhase::Moved, Point::new(240.0, 94.0));
+    f.touch(12, TouchPhase::Ended, Point::new(240.0, 100.0));
+    assert_eq!(f.area(root).visual_scroll_y(), max - 10.0);
+}
+
+#[test]
+fn touch_scroll_preserves_current_user_authority() {
+    use halcyon::core::event::{InteractionDomains, ScrollAlign};
+
+    let viewport = Size::new(390.0, 300.0);
+    let extent = Size::new(390.0, 800.0);
+    let (mut f, content) = TouchButtonFixture::scrollable(viewport, extent, false);
+    let root = f.root;
+    let nested = f.add_nested_scroll(content, viewport, Size::new(180.0, 520.0), false);
+    let initial_focus = f.owner(f.buttons[0]);
+    f.router
+        .request_focus_for_widget(&mut f.tree, initial_focus, &mut f.domain);
+    let start = Point::new(305.0, 85.0);
+    f.wheel(start, -25.0);
+    assert_eq!(f.domain.scroll_capture_owner, Some(f.owner(root)));
+    f.area_mut(root).scroll_to_y(210.0);
+    assert_eq!(f.area(root).target_scroll_y(), 210.0);
+    assert_eq!(f.area(root).visual_scroll_y(), 0.0);
+
+    let pointer = f.touch(1, TouchPhase::Started, start).unwrap();
+    assert_eq!(
+        f.domain.scroll_capture_owner, None,
+        "first touch terminates wheel-only authority"
+    );
+    f.touch(1, TouchPhase::Moved, Point::new(305.0, 75.0));
+    assert_eq!(f.captured(pointer), Some(f.owner(root)));
+    assert_eq!(f.area(root).target_scroll_y(), 10.0);
+    assert_eq!(
+        f.area(root).visual_scroll_y(),
+        10.0,
+        "use the visible baseline instead of the smoothing target"
+    );
+
+    let nested_point = Point::new(180.0, 130.0);
+    f.wheel(start, -50.0);
+    f.wheel(nested_point, -50.0);
+    f.area_mut(root).scroll_to_y(180.0);
+    f.area_mut(nested).jump_to_y(100.0);
+    let reveal = RectF::new(0.0, 400.0, 10.0, 5.0);
+    f.area_mut(root)
+        .resolve_reveal_rect(reveal, ScrollAlign::Nearest);
+    f.area_mut(nested)
+        .resolve_reveal_rect(reveal, ScrollAlign::Nearest);
+    let other_button = f.center(1);
+    let click = Point::new(other_button.x, other_button.y - 10.0);
+    f.mouse_button(RawButtonState::Pressed, click);
+    f.mouse_button(RawButtonState::Released, click);
+    assert_eq!(f.clicks[1].get(), 1);
+    assert_eq!(
+        f.domain.focus_manager.focused(),
+        Some(f.owner(f.buttons[1]))
+    );
+    assert!(
+        f.router.take_pending_focus_reveal().is_none(),
+        "focus changes do not enqueue competing reveal"
+    );
+    assert_eq!(
+        f.domain.scroll_capture_owner,
+        Some(f.owner(root)),
+        "unrelated mouse Down/Up cannot clear the pan"
+    );
+    assert_eq!(f.area(root).target_scroll_y(), 10.0);
+    assert_eq!(f.area(nested).target_scroll_y(), 0.0);
+
+    let (mut independent, _) = TouchButtonFixture::scrollable(viewport, extent, false);
+    let mut domains = InteractionDomains::new();
+    independent.window = WindowId(2);
+    let domain = domains.register_window(independent.window);
+    independent.domain = std::mem::take(domains.state_mut(domain).unwrap());
+    let other_root = independent.root;
+    independent.wheel(start, -50.0);
+    assert!(independent.area(other_root).target_scroll_y() > 0.0);
+    assert_eq!(f.area(root).target_scroll_y(), 10.0);
+
+    f.tree
+        .node_mut(content)
+        .unwrap()
+        .widget_mut()
+        .as_any_mut()
+        .downcast_mut::<TouchScrollContent>()
+        .unwrap()
+        .requested_scroll_y = Some(300.0);
+    f.touch(1, TouchPhase::Ended, Point::new(305.0, 75.0));
+    halcyon::core::app::post_layout_resolve_scroll_anchors(&mut f.tree);
+    assert_eq!(f.domain.scroll_capture_owner, None);
+    assert_eq!(
+        f.area(root).target_scroll_y(),
+        10.0,
+        "no rejected intent replay"
+    );
+    assert_eq!(f.area(nested).target_scroll_y(), 0.0);
+    f.wheel(start, -20.0);
+    assert!(f.area(root).target_scroll_y() > 10.0);
+}
+
+#[test]
+fn touch_scroll_scrollbar_hit_admission() {
+    let (mut f, _) =
+        TouchButtonFixture::scrollable(Size::new(320.0, 170.0), Size::new(320.0, 800.0), false);
+    let root = f.root;
+    let owner = f.owner(root);
+    for y in [7.0, 110.0] {
+        f.area_mut(root).jump_to_y(0.0);
+        let (_, hits) = f.render(2.0);
+        let start = Point::new(317.0, y);
+        assert!(
+            hits.iter()
+                .any(|hit| hit.widget_id == owner && hit.abs_rect.contains(start))
+        );
+        assert_eq!(f.tree.hit_test(start.x, start.y).unwrap().widget_id, owner);
+        let pointer = f.touch(2, TouchPhase::Started, start).unwrap();
+        assert_eq!(
+            f.captured(pointer),
+            None,
+            "ordinary scrollbar Down stays mouse-only"
+        );
+        assert_eq!(f.area(root).target_scroll_y(), 0.0);
+        f.touch(2, TouchPhase::Moved, Point::new(start.x, start.y - 6.0));
+        assert_eq!(f.captured(pointer), Some(owner));
+        assert_eq!(
+            f.area(root).visual_scroll_y(),
+            6.0,
+            "content pan, not thumb travel"
+        );
+        f.touch(2, TouchPhase::Ended, Point::new(start.x, start.y - 6.0));
+    }
+
+    f.area_mut(root).jump_to_y(0.0);
+    f.render(2.0);
+    let thumb = Point::new(317.0, 7.0);
+    f.mouse_button(RawButtonState::Pressed, thumb);
+    assert_eq!(f.captured(PointerId::MOUSE), Some(owner));
+    f.input(RawInputEvent::PointerMoved {
+        window_id: f.window,
+        time: Instant::now(),
+        device: PointerDevice::Mouse,
+        position: Point::new(317.0, 24.0),
+        delta: (0.0, 17.0),
+    });
+    assert!(
+        f.area(root).target_scroll_y() > 17.0,
+        "mouse thumb travel retains the scroll ratio"
+    );
+    f.mouse_button(RawButtonState::Released, Point::new(317.0, 24.0));
+    assert_eq!(f.captured(PointerId::MOUSE), None);
 }
 
 #[test]

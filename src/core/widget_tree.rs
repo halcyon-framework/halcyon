@@ -629,6 +629,7 @@ pub struct WidgetTree {
     /// Populated during node insertion by concrete type check (downcast to ScrollArea).
     /// Used by post_layout_resolve_scroll_anchors() to iterate only ScrollArea nodes.
     scroll_anchor_nodes: Vec<NodeId>,
+    scroll_intent_admission: crate::core::event::ScrollIntentAdmission,
     /// SPEC-HAL-266A: Typed index of admitted custom-render participants.
     /// Maintained only by tree topology mutations; never rediscovered per frame.
     custom_render_participant_nodes: Vec<NodeId>,
@@ -1312,6 +1313,7 @@ impl WidgetTree {
             pending_relative_pointer_semantic_cancels: Vec::new(),
             pending_node_removals: Vec::new(),
             scroll_anchor_nodes: Vec::new(),
+            scroll_intent_admission: Default::default(),
             custom_render_participant_nodes: Vec::new(),
             aligned_order_book_nodes: Vec::new(),
             input_projections: HashMap::new(),
@@ -1452,6 +1454,7 @@ impl WidgetTree {
         // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
+            self.bind_scroll_area_intent_admission(node_id);
         }
         if is_custom_render_participant {
             self.custom_render_participant_nodes.push(node_id);
@@ -1538,6 +1541,7 @@ impl WidgetTree {
         // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
+            self.bind_scroll_area_intent_admission(node_id);
         }
         if is_custom_render_participant {
             self.custom_render_participant_nodes.push(node_id);
@@ -2415,6 +2419,55 @@ impl WidgetTree {
     /// Order is deterministic (insertion order).
     pub fn scroll_anchor_nodes(&self) -> &[NodeId] {
         &self.scroll_anchor_nodes
+    }
+
+    pub(crate) fn bind_scroll_intent_admission(
+        &mut self,
+        admission: crate::core::event::ScrollIntentAdmission,
+    ) {
+        if self.scroll_intent_admission.same_domain(&admission) {
+            return;
+        }
+        self.scroll_intent_admission = admission;
+        for &node_id in &self.scroll_anchor_nodes {
+            if let Some(node) = self.nodes[node_id.0].as_mut()
+                && let Some(area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
+            {
+                area.bind_scroll_intent_admission(self.scroll_intent_admission.clone());
+            }
+        }
+    }
+
+    fn bind_scroll_area_intent_admission(&mut self, node_id: NodeId) {
+        let admission = self.scroll_intent_admission.clone();
+        if let Some(node) = self.node_mut(node_id)
+            && let Some(area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
+        {
+            area.bind_scroll_intent_admission(admission);
+        }
+    }
+
+    /// Retire requests made while this domain's touch pan owned scrolling.
+    /// A terminal can follow a keyboard or content request in the same input batch.
+    pub(crate) fn discard_pending_scroll_intents(&mut self) {
+        for index in 0..self.scroll_anchor_nodes.len() {
+            let area = self.scroll_anchor_nodes[index];
+            let content = self
+                .node(area)
+                .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
+                .and_then(ScrollArea::sealed_wired_content);
+            if let Some(content) = content.and_then(|id| self.node_mut(id)) {
+                if let Some(list) = content
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::widgets::list::List>()
+                {
+                    list.take_requested_scroll_y();
+                } else {
+                    content.widget.take_requested_scroll_y();
+                }
+            }
+        }
     }
 
     fn nearest_scroll_area_ancestor(&self, node_id: NodeId) -> Option<NodeId> {
@@ -3838,6 +3891,7 @@ impl WidgetTree {
             .retain(|&registered| registered != node_id);
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
+            self.bind_scroll_area_intent_admission(node_id);
         }
         self.authority_registry.unregister(node_id);
         if let Some((_, type_id)) = self

@@ -12,7 +12,7 @@ use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PhysicalPressState {
@@ -40,6 +40,48 @@ pub(crate) struct PhysicalGesturePress {
     delivered: Cell<u64>,
 }
 
+/// Identity of one native touch press admitted to the interaction domain (HAL-396).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TouchPressIdentity {
+    pub pointer: PointerId,
+    pub session: GestureSessionId,
+    pub window: WindowId,
+    pub domain: InteractionDomainId,
+}
+
+impl PhysicalGesturePress {
+    pub(crate) fn touch_identity(&self) -> TouchPressIdentity {
+        debug_assert_eq!(self.pointer_type, PointerType::Touch);
+        TouchPressIdentity {
+            pointer: self.pointer,
+            session: self.session,
+            window: self.window,
+            domain: self.domain,
+        }
+    }
+}
+
+/// Window-logical positions for one ordered native touch sample (HAL-396 §2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QualifiedTouchMotion {
+    pub press: TouchPressIdentity,
+    pub native_contact: u64,
+    pub origin: Point,
+    pub previous: Point,
+    pub position: Point,
+    pub first_contact: bool,
+}
+
+/// Motion delivered to the winning Scroll candidate. The first sample's delta
+/// is measured from Down. Subsequent samples, including release, are incremental.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TouchScrollMotion {
+    pub press: TouchPressIdentity,
+    pub axis: GestureAxis,
+    pub delta: Point,
+    pub is_release: bool,
+}
+
 /// Immutable normalized input with registry-minted physical press provenance.
 /// Cloning preserves the payload and seal; it never reserves another press.
 #[derive(Debug, Clone)]
@@ -48,11 +90,17 @@ pub struct SessionQualifiedInput {
     pub(crate) press: Option<Rc<PhysicalGesturePress>>,
     ordinal: u64,
     registered_global_shortcut: Option<ShortcutId>,
+    touch_motion: Option<QualifiedTouchMotion>,
 }
 
 impl SessionQualifiedInput {
     pub fn event(&self) -> &FusedInputEvent {
         &self.event
+    }
+
+    /// Motion facts from this envelope's original ingress sample.
+    pub fn touch_motion(&self) -> Option<QualifiedTouchMotion> {
+        self.touch_motion
     }
 
     pub(crate) fn emitted(event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>) -> Self {
@@ -70,7 +118,18 @@ impl SessionQualifiedInput {
             press,
             ordinal,
             registered_global_shortcut: None,
+            touch_motion: None,
         }
+    }
+
+    pub(crate) fn emitted_touch(
+        event: FusedInputEvent,
+        press: Option<Rc<PhysicalGesturePress>>,
+        motion: Option<QualifiedTouchMotion>,
+    ) -> Self {
+        let mut input = Self::emitted(event, press);
+        input.touch_motion = motion;
+        input
     }
 
     pub(crate) fn emitted_key(
@@ -1533,10 +1592,11 @@ pub struct PointerCaptureManager {
 }
 
 /// SPEC-HAL-079: Internal capture entry storing widget and mode.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct CaptureEntry {
     widget_id: TreeWidgetId,
     mode: CaptureMode,
+    touch_press: Option<(TouchPressIdentity, WidgetMountToken)>,
 }
 
 impl PointerCaptureManager {
@@ -1588,8 +1648,14 @@ impl PointerCaptureManager {
         }
 
         // INV-PC1: Explicit capture granted
-        self.captures
-            .insert(pointer_id, CaptureEntry { widget_id, mode });
+        self.captures.insert(
+            pointer_id,
+            CaptureEntry {
+                widget_id,
+                mode,
+                touch_press: None,
+            },
+        );
         tracing::debug!(
             "SPEC-HAL-128: Widget {:?} captured pointer {:?} (mode={:?})",
             widget_id.0,
@@ -1597,6 +1663,56 @@ impl PointerCaptureManager {
             mode
         );
         Ok(())
+    }
+
+    pub(crate) fn qualify_touch_capture(
+        &mut self,
+        press: TouchPressIdentity,
+        mount: WidgetMountToken,
+    ) {
+        if let Some(entry) = self.captures.get_mut(&press.pointer)
+            && entry.widget_id == mount.owner()
+        {
+            entry.touch_press = Some((press, mount));
+        }
+    }
+
+    pub(crate) fn owns_touch_press(
+        &self,
+        press: TouchPressIdentity,
+        mount: &WidgetMountToken,
+    ) -> bool {
+        self.captures.get(&press.pointer).is_some_and(|entry| {
+            entry.widget_id == mount.owner()
+                && entry.mode == CaptureMode::Hard
+                && entry
+                    .touch_press
+                    .as_ref()
+                    .is_some_and(|(identity, former_mount)| {
+                        *identity == press && former_mount == mount && former_mount.is_live()
+                    })
+        })
+    }
+
+    /// HAL-396 §5: publish a previously validated touch-scroll capture.
+    pub(crate) fn capture_touch_scroll(
+        &mut self,
+        press: TouchPressIdentity,
+        former_mount: Option<&WidgetMountToken>,
+        winner: WidgetMountToken,
+    ) {
+        assert!(self.current_capture(press.pointer).is_none_or(|owner| {
+            owner == winner.owner()
+                || former_mount.is_some_and(|mount| self.owns_touch_press(press, mount))
+        }));
+        self.captures.insert(
+            press.pointer,
+            CaptureEntry {
+                widget_id: winner.owner(),
+                mode: CaptureMode::Hard,
+                touch_press: Some((press, winner)),
+            },
+        );
     }
 
     /// Release capture for a pointer by the owning widget.
@@ -1908,6 +2024,7 @@ impl GestureCandidate {
 struct GestureSession {
     press: Option<Rc<PhysicalGesturePress>>,
     geometry_watches: HashMap<TreeWidgetId, crate::core::widget_tree::AbsoluteDragGeometryWatch>,
+    touch_scroll_mounts: Vec<(GestureCandidateId, WidgetMountToken)>,
     id: GestureSessionId,
     down_facts: Option<(PointerButton, Point)>,
     /// SPEC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
@@ -2007,6 +2124,7 @@ impl GestureRegistry {
                 pending_commits: Vec::new(),
                 press: Some(press),
                 geometry_watches: HashMap::new(),
+                touch_scroll_mounts: Vec::new(),
             },
         );
         true
@@ -2098,6 +2216,7 @@ impl GestureRegistry {
             GestureSession {
                 press: None,
                 geometry_watches: HashMap::new(),
+                touch_scroll_mounts: Vec::new(),
                 id: sid,
                 down_facts,
                 pointer_type, // SPEC-HAL-128 Stage 7: Store pointer type for legality checks
@@ -2243,6 +2362,43 @@ impl GestureRegistry {
         true
     }
 
+    pub(crate) fn register_touch_scroll_candidate(
+        &mut self,
+        pointer: PointerId,
+        mount: WidgetMountToken,
+    ) {
+        if self.register_candidate_request(pointer, mount.owner(), GestureKind::Scroll, None) {
+            let session = self.sessions.get_mut(&pointer).expect("live touch session");
+            let candidate = session
+                .candidates
+                .last()
+                .expect("registered Scroll candidate");
+            session
+                .touch_scroll_mounts
+                .push((candidate.candidate_id, mount));
+        }
+    }
+
+    pub(crate) fn touch_scroll_mounts(
+        &self,
+        pointer: PointerId,
+    ) -> &[(GestureCandidateId, WidgetMountToken)] {
+        self.sessions
+            .get(&pointer)
+            .map_or(&[], |s| s.touch_scroll_mounts.as_slice())
+    }
+
+    pub(crate) fn candidate_mount_is_live(
+        &self,
+        pointer: PointerId,
+        candidate: GestureCandidateId,
+    ) -> bool {
+        self.touch_scroll_mounts(pointer)
+            .iter()
+            .find(|(id, _)| *id == candidate)
+            .is_none_or(|(_, mount)| mount.is_live())
+    }
+
     /// SPEC-HAL-128 Stage 7: Get the pointer type for an active session.
     ///
     /// Returns None if no session exists for this pointer.
@@ -2290,6 +2446,7 @@ impl GestureRegistry {
                 "retain_only_winner: winner not found in candidates"
             );
             session.candidates.retain(|c| c.candidate_id == winner);
+            session.touch_scroll_mounts.retain(|(id, _)| *id == winner);
             let owner = session.candidates[0].widget_id;
             session.geometry_watches.retain(|id, _| *id == owner);
         }
@@ -2638,6 +2795,9 @@ impl GestureRegistry {
             // Step 4: NOW remove the candidates
             let before = session.candidates.len();
             session.candidates.retain(|c| c.widget_id != widget_id);
+            session
+                .touch_scroll_mounts
+                .retain(|(_, mount)| mount.owner() != widget_id);
             tracing::debug!(
                 "SPEC-HAL-128 Stage 5: Removed {} candidates for destroyed widget {:?}",
                 before - session.candidates.len(),
@@ -3190,6 +3350,30 @@ pub enum ScrollIntent {
 // SPEC-HAL-151: Interaction Domain State & Registry
 // ============================================================================
 
+/// Provenance of the domain's scroll capture when it belongs to a touch pan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TouchScrollSource {
+    pub press: TouchPressIdentity,
+    pub axis: GestureAxis,
+}
+
+/// Read-only admission for mounted ScrollAreas. The interaction domain owns the
+/// same source value used by routing. A mount neither grants nor releases it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ScrollIntentAdmission(Weak<Cell<Option<TouchScrollSource>>>);
+
+impl ScrollIntentAdmission {
+    pub(crate) fn blocks_competing_scroll(&self) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|source| source.get().is_some())
+    }
+
+    pub(crate) fn same_domain(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// SPEC-HAL-151: Per-window interaction state.
 ///
 /// Contains all state that was previously global in EventRouter.
@@ -3213,8 +3397,10 @@ pub struct InteractionDomainState {
     pub hovered_widget: Option<TreeWidgetId>,
     /// SPEC-HAL-241: Drag and drop state for this domain
     pub drag_drop: DragDropState,
-    /// SPEC-HAL-038: Scroll capture owner (NOT pointer capture)
+    /// SPEC-HAL-038: Scroll capture owner (distinct from pointer capture).
+    /// An absent touch source denotes the existing wheel routing authority.
     pub scroll_capture_owner: Option<TreeWidgetId>,
+    scroll_touch_source: Rc<Cell<Option<TouchScrollSource>>>,
     /// SPEC-HAL-176: Current keyboard authority mode for this domain.
     pub keyboard_mode: KeyboardAuthorityMode,
     /// SPEC-HAL-176: Timestamp of the most recent `KeyDown` consumed by
@@ -3243,6 +3429,40 @@ impl InteractionDomainState {
         self.ui_interaction_policy
     }
 
+    pub(crate) fn scroll_intent_admission(&self) -> ScrollIntentAdmission {
+        ScrollIntentAdmission(Rc::downgrade(&self.scroll_touch_source))
+    }
+
+    pub(crate) fn touch_scroll_source(&self) -> Option<TouchScrollSource> {
+        self.scroll_touch_source.get()
+    }
+
+    pub(crate) fn begin_touch_scroll(&mut self, owner: TreeWidgetId, source: TouchScrollSource) {
+        debug_assert!(self.scroll_touch_source.get().is_none());
+        self.scroll_capture_owner = Some(owner);
+        self.scroll_touch_source.set(Some(source));
+    }
+
+    pub(crate) fn end_touch_scroll(&mut self, pointer: PointerId) {
+        if self
+            .touch_scroll_source()
+            .is_some_and(|source| source.press.pointer == pointer)
+        {
+            self.clear_scroll_capture();
+        }
+    }
+
+    pub(crate) fn clear_wheel_scroll_capture(&mut self) {
+        if self.touch_scroll_source().is_none() {
+            self.scroll_capture_owner = None;
+        }
+    }
+
+    pub(crate) fn clear_scroll_capture(&mut self) {
+        self.scroll_capture_owner = None;
+        self.scroll_touch_source.set(None);
+    }
+
     pub(crate) fn new_for_domain(
         interaction_domain_id: InteractionDomainId,
         ui_interaction_policy: UiInteractionPolicy,
@@ -3257,6 +3477,7 @@ impl InteractionDomainState {
             hovered_widget: None,
             drag_drop: DragDropState::new(),
             scroll_capture_owner: None,
+            scroll_touch_source: Rc::new(Cell::new(None)),
             keyboard_mode: KeyboardAuthorityMode::default(),
             swallow_text_at: None,
         }
@@ -3509,7 +3730,7 @@ impl InteractionDomains {
                     domain_state.pointer_capture.release();
                     domain_state.gesture_registry.clear_all();
                     domain_state.hovered_widget = None;
-                    domain_state.scroll_capture_owner = None;
+                    domain_state.clear_scroll_capture();
                     domain_state.focus_manager.clear_focus();
                     tracing::debug!(
                         "SPEC-HAL-151: Teardown complete for window {:?}",

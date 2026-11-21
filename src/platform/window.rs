@@ -95,6 +95,24 @@ impl Window {
         #[allow(deprecated)]
         let winit_window = event_loop.create_window(window_attributes).unwrap();
 
+        #[cfg(target_arch = "wasm32")]
+        {
+            use winit::platform::web::WindowExtWebSys;
+
+            // HAL-396 §8: reserve native contacts on this application canvas
+            // before returning control to the browser's event loop.
+            let canvas = winit_window.canvas().expect("Halcyon window canvas");
+            let style = canvas.style();
+            if !style
+                .get_property_value("touch-action")
+                .is_ok_and(|value| value == "none")
+            {
+                style
+                    .set_property("touch-action", "none")
+                    .expect("Halcyon canvas touch-action");
+            }
+        }
+
         let scale_factor = winit_window.scale_factor() as f32;
 
         Self {
@@ -975,6 +993,56 @@ mod tests {
                     assert_eq!((pos.x, pos.y), expected_pos);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn touch_scroll_platform_logical_coordinates() {
+        use super::{HalcyonEvent, convert_window_event};
+        use crate::core::input_fusion::DRAG_DISTANCE_THRESHOLD;
+        use crate::core::math::Point;
+        use winit::event::{DeviceId, Touch, TouchPhase as NativeTouchPhase, WindowEvent};
+
+        for (css_width, dpr) in [(320.0, 2.0), (390.0, 3.0)] {
+            let positions = [0.0, 3.0, 4.0].map(|displacement| {
+                let native = WindowEvent::Touch(Touch {
+                    device_id: DeviceId::dummy(),
+                    phase: if displacement == 0.0 {
+                        NativeTouchPhase::Started
+                    } else {
+                        NativeTouchPhase::Moved
+                    },
+                    location: PhysicalPosition::new(
+                        css_width * dpr / 2.0,
+                        (80.0 - displacement) * dpr,
+                    ),
+                    force: None,
+                    id: 5,
+                });
+                let events = convert_window_event(
+                    &native,
+                    WindowId(17),
+                    dpr as f32,
+                    (999.0, 0.0),
+                    Modifiers::default(),
+                );
+                let [
+                    HalcyonEvent::RawInput(RawInputEvent::Touch {
+                        window_id,
+                        contact_id,
+                        pos,
+                        ..
+                    }),
+                ] = events.as_slice()
+                else {
+                    panic!("expected canonical native touch ingress");
+                };
+                assert_eq!((*window_id, *contact_id), (WindowId(17), 5));
+                *pos
+            });
+            assert_eq!(positions[0], Point::new(css_width as f32 / 2.0, 80.0));
+            assert!(positions[1].distance(positions[0]) < DRAG_DISTANCE_THRESHOLD);
+            assert_eq!(positions[2].distance(positions[0]), DRAG_DISTANCE_THRESHOLD);
         }
     }
 

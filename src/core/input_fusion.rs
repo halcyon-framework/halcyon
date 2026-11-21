@@ -7,8 +7,8 @@ use crate::core::app::{EngineTicker, FrameTime};
 use crate::core::event::{
     FusedInputEvent, GestureRegistry, InteractionDomainId, KeyCode, KeyState, Modifiers,
     PhysicalGesturePress, PointerButton, PointerButtonsState, PointerDevice, PointerId,
-    PointerType, RawButtonState, RawInputEvent, ScrollSource, SessionQualifiedInput, ShortcutId,
-    ShortcutScope, TouchPhase, WheelDelta, WindowId,
+    PointerType, QualifiedTouchMotion, RawButtonState, RawInputEvent, ScrollSource,
+    SessionQualifiedInput, ShortcutId, ShortcutScope, TouchPhase, WheelDelta, WindowId,
 };
 use crate::core::math::Point;
 use crate::core::relative_pointer::{
@@ -51,7 +51,7 @@ impl From<RawButtonState> for ButtonState {
 const CLICK_DISTANCE_THRESHOLD: f32 = 4.0;
 
 /// Distance threshold for drag recognition (logical pixels)
-const DRAG_DISTANCE_THRESHOLD: f32 = 4.0;
+pub(crate) const DRAG_DISTANCE_THRESHOLD: f32 = 4.0;
 
 /// SPEC-HAL-036 Phase 4: Device-aware scroll normalization constants
 /// Mouse wheel uses higher gain for responsive scrolling
@@ -537,6 +537,15 @@ static NEXT_FUSION_ID: AtomicU64 = AtomicU64::new(1);
 trait FusionOutput {
     fn emit(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>);
 
+    fn emit_touch(
+        &mut self,
+        event: FusedInputEvent,
+        contact: &TouchContactState,
+        _position: Point,
+    ) {
+        self.emit(event, contact.press.clone());
+    }
+
     fn emit_key(&mut self, event: FusedInputEvent, _global_shortcut: Option<ShortcutId>) {
         self.emit(event, None);
     }
@@ -557,6 +566,22 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
         self.push(SessionQualifiedInput::emitted(event, press));
     }
 
+    fn emit_touch(&mut self, event: FusedInputEvent, contact: &TouchContactState, position: Point) {
+        let motion = contact.press.as_ref().map(|press| QualifiedTouchMotion {
+            press: press.touch_identity(),
+            native_contact: contact.native_contact,
+            origin: press.position,
+            previous: contact.pos,
+            position,
+            first_contact: contact.first_contact,
+        });
+        self.push(SessionQualifiedInput::emitted_touch(
+            event,
+            contact.press.clone(),
+            motion,
+        ));
+    }
+
     fn emit_key(&mut self, event: FusedInputEvent, global_shortcut: Option<ShortcutId>) {
         self.push(SessionQualifiedInput::emitted_key(event, global_shortcut));
     }
@@ -566,6 +591,8 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
 #[derive(Debug)]
 struct TouchContactState {
     pointer_id: PointerId,
+    native_contact: u64,
+    first_contact: bool,
     pos: Point,
     press: Option<Rc<PhysicalGesturePress>>,
 }
@@ -1006,7 +1033,8 @@ impl InputFusion {
         match phase {
             TouchPhase::Started => {
                 if let Some(previous) = self.touch_contacts.remove(&key) {
-                    Self::emit_touch_cancel(window_id, time, previous, out);
+                    let previous_pos = previous.pos;
+                    Self::emit_touch_cancel(window_id, time, previous, previous_pos, out);
                 }
                 let pointer_id = PointerId(self.next_touch_pointer_id);
                 self.next_touch_pointer_id = self
@@ -1024,7 +1052,17 @@ impl InputFusion {
                         qualification.tree.geometry_causal_cutoff(),
                     )
                 });
-                out.emit(
+                let contact = TouchContactState {
+                    pointer_id,
+                    native_contact: contact_id,
+                    first_contact: !self
+                        .touch_contacts
+                        .keys()
+                        .any(|(window, _)| *window == window_id),
+                    pos,
+                    press,
+                };
+                out.emit_touch(
                     FusedInputEvent::TouchDown {
                         window_id,
                         time,
@@ -1033,26 +1071,19 @@ impl InputFusion {
                         button: PointerButton::Primary,
                         click_count: 1,
                     },
-                    press.clone(),
+                    &contact,
+                    pos,
                 );
-                self.touch_contacts.insert(
-                    key,
-                    TouchContactState {
-                        pointer_id,
-                        pos,
-                        press,
-                    },
-                );
+                self.touch_contacts.insert(key, contact);
             }
             TouchPhase::Moved => {
                 let Some(contact) = self.touch_contacts.get_mut(&key) else {
                     return;
                 };
                 let delta = (pos.x - contact.pos.x, pos.y - contact.pos.y);
-                contact.pos = pos;
                 let mut buttons = PointerButtonsState::new();
                 buttons.set(PointerButton::Primary, true);
-                out.emit(
+                out.emit_touch(
                     FusedInputEvent::TouchMove {
                         window_id,
                         time,
@@ -1061,18 +1092,19 @@ impl InputFusion {
                         delta,
                         buttons,
                     },
-                    contact.press.clone(),
+                    contact,
+                    pos,
                 );
+                contact.pos = pos;
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
-                let Some(mut contact) = self.touch_contacts.remove(&key) else {
+                let Some(contact) = self.touch_contacts.remove(&key) else {
                     return;
                 };
-                contact.pos = pos;
                 if phase == TouchPhase::Cancelled {
-                    Self::emit_touch_cancel(window_id, time, contact, out);
+                    Self::emit_touch_cancel(window_id, time, contact, pos, out);
                 } else {
-                    out.emit(
+                    out.emit_touch(
                         FusedInputEvent::TouchUp {
                             window_id,
                             time,
@@ -1080,7 +1112,8 @@ impl InputFusion {
                             pos,
                             button: PointerButton::Primary,
                         },
-                        contact.press.clone(),
+                        &contact,
+                        pos,
                     );
                     if let Some(press) = contact.press {
                         press.physical_release.set(true);
@@ -1094,16 +1127,18 @@ impl InputFusion {
         window_id: WindowId,
         time: Instant,
         contact: TouchContactState,
+        pos: Point,
         out: &mut impl FusionOutput,
     ) {
-        out.emit(
+        out.emit_touch(
             FusedInputEvent::TouchCancel {
                 window_id,
                 time,
                 pointer_id: contact.pointer_id,
-                pos: contact.pos,
+                pos,
             },
-            contact.press.clone(),
+            &contact,
+            pos,
         );
         if let Some(press) = contact.press {
             press.physical_release.set(true);
@@ -1128,7 +1163,8 @@ impl InputFusion {
                 .touch_contacts
                 .remove(&key)
                 .expect("active touch contact remains during cancellation");
-            Self::emit_touch_cancel(window_id, time, contact, out);
+            let pos = contact.pos;
+            Self::emit_touch_cancel(window_id, time, contact, pos, out);
         }
     }
 
@@ -2023,6 +2059,61 @@ mod tests {
         out[0].finish_delivery(true);
         assert!(!registry.can_install_press(press));
         assert!(out[0].is_replayed());
+    }
+
+    #[test]
+    fn touch_scroll_motion_facts_survive_batched_ingress() {
+        use TouchPhase::{Ended, Moved, Started};
+
+        let mut fusion = InputFusion::new();
+        let mut registry = GestureRegistry::new();
+        let tree = crate::core::widget_tree::WidgetTree::new();
+        let window = WindowId(9);
+        let domain = InteractionDomainId(7);
+        let mut output = Vec::new();
+        for (contact, phase, pos) in [
+            (0, Started, Point::new(20.0, 52.0)),
+            (0, Moved, Point::new(20.0, 48.0)),
+            (1, Started, Point::new(42.0, 60.0)),
+            (0, Ended, Point::new(20.0, 39.0)),
+            (1, Moved, Point::new(41.0, 49.0)),
+            (1, Ended, Point::new(41.0, 49.0)),
+            (0, Started, Point::new(81.0, 16.0)),
+        ] {
+            fusion.process_raw_with_gesture_sessions(
+                touch(window, contact, phase, pos),
+                domain,
+                &mut registry,
+                &tree,
+                None,
+                &mut output,
+            );
+        }
+        let motions: Vec<_> = output
+            .iter()
+            .map(|input| input.touch_motion().unwrap())
+            .collect();
+        let first_move = motions[1];
+        assert_eq!(first_move.origin, Point::new(20.0, 52.0));
+        assert_eq!(first_move.previous, first_move.origin);
+        assert_eq!(first_move.position, Point::new(20.0, 48.0));
+        assert!(first_move.first_contact);
+        assert_eq!(first_move.native_contact, 0);
+        assert_eq!(first_move.press, motions[0].press);
+        assert_eq!(
+            (first_move.press.window, first_move.press.domain),
+            (window, domain)
+        );
+        assert_eq!(motions[3].previous, first_move.position);
+        assert_eq!(motions[3].position, Point::new(20.0, 39.0));
+        assert_eq!(motions[3].press, first_move.press);
+        assert!(
+            !motions[4].first_contact,
+            "surviving contact does not become first"
+        );
+        assert_eq!(motions[4].press, motions[2].press);
+        assert!(motions[6].first_contact);
+        assert_ne!(motions[6].press, first_move.press);
     }
 
     #[test]
