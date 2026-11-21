@@ -59,7 +59,13 @@ fn ordinary_build_excludes_retired_agentic_api() {
         }
     }
 
-    let app = include_str!("../core/app.rs");
+    let app = [
+        include_str!("../core/app.rs"),
+        include_str!("../core/app/ui_loop.rs"),
+        include_str!("../core/app/app_root.rs"),
+        include_str!("../core/app/run.rs"),
+    ]
+    .join("\n");
     for entry in [
         "with_agent_",
         "with_development_agent_server",

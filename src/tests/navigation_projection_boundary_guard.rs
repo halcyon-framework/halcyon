@@ -90,6 +90,9 @@ fn source_scan_paths_match_existing_guard_scopes() {
         "src/compositor/mod.rs",
         "src/core/frame_projection_binding_registry.rs",
         "src/core/app.rs",
+        "src/core/app/ui_loop.rs",
+        "src/core/app/app_root.rs",
+        "src/core/app/run.rs",
     ] {
         let (_, content) = files
             .iter()
@@ -538,7 +541,19 @@ fn set_projected_view_called_from_single_runtime_location() {
 
 #[test]
 fn runtime_frame_loops_pull_navigation_frame_projection() {
-    let app = std::fs::read_to_string("src/core/app.rs").expect("read app.rs");
+    let app = [
+        "src/core/app.rs",
+        "src/core/app/ui_loop.rs",
+        "src/core/app/app_root.rs",
+        "src/core/app/run.rs",
+    ]
+    .into_iter()
+    .map(|path| {
+        std::fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("Failed to read {path}: {error}"))
+    })
+    .collect::<Vec<_>>()
+    .join("\n");
     let constructor_sites: Vec<_> = app
         .lines()
         .enumerate()

@@ -187,7 +187,7 @@
 
     #[test]
     fn native_paint_settlement_gate_follows_screen_flush() {
-        let source = include_str!("../../core/app.rs");
+        let source = include_str!("../../core/app/run.rs");
         let gate = source.rfind("if should_throttle_native_frame(").unwrap();
         let flush = source[..gate]
             .rfind("app_root.flush_pending_actions_with_composite_editors(")
@@ -202,7 +202,7 @@
     fn native_ui_wake_actual_user_event_owner_notifies_before_about_to_wait() {
         // Wiring proof for the actual native arm, alongside the exercised
         // ticker and real App::run regression. This grants no scheduler policy.
-        let source = include_str!("../../core/app.rs");
+        let source = include_str!("../../core/app/run.rs");
         let arm = source
             .rsplit_once("\n                    WinitEvent::UserEvent(()) => {")
             .unwrap()
