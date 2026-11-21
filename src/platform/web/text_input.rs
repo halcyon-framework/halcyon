@@ -10,24 +10,7 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{Event, EventTarget, HtmlCanvasElement, HtmlElement, PointerEvent};
 use winit::platform::web::WindowExtWebSys;
 
-pub(crate) enum BrowserTextReport {
-    BeforeInput,
-    Input {
-        value: String,
-        kind: String,
-        composing: bool,
-        selection: Option<(u32, u32)>,
-    },
-    PreEdit(String),
-    Commit(String),
-    Select(u32, u32),
-    Key {
-        key: RawInputEvent,
-        shortcut_text: Option<RawInputEvent>,
-    },
-    Blur,
-    Viewport,
-}
+pub(crate) use crate::core::event_router::browser_text::BrowserTextReport;
 
 struct Listener {
     target: EventTarget,
@@ -194,11 +177,14 @@ impl BrowserTextBridge {
                     kind,
                     false,
                     move |_| {
-                        if let Some(state) = weak.upgrade()
-                            && state.proxy.borrow().is_some()
-                        {
-                            Self(state).report(BrowserTextReport::Viewport);
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        if state.proxy.borrow().is_none() {
+                            return;
                         }
+                        let bridge = Self(state);
+                        bridge.report(BrowserTextReport::Viewport(bridge.visible_canvas_size()));
                     },
                 )?);
             }

@@ -1,7 +1,12 @@
 use crate::compositor::{Compositor, SceneKey, SurfaceId};
 use crate::core::appearance::FrameworkAppearanceSnapshot;
 use crate::core::event::{
-    FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, RawInputEvent, WindowId,
+    FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, RawInputEvent,
+    SessionQualifiedInput, WindowId,
+};
+#[cfg(any(target_arch = "wasm32", test))]
+use crate::core::event_router::browser_text::{
+    BrowserTextAction, BrowserTextReport, BrowserTextSession, BrowserTextSource,
 };
 use crate::core::event_router::{EventRouter, RelativePointerWindowFacts};
 use crate::core::focus_authority::FocusResolver;
@@ -73,7 +78,7 @@ use crate::widgets::screen_host::ScreenHost;
 use crate::widgets::toast::ToastWidget;
 use crate::platform::window::AppLoopEvent;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -2208,6 +2213,761 @@ struct GestureSceneAccess<'a> {
 
 struct SessionInputDelivery<'a>(&'a crate::core::event::SessionQualifiedInput);
 
+enum DeferredAppInput {
+    Raw(RawInputEvent),
+    #[cfg(any(target_arch = "wasm32", test))]
+    Browser {
+        source: BrowserTextSource,
+        report: BrowserTextReport,
+    },
+    #[cfg(any(target_arch = "wasm32", test))]
+    ProxyPaste,
+}
+
+/// The raw prefix has already reached App ingress. Stop at a browser report,
+/// which needs to see the results of every preceding qualified event.
+fn fuse_deferred_raw_prefix(
+    deferred: &mut VecDeque<DeferredAppInput>,
+    fused: &mut Vec<SessionQualifiedInput>,
+    fusion: &mut InputFusion,
+    tree: &WidgetTree,
+    domains: &mut InteractionDomains,
+) {
+    let state = domains.primary_state_mut();
+    let gate = EventRouter::relative_ingress_gate(state);
+    while matches!(deferred.front(), Some(DeferredAppInput::Raw(_))) {
+        let Some(DeferredAppInput::Raw(raw)) = deferred.pop_front() else {
+            unreachable!("the raw prefix was just checked");
+        };
+        fusion.process_raw_with_gesture_sessions(
+            raw,
+            crate::core::event::InteractionDomainId::PRIMARY,
+            &mut state.gesture_registry,
+            tree,
+            gate.as_ref(),
+            fused,
+        );
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Default)]
+struct AppBrowserEditor {
+    session: Option<BrowserTextSession>,
+    pending_paste: Option<crate::core::event_router::browser_paste::BrowserPaste>,
+    visible_size: Option<Size>,
+    geometry_pending: bool,
+    restore_canvas_focus: bool,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl AppBrowserEditor {
+    fn record_proxy_paste(&self, deferred: &mut VecDeque<DeferredAppInput>) {
+        if self.session.is_some() {
+            deferred.push_back(DeferredAppInput::ProxyPaste);
+        }
+    }
+
+    fn proxy_paste_pending(deferred: &VecDeque<DeferredAppInput>) -> bool {
+        deferred
+            .iter()
+            .any(|input| matches!(input, DeferredAppInput::ProxyPaste))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppInputDrain {
+    Drained,
+    AvailabilityPending,
+    #[cfg(any(target_arch = "wasm32", test))]
+    GeometryPending,
+}
+
+struct AppInputDelivery<'a> {
+    app_root: &'a mut AppRoot,
+    widget_tree: &'a mut WidgetTree,
+    event_router: &'a mut EventRouter,
+    interaction_domains: &'a mut InteractionDomains,
+    input_fusion: &'a mut InputFusion,
+    text_engine: &'a mut dyn TextEngine,
+    transition_layer: &'a mut TransitionLayer,
+    active_layout_transitions: &'a ActiveLayoutTransitions,
+    tooltip_manager: &'a mut crate::model::tooltip::TooltipManager,
+    last_pointer_pos: &'a mut Point,
+    window: Option<&'a winit::window::Window>,
+    viewport: RectF,
+    #[cfg(any(target_arch = "wasm32", test))]
+    browser: &'a mut AppBrowserEditor,
+    #[cfg(target_arch = "wasm32")]
+    browser_text: Option<&'a crate::platform::web::BrowserTextBridge>,
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    engine_conformance:
+        Option<&'a crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
+}
+
+impl AppInputDelivery<'_> {
+    fn drain_frame_input(
+        &mut self,
+        fused: &mut Vec<SessionQualifiedInput>,
+        _deferred: &mut VecDeque<DeferredAppInput>,
+        _geometry_pending: bool,
+        default_cursor_event: &mut bool,
+    ) -> AppInputDrain {
+        let status = self.drain_ready(fused, default_cursor_event);
+        #[cfg(any(target_arch = "wasm32", test))]
+        if status == AppInputDrain::Drained {
+            return self.drain_browser_input(
+                fused,
+                _deferred,
+                _geometry_pending,
+                default_cursor_event,
+            );
+        }
+        status
+    }
+
+    /// Settle the ordinary qualified input lane. Taking the batch gives each
+    /// event one terminal delivery and preserves its unread suffix at a cutoff.
+    fn drain_ready(
+        &mut self,
+        fused_events: &mut Vec<SessionQualifiedInput>,
+        default_cursor_event: &mut bool,
+    ) -> AppInputDrain {
+        let Self {
+            app_root,
+            widget_tree,
+            event_router,
+            interaction_domains,
+            input_fusion,
+            text_engine,
+            transition_layer,
+            active_layout_transitions,
+            tooltip_manager,
+            last_pointer_pos,
+            window,
+            viewport,
+            #[cfg(any(target_arch = "wasm32", test))]
+            browser,
+            #[cfg(target_arch = "wasm32")]
+            browser_text,
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            engine_conformance,
+        } = self;
+        let text_engine = &mut **text_engine;
+        let mut availability_intake = std::mem::take(fused_events).into_iter();
+        while let Some(qualified) =
+            next_qualified_widget_input(widget_tree, &mut availability_intake, fused_events)
+        {
+            #[cfg(any(target_arch = "wasm32", test))]
+            if browser.pending_paste.as_ref().is_some_and(|paste| {
+                app_root
+                    .browser_paste_root()
+                    .is_none_or(|root| !paste.is_current(widget_tree, interaction_domains, root))
+            }) {
+                browser.pending_paste = None;
+                tracing::warn!("Browser Paste refused: stale input owner/source");
+            }
+            // Settle the preceding admitted event even if it took an early exit.
+            if let Some(window) = *window {
+                apply_window_cursor(
+                    window,
+                    event_router,
+                    *default_cursor_event,
+                    EventRouter::relative_ingress_gate(interaction_domains.primary_state())
+                        .is_some(),
+                );
+            }
+            *default_cursor_event = false;
+            let _delivery = SessionInputDelivery(&qualified);
+            let event = qualified.event().clone();
+            // SPEC-HAL-226A: Track pointer position for tooltip hover detection
+            match &event {
+                FusedInputEvent::PointerMove { pos, .. }
+                | FusedInputEvent::PointerDown { pos, .. }
+                | FusedInputEvent::PointerUp { pos, .. } => {
+                    **last_pointer_pos = *pos;
+                }
+                _ => {}
+            }
+            // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
+            if matches!(&event, FusedInputEvent::PointerDown { .. }) {
+                tooltip_manager.pointer_down();
+            }
+            if let FusedInputEvent::KeyDown { key_code, .. } = &event {
+                if *key_code == crate::core::event::KeyCode::Escape {
+                    tooltip_manager.escape_pressed();
+                }
+            }
+
+            if let Some(snapshot) = app_root.capture_blueprint_shortcut(
+                &event,
+                widget_tree,
+                interaction_domains,
+                event_router,
+                text_engine,
+            ) {
+                write_blueprint_shortcut_snapshot(&snapshot);
+                qualified.finish_delivery(true);
+                continue;
+            }
+
+            // SPEC-HAL-151: Active-window gate - drop events from non-active windows
+            // except FocusChanged, Resize, and Tick which are always routed
+            if !interaction_domains.should_route_event(&event) {
+                tracing::debug!(
+                    "SPEC-HAL-151: Dropped event from non-active window {:?}",
+                    event.window_id().0
+                );
+                continue;
+            }
+
+            let event_window_id = event.window_id();
+            let relative_facts = interaction_domains.domain_for_window(event_window_id).map(
+                |interaction_domain_id| RelativePointerWindowFacts {
+                    window_id: event_window_id,
+                    interaction_domain_id,
+                    focused_window_id: interaction_domains.active_window(),
+                    client_bounds: *viewport,
+                },
+            );
+            if let FusedInputEvent::FocusChanged {
+                window_id,
+                focused: false,
+                ..
+            } = &event
+            {
+                if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
+                    #[cfg(all(target_os = "macos", debug_assertions))]
+                    if let Some(recorder) = engine_conformance {
+                        recorder.record(
+                            "engine_trigger",
+                            serde_json::json!({"trigger": "focus_loss"}),
+                        );
+                    }
+                    event_router.cancel_active_relative_with_tree(
+                        widget_tree,
+                        state,
+                        RelativePointerCancellationReason::FocusLost,
+                        None,
+                    );
+                    input_fusion.discard_pending_relative_pointer();
+                    #[cfg(all(target_os = "macos", debug_assertions))]
+                    if let Some(recorder) = engine_conformance {
+                        recorder.record_state("focus_loss", state);
+                    }
+                }
+            }
+
+            // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
+            let domain_state = if let FusedInputEvent::FocusChanged {
+                window_id, focused, ..
+            } = &event
+            {
+                match handle_window_focus_changed(
+                    interaction_domains,
+                    event_router,
+                    widget_tree,
+                    *window_id,
+                    *focused,
+                    text_engine,
+                ) {
+                    Some(state) => state,
+                    None => {
+                        tracing::debug!(
+                            "SPEC-HAL-151: No domain for window {:?}, dropping FocusChanged",
+                            window_id.0
+                        );
+                        continue;
+                    }
+                }
+            } else {
+                // SPEC-HAL-151: Resolve domain from window_id
+                let window_id = event.window_id();
+                match interaction_domains.resolve_window_mut(window_id) {
+                    Some(state) => state,
+                    None => {
+                        tracing::debug!(
+                            "SPEC-HAL-151: No domain for window {:?}, dropping event",
+                            window_id.0
+                        );
+                        continue;
+                    }
+                }
+            };
+
+            if !prepare_session_input_for_app(widget_tree, event_router, domain_state, &qualified) {
+                continue;
+            }
+            *default_cursor_event = cursor_default_event(
+                &event,
+                domain_state
+                    .pointer_capture_manager
+                    .is_captured(crate::core::event::PointerId::MOUSE),
+            );
+            if matches!(
+                &event,
+                FusedInputEvent::KeyDown {
+                    key_code: crate::core::event::KeyCode::Escape,
+                    ..
+                }
+            ) {
+                if event_router.cancel_active_relative_with_tree(
+                    widget_tree,
+                    domain_state,
+                    RelativePointerCancellationReason::ExplicitSemanticCancel,
+                    relative_facts,
+                ) {
+                    input_fusion.discard_pending_relative_pointer();
+                }
+            }
+            cancel_relative_overlay_takeover(app_root, widget_tree, event_router, domain_state);
+            if EventRouter::claims_relative_event(&event, domain_state) {
+                let input_root = app_root.active_input_root_node();
+                event_router.route_session_input_event_with_relative_facts(
+                    widget_tree,
+                    qualified.clone(),
+                    Some(input_root),
+                    text_engine,
+                    Some(transition_layer.animation_context()),
+                    domain_state,
+                    &mut app_root.context.registry.binding_registry,
+                    relative_facts.expect("active relative lease has a registered domain"),
+                );
+                let gate = EventRouter::relative_ingress_gate(domain_state);
+                input_fusion.reconcile_relative_ingress(gate.as_ref());
+                #[cfg(all(target_os = "macos", debug_assertions))]
+                if let Some(recorder) = engine_conformance {
+                    recorder.record_state("relative_route", domain_state);
+                }
+                continue;
+            }
+
+            let mut reserved_action = |reservation| {
+                if reservation == crate::core::event::KeyboardKeyReservation::Fullscreen
+                    && let Some(window) = *window
+                {
+                    if window.fullscreen().is_some() {
+                        window.set_fullscreen(None);
+                    } else {
+                        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                    }
+                    window.request_redraw();
+                }
+            };
+            let app_dispatch = dispatch_session_input_to_app_root_with_captured_routing(
+                app_root,
+                widget_tree,
+                event_router,
+                domain_state,
+                &qualified,
+                text_engine,
+                Some(&mut reserved_action),
+                Some(transition_layer.animation_context()),
+                relative_facts,
+            );
+            cancel_relative_overlay_takeover(app_root, widget_tree, event_router, domain_state);
+            #[cfg(any(target_arch = "wasm32", test))]
+            if app_dispatch.blocks_browser_paste(&qualified, domain_state) {
+                browser.pending_paste = None;
+            }
+            if app_dispatch.handled {
+                if app_dispatch.captured_key
+                    != crate::core::event_router::CapturedAppKeyOutcome::NotEligible
+                {
+                    let pending_focus = event_router.geometry_pending_focus_reveal();
+                    geometry_effect_checkpoint(
+                        widget_tree,
+                        event_router,
+                        domain_state,
+                        Some((active_layout_transitions, transition_layer)),
+                        pending_focus,
+                    );
+                    let gate = EventRouter::relative_ingress_gate(domain_state);
+                    input_fusion.reconcile_relative_ingress(gate.as_ref());
+                }
+                continue;
+            }
+            let input_root = app_root.active_input_root_node();
+            if let Some(modal_root) = app_root.active_modal_input_root_node() {
+                event_router.enforce_modal_input_boundary(widget_tree, modal_root, domain_state);
+            }
+            // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct
+            // animation capability BEFORE dispatch_engine_action so
+            // keyboard activation receives it.
+            let animation = Some(transition_layer.animation_context());
+            // SPEC-HAL-176: Engine action dispatch (shared with run_ui_loop)
+            if dispatch_engine_action(
+                &event,
+                &mut app_root.context.registry.binding_registry,
+                event_router,
+                widget_tree,
+                input_root,
+                domain_state,
+                text_engine,
+                animation,
+            ) {
+                qualified.finish_delivery(true);
+                #[cfg(any(target_arch = "wasm32", test))]
+                {
+                    browser.pending_paste = None;
+                }
+                geometry_effect_checkpoint(widget_tree, event_router, domain_state, None, None);
+                continue;
+            }
+            // SPEC-HAL-021 Stage 5: Animation capability for all event types.
+            // INV-TL-2: Router accepts but does not own animation.
+            let animation = Some(transition_layer.animation_context());
+            if domain_state.relative_pointer_authority.is_some() {
+                event_router.route_session_input_event_with_relative_facts(
+                    widget_tree,
+                    qualified.clone(),
+                    Some(input_root),
+                    text_engine,
+                    animation,
+                    domain_state,
+                    &mut app_root.context.registry.binding_registry,
+                    relative_facts.expect("relative authority has a registered domain"),
+                );
+            } else {
+                event_router.route_session_input_event(
+                    widget_tree,
+                    qualified.clone(),
+                    Some(input_root),
+                    text_engine,
+                    animation,
+                    domain_state,
+                    &mut app_root.context.registry.binding_registry,
+                );
+            }
+            let pending_focus = event_router.geometry_pending_focus_reveal();
+            geometry_effect_checkpoint(
+                widget_tree,
+                event_router,
+                domain_state,
+                Some((active_layout_transitions, transition_layer)),
+                pending_focus,
+            );
+            let gate = EventRouter::relative_ingress_gate(domain_state);
+            input_fusion.reconcile_relative_ingress(gate.as_ref());
+            #[cfg(target_arch = "wasm32")]
+            if let (Some(text), Some(window)) = (*browser_text, *window)
+                && let Some((motion, owner)) = event_router.take_touch_keyboard_activation()
+                && text.trusted_touch_up(window.id(), motion.native_contact)
+                && let Some(root) = app_root.browser_paste_root()
+                && let Some((target, projection)) =
+                    crate::core::event_router::browser_text::BrowserTextTarget::qualify(
+                        widget_tree,
+                        interaction_domains,
+                        WindowId::PRIMARY,
+                        root,
+                    )
+                && target.owner() == owner
+                && text.activate(window.id(), motion.native_contact, &projection)
+            {
+                browser.session = Some(
+                    crate::core::event_router::browser_text::BrowserTextSession::new(
+                        target, projection,
+                    ),
+                );
+            }
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if let Some(recorder) = engine_conformance {
+                recorder.record_state("route", domain_state);
+            }
+        }
+        if widget_tree.has_pending_widget_availability() {
+            AppInputDrain::AvailabilityPending
+        } else {
+            AppInputDrain::Drained
+        }
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl AppInputDelivery<'_> {
+    fn receive_browser_input(
+        &mut self,
+        report: BrowserTextReport,
+        fused: &mut Vec<SessionQualifiedInput>,
+        deferred: &mut VecDeque<DeferredAppInput>,
+        geometry_pending: bool,
+        default_cursor_event: &mut bool,
+    ) -> AppInputDrain {
+        if let Some(session) = &self.browser.session {
+            deferred.push_back(DeferredAppInput::Browser {
+                source: session.source(),
+                report,
+            });
+        }
+        self.drain_browser_input(fused, deferred, geometry_pending, default_cursor_event)
+    }
+
+    fn drain_browser_input(
+        &mut self,
+        fused: &mut Vec<SessionQualifiedInput>,
+        deferred: &mut VecDeque<DeferredAppInput>,
+        geometry_pending: bool,
+        default_cursor_event: &mut bool,
+    ) -> AppInputDrain {
+        loop {
+            if geometry_pending
+                || self.browser.geometry_pending
+                || self.app_root.context.ui_scale.pending().is_some()
+            {
+                return AppInputDrain::GeometryPending;
+            }
+            self.input_fusion.flush_with_gesture_sessions(fused);
+            let status = self.drain_ready(fused, default_cursor_event);
+            if status != AppInputDrain::Drained {
+                return status;
+            }
+            if self.app_root.context.ui_scale.pending().is_some() {
+                return AppInputDrain::GeometryPending;
+            }
+            // A canvas paste keeps the ordinary frame intake. A proxy paste
+            // also waits for earlier browser reports, including its shortcut.
+            if self.browser.pending_paste.is_some()
+                && !AppBrowserEditor::proxy_paste_pending(deferred)
+            {
+                self.settle_browser_paste();
+                if self.widget_tree.has_pending_widget_availability() {
+                    return AppInputDrain::AvailabilityPending;
+                }
+            }
+            if matches!(deferred.front(), Some(DeferredAppInput::Raw(_))) {
+                fuse_deferred_raw_prefix(
+                    deferred,
+                    fused,
+                    self.input_fusion,
+                    self.widget_tree,
+                    self.interaction_domains,
+                );
+                continue;
+            }
+            match deferred.pop_front() {
+                Some(DeferredAppInput::Browser { source, report }) => {
+                    self.apply_browser_report(source, report, fused);
+                }
+                Some(DeferredAppInput::ProxyPaste) => self.settle_browser_paste(),
+                Some(DeferredAppInput::Raw(_)) => unreachable!("the raw prefix was just drained"),
+                None => {
+                    self.refresh_browser_projection();
+                    return if self.browser.geometry_pending {
+                        AppInputDrain::GeometryPending
+                    } else {
+                        AppInputDrain::Drained
+                    };
+                }
+            }
+        }
+    }
+
+    fn settle_browser_paste(&mut self) {
+        let Some(paste) = self.browser.pending_paste.take() else {
+            return;
+        };
+        let result = self
+            .app_root
+            .browser_paste_root()
+            .ok_or(crate::core::event_router::browser_paste::PasteRefusal::StaleOwner)
+            .and_then(|root| {
+                self.event_router.route_browser_paste(
+                    self.widget_tree,
+                    self.interaction_domains,
+                    root,
+                    paste,
+                    self.text_engine,
+                    Some(self.transition_layer.animation_context()),
+                )
+            });
+        if let Err(reason) = result {
+            tracing::warn!(?reason, "Browser Paste refused");
+        }
+    }
+
+    fn current_browser_projection(
+        &self,
+    ) -> Option<(
+        NodeId,
+        crate::core::event_router::browser_text::BrowserTextProjection,
+    )> {
+        let session = self.browser.session.as_ref()?;
+        let root = self.app_root.browser_paste_root()?;
+        let projection =
+            session
+                .target
+                .current_projection(self.widget_tree, self.interaction_domains, root)?;
+        Some((root, projection))
+    }
+
+    fn publish_browser_projection(
+        &mut self,
+        projection: crate::core::event_router::browser_text::BrowserTextProjection,
+    ) {
+        if let Some(session) = self.browser.session.as_mut() {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(text) = self.browser_text {
+                text.project(&projection);
+            }
+            session.projection = projection;
+        }
+    }
+
+    fn refresh_browser_projection(&mut self) {
+        if self.browser.session.is_none() {
+            return;
+        }
+        if let Some((_, projection)) = self.current_browser_projection() {
+            self.publish_browser_projection(projection);
+            self.browser.restore_canvas_focus = false;
+        } else {
+            self.retire_browser_session();
+        }
+    }
+
+    fn retire_browser_session(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(text) = self.browser_text {
+            let restore_focus = self.browser.restore_canvas_focus && text.has_proxy_focus();
+            text.retire();
+            if restore_focus {
+                text.restore_canvas_focus();
+            }
+        }
+        self.browser.session = None;
+        self.browser.geometry_pending |= self.browser.visible_size.take().is_some();
+        self.browser.restore_canvas_focus = false;
+    }
+
+    fn apply_browser_report(
+        &mut self,
+        source: BrowserTextSource,
+        report: BrowserTextReport,
+        fused: &mut Vec<SessionQualifiedInput>,
+    ) {
+        if !self
+            .browser
+            .session
+            .as_ref()
+            .is_some_and(|session| session.owns_source(&source))
+        {
+            return;
+        }
+        let Some((root, current)) = self.current_browser_projection() else {
+            self.retire_browser_session();
+            return;
+        };
+        let session = self
+            .browser
+            .session
+            .as_mut()
+            .expect("qualified editor lease");
+        match report {
+            BrowserTextReport::Key {
+                mut key,
+                shortcut_text,
+            } => {
+                use crate::core::event::{KeyCode, KeyState, KeyboardKeyReservation};
+                if let RawInputEvent::Key {
+                    key_code,
+                    modifiers,
+                    state,
+                    repeat,
+                    reservation,
+                    ..
+                } = &mut key
+                {
+                    *reservation = KeyboardKeyReservation::from_observed_key(
+                        *key_code,
+                        *modifiers,
+                        *state == KeyState::Down,
+                        *repeat,
+                    );
+                    self.browser.restore_canvas_focus |=
+                        matches!(key_code, KeyCode::Escape | KeyCode::Tab);
+                }
+                let state = self.interaction_domains.primary_state_mut();
+                let gate = EventRouter::relative_ingress_gate(state);
+                for raw in std::iter::once(key).chain(shortcut_text) {
+                    self.input_fusion.process_raw_with_gesture_sessions(
+                        raw,
+                        crate::core::event::InteractionDomainId::PRIMARY,
+                        &mut state.gesture_registry,
+                        self.widget_tree,
+                        gate.as_ref(),
+                        fused,
+                    );
+                }
+                // The next drain settles these exact events, including the
+                // original shortcut's Text half, before any later report.
+            }
+            BrowserTextReport::Viewport(visible_size) => {
+                self.browser.geometry_pending |= self.browser.visible_size != visible_size;
+                self.browser.visible_size = visible_size;
+                self.event_router
+                    .request_browser_caret_reveal(&session.target);
+            }
+            BrowserTextReport::Blur => {
+                if current.composing {
+                    self.event_router.route_browser_text(
+                        self.widget_tree,
+                        self.interaction_domains,
+                        root,
+                        &session.target,
+                        &current,
+                        &BrowserTextAction::Composition(crate::core::event::ImeEvent::Cancel),
+                        self.text_engine,
+                    );
+                }
+                let state = self.interaction_domains.primary_state_mut();
+                state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+                self.event_router
+                    .notify_capture_leave(self.widget_tree, state, self.text_engine);
+                self.retire_browser_session();
+            }
+            edit => {
+                let source_is_current = source.matches_projection(&current);
+                session.projection = current;
+                let action = match edit {
+                    BrowserTextReport::Commit(_) if !source_is_current => {
+                        session.end_composition(String::new())
+                    }
+                    _ if !source_is_current => None,
+                    BrowserTextReport::BeforeInput => {
+                        session.before_input();
+                        None
+                    }
+                    BrowserTextReport::Input {
+                        value,
+                        kind,
+                        composing,
+                        selection,
+                    } => session.after_input(&value, &kind, composing, selection),
+                    BrowserTextReport::PreEdit(value) => Some(session.update_composition(value)),
+                    BrowserTextReport::Commit(value) => session.end_composition(value),
+                    BrowserTextReport::Select(anchor, head) => {
+                        session.projection.select(anchor, head)
+                    }
+                    _ => unreachable!("non-edit reports were already handled"),
+                };
+                if let Some(action) = action
+                    && let Some(projection) = self.event_router.route_browser_text(
+                        self.widget_tree,
+                        self.interaction_domains,
+                        root,
+                        &session.target,
+                        &session.projection,
+                        &action,
+                        self.text_engine,
+                    )
+                {
+                    session.projection = projection;
+                }
+            }
+        }
+    }
+}
+
 fn observe_raw_geometry_allocation(
     tree: &mut WidgetTree,
     root: NodeId,
@@ -2269,7 +3029,7 @@ fn cancel_window_touch_input(
     fusion: &mut InputFusion,
     window_id: WindowId,
     pending: &mut Vec<crate::core::event::SessionQualifiedInput>,
-    deferred: &mut Vec<RawInputEvent>,
+    deferred: &mut VecDeque<DeferredAppInput>,
 ) {
     fusion.cancel_touch_contacts_with_gesture_sessions(window_id, Instant::now(), pending);
     let mut pointers = Vec::new();
@@ -2303,7 +3063,11 @@ fn cancel_window_touch_input(
             state,
         );
     }
-    deferred.retain(|raw| !matches!(raw, RawInputEvent::Touch { window_id: window, .. } if *window == window_id));
+    deferred.retain(|input| !matches!(
+        input,
+        DeferredAppInput::Raw(RawInputEvent::Touch { window_id: window, .. })
+            if *window == window_id
+    ));
     app.modal_dismiss_touch_sequences
         .retain(|(window, _)| *window != window_id);
 }
@@ -5741,6 +6505,29 @@ struct CompiledAppAttempt {
 struct SuspendedAppCompile {
     identity: crate::renderer::RendererPreparationIdentity,
     attempt: CompiledAppAttempt,
+}
+
+fn cancel_suspended_app_compile(
+    renderer: &mut WgpuRenderer,
+    suspended: &mut Option<SuspendedAppCompile>,
+) {
+    if let Some(waiting) = suspended.take() {
+        renderer.cancel_pending_preparation(&waiting.identity);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_input_constraints(
+    physical: winit::dpi::PhysicalSize<u32>,
+    platform_density: f32,
+    scale: f32,
+    visible: Option<Size>,
+) -> Constraints {
+    let logical = Size::new(physical.width as f32 / scale, physical.height as f32 / scale);
+    Constraints::loose(visible.map_or(logical, |visible| Size::new(
+        logical.width.min(visible.width * platform_density / scale),
+        logical.height.min(visible.height * platform_density / scale),
+    )))
 }
 
 // Both immediate and asynchronously qualified frames use this same Encode and
@@ -11838,6 +12625,416 @@ pub(crate) mod app_root_overlay_input_tests {
     use crate::utils::id::WidgetInternalId;
     use web_time::Instant;
 
+    struct BrowserInputOrderScreen {
+        host: ScreenHost,
+        nodes: Rc<Cell<Option<[NodeId; 3]>>>,
+    }
+
+    impl Screen for BrowserInputOrderScreen {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            use crate::widgets::{button::Button, flex::Flex, text_field::TextField};
+            let column = cx.mount_child(Box::new(Flex::column().with_spacing(8.0)));
+            self.nodes.set(Some([
+                cx.tree
+                    .add_child(column, Box::new(TextField::new().with_text("ab")), None, 0),
+                cx.tree.add_child(
+                    column,
+                    Box::new(TextField::new().with_text("next")),
+                    None,
+                    0,
+                ),
+                cx.tree
+                    .add_child(column, Box::new(Button::with_text("Availability")), None, 0),
+            ]));
+            &mut self.host
+        }
+
+        fn handle_input(&mut self, _: &FusedInputEvent, _: &mut ScreenContext<'_>) -> bool {
+            false
+        }
+    }
+
+    struct BrowserInputOrderFixture {
+        app: AppRoot,
+        tree: WidgetTree,
+        root: NodeId,
+        nodes: [NodeId; 3],
+        router: EventRouter,
+        domains: InteractionDomains,
+        fusion: InputFusion,
+        text: FontManagerTextEngine,
+        timeline: TransitionLayer,
+        transitions: ActiveLayoutTransitions,
+        tooltip: crate::model::tooltip::TooltipManager,
+        pointer: Point,
+        ticker: EngineTicker,
+        browser: AppBrowserEditor,
+        fused: Vec<SessionQualifiedInput>,
+        deferred: VecDeque<DeferredAppInput>,
+    }
+
+    impl BrowserInputOrderFixture {
+        fn new() -> Self {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+            let theme = Theme::dark();
+            let nodes = Rc::new(Cell::new(None));
+            let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+            app.push_screen(Box::new(BrowserInputOrderScreen {
+                host: ScreenHost::new(),
+                nodes: nodes.clone(),
+            }));
+            app.rebuild_active_view(&mut tree);
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let mut ticker = EngineTicker::new(Instant::now());
+            ticker.begin_frame();
+            {
+                let _layout = LayoutAuthorityGuard::enter();
+                layout_tree(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(320.0, 160.0)),
+                    &theme,
+                    &mut text,
+                    None,
+                );
+            }
+            let mut fixture = Self {
+                app,
+                tree,
+                root,
+                nodes: nodes.get().unwrap(),
+                router: EventRouter::new(),
+                domains: InteractionDomains::new(),
+                fusion: InputFusion::new(),
+                text,
+                timeline: TransitionLayer::new(),
+                transitions: ActiveLayoutTransitions::new(),
+                tooltip: crate::model::tooltip::TooltipManager::new(Default::default()),
+                pointer: Point::zero(),
+                ticker,
+                browser: AppBrowserEditor::default(),
+                fused: Vec::new(),
+                deferred: VecDeque::new(),
+            };
+            fixture.capture(0);
+            fixture
+        }
+
+        fn capture(&mut self, index: usize) {
+            let state = self.domains.primary_state_mut();
+            let owner = self.tree.widget_id_for_node(self.nodes[index]).unwrap();
+            self.router
+                .request_focus_for_widget(&mut self.tree, owner, state);
+            state
+                .focus_manager
+                .rebuild_focus_chain(&self.tree, self.root);
+            if state.keyboard_mode != KeyboardAuthorityMode::Capture {
+                assert!(self.router.handle_engine_action(
+                    &mut self.tree,
+                    crate::runtime::actions::ActionId::ENTER_WIDGET,
+                    Some(self.root),
+                    state,
+                    &mut self.text,
+                    None,
+                ));
+            }
+            let (target, projection) =
+                crate::core::event_router::browser_text::BrowserTextTarget::qualify(
+                    &self.tree,
+                    &self.domains,
+                    WindowId::PRIMARY,
+                    self.app.browser_paste_root().unwrap(),
+                )
+                .unwrap();
+            assert_eq!(target.owner(), owner);
+            self.browser.session = Some(BrowserTextSession::new(target, projection));
+        }
+
+        fn field(&self, index: usize) -> &crate::widgets::text_field::TextField {
+            self.tree
+                .node(self.nodes[index])
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref()
+                .unwrap()
+        }
+
+        fn delivery<T>(
+            &mut self,
+            run: impl FnOnce(
+                &mut AppInputDelivery<'_>,
+                &mut Vec<SessionQualifiedInput>,
+                &mut VecDeque<DeferredAppInput>,
+            ) -> T,
+        ) -> T {
+            run(
+                &mut AppInputDelivery {
+                    app_root: &mut self.app,
+                    widget_tree: &mut self.tree,
+                    event_router: &mut self.router,
+                    interaction_domains: &mut self.domains,
+                    input_fusion: &mut self.fusion,
+                    text_engine: &mut self.text,
+                    transition_layer: &mut self.timeline,
+                    active_layout_transitions: &self.transitions,
+                    tooltip_manager: &mut self.tooltip,
+                    last_pointer_pos: &mut self.pointer,
+                    window: None,
+                    viewport: RectF::new(0.0, 0.0, 320.0, 160.0),
+                    browser: &mut self.browser,
+                    #[cfg(all(target_os = "macos", debug_assertions))]
+                    engine_conformance: None,
+                },
+                &mut self.fused,
+                &mut self.deferred,
+            )
+        }
+
+        fn receive(&mut self, report: BrowserTextReport) -> AppInputDrain {
+            self.delivery(|delivery, fused, deferred| {
+                delivery.receive_browser_input(report, fused, deferred, false, &mut false)
+            })
+        }
+
+        fn frame(&mut self) -> AppInputDrain {
+            let frame = self.ticker.begin_frame();
+            fuse_deferred_raw_prefix(
+                &mut self.deferred,
+                &mut self.fused,
+                &mut self.fusion,
+                &self.tree,
+                &mut self.domains,
+            );
+            self.fusion.process_frame_with_gesture_sessions(
+                &frame,
+                &mut self.ticker,
+                &mut self.fused,
+            );
+            self.delivery(|delivery, fused, deferred| {
+                delivery.drain_frame_input(fused, deferred, false, &mut false)
+            })
+        }
+
+        fn assert_editor(&self, value: &str, anchor: usize, head: usize) {
+            let field = self.field(0);
+            assert_eq!(field.text(), value);
+            assert_eq!(
+                (field.selection().anchor, field.selection().head),
+                (anchor, head)
+            );
+            assert_eq!(field.cursor_pos(), head);
+            let projection = &self.browser.session.as_ref().unwrap().projection;
+            assert_eq!(projection.value, value);
+            assert_eq!(projection.selection, (anchor as u32, head as u32));
+        }
+    }
+
+    fn browser_physical_key(
+        logical: KeyCode,
+        physical: crate::core::event::PhysicalKeyCode,
+        modifiers: Modifiers,
+    ) -> BrowserTextReport {
+        BrowserTextReport::Key {
+            key: physical_raw_key(logical, physical, modifiers, false, None),
+            shortcut_text: None,
+        }
+    }
+
+    fn browser_insert_report(value: &str) -> BrowserTextReport {
+        BrowserTextReport::Input {
+            value: value.into(),
+            kind: "insertText".into(),
+            composing: false,
+            selection: None,
+        }
+    }
+
+    #[test]
+    fn hal398_app_settles_caret_before_dom_insert_and_does_not_replay() {
+        use crate::core::event::PhysicalKeyCode;
+        let mut f = BrowserInputOrderFixture::new();
+        f.assert_editor("ab", 2, 2);
+        let position = Point::new(270.0, 145.0);
+        f.fusion.process_raw_with_gesture_sessions(
+            RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                device: PointerDevice::Mouse,
+                position,
+                delta: (12.0, 4.0),
+            },
+            crate::core::event::InteractionDomainId::PRIMARY,
+            &mut f.domains.primary_state_mut().gesture_registry,
+            &f.tree,
+            None,
+            &mut f.fused,
+        );
+        assert!(f.fused.is_empty(), "the earlier move is still coalesced");
+        assert_eq!(
+            f.receive(browser_physical_key(
+                KeyCode::Left,
+                PhysicalKeyCode::ArrowLeft,
+                Modifiers::default()
+            )),
+            AppInputDrain::Drained
+        );
+        assert_eq!(f.pointer, position);
+        f.assert_editor("ab", 1, 1);
+        assert_eq!(
+            f.receive(BrowserTextReport::BeforeInput),
+            AppInputDrain::Drained
+        );
+        assert_eq!(
+            f.receive(browser_insert_report("axb")),
+            AppInputDrain::Drained
+        );
+        f.assert_editor("axb", 2, 2);
+        assert!(f.fused.is_empty() && f.deferred.is_empty());
+        assert_eq!(f.frame(), AppInputDrain::Drained);
+        f.assert_editor("axb", 2, 2);
+    }
+
+    #[test]
+    fn hal398_app_projects_shift_selection_before_dom_replacement() {
+        use crate::core::event::PhysicalKeyCode;
+        let mut f = BrowserInputOrderFixture::new();
+        assert_eq!(
+            f.receive(browser_physical_key(
+                KeyCode::Left,
+                PhysicalKeyCode::ArrowLeft,
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                }
+            )),
+            AppInputDrain::Drained
+        );
+        f.assert_editor("ab", 2, 1);
+        assert_eq!(
+            f.receive(BrowserTextReport::BeforeInput),
+            AppInputDrain::Drained
+        );
+        assert_eq!(
+            f.receive(browser_insert_report("ax")),
+            AppInputDrain::Drained
+        );
+        f.assert_editor("ax", 2, 2);
+        assert_eq!(f.frame(), AppInputDrain::Drained);
+        f.assert_editor("ax", 2, 2);
+    }
+
+    #[test]
+    fn hal398_app_escape_and_tab_retire_the_original_editor_lease() {
+        use crate::core::event::PhysicalKeyCode;
+        for (logical, physical) in [
+            (KeyCode::Escape, PhysicalKeyCode::Escape),
+            (KeyCode::Tab, PhysicalKeyCode::Tab),
+        ] {
+            let mut f = BrowserInputOrderFixture::new();
+            let source = f.browser.session.as_ref().unwrap().source();
+            assert_eq!(
+                f.receive(browser_physical_key(
+                    logical,
+                    physical,
+                    Modifiers::default()
+                )),
+                AppInputDrain::Drained
+            );
+            assert!(f.browser.session.is_none());
+            f.capture(1);
+            f.deferred.push_back(DeferredAppInput::Browser {
+                source,
+                report: browser_insert_report("abx"),
+            });
+            assert_eq!(f.frame(), AppInputDrain::Drained);
+            assert_eq!(f.field(0).text(), "ab");
+            assert_eq!(f.field(1).text(), "next");
+            assert_eq!(f.browser.session.as_ref().unwrap().projection.value, "next");
+        }
+    }
+
+    #[test]
+    fn hal398_app_availability_cutoff_keeps_later_reports_in_order() {
+        use crate::core::event::PhysicalKeyCode;
+        let mut f = BrowserInputOrderFixture::new();
+        f.tree.request_widget_enabled(f.nodes[2], false).unwrap();
+        assert_eq!(
+            f.receive(BrowserTextReport::BeforeInput),
+            AppInputDrain::AvailabilityPending
+        );
+        assert_eq!(
+            f.receive(browser_insert_report("abx")),
+            AppInputDrain::AvailabilityPending
+        );
+        assert_eq!(
+            f.receive(browser_physical_key(
+                KeyCode::Left,
+                PhysicalKeyCode::ArrowLeft,
+                Modifiers::default()
+            )),
+            AppInputDrain::AvailabilityPending
+        );
+        f.assert_editor("ab", 2, 2);
+        assert_eq!(f.deferred.len(), 3);
+        crate::core::widget_availability::apply_pending_widget_availability(
+            &mut f.tree,
+            &mut f.router,
+            &mut f.fusion,
+            f.domains.primary_state_mut(),
+            &mut f.app.context.registry.binding_registry,
+            &mut f.text,
+        );
+        assert_eq!(f.frame(), AppInputDrain::Drained);
+        f.assert_editor("abx", 2, 2);
+        assert!(f.fused.is_empty() && f.deferred.is_empty());
+    }
+
+    #[test]
+    fn hal398_app_proxy_paste_respects_deferred_key_order() {
+        use crate::core::event::PhysicalKeyCode;
+        use crate::core::event_router::browser_paste::BrowserPasteTarget;
+
+        let queue_paste = |f: &mut BrowserInputOrderFixture| {
+            let target = BrowserPasteTarget::qualify(
+                &f.tree,
+                &f.domains,
+                WindowId::PRIMARY,
+                f.app.browser_paste_root().unwrap(),
+            )
+            .unwrap();
+            f.browser.pending_paste = Some(target.with_text("x".into()).unwrap());
+            f.browser.record_proxy_paste(&mut f.deferred);
+        };
+        let left = || {
+            browser_physical_key(
+                KeyCode::Left,
+                PhysicalKeyCode::ArrowLeft,
+                Modifiers::default(),
+            )
+        };
+
+        let mut f = BrowserInputOrderFixture::new();
+        f.browser.geometry_pending = true;
+        assert_eq!(f.receive(left()), AppInputDrain::GeometryPending);
+        queue_paste(&mut f);
+        f.assert_editor("ab", 2, 2);
+
+        f.browser.geometry_pending = false;
+        assert_eq!(f.frame(), AppInputDrain::Drained);
+        // The earlier key changes the paste's snapshotted caret. The existing
+        // exact-source check must refuse it instead of applying it at either caret.
+        f.assert_editor("ab", 1, 1);
+        assert!(f.browser.pending_paste.is_none());
+
+        queue_paste(&mut f);
+        assert_eq!(f.receive(left()), AppInputDrain::Drained);
+        f.assert_editor("axb", 1, 1);
+        assert_eq!(f.frame(), AppInputDrain::Drained);
+        f.assert_editor("axb", 1, 1);
+    }
+
     struct ActivatingWidget {
         id: WidgetInternalId,
         activations: Rc<Cell<u32>>,
@@ -16349,7 +17546,10 @@ pub(crate) mod app_root_overlay_input_tests {
             phase: TouchPhase::Started,
             pos: Point::new(10.0, 10.0),
         };
-        let mut deferred = vec![raw_touch(WindowId::PRIMARY), raw_touch(other_window)];
+        let mut deferred = VecDeque::from([
+            DeferredAppInput::Raw(raw_touch(WindowId::PRIMARY)),
+            DeferredAppInput::Raw(raw_touch(other_window)),
+        ]);
         app.modal_dismiss_touch_sequences.insert(identity);
         app.modal_dismiss_touch_sequences
             .insert((other_window, PointerId(99)));
@@ -16375,7 +17575,8 @@ pub(crate) mod app_root_overlay_input_tests {
                     == Some((other_window, PointerId(99))))
         );
         assert_eq!(deferred.len(), 1);
-        assert_eq!(deferred[0].window_id(), other_window);
+        assert!(matches!(&deferred[0],
+            DeferredAppInput::Raw(raw) if raw.window_id() == other_window));
         assert_eq!(app.modal_dismiss_touch_sequences.len(), 1);
         assert!(
             app.modal_dismiss_touch_sequences
@@ -17321,7 +18522,7 @@ impl App {
         let mut pending_platform_density: Option<f32> = None;
         let mut last_physical_cursor_pos: Option<(f64, f64)> = None;
         let mut scale_geometry_pending = false;
-        let mut deferred_scale_input = Vec::new();
+        let mut deferred_scale_input = VecDeque::new();
         let mut runtime_child_windows: HashMap<WinitWindowId, RuntimeChildWindow> = HashMap::new();
 
         // Linux resize burst pacing: cap frame rate to 60Hz during active resize
@@ -17389,116 +18590,49 @@ impl App {
 
         #[cfg(target_arch = "wasm32")]
         let browser_window = window.clone();
-        #[cfg(target_arch = "wasm32")]
-        let mut pending_browser_paste: Option<crate::core::event_router::browser_paste::BrowserPaste> = None;
+        #[cfg(any(target_arch = "wasm32", test))]
+        let mut browser = AppBrowserEditor::default();
         #[cfg(target_arch = "wasm32")]
         let browser_paste_wake = event_loop_proxy.clone();
-        #[cfg(target_arch = "wasm32")]
-        let mut browser_text_session: Option<crate::core::event_router::browser_text::BrowserTextSession> = None;
-        #[cfg(target_arch = "wasm32")]
-        let mut browser_visible_size: Option<Size> = None;
-        #[cfg(target_arch = "wasm32")]
-        let mut browser_restore_canvas_focus = false;
         let event_handler = move |input: AppLoopEvent, active: Option<&winit::event_loop::ActiveEventLoop>| {
                 #[cfg(target_arch = "wasm32")]
                 let (event, browser_text) = match input {
                     AppLoopEvent::Native(event) => (event, None),
                     AppLoopEvent::BrowserNative { event, text } => (event, Some(text)),
                     AppLoopEvent::BrowserText { text, event } => {
-                        use crate::core::event_router::browser_text::BrowserTextAction;
-                        use crate::platform::web::BrowserTextReport;
-                        let current = browser_text_session.as_ref().and_then(|session| {
-                            let root = app_root.browser_paste_root()?;
-                            let projection = session.target.current_projection(
-                                &widget_tree, &interaction_domains, root,
-                            )?;
-                            Some((root, projection))
-                        });
-                        let Some((root, current)) = current else {
-                            text.retire();
-                            browser_text_session = None;
-                            if browser_visible_size.take().is_some() {
-                                pending_render = true;
-                                ticker.notify_reason(FrameReason::Input);
-                                window.request_redraw();
-                            }
+                        if app_root.context.exit_requested() || browser.session.is_none() {
                             return;
-                        };
-                        let session = browser_text_session.as_mut().expect("qualified text session");
-                        if matches!(&event, BrowserTextReport::Blur) {
-                            if current.composing {
-                                event_router.route_browser_text(
-                                    &mut widget_tree, &mut interaction_domains, root, &session.target,
-                                    &current, &BrowserTextAction::Composition(crate::core::event::ImeEvent::Cancel),
-                                    renderer.text_engine_mut(),
-                                );
-                            }
-                            let state = interaction_domains.primary_state_mut();
-                            state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
-                            event_router.notify_capture_leave(&mut widget_tree, state, renderer.text_engine_mut());
-                            text.retire();
-                            browser_text_session = None;
-                            browser_visible_size = None;
-                        } else if matches!(&event, BrowserTextReport::Viewport) {
-                            browser_visible_size = text.visible_canvas_size();
-                            event_router.request_browser_caret_reveal(&session.target);
-                        } else if let BrowserTextReport::Key { key: mut raw, shortcut_text } = event {
-                            if let RawInputEvent::Key { key_code, modifiers, state, repeat, reservation, .. } = &mut raw {
-                                *reservation = crate::core::event::KeyboardKeyReservation::from_observed_key(
-                                    *key_code, *modifiers, *state == crate::core::event::KeyState::Down, *repeat,
-                                );
-                                browser_restore_canvas_focus |= matches!(
-                                    *key_code, crate::core::event::KeyCode::Escape | crate::core::event::KeyCode::Tab
-                                );
-                            }
-                            for raw in std::iter::once(raw).chain(shortcut_text) {
-                                if scale_geometry_pending || !deferred_scale_input.is_empty() {
-                                    deferred_scale_input.push(raw);
-                                } else {
-                                    let state = interaction_domains.primary_state_mut();
-                                    let gate = EventRouter::relative_ingress_gate(state);
-                                    input_fusion.process_raw_with_gesture_sessions(
-                                        raw, crate::core::event::InteractionDomainId::PRIMARY,
-                                        &mut state.gesture_registry, &widget_tree, gate.as_ref(), &mut fused_events,
-                                    );
-                                }
-                            }
-                        } else if session.projection != current {
-                            // A native edit or model mutation advanced the source.
-                            // The report refers to the previous host projection.
-                            text.project(&current);
-                            session.projection = current;
-                            return;
-                        } else {
-                            let action = match event {
-                                BrowserTextReport::BeforeInput => {
-                                    session.before_input();
-                                    return;
-                                }
-                                BrowserTextReport::Input { value, kind, composing, selection } => {
-                                    session.after_input(&value, &kind, composing, selection)
-                                }
-                                BrowserTextReport::PreEdit(value) => Some(session.update_composition(value)),
-                                BrowserTextReport::Commit(value) => session.end_composition(value),
-                                BrowserTextReport::Select(anchor, head) => session.projection.select(anchor, head),
-                                _ => None,
-                            };
-                            if let Some(action) = action {
-                                if let Some(projection) = event_router.route_browser_text(
-                                    &mut widget_tree, &mut interaction_domains, root, &session.target,
-                                    &session.projection, &action, renderer.text_engine_mut(),
-                                ) {
-                                    session.projection = projection;
-                                } else {
-                                    browser_text_session = None;
-                                    browser_visible_size = None;
-                                    text.retire();
-                                }
-                            }
-                            if let Some(session) = browser_text_session.as_ref() {
-                                text.project(&session.projection);
-                            }
                         }
+                        // A genuinely sourced browser callback can mutate the
+                        // picture, just like other native ingress.
+                        cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
+                        let geometry_pending = scale_geometry_pending
+                            || pending_resize.is_some()
+                            || pending_platform_density.is_some();
+                        let mut default_cursor_event = false;
+                        AppInputDelivery {
+                            app_root: &mut app_root,
+                            widget_tree: &mut widget_tree,
+                            event_router: &mut event_router,
+                            interaction_domains: &mut interaction_domains,
+                            input_fusion: &mut input_fusion,
+                            text_engine: renderer.text_engine_mut(),
+                            transition_layer: &mut transition_layer,
+                            active_layout_transitions: &active_layout_transitions,
+                            tooltip_manager: &mut tooltip_manager,
+                            last_pointer_pos: &mut last_pointer_pos,
+                            window: Some(window.as_ref()),
+                            viewport: compositor.viewport(),
+                            browser: &mut browser,
+                            browser_text: Some(&text),
+                        }.receive_browser_input(
+                            event, &mut fused_events, &mut deferred_scale_input,
+                            geometry_pending, &mut default_cursor_event,
+                        );
+                        apply_window_cursor(
+                            window.as_ref(), &mut event_router, default_cursor_event,
+                            EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
+                        );
                         pending_render = true;
                         ticker.notify_reason(FrameReason::Input);
                         window.request_redraw();
@@ -17508,7 +18642,11 @@ impl App {
                         use crate::core::event_router::browser_paste::{BrowserPasteTarget, PasteRefusal};
                         let intake = (|| {
                             if origin != window.id() { return Err(PasteRefusal::UntrustedSource); }
-                            if pending_browser_paste.is_some() { return Err(PasteRefusal::Busy); }
+                            if browser.pending_paste.is_some()
+                                || AppBrowserEditor::proxy_paste_pending(&deferred_scale_input)
+                            {
+                                return Err(PasteRefusal::Busy);
+                            }
                             let root = app_root.browser_paste_root().ok_or(PasteRefusal::StaleOwner)?;
                             let target = BrowserPasteTarget::qualify(
                                 &widget_tree, &interaction_domains, WindowId::PRIMARY, root,
@@ -17519,11 +18657,12 @@ impl App {
                             if !request.is_current(&widget_tree, &interaction_domains, root) {
                                 return Err(PasteRefusal::StaleOwner);
                             }
-                            pending_browser_paste = Some(request);
+                            browser.pending_paste = Some(request);
                             if browser_paste_wake.send_event(()).is_err() {
-                                pending_browser_paste = None;
+                                browser.pending_paste = None;
                                 return Err(PasteRefusal::Unavailable);
                             }
+                            browser.record_proxy_paste(&mut deferred_scale_input);
                             event.prevent_default();
                             Ok(())
                         })();
@@ -17539,15 +18678,17 @@ impl App {
                 #[cfg(target_arch = "wasm32")]
                 if matches!(&event, WinitEvent::WindowEvent { window_id, event: WinitWindowEvent::Focused(false) } if *window_id == window.id()) {
                     if browser_text.as_ref().is_some_and(|text| text.has_proxy_focus())
-                        && browser_text_session.is_some()
+                        && browser.session.is_some()
                     {
                         // A canvas-to-proxy transition remains inside this window.
                         return;
                     }
                     if let Some(text) = &browser_text { text.retire(); }
-                    browser_text_session = None;
-                    browser_visible_size = None;
-                    pending_browser_paste = None;
+                    browser.session = None;
+                    browser.geometry_pending |= browser.visible_size.take().is_some();
+                    browser.restore_canvas_focus = false;
+                    browser.pending_paste = None;
+                    deferred_scale_input.retain(|input| matches!(input, DeferredAppInput::Raw(_)));
                 }
                 // Winit may deliver queued callbacks after stop was requested.
                 // A consumed (now empty) role must not admit another UI frame.
@@ -17650,8 +18791,7 @@ impl App {
                     }
                     // Any real input/dependency/lifecycle event supersedes the
                     // frozen attempt before ordinary processing mutates state.
-                    renderer.cancel_pending_preparation(&waiting.identity);
-                    suspended_app_compile = None;
+                    cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
                 }
                 // Default to Wait, but resize burst on Linux uses WaitUntil
                 #[cfg(not(target_os = "linux"))]
@@ -17724,7 +18864,7 @@ impl App {
                     ) {
                         if let HalcyonEvent::RawInput(raw) = converted {
                             if scale_geometry_pending || !deferred_scale_input.is_empty() {
-                                deferred_scale_input.push(raw);
+                                deferred_scale_input.push_back(DeferredAppInput::Raw(raw));
                             } else {
                                 let state = interaction_domains.primary_state_mut();
                                 let gate = EventRouter::relative_ingress_gate(state);
@@ -17877,16 +19017,14 @@ impl App {
                         let physical_size = primary_physical_size;
                         // INV-SCALE-001: Per-target scale factor from registry.
                         let mut scale = renderer.scale_factor(base_surface_id);
-                        let logical_w = physical_size.width as f32 / scale;
-                        let logical_h = physical_size.height as f32 / scale;
                         #[cfg(target_arch = "wasm32")]
-                        let (logical_w, logical_h) = browser_visible_size
-                            .map_or((logical_w, logical_h), |visible| (
-                                logical_w.min(visible.width * platform_density / scale),
-                                logical_h.min(visible.height * platform_density / scale),
-                            ));
-                        let mut constraints =
-                            Constraints::loose(Size::new(logical_w, logical_h));
+                        let mut constraints = browser_input_constraints(
+                            physical_size, platform_density, scale, browser.visible_size,
+                        );
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let mut constraints = Constraints::loose(Size::new(
+                            physical_size.width as f32 / scale, physical_size.height as f32 / scale,
+                        ));
                         widget_tree.observe_geometry_allocation(
                             app_root.active_root_node(),
                             constraints,
@@ -17956,14 +19094,10 @@ impl App {
 
                         // Process input fusion
                         if !scale_geometry_pending {
-                            for raw in deferred_scale_input.drain(..) {
-                                let gate = EventRouter::relative_ingress_gate(interaction_domains.primary_state());
-                                input_fusion.process_raw_with_gesture_sessions(
-                                    raw, crate::core::event::InteractionDomainId::PRIMARY,
-                                    &mut interaction_domains.primary_state_mut().gesture_registry,
-                                    &widget_tree, gate.as_ref(), &mut fused_events,
-                                );
-                            }
+                            fuse_deferred_raw_prefix(
+                                &mut deferred_scale_input, &mut fused_events, &mut input_fusion,
+                                &widget_tree, &mut interaction_domains,
+                            );
                         }
                         input_fusion.process_frame_with_gesture_sessions(
                             &frame_time,
@@ -17987,382 +19121,53 @@ impl App {
                         );
                         active_layout_transitions.cleanup_completed(&transition_layer);
 
-                        // Route events through AppRoot first
+                        #[cfg(target_arch = "wasm32")]
+                        let previous_browser_visible_size = browser.visible_size;
+                        #[cfg(target_arch = "wasm32")]
+                        let had_deferred_browser_input =
+                            !deferred_scale_input.is_empty() || browser.pending_paste.is_some();
                         let mut default_cursor_event = false;
-                        let mut availability_intake = std::mem::take(&mut fused_events).into_iter();
-                        while let Some(qualified) = next_qualified_widget_input(
-            &widget_tree, &mut availability_intake, &mut fused_events,
-        ) {
-                            #[cfg(target_arch = "wasm32")]
-                            if pending_browser_paste.as_ref().is_some_and(|paste| {
-                                app_root.browser_paste_root().is_none_or(|root| {
-                                    !paste.is_current(&widget_tree, &interaction_domains, root)
-                                })
-                            }) {
-                                pending_browser_paste = None;
-                                tracing::warn!("Browser Paste refused: stale input owner/source");
-                            }
-                            // Settle the preceding admitted event even if it took an early exit.
-                            apply_window_cursor(
-                                window.as_ref(),
-                                &mut event_router,
-                                default_cursor_event,
-                                EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
-                            );
-                            default_cursor_event = false;
-                            let _delivery = SessionInputDelivery(&qualified);
-                            let event = qualified.event().clone();
-                            // SPEC-HAL-226A: Track pointer position for tooltip hover detection
-                            match &event {
-                                FusedInputEvent::PointerMove { pos, .. }
-                                | FusedInputEvent::PointerDown { pos, .. }
-                                | FusedInputEvent::PointerUp { pos, .. } => {
-                                    last_pointer_pos = *pos;
-                                }
-                                _ => {}
-                            }
-                            // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
-                            if matches!(&event, FusedInputEvent::PointerDown { .. }) {
-                                tooltip_manager.pointer_down();
-                            }
-                            if let FusedInputEvent::KeyDown { key_code, .. } = &event {
-                                if *key_code == crate::core::event::KeyCode::Escape {
-                                    tooltip_manager.escape_pressed();
-                                }
-                            }
-
-                            if let Some(snapshot) = app_root.capture_blueprint_shortcut(
-                                &event,
-                                &mut widget_tree,
-                                &mut interaction_domains,
-                                &mut event_router,
-                                renderer.text_engine_mut(),
-                            ) {
-                                write_blueprint_shortcut_snapshot(&snapshot);
-                                qualified.finish_delivery(true);
-                                continue;
-                            }
-
-                            // SPEC-HAL-151: Active-window gate - drop events from non-active windows
-                            // except FocusChanged, Resize, and Tick which are always routed
-                            if !interaction_domains.should_route_event(&event) {
-                                tracing::debug!(
-                                    "SPEC-HAL-151: Dropped event from non-active window {:?}",
-                                    event.window_id().0
-                                );
-                                continue;
-                            }
-
-                            let event_window_id = event.window_id();
-                            let relative_facts = interaction_domains
-                                .domain_for_window(event_window_id)
-                                .map(|interaction_domain_id| RelativePointerWindowFacts {
-                                    window_id: event_window_id,
-                                    interaction_domain_id,
-                                    focused_window_id: interaction_domains.active_window(),
-                                    client_bounds: compositor.viewport(),
-                                });
-                            if let FusedInputEvent::FocusChanged {
-                                window_id,
-                                focused: false,
-                                ..
-                            } = &event
-                            {
-                                if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
-                                    #[cfg(all(target_os = "macos", debug_assertions))]
-                                    if let Some(recorder) = engine_conformance.as_ref() {
-                                        recorder.record(
-                                            "engine_trigger",
-                                            serde_json::json!({"trigger": "focus_loss"}),
-                                        );
-                                    }
-                                    event_router.cancel_active_relative_with_tree(
-                                        &mut widget_tree,
-                                        state,
-                                        RelativePointerCancellationReason::FocusLost,
-                                        None,
-                                    );
-                                    input_fusion.discard_pending_relative_pointer();
-                                    #[cfg(all(target_os = "macos", debug_assertions))]
-                                    if let Some(recorder) = engine_conformance.as_ref() {
-                                        recorder.record_state("focus_loss", state);
-                                    }
-                                }
-                            }
-
-                            // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
-                            let domain_state =
-                                if let FusedInputEvent::FocusChanged { window_id, focused, .. } =
-                                    &event
-                                {
-                                    match handle_window_focus_changed(
-                                        &mut interaction_domains,
-                                        &mut event_router,
-                                        &mut widget_tree,
-                                        *window_id,
-                                        *focused,
-                                        renderer.text_engine_mut(),
-                                    )
-                                    {
-                                        Some(state) => state,
-                                        None => {
-                                            tracing::debug!(
-                                                "SPEC-HAL-151: No domain for window {:?}, dropping FocusChanged",
-                                                window_id.0
-                                            );
-                                            continue;
-                                        }
-                                    }
-                                } else {
-                                    // SPEC-HAL-151: Resolve domain from window_id
-                                    let window_id = event.window_id();
-                                    match interaction_domains.resolve_window_mut(window_id) {
-                                        Some(state) => state,
-                                        None => {
-                                            tracing::debug!(
-                                                "SPEC-HAL-151: No domain for window {:?}, dropping event",
-                                                window_id.0
-                                            );
-                                            continue;
-                                        }
-                                    }
-                                };
-
-                            if !prepare_session_input_for_app(
-                                &mut widget_tree,
-                                &mut event_router,
-                                domain_state,
-                                &qualified,
-                            ) {
-                                continue;
-                            }
-                            default_cursor_event = cursor_default_event(
-                                &event,
-                                domain_state.pointer_capture_manager.is_captured(
-                                    crate::core::event::PointerId::MOUSE,
-                                ),
-                            );
-                            if matches!(
-                                &event,
-                                FusedInputEvent::KeyDown {
-                                    key_code: crate::core::event::KeyCode::Escape,
-                                    ..
-                                }
-                            ) {
-                                if event_router.cancel_active_relative_with_tree(
-                                    &mut widget_tree,
-                                    domain_state,
-                                    RelativePointerCancellationReason::ExplicitSemanticCancel,
-                                    relative_facts,
-                                ) {
-                                    input_fusion.discard_pending_relative_pointer();
-                                }
-                            }
-                            cancel_relative_overlay_takeover(
-                                &app_root,
-                                &mut widget_tree,
-                                &mut event_router,
-                                domain_state,
-                            );
-                            if EventRouter::claims_relative_event(&event, domain_state) {
-                                let input_root = app_root.active_input_root_node();
-                                event_router.route_session_input_event_with_relative_facts(
-                                    &mut widget_tree,
-                                    qualified.clone(),
-                                    Some(input_root),
-                                    renderer.text_engine_mut(),
-                                    Some(transition_layer.animation_context()),
-                                    domain_state,
-                                    &mut app_root.context.registry.binding_registry,
-                                    relative_facts.expect("active relative lease has a registered domain"),
-                                );
-                                let gate = EventRouter::relative_ingress_gate(domain_state);
-                                input_fusion.reconcile_relative_ingress(gate.as_ref());
-                                #[cfg(all(target_os = "macos", debug_assertions))]
-                                if let Some(recorder) = engine_conformance.as_ref() {
-                                    recorder.record_state("relative_route", domain_state);
-                                }
-                                continue;
-                            }
-
-                            let mut reserved_action = |reservation| {
-                                if reservation == crate::core::event::KeyboardKeyReservation::Fullscreen {
-                                    if window.fullscreen().is_some() {
-                                        window.set_fullscreen(None);
-                                    } else {
-                                        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-                                    }
-                                    window.request_redraw();
-                                }
-                            };
-                            let app_dispatch = dispatch_session_input_to_app_root_with_captured_routing(
-                                &mut app_root,
-                                &mut widget_tree,
-                                &mut event_router,
-                                domain_state,
-                                &qualified,
-                                renderer.text_engine_mut(),
-                                Some(&mut reserved_action),
-                                Some(transition_layer.animation_context()),
-                                relative_facts,
-                            );
-                            cancel_relative_overlay_takeover(
-                                &app_root,
-                                &mut widget_tree,
-                                &mut event_router,
-                                domain_state,
-                            );
-                            #[cfg(target_arch = "wasm32")]
-                            if app_dispatch.blocks_browser_paste(&qualified, domain_state) {
-                                pending_browser_paste = None;
-                            }
-                            if app_dispatch.handled {
-                                if app_dispatch.captured_key
-                                    != crate::core::event_router::CapturedAppKeyOutcome::NotEligible
-                                {
-                                    let pending_focus = event_router.geometry_pending_focus_reveal();
-                                    geometry_effect_checkpoint(
-                                        &mut widget_tree,
-                                        &mut event_router,
-                                        domain_state,
-                                        Some((&active_layout_transitions, &transition_layer)),
-                                        pending_focus,
-                                    );
-                                    let gate = EventRouter::relative_ingress_gate(domain_state);
-                                    input_fusion.reconcile_relative_ingress(gate.as_ref());
-                                }
-                                continue;
-                            }
-                            let input_root = app_root.active_input_root_node();
-                            if let Some(modal_root) =
-                                app_root.active_modal_input_root_node()
-                            {
-                                event_router.enforce_modal_input_boundary(
-                                    &mut widget_tree,
-                                    modal_root,
-                                    domain_state,
-                                );
-                            }
-                            // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct
-                            // animation capability BEFORE dispatch_engine_action so
-                            // keyboard activation receives it.
-                            let animation = Some(transition_layer.animation_context());
-                            // SPEC-HAL-176: Engine action dispatch (shared with run_ui_loop)
-                            if dispatch_engine_action(
-                                &event,
-                                &mut app_root.context.registry.binding_registry,
-                                &mut event_router,
-                                &mut widget_tree,
-                                input_root,
-                                domain_state,
-                                renderer.text_engine_mut(),
-                                animation,
-                            ) {
-                                qualified.finish_delivery(true);
-                                #[cfg(target_arch = "wasm32")]
-                                { pending_browser_paste = None; }
-                                geometry_effect_checkpoint(
-                                    &mut widget_tree,
-                                    &mut event_router,
-                                    domain_state,
-                                    None,
-                                    None,
-                                );
-                                continue;
-                            }
-                            // SPEC-HAL-021 Stage 5: Animation capability for all event types.
-                            // INV-TL-2: Router accepts but does not own animation.
-                            let animation = Some(transition_layer.animation_context());
-                            if domain_state.relative_pointer_authority.is_some() {
-                                event_router.route_session_input_event_with_relative_facts(
-                                    &mut widget_tree,
-                                    qualified.clone(),
-                                    Some(input_root),
-                                    renderer.text_engine_mut(),
-                                    animation,
-                                    domain_state,
-                                    &mut app_root.context.registry.binding_registry,
-                                    relative_facts.expect("relative authority has a registered domain"),
-                                );
-                            } else {
-                                event_router.route_session_input_event(
-                                    &mut widget_tree,
-                                    qualified.clone(),
-                                    Some(input_root),
-                                    renderer.text_engine_mut(),
-                                    animation,
-                                    domain_state,
-                                    &mut app_root.context.registry.binding_registry,
-                                );
-                            }
-                            let pending_focus = event_router.geometry_pending_focus_reveal();
-                            geometry_effect_checkpoint(
-                                &mut widget_tree,
-                                &mut event_router,
-                                domain_state,
-                                Some((&active_layout_transitions, &transition_layer)),
-                                pending_focus,
-                            );
-                            let gate = EventRouter::relative_ingress_gate(domain_state);
-                            input_fusion.reconcile_relative_ingress(gate.as_ref());
-                            #[cfg(target_arch = "wasm32")]
-                            if let Some(text) = &browser_text
-                                && let Some((motion, owner)) = event_router.take_touch_keyboard_activation()
-                                && text.trusted_touch_up(window.id(), motion.native_contact)
-                                && let Some(root) = app_root.browser_paste_root()
-                                && let Some((target, projection)) = crate::core::event_router::browser_text::BrowserTextTarget::qualify(
-                                    &widget_tree, &interaction_domains, WindowId::PRIMARY, root,
-                                )
-                                && target.owner() == owner
-                                && text.activate(window.id(), motion.native_contact, &projection)
-                            {
-                                browser_text_session = Some(
-                                    crate::core::event_router::browser_text::BrowserTextSession::new(target, projection),
-                                );
-                            }
-                            #[cfg(all(target_os = "macos", debug_assertions))]
-                            if let Some(recorder) = engine_conformance.as_ref() {
-                                recorder.record_state("route", domain_state);
-                            }
-                        }
-
-                        #[cfg(target_arch = "wasm32")]
-                        if let Some(paste) = pending_browser_paste.take() {
-                            let result = app_root.browser_paste_root()
-                                .ok_or(crate::core::event_router::browser_paste::PasteRefusal::StaleOwner)
-                                .and_then(|root| event_router.route_browser_paste(
-                                    &mut widget_tree, &mut interaction_domains, root, paste,
-                                    renderer.text_engine_mut(), Some(transition_layer.animation_context()),
-                                ));
-                            match result {
-                                Ok(()) => {
-                                    pending_render = true;
-                                    ticker.notify_reason(FrameReason::Input);
-                                }
-                                Err(reason) => tracing::warn!(?reason, "Browser Paste refused"),
-                            }
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        if let Some(text) = &browser_text
-                            && let Some(session) = browser_text_session.as_mut()
                         {
-                            if let Some(projection) = app_root.browser_paste_root().and_then(|root| {
-                                session.target.current_projection(&widget_tree, &interaction_domains, root)
-                            }) {
-                                text.project(&projection);
-                                session.projection = projection;
-                            } else {
-                                let restore_focus = browser_restore_canvas_focus && text.has_proxy_focus();
-                                text.retire();
-                                browser_text_session = None;
-                                if browser_visible_size.take().is_some() {
-                                    constraints = Constraints::loose(Size::new(
-                                        physical_size.width as f32 / scale, physical_size.height as f32 / scale,
-                                    ));
-                                }
-                                if restore_focus { text.restore_canvas_focus(); }
-                            }
-                            browser_restore_canvas_focus = false;
+                            let mut delivery = AppInputDelivery {
+                                app_root: &mut app_root,
+                                widget_tree: &mut widget_tree,
+                                event_router: &mut event_router,
+                                interaction_domains: &mut interaction_domains,
+                                input_fusion: &mut input_fusion,
+                                text_engine: renderer.text_engine_mut(),
+                                transition_layer: &mut transition_layer,
+                                active_layout_transitions: &active_layout_transitions,
+                                tooltip_manager: &mut tooltip_manager,
+                                last_pointer_pos: &mut last_pointer_pos,
+                                window: Some(window.as_ref()),
+                                viewport: compositor.viewport(),
+                                #[cfg(any(target_arch = "wasm32", test))]
+                                browser: &mut browser,
+                                #[cfg(target_arch = "wasm32")]
+                                browser_text: browser_text.as_ref(),
+                                #[cfg(all(target_os = "macos", debug_assertions))]
+                                engine_conformance: engine_conformance.as_ref(),
+                            };
+                            delivery.drain_frame_input(
+                                &mut fused_events, &mut deferred_scale_input,
+                                scale_geometry_pending || pending_platform_density.is_some(),
+                                &mut default_cursor_event,
+                            );
+                        }
+
+                        #[cfg(target_arch = "wasm32")]
+                        if browser.visible_size != previous_browser_visible_size {
+                            constraints = browser_input_constraints(
+                                physical_size, platform_density, scale, browser.visible_size,
+                            );
+                            widget_tree.observe_geometry_allocation(
+                                app_root.active_root_node(), constraints, scale,
+                            );
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        if had_deferred_browser_input || !deferred_scale_input.is_empty() {
+                            pending_render = true;
+                            ticker.notify_reason(FrameReason::Input);
                         }
 
                         {
@@ -18464,7 +19269,7 @@ impl App {
                                     scale = effective;
                                     let viewport = Size::new(bounds.width, bounds.height);
                                     #[cfg(target_arch = "wasm32")]
-                                    let viewport = browser_visible_size.map_or(viewport, |visible| {
+                                    let viewport = browser.visible_size.map_or(viewport, |visible| {
                                         Size::new(
                                             viewport.width.min(visible.width * platform_density / scale),
                                             viewport.height.min(visible.height * platform_density / scale),
@@ -19092,6 +19897,8 @@ impl App {
                         // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
                         if primary_geometry_ready {
                         scale_geometry_pending = false;
+                        #[cfg(target_arch = "wasm32")]
+                        { browser.geometry_pending = false; }
                         app_root.context.ui_scale.set_target(
                             base_surface_id, platform_density,
                             (physical_size.width, physical_size.height), scale_factor,
@@ -19809,6 +20616,8 @@ impl App {
                         {
                             pending_platform_density = Some(*new_scale_factor as f32);
                             pending_resize = Some(window.inner_size());
+                            #[cfg(target_arch = "wasm32")]
+                            { browser.geometry_pending = true; }
                             ticker.notify_reason(FrameReason::Forced);
                             window.request_redraw();
                         }
@@ -19851,7 +20660,7 @@ impl App {
                             ) {
                                 if let HalcyonEvent::RawInput(raw) = halcyon_event {
                                     if scale_geometry_pending || !deferred_scale_input.is_empty() {
-                                        deferred_scale_input.push(raw);
+                                        deferred_scale_input.push_back(DeferredAppInput::Raw(raw));
                                         ticker.notify_reason(FrameReason::Input);
                                         pending_render = true;
                                         continue;
@@ -19903,7 +20712,7 @@ impl App {
                                         }
                                     }
                                     if scale_geometry_pending || !deferred_scale_input.is_empty() {
-                                        deferred_scale_input.push(raw);
+                                        deferred_scale_input.push_back(DeferredAppInput::Raw(raw));
                                         ticker.notify_reason(FrameReason::Input);
                                         pending_render = true;
                                         continue;
@@ -19963,6 +20772,8 @@ impl App {
                                 // Resize event coalescing: store pending size, process once per frame
                                 resize_profiler::inc_resize_event();
                                 pending_resize = Some(size);
+                                #[cfg(target_arch = "wasm32")]
+                                { browser.geometry_pending = true; }
                                 ticker.notify_reason(FrameReason::Forced);
 
                                 // Linux: detect resize burst and enable frame pacing

@@ -5,6 +5,8 @@ use crate::core::event::{
     Event, EventPhase, ImeEvent, InputPipelinePhase, InteractionDomainId, InteractionDomains,
     KeyboardAuthorityMode, Modifiers, PointerId, PointerRouteOrigin, TextInputEvent, WindowId,
 };
+use crate::core::{event::RawInputEvent, math::Size};
+use std::rc::Rc;
 use crate::core::text_engine::TextEngine;
 use crate::core::widget::{EventContext, Widget};
 use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
@@ -243,6 +245,34 @@ pub(crate) struct BrowserTextSession {
     before_input: Option<(u64, (usize, usize))>,
     composition_source: Option<(u64, (usize, usize))>,
     composition_tail: bool,
+    lease: Rc<()>,
+}
+
+/// Facts from the last engine projection offered to this specific proxy lease.
+pub(crate) struct BrowserTextSource {
+    lease: Rc<()>,
+    revision: u64,
+    selection: (usize, usize),
+}
+
+/// Transport facts only. The App admits these in its ordinary input order.
+pub(crate) enum BrowserTextReport {
+    BeforeInput,
+    Input {
+        value: String,
+        kind: String,
+        composing: bool,
+        selection: Option<(u32, u32)>,
+    },
+    PreEdit(String),
+    Commit(String),
+    Select(u32, u32),
+    Key {
+        key: RawInputEvent,
+        shortcut_text: Option<RawInputEvent>,
+    },
+    Blur,
+    Viewport(Option<Size>),
 }
 
 impl BrowserTextSession {
@@ -253,7 +283,20 @@ impl BrowserTextSession {
             before_input: None,
             composition_source: None,
             composition_tail: false,
+            lease: Rc::new(()),
         }
+    }
+
+    pub(crate) fn source(&self) -> BrowserTextSource {
+        BrowserTextSource {
+            lease: self.lease.clone(),
+            revision: self.projection.revision,
+            selection: self.projection.document_selection,
+        }
+    }
+
+    pub(crate) fn owns_source(&self, source: &BrowserTextSource) -> bool {
+        Rc::ptr_eq(&self.lease, &source.lease)
     }
 
     pub(crate) fn before_input(&mut self) {
@@ -323,6 +366,12 @@ impl BrowserTextSession {
             _ => None,
         };
         self.projection.reconcile_at(value, deletion, hint)
+    }
+}
+
+impl BrowserTextSource {
+    pub(crate) fn matches_projection(&self, projection: &BrowserTextProjection) -> bool {
+        (self.revision, self.selection) == (projection.revision, projection.document_selection)
     }
 }
 
