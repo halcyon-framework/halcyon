@@ -8683,14 +8683,11 @@ impl<'a> ScreenContext<'a> {
         self.app.set_theme(theme);
     }
 
-    /// Toggle between light and dark theme, preserving density.
+    /// Toggle between light and dark themes, preserving density and Button material policy.
     pub fn toggle_theme(&mut self) {
-        let new_theme = if self.app.theme.is_dark() {
-            Theme::light_with_density(self.app.theme.density)
-        } else {
-            Theme::dark_with_density(self.app.theme.density)
-        };
-        self.app.set_theme(new_theme);
+        let mut theme = self.app.theme.clone();
+        theme.toggle();
+        self.app.set_theme(theme);
     }
 
     /// SPEC-HAL-269: Push a toast notification.

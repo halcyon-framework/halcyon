@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Screen theme toggle** — `ScreenContext::toggle_theme` preserves density and the selected Button material policy in both directions.
+
 - **Button material and divider policies** — Themes can select SdfV3 for Buttons that inherit their material policy. Showcase uses this policy at every density, shows outlined tooltip targets with no tooltip on Disabled, and keeps the Workbench SplitPane dividers visible at rest.
 
 - **Native first-frame startup** — Backport the upstream macOS hidden drawable fix to wgpu-hal 30.0.2. A terminal failure of fully ready native startup reports the attempt, expected primary surface and available cause. External application roots must select the patched wgpu-hal source to receive the Metal repair.

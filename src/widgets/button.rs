@@ -1814,6 +1814,7 @@ mod sdf_request_tests {
 
     #[test]
     fn button_material_policy_defaults_to_standard_and_survives_theme_changes() {
+        use crate::core::app::{AppContext, ModalStack, ScreenContext, ScreenStack};
         use crate::core::theme::DensityMode;
 
         for density in [
@@ -1827,8 +1828,31 @@ mod sdf_request_tests {
                 Theme::dark_with_density(density),
             ] {
                 assert_eq!(theme.button_material_policy, ButtonMaterialPolicy::Standard);
-                theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
                 let dark = theme.is_dark();
+                for policy in [ButtonMaterialPolicy::Standard, ButtonMaterialPolicy::SdfV3] {
+                    let mut screen_theme = theme.clone();
+                    screen_theme.button_material_policy = policy;
+                    let mut app = AppContext::new(screen_theme);
+                    let mut screens = ScreenStack::new();
+                    let mut modals = ModalStack::new();
+                    let mut screen = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
+
+                    assert_eq!(screen.app.theme.is_dark(), dark);
+                    assert_eq!(screen.app.theme.density, density);
+                    assert_eq!(screen.app.theme.button_material_policy, policy);
+                    assert!(!screen.app.take_theme_changed());
+
+                    for expected_dark in [!dark, dark] {
+                        screen.toggle_theme();
+                        assert_eq!(screen.app.theme.is_dark(), expected_dark);
+                        assert_eq!(screen.app.theme.density, density);
+                        assert_eq!(screen.app.theme.button_material_policy, policy);
+                        assert!(screen.app.take_theme_changed());
+                        assert!(!screen.app.take_theme_changed());
+                    }
+                }
+
+                theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
                 theme.toggle();
                 assert_eq!(theme.is_dark(), !dark);
                 assert_eq!(theme.density, density);
