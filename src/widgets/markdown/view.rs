@@ -1156,8 +1156,7 @@ impl Widget for MarkdownView {
             .selection
             .has_selection()
             .then(|| self.selection.range());
-        let mut highlight = cx.theme.colors.accents.muted;
-        highlight.a = cx.theme.typography.selection_alpha;
+        let highlight = cx.theme.text_selection_color();
         for text in &cache.texts {
             let visual_selection = selection.and_then(|r| text.visual_selection(r));
             let mut y = rect.y + text.y;
@@ -1620,6 +1619,42 @@ mod tests {
             first.unwrap(),
         )
         .unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn text_selection_palette_markdown_keeps_inline_code_decoration() {
+        use crate::core::app::RetainedSceneTestHarness;
+        use crate::core::icons::builtin_registry;
+        use crate::core::widget_tree::WidgetTree;
+        use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
+
+        let doc = MarkdownDocument::parse("`selected`".into(), super::super::MarkdownLimits::default())
+            .unwrap();
+        let mut text_engine = engine();
+        for (theme, expected) in text_selection_palette_cases() {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(handoff_target(doc.clone())), None, 0);
+            let mut harness = RetainedSceneTestHarness::new();
+            let constraints = Constraints::loose(Size::new(360.0, 100.0));
+            let icons = builtin_registry();
+            harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
+            let view = tree
+                .node_mut(root)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<MarkdownView>()
+                .unwrap();
+            view.selection.select_all();
+            tree.mark_paint_dirty(root);
+            let frame = harness.frame(&mut tree, root, constraints, &theme, &mut text_engine, &icons);
+            assert_painted_text_backgrounds(
+                &frame.scene_root,
+                "selected",
+                &[theme.colors.surfaces.level1, expected],
+            );
+        }
     }
 
     #[cfg(target_os = "macos")]

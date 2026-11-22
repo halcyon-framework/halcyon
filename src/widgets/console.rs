@@ -2283,11 +2283,7 @@ impl Widget for ConsoleBody {
         let last = last.min(line_count);
 
         if is_wrap {
-            let sel_color = {
-                let mut c = cx.theme.colors.accents.muted;
-                c.a = cx.theme.typography.selection_alpha;
-                c
-            };
+            let sel_color = cx.theme.text_selection_color();
             let font_metrics = cx.text_engine.font_metrics(font_size);
             let text_y_offset = (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
             let available_width = (rect.width - pad_left).max(1.0);
@@ -2474,11 +2470,7 @@ impl Widget for ConsoleBody {
         let text_y_offset = (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
         let mut tracked_max_w: f32 = 0.0;
 
-        let sel_color = {
-            let mut c = cx.theme.colors.accents.muted;
-            c.a = cx.theme.typography.selection_alpha;
-            c
-        };
+        let sel_color = cx.theme.text_selection_color();
 
         for i in first..last {
             let line = match &state.snapshot {
@@ -2673,10 +2665,7 @@ mod text_z_order_tests {
         }
     }
 
-    #[test]
-    fn explicit_text_z_console_text_is_above_owner_background() {
-        let console = Console::new();
-        console.push_text("visible console text", None);
+    fn mount_console(console: Console) -> (WidgetTree, NodeId) {
         let body = console.create_body();
 
         let mut tree = WidgetTree::new();
@@ -2703,6 +2692,54 @@ mod text_z_order_tests {
             .unwrap()
             .set_scroll_area(scroll_area);
 
+        (tree, root)
+    }
+
+    #[test]
+    fn text_selection_palette_console_paints_both_overflow_modes() {
+        use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
+
+        let content = "console";
+        for overflow in [
+            ConsoleOverflowMode::HorizontalScroll,
+            ConsoleOverflowMode::Wrap,
+        ] {
+            for (theme, expected) in text_selection_palette_cases() {
+                let console = Console::with_config(ConsoleConfig {
+                    policy: ConsolePolicy::Selectable,
+                    overflow,
+                    ..ConsoleConfig::default()
+                });
+                console.push_text(content, None);
+                console.state.borrow_mut().text_selection = Some(ConsoleTextSelection {
+                    anchor: ConsoleTextPosition {
+                        entry_index: 0,
+                        byte_offset: 0,
+                    },
+                    head: ConsoleTextPosition {
+                        entry_index: 0,
+                        byte_offset: content.len(),
+                    },
+                });
+                let (mut tree, root) = mount_console(console);
+                let frame = RetainedSceneTestHarness::new().frame(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(320.0, 120.0)),
+                    &theme,
+                    &mut FontManagerTextEngine::new(),
+                    &IconRegistry::new(&[]),
+                );
+                assert_painted_text_backgrounds(&frame.scene_root, content, &[expected]);
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_text_z_console_text_is_above_owner_background() {
+        let console = Console::new();
+        console.push_text("visible console text", None);
+        let (mut tree, root) = mount_console(console);
         let mut harness = RetainedSceneTestHarness::new();
         let mut text_engine = FontManagerTextEngine::new();
         let frame = harness.frame(

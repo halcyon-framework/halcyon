@@ -61,6 +61,73 @@ fn find_text_node<'a>(
     None
 }
 
+#[test]
+fn text_selection_palette_readout_paints_selected_value() {
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::event::{
+        FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, WindowId,
+    };
+    use crate::core::event_router::EventRouter;
+    use crate::core::math::{Point, Size};
+    use crate::core::text_selection::TextSelectionPolicy;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
+    use web_time::Instant;
+
+    for (theme, expected) in text_selection_palette_cases() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(
+                KeyValueStrip::new(vec![KeyValueItem::new("Value", "readout")])
+                    .with_selection_policy(TextSelectionPolicy::Enabled),
+            ),
+            None,
+            0,
+        );
+        let mut text = FontManagerTextEngine::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        let constraints = Constraints::tight(Size::new(320.0, 34.0));
+        let icons = builtin_registry();
+        harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        let owner = tree.widget_id_for_node(root).unwrap();
+        let fragment = harness.local_fragment(owner).unwrap();
+        let value = find_text_node(&fragment, "readout").unwrap();
+        let pos = Point::new(value.position.x + 3.0, value.position.y + 3.0);
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut bindings = BindingRegistry::new();
+        for event in [
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 2,
+            },
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+        ] {
+            router.route_input_event(
+                &mut tree,
+                event,
+                Some(root),
+                &mut text,
+                None,
+                &mut domain,
+                &mut bindings,
+            );
+        }
+        let frame = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert_painted_text_backgrounds(&frame.scene_root, "readout", &[expected]);
+    }
+}
+
 fn find_text_clip_rect(nodes: &[SceneNode], text: &str) -> Option<RectF> {
     fn walk(nodes: &[SceneNode], active_clip: Option<RectF>, text: &str) -> Option<RectF> {
         for node in nodes {

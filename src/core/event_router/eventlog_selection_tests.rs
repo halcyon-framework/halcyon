@@ -34,6 +34,15 @@ fn gather_text<'a>(nodes: &'a [SceneNode], output: &mut Vec<&'a TextNode>) {
 
 #[test]
 fn eventlog_expanded_detail_select_copy_routes_to_textblock() {
+    prove_eventlog_detail_selection(false);
+}
+
+#[test]
+fn text_selection_palette_eventlog_detail_survives_theme_change() {
+    prove_eventlog_detail_selection(true);
+}
+
+fn prove_eventlog_detail_selection(verify_palette: bool) {
     const DETAIL: &str = "alpha\n\nβeta\nγ";
     const TARGET_ROW: usize = 3;
     let mut log = EventLog::new(EventLogConfig::default());
@@ -225,7 +234,7 @@ fn eventlog_expanded_detail_select_copy_routes_to_textblock() {
         Some("\nβeta\nγ")
     );
 
-    frame!(420.0);
+    let successor = frame!(420.0);
     let fragment = frames.local_fragment(owner).unwrap();
     let mut runs = Vec::new();
     gather_text(&fragment, &mut runs);
@@ -239,6 +248,71 @@ fn eventlog_expanded_detail_select_copy_routes_to_textblock() {
             .iter()
             .all(|run| run.backgrounds.iter().any(|span| span.width > 0.0))
     );
+
+    if verify_palette {
+        use crate::core::app::AppContext;
+        use crate::core::paint::Color;
+        use crate::tests::_support::assert_painted_text_backgrounds;
+
+        let offsets = |tree: &WidgetTree| {
+            tree.node(detail)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<TextBlock>()
+                .unwrap()
+                .test_selection_offsets()
+        };
+        let selected = Some(("alpha\n".len(), DETAIL.len()));
+        assert_eq!(offsets(&tree), selected);
+        for text in ["βeta", "γ"] {
+            assert_painted_text_backgrounds(
+                &successor.scene_root,
+                text,
+                &[Color::from_hex(0x1D7DFC).with_alpha(0.35)],
+            );
+        }
+
+        let mut app = AppContext::new(theme);
+        assert!(!app.take_theme_changed());
+        app.set_theme(Theme::dark());
+        assert!(app.take_theme_changed());
+        tree.mark_subtree_dirty(root);
+        let dark = frames.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(420.0, 232.0)),
+            &app.theme,
+            &mut text_engine,
+            &icons,
+        );
+        assert_eq!(tree.widget_id_for_node(detail), Some(owner));
+        assert_eq!(offsets(&tree), selected);
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        for text in ["βeta", "γ"] {
+            assert_painted_text_backgrounds(
+                &dark.scene_root,
+                text,
+                &[Color::from_hex(0x4B9AFF).with_alpha(0.35)],
+            );
+        }
+        router
+            .clipboard
+            .as_mut()
+            .unwrap()
+            .use_memory_transport_for_test("sentinel");
+        route!(copy());
+        assert_eq!(
+            router.clipboard.as_mut().unwrap().get_text().as_deref(),
+            Some("\nβeta\nγ"),
+        );
+        assert!(list_core.borrow().is_selected(row));
+        assert_eq!(
+            log.format_rows_for_copy(&[row]),
+            "[00:00:00.000] [INFO] [source] row 3",
+        );
+        return;
+    }
 
     route!(down(first, 1));
     route!(drag_to(header));

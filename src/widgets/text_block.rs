@@ -363,11 +363,7 @@ impl Widget for TextBlock {
                 None
             }
         });
-        let highlight_color = {
-            let mut c = cx.theme.colors.accents.muted;
-            c.a = cx.theme.typography.selection_alpha;
-            c
-        };
+        let highlight_color = cx.theme.text_selection_color();
 
         let available_h = rect.height;
 
@@ -949,6 +945,28 @@ mod line_sequence_tests {
     }
 
     const FRACTIONAL_TEXT: &str = "Дробные метрики сохраняют каждую строку текста при переносе.";
+
+    #[test]
+    fn text_selection_palette_text_block_paints_selected_characters() {
+        use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
+
+        for (theme, expected) in text_selection_palette_cases() {
+            let mut block = TextBlock::new("selected block")
+                .with_selection_policy(TextSelectionPolicy::Enabled);
+            block.text_selection.as_mut().unwrap().select_all();
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(block), None, 0);
+            let frame = RetainedSceneTestHarness::new().frame(
+                &mut tree,
+                root,
+                Constraints::loose(Size::new(300.0, 100.0)),
+                &theme,
+                &mut FontManagerTextEngine::new(),
+                &IconRegistry::new(&[]),
+            );
+            assert_painted_text_backgrounds(&frame.scene_root, "selected block", &[expected]);
+        }
+    }
 
     #[test]
     fn fractional_wrapped_lines_paint_at_exact_measured_height() {

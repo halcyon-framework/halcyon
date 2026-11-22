@@ -185,15 +185,13 @@ fn readout_text_region(
             if visible_start >= visible_end {
                 return None;
             }
-            let mut color = cx.theme.colors.accents.muted;
-            color.a = cx.theme.typography.selection_alpha;
             Some(selection_spans(
                 &run,
                 visible_start,
                 visible_end,
                 run.height,
                 0.0,
-                color,
+                cx.theme.text_selection_color(),
             ))
         })
         .unwrap_or_default();

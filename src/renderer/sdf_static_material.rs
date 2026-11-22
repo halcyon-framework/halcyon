@@ -134,7 +134,7 @@ impl StaticSdfMaterial {
             linear((srgb + deltas[2]).min(1.0)) - base.r,
             base.r - linear((srgb - deltas[3]).max(0.0)),
         ];
-        material.shadow[3] = if dark { 0.30 } else { 0.34 };
+        material.shadow[3] = if dark { 0.30 } else { 0.16 };
         material.press_progress = if pressed { 1.0 } else { 0.0 };
         material.validate()?;
         Ok(material)

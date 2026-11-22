@@ -831,3 +831,15 @@ at all four densities, light/dark replacement on the same mounts, explicit
 override/withdrawal and prepared-style precedence, and actual current admitted
 material with correct geometry at the existing 1x/2x targets. A submitted request
 or an ordinary cold-frame projection is not SDF output evidence.
+
+## Text-selection palette and LightV3 shadow correction (2026-11-22)
+
+**Status: Adopted / Binding, scoped appearance correction.** JC's direct request is to use the existing TextField/TextArea selection appearance throughout existing selectable text and refine the LightV3 exterior shadow while preserving Button press feedback.
+
+**INV-012-TEXT-SELECTION-PALETTE:** Existing editable and read-only character selection consumes one pure Theme-resolved RGBA value. Preserve the existing editor precedence: a colors.accents.muted value unequal to the current light/dark default is the explicit selection tint; otherwise use focus_ring.capture_color. The final alpha is typography.selection_alpha. This color resolution does not depend on current Focus or Capture. Existing owners still determine whether selection is available and visible, its range, copying, editing and focus-loss behavior.
+
+This rule includes TextField, TextArea, selectable TextBlock and Label, existing selectable readout text, MarkdownView user selection and Console output in both overflow modes. EventLog detail consumes it through its existing mounted TextBlock. It does not change row/item selection, search-match decoration, Markdown code/strikethrough decoration, caret color, selection eligibility or an input policy. Existing theme replacement and retained invalidation owners remain controlling.
+
+**INV-012-LIGHTV3-SHADOW-REFINEMENT:** The existing private LightV3 reference profile uses shadow opacity 0.16 in place of 0.34. DarkV3 remains at 0.30. The existing one-pass shadow shape, logical offset (0.0, 1.1), sigma 1.3, directional weighting, finite tail, 1x/2x support and F/E mapping remain unchanged. The material face, perimeter, grain and independent hover/focus cues remain unchanged. The existing Pressed endpoint retains its 0.45 shadow multiplier and concave face response; its shadow therefore scales from the revised light base. Input ownership, endpoint selection, current admission and resource lifetime remain unchanged.
+
+This correction neither changes the framework's Standard material default nor adds a public material/shadow API or a density/caption-specific recipe. Visual acceptance requires actual output at the relevant size, theme, scale and interaction state; implementation and passing tests alone do not establish that acceptance.

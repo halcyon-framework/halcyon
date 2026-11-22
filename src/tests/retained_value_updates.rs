@@ -8102,7 +8102,10 @@ fn tag_input_chrome_preserves_public_overrides_and_capture_precedence() {
             );
             assert_eq!(resolved.affordance, theme.colors.controls.background);
             assert_eq!(resolved.caret, theme.colors.accents.primary);
-            assert_eq!(resolved.selection, theme.colors.accents.muted);
+            assert_eq!(
+                resolved.selection,
+                theme.colors.accents.muted.with_alpha(theme.typography.selection_alpha)
+            );
 
             let invalid = theme.tag_input_chrome(state, true);
             assert_eq!(invalid.chrome.border_color, theme.colors.semantic.error);
@@ -8262,7 +8265,10 @@ fn text_area_default_chrome_preserves_public_overrides_and_capture_owner() {
             assert_eq!(resolved.chrome.radius, legacy.radius);
             assert_eq!(resolved.inner_edge, theme.input_chrome(state).inner_edge);
             assert_eq!(resolved.caret, theme.colors.accents.primary);
-            assert_eq!(resolved.selection, theme.colors.accents.muted);
+            assert_eq!(
+                resolved.selection,
+                theme.colors.accents.muted.with_alpha(theme.typography.selection_alpha)
+            );
         }
 
         theme.focus_ring.capture_color = opposite.focus_ring.capture_color;

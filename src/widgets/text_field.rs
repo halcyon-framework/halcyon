@@ -2955,10 +2955,6 @@ impl TextField {
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
 
-        // Selection color (semi-transparent like TextArea for consistency)
-        let mut sel_color = selection_color;
-        sel_color.a = t.typography.selection_alpha;
-
         let caret_height = ascent + descent;
 
         // Draw text or placeholder with integrated selection/caret backgrounds
@@ -3067,7 +3063,7 @@ impl TextField {
                                 y_offset: 0.0,
                                 width: sel_width,
                                 height: caret_height,
-                                color: sel_color,
+                                color: selection_color,
                             });
                         }
                     }
@@ -3146,7 +3142,7 @@ impl TextField {
                                 y_offset: 0.0,
                                 width: sel_width,
                                 height: caret_height,
-                                color: sel_color,
+                                color: selection_color,
                             });
                         }
                     }
@@ -6115,6 +6111,39 @@ mod smooth_caret_tests {
         time: Instant,
         now: f64,
         width: f32,
+    }
+
+    #[test]
+    fn text_selection_palette_text_field_paints_selected_characters() {
+        use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
+
+        for (theme, expected) in text_selection_palette_cases() {
+            let mut f = Fixture::new(false);
+            f.theme = theme;
+            f.key(KeyCode::Home, Modifiers::default());
+            f.key(
+                KeyCode::Right,
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                },
+            );
+            assert!(f.router.handle_engine_action(
+                &mut f.tree,
+                ActionId::RELEASE_CAPTURE,
+                Some(f.root),
+                f.domains.primary_state_mut(),
+                &mut f.text,
+                None,
+            ));
+            assert_eq!(
+                f.domains.primary_state().focus_manager.focused(),
+                Some(f.owner)
+            );
+            f.tick(0.002);
+            let painted = f.harness.local_fragment(f.owner).unwrap();
+            assert_painted_text_backgrounds(&painted, "abc", &[expected]);
+        }
     }
 
     impl Fixture {

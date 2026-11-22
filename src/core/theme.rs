@@ -2228,23 +2228,26 @@ impl Theme {
         }
     }
 
+    pub(crate) fn text_selection_color(&self) -> Color {
+        let default_muted = if self.is_dark() {
+            ColorSpec::dark().accents.muted
+        } else {
+            ColorSpec::light().accents.muted
+        };
+        let mut selection = if self.colors.accents.muted != default_muted {
+            self.colors.accents.muted
+        } else {
+            self.focus_ring.capture_color
+        };
+        selection.a = self.typography.selection_alpha;
+        selection
+    }
+
     pub(crate) fn input_chrome(&self, state: ControlChromeState) -> InputChrome {
         let (surface, edge, inner, affordance, focus) = if self.is_dark() {
             (0x272829, 0x141516, 0x464749, 0x343537, 0x9b9d9f)
         } else {
             (0xfafafa, 0x96989b, 0xe7e8e9, 0xe9eaeb, 0x55585b)
-        };
-        let default_selection = if self.is_dark() {
-            ColorSpec::dark().accents.muted
-        } else {
-            ColorSpec::light().accents.muted
-        };
-        // Text selection shares the configured azure accent across editor hosts.
-        // An explicit selection tint remains authoritative, independently of Capture.
-        let selection = if self.colors.accents.muted != default_selection {
-            self.colors.accents.muted
-        } else {
-            self.focus_ring.capture_color
         };
         let surface = Color::from_hex(surface);
         let affordance = Color::from_hex(affordance);
@@ -2266,7 +2269,7 @@ impl Theme {
             inner_edge: Color::from_hex(inner),
             affordance,
             browsing: surface.lerp(affordance, 0.5),
-            selection,
+            selection: self.text_selection_color(),
             caret: self.colors.typography.primary,
         }
     }
@@ -2351,9 +2354,6 @@ impl Theme {
         if self.colors.accents.primary != defaults.accents.primary {
             style.caret = self.colors.accents.primary;
         }
-        if self.colors.accents.muted != defaults.accents.muted {
-            style.selection = self.colors.accents.muted;
-        }
         style
     }
 
@@ -2384,9 +2384,6 @@ impl Theme {
         style.chrome.focus_color = style.chrome.border_color;
         if self.colors.accents.primary != defaults.accents.primary {
             style.caret = self.colors.accents.primary;
-        }
-        if self.colors.accents.muted != defaults.accents.muted {
-            style.selection = self.colors.accents.muted;
         }
         style
     }

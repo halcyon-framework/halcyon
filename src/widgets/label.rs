@@ -207,11 +207,7 @@ impl Widget for Label {
         if let Some(ref sel) = self.text_selection {
             if sel.has_selection() {
                 let (start, end) = sel.range();
-                let highlight_color = {
-                    let mut c = cx.theme.colors.accents.muted;
-                    c.a = cx.theme.typography.selection_alpha;
-                    c
-                };
+                let highlight_color = cx.theme.text_selection_color();
                 let spans = selection_spans(&run, start, end, run.height, 0.0, highlight_color);
                 cx.text_engine.draw_with_backgrounds(
                     &run,
@@ -513,6 +509,28 @@ mod tests {
             .text_selection
             .as_ref()
             .unwrap()
+    }
+
+    #[test]
+    fn text_selection_palette_label_paints_selected_characters() {
+        use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
+
+        for (theme, expected) in text_selection_palette_cases() {
+            let mut label = Label::new("selected label")
+                .with_selection_policy(TextSelectionPolicy::Enabled);
+            label.text_selection.as_mut().unwrap().select_all();
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(label), None, 0);
+            let frame = RetainedSceneTestHarness::new().frame(
+                &mut tree,
+                root,
+                Constraints::loose(Size::new(300.0, 100.0)),
+                &theme,
+                &mut FontManagerTextEngine::new(),
+                &IconRegistry::new(&[]),
+            );
+            assert_painted_text_backgrounds(&frame.scene_root, "selected label", &[expected]);
+        }
     }
 
     #[test]

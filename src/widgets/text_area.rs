@@ -2232,9 +2232,7 @@ impl Widget for TextArea {
         let sel_start = self.state.selection.anchor.min(self.state.selection.head);
         let sel_end = self.state.selection.anchor.max(self.state.selection.head);
 
-        // Selection color (semi-transparent to show text through)
-        let mut sel_color = style.selection;
-        sel_color.a = t.typography.selection_alpha;
+        let sel_color = style.selection;
 
         // SPEC-EXIT-A1: Text-native selection and caret rendering
         // Selection/caret are rendered as part of the text pass (backgrounds before glyphs)
@@ -4763,6 +4761,27 @@ mod motion_tests {
         width: f32,
     }
 
+    #[test]
+    fn text_selection_palette_text_area_paints_selected_characters() {
+        use crate::tests::_support::{assert_painted_text_backgrounds, text_selection_palette_cases};
+
+        for (theme, expected) in text_selection_palette_cases() {
+            let mut f = Fixture::new(false);
+            f.key(
+                KeyCode::Right,
+                false,
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                },
+            );
+            assert_eq!(f.area().selection_range_for_test(), (0, 1));
+            f.tick_with_theme(0.002, &theme);
+            let painted = f.harness.local_fragment(f.owner).unwrap();
+            assert_painted_text_backgrounds(&painted, "abcd", &[expected]);
+        }
+    }
+
     impl Fixture {
         fn new(enabled: bool) -> Self {
             let mut tree = WidgetTree::new();
@@ -4789,11 +4808,15 @@ mod motion_tests {
         }
 
         fn tick(&mut self, now: f64) {
+            self.tick_with_theme(now, &Theme::default());
+        }
+
+        fn tick_with_theme(&mut self, now: f64, theme: &Theme) {
             self.now = now;
             self.harness.advance_transition_time(now);
             self.harness.frame_with_appearance(
                 &mut self.tree, self.root, Constraints::tight(Size::new(self.width, 140.0)),
-                &Theme::default(), &mut self.text, &builtin_registry(), &self.domains,
+                theme, &mut self.text, &builtin_registry(), &self.domains,
                 WindowId::PRIMARY,
             );
         }

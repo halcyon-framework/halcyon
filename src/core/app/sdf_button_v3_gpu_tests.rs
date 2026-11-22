@@ -861,6 +861,36 @@ fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
             sample(&resting, 80.0, 52.0)[0] < sample(&resting, 80.0, 60.0)[0],
             "finite contact shadow must remain visible outside F"
         );
+        if !dark {
+            let background = sample(&resting, 80.0, 60.0);
+            let contact = sample(&resting, 80.0, 52.0);
+            let side = sample(&resting, 18.0, 35.0);
+            let lower = sample(&resting, 80.0, 54.0);
+            let tail = sample(&resting, 80.0, 56.0);
+            println!(
+                "LightV3 {scale}x shadow output: background {background:?}, contact {contact:?}, side {side:?}, lower {lower:?}, tail {tail:?}"
+            );
+            assert_eq!(tail, background, "LightV3 finite shadow tail at {scale}x");
+            for channel in 0..3 {
+                let contrast = |pixel: [u8; 4]| {
+                    i16::from(background[channel]) - i16::from(pixel[channel])
+                };
+                assert!(
+                    (6..=16).contains(&contrast(contact)),
+                    "LightV3 {scale}x contact contrast channel {channel}: {}",
+                    contrast(contact)
+                );
+                assert!(
+                    (1..=12).contains(&contrast(side)),
+                    "LightV3 {scale}x side contrast channel {channel}: {}",
+                    contrast(side)
+                );
+                assert!(
+                    contrast(contact) > contrast(lower),
+                    "LightV3 {scale}x contact must be darker than the lower falloff"
+                );
+            }
+        }
         trial.pointer(true);
         trial.frame();
         let press_request = trial.request();
