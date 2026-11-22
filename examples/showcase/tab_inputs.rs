@@ -970,7 +970,8 @@ impl ShowcaseScreen {
         let ta = halcyon::widgets::text_area::TextArea::new()
             .with_smooth_caret_prototype(true)
             .with_text("[session]\nprofile = \"canary\"\nmax_inflight = 128\ntimeout_ms = 2500\ntrace_sample = 0.10\nrollback_on_error = true")
-            .with_min_height(88.0);
+            .with_min_height(88.0)
+            .with_max_height(220.0);
         Self::add_tipped(cx, text_col, 5, "Session profile (TOML)", Box::new(ta));
 
         // ─── GroupBox: Schedule & Identity ───
@@ -1181,5 +1182,545 @@ impl ShowcaseScreen {
         // Bottom padding
         cx.tree
             .add_child(col, Box::new(FixedSpacer::vertical(2.0)), None, 1);
+    }
+}
+
+#[cfg(test)]
+mod bounded_text_area_tests {
+    use super::*;
+    use halcyon::core::app::{
+        AppContext, EngineTicker, build_scene_with_gesture_sessions, layout_tree,
+    };
+    use halcyon::core::event::{
+        InteractionDomains, KeyCode, KeyState, KeyboardAuthorityMode, KeyboardKeyReservation,
+        Modifiers, PhysicalKeyCode, PointerButton, PointerDevice, RawButtonState, RawInputEvent,
+        WheelDelta, WindowId,
+    };
+    use halcyon::core::event_router::EventRouter;
+    use halcyon::core::input_fusion::InputFusion;
+    use halcyon::core::layout::Constraints;
+    use halcyon::core::layout_transition::ActiveLayoutTransitions;
+    use halcyon::core::math::{Point, RectF, Size};
+    use halcyon::core::rect_authority::{LayoutAuthorityGuard, UpdateAuthorityGuard};
+    use halcyon::core::transition::TransitionLayer;
+    use halcyon::core::widget_tree::WidgetTree;
+    use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+    use halcyon::runtime::binding_registry::BindingRegistry;
+    use halcyon::widgets::screen_host::ScreenHost;
+    use halcyon::widgets::text_area::TextArea;
+
+    struct MountedForm {
+        tree: WidgetTree,
+        root: NodeId,
+        theme: Theme,
+        text: FontManagerTextEngine,
+        ticker: EngineTicker,
+        now: Instant,
+        domains: InteractionDomains,
+        router: EventRouter,
+        fusion: InputFusion,
+        bindings: BindingRegistry,
+        transition_layer: TransitionLayer,
+        transitions: ActiveLayoutTransitions,
+        size: Size,
+    }
+
+    impl MountedForm {
+        fn new(size: Size) -> Self {
+            let config = showcase_app_config(std::iter::empty());
+            let mut app = AppContext::new(config.theme.clone());
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+            ShowcaseScreen::new().build(&mut ScreenFrameContext {
+                app: &mut app,
+                tree: &mut tree,
+                parent_node: root,
+            });
+            let now = Instant::now();
+            let mut ticker = EngineTicker::new(now);
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            ticker.begin_frame_at(now);
+            {
+                let _layout = LayoutAuthorityGuard::enter();
+                layout_tree(
+                    &mut tree,
+                    root,
+                    Constraints::tight(size),
+                    &config.theme,
+                    &mut text,
+                    None,
+                );
+            }
+            Self {
+                tree,
+                root,
+                theme: config.theme,
+                text,
+                ticker,
+                now,
+                domains: InteractionDomains::with_ui_interaction_policy(
+                    config.ui_interaction_policy,
+                ),
+                router: EventRouter::new(),
+                fusion: InputFusion::new(),
+                bindings: BindingRegistry::new(),
+                transition_layer: TransitionLayer::default(),
+                transitions: ActiveLayoutTransitions::default(),
+                size,
+            }
+        }
+
+        fn widget<T: Widget>(&self, node: NodeId) -> &T {
+            self.tree
+                .node(node)
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref()
+                .unwrap()
+        }
+
+        fn rect(&self, node: NodeId) -> RectF {
+            self.tree.get_absolute_paint_rect(node).unwrap()
+        }
+
+        fn visible_rect(&self, node: NodeId) -> RectF {
+            let rect = self.rect(node);
+            let (x, y) = self.tree.cumulative_scroll_offset(node);
+            RectF::new(rect.x - x, rect.y - y, rect.width, rect.height)
+        }
+
+        fn frame(&mut self) {
+            self.now += Duration::from_millis(16);
+            let frame = self.ticker.begin_frame_at(self.now);
+            {
+                let _update = UpdateAuthorityGuard::enter();
+                self.tree.update_scroll_animations(frame.dt.as_secs_f32());
+            }
+            let focus_reveal = self.router.take_pending_focus_reveal();
+            build_scene_with_gesture_sessions(
+                &mut self.tree,
+                self.root,
+                Constraints::tight(self.size),
+                &self.theme,
+                &mut self.text,
+                &halcyon::core::icons::builtin_registry(),
+                self.ticker.frame_time_ms(frame.now),
+                frame.dt.as_secs_f32(),
+                &mut self.transition_layer,
+                &mut self.transitions,
+                focus_reveal,
+                1.0,
+                None,
+                &mut Vec::new(),
+                None,
+                &mut self.domains,
+                WindowId::PRIMARY,
+                &mut self.router,
+                &mut self.fusion,
+            );
+        }
+
+        fn route(&mut self, raw: RawInputEvent) {
+            self.router
+                .set_frame_time_ms(self.ticker.frame_time_ms(self.now));
+            let domain = self.domains.primary_state_mut();
+            let mut events = Vec::new();
+            self.fusion.process_raw_with_gesture_sessions(
+                raw,
+                domain.focus_manager.interaction_domain_id(),
+                &mut domain.gesture_registry,
+                &self.tree,
+                None,
+                &mut events,
+            );
+            self.fusion.flush_with_gesture_sessions(&mut events);
+            for event in events {
+                self.router.route_session_input_event(
+                    &mut self.tree,
+                    event,
+                    Some(self.root),
+                    &mut self.text,
+                    None,
+                    domain,
+                    &mut self.bindings,
+                );
+            }
+        }
+
+        fn key(
+            &mut self,
+            code: KeyCode,
+            physical: PhysicalKeyCode,
+            modifiers: Modifiers,
+            text: Option<&str>,
+        ) {
+            let pressed_at = self.now;
+            let key = |state, time| RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time,
+                key_code: code,
+                physical_key: physical,
+                reservation: text.map(|_| KeyboardKeyReservation::Clipboard),
+                state,
+                repeat: false,
+                modifiers,
+            };
+            self.route(key(KeyState::Down, pressed_at));
+            if let Some(text) = text {
+                self.route(RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: pressed_at,
+                    text: text.into(),
+                    modifiers,
+                });
+            }
+            self.now += Duration::from_micros(1);
+            self.route(key(KeyState::Up, self.now));
+        }
+
+        fn shortcut(
+            &mut self,
+            physical: PhysicalKeyCode,
+            character: char,
+            text: &str,
+            shift: bool,
+        ) {
+            self.key(
+                KeyCode::Character(character),
+                physical,
+                Modifiers {
+                    meta: cfg!(target_os = "macos"),
+                    ctrl: !cfg!(target_os = "macos"),
+                    shift,
+                    ..Modifiers::default()
+                },
+                Some(text),
+            );
+        }
+
+        fn replace_document(&mut self, text: &str) {
+            self.shortcut(PhysicalKeyCode::KeyA, 'a', "a", false);
+            self.route(RawInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: self.now,
+                text: text.into(),
+                modifiers: Modifiers::default(),
+            });
+        }
+
+        fn wheel(&mut self, position: Point, pixels: f32) {
+            self.route(RawInputEvent::PointerWheel {
+                window_id: WindowId::PRIMARY,
+                time: self.now,
+                device: PointerDevice::Mouse,
+                delta: WheelDelta::Pixels(0.0, pixels),
+                position,
+            });
+        }
+
+        fn settle_caret(&mut self, node: NodeId) {
+            for _ in 0..70 {
+                self.frame();
+                let area = self.widget::<TextArea>(node);
+                let visual = area.visual_scroll_y_for_test();
+                if visual == area.scroll_y_for_test()
+                    && let Some(caret) =
+                        area.caret_rect_for_test(area.effective_vertical_offset_for_test().round())
+                {
+                    let viewport = area.debug_text_viewport_for_test();
+                    assert!(
+                        caret.x >= viewport.x - 0.5
+                            && caret.right() <= viewport.right() + 0.5
+                            && caret.y >= viewport.y - 0.5
+                            && caret.bottom() <= viewport.bottom() + 0.5,
+                        "settled caret {caret:?} leaves TextArea viewport {viewport:?} at scroll {visual}",
+                    );
+                    return;
+                }
+            }
+            panic!("TextArea visual offset and visible caret did not settle");
+        }
+    }
+
+    #[test]
+    fn text_area_bounded_growth() {
+        let mut form = MountedForm::new(Size::new(780.0, 760.0));
+        let mut pending = vec![form.root];
+        let mut editors = Vec::new();
+        let mut groups = Vec::new();
+        while let Some(node) = pending.pop() {
+            let widget = form.tree.node(node).unwrap().widget().as_any();
+            if widget.is::<TextArea>() {
+                editors.push(node);
+            }
+            if let Some(group) = widget.downcast_ref::<GroupBox>() {
+                if matches!(group.label.as_str(), "Classification" | "Validation") {
+                    groups.push((group.label.as_str(), node));
+                }
+            }
+            pending.extend(form.tree.children(node));
+        }
+        let [editor] = <[NodeId; 1]>::try_from(editors).unwrap();
+        groups.sort_by_key(|&(label, _)| label);
+        let [(_, classification), (_, validation)] =
+            <[(&str, NodeId); 2]>::try_from(groups).unwrap();
+        let mut ancestor = form.tree.parent(editor).unwrap();
+        assert!(
+            form.tree
+                .node(ancestor)
+                .unwrap()
+                .widget()
+                .as_any()
+                .is::<Tip>()
+        );
+        while !form
+            .tree
+            .node(ancestor)
+            .unwrap()
+            .widget()
+            .as_any()
+            .is::<ScrollArea>()
+        {
+            ancestor = form
+                .tree
+                .parent(ancestor)
+                .expect("the Session profile is inside the form ScrollArea");
+        }
+        let scroll = ancestor;
+        let owner = form.tree.widget_id_for_node(editor).unwrap();
+        let instance = form.widget::<TextArea>(editor).id();
+        assert_eq!(
+            form.widget::<TextArea>(editor)
+                .debug_height_policy_for_test(),
+            (88.0, Some(220.0), None)
+        );
+        let initial = form.widget::<TextArea>(editor).text().to_owned();
+        assert!(
+            initial.starts_with("[session]\n") && initial.ends_with("rollback_on_error = true")
+        );
+        let initial_height = form.rect(editor).height;
+        assert!(
+            (88.0..220.0).contains(&initial_height),
+            "initial TextArea height {initial_height}"
+        );
+
+        let position = form.visible_rect(editor).center();
+        assert_eq!(
+            form.tree
+                .hit_test(position.x, position.y)
+                .unwrap()
+                .widget_id,
+            owner
+        );
+        for state in [RawButtonState::Pressed, RawButtonState::Released] {
+            form.route(RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
+                time: form.now,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state,
+                position,
+            });
+        }
+        assert_eq!(
+            form.domains.primary_state().focus_manager.focused(),
+            Some(owner)
+        );
+        assert_eq!(
+            form.domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        form.key(
+            KeyCode::End,
+            PhysicalKeyCode::End,
+            Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            },
+            None,
+        );
+        assert_eq!(
+            form.widget::<TextArea>(editor).cursor_byte_pos_for_test(),
+            initial.len()
+        );
+
+        let form_geometry = |form: &MountedForm| {
+            (
+                form.rect(classification),
+                form.rect(validation),
+                form.widget::<ScrollArea>(scroll).content_extent_height(),
+            )
+        };
+        let mut first_capped_layout = None;
+        let mut grew_before_cap = false;
+        for _ in 0..32 {
+            form.key(
+                KeyCode::Enter,
+                PhysicalKeyCode::Enter,
+                Modifiers::default(),
+                None,
+            );
+            form.frame();
+            let height = form.rect(editor).height;
+            assert!(
+                (initial_height..=220.0).contains(&height),
+                "Enter produced height {height}"
+            );
+            grew_before_cap |= height > initial_height && height < 220.0;
+            if height == 220.0 {
+                assert_eq!(
+                    *first_capped_layout.get_or_insert_with(|| form_geometry(&form)),
+                    form_geometry(&form)
+                );
+            }
+        }
+        assert!(grew_before_cap);
+        let capped_layout = first_capped_layout.expect("Enter should reach 220 logical pixels");
+        assert_eq!(
+            form.widget::<TextArea>(editor).text(),
+            format!("{initial}{}", "\n".repeat(32))
+        );
+        form.settle_caret(editor);
+        let area = form.widget::<TextArea>(editor);
+        let (entered_content, viewport, _, _) = area.debug_scroll_state_for_test();
+        assert!(entered_content.height > viewport.height && area.visual_scroll_y_for_test() > 0.0);
+
+        let long = "λ β profile\n".repeat(48) + "Ω ready";
+        let short = "λ ready";
+        form.replace_document(&long);
+        form.settle_caret(editor);
+        let area = form.widget::<TextArea>(editor);
+        assert_eq!(area.text(), long);
+        assert_eq!(area.cursor_byte_pos_for_test(), long.len());
+        assert!(area.debug_scroll_state_for_test().0.height > entered_content.height);
+        assert_eq!(form.rect(editor).height, 220.0);
+        assert_eq!(form_geometry(&form), capped_layout);
+
+        form.replace_document(short);
+        form.settle_caret(editor);
+        assert_eq!(form.widget::<TextArea>(editor).text(), short);
+        assert_eq!(
+            form.rect(editor).height,
+            88.0,
+            "short replacement must shrink to the minimum"
+        );
+        assert_eq!(
+            form.widget::<TextArea>(editor)
+                .debug_scroll_state_for_test()
+                .2,
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            form.widget::<TextArea>(editor).visual_scroll_y_for_test(),
+            0.0
+        );
+        assert_eq!(
+            form.widget::<TextArea>(editor).visual_scroll_x_for_test(),
+            0.0
+        );
+
+        form.shortcut(PhysicalKeyCode::KeyZ, 'z', "z", false);
+        form.settle_caret(editor);
+        let area = form.widget::<TextArea>(editor);
+        assert_eq!(area.text(), long);
+        assert_eq!(area.cursor_byte_pos_for_test(), long.len());
+        assert_eq!(area.selection_range_for_test(), (0, long.len()));
+        assert_eq!(form.rect(editor).height, 220.0);
+        let internal_before = area.scroll_y_for_test();
+        let outer_before = form.widget::<ScrollArea>(scroll).target_scroll_y();
+        let area_rect = form.visible_rect(editor);
+        let inside = Point::new(area_rect.x + 20.0, area_rect.y + 24.0);
+        assert_eq!(
+            form.tree.hit_test(inside.x, inside.y).unwrap().widget_id,
+            owner
+        );
+        form.wheel(inside, 48.0);
+        form.frame();
+        let area = form.widget::<TextArea>(editor);
+        assert!(
+            area.scroll_y_for_test() < internal_before
+                && area.visual_scroll_y_for_test() < internal_before
+        );
+        assert_eq!(
+            form.widget::<ScrollArea>(scroll).target_scroll_y(),
+            outer_before
+        );
+        assert_eq!(area.text(), long);
+        assert_eq!(area.cursor_byte_pos_for_test(), long.len());
+        assert_eq!(area.selection_range_for_test(), (0, long.len()));
+
+        let viewport = form.rect(scroll);
+        let outside = Point::new(viewport.x + 3.0, viewport.y + 12.0);
+        assert!(!area_rect.contains(outside));
+        let outer_extent = form.widget::<ScrollArea>(scroll).content_extent_height();
+        assert!(
+            outer_extent > viewport.height + outer_before,
+            "outer form has no remaining scroll range: extent {outer_extent}, viewport {viewport:?}, offset {outer_before}, Validation {:?}",
+            form.rect(validation),
+        );
+        let movement = (form.visible_rect(validation).bottom() - viewport.bottom() + 8.0).max(32.0);
+        form.wheel(outside, -movement);
+        assert_eq!(
+            form.domains.primary_state().scroll_capture_owner,
+            form.tree.widget_id_for_node(scroll),
+        );
+        assert!(
+            form.widget::<ScrollArea>(scroll).target_scroll_y() > outer_before,
+            "wheel reached the form but did not advance its target offset",
+        );
+        for _ in 0..32 {
+            form.frame();
+        }
+        assert!(form.widget::<ScrollArea>(scroll).visual_scroll_y() > outer_before);
+        for downstream in [classification, validation] {
+            let visible = form.visible_rect(downstream);
+            assert!(
+                visible.y >= viewport.y && visible.bottom() <= viewport.bottom(),
+                "downstream block {visible:?} remains outside form viewport {viewport:?}"
+            );
+        }
+
+        form.shortcut(PhysicalKeyCode::KeyZ, 'Z', "Z", true);
+        form.settle_caret(editor);
+        let area = form.widget::<TextArea>(editor);
+        assert_eq!(area.text(), short);
+        assert_eq!(area.cursor_byte_pos_for_test(), short.len());
+        assert_eq!(area.selection_range_for_test(), (short.len(), short.len()));
+        assert_eq!(form.rect(editor).height, 88.0);
+
+        let regular_width = form.rect(editor).width;
+        for width in [660.0, 960.0] {
+            form.size.width = width;
+            form.frame();
+            assert_eq!(form.widget::<TextArea>(editor).id(), instance);
+            assert_eq!(form.tree.widget_id_for_node(editor), Some(owner));
+            assert_eq!(
+                form.domains.primary_state().focus_manager.focused(),
+                Some(owner)
+            );
+            assert_eq!(
+                form.domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Capture
+            );
+            assert_eq!(form.widget::<TextArea>(editor).text(), short);
+            for node in [editor, classification, validation] {
+                let rect = form.rect(node);
+                assert!(
+                    rect.x.is_finite()
+                        && rect.y.is_finite()
+                        && rect.width.is_finite()
+                        && rect.height.is_finite()
+                );
+                assert!(rect.width > 0.0 && rect.height > 0.0);
+                assert!(
+                    rect.bottom()
+                        <= form.rect(scroll).y
+                            + form.widget::<ScrollArea>(scroll).content_extent_height()
+                );
+            }
+            assert_eq!(form.rect(editor).height, 88.0);
+            assert_eq!(form.rect(editor).width < regular_width, width < 780.0);
+        }
     }
 }

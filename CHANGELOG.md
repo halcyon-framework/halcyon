@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase Session profile** — Cap the TextArea at 220 logical pixels so added lines scroll inside the editor.
+
 - **Text selection and LightV3 shadow** — Use the editor selection palette for existing selectable text and reduce the LightV3 Button's exterior shadow opacity from 0.34 to 0.16.
 
 - **Screen theme toggle** — `ScreenContext::toggle_theme` preserves density and the selected Button material policy in both directions.
