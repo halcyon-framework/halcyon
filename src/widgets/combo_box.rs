@@ -6877,6 +6877,152 @@ mod text_z_order_tests {
     }
 
     #[test]
+    fn hal401_scrolled_form_footer_keeps_the_popup_open_through_primary_press() {
+        use crate::core::event::{
+            FusedInputEvent, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerDevice,
+            ScrollSource, WindowId,
+        };
+        use crate::renderer::{
+            custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent,
+        };
+        use crate::widgets::scroll_area::ScrollArea;
+
+        for (width, height) in [(320, 640), (390, 720), (1144, 920)] {
+            let mut f = MountedHostChoice::with_top_padding(false, 1200.0);
+            let options = grouped_test_options();
+            let mut groups = COUNTRY_GROUPS;
+            groups[1].title = "Outside EU / EEA";
+            f.combo_mut()
+                .set_grouped_projection(&options, &groups, None, 0, 11)
+                .unwrap();
+            let theme = Theme::dark();
+            f.text.set_scale(2.0);
+            let target = CustomRenderTargetSnapshot::new(
+                crate::compositor::SurfaceId::test_id(1),
+                PhysicalExtent::new(width * 2, height * 2),
+                2.0,
+            )
+            .unwrap();
+            let frame = |f: &mut MountedHostChoice| {
+                f.frame.frame_with_optional_custom_render_target(
+                    &mut f.tree,
+                    f.root,
+                    Constraints::tight(Size::new(width as f32, height as f32)),
+                    &theme,
+                    &mut f.text,
+                    &IconRegistry::new(&[]),
+                    Some(target),
+                    Some((&f.domains, WindowId::PRIMARY)),
+                );
+            };
+            let route = |f: &mut MountedHostChoice, event| {
+                f.router.route_input_event(
+                    &mut f.tree, event, Some(f.root), &mut f.text,
+                    Some(f.frame.animation_context()), f.domains.primary_state_mut(), &mut f.bindings,
+                );
+            };
+            let press = |pos, click_count| FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count,
+            };
+            let release = |pos| FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            };
+
+            frame(&mut f);
+            let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
+            f.tree.node_mut(f.scroll).unwrap().widget.as_any_mut()
+                .downcast_mut::<ScrollArea>().unwrap()
+                .scroll_to(0.0, trigger.y - height as f32 * 0.33);
+            f.tree.mark_paint_dirty(f.scroll);
+            frame(&mut f);
+            let (x, y) = f.tree.cumulative_scroll_offset(f.combo);
+            assert!(y > 0.0);
+            let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
+            let control = trigger.center();
+            let control = Point::new(control.x - x, control.y - y);
+            route(&mut f, press(control, 1));
+            route(&mut f, release(control));
+            frame(&mut f);
+            f.frame.advance_transition_time(1.0);
+            frame(&mut f);
+            route(&mut f, FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                key_code: KeyCode::Home,
+                physical_key: PhysicalKeyCode::Home,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            });
+            frame(&mut f);
+
+            let owner = f.tree.node(f.combo).unwrap().id;
+            let initial = assert_group_footer(&f, "EU / EEA", "30").translate(-x, -y);
+            assert!(initial.bottom() <= height as f32);
+            let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
+            assert_eq!((popup.visible_rows, popup.rows.height), (11, 264.0));
+            let body = grouped_popup_row(&f, 9);
+            let wheel = |rows: f32| FusedInputEvent::Scroll {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                pos: body,
+                delta: (0.0, -rows * ROW_HEIGHT),
+                source: ScrollSource::Wheel,
+            };
+            route(&mut f, wheel(31.0));
+            frame(&mut f);
+            let header = grouped_popup_row(&f, 0);
+            let (hit, origin) = f.tree.hit_test_for_routing(header.x, header.y).unwrap();
+            assert_eq!((hit.widget_id, origin), (owner, PointerRouteOrigin::Overlay));
+            assert!(f.combo().popup_inert_press_at(
+                f.tree.combo_popup_input_geometry(owner), hit.local_pos, (header.x, header.y),
+            ));
+            route(&mut f, press(header, 1));
+            route(&mut f, release(header));
+            assert!(f.combo().popup_open.get());
+            route(&mut f, wheel(12.0));
+            frame(&mut f);
+            let footer = assert_group_footer(&f, "Outside EU / EEA", "219").translate(-x, -y);
+            assert_eq!(footer, initial);
+            let point = footer.center();
+            let (hit, origin) = f.tree.hit_test_for_routing(point.x, point.y).unwrap();
+            assert_eq!((hit.widget_id, origin), (owner, PointerRouteOrigin::Overlay));
+            let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
+            assert_eq!(popup.first_row, 43);
+            assert!(f.combo().popup_inert_press_at(Some(popup), hit.local_pos, (point.x, point.y)));
+            for count in [1, 2] {
+                route(&mut f, press(point, count));
+                assert!(f.combo().popup_open.get());
+                assert!(!f.combo().option_press_active);
+                assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+                assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+                route(&mut f, release(point));
+                assert!(f.combo().popup_open.get());
+            }
+            route(&mut f, wheel(-43.0));
+            frame(&mut f);
+            assert_eq!(assert_group_footer(&f, "EU / EEA", "30").translate(-x, -y), initial);
+
+            let outside = Point::new(control.x, 8.0);
+            route(&mut f, press(outside, 1));
+            assert!(!f.combo().popup_open.get());
+            assert!(f.tree.combo_popup_input_geometry(owner).is_none());
+            route(&mut f, release(outside));
+            assert!(f.calls.borrow().is_empty());
+            assert!(f.combo_mut().take_committed().is_none());
+        }
+    }
+
+    #[test]
     fn hal401_group_context_follows_first_display_row_and_shields_the_footer() {
         use crate::core::event::{
             KeyState, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerDevice,
