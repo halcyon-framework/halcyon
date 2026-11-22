@@ -1552,41 +1552,79 @@ mod bounded_text_area_tests {
                 form.widget::<ScrollArea>(scroll).content_extent_height(),
             )
         };
-        let mut first_capped_layout = None;
+        let enter = |state, repeat, time| RawInputEvent::Key {
+            window_id: WindowId::PRIMARY,
+            time,
+            key_code: KeyCode::Enter,
+            physical_key: PhysicalKeyCode::Enter,
+            reservation: None,
+            state,
+            repeat,
+            modifiers: Modifiers::default(),
+        };
+        let mut expected = initial.clone();
+        let mut previous_height = initial_height;
+        let mut first_capped = None;
+        let mut capped_presses = 0;
         let mut grew_before_cap = false;
-        for _ in 0..32 {
-            form.key(
-                KeyCode::Enter,
-                PhysicalKeyCode::Enter,
-                Modifiers::default(),
-                None,
-            );
+        for press in 0..64 {
+            form.route(enter(KeyState::Down, press != 0, form.now));
+            expected.push('\n');
             form.frame();
+            let area = form.widget::<TextArea>(editor);
+            assert_eq!(
+                area.text(),
+                expected,
+                "Enter down {press} must add one newline"
+            );
+            assert_eq!(area.cursor_byte_pos_for_test(), expected.len());
+            assert_eq!(area.id(), instance);
+            assert_eq!(form.tree.widget_id_for_node(editor), Some(owner));
+            assert_eq!(
+                form.domains.primary_state().focus_manager.focused(),
+                Some(owner)
+            );
+            assert_eq!(
+                form.domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Capture
+            );
             let height = form.rect(editor).height;
             assert!(
-                (initial_height..=220.0).contains(&height),
-                "Enter produced height {height}"
+                (previous_height..=220.0).contains(&height),
+                "held Enter changed height from {previous_height} to {height}"
             );
+            previous_height = height;
             grew_before_cap |= height > initial_height && height < 220.0;
             if height == 220.0 {
-                assert_eq!(
-                    *first_capped_layout.get_or_insert_with(|| form_geometry(&form)),
-                    form_geometry(&form)
-                );
+                let layout = form_geometry(&form);
+                let (first_layout, _) =
+                    first_capped.get_or_insert((layout, area.scroll_y_for_test()));
+                assert_eq!(*first_layout, layout);
+                capped_presses += 1;
             }
         }
         assert!(grew_before_cap);
-        let capped_layout = first_capped_layout.expect("Enter should reach 220 logical pixels");
-        assert_eq!(
-            form.widget::<TextArea>(editor).text(),
-            format!("{initial}{}", "\n".repeat(32))
+        let (capped_layout, first_capped_scroll) =
+            first_capped.expect("held Enter should reach 220 logical pixels");
+        assert!(
+            capped_presses > 32,
+            "repeat must continue well past the cap"
         );
         form.settle_caret(editor);
         let area = form.widget::<TextArea>(editor);
         let (entered_content, viewport, _, _) = area.debug_scroll_state_for_test();
-        assert!(entered_content.height > viewport.height && area.visual_scroll_y_for_test() > 0.0);
+        assert!(entered_content.height > viewport.height);
+        assert!(area.visual_scroll_y_for_test() > first_capped_scroll);
+        assert_eq!(area.text(), expected);
+        assert_eq!(form.rect(editor).height, 220.0);
+        form.route(enter(KeyState::Up, false, form.now));
+        form.frame();
+        let area = form.widget::<TextArea>(editor);
+        assert_eq!(area.text(), expected);
+        assert_eq!(area.cursor_byte_pos_for_test(), expected.len());
+        assert_eq!(form.rect(editor).height, 220.0);
 
-        let long = "λ β profile\n".repeat(48) + "Ω ready";
+        let long = "λ β profile\n".repeat(96) + "Ω ready";
         let short = "λ ready";
         form.replace_document(&long);
         form.settle_caret(editor);
