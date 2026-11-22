@@ -515,6 +515,8 @@ pub(crate) struct ComboPopupScrollbar {
 pub(crate) struct ComboPopupInputGeometry {
     /// The routable row area in control-local coordinates.
     pub(crate) rows: RectF,
+    /// The grouped popup's inert context strip in the same coordinates.
+    pub(crate) footer: Option<RectF>,
     pub(crate) visible_rows: usize,
     pub(crate) first_row: usize,
     pub(crate) scrollbar: Option<ComboPopupScrollbar>,

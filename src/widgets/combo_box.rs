@@ -68,9 +68,11 @@ pub use option_groups::{GroupedProjectionError, OptionGroupBoundary};
 
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
-const GROUP_HEADER_FONT_SCALE: f32 = 0.82;
+const GROUP_HEADER_FONT_SCALE: f32 = 0.95;
 const GROUP_HEADER_INSET: f32 = 4.0;
 const GROUP_ITEM_INSET: f32 = 12.0;
+const GROUP_HEADER_MARKER_WIDTH: f32 = 3.0;
+const GROUP_FOOTER_HEIGHT: f32 = 28.0;
 const POPUP_REVEAL_SECS: f32 = 0.025;
 // Match the overlay scrollbar fade in ScrollArea::update.
 const POPUP_SCROLLBAR_FADE_SECS: f32 = 0.3;
@@ -80,6 +82,39 @@ const POPUP_MATCH_LAYER: ZIndex = LAYER_OVERLAY + 3;
 const POPUP_TEXT_LAYER: ZIndex = LAYER_OVERLAY + 4;
 const POPUP_CHROME_LAYER: ZIndex = LAYER_OVERLAY + 5;
 const POPUP_BORDER_LAYER: ZIndex = LAYER_OVERLAY + 6;
+
+struct GroupedPopupColors {
+    heading: Color,
+    footer: Color,
+    text: Color,
+    rule: Color,
+}
+
+impl GroupedPopupColors {
+    fn from_theme(theme: &Theme) -> Self {
+        let colors = &theme.colors;
+        let rule = colors.borders.strong.with_alpha(1.0);
+        let (heading, footer, text) = if theme.is_dark() {
+            (
+                colors.list.header_background.lerp(rule, 0.44),
+                colors.surfaces.chrome,
+                colors.typography.primary,
+            )
+        } else {
+            (
+                colors.list.header_background.lerp(colors.typography.primary, 0.92),
+                colors.typography.primary,
+                colors.typography.inverse,
+            )
+        };
+        Self {
+            heading: heading.with_alpha(1.0),
+            footer: footer.with_alpha(1.0),
+            text: text.with_alpha(1.0),
+            rule,
+        }
+    }
+}
 
 fn shape_group_heading(
     engine: &mut dyn TextEngine,
@@ -382,7 +417,24 @@ impl PopupGeometry {
         }
         let above = trigger.y.max(0.0);
         let below = (viewport_height - trigger.bottom()).max(0.0);
-        (above.max(below) / ROW_HEIGHT).floor() as usize
+        ((above.max(below) - GROUP_FOOTER_HEIGHT).max(0.0) / ROW_HEIGHT).floor() as usize
+    }
+
+    fn body_and_footer(self, grouped: bool) -> (RectF, Option<RectF>) {
+        if !grouped || self.popup.height <= 0.0 {
+            return (self.popup, None);
+        }
+        let footer_height = self.popup.height.min(GROUP_FOOTER_HEIGHT);
+        let body = RectF {
+            height: self.popup.height - footer_height,
+            ..self.popup
+        };
+        let footer = RectF {
+            y: body.bottom(),
+            height: footer_height,
+            ..self.popup
+        };
+        (body, Some(footer))
     }
 
     pub(super) fn from_rects(control: RectF, popup: RectF) -> Self {
@@ -1356,6 +1408,7 @@ impl ComboBox {
         // Snap on the physical window grid, then return to the existing scene space.
         let trigger = rect.translate(-scroll.0, -scroll.1);
         let width = width.min(viewport.0);
+        let height = if rows > 0 { height + GROUP_FOOTER_HEIGHT } else { height };
         let mut geometry = PopupGeometry::new(trigger, (0.0, 0.0), viewport, width, height, progress);
         geometry.popup.x = geometry.popup.x.max(0.0);
         let geometry = geometry.snapped(cx.scale_factor);
@@ -2329,17 +2382,19 @@ impl ComboBox {
         self.popup_row_at(popup, pe.local_pos, pe.global_pos)
     }
 
-    pub(crate) fn popup_header_at(
+    pub(crate) fn popup_inert_press_at(
         &self,
         popup: Option<ComboPopupInputGeometry>,
         local: (f32, f32),
         global: (f32, f32),
     ) -> bool {
-        self.snapshot.groups.is_some()
+        popup.is_some_and(|popup| {
+            popup.footer.is_some_and(|footer| footer.contains_point(local.0, local.1))
+        }) || (self.snapshot.groups.is_some()
             && matches!(
                 self.popup_row_at(popup, local, global),
                 Some(ChoiceDisplayRow::Header(_))
-            )
+            ))
     }
 
     fn popup_row_at(
@@ -2435,6 +2490,46 @@ impl WidgetDowncast for ComboBox {
 }
 
 impl ComboBox {
+    fn paint_group_footer(
+        &self,
+        cx: &mut PaintContext,
+        footer: RectF,
+        first_row: usize,
+        colors: &GroupedPopupColors,
+        edge: f32,
+    ) {
+        let Some((label, count)) = self.snapshot.groups.as_ref()
+            .and_then(|groups| groups.context_at(first_row))
+        else {
+            return;
+        };
+        cx.scene.begin_clip(footer, None);
+        cx.scene.push_rect(footer, colors.footer, POPUP_ROW_LAYER, None);
+        let width = (footer.width - 2.0 * edge).max(0.0);
+        let rule = RectF::new(footer.x + edge, footer.y, width, cx.one_px().min(footer.height));
+        cx.scene.push_rect(rule, colors.rule, POPUP_MATCH_LAYER, None);
+
+        let size = cx.theme.typography.font_size * GROUP_HEADER_FONT_SCALE;
+        let padding = (cx.theme.geometry.text_field.padding_x + GROUP_HEADER_INSET).max(edge);
+        let left = footer.x + padding;
+        let count = cx.text_engine.shape(&count.to_string(), size);
+        let count_x = footer.right() - padding - count.width;
+        if count_x >= left {
+            let center_y = footer.y + footer.height * 0.5;
+            cx.scene.push_text_with_backgrounds(
+                &count, count_x, center_y - count.height * 0.5, colors.text,
+                vec![], POPUP_TEXT_LAYER, None,
+            );
+            if let Some(title) = shape_group_heading(cx.text_engine, label, size, count_x - padding - left) {
+                cx.scene.push_text_with_backgrounds(
+                    &title, left, center_y - title.height * 0.5, colors.text,
+                    vec![], POPUP_TEXT_LAYER, None,
+                );
+            }
+        }
+        cx.scene.end_clip();
+    }
+
     fn frosted_popup_visible(&self) -> bool {
         self.frosted_glass.is_some()
             && (self.popup_open.get() || self.popup_presentation.reveal > 0.0)
@@ -3112,7 +3207,8 @@ impl Widget for ComboBox {
         };
         let geometry = if grouped { geometry } else { geometry.snapped(cx.scale_factor) };
         let popup_rect = geometry.popup;
-        let popup_height = popup_rect.height;
+        let (body, footer) = geometry.body_and_footer(grouped);
+        let (hit_body, hit_footer) = hit_geometry.body_and_footer(grouped);
         let full_popup_height = hit_geometry.full_height;
         let screen_rect = RectF::new(
             rect.x - scroll_x,
@@ -3129,8 +3225,9 @@ impl Widget for ComboBox {
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let list_colors = &cx.theme.colors.list;
+        let group_colors = grouped.then(|| GroupedPopupColors::from_theme(cx.theme));
         let auto_hide = self.scrollbar_interaction.display_mode == PopupScrollbarPolicy::AutoHide;
-        let scrollbar_layout = self.popup_scrollbar_layout(popup_rect);
+        let scrollbar_layout = self.popup_scrollbar_layout(body);
         let fade_alpha = if auto_hide {
             self.scrollbar_fade_alpha
         } else {
@@ -3152,8 +3249,9 @@ impl Widget for ComboBox {
                         popup_screen_rect.x - screen_rect.x,
                         popup_screen_rect.y - screen_rect.y,
                         popup_screen_rect.width,
-                        if grouped { popup_screen_rect.height.min(full_popup_height) } else { full_popup_height },
+                        if grouped { hit_body.height } else { full_popup_height },
                     ),
+                    footer: hit_footer.map(|footer| footer.translate(-rect.x, -rect.y)),
                     visible_rows,
                     first_row,
                     scrollbar: scrollbar_layout.map(|layout| ComboPopupScrollbar {
@@ -3217,7 +3315,7 @@ impl Widget for ComboBox {
             let right = scrollbar_layout.map_or(popup_rect.right() - edge, |layout| {
                 layout.track.x.min(layout.hit_rect.x)
             }) - text_padding;
-            Some(RectF::new(left, popup_rect.y, (right - left).max(0.0), popup_height))
+            Some(RectF::new(left, body.y, (right - left).max(0.0), body.height))
         } else {
             auto_hide.then(|| {
                 let right = scrollbar.map_or(popup_rect.right(), |layout| layout.track.x);
@@ -3225,7 +3323,7 @@ impl Widget for ComboBox {
                     popup_rect.x + text_padding,
                     popup_rect.y,
                     (right - popup_rect.x - 2.0 * text_padding).max(0.0),
-                    popup_height,
+                    popup_rect.height,
                 )
             })
         };
@@ -3258,17 +3356,17 @@ impl Widget for ComboBox {
             let Some(row) = self.snapshot.display_row(first_row + i) else {
                 break;
             };
-            let row_y = popup_rect.y + i as f32 * ROW_HEIGHT;
+            let row_y = body.y + i as f32 * ROW_HEIGHT;
 
             // Skip rows below animated popup height
-            if row_y >= popup_rect.y + popup_height {
+            if row_y >= body.bottom() {
                 break;
             }
 
             let (label, text_color, item_index) = match row {
                 ChoiceDisplayRow::Header(heading) => (
                     self.snapshot.groups.as_ref().unwrap().title(heading),
-                    cx.theme.colors.typography.muted,
+                    group_colors.as_ref().unwrap().text,
                     None,
                 ),
                 ChoiceDisplayRow::Item(item_index) => (
@@ -3297,14 +3395,14 @@ impl Widget for ComboBox {
                 Some(cx.text_engine.shape(label, font_size))
             };
 
-            let remaining_height = (popup_rect.y + popup_height) - row_y;
+            let remaining_height = body.bottom() - row_y;
             let row_bg_height = ROW_HEIGHT.min(remaining_height);
 
             // Text-background quads currently carry only rectangular scissors.
             // Row and match fills use the existing rounded-clip-capable rect
             // path, with explicit strict ordering below the original text.
             let bg_color = if heading.is_some() {
-                list_colors.header_background.with_alpha(1.0)
+                group_colors.as_ref().unwrap().heading
             } else if item_index
                 .is_some_and(|item| self.highlighted_id == Some(self.snapshot.items[item].0))
             {
@@ -3331,17 +3429,30 @@ impl Widget for ComboBox {
                 POPUP_ROW_LAYER,
                 None,
             );
-            if heading.is_some_and(|heading| heading > 0) && popup_rect.width > 2.0 * edge {
-                let y = row_y.max(popup_rect.y + edge);
-                let y = snap_to_physical(y - scroll_y, cx.scale_factor) + scroll_y;
-                cx.scene.begin_clip(popup_rect, Some(corners));
-                cx.scene.push_rect(
-                    RectF::new(popup_rect.x + edge, y, popup_rect.width - 2.0 * edge, cx.one_px()),
-                    cx.theme.colors.borders.subtle,
-                    POPUP_MATCH_LAYER,
-                    None,
-                );
-                cx.scene.end_clip();
+            if let (Some(heading), Some(colors)) = (heading, &group_colors) {
+                let top = row_y.max(popup_rect.y + edge);
+                let top = snap_to_physical(top - scroll_y, cx.scale_factor) + scroll_y;
+                let bottom = row_y + row_bg_height;
+                let x = popup_rect.x + edge;
+                let width = popup_rect.width - 2.0 * edge;
+                if width > 0.0 && top < bottom {
+                    cx.scene.begin_clip(popup_rect, Some(corners));
+                    let mut marker_top = top;
+                    if heading > 0 {
+                        let height = (2.0 * cx.one_px()).min(bottom - top);
+                        cx.scene.push_rect(
+                            RectF::new(x, top, width, height), colors.rule, POPUP_MATCH_LAYER, None,
+                        );
+                        marker_top += height;
+                    }
+                    if marker_top < bottom {
+                        cx.scene.push_rect(
+                            RectF::new(x, marker_top, GROUP_HEADER_MARKER_WIDTH.min(width), bottom - marker_top),
+                            colors.rule, POPUP_MATCH_LAYER, None,
+                        );
+                    }
+                    cx.scene.end_clip();
+                }
             }
 
             // Match highlight: background span on the matched substring
@@ -3407,6 +3518,9 @@ impl Widget for ComboBox {
         if let Some(layout) = scrollbar {
             cx.scene.push_rect(layout.track, track, POPUP_CHROME_LAYER, None);
             cx.scene.push_rect(layout.thumb, thumb, POPUP_CHROME_LAYER, None);
+        }
+        if let (Some(footer), Some(colors)) = (footer, &group_colors) {
+            self.paint_group_footer(cx, footer, first_row, colors, edge);
         }
         cx.scene.end_clip();
         if border.a > 0.0 {
@@ -3478,9 +3592,9 @@ impl Widget for ComboBox {
                     | PointerEventKind::DoubleClick
                     | PointerEventKind::TripleClick
             )
-            && self.popup_header_at(popup_hit, pe.local_pos, pe.global_pos)
+            && self.popup_inert_press_at(popup_hit, pe.local_pos, pe.global_pos)
         {
-            // The popup owns this press, but a heading never starts a selection.
+            // The popup owns this press without arming a choice.
             return true;
         }
         if self.text_input_enabled {
@@ -3864,7 +3978,7 @@ impl Widget for ComboBox {
                 }
                 PointerEventKind::Up => {
                     if !self.option_press_active {
-                        return self.popup_header_at(popup_hit, pe.local_pos, pe.global_pos);
+                        return self.popup_inert_press_at(popup_hit, pe.local_pos, pe.global_pos);
                     }
                     self.option_press_active = false;
                     // Button semantics: activate only if released inside a valid row
@@ -6738,39 +6852,176 @@ mod text_z_order_tests {
         )
     }
 
+    fn assert_group_footer(f: &MountedHostChoice, title: &str, count: &str) -> RectF {
+        let owner = f.tree.node(f.combo).unwrap().id;
+        let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
+        let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
+        let footer = popup.footer.unwrap().translate(trigger.x, trigger.y);
+        assert_eq!(footer.height, 28.0);
+        assert_eq!(footer.y, trigger.y + popup.rows.bottom());
+        if let Some(scrollbar) = popup.drawn_scrollbar() {
+            assert!(scrollbar.track.bottom() <= footer.y);
+            assert!(scrollbar.thumb.bottom() <= footer.y);
+            assert!(scrollbar.hit_rect.bottom() <= footer.y);
+        }
+        let overlay = f.frame.overlay_fragment(owner).unwrap();
+        let nodes = surface_nodes(&overlay);
+        let labels: Vec<_> = nodes.iter().filter_map(|node| match node {
+            SceneNode::Text(t) if (footer.y..footer.bottom()).contains(&t.position.y) => Some(t),
+            _ => None,
+        }).collect();
+        let [right, left] = labels.as_slice() else { panic!("two context labels") };
+        assert_eq!((left.text.as_str(), right.text.as_str()), (title, count));
+        assert!(left.position.x < right.position.x);
+        footer
+    }
+
+    #[test]
+    fn hal401_group_context_follows_first_display_row_and_shields_the_footer() {
+        use crate::core::event::{
+            KeyState, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerDevice,
+            RawButtonState, RawInputEvent, WheelDelta, WindowId,
+        };
+        use crate::widgets::{button::Button, fixed_spacer::FixedSpacer};
+        use std::rc::Rc;
+
+        let (mut f, options) = mounted_grouped_choice();
+        let mut groups = COUNTRY_GROUPS;
+        groups[1].title = "Outside EU / EEA";
+        let one = ChoiceGroups::new(&options, &groups[..1]).unwrap();
+        assert_eq!(one.context_at(0), Some(("EU / EEA", 249)));
+        assert_eq!(one.context_at(249), Some(("EU / EEA", 249)));
+        let third = OptionGroupBoundary { start_index: 242, title: "Another group" };
+        let multiple = ChoiceGroups::new(&options, &[groups[0], groups[1], third]).unwrap();
+        assert_eq!(multiple.context_at(31), Some(("Outside EU / EEA", 212)));
+        assert_eq!(multiple.context_at(244), Some(("Another group", 7)));
+        assert_eq!(multiple.context_at(252), None);
+
+        f.combo_mut().set_grouped_projection(&options, &groups, None, 0, 11).unwrap();
+        let clicks = Rc::new(Cell::new(0));
+        let counter = clicks.clone();
+        let column = f.tree.parent(f.combo).unwrap();
+        let old_spacer = f.tree.children(column)[1];
+        f.tree.remove_node(old_spacer);
+        f.tree.add_child(column, Box::new(FixedSpacer::vertical(264.0)), None, 1);
+        let button = f.tree.add_child(
+            column,
+            Box::new(Button::with_text("Behind footer").on_click(move || counter.set(counter.get() + 1))),
+            None, 2,
+        );
+
+        let viewport = RectF::new(0.0, 0.0, 320.0, 568.0);
+        f.layout(viewport);
+        let trigger = f.center();
+        click_grouped_popup(&mut f, trigger);
+        f.layout(viewport);
+        f.frame.advance_transition_time(1.0);
+        f.layout(viewport);
+        let owner = f.tree.node(f.combo).unwrap().id;
+        let footer = assert_group_footer(&f, "EU / EEA", "30");
+        let shielded_button = f.tree.get_absolute_paint_rect(button).unwrap().center();
+        assert!(footer.contains(shielded_button));
+        let item = grouped_popup_row(&f, 1);
+        grouped_pointer(&mut f, shielded_button, RawButtonState::Pressed);
+        assert!(!f.combo().option_press_active);
+        assert_eq!(f.combo().highlighted_id, None);
+        assert!(f.domains.primary_state().pointer_capture_manager.active_pointers().is_empty());
+        grouped_pointer(&mut f, item, RawButtonState::Released);
+        grouped_pointer(&mut f, item, RawButtonState::Pressed);
+        grouped_pointer(&mut f, shielded_button, RawButtonState::Released);
+        click_grouped_popup(&mut f, shielded_button);
+        f.tap(42, shielded_button);
+        assert!(f.router.take_host_choice_request().is_none());
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert_eq!(clicks.get(), 0);
+        assert!(f.calls.borrow().is_empty());
+
+        let mut previous = 0;
+        for (first, title, count) in [
+            (30, "EU / EEA", "30"),
+            (31, "Outside EU / EEA", "219"),
+            (32, "Outside EU / EEA", "219"),
+            (150, "Outside EU / EEA", "219"),
+        ] {
+            let position = grouped_popup_row(&f, 1);
+            f.route_raw(RawInputEvent::PointerWheel {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                device: PointerDevice::Mouse,
+                delta: WheelDelta::Pixels(0.0, -((first - previous) as f32) * ROW_HEIGHT),
+                position,
+            });
+            f.layout(viewport);
+            assert_eq!(f.tree.combo_popup_input_geometry(owner).unwrap().first_row, first);
+            assert_eq!(assert_group_footer(&f, title, count), footer);
+            previous = first;
+        }
+        for state in [KeyState::Down, KeyState::Up] {
+            f.route_raw(RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                key_code: KeyCode::End,
+                physical_key: PhysicalKeyCode::End,
+                reservation: None,
+                state,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            });
+        }
+        f.layout(viewport);
+        assert_eq!(f.tree.combo_popup_input_geometry(owner).unwrap().first_row, 240);
+        assert_eq!(assert_group_footer(&f, "Outside EU / EEA", "219"), footer);
+        assert_eq!(f.combo().highlighted_id, Some(options[248].0));
+        assert!(f.calls.borrow().is_empty());
+    }
+
     #[test]
     fn hal401_grouped_popup_paints_bands_separator_and_fitted_headings_at_retina_scale() {
         use crate::core::event::{PointerDevice, RawInputEvent, WheelDelta, WindowId};
         use crate::renderer::{custom_render_prepare::CustomRenderTargetSnapshot, pixel_coverage::PhysicalExtent};
 
+        let luminance = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        let contrast = |a, b| {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for theme in [Theme::light(), Theme::dark()] {
+            let colors = GroupedPopupColors::from_theme(&theme);
+            assert!(contrast(colors.text, colors.heading) >= 4.5);
+            assert!(contrast(colors.text, colors.footer) >= 4.5);
+            assert!(contrast(colors.heading, theme.colors.surfaces.content) >= 1.7);
+        }
+
         let (mut f, options) = mounted_grouped_choice();
         let mut groups = COUNTRY_GROUPS;
-        groups[1].title = "Rest of world";
+        groups[1].title = "Outside EU / EEA";
         f.combo_mut()
             .set_grouped_projection(&options, &groups, None, 0, 11)
             .unwrap();
         let theme = Theme::light();
+        let colors = GroupedPopupColors::from_theme(&theme);
         let owner = f.tree.node(f.combo).unwrap().id;
         f.text.set_scale(2.0);
-        let frame = |f: &mut MountedHostChoice, width: u32| {
+        let frame = |f: &mut MountedHostChoice, physical_width: u32| {
             let target = CustomRenderTargetSnapshot::new(
                 crate::compositor::SurfaceId::test_id(1),
-                PhysicalExtent::new(width * 2, 1136),
+                PhysicalExtent::new(physical_width, 1136),
                 2.0,
             )
             .unwrap();
             f.frame.frame_with_optional_custom_render_target(
-                &mut f.tree, f.root, Constraints::tight(Size::new(width as f32, 568.0)),
+                &mut f.tree, f.root, Constraints::tight(Size::new(physical_width as f32 / 2.0, 568.0)),
                 &theme, &mut f.text, &IconRegistry::new(&[]),
                 Some(target), Some((&f.domains, WindowId::PRIMARY)),
             );
         };
-        frame(&mut f, 280);
+        frame(&mut f, 479);
         let trigger = f.center();
         click_grouped_popup(&mut f, trigger);
-        frame(&mut f, 280);
+        frame(&mut f, 479);
         f.frame.advance_transition_time(1.0);
-        frame(&mut f, 280);
+        frame(&mut f, 479);
 
         let check_band = |f: &MountedHostChoice, row: usize, title: &str, option: &str| {
             let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
@@ -6784,27 +7035,31 @@ mod text_z_order_tests {
             }).unwrap();
             let header = text(title);
             let item = text(option);
-            assert_eq!(header.color, theme.colors.typography.muted.into());
-            assert_eq!(header.font_size, item.font_size * 0.82);
+            assert_eq!(header.color, colors.text.into());
+            assert_eq!(header.font_size, item.font_size * 0.95);
             assert_eq!(item.position.x - header.position.x, 8.0);
             assert!(header.position.y >= row_top && header.position.y < row_top + ROW_HEIGHT);
             assert!(nodes.iter().any(|node| matches!(node, SceneNode::Rect(r)
                 if r.z_index == POPUP_ROW_LAYER
-                    && r.color == theme.colors.list.header_background.with_alpha(1.0).into()
+                    && r.color == colors.heading.into()
                     && r.rect.y == row_top && r.rect.height == ROW_HEIGHT)));
             assert!(nodes.iter().any(|node| matches!(node, SceneNode::Rect(r)
                 if r.z_index == POPUP_ROW_LAYER && r.color == theme.colors.surfaces.content.into()
                     && r.rect.y == row_top + ROW_HEIGHT)));
+            assert!(nodes.iter().any(|node| matches!(node, SceneNode::Rect(r)
+                if r.z_index == POPUP_MATCH_LAYER && r.color == colors.rule.into()
+                    && r.rect.width == 3.0 && r.rect.bottom() == row_top + ROW_HEIGHT)));
             let separators: Vec<_> = nodes.iter().filter_map(|node| match node {
                 SceneNode::Rect(r) if r.z_index == POPUP_MATCH_LAYER
-                    && r.color == theme.colors.borders.subtle.into() => Some(r),
+                    && r.color == colors.rule.into()
+                    && r.rect.width > 3.0 && r.rect.y == row_top => Some(r),
                 _ => None,
             }).collect();
             if row == 0 {
                 assert!(separators.is_empty());
             } else {
                 let [separator] = separators.as_slice() else { panic!("one section separator") };
-                assert_eq!((separator.rect.y, separator.rect.height), (row_top, 0.5));
+                assert_eq!((separator.rect.y, separator.rect.height), (row_top, 1.0));
                 assert_eq!((separator.rect.y * 2.0).fract(), 0.0);
                 assert!(nodes.iter().any(|node| matches!(node, SceneNode::Clip(clip)
                     if clip.rounded.is_some()
@@ -6824,22 +7079,22 @@ mod text_z_order_tests {
             delta: WheelDelta::Pixels(0.0, -27.0 * ROW_HEIGHT),
             position,
         });
-        frame(&mut f, 280);
-        check_band(&f, 4, "Rest of world", "First other option");
+        frame(&mut f, 479);
+        check_band(&f, 4, "Outside EU / EEA", "First other option");
 
-        frame(&mut f, 72);
+        frame(&mut f, 144);
         let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
         let scrollbar = popup.drawn_scrollbar().unwrap();
         let overlay = f.frame.overlay_fragment(owner).unwrap();
         let (clip, header) = surface_nodes(&overlay).iter().find_map(|node| match node {
             SceneNode::Clip(clip) => clip.children.iter().find_map(|child| match child {
-                SceneNode::Text(t) if t.color == theme.colors.typography.muted.into() => Some((clip, t)),
+                SceneNode::Text(t) if t.color == colors.text.into() && t.text.ends_with('…') => Some((clip, t)),
                 _ => None,
             }),
             _ => None,
         }).unwrap();
         let prefix = header.text.strip_suffix('…').unwrap();
-        assert!("Rest of world".starts_with(prefix));
+        assert!("Outside EU / EEA".starts_with(prefix));
         assert!(header.position.x + f.text.shape(&header.text, header.font_size).width <= clip.rect.right());
         assert!(clip.rect.right() <= scrollbar.hit_rect.x);
     }
@@ -6873,8 +7128,9 @@ mod text_z_order_tests {
         f.layout(short);
         let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
         let trigger = f.tree.get_absolute_paint_rect(f.combo).unwrap();
-        assert_eq!((popup.visible_rows, popup.rows.height), (4, 96.0));
-        assert_eq!(popup.rows.bottom(), 0.0);
+        assert_eq!((popup.visible_rows, popup.rows.height), (3, 72.0));
+        assert_eq!(popup.rows.bottom(), -28.0);
+        assert_eq!(popup.footer.unwrap().bottom(), 0.0);
         assert!(trigger.y + popup.rows.y >= short.y);
         let scrollbar = popup.drawn_scrollbar().unwrap();
         let start = scrollbar.thumb.center();
@@ -6891,8 +7147,9 @@ mod text_z_order_tests {
         grouped_pointer(&mut f, end, RawButtonState::Released);
         f.layout(short);
         let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
-        assert_eq!(popup.first_row, 251 - 4);
-        let last = grouped_popup_row(&f, 3);
+        assert_eq!(popup.first_row, 251 - 3);
+        assert_group_footer(&f, COUNTRY_GROUPS[1].title, "219");
+        let last = grouped_popup_row(&f, 2);
         assert!(f.calls.borrow().is_empty());
         click_grouped_popup(&mut f, last);
         assert_eq!(&*f.calls.borrow(), &[(CommitSource::Selection, Some(options[248].0))]);
@@ -6932,7 +7189,7 @@ mod text_z_order_tests {
         let owner = f.tree.node(f.combo).unwrap().id;
         let overlay = f.frame.overlay_fragment(owner).unwrap();
         assert!(surface_nodes(&overlay).iter().any(|node| matches!(node, SceneNode::Text(text)
-            if text.text == "EU / EEA" && text.color == Theme::dark().colors.typography.muted.into())));
+            if text.text == "EU / EEA" && text.color == Theme::dark().colors.typography.primary.into())));
         let header = grouped_popup_row(&f, 0);
         let first = grouped_popup_row(&f, 1);
         assert!(

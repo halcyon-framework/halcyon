@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Grouped ComboBox scrolling (HAL-401)** — Keep the current group name and real option count visible beneath the scrollable rows. Strengthen heading contrast and dividers.
+
 - **Grouped ComboBox popup (HAL-401)** — Give headings neutral bands, smaller titles and one-pixel section dividers. Indent grouped option labels and fit whole rows within the viewport.
 
 - **ComboBox selection restoration (HAL-400/401)** — Use `set_display_selection` to project a model's selected option and caption before mounting. Browser and UIKit pickers receive the current option without a commit.

@@ -105,6 +105,22 @@ impl ChoiceGroups {
         &self.boundaries[heading].1
     }
 
+    /// The group in view at the leading display row and its real item count.
+    pub(super) fn context_at(&self, first_row: usize) -> Option<(&str, usize)> {
+        let heading = match self.row(first_row)? {
+            ChoiceDisplayRow::Header(heading) => heading,
+            ChoiceDisplayRow::Item(item) => {
+                self.boundaries.partition_point(|(start, _)| *start <= item) - 1
+            }
+        };
+        let (start, title) = &self.boundaries[heading];
+        let end = self
+            .boundaries
+            .get(heading + 1)
+            .map_or(self.item_rows.len(), |(start, _)| *start);
+        Some((title, end - start))
+    }
+
     pub(crate) fn row_count(&self) -> usize {
         self.display_rows.len()
     }

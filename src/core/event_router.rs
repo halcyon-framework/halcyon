@@ -2691,7 +2691,7 @@ impl EventRouter {
         })
     }
 
-    fn combo_popup_header_at(
+    fn combo_popup_inert_press_at(
         tree: &WidgetTree,
         hit: &crate::core::event::HitTestResult,
         position: Point,
@@ -2704,7 +2704,7 @@ impl EventRouter {
                     .downcast_ref::<crate::widgets::ComboBox>()
             })
             .is_some_and(|combo| {
-                combo.popup_header_at(
+                combo.popup_inert_press_at(
                     tree.combo_popup_input_geometry(hit.widget_id),
                     hit.local_pos,
                     (position.x, position.y),
@@ -6589,17 +6589,17 @@ impl EventRouter {
                 let hit_result = tree.hit_test_for_routing(pos.x, pos.y);
 
                 // Hit-test for focus assignment (primary button, not captured)
-                let popup_header_press = input_pointer_type != PointerType::Touch
+                let popup_inert_press = input_pointer_type != PointerType::Touch
                     && button == PointerButton::Primary
                     && !is_captured
                     && hit_result.as_ref().is_some_and(|(hit, origin)| {
                         *origin == PointerRouteOrigin::Overlay
-                            && Self::combo_popup_header_at(tree, hit, pos)
+                            && Self::combo_popup_inert_press_at(tree, hit, pos)
                     });
                 let focus_hit = if input_pointer_type != PointerType::Touch
                     && button == PointerButton::Primary
                     && !is_captured
-                    && !popup_header_press
+                    && !popup_inert_press
                 {
                     hit_result.as_ref().map(|(hit, _)| hit)
                 } else {
@@ -6638,7 +6638,7 @@ impl EventRouter {
                 {
                     let target = hit_result.as_ref().map(|(hit, _)| hit.widget_id);
                     tree.dismiss_nonmodal_popup_for_press(pos, target);
-                    if !popup_header_press {
+                    if !popup_inert_press {
                         self.clear_focused_read_only_selection_on_outside_down(
                             tree,
                             target,

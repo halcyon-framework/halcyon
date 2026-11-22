@@ -85,3 +85,35 @@ pickers.
    or overflow the viewport. Flat projection geometry and pixels, the
    Resolver and the HAL-400 native SELECT and UIKit presentation retain
    their existing behavior.
+
+## 7. Grouped popup readability and persistent context (2026-11-22)
+
+**Status: Adopted / Binding, custom grouped popup only.** JC's 17:16
+scrolling observation supersedes §6's subdued heading treatment and
+body-only popup height. The remaining geometry, ownership and identity rules
+in §§2 and 6 continue to apply.
+
+1. Keep each in-list heading at 24 logical pixels. Use a substantially
+   differentiated neutral graphite band and readable neutral text at 95% of
+   the option font size. Add a three-logical-pixel neutral left marker to
+   each band and a two-physical-pixel snapped top rule to each later band.
+   Clip both to the popup silhouette and keep the eight-pixel option indent,
+   scrollbar exclusion and grapheme-safe title fitting.
+2. Reserve a fixed 28-logical-pixel graphite footer beneath the scroll body.
+   Show the supplied title on the left and the real item count on the right.
+   Compute the count from adjacent boundaries or the end of the real option
+   list. Keep the title and count legible and separated, with a neutral top
+   border. Follow the group containing the first visible display row. The
+   new group begins at its heading, including when that heading is the first
+   visible row.
+3. Reserve footer height before admitting whole body rows and choosing the
+   placement. Eleven body rows and the footer need 292 logical pixels.
+   Suppress the popup when neither side can fit one row and the footer. Use
+   the same admitted rows and first row for painting, pointer hit testing,
+   scrolling, thumb geometry and keyboard reveal. The track and thumb end
+   within the body. The full overlay shields the footer from click-through.
+4. The footer and headings receive no focus or choice press, carry no
+   OptionId, and make no Resolver calls. Footer context follows scrolling
+   without changing the selection or its owner. Flat projection appearance,
+   geometry and lifetime, external current OptionId restoration, and native
+   SELECT and UIKit presentation retain the existing contracts.
