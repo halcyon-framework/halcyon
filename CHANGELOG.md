@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Grouped ComboBox projections (HAL-401)** — Add `set_grouped_projection` for nonselectable popup headings, browser SELECT optgroups, and UIKit picker headings. Real options keep their original IDs and Resolver selection.
+
 - **Showcase Session profile** — Cap the TextArea at 220 logical pixels so added lines scroll inside the editor.
 
 - **Text selection and LightV3 shadow** — Use the editor selection palette for existing selectable text and reduce the LightV3 Button's exterior shadow opacity from 0.34 to 0.16.

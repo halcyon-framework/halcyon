@@ -10,11 +10,15 @@ use crate::core::math::{Point, RectF};
 use crate::core::text_engine::TextEngine;
 use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
 use crate::model::selection_resolver::OptionId;
-use crate::widgets::combo_box::ComboBox;
+#[cfg(any(target_os = "ios", test))]
+use crate::widgets::combo_box::ChoiceDisplayRow;
+use crate::widgets::combo_box::{ChoiceGroups, ComboBox};
+use std::sync::Arc;
 
 pub(crate) struct ChoiceOptions<'a> {
     pub revision: u64,
     pub items: &'a [(OptionId, String)],
+    pub groups: Option<&'a Arc<ChoiceGroups>>,
     pub selected: Option<OptionId>,
     pub popup_open: bool,
     #[cfg(any(target_arch = "wasm32", test))]
@@ -46,7 +50,54 @@ pub(crate) struct ChoiceRequest {
     #[cfg(any(target_arch = "wasm32", test))]
     pub projected: ChoiceTarget,
     pub items: Vec<(OptionId, String)>,
+    pub groups: Option<Arc<ChoiceGroups>>,
     pub selected: Option<OptionId>,
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl ChoiceRequest {
+    pub(crate) fn picker_row_count(&self) -> usize {
+        self.groups
+            .as_ref()
+            .map_or(self.items.len(), |groups| groups.row_count())
+    }
+
+    pub(crate) fn picker_row(&self, row: isize) -> Option<ChoiceDisplayRow> {
+        let row = usize::try_from(row).ok()?;
+        if let Some(groups) = &self.groups {
+            groups.row(row)
+        } else {
+            (row < self.items.len()).then_some(ChoiceDisplayRow::Item(row))
+        }
+    }
+
+    pub(crate) fn picker_row_title(&self, row: ChoiceDisplayRow) -> &str {
+        match row {
+            ChoiceDisplayRow::Header(heading) => self.groups.as_ref().unwrap().title(heading),
+            ChoiceDisplayRow::Item(item) => &self.items[item].1,
+        }
+    }
+
+    pub(crate) fn initial_picker_row(&self) -> usize {
+        let item = self
+            .selected
+            .and_then(|selected| self.items.iter().position(|(id, _)| *id == selected))
+            .unwrap_or(0);
+        self.groups
+            .as_ref()
+            .map_or(item, |groups| groups.item_row(item))
+    }
+
+    pub(crate) fn picker_reply(&self, row: Option<isize>) -> ChoiceReply {
+        let selection = match row.and_then(|row| self.picker_row(row)) {
+            Some(ChoiceDisplayRow::Item(item)) => Some(self.items[item].0),
+            Some(ChoiceDisplayRow::Header(_)) | None => None,
+        };
+        ChoiceReply {
+            lease: self.lease.clone(),
+            selection,
+        }
+    }
 }
 
 pub(crate) struct ChoiceReply {
@@ -160,6 +211,7 @@ impl EventRouter {
         }
 
         let items = options.items.to_vec();
+        let groups = options.groups.cloned();
         let selected = options.selected;
         let owner = pending.mount.owner();
         if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
@@ -178,6 +230,7 @@ impl EventRouter {
         };
         if current.popup_open
             || current.items != items
+            || current.groups != groups.as_ref()
             || current.selected != selected
             || state.focus_manager.focused() != Some(owner)
         {
@@ -206,6 +259,7 @@ impl EventRouter {
             #[cfg(any(target_arch = "wasm32", test))]
             projected,
             items,
+            groups,
             selected,
         });
         true

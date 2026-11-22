@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.268.3-beta"
+version = "0.269.0-beta"
 edition = "2024"
 
 [features]
@@ -37,7 +37,7 @@ arboard = "3.4"
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.5.2"
 objc2-foundation = { version = "0.2.2", features = ["NSObject", "NSString", "NSThread"] }
-objc2-ui-kit = { version = "0.2.2", features = ["UIBarButtonItem", "UIBarItem", "UIColor", "UINavigationController", "UINavigationItem", "UIPasteboard", "UIPickerView", "UIView", "UIViewController", "UIWindow", "block2"] }
+objc2-ui-kit = { version = "0.2.2", features = ["NSAttributedString", "UIBarButtonItem", "UIBarItem", "UIColor", "UINavigationController", "UINavigationItem", "UIPasteboard", "UIPickerView", "UIView", "UIViewController", "UIWindow", "block2"] }
 
 # WASM-only: glyphon for swash-based rasterization (fallback)
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -89,6 +89,11 @@ crate-type = ["cdylib"]
 [[example]]
 name = "web_touch_input"
 path = "examples/web_touch_input.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "web_grouped_combo_box"
+path = "examples/web_grouped_combo_box.rs"
 crate-type = ["cdylib"]
 
 # Native integration fixtures use process/system APIs and the test harness.

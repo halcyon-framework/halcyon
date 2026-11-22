@@ -118,7 +118,7 @@ pub use exclusion_flow::{ExclusionFlow, ExclusionFlowDebug};
 pub use radio_group_widget::RadioGroupId;
 
 // SPEC-HAL-201: ComboBox (Resolver-Driven, Zero Semantics)
-pub use combo_box::ComboBox;
+pub use combo_box::{ComboBox, GroupedProjectionError, OptionGroupBoundary};
 
 // Compact paint-only data readouts.
 pub use readout::{

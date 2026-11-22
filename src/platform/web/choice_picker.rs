@@ -445,7 +445,11 @@ impl BrowserChoiceBridge {
                     project_rect(&node.element, &basis, &placement);
                     node.placement = placement;
                     node.visible = true;
-                } else if let Ok(element) = self.make_selector(options.items, options.selected) {
+                } else if let Ok(element) = self.make_selector(
+                    options.items,
+                    options.groups.map(|groups| groups.as_ref()),
+                    options.selected,
+                ) {
                     project_rect(&element, &basis, &placement);
                     selectors.nodes.push(Selector {
                         placement,
@@ -483,6 +487,7 @@ impl BrowserChoiceBridge {
     fn make_selector(
         &self,
         items: &[(OptionId, String)],
+        groups: Option<&crate::widgets::combo_box::ChoiceGroups>,
         selected: Option<OptionId>,
     ) -> Result<HtmlSelectElement, JsValue> {
         let document = self
@@ -494,13 +499,30 @@ impl BrowserChoiceBridge {
             .create_element("select")?
             .dyn_into::<HtmlSelectElement>()?;
         element.set_tab_index(-1);
-        for (id, label) in items {
-            let option = document
-                .create_element("option")?
-                .dyn_into::<HtmlOptionElement>()?;
-            option.set_value(&id.raw().to_string());
-            option.set_text_content(Some(label));
-            element.append_child(&option)?;
+        let append_options = |parent: &web_sys::Element, items: &[(OptionId, String)]| {
+            for (id, label) in items {
+                let option = document
+                    .create_element("option")?
+                    .dyn_into::<HtmlOptionElement>()?;
+                option.set_value(&id.raw().to_string());
+                option.set_text_content(Some(label));
+                parent.append_child(&option)?;
+            }
+            Ok::<(), JsValue>(())
+        };
+        if let Some(groups) = groups {
+            let boundaries = groups.boundaries();
+            for (group_index, (start, title)) in boundaries.iter().enumerate() {
+                let end = boundaries
+                    .get(group_index + 1)
+                    .map_or(items.len(), |(start, _)| *start);
+                let group = document.create_element("optgroup")?;
+                group.set_attribute("label", title)?;
+                append_options(&group, &items[*start..end])?;
+                element.append_child(&group)?;
+            }
+        } else {
+            append_options(&element, items)?;
         }
         set_selected(&element, selected);
         self.0.overlay.append_child(&element)?;

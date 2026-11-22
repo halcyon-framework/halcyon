@@ -1,15 +1,15 @@
 //! UIKit presentation for an already qualified HAL-400 lease.
 
 use crate::core::event_router::host_choice::{ChoiceLease, ChoiceReply, ChoiceRequest};
-use crate::model::selection_resolver::OptionId;
+use crate::widgets::combo_box::ChoiceDisplayRow;
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, sel};
-use objc2_foundation::{MainThreadMarker, NSString};
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
+use objc2_foundation::{MainThreadMarker, NSAttributedString, NSDictionary, NSString};
 use objc2_ui_kit::{
-    UIBarButtonItem, UIBarButtonSystemItem, UIColor, UIModalPresentationStyle,
-    UINavigationController, UIPickerView, UIPickerViewDataSource, UIPickerViewDelegate, UIView,
-    UIViewController,
+    NSForegroundColorAttributeName, UIBarButtonItem, UIBarButtonSystemItem, UIColor,
+    UIModalPresentationStyle, UINavigationController, UIPickerView, UIPickerViewDataSource,
+    UIPickerViewDelegate, UIView, UIViewController,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,8 +19,7 @@ use winit::window::Window;
 
 struct PickerData {
     picker: Retained<UIPickerView>,
-    items: Vec<(OptionId, String)>,
-    lease: ChoiceLease,
+    request: ChoiceRequest,
     reply: Rc<RefCell<Option<ChoiceReply>>>,
     wake: EventLoopProxy<()>,
     terminal: Cell<bool>,
@@ -39,7 +38,17 @@ declare_class!(
         type Ivars = PickerData;
     }
 
-    unsafe impl NSObjectProtocol for HalcyonChoiceTarget {}
+    unsafe impl NSObjectProtocol for HalcyonChoiceTarget {
+        #[method(respondsToSelector:)]
+        fn respondsToSelector(&self, selector: Sel) -> bool {
+            if selector == sel!(pickerView:attributedTitleForRow:forComponent:) {
+                // Flat pickers still use UIKit's plain title delegate.
+                self.ivars().request.groups.is_some()
+            } else {
+                unsafe { msg_send![super(self), respondsToSelector: selector] }
+            }
+        }
+    }
 
     unsafe impl UIPickerViewDataSource for HalcyonChoiceTarget {
         #[method(numberOfComponentsInPickerView:)]
@@ -47,7 +56,7 @@ declare_class!(
 
         #[method(pickerView:numberOfRowsInComponent:)]
         fn pickerView_numberOfRowsInComponent(&self, _picker: &UIPickerView, _component: isize) -> isize {
-            self.ivars().items.len() as isize
+            self.ivars().request.picker_row_count() as isize
         }
     }
 
@@ -56,9 +65,33 @@ declare_class!(
         fn pickerView_titleForRow_forComponent(
             &self, _picker: &UIPickerView, row: isize, _component: isize,
         ) -> Option<Retained<NSString>> {
-            usize::try_from(row).ok()
-                .and_then(|row| self.ivars().items.get(row))
-                .map(|(_, label)| NSString::from_str(label))
+            let request = &self.ivars().request;
+            request.picker_row(row).map(|row| NSString::from_str(request.picker_row_title(row)))
+        }
+
+        #[method_id(pickerView:attributedTitleForRow:forComponent:)]
+        fn pickerView_attributedTitleForRow_forComponent(
+            &self, _picker: &UIPickerView, row: isize, _component: isize,
+        ) -> Option<Retained<NSAttributedString>> {
+            let request = &self.ivars().request;
+            request.picker_row(row).map(|row| {
+                let title = NSString::from_str(request.picker_row_title(row));
+                if matches!(row, ChoiceDisplayRow::Header(_)) {
+                    let color = unsafe { UIColor::grayColor() };
+                    let color = Retained::into_super(Retained::into_super(color));
+                    let attrs = NSDictionary::from_id_slice(
+                        &[unsafe { NSForegroundColorAttributeName }],
+                        &[color],
+                    );
+                    unsafe {
+                        NSAttributedString::initWithString_attributes(
+                            NSAttributedString::alloc(), &title, Some(&attrs),
+                        )
+                    }
+                } else {
+                    NSAttributedString::initWithString(NSAttributedString::alloc(), &title)
+                }
+            })
         }
     }
 
@@ -66,9 +99,7 @@ declare_class!(
         #[method(halcyonChoiceDone:)]
         fn done(&self, _sender: &UIBarButtonItem) {
             let row = unsafe { self.ivars().picker.selectedRowInComponent(0) };
-            let selection = usize::try_from(row).ok()
-                .and_then(|row| self.ivars().items.get(row)).map(|(id, _)| *id);
-            self.send_reply(selection);
+            self.send_reply(Some(row));
         }
 
         #[method(halcyonChoiceCancel:)]
@@ -79,13 +110,10 @@ declare_class!(
 );
 
 impl HalcyonChoiceTarget {
-    fn send_reply(&self, selection: Option<OptionId>) {
+    fn send_reply(&self, row: Option<isize>) {
         let data = self.ivars();
         if !data.terminal.replace(true) {
-            data.reply.replace(Some(ChoiceReply {
-                lease: data.lease.clone(),
-                selection,
-            }));
+            data.reply.replace(Some(data.request.picker_reply(row)));
             let _ = data.wake.send_event(());
         }
     }
@@ -140,15 +168,11 @@ impl NativeChoiceHost {
         let Some(view) = presenter.view() else {
             return false;
         };
-        let initial_row = request
-            .selected
-            .and_then(|selected| request.items.iter().position(|(id, _)| *id == selected))
-            .unwrap_or(0);
+        let initial_row = request.initial_picker_row();
         let picker = unsafe { UIPickerView::initWithFrame(mtm.alloc(), view.bounds()) };
         let target = mtm.alloc::<HalcyonChoiceTarget>().set_ivars(PickerData {
             picker: picker.clone(),
-            items: request.items,
-            lease: request.lease,
+            request,
             reply: self.reply.clone(),
             wake: self.wake.clone(),
             terminal: Cell::new(false),
@@ -201,7 +225,7 @@ impl NativeChoiceHost {
         if self
             .active
             .as_ref()
-            .is_some_and(|active| live != Some(&active.target.ivars().lease))
+            .is_some_and(|active| live != Some(&active.target.ivars().request.lease))
         {
             let active = self.active.take().unwrap();
             let data = active.target.ivars();

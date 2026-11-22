@@ -2689,6 +2689,27 @@ impl EventRouter {
         })
     }
 
+    fn combo_popup_header_at(
+        tree: &WidgetTree,
+        hit: &crate::core::event::HitTestResult,
+        position: Point,
+    ) -> bool {
+        tree.find_node_by_widget_id(hit.widget_id)
+            .and_then(|id| tree.node(id))
+            .and_then(|node| {
+                node.widget
+                    .as_any()
+                    .downcast_ref::<crate::widgets::ComboBox>()
+            })
+            .is_some_and(|combo| {
+                combo.popup_header_at(
+                    tree.combo_popup_input_geometry(hit.widget_id),
+                    hit.local_pos,
+                    (position.x, position.y),
+                )
+            })
+    }
+
     fn touch_dismissal_at(
         tree: &WidgetTree, position: Point, target: Option<TreeWidgetId>, root: Option<NodeId>,
     ) -> Option<PendingTouchTap> {
@@ -6562,9 +6583,17 @@ impl EventRouter {
                 let hit_result = tree.hit_test_for_routing(pos.x, pos.y);
 
                 // Hit-test for focus assignment (primary button, not captured)
+                let popup_header_press = input_pointer_type != PointerType::Touch
+                    && button == PointerButton::Primary
+                    && !is_captured
+                    && hit_result.as_ref().is_some_and(|(hit, origin)| {
+                        *origin == PointerRouteOrigin::Overlay
+                            && Self::combo_popup_header_at(tree, hit, pos)
+                    });
                 let focus_hit = if input_pointer_type != PointerType::Touch
                     && button == PointerButton::Primary
                     && !is_captured
+                    && !popup_header_press
                 {
                     hit_result.as_ref().map(|(hit, _)| hit)
                 } else {
@@ -6603,11 +6632,13 @@ impl EventRouter {
                 {
                     let target = hit_result.as_ref().map(|(hit, _)| hit.widget_id);
                     tree.dismiss_nonmodal_popup_for_press(pos, target);
-                    self.clear_focused_read_only_selection_on_outside_down(
-                        tree,
-                        target,
-                        domain_state,
-                    );
+                    if !popup_header_press {
+                        self.clear_focused_read_only_selection_on_outside_down(
+                            tree,
+                            target,
+                            domain_state,
+                        );
+                    }
                 }
 
                 // Focus assignment from HitTest results
