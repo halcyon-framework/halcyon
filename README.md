@@ -24,4 +24,3 @@ guide includes the exact pins and patches.
 - [Documentation index](docs/guide/index.md)
 - [Web Showcase](examples/web_showcase/README.md)
 - [Web Touch Input](examples/web_touch_input/README.md)
-- [Contributing](CONTRIBUTING.md)
