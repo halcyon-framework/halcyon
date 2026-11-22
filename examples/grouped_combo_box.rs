@@ -19,7 +19,7 @@ fn main() {
 }
 
 pub(crate) fn run_grouped_combo_box() {
-    App::new(AppConfig::new("Grouped ComboBox").with_size(390.0, 460.0)).run(GroupedForm {
+    App::new(AppConfig::new("Grouped ComboBox").with_size(280.0, 460.0)).run(GroupedForm {
         placeholder: Label::new(""),
         rebuild: true,
         french: Rc::new(Cell::new(false)),
@@ -94,13 +94,13 @@ impl Screen for GroupedForm {
             },
             OptionGroupBoundary {
                 start_index: 30,
-                title: "Other countries and territories",
+                title: "Rest of world",
             },
         ];
         let mut countries = ComboBox::new(ResolverHandle::new(DefaultSelectionResolver::strict()));
         countries.set_text_input_enabled(false);
         countries
-            .set_grouped_projection(&options, &groups, None, 0, 8)
+            .set_grouped_projection(&options, &groups, None, 0, 11)
             .expect("valid example projection");
         let selected = self.selected.get();
         let caption = options

@@ -2815,6 +2815,15 @@ impl<'a> EventContext<'a> {
         }
     }
 
+    pub(crate) fn widget_viewport_rect(&self) -> Option<RectF> {
+        // The live layout rect and the tree's scroll offset share the paint basis.
+        let tree = unsafe { self.tree.as_ref()? };
+        let node = tree.find_by_id(self.widget_id)?;
+        let rect = tree.get_absolute_paint_rect(node)?;
+        let (x, y) = tree.cumulative_scroll_offset(node);
+        Some(rect.translate(-x, -y))
+    }
+
     /// SPEC-HAL-056: Get text from clipboard.
     ///
     /// Returns None if clipboard is empty, unavailable, or contains non-text data.

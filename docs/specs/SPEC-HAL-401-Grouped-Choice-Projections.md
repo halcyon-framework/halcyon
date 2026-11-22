@@ -57,3 +57,31 @@
 3. Native iOS UIKit target build and picker request/result mapping test cover header selection rejection, current chosen real row, Done and Cancel with no wrong neighboring option. No simulator compilation should be reported as interactive physical evidence.
 4. Recheck only affected existing HAL-201/397/400 focused tests, normal rustc check and wasm32 target. No unnecessary unrelated audits.
 5. Product acceptance is separate. The consuming application owns the catalog membership, ordering, and localization. Preserve existing projection and selection behavior.
+
+## 6. Grouped popup bands and viewport fit (2026-11-22)
+
+**Status: Adopted / Binding, custom grouped popup only.** JC approved clear
+group hierarchy while preserving the existing selectable rows and host-native
+pickers.
+
+1. A heading occupies the existing 24-logical-pixel display row. Paint an
+   opaque neutral band from the theme's list header or subheader background.
+   Center muted text vertically at 82% of the option font size. Start the
+   heading 4 logical pixels after the usual text padding and grouped option
+   text 12 logical pixels after it. Option fills and highlight remain in
+   their existing positions.
+2. Each group after the first has a single physical-pixel line at the band's
+   top inside the popup border. Use the theme's subtle border color, snap
+   the line to the physical grid, and clip it to the existing rounded popup.
+   The line consumes no additional row.
+3. The caller supplies the exact heading. Fit it on one line in the
+   scrollbar- and border-excluding text viewport. If it exceeds the
+   available width, retain a fitting grapheme prefix with an ellipsis.
+4. The grouped popup honors the requested display-row count up to the whole
+   rows that fit beside the trigger in the root viewport. Eleven rows occupy
+   264 logical pixels when space allows. The same admitted count and row
+   origin govern the painted list, hit region, scroll range, thumb, and
+   keyboard reveal. Neither placement nor animation may cover the trigger
+   or overflow the viewport. Flat projection geometry and pixels, the
+   Resolver and the HAL-400 native SELECT and UIKit presentation retain
+   their existing behavior.

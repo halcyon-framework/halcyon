@@ -1725,7 +1725,9 @@ impl EventRouter {
             .current_capture(pointer_id)
             == Some(widget_id)
             || (is_scroll && domain_state.scroll_capture_owner == Some(widget_id));
-        let combo_popup_hit = if phase == EventPhase::Target && matches!(event, Some(Event::Pointer(_))) {
+        let combo_popup_hit = if phase == EventPhase::Target
+            && matches!(event, Some(Event::Pointer(_) | Event::Key(_)))
+        {
             tree.combo_popup_input_geometry(widget_id)
         } else {
             None
@@ -2897,6 +2899,7 @@ impl EventRouter {
         };
         let tree_ptr = tree as *mut WidgetTree;
         let mut kinetic_requested = false;
+        let combo_popup_hit = tree.combo_popup_input_geometry(owner);
         if let Some(node) = tree
             .find_node_by_widget_id(owner)
             .and_then(|id| tree.node_mut(id))
@@ -2912,6 +2915,7 @@ impl EventRouter {
                 false,
                 state.keyboard_mode,
             );
+            cx.set_combo_popup_hit(combo_popup_hit);
             cx.set_touch_scroll_motion(TouchScrollMotion {
                 press: source.press,
                 axis: source.axis,
@@ -3315,6 +3319,7 @@ impl EventRouter {
                 // SPEC-HAL-128 Stage 8 INV-GS8: Call on_gesture_commit for winner
                 let tree_ptr = tree as *mut WidgetTree;
                 let clipboard_ptr = self.clipboard_ptr();
+                let combo_popup_hit = tree.combo_popup_input_geometry(winner_widget);
                 if let Some(node_id) = tree.find_node_by_widget_id(winner_widget) {
                     if let Some(node) = tree.node_mut(node_id) {
                         let mut cx = crate::core::widget::EventContext::new(
@@ -3329,6 +3334,7 @@ impl EventRouter {
                             domain_state.keyboard_mode,
                         );
                         cx.set_touch_gesture_press(touch_press);
+                        cx.set_combo_popup_hit(combo_popup_hit);
                         if let Some(scroll) = &touch_scroll {
                             cx.set_touch_scroll_motion(TouchScrollMotion {
                                 press: scroll.source.press,

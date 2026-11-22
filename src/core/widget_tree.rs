@@ -513,8 +513,10 @@ pub(crate) struct ComboPopupScrollbar {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ComboPopupInputGeometry {
-    /// The full legal row area in control-local coordinates.
+    /// The routable row area in control-local coordinates.
     pub(crate) rows: RectF,
+    pub(crate) visible_rows: usize,
+    pub(crate) first_row: usize,
     pub(crate) scrollbar: Option<ComboPopupScrollbar>,
     pub(crate) scroll_offset: (f32, f32),
 }
@@ -3605,7 +3607,8 @@ impl WidgetTree {
     ) -> Option<OverlayHitRegion> {
         let mut region = entry.region;
         if entry.combo_popup.is_some() {
-            return self.qualified_combo_popup(entry).map(|_| region);
+            let popup = self.qualified_combo_popup(entry)?;
+            return (popup.visible_rows > 0).then_some(region);
         }
         if let Some(owner) = self.find_node_by_widget_id(region.widget_id)
             && let Some(node) = self.node(owner)
