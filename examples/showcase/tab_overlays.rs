@@ -5,7 +5,7 @@
 // surface; this revision establishes the tab shell and the Tooltips section.
 //
 // Tooltips — SPEC-HAL-226 / 226A. A Display-only target registers a tooltip
-// trigger for its painted rect via `cx.register_tooltip`; the framework
+// trigger for its painted rect when enabled; the framework
 // TooltipManager (AppRoot) owns timing, placement, and dismissal. The target
 // accepts no input (hit_testable = false) — tooltip hover is the only legal
 // interaction for a Display element.
@@ -50,15 +50,17 @@ struct TooltipTarget {
     label: String,
     tip: String,
     placement: TooltipPlacement,
+    tooltip_enabled: bool,
 }
 
 impl TooltipTarget {
-    fn new(label: &str, tip: &str, placement: TooltipPlacement) -> Self {
+    fn new(label: &str, tip: &str, placement: TooltipPlacement, tooltip_enabled: bool) -> Self {
         Self {
             id: WidgetInternalId::new(),
             label: label.to_string(),
             tip: tip.to_string(),
             placement,
+            tooltip_enabled,
         }
     }
 }
@@ -89,6 +91,13 @@ impl Widget for TooltipTarget {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         cx.scene
             .push_rect(rect, cx.theme.colors.surfaces.level2, 1, None);
+        cx.scene.push_border_rect(
+            rect,
+            cx.theme.colors.borders.default,
+            cx.theme.borders.b1,
+            2,
+            None,
+        );
 
         let font_size = cx.theme.typography.font_size;
         let run = cx.text_engine.shape(&self.label, font_size);
@@ -100,11 +109,13 @@ impl Widget for TooltipTarget {
             ty,
             cx.theme.colors.typography.primary,
             Vec::new(),
-            2,
+            3,
             None,
         );
 
-        cx.register_tooltip_at(rect, TooltipPayload::Text(self.tip.clone()), self.placement);
+        if self.tooltip_enabled {
+            cx.register_tooltip_at(rect, TooltipPayload::Text(self.tip.clone()), self.placement);
+        }
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
@@ -117,6 +128,134 @@ impl Widget for TooltipTarget {
 
     fn hit_testable(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halcyon::core::app::{AppContext, EngineTicker, TooltipRenderState, build_scene_with_appearance};
+    use halcyon::core::event::{InteractionDomains, WindowId};
+    use halcyon::core::layout_transition::ActiveLayoutTransitions;
+    use halcyon::core::math::Point;
+    use halcyon::core::scene::SceneNode;
+    use halcyon::core::transition::TransitionLayer;
+    use halcyon::core::widget_tree::WidgetTree;
+    use halcyon::model::tooltip::{TooltipManager, TooltipTiming};
+    use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    fn leaves(nodes: &[SceneNode]) -> impl Iterator<Item = &SceneNode> {
+        nodes.iter().flat_map(|node| -> Box<dyn Iterator<Item = &SceneNode>> {
+            match node {
+                SceneNode::RetainedFragment(n) => Box::new(leaves(&n.children)),
+                SceneNode::Clip(n) => Box::new(leaves(&n.children)),
+                SceneNode::Layer(n) => Box::new(leaves(&n.children)),
+                SceneNode::Scroll(n) => Box::new(leaves(&n.children)),
+                _ => Box::new(std::iter::once(node)),
+            }
+        })
+    }
+
+    #[test]
+    fn showcase_tooltip_targets_are_outlined_and_disabled_dwell_paints_no_tooltip() {
+        let theme = showcase_app_config(std::iter::empty()).theme;
+        let mut app = AppContext::new(theme.clone());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        ShowcaseScreen::new().build_overlays(
+            &mut ScreenFrameContext {
+                app: &mut app,
+                tree: &mut tree,
+                parent_node: root,
+            },
+            root,
+        );
+
+        let mut targets = std::collections::HashMap::new();
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            let widget = tree.node(id).unwrap().widget();
+            if let Some(target) = widget.as_any().downcast_ref::<TooltipTarget>() {
+                assert!(!widget.hit_testable());
+                assert!(targets.insert(target.label.clone(), id).is_none());
+            }
+            pending.extend(tree.children(id));
+        }
+        assert_eq!(targets.len(), 4);
+
+        let mut ticker = EngineTicker::new(Instant::now());
+        let mut layer = TransitionLayer::default();
+        let mut transitions = ActiveLayoutTransitions::default();
+        let mut text = FontManagerTextEngine::new();
+        let icons = halcyon::core::icons::builtin_registry();
+        let domains = InteractionDomains::new();
+        let mut draw = |tree: &mut WidgetTree, tooltip: Option<&TooltipRenderState>| {
+            ticker.begin_frame();
+            let mut declarations = Vec::new();
+            let scene = build_scene_with_appearance(
+                tree, root, Constraints::tight(Size::new(1000.0, 900.0)), &theme,
+                &mut text, &icons, 0, 0.0, &mut layer, &mut transitions, None, 1.0,
+                None, None, false, &mut declarations, tooltip, &domains, WindowId::PRIMARY,
+            );
+            (scene, declarations)
+        };
+        let (initial, declarations) = draw(&mut tree, None);
+        let mut manager = TooltipManager::new(TooltipTiming {
+            show_delay_ms: theme.tooltip.show_delay_ms,
+            hide_delay_ms: theme.tooltip.hide_delay_ms,
+            reshow_window_ms: theme.tooltip.reshow_window_ms,
+        });
+        manager.triggers_mut().extend(declarations.into_iter().filter(|trigger| {
+            targets.values().any(|id| tree.widget_id_for_node(*id) == Some(trigger.widget_id))
+        }));
+        assert_eq!(manager.triggers_mut().len(), 3);
+
+        for (label, tip, placement) in [
+            ("North", Some("Above target"), TooltipPlacement::Above),
+            ("East", Some("Right of target"), TooltipPlacement::Right),
+            ("Cursor", Some("Auto placement"), TooltipPlacement::Auto),
+            ("Disabled", None, TooltipPlacement::Auto),
+        ] {
+            let id = targets[label];
+            let face = tree.get_absolute_paint_rect(id).unwrap();
+            assert!(leaves(&initial.root).any(|node| matches!(node, SceneNode::Rect(fill)
+                if fill.rect == face && fill.z_index == 1 && fill.color == theme.colors.surfaces.level2.into())));
+            assert!(leaves(&initial.root).any(|node| matches!(node, SceneNode::BorderRect(outline)
+                if outline.rect == face && outline.z_index == 2
+                    && outline.border_color == theme.colors.borders.default.into()
+                    && outline.border_width == theme.borders.b1)));
+            assert!(leaves(&initial.root).any(|node| matches!(node, SceneNode::Text(text)
+                if text.text == label && text.z_index == 3)));
+
+            let center = Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
+            let declaration = manager.find_trigger_at(center.x, center.y);
+            if tip.is_some() {
+                let declaration = declaration.unwrap();
+                assert_eq!(Some(declaration.widget_id), tree.widget_id_for_node(id));
+                assert_eq!(declaration.placement, placement);
+            } else {
+                assert!(declaration.is_none());
+            }
+
+            manager.update_from_pointer(center.x, center.y, 1_000);
+            manager.tick(theme.tooltip.show_delay_ms as f32 / 1_000.0 + 0.001, 1_501);
+            let tooltip = manager.content().cloned().map(|content| TooltipRenderState {
+                anchor: center,
+                content,
+            });
+            let (successor, _) = draw(&mut tree, tooltip.as_ref());
+            let has_text = |expected: &str| {
+                leaves(&successor.root).any(|node| matches!(node, SceneNode::Text(text) if text.text == expected))
+            };
+            assert_eq!(manager.is_visible(), tip.is_some());
+            if let Some(tip) = tip {
+                assert!(has_text(tip));
+            } else {
+                for inactive in ["Help text", "Above target", "Right of target", "Auto placement"] {
+                    assert!(!has_text(inactive));
+                }
+            }
+        }
     }
 }
 
@@ -375,18 +514,18 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        for (i, &(label, tip, placement)) in [
-            ("North", "Above target", TooltipPlacement::Above),
-            ("East", "Right of target", TooltipPlacement::Right),
-            ("Cursor", "Auto placement", TooltipPlacement::Auto),
-            ("Disabled", "Help text", TooltipPlacement::Auto),
+        for (i, &(label, tip, placement, tooltip_enabled)) in [
+            ("North", "Above target", TooltipPlacement::Above, true),
+            ("East", "Right of target", TooltipPlacement::Right, true),
+            ("Cursor", "Auto placement", TooltipPlacement::Auto, true),
+            ("Disabled", "Help text", TooltipPlacement::Auto, false),
         ]
         .iter()
         .enumerate()
         {
             cx.tree.add_child(
                 tooltip_row,
-                Box::new(TooltipTarget::new(label, tip, placement)),
+                Box::new(TooltipTarget::new(label, tip, placement, tooltip_enabled)),
                 None,
                 i as i16,
             );

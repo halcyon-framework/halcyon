@@ -33,18 +33,7 @@ impl ReferenceETrial {
         face_width: f32,
         child_caption: bool,
     ) -> (Self, Rc<Cell<usize>>, TreeWidgetId) {
-        let mut renderer =
-            pollster::block_on(WgpuRenderer::new_headless()).expect("real V3 GPU required");
         let bounds = RectF::new(0.0, 0.0, 240.0, 100.0);
-        let mut compositor = Compositor::new(bounds);
-        let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
-        renderer
-            .register_headless_render_target(
-                surface,
-                ((240.0 * scale) as u32, (100.0 * scale) as u32),
-                scale,
-            )
-            .unwrap();
         let mut tree = WidgetTree::new();
         let root = tree.create_root(
             Box::new(
@@ -95,32 +84,55 @@ impl ReferenceETrial {
                 ButtonSdfRestingProfile::LightV3
             }))
             .unwrap();
-        let owner = tree.node(button).unwrap().id;
         let peer = tree.add_child(root, Box::new(Label::new("Peer")), None, 0);
         let peer_id = tree.node(peer).unwrap().id;
+        let theme = if dark { Theme::dark() } else { Theme::light() };
         (
-            Self {
-                renderer,
-                compositor,
-                surface,
-                tree,
-                root,
-                button,
-                owner,
-                domains: InteractionDomains::new(),
-                router: EventRouter::new(),
-                fusion: InputFusion::new(),
-                bindings: BindingRegistry::new(),
-                harness: RetainedSceneTestHarness::new(),
-                scenes: HashMap::new(),
-                theme: if dark { Theme::dark() } else { Theme::light() },
-                scale,
-                require_image: false,
-                last_material_pending: false,
-            },
+            Self::with_tree(tree, root, button, bounds, theme, scale),
             clicks,
             peer_id,
         )
+    }
+
+    fn with_tree(
+        tree: WidgetTree,
+        root: NodeId,
+        button: NodeId,
+        bounds: RectF,
+        theme: Theme,
+        scale: f32,
+    ) -> Self {
+        let mut renderer =
+            pollster::block_on(WgpuRenderer::new_headless()).expect("real V3 GPU required");
+        let mut compositor = Compositor::new(bounds);
+        let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(
+                surface,
+                ((bounds.width * scale) as u32, (bounds.height * scale) as u32),
+                scale,
+            )
+            .unwrap();
+        let owner = tree.node(button).unwrap().id;
+        Self {
+            renderer,
+            compositor,
+            surface,
+            tree,
+            root,
+            button,
+            owner,
+            domains: InteractionDomains::new(),
+            router: EventRouter::new(),
+            fusion: InputFusion::new(),
+            bindings: BindingRegistry::new(),
+            harness: RetainedSceneTestHarness::new(),
+            scenes: HashMap::new(),
+            theme,
+            scale,
+            require_image: false,
+            last_material_pending: false,
+        }
     }
 
     fn request(&self) -> crate::widgets::button::ButtonSdfRequestSnapshot {
@@ -410,6 +422,132 @@ impl ReferenceETrial {
             self.domains.primary_state_mut(),
             &mut self.bindings,
         );
+    }
+}
+
+#[test]
+fn canonical_button_sdf_theme_policy_all_densities() {
+    use crate::core::appearance::ButtonMaterialPolicy;
+    use crate::core::theme::DensityMode::{Comfortable, Compact, Intermediate30, Regular};
+    use crate::renderer::sdf_material_status::SdfMaterialSource;
+
+    let captions = ["Apply", "Rollback"];
+    for scale in [1.0, 2.0] {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(
+                Flex::row()
+                    .with_padding(EdgeInsets::all(20.0))
+                    .with_spacing(16.0)
+                    .with_align_items(Alignment::Start)
+                    .with_background(Color::from_hex(0x808080)),
+            ),
+            None,
+            0,
+        );
+        tree.set_overflow(root, OverflowMode::Clip);
+        let clicks = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+        let buttons: [NodeId; 2] = std::array::from_fn(|index| {
+            let count = Rc::clone(&clicks[index]);
+            let button = tree.add_child(root, Box::new(Button::new(NodeId(0))), None, index as i16);
+            let caption = tree.add_child(button, Box::new(Label::new(captions[index])), None, 0);
+            crate::replace_widget!(
+                tree,
+                button,
+                Button::new(caption).on_click(move || count.set(count.get() + 1))
+            );
+            button
+        });
+        let owners = buttons.map(|button| tree.node(button).unwrap().id);
+        let mut theme = Theme::light_with_density(Compact);
+        theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+        let bounds = RectF::new(0.0, 0.0, 240.0, 100.0);
+        let mut trial = ReferenceETrial::with_tree(tree, root, buttons[0], bounds, theme, scale);
+
+        for (density, dark) in [
+            (Compact, false),
+            (Regular, false),
+            (Intermediate30, false),
+            (Comfortable, false),
+            (Comfortable, true),
+            (Intermediate30, true),
+            (Regular, true),
+            (Compact, true),
+            (Compact, false),
+        ] {
+            trial.theme.set_density(density);
+            if dark != trial.theme.is_dark() {
+                trial.theme.toggle();
+            }
+            trial.tree.mark_subtree_dirty(root);
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let bindings = loop {
+                assert!(Instant::now() < deadline, "{density:?} dark={dark} {scale}x did not settle");
+                trial.frame();
+                if trial.last_material_pending {
+                    continue;
+                }
+                let current = trial.harness.cache.current_sdf_frame_inputs(&trial.tree);
+                assert_eq!(current.len(), buttons.len());
+                let mut bindings = Vec::new();
+                for ((button, owner), caption) in buttons.into_iter().zip(owners).zip(captions) {
+                    assert_eq!(trial.tree.node(button).unwrap().id, owner);
+                    let request = current.iter().find(|input| input.key.owner() == owner).unwrap();
+                    assert_eq!(request.source, SdfMaterialSource::V3 { dark });
+                    let face = trial.tree.get_absolute_paint_rect(button).unwrap();
+                    assert_eq!(request.key.metrics().final_logical_rect, face);
+                    assert_eq!(request.key.metrics().scale_factor, scale);
+                    assert_eq!(face.height, trial.theme.geometry.button.height);
+
+                    let local = trial.harness.local_fragment(owner).unwrap();
+                    assert!(leaves(&local).iter().any(|node| matches!(node, SceneNode::Text(text)
+                        if text.text == caption)));
+                    let painted: Vec<_> = leaves(&local)
+                        .into_iter()
+                        .filter_map(|node| match node {
+                            SceneNode::Image(image) => Some(image),
+                            _ => None,
+                        })
+                        .collect();
+                    let input = trial.harness.cache.sdf_paint_inputs.as_ref()
+                        .and_then(|inputs| inputs.get(&owner));
+                    if let Some((input, image)) = input.and_then(|input| {
+                        input.image.as_ref().map(|image| (input, image))
+                    }) {
+                        assert_eq!(input.key, request.key, "stale geometry or material basis");
+                        assert_eq!(input.requested_revision, request.request_revision);
+                        assert_eq!(image.binding.availability(), Ok(()));
+                        assert!(trial.harness.cache.sdf_scene_custody.has_reference(
+                            &input.key, image.binding.identity(),
+                        ));
+                        assert_eq!(painted.len(), 1);
+                        assert_eq!(
+                            painted[0].texture_source,
+                            ImageTextureSource::Admitted(image.binding.identity()),
+                        );
+                        assert!(painted[0].rect.contains(Point::new(face.x + face.width / 2.0, face.y + face.height / 2.0)));
+                        bindings.push(image.binding.clone());
+                    } else {
+                        assert!(painted.is_empty(), "only a current admission may paint an Image");
+                    }
+                }
+                if bindings.len() == buttons.len() {
+                    break bindings;
+                }
+                std::thread::yield_now();
+            };
+            assert_ne!(bindings[0].identity(), bindings[1].identity());
+            // Compile and submit the actual admitted scene to the original GPU.
+            trial.pixels(&bindings[0]);
+        }
+        for ((button, owner), count) in buttons.into_iter().zip(owners).zip(clicks) {
+            let face = trial.tree.get_absolute_paint_rect(button).unwrap();
+            let point = Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
+            trial.pointer_at(true, point);
+            trial.pointer_at(false, point);
+            assert_eq!(trial.domains.primary_state().focus_manager.focused(), Some(owner));
+            assert_eq!(count.get(), 1);
+        }
     }
 }
 

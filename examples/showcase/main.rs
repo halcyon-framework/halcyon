@@ -14,6 +14,7 @@ use halcyon::core::math::RectF;
 use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::signal_bus::{SignalPayload, SignalSource};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
@@ -672,7 +673,6 @@ struct ShowcaseScreen {
     /// Retained TabBar node + its last-known horizontal scroll, persisted across
     /// the rebuild a tab selection triggers (the strip is recreated each build()).
     tab_bar_id: Option<NodeId>,
-    stage_sdf_button: Cell<Option<NodeId>>,
     tab_scroll_x: f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
     fmt_pct: Arc<dyn Fn(f64) -> String>,
@@ -757,7 +757,6 @@ impl ShowcaseScreen {
             updates_per_second: 0.0,
             needs_rebuild: true,
             tab_bar_id: None,
-            stage_sdf_button: Cell::new(None),
             tab_scroll_x: 0.0,
             fmt_pct: Arc::new(|v: f64| format!("{:.1}%", v)),
             fmt_pct1: Arc::new(|v: f64| format!("{:.0}%", v)),
@@ -1026,7 +1025,6 @@ impl Screen for ShowcaseScreen {
         }
 
         // Clear retained IDs — tree is being rebuilt
-        self.stage_sdf_button.set(None);
         self.gauge_ids.clear();
         self.core_ids.clear();
         self.sparkline_ids.clear();
@@ -1344,27 +1342,9 @@ impl Screen for ShowcaseScreen {
             b.bool("dark_mode").sync(&mut want_dark);
         });
         if want_dark != current_dark {
-            let density = cx.app.theme.density;
-            if want_dark {
-                cx.set_theme(Theme::dark_with_density(density));
-            } else {
-                cx.set_theme(Theme::light_with_density(density));
-            }
-            if let Some(button) = self
-                .stage_sdf_button
-                .get()
-                .and_then(|id| cx.tree.as_deref_mut().and_then(|tree| tree.node_mut(id)))
-                .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Button>())
-            {
-                let profile = if want_dark {
-                    halcyon::widgets::button::ButtonSdfRestingProfile::DarkV3
-                } else {
-                    halcyon::widgets::button::ButtonSdfRestingProfile::LightV3
-                };
-                button
-                    .request_sdf_material(Some(profile))
-                    .expect("Showcase SDF revision exhausted");
-            }
+            let mut theme = cx.app.theme.clone();
+            theme.toggle();
+            cx.set_theme(theme);
         }
 
         if self.current_section == Section::Viewport3D {
@@ -1570,7 +1550,7 @@ mod tests {
     }
 
     #[test]
-    fn showcase_density_defaults_to_intermediate_with_explicit_presets() {
+    fn showcase_selects_sdf_v3_at_default_and_explicit_densities() {
         use halcyon::core::event::UiInteractionPolicy;
         use halcyon::core::theme::DensityMode;
         use std::ffi::OsString;
@@ -1589,13 +1569,15 @@ mod tests {
             OsString::from("--regular-density"),
             OsString::from("--compact-density"),
         ]);
-        assert_eq!(default.theme.density, DensityMode::Intermediate30);
+        assert_eq!(default.theme.density, DensityMode::Regular);
         assert_eq!(compact.theme.density, DensityMode::Compact);
         assert_eq!(regular.theme.density, DensityMode::Regular);
         assert_eq!(comfortable.theme.density, DensityMode::Comfortable);
         assert_eq!(intermediate.theme.density, DensityMode::Intermediate30);
-        assert_eq!(default.theme.geometry.text_field.padding_x, 7.0);
-        assert_eq!(default.theme.geometry.text_field.height, 30.0);
+        assert_eq!(default.theme.geometry.text_field.padding_x, 6.0);
+        assert_eq!(default.theme.geometry.text_field.height, 28.0);
+        assert_eq!(intermediate.theme.geometry.text_field.padding_x, 7.0);
+        assert_eq!(intermediate.theme.geometry.text_field.height, 30.0);
         assert_eq!(compact.theme.geometry.text_field.padding_x, 3.0);
         assert_eq!(compact.theme.geometry.text_field.height, 24.0);
         assert_eq!(regular.theme.geometry.text_field.padding_x, 6.0);
@@ -1604,17 +1586,18 @@ mod tests {
         assert_eq!(comfortable.theme.geometry.text_field.height, 32.0);
 
         for (config, density) in [
-            (&default, DensityMode::Intermediate30),
+            (&default, DensityMode::Regular),
             (&compact, DensityMode::Compact),
             (&regular, DensityMode::Regular),
             (&comfortable, DensityMode::Comfortable),
             (&intermediate, DensityMode::Intermediate30),
-            (&ignored, DensityMode::Intermediate30),
+            (&ignored, DensityMode::Regular),
             (&compact_then_regular, DensityMode::Compact),
             (&regular_then_compact, DensityMode::Compact),
         ] {
             let recipe = Theme::light_with_density(density);
             assert_eq!(config.theme.density, density);
+            assert_eq!(config.theme.button_material_policy, ButtonMaterialPolicy::SdfV3);
             assert_eq!(config.title, "Halcyon \u{2014} Showcase");
             assert_eq!((config.width, config.height), (780.0, 900.0));
             assert!(!config.fullscreen);
@@ -1739,13 +1722,12 @@ fn showcase_app_config(args: impl IntoIterator<Item = std::ffi::OsString>) -> Ap
             }
         }
     }
+    let mut theme = Theme::default();
     if let Some((_, density)) = density {
-        let mut theme = Theme::default();
         theme.set_density(density);
-        config.with_theme(theme)
-    } else {
-        config
     }
+    theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    config.with_theme(theme)
 }
 
 fn main() {

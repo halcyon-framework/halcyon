@@ -309,3 +309,48 @@ Exact API is implementation-defined. This section is non-normative.
 - Theme controls all visual appearance
 - Exactly two children, one orientation, one handle
 - Nesting is supported and uncoupled
+
+---
+
+## 16. Divider visibility interaction policy (2026-11-22)
+
+**Status: Adopted / Binding for this section only.** JC requires configurable
+divider visibility and selects a visible resting divider for Showcase Workbench.
+The remainder of this document and HAL-155 retain their declared Draft status.
+HAL-002/002A, HAL-012 and existing input, layout and retained owners are unchanged.
+
+**INV-SPLIT-VIS-POLICY:** SplitPane owns the explicit construction-time
+`SplitPaneInteractionPolicy`, whose `divider_visibility` is a
+`SplitPaneDividerVisibility` value:
+
+- `OnInteraction`: preserve the current hidden idle state; show the existing
+  line while hovered, dragging or displaying its existing focus presentation.
+- `Always`: show that same line at rest as well as during those states.
+
+The framework constructor default is `OnInteraction`, preserving existing
+consumers. `SplitPane::with_interaction_policy` selects the value before mounting.
+The policy is per instance; nesting creates no inheritance or shared state.
+This section adds no mounted mutation API or application-wide policy switch.
+
+**INV-SPLIT-VIS-INPUT-INDEPENDENT:** Visibility changes only the admission of
+existing handle paint. Both choices preserve the current 3-logical-unit gutter,
+1-unit centered visible line and 9-unit hit band, both orientations, allocations,
+ratios, minimum sizes, clipping, cursor, drag Capture, cancellation, double-click
+reset, keyboard actions and Focus presentation. A hidden line remains hit-testable
+under the existing input contract. No synthetic hover or new interactive child
+is allowed.
+
+HAL-012 retains appearance authority. The existing state colors remain:
+`theme.colors.borders.default` at rest, `borders.strong` while hovered, and
+`accents.primary` while dragging, with the existing independent focus decoration.
+No visibility policy may change metrics, invent Focus/Capture facts, paint panel
+backgrounds or enter the application's keyboard `UiInteractionPolicy`.
+
+Showcase Workbench selects `Always` for its four actual final SplitPane
+constructions: navigator/workspace, center/inspector, source/presets and
+pipeline/transforms. Placeholder construction alone is not completion.
+
+Verification uses the existing SplitPane owner tests to retain hidden-mode
+coverage and prove visible idle output in both orientations, unchanged geometry
+and hit eligibility, and existing hover/drag/keyboard behavior. The ordinary
+Workbench must visibly retain its dividers after the pointer leaves them.

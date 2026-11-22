@@ -10,9 +10,9 @@ use crate::core::appearance::{
     AppearancePrimitive, AppearanceProblem, AppearanceResolutionInput, AppearanceRole,
     AppearanceSelector, AppearanceSurface, AppearanceValueResolution,
     ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition,
-    ButtonAppearanceFacts, ButtonAppearanceMetrics, ButtonInstanceAppearance, FocusCueModality,
-    PreparedButtonStyle, ProductSelectionFact, ResolvedButtonAppearance, UnresolvedAppearance,
-    UnresolvedButtonStyle,
+    ButtonAppearanceFacts, ButtonAppearanceMetrics, ButtonInstanceAppearance, ButtonMaterialPolicy,
+    FocusCueModality, PreparedButtonStyle, ProductSelectionFact, ResolvedButtonAppearance,
+    UnresolvedAppearance, UnresolvedButtonStyle,
 };
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{
@@ -345,6 +345,12 @@ impl ButtonSdfRequestState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ButtonMaterialSelection {
+    Theme,
+    Explicit,
+}
+
 /// Interactive button widget with state machine
 pub struct Button {
     id: WidgetInternalId,
@@ -396,6 +402,7 @@ pub struct Button {
     pending_pressed_animation: Option<(Animation<f32>, bool)>,
     requested_appearance: Option<(PreparedButtonStyle, Option<ProductSelectionFact>)>,
     focus_cue_modality: FocusCueModality,
+    material_selection: ButtonMaterialSelection,
     sdf_request: ButtonSdfRequestState,
     appearance_pending: bool,
     /// Padding published before layout, with no interaction facts.
@@ -521,6 +528,7 @@ impl Button {
             pending_pressed_animation: None,
             requested_appearance: None,
             focus_cue_modality: FocusCueModality::Default,
+            material_selection: ButtonMaterialSelection::Theme,
             sdf_request: ButtonSdfRequestState::default(),
             appearance_pending: true,
             appearance_metrics: None,
@@ -558,6 +566,7 @@ impl Button {
             pending_pressed_animation: None,
             requested_appearance: None,
             focus_cue_modality: FocusCueModality::Default,
+            material_selection: ButtonMaterialSelection::Theme,
             sdf_request: ButtonSdfRequestState::default(),
             appearance_pending: true,
             appearance_metrics: None,
@@ -709,15 +718,27 @@ impl Button {
         self.appearance_pending = true;
     }
 
-    /// Queue SDF owner input for the next ordinary Update. Existing prepared
-    /// styles retain priority. No SDF selection or visible success is published here.
-    /// Use None to withdraw this independent request; use_default_appearance only
-    /// removes the existing prepared-style override.
+    /// Select an explicit SDF profile for the next Update. Pass `None` to
+    /// withdraw the request and opt out of Theme material. Prepared styles
+    /// retain priority.
     pub fn request_sdf_material(
         &mut self,
         profile: Option<ButtonSdfRestingProfile>,
     ) -> Result<(), ButtonSdfRequestError> {
-        self.sdf_request.request(profile)
+        self.sdf_request.request(profile)?;
+        if self.material_selection != ButtonMaterialSelection::Explicit {
+            self.material_selection = ButtonMaterialSelection::Explicit;
+            self.appearance_pending = true;
+        }
+        Ok(())
+    }
+
+    /// Restore selection from the Theme on the next ordinary Update.
+    pub fn use_theme_material(&mut self) {
+        if self.material_selection != ButtonMaterialSelection::Theme {
+            self.material_selection = ButtonMaterialSelection::Theme;
+            self.appearance_pending = true;
+        }
     }
 
     /// Immutable Update result captured by WidgetTree for the canonical App bridge.
@@ -940,6 +961,25 @@ impl WidgetDowncast for Button {
 impl Widget for Button {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         let previous_sdf = self.sdf_request.snapshot();
+        if self.material_selection == ButtonMaterialSelection::Theme {
+            let profile = match cx
+                .theme()
+                .map(|theme| (theme.button_material_policy, theme.is_dark()))
+            {
+                Some((ButtonMaterialPolicy::Standard, _)) => None,
+                Some((ButtonMaterialPolicy::SdfV3, true)) => Some(ButtonSdfRestingProfile::DarkV3),
+                Some((ButtonMaterialPolicy::SdfV3, false)) => Some(ButtonSdfRestingProfile::LightV3),
+                // Without Theme input, keep the last published profile. Any
+                // pending explicit input belongs to the previous selection.
+                None => self.sdf_request.published,
+            };
+            if let Err(error) = self.sdf_request.request(profile) {
+                tracing::error!(
+                    ?error,
+                    "Button SDF theme request rejected; prior request retained"
+                );
+            }
+        }
         let facts = self.appearance_facts();
         if let Err(error) = self.sdf_request.publish(self.requested_appearance.is_some(), facts) {
             tracing::error!(
@@ -1771,6 +1811,127 @@ impl Widget for Button {
 mod sdf_request_tests {
     use super::*;
     use crate::core::appearance::ProductAppearanceOwner;
+
+    #[test]
+    fn button_material_policy_defaults_to_standard_and_survives_theme_changes() {
+        use crate::core::theme::DensityMode;
+
+        for density in [
+            DensityMode::Compact,
+            DensityMode::Regular,
+            DensityMode::Intermediate30,
+            DensityMode::Comfortable,
+        ] {
+            for mut theme in [
+                Theme::light_with_density(density),
+                Theme::dark_with_density(density),
+            ] {
+                assert_eq!(theme.button_material_policy, ButtonMaterialPolicy::Standard);
+                theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+                let dark = theme.is_dark();
+                theme.toggle();
+                assert_eq!(theme.is_dark(), !dark);
+                assert_eq!(theme.density, density);
+                assert_eq!(theme.button_material_policy, ButtonMaterialPolicy::SdfV3);
+                theme.set_density(DensityMode::Regular);
+                assert_eq!(theme.button_material_policy, ButtonMaterialPolicy::SdfV3);
+            }
+        }
+        assert_eq!(Theme::default().button_material_policy, ButtonMaterialPolicy::Standard);
+        assert_eq!(ButtonMaterialPolicy::default(), ButtonMaterialPolicy::Standard);
+    }
+
+    #[test]
+    fn button_material_policy_resolves_in_update_and_respects_overrides() {
+        use ButtonSdfRestingProfile::{Dark, DarkV3, LightV3};
+
+        let mut theme = Theme::light();
+        let mut button = Button::with_text("Apply");
+        let mut sibling = Button::new(NodeId(0));
+        let mut cx = UpdateContext::with_theme(None, &theme);
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), None);
+
+        theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+        let mut cx = UpdateContext::with_theme(None, &theme);
+        for control in [&mut button, &mut sibling] {
+            control.update(0.0, &mut cx);
+            assert_eq!(control.sdf_request_snapshot().unwrap().profile, LightV3);
+        }
+        let initial = button.sdf_request_snapshot().unwrap();
+        assert!(!button.needs_update());
+        button.request_sdf_material(Some(LightV3)).unwrap();
+        assert!(button.needs_update());
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), Some(initial));
+        assert!(!button.needs_update());
+
+        theme.toggle();
+        let mut cx = UpdateContext::with_theme(None, &theme);
+        button.update(0.0, &mut cx);
+        sibling.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), Some(initial));
+        assert_eq!(sibling.sdf_request_snapshot().unwrap().profile, DarkV3);
+
+        button.request_sdf_material(None).unwrap();
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), None);
+        button.use_default_appearance();
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), None);
+        button.use_theme_material();
+        assert!(button.needs_update());
+        button.update(0.0, &mut cx);
+        let inherited = button.sdf_request_snapshot().unwrap();
+        assert_eq!(inherited.profile, DarkV3);
+
+        button.request_sdf_material(Some(DarkV3)).unwrap();
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), Some(inherited));
+        button.use_theme_material();
+        assert!(button.needs_update());
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), Some(inherited));
+        assert!(!button.needs_update());
+
+        // Restoring inheritance before Update cancels an unpublished explicit
+        // selection. Without a Theme, the effective profile stays published.
+        button.request_sdf_material(Some(Dark)).unwrap();
+        button.use_theme_material();
+        sibling = Button::with_text("Rollback");
+        let mut missing = UpdateContext::new(None);
+        button.update(0.0, &mut missing);
+        sibling.update(0.0, &mut missing);
+        assert_eq!(button.sdf_request_snapshot(), Some(inherited));
+        assert_eq!(sibling.sdf_request_snapshot(), None);
+        theme.button_material_policy = ButtonMaterialPolicy::Standard;
+        let mut cx = UpdateContext::with_theme(None, &theme);
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), None);
+    }
+
+    #[test]
+    fn button_material_policy_keeps_prepared_style_priority_and_disabled_suppression() {
+        let mut theme = Theme::light();
+        theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+        let mut button = Button::with_text("Stage");
+        let mut cx = UpdateContext::with_theme(None, &theme);
+        let style = button.appearance_style(&theme).unwrap();
+        button.set_appearance(style.clone(), None).unwrap();
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), None);
+        assert_eq!(button.appearance_style(&theme).unwrap(), style);
+
+        button.use_default_appearance();
+        button.update(0.0, &mut cx);
+        assert_eq!(
+            button.sdf_request_snapshot().unwrap().profile,
+            ButtonSdfRestingProfile::LightV3
+        );
+        button.apply_availability_policy(false);
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), None);
+    }
 
     #[test]
     fn button_sdf_request_publishes_only_in_update_and_preserves_prepared_priority() {

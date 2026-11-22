@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Button material and divider policies** — Themes can select SdfV3 for Buttons that inherit their material policy. Showcase uses this policy at every density, shows outlined tooltip targets with no tooltip on Disabled, and keeps the Workbench SplitPane dividers visible at rest.
+
 - **Native first-frame startup** — Backport the upstream macOS hidden drawable fix to wgpu-hal 30.0.2. A terminal failure of fully ready native startup reports the attempt, expected primary surface and available cause. External application roots must select the patched wgpu-hal source to receive the Metal repair.
 
 - **Upstream wgpu 30.0.2** — Use the upstream wgpu/Naga 30.0.2 family with glyphon 0.12.0 and remove the old wgpu vendor override. Public GPU handles now use wgpu 30. Surface acquisition reports `RendererSurfaceError`, raw surface textures present through the original queue, and `DeviceLimits3D` reports a `u64` uniform binding limit and inter-stage shader variables. `HardLimit3D::InterStageShaderVariables` replaces the components variant. Browser editor exit restores canvas focus after the active App callback releases its borrow.

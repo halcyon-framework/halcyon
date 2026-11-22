@@ -1,3 +1,4 @@
+use crate::core::appearance::ButtonMaterialPolicy;
 use crate::core::paint::Color;
 use crate::core::style::StyleSpec;
 
@@ -2174,6 +2175,7 @@ pub(crate) struct InputChrome {
 #[derive(Debug, Clone)]
 pub struct Theme {
     pub density: DensityMode,
+    pub button_material_policy: ButtonMaterialPolicy,
     pub geometry: GeometrySpec,
     pub typography: TypographySpec,
     pub colors: ColorSpec,
@@ -2581,6 +2583,7 @@ impl Theme {
         let typography = TypographySpec::default();
         Self {
             density,
+            button_material_policy: ButtonMaterialPolicy::Standard,
             geometry: GeometrySpec::for_density(density, &typography),
             typography,
             colors: ColorSpec::dark(),
@@ -2609,6 +2612,7 @@ impl Theme {
         let typography = TypographySpec::default();
         Self {
             density,
+            button_material_policy: ButtonMaterialPolicy::Standard,
             geometry: GeometrySpec::for_density(density, &typography),
             typography,
             colors: ColorSpec::light(),
@@ -2632,14 +2636,16 @@ impl Theme {
         self.is_dark
     }
 
-    /// Toggle between dark and light themes, preserving density
+    /// Toggle between dark and light themes, preserving density and Button material policy.
     pub fn toggle(&mut self) {
         let density = self.density;
+        let button_material_policy = self.button_material_policy;
         *self = if self.is_dark {
             Self::light_with_density(density)
         } else {
             Self::dark_with_density(density)
         };
+        self.button_material_policy = button_material_policy;
     }
 
     /// Change density and recompute geometry

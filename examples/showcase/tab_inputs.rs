@@ -44,7 +44,6 @@ use halcyon::widgets::tabular_view::data_adapter::{
 };
 use halcyon::widgets::tabular_view::row::RowId;
 use halcyon::widgets::{ControlAlignmentGroup, ControlCaption};
-use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use web_time::{Duration, Instant};
@@ -124,7 +123,7 @@ fn schedule_picker(selection: DateTimeSelection) -> DateTimePicker {
 }
 
 #[cfg(test)]
-mod stage_e_tests {
+mod command_button_tests {
     use super::*;
     use halcyon::core::app::{AppContext, EngineTicker, build_scene_with_appearance};
     use halcyon::core::event::{
@@ -156,7 +155,7 @@ mod stage_e_tests {
     }
 
     #[test]
-    fn stage_v3_trial_layout_and_focus_match_face() {
+    fn common_material_policy_preserves_command_button_layout_and_focus() {
         let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
         for dark in [false, true] {
             for scale in [1.0, 2.0] {
@@ -164,7 +163,11 @@ mod stage_e_tests {
                     UiInteractionPolicy::NavigationAndCapture,
                     UiInteractionPolicy::PointerDriven,
                 ] {
-                    let theme = if dark { Theme::dark() } else { Theme::light() };
+                    let mut theme = showcase_app_config(std::iter::empty()).theme;
+                    if dark {
+                        theme.toggle();
+                    }
+                    assert_eq!(theme.button_material_policy, ButtonMaterialPolicy::SdfV3);
                     let mut app = AppContext::new(theme.clone());
                     let mut tree = WidgetTree::new();
                     let root = tree.create_root(
@@ -177,22 +180,27 @@ mod stage_e_tests {
                         None,
                         0,
                     );
-                    let selected = Cell::new(None);
-                    let stage = ShowcaseScreen::add_stage_button(
+                    ShowcaseScreen::add_command_buttons(
                         &mut ScreenFrameContext {
                             app: &mut app,
                             tree: &mut tree,
                             parent_node: root,
                         },
                         root,
-                        &selected,
                     );
-                    assert_eq!(selected.get(), Some(stage));
-                    let tip = tree.node(stage).unwrap().parent().unwrap();
-                    assert_eq!(tree.node(tip).unwrap().parent(), Some(root));
-                    let apply = tree.add_child(root, Box::new(Button::with_text("Apply")), None, 1);
-                    let rollback =
-                        tree.add_child(root, Box::new(Button::with_text("Rollback")), None, 2);
+                    let command_hosts = tree.children(root);
+                    assert_eq!(command_hosts.len(), 3);
+                    let commands = command_hosts
+                        .iter()
+                        .map(|&host| {
+                            assert!(tree.node(host).unwrap().widget().as_any().is::<Tip>());
+                            let children = tree.children(host);
+                            assert_eq!(children.len(), 1);
+                            assert!(tree.node(children[0]).unwrap().widget().as_any().is::<Button>());
+                            children[0]
+                        })
+                        .collect::<Vec<_>>();
+                    let [stage, apply, rollback] = <[NodeId; 3]>::try_from(commands).unwrap();
                     let mut domains = InteractionDomains::with_ui_interaction_policy(policy);
                     let mut router = EventRouter::new();
                     let mut bindings = BindingRegistry::new();
@@ -226,16 +234,33 @@ mod stage_e_tests {
                                 domains,
                                 WindowId::PRIMARY,
                             );
-                            assert_eq!(triggers.len(), 1);
+                            assert_eq!(triggers.len(), 3);
                             leaves(&scene.root)
                         };
                     let before = draw(&mut tree, &domains, &mut renderer);
                     let face = tree.get_absolute_paint_rect(stage).unwrap();
-                    assert_eq!((face.x, face.y, face.height), (20.0, 20.0, 30.0));
+                    assert_eq!(
+                        (face.x, face.y, face.height),
+                        (20.0, 20.0, theme.geometry.button.height)
+                    );
                     let peers = [
                         tree.get_absolute_paint_rect(apply),
                         tree.get_absolute_paint_rect(rollback),
                     ];
+                    let apply_face = peers[0].unwrap();
+                    let rollback_face = peers[1].unwrap();
+                    assert!(face.right() < apply_face.x && apply_face.right() < rollback_face.x);
+                    for (name, rect) in [("Stage", face), ("Apply", apply_face), ("Rollback", rollback_face)] {
+                        let run = renderer
+                            .text_engine_mut()
+                            .shape_styled(name, None, theme.typography.font_size)
+                            .unwrap();
+                        assert!((rect.width - run.width - 2.0 * theme.geometry.button.padding_x).abs() < 0.001);
+                        assert_eq!(rect.height, theme.geometry.button.height);
+                        assert!(before.iter().any(|node| matches!(node, SceneNode::Text(text)
+                            if text.text == name
+                                && (text.position.x - (rect.x + (rect.width - run.width) * 0.5)).abs() < 0.001)));
+                    }
                     let run = renderer
                         .text_engine_mut()
                         .shape_styled("Stage", None, 13.0)
@@ -260,6 +285,7 @@ mod stage_e_tests {
                     let owner = tree.node(stage).unwrap().id();
                     let position =
                         Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
+                    assert_eq!(tree.hit_test(position.x, position.y).unwrap().widget_id, owner);
                     for down in [true, false] {
                         let time = Instant::now();
                         let event = if down {
@@ -328,73 +354,67 @@ mod stage_e_tests {
                             peers
                         );
                     }
-                    println!(
-                        "actual Showcase Stage {dark:?}/{scale}x/{policy:?}: F={face:?}, glyph_width={}, padding=11+11, focus and PointerDriven truth PASS",
-                        run.width
-                    );
                 }
             }
-        }
-        for density in [
-            halcyon::core::theme::DensityMode::Compact,
-            halcyon::core::theme::DensityMode::Regular,
-            halcyon::core::theme::DensityMode::Comfortable,
-        ] {
-            let mut theme = Theme::light();
-            theme.set_density(density);
-            let mut app = AppContext::new(theme);
-            let mut tree = WidgetTree::new();
-            let root = tree.create_root(Box::new(Flex::row()), None, 0);
-            let selected = Cell::new(None);
-            let stage = ShowcaseScreen::add_stage_button(
-                &mut ScreenFrameContext {
-                    app: &mut app,
-                    tree: &mut tree,
-                    parent_node: root,
-                },
-                root,
-                &selected,
-            );
-            assert_eq!(selected.get(), None);
-            let tip = tree.node(stage).unwrap().parent().unwrap();
-            assert_eq!(tree.node(tip).unwrap().parent(), Some(root));
         }
     }
 }
 
 impl ShowcaseScreen {
-    fn add_stage_button(
-        cx: &mut ScreenFrameContext<'_>,
-        parent: NodeId,
-        stage_sdf_button: &Cell<Option<NodeId>>,
-    ) -> NodeId {
-        let sdf_trial = cx.app.theme.density == halcyon::core::theme::DensityMode::Intermediate30;
-        let button = Self::add_tipped(
+    fn add_command_buttons(cx: &mut ScreenFrameContext<'_>, btn_row: NodeId) {
+        let b1 = Self::add_tipped(
             cx,
-            parent,
+            btn_row,
             0,
             "Stage the pending configuration without applying",
             Box::new(Button::new(NodeId(0))),
         );
-        let label = cx
+        let b1_label = cx
             .tree
-            .add_child(button, Box::new(Label::new("Stage")), None, 0);
-        let mut stage = Button::new(label).on_click(|| {
-            println!("Stage clicked");
-        });
-        if sdf_trial {
-            let profile = if cx.app.theme.is_dark() {
-                halcyon::widgets::button::ButtonSdfRestingProfile::DarkV3
-            } else {
-                halcyon::widgets::button::ButtonSdfRestingProfile::LightV3
-            };
-            stage
-                .request_sdf_material(Some(profile))
-                .expect("Showcase SDF revision exhausted");
-            stage_sdf_button.set(Some(button));
-        }
-        halcyon::replace_widget!(cx.tree, button, stage);
-        button
+            .add_child(b1, Box::new(Label::new("Stage")), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
+            b1,
+            Button::new(b1_label).on_click(|| {
+                println!("Stage clicked");
+            })
+        );
+
+        let b2 = Self::add_tipped(
+            cx,
+            btn_row,
+            1,
+            "Apply the staged configuration to the target",
+            Box::new(Button::new(NodeId(0))),
+        );
+        let b2_label = cx
+            .tree
+            .add_child(b2, Box::new(Label::new("Apply")), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
+            b2,
+            Button::new(b2_label).on_click(|| {
+                println!("Apply clicked");
+            })
+        );
+
+        let b3 = Self::add_tipped(
+            cx,
+            btn_row,
+            2,
+            "Revert to the last applied configuration",
+            Box::new(Button::new(NodeId(0))),
+        );
+        let b3_label = cx
+            .tree
+            .add_child(b3, Box::new(Label::new("Rollback")), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
+            b3,
+            Button::new(b3_label).on_click(|| {
+                println!("Rollback clicked");
+            })
+        );
     }
 
     fn compact_input_groupbox(content: NodeId, label: &str) -> GroupBox {
@@ -760,43 +780,7 @@ impl ShowcaseScreen {
             0,
         );
 
-        Self::add_stage_button(cx, btn_row, &self.stage_sdf_button);
-
-        let b2 = Self::add_tipped(
-            cx,
-            btn_row,
-            1,
-            "Apply the staged configuration to the target",
-            Box::new(Button::new(NodeId(0))),
-        );
-        let b2_label = cx
-            .tree
-            .add_child(b2, Box::new(Label::new("Apply")), None, 0);
-        halcyon::replace_widget!(
-            cx.tree,
-            b2,
-            Button::new(b2_label).on_click(|| {
-                println!("Apply clicked");
-            })
-        );
-
-        let b3 = Self::add_tipped(
-            cx,
-            btn_row,
-            2,
-            "Revert to the last applied configuration",
-            Box::new(Button::new(NodeId(0))),
-        );
-        let b3_label = cx
-            .tree
-            .add_child(b3, Box::new(Label::new("Rollback")), None, 0);
-        halcyon::replace_widget!(
-            cx.tree,
-            b3,
-            Button::new(b3_label).on_click(|| {
-                println!("Rollback clicked");
-            })
-        );
+        Self::add_command_buttons(cx, btn_row);
 
         // ─── GroupBox: Routing ───
         let dp_box = cx.tree.add_child(

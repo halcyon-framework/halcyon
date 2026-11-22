@@ -770,3 +770,64 @@ Appearance may select finite material parameters; it cannot select source Surfac
 
 Under JC's explicit technical-decision delegation recorded in PROJECT-ENTRY, adopt only the checked per-instance, immutable first optical profile selections from HAL-393 sections 7-8, HAL-394 sections 8-9 and HAL-395 sections 8-10. Existing GlassSurfaceOptics remains the single selected coating value; it may carry separately checked optional ThinFilmParams and SurfaceBloom, each absent/zero exactly preserving existing results. The existing SurfaceAnalytic and FrostedGlassAppearance producers carry the same coating without new widget, state source, input owner, appearance service, renderer clock, or dynamic registration. A material selection is ordinary authored appearance, NOT a feature-gated second runtime path. HAL-021/354 govern motion and retained invalidation; no default control or skin changes. Shader/graph/physical output authority remains with its accepted owners, and implementation/capability is not inferred from this S1 design admission.
 
+
+## Explicit theme-selected Button material (2026-11-22)
+
+**Status: Adopted / Binding, scoped authoring extension.** JC requires Button
+material selection to be independent of a particular Showcase control and of
+`DensityMode`. This section extends only the existing optional material input
+in sections 7.1 and 16; it does not activate the held universal-default proposal.
+
+**INV-012-BUTTON-MATERIAL-SELECTION:** `ButtonMaterialPolicy` is a pure appearance
+configuration value with `Standard` and `SdfV3` choices. `Theme` carries
+`button_material_policy`; all framework Theme constructors default to `Standard`.
+An explicitly selected `SdfV3` policy applies to ordinary Button instances through
+their existing Update: light Theme resolves `LightV3`, dark Theme resolves
+`DarkV3`. A caption, callback, example, NodeId, construction order or density
+preset MUST NOT select or exclude this family.
+
+Selection precedence is fixed: existing prepared appearance, then an explicit
+Button material override, then the selected Theme policy. An unset override
+means Theme selection. `request_sdf_material(Some(profile))` retains its explicit
+profile meaning; `request_sdf_material(None)` explicitly withdraws and excludes
+Theme material until `use_theme_material()` restores Theme selection. Prepared
+appearance and `use_default_appearance()` retain their existing independent
+semantics. Existing disabled-material suppression is unchanged. This is a bounded
+Button configuration rule, not a widget-tree cascade or global appearance service.
+
+The existing ordinary Button Update copies the Theme choice before publishing
+the effective request through its current checked request state. Missing Theme
+input MUST NOT invent or withdraw an inherited selection. Failed checked input
+preserves the previous valid selection and reports the real cause. Equivalent
+effective input does not advance the material revision. Selection changes must
+reach ordinary Update even when the current effective profile is equal; changed
+publication uses the existing owner-local retained invalidation. No work moves
+into Layout or Paint and no extra Update, scanner or material registry is added.
+
+`Theme::set_density` preserves material policy. `Theme::toggle` preserves it
+while replacing light/dark values. Product theme replacement explicitly carries
+the desired policy through the existing theme-change owner. Density continues
+to determine ordinary metrics; final allocation and the complete current target
+key determine material geometry. The four density recipes, instance metrics,
+caption placement, input, Focus/Capture and mount identity remain unchanged.
+
+Theme-derived requests use exactly the existing HAL-266A/HAL-295A request,
+qualification, preparation, admission, publication and custody path. Existing
+canonical App/base-target scope, V3 1x/2x capability, valid geometry, initial
+staged admission, active-size Pending, and Ready/Unavailable truth remain binding.
+Selection alone is neither resource readiness nor proof of unsupported execution.
+No SurfaceFill variant, shader, producer, resource owner or fallback is added.
+
+Showcase selects `SdfV3` once in its application Theme for its Button widgets
+at every density. It preserves that choice on theme replacement and removes
+the entire Stage-only request/helper/retained-ID/retheme path. Visible command
+labels and callbacks remain content. Dialog/Menu/child-window action primitives
+are not reclassified as Button consumers. Other applications keep the framework
+`Standard` default; the universal-default hold and its wider capability gates
+remain unchanged.
+
+Verification must establish selection independence on multiple mounted Buttons
+at all four densities, light/dark replacement on the same mounts, explicit
+override/withdrawal and prepared-style precedence, and actual current admitted
+material with correct geometry at the existing 1x/2x targets. A submitted request
+or an ordinary cold-frame projection is not SDF output evidence.

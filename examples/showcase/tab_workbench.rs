@@ -23,7 +23,9 @@ use halcyon::widgets::property_editor::{
     PropertyValue, RowArchetype,
 };
 use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::split_pane::SplitPane;
+use halcyon::widgets::split_pane::{
+    SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy,
+};
 use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnId;
 use halcyon::widgets::tabular_view::column::ColumnModel;
@@ -767,6 +769,10 @@ impl PropertyDataSource for WorkbenchInspectorSource {
 
 impl ShowcaseScreen {
     pub(super) fn build_workbench(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+        let divider_policy = SplitPaneInteractionPolicy {
+            divider_visibility: SplitPaneDividerVisibility::Always,
+        };
+
         // Outer column fills the tab content area. Fixed layout (no outer
         // ScrollArea) so the SplitPane gets a bounded height from above.
         let outer = cx
@@ -916,6 +922,7 @@ impl ShowcaseScreen {
             cx.tree,
             nav_split,
             SplitPane::vertical(tv_id, presets_id)
+                .with_interaction_policy(divider_policy)
                 .initial_ratio(0.6)
                 .leading_min(120.0)
                 .trailing_min(80.0)
@@ -1734,6 +1741,7 @@ impl ShowcaseScreen {
             cx.tree,
             center_split,
             SplitPane::vertical(pipe_pane, panel_wall)
+                .with_interaction_policy(divider_policy)
                 .initial_ratio(0.62)
                 .leading_min(160.0)
                 .trailing_min(120.0)
@@ -1770,6 +1778,7 @@ impl ShowcaseScreen {
             cx.tree,
             work_region,
             SplitPane::horizontal(center_split, inspector)
+                .with_interaction_policy(divider_policy)
                 .initial_ratio(0.74)
                 .leading_min(420.0)
                 .trailing_min(220.0)
@@ -1780,6 +1789,7 @@ impl ShowcaseScreen {
             cx.tree,
             main_split,
             SplitPane::horizontal(nav_split, work_region)
+                .with_interaction_policy(divider_policy)
                 .initial_ratio(0.20)
                 .leading_min(180.0)
                 .trailing_min(360.0)

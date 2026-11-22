@@ -756,3 +756,15 @@ Proposed SPEC-HAL-363/364 provisions remain inactive.
 This scope is only the existing canonical already-admitted Rest/Pressed pair's active F-size replacement after its initial resource and first-target-output lifecycle: fresh current-C/G/full-K admission before Paint, temporary target-local replacement Pending, and independently authenticated producer-write/CPU/sampling custody. Initial optional A/B activation, HAL-018 section 16 startup, existing source/profile/state/scale and public API/caller limits, genuine failure and every unrelated rule remain unchanged. Universal default replacement remains on hold; no inactive universal-default or HAL-363/364 provision is adopted.
 
 Contract adoption does not establish source conformance or native visual/performance acceptance. The new post-adoption obligations gate implementation acceptance and execution claims; prior proof/history retains its original status. Source-bound before/after hashes, exact literal preview and independent review belong to this adoption's receipt. Implementation requires separate governing-owner authorization.
+
+## Theme-selected optional Button input (2026-11-22)
+
+**Status: Adopted / Binding, scoped qualification of section 3.3.** HAL-012's
+2026-11-22 explicit Theme policy feeds the existing authenticated Button material
+request through ordinary Update. The existing App/renderer producer owns all
+preparation, registration, immutable generation publication and retirement.
+
+This authoring extension grants no widget GPU ownership, shared cache, new
+producer, shader, scale, target or caller. Original command/queue, writer, CPU
+and sampling custody and certified retirement remain unchanged. It neither
+adopts nor activates the held universal-default Button proposal.

@@ -6,7 +6,7 @@ use crate::core::event::{
 };
 use crate::core::event_router::EventRouter;
 use crate::core::icons::builtin_registry;
-use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::layout::{Axis, Constraints, LayoutResult};
 use crate::core::layout_transition::InterpolatedVisualRects;
 use crate::core::math::{Point, RectF, Size};
 use crate::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard};
@@ -18,7 +18,7 @@ use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::runtime::binding_registry::BindingRegistry;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::split_pane::SplitPane;
+use crate::widgets::split_pane::{SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy};
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -508,6 +508,105 @@ fn split_pane_idle_separator_is_hidden_until_hover_or_active_state() {
             assert_approx_eq(rect.rect.height, 240.0);
         }
         other => panic!("expected hovered SplitPane handle to be a rounded rect, got {other:?}"),
+    }
+}
+
+#[test]
+fn split_pane_divider_visibility_changes_only_paint_admission() {
+    use SplitPaneDividerVisibility::{Always, OnInteraction};
+
+    let theme = Theme::default();
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        let mut allocations = None;
+        for divider_visibility in [OnInteraction, Always] {
+            let mut tree = WidgetTree::new();
+            let split = match axis {
+                Axis::Horizontal => SplitPane::horizontal(NodeId(0), NodeId(0)),
+                Axis::Vertical => SplitPane::vertical(NodeId(0), NodeId(0)),
+            };
+            let root = tree.create_root(
+                Box::new(split.with_interaction_policy(SplitPaneInteractionPolicy {
+                    divider_visibility,
+                })),
+                None,
+                0,
+            );
+            let leading = tree.add_child(root, Box::new(HitTargetPane::new()), None, 0);
+            let trailing = tree.add_child(root, Box::new(HitTargetPane::new()), None, 1);
+            let split = tree
+                .node_mut(root)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<SplitPane>()
+                .unwrap();
+            split.leading = leading;
+            split.trailing = trailing;
+            layout_split(&mut tree, root);
+
+            let front = tree.get_rect(leading).unwrap();
+            let back = tree.get_rect(trailing).unwrap();
+            if let Some(expected) = allocations {
+                assert_eq!((front, back), expected);
+            }
+            allocations = Some((front, back));
+            let (gutter, line, center) = match axis {
+                Axis::Horizontal => (
+                    back.x - front.right(),
+                    RectF::new(front.right() + 1.0, 0.0, 1.0, 240.0),
+                    front.right() + 1.5,
+                ),
+                Axis::Vertical => (
+                    back.y - front.bottom(),
+                    RectF::new(0.0, front.bottom() + 1.0, WORKBENCH_REPRO_WIDTH, 1.0),
+                    front.bottom() + 1.5,
+                ),
+            };
+            assert_eq!(gutter, HANDLE_THICKNESS);
+            let at = |offset, kind| {
+                let along = center + offset;
+                let pos = match axis {
+                    Axis::Horizontal => (along, 12.0),
+                    Axis::Vertical => (12.0, along),
+                };
+                pointer_event(kind, pos)
+            };
+            let assert_paint = |tree: &mut WidgetTree, color: Option<crate::core::paint::Color>| {
+                let graph = paint_split_root(tree, root);
+                match (color, graph.root.as_slice()) {
+                    (Some(color), [SceneNode::RoundedRect(bar)]) => {
+                        assert_eq!(bar.rect, line);
+                        assert_eq!(bar.color, color.into());
+                    }
+                    (None, []) => {}
+                    _ => panic!("unexpected divider paint: {:?}", graph.root),
+                }
+            };
+            let idle = (divider_visibility == Always).then_some(theme.colors.borders.default);
+            assert_paint(&mut tree, idle);
+            let edge = HANDLE_HIT_THICKNESS / 2.0;
+            assert!(!route_split_pointer_event(
+                &mut tree, root, at(edge + 0.25, PointerEventKind::Down)
+            ));
+            assert!(route_split_pointer_event(
+                &mut tree, root, at(edge - 0.25, PointerEventKind::Move)
+            ));
+            assert_paint(&mut tree, Some(theme.colors.borders.strong));
+            route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Move));
+            assert_paint(&mut tree, idle);
+            assert!(route_split_pointer_event(
+                &mut tree, root, at(edge - 0.25, PointerEventKind::Down)
+            ));
+            assert_paint(&mut tree, Some(theme.colors.accents.primary));
+            assert!(route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Move)));
+            assert!(route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Up)));
+            layout_split(&mut tree, root);
+            let moved = tree.get_rect(leading).unwrap();
+            match axis {
+                Axis::Horizontal => assert!(moved.width > front.width),
+                Axis::Vertical => assert!(moved.height > front.height),
+            }
+        }
     }
 }
 

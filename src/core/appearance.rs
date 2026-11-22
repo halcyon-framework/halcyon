@@ -14,6 +14,14 @@ use crate::core::paint::{Color, SurfaceGradient};
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
 
+/// Material selected by the Theme for Buttons that inherit its policy.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonMaterialPolicy {
+    #[default]
+    Standard,
+    SdfV3,
+}
+
 /// Immutable product-selected input colors and corner geometry (HAL012).
 ///
 /// Standalone `TextField` and `ComboBox` consume the surface, border, inner edge,

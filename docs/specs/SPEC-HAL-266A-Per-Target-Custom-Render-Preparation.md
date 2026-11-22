@@ -1253,3 +1253,18 @@ proposal SHA-256 is `a3a3c6f10190e36b2c8f5ef342000ca5e29fcf59ff6a519d8ce24a960cb
 The adoption covers only Plot active same-SurfaceId physical size replacement.
 The coupled Button exception retains its existing scope. JC retains final product
 and constitutional authority. Adoption supplies no source or native proof.
+
+## Theme-selected optional Button input (2026-11-22)
+
+**Status: Adopted / Binding, scoped qualification of section 4.** The explicit
+Theme selection adopted in HAL-012's 2026-11-22 Button-material section may
+produce the same optional procedural request during each Button's one ordinary
+Update. It is an admitted authoring source for the existing explicit-request
+path, including its already-admitted active-size replacement.
+
+Canonical App/base-target scope, final-layout qualification, initial staged
+admission, complete current-key checks, target-local Pending, pre-Paint
+publication and existing wake/custody boundaries are unchanged. Theme, density
+or Button population does not certify readiness or admit another target, scale
+or caller. No late Update, preparation in Paint, or universal-default activation
+is authorized. The remaining default-family proposal and its hold are unchanged.

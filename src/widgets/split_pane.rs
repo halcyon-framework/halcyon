@@ -26,6 +26,20 @@ const HANDLE_HIT_THICKNESS: f32 = 9.0;
 /// Keyboard step size in logical pixels.
 const KB_STEP: f32 = 8.0;
 
+/// When the SplitPane paints its divider.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SplitPaneDividerVisibility {
+    #[default]
+    OnInteraction,
+    Always,
+}
+
+/// Construction-time presentation policy for one SplitPane.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SplitPaneInteractionPolicy {
+    pub divider_visibility: SplitPaneDividerVisibility,
+}
+
 /// A two-panel resizable container with a draggable handle.
 ///
 /// Horizontal = side-by-side panels, Vertical = stacked panels.
@@ -38,6 +52,7 @@ pub struct SplitPane {
     pub trailing: NodeId,
     /// Horizontal = side-by-side, Vertical = stacked
     orientation: Axis,
+    interaction_policy: SplitPaneInteractionPolicy,
     /// Current split ratio [0.0, 1.0] — fraction of available space to leading panel
     split_ratio: f32,
     /// Ratio to restore on double-click reset
@@ -76,6 +91,7 @@ impl SplitPane {
             leading,
             trailing,
             orientation: Axis::Horizontal,
+            interaction_policy: SplitPaneInteractionPolicy::default(),
             split_ratio: 0.5,
             initial_ratio: 0.5,
             leading_min: 0.0,
@@ -96,6 +112,7 @@ impl SplitPane {
             leading,
             trailing,
             orientation: Axis::Vertical,
+            interaction_policy: SplitPaneInteractionPolicy::default(),
             split_ratio: 0.5,
             initial_ratio: 0.5,
             leading_min: 0.0,
@@ -108,6 +125,11 @@ impl SplitPane {
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
         }
+    }
+
+    pub fn with_interaction_policy(mut self, policy: SplitPaneInteractionPolicy) -> Self {
+        self.interaction_policy = policy;
+        self
     }
 
     pub fn initial_ratio(mut self, ratio: f32) -> Self {
@@ -602,7 +624,9 @@ impl Widget for SplitPane {
         let focus_val = self.focus_t.get();
         let active_or_discoverable =
             self.drag_state.is_some() || self.handle_hovered || focus_val > 0.001;
-        if !active_or_discoverable {
+        if self.interaction_policy.divider_visibility == SplitPaneDividerVisibility::OnInteraction
+            && !active_or_discoverable
+        {
             return;
         }
 
