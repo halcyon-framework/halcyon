@@ -1,25 +1,35 @@
 # Touch Input in a local browser
 
-The Web example runs the same Halcyon screen as `cargo run --example touch_input`.
-All controls render to the Halcyon canvas. The HTML hosts that canvas and reports
-startup errors.
+The Web example runs the same [Halcyon screen](../touch_input.rs) as
+`cargo run --locked -p halcyon --example touch_input`. The App renders its
+interface on the canvas and handles browser text input and supported host
+choice pickers. The HTML hosts the canvas and reports startup errors.
 
-## Start a foreground session
+## Build and serve locally
 
-From the Halcyon repository root on the Mac, use the registered Grip workspace
-and the verified isolated `wasm-bindgen` 0.2.127 executable that matches `Cargo.lock`.
+Use Rust and Cargo, native build tools, `cmake` on `PATH`, and Python 3.9 or
+later. The recipe was tested with Rust and Cargo 1.100.0 on Apple Silicon
+macOS. From the Halcyon source root, install the WASM target and the CLI
+matching `Cargo.lock`:
 
 ```sh
-CMAKE=/opt/homebrew/bin/cmake python3 scripts/web_dev.py examples/web_touch_input/live_reload.json \
-  --the project workspace \
-  --wasm-bindgen "wasm-bindgen"
+rustup target add wasm32-unknown-unknown
+cargo install --locked --version 0.2.127 --root target/halcyon-tools/wasm-bindgen-0.2.127 wasm-bindgen-cli
+./target/halcyon-tools/wasm-bindgen-0.2.127/bin/wasm-bindgen --version
 ```
 
-Type `build` and press Enter in that terminal. Once the tool prints `published`,
-open [the local example](http://127.0.0.1:8794/) in a WebGPU-capable desktop
-browser on the same Mac. A later `build` reloads the page after publication and
-resets the demo state. Ctrl+C stops the foreground session. The tool refuses
-an occupied port. The loopback address limits access to the host Mac.
+```sh
+CMAKE=cmake cargo build --locked --target wasm32-unknown-unknown --target-dir target -p halcyon --example web_touch_input
+mkdir -p target/web-touch-input
+./target/halcyon-tools/wasm-bindgen-0.2.127/bin/wasm-bindgen --target web --out-dir target/web-touch-input --out-name halcyon_touch_input target/wasm32-unknown-unknown/debug/examples/web_touch_input.wasm
+cp examples/web_touch_input/index.html target/web-touch-input/index.html
+python3 -m http.server 8794 --bind 127.0.0.1 --directory target/web-touch-input
+```
+
+Open [the local example](http://127.0.0.1:8794/) in a WebGPU-capable desktop
+browser on the same machine. Keep the static server in the foreground and
+stop it with Ctrl+C. It refuses an occupied port. Rebuild the WASM, rerun
+bindgen and reload the browser manually after changes to the Rust code.
 
 ## Manual checks
 
@@ -39,6 +49,6 @@ an occupied port. The loopback address limits access to the host Mac.
 - On desktop, exercise mouse, wheel, and physical keyboard navigation and
   editing, including Tab and Escape.
 
-Record only what was observed. The build and bindgen produce the browser files.
-Browser input, rendered pixels, and physical phone acceptance each require a
-separate observation. This loopback session is a desktop harness.
+Record the observed behavior. The loopback session serves the browser on the
+host machine. Physical phone checks require a device-accessible setup of
+their own.

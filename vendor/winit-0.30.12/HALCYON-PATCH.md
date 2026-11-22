@@ -1,24 +1,33 @@
-# Same-key browser modifier ordering
+# Halcyon Web input patches for winit 0.30.12
 
 Base: the published `winit` 0.30.12 crate, SHA-256
 `c66d4b9ed69c4009f6321f762d6e61ad8a2389cd431b97cb1e146812e9e6c732`.
-The original package and LICENSE are retained.
+The package version is 0.30.12 and the upstream [license](LICENSE) applies
+to the vendored crate.
 
-In `src/platform_impl/web/event_loop/window_target.rs`, the
-existing canvas keyboard-press and keyboard-release callbacks, the optional
-`ModifiersChanged` derived from that callback's `active_modifiers` is delivered
-before its original `KeyboardInput`. Each callback still emits exactly one key
-and zero or one modifier event. All original key fields and modifier-change
-conditions are preserved.
+The five changed Web files supply same-key modifier ordering, trusted paste,
+and a caller-owned sibling input overlay:
 
-This lets the ordinary application consume the same physical key's modifier
-snapshot even when a browser did not previously deliver the modifier key's own
-edge. It adds no listener, event, replay, queue, public API, or native-path change.
-In `src/platform_impl/web/web_sys/canvas.rs`, only the existing keydown default
-prevention exempts Meta/Ctrl+V with neither Alt nor Shift. Its original key still
-travels through winit once; the browser may then emit its trusted paste event.
-Halcyon's App qualifies that event against its live keyboard owner. All other
-keyboard, pointer and wheel default prevention is unchanged.
+- [`src/platform_impl/web/event_loop/window_target.rs`](src/platform_impl/web/event_loop/window_target.rs)
+  emits any changed modifier snapshot before the original keyboard press or
+  release. One key event and zero or one modifier events are delivered per
+  callback.
+- [`src/platform_impl/web/web_sys/canvas.rs`](src/platform_impl/web/web_sys/canvas.rs)
+  exempts Meta/Ctrl+V with neither Alt nor Shift from keydown default
+  prevention so the browser can emit its trusted paste event. Its shared
+  input listeners can also route keyboard and pointer events from the sibling
+  overlay through the same canvas handlers. Halcyon qualifies paste against
+  its active editor.
+- [`src/platform/web.rs`](src/platform/web.rs) adds the public
+  `WindowAttributesExtWebSys::with_input_overlay(Option<HtmlElement>)` method.
+  [`src/platform_impl/web/window.rs`](src/platform_impl/web/window.rs) holds the
+  optional caller-provided element with the other Web window attributes.
+- [`src/platform_impl/web/web_sys/pointer.rs`](src/platform_impl/web/web_sys/pointer.rs)
+  maps overlay and canvas events into the same canvas backing coordinates,
+  treats moves between those targets as movement within one input surface,
+  and keeps ordinary mouse focus and pointer capture on the canvas. Touch
+  over the overlay retains the browser's activation behavior for the host
+  picker. Halcyon owns selection and commit.
 
-Every other published upstream file is unchanged. All native source and public
-APIs are unchanged. The package remains 0.30.12.
+An application that depends on Halcyon selects this patched source in its
+own root Cargo manifest. See the [standalone application guide](../../docs/guide/getting-started.md).

@@ -2,186 +2,360 @@
 doc-id: halcyon-guide-getting-started
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
-verified-at: 2026-07-24
+halcyon-revision: fd243ae8548ce1da5c6a3b638175a35c13d6eb95
+verified-at: 2026-11-22
 governing-specs:
-  - SPEC-HAL-001
   - SPEC-HAL-002
+  - SPEC-HAL-011
   - SPEC-HAL-018
+  - SPEC-HAL-309
+  - SPEC-HAL-398
+  - SPEC-HAL-400
 ---
 
-# Getting Started
+# Getting started
 
-The canonical consumer pattern at revision
-`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`, taken from a live example in
-this repository — not invented for this guide. Run it directly:
+Halcyon 0.268.1-beta provides the native and browser App used below. Start with
+the provided `halcyon` source directory. The tested setup uses Apple Silicon
+macOS, Rust and Cargo 1.100.0, native build tools, `cmake` on `PATH`, and
+Python 3.9 or later for local Web serving.
 
-```text
-cargo run --example checkbox
+## Run a source-tree example
+
+From the Halcyon source root:
+
+```sh
+cargo run --locked -p halcyon --example showcase
+cargo run --locked -p halcyon --example checkbox
 ```
 
-Escape exits — the framework owns Escape; application/demo code must not
-consume it (Demo Law, DAEDALUS.md §Laws).
+Each command opens its own application. Close the first before running the
+second. These examples use Halcyon’s Cargo root and its dependency patches.
+See the [Web Showcase](../../examples/web_showcase/README.md) and
+[Web Touch Input](../../examples/web_touch_input/README.md) for the same
+source-root workflow in a WebGPU-capable desktop browser.
 
-## 1. The Minimal Application
+## Create a sibling application
 
-Complete and compilable (SPEC-HAL-309 §9.2 / INV-309-1); derived from
-`examples/checkbox.rs:1-141`, which remains the fuller in-tree
-authority. Compile-verified 2026-07-24: dropped into `examples/` in a
-clean scratch-worktree checkout of this revision and built with
-`cargo build --example guide_getting_started` — success, zero errors.
+Place `halcyon-starter` beside `halcyon`. Create the four files below in
+`halcyon-starter`. This application has its own Cargo workspace and lockfile.
+Cargo uses the patches from the application’s root manifest for this build.
+The `winit` patch supplies the Web input-overlay route, and the `wgpu-hal`
+patch lets the native macOS App acquire the first hidden Metal drawable.
+The two exact direct dependency constraints pin the corrected versions. With
+`default-features = false`, the pins enable no default features on their own.
+See the source notes for [winit](../../vendor/winit-0.30.12/HALCYON-PATCH.md)
+and [wgpu-hal](../../vendor/wgpu-hal-30.0.2/HALCYON-BACKPORT.md).
+
+### `Cargo.toml`
+
+```toml
+[package]
+name = "halcyon-starter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+halcyon = { path = "../halcyon" }
+winit = { version = "=0.30.12", default-features = false }
+tracing = "0.1.41"
+tracing-subscriber = "0.3.19"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu-hal = { version = "=30.0.2", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.127"
+web-sys = { version = "=0.3.104", features = ["console", "Window", "Document", "Element", "Node"] }
+
+[patch.crates-io]
+winit = { path = "../halcyon/vendor/winit-0.30.12" }
+wgpu-hal = { path = "../halcyon/vendor/wgpu-hal-30.0.2" }
+```
+
+### `src/lib.rs`
 
 ```rust
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
+use halcyon::core::layout::{EdgeInsets, FlexParams};
 use halcyon::core::widget::Widget;
-use halcyon::prelude::*;
-use halcyon::widgets::checkbox::Checkbox;
-use std::cell::RefCell;
+use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::prelude::{Button, Flex, Label, TextField};
+use halcyon::widgets::combo_box::ComboBox;
+use std::cell::Cell;
 use std::rc::Rc;
 
-fn main() {
-    let app = App::new(AppConfig::new("Checkbox Demo").with_size(400.0, 300.0));
-    app.run(CheckboxDemoScreen::new());
+pub fn run() {
+    App::new(AppConfig::new("Halcyon Starter").with_size(440.0, 320.0)).run(StarterScreen {
+        placeholder: Label::new(""),
+        rebuild: true,
+        tap_count: Rc::new(Cell::new(0)),
+        tap_status: None,
+        displayed_taps: 0,
+    });
 }
 
-struct CheckboxDemoScreen {
-    needs_rebuild: bool,
+struct StarterScreen {
     placeholder: Label,
-    toggle_count: Rc<RefCell<u32>>,
+    rebuild: bool,
+    tap_count: Rc<Cell<u64>>,
+    tap_status: Option<NodeId>,
+    displayed_taps: u64,
 }
 
-impl CheckboxDemoScreen {
-    fn new() -> Self {
-        Self {
-            needs_rebuild: true,
-            placeholder: Label::new(""),
-            toggle_count: Rc::new(RefCell::new(0)),
-        }
-    }
-}
-
-impl Screen for CheckboxDemoScreen {
+impl Screen for StarterScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
+        let column = cx.mount_child(Box::new(
+            Flex::column()
+                .with_padding(EdgeInsets::all(20.0))
+                .with_spacing(12.0),
+        ));
+        let mut options = ComboBox::simple(vec![
+            "Option 1".into(),
+            "Option 2".into(),
+            "Option 3".into(),
+        ]);
+        options.set_text_input_enabled(false);
 
-        cx.tree
-            .add_child(root, Box::new(Label::new("Checkbox Demo")), None, 1);
+        let count = Rc::clone(&self.tap_count);
+        let tap = Button::with_text("Test tap").on_click(move || {
+            count.set(count.get().checked_add(1).expect("tap count overflow"));
+        });
+        let controls: [(Box<dyn Widget>, f32); 4] = [
+            (Box::new(Label::new("Halcyon Starter")), 24.0),
+            (Box::new(TextField::new().with_placeholder("Type here")), 38.0),
+            (Box::new(options), 38.0),
+            (Box::new(tap), 42.0),
+        ];
+        for (widget, height) in controls {
+            let child = cx.tree.add_child(column, widget, None, 0);
+            cx.tree.set_flex(child, FlexParams::fixed(height));
+        }
 
-        let content_col =
-            cx.tree
-                .add_child(root, Box::new(Flex::column().with_spacing(8.0)), None, 3);
-
-        let toggle_count = self.toggle_count.clone();
-        let checkbox = Checkbox::new()
-            .with_label("Enable feature")
-            .on_toggle_changed(move |checked| {
-                *toggle_count.borrow_mut() += 1;
-                println!("[CALLBACK] checked={checked}");
-            });
-        cx.tree.add_child(content_col, Box::new(checkbox), None, 0);
-
+        self.displayed_taps = self.tap_count.get();
+        let status = cx.tree.add_child(
+            column,
+            Box::new(Label::new(format!("Test tap count: {}", self.displayed_taps))),
+            None,
+            0,
+        );
+        cx.tree.set_flex(status, FlexParams::fixed(23.0));
+        self.tap_status = Some(status);
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 
+    fn update(&mut self, tree: &mut WidgetTree) {
+        let count = self.tap_count.get();
+        if count == self.displayed_taps {
+            return;
+        }
+        let Some(status) = self.tap_status else {
+            return;
+        };
+        tree.node_mut(status)
+            .expect("current tap status mount")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<Label>()
+            .expect("tap status Label")
+            .set_text(format!("Test tap count: {count}"));
+        tree.mark_layout_dirty(status);
+        self.displayed_taps = count;
+    }
+
     fn mark_rebuild(&mut self) {
-        self.needs_rebuild = true;
+        self.rebuild = true;
     }
 
     fn take_rebuild_flag(&mut self) -> bool {
-        std::mem::take(&mut self.needs_rebuild)
+        std::mem::take(&mut self.rebuild)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn browser_start() {
+    if let Err(error) = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .without_time()
+        .with_target(false)
+        .with_max_level(tracing::Level::ERROR)
+        .with_writer(|| BrowserErrors(String::new()))
+        .try_init()
+    {
+        report_error(&error.to_string());
+    }
+    std::panic::set_hook(Box::new(|info| report_error(&info.to_string())));
+    run();
+}
+
+#[cfg(target_arch = "wasm32")]
+struct BrowserErrors(String);
+
+#[cfg(target_arch = "wasm32")]
+impl std::io::Write for BrowserErrors {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.push_str(&String::from_utf8_lossy(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for BrowserErrors {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            report_error(&self.0);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn report_error(message: &str) {
+    web_sys::console::error_1(&message.into());
+    if let Some(output) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id("boot-error"))
+    {
+        if output.text_content().is_none_or(|text| text.is_empty()) {
+            output.set_text_content(Some(message));
+        }
+        if let Err(error) = output.remove_attribute("hidden") {
+            web_sys::console::error_1(&error);
+        }
     }
 }
 ```
 
-[implementation: implemented — `examples/checkbox.rs:5-140`; every line
-above appears there in fuller form.]
+### `src/main.rs`
 
-## 2. What Each Piece Is
+```rust
+fn main() {
+    halcyon_starter::run();
+}
+```
 
-**`AppConfig`** [implementation: implemented — `src/core/app.rs:7108-7190`]:
-`title`, `width`, `height` (logical px), `theme`, plus the agent seam
-(`agent_tx`, `agent_action_rx`, `agent_server_port`,
-`agent_server_profile`, `tower_config` — see
-`agent-and-remote-control.md`). Defaults: "Halcyon App", 800×600,
-`Theme::default()` (light — `theming-and-density.md` §1), no agent
-channels, `AgentServerProfile::Full`. Builders: `AppConfig::new(title)`,
-`.with_size(w, h)`, `.with_theme(theme)`, `.with_agent_channel()`.
+### `index.html`
 
-**`App::new(config).run(screen)`** — blocking; builds the entire engine
-(window, renderer, widget tree, event routing, frame loop) and runs until
-the window closes [implementation: implemented —
-`src/core/app.rs:9060-9074`, `:9115+`; the assembly is documented in
-`overview.md` §The Engine Assembly].
+```html
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halcyon Starter</title>
+<style>
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+canvas { display: block; width: 100vw !important; height: 100vh !important; }
+#boot-error {
+    position: fixed; bottom: 0; left: 0; right: 0; max-height: 30vh;
+    z-index: 1; margin: 0; overflow: auto; white-space: pre-wrap;
+    padding: 12px; background: #fff; color: #900;
+}
+</style>
+<body>
+<pre id="boot-error" hidden></pre>
+<script type="module">
+try {
+    if (!navigator.gpu) throw new Error('WebGPU is unavailable in this browser.');
+    const { default: init } = await import('./halcyon_starter.js');
+    await init();
+} catch (error) {
+    const output = document.getElementById('boot-error');
+    output.textContent ||= String(error?.stack ?? error);
+    output.hidden = false;
+    console.error(error);
+}
+</script>
+</body>
+</html>
+```
 
-**`Screen::build`** [implementation: implemented — trait at
-`src/core/app.rs:4785-4909`; consumer shape at `examples/checkbox.rs:47`]:
+## Build and run the standalone application
 
-- You receive `ScreenFrameContext` — it carries `app` (the `AppContext`),
-  `tree` (the `WidgetTree`), and the parent node
-  (`src/core/app.rs:5647-5651`).
-- Mount exactly one root with `cx.mount_child(Box::new(widget))` — the
-  engine asserts this ("INV-REBUILD-ROOT: Screen::build must mount exactly
-  one root widget", `src/core/app.rs:5664-5668`).
-- Compose children with
-  `cx.tree.add_child(parent, Box::new(widget), key, z_order)`
-  (`src/core/widget_tree.rs:365-371`).
-- The returned `&mut dyn Widget` must point into screen-owned state; the
-  live examples return a placeholder field — mounting happens through the
-  context, not through the return value (`examples/checkbox.rs:32`,
-  `:118`).
-- Navigation is forbidden inside `build()` (trait doc).
+From `halcyon-starter`, seed the lockfile once and let Cargo resolve the
+application’s own root entry. The first check can fetch dependencies.
 
-**Rebuild control** — default `take_rebuild_flag()` returns `true`, so a
-screen rebuilds every frame unless it overrides `mark_rebuild`/
-`take_rebuild_flag` to track its own `needs_rebuild`
-(`src/core/app.rs:4785-4909` trait doc; the example carries the flag field
-at `examples/checkbox.rs:31`). Rebuild-or-not, `Screen::update(tree)` runs
-every frame for retained value updates
-(`runtime-and-frame-lifecycle.md` §2).
+```sh
+cp ../halcyon/Cargo.lock Cargo.lock
+cargo check
+cargo build --locked --bin halcyon-starter
+cargo run --locked --bin halcyon-starter
+```
 
-## 3. Making It Do Things
+The native window opens at 440 × 320 logical pixels using the default Theme.
+Type in the TextField, open the ComboBox, and click **Test tap** to increase the
+visible count. The callback records the count, and the Screen’s `update`
+changes the mounted Label and marks its layout dirty. The explicit rebuild flag
+lets the Screen keep its mounted TextField, ComboBox and Button through ordinary
+updates. `handle_input` leaves event handling to the framework.
 
-- **Callbacks** — widget builders take closures
-  (`on_toggle_changed(move |checked| …)`); share state via
-  `Rc<RefCell<…>>` inside one screen (`examples/checkbox.rs:68-93`). All
-  real mutation still flows through Halcyon's phases — no direct UI
-  mutation from callbacks [authority: binding — SPEC-HAL-002 §3.7].
-- **Keyboard** — implement `Screen::handle_input(&FusedInputEvent, cx)`
-  for screen-level keys; prefer the action system for anything
-  binding-shaped (`input-events-focus-and-actions.md` §6).
-- **Widget action sinks** — poll them in
-  `Screen::flush_pending_actions(cx)`, never in `handle_input`
-  (`data-and-update-patterns.md` §2).
-- **Live data** — drive values from `Screen::update` /
-  `Widget::update` with the narrowest invalidation
-  (`data-and-update-patterns.md` §1-§2).
+### Run it in a browser
 
-## 4. Where To Go Next
+From the Halcyon source root, install the WASM target and the CLI version
+matching the pinned `wasm-bindgen` library:
 
-`overview.md` (architecture) → `runtime-and-frame-lifecycle.md` (who owns
-each frame decision) → `examples-index.md` (what exists to copy from) →
-subsystem guides per the `index.md` reading paths.
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked --version 0.2.127 --root target/halcyon-tools/wasm-bindgen-0.2.127 wasm-bindgen-cli
+./target/halcyon-tools/wasm-bindgen-0.2.127/bin/wasm-bindgen --version
+```
 
-## 5. Honesty Notes
+From `halcyon-starter`:
 
-- This unit did not build or run the examples: the working tree carries
-  four dirty market-detail files, so execution evidence would not be
-  attributable to the pinned revision (SPEC-HAL-309 §7). The code above is
-  source-cited, not execution-verified; `cargo run --example checkbox` is
-  the standard way to verify it locally.
-- One live example intentionally bypasses the App/Screen pattern:
-  `examples/plot.rs` drives winit directly with its own `App` struct
-  (`resumed`/`window_event` handlers, `examples/plot.rs:103-579`) — it is
-  a renderer-level harness, not the consumer pattern to copy for
-  applications.
+```sh
+CMAKE=cmake cargo build --locked --target wasm32-unknown-unknown --target-dir target --lib
+mkdir -p target/web
+../halcyon/target/halcyon-tools/wasm-bindgen-0.2.127/bin/wasm-bindgen --target web --out-dir target/web --out-name halcyon_starter target/wasm32-unknown-unknown/debug/halcyon_starter.wasm
+cp index.html target/web/index.html
+python3 -m http.server 8795 --bind 127.0.0.1 --directory target/web
+```
+
+Open [the local starter](http://127.0.0.1:8795/) in a WebGPU-capable browser on
+the same machine. The foreground server refuses an occupied port. Stop it
+with Ctrl+C. Rebuild, rerun bindgen, and reload the page after changing the
+Rust code. The canvas fills
+the browser viewport. Both entry points call the same synchronous `run()`,
+and `App::run` handles platform scheduling. Browser startup errors appear in
+the page and console.
+
+## Source and authority
+
+The source links below refer to Halcyon 0.268.1-beta at the revision in this
+guide’s metadata. The [documentation index](index.md) records the scope and
+provenance of other guides.
+
+| Behavior | Authority | Implementation at the verified revision |
+| --- | --- | --- |
+| App runs a Screen with a platform-specific event loop. | `draft-intent` for the general App description in [HAL-018](../specs/SPEC-HAL-018-App-Framework.md), whose declared status is Draft. Native first-frame ordering is `binding` under §16. | `implemented` by [`App::run`](../../src/core/app/run.rs#L14) and the [`Screen` trait](../../src/core/app.rs#L8830). |
+| The Screen builds a widget tree and projects the Button count during `update`. | `binding` phase ownership under [HAL-002](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md). [HAL-011](../specs/SPEC-HAL-011-Tier1-Widgets.md) declares Implemented for Tier-1 widgets. | `implemented` with [`ScreenFrameContext::mount_child`](../../src/core/app.rs#L8760), the public widget APIs, and the same callback and Update pattern as [Touch Input](../../examples/touch_input.rs). |
+| Browser text editing and host-mediated touch choices use the ordinary App. | `binding` in [HAL-398](../specs/SPEC-HAL-398-Web-Text-Input-and-Virtual-Keyboard-Bridge.md) and [HAL-400](../specs/SPEC-HAL-400-Host-Native-Choice-Picker-For-Touch.md). | `implemented` in the [Web text bridge](../../src/platform/web/text_input.rs) and [`ComboBox`](../../src/widgets/combo_box.rs). The starter uses the ordinary mouse popup for the desktop choice scenario. |
+
+## What was verified
+
+- **Build:** Cargo resolved the starter as a separate workspace with the
+  corrected `winit` 0.30.12 and `wgpu-hal` 30.0.2 paths and one wgpu/Naga
+  30.0.2 family. The locked native and WASM builds and bindgen completed.
+- **Native runtime:** On Apple Silicon macOS, the starter showed its first
+  window and a successor frame. One AppKit-routed Button click displayed
+  `Test tap count: 1`.
+- **Browser runtime:** Headless Brave at DPR 1 displayed the initial Web
+  Showcase and Touch Input screens. The starter displayed `hello λ` after a
+  trusted browser text event, **Option 2** after mouse selection in the
+  Halcyon popup, and `Test tap count: 1` after one click.
+
+These observations cover the tested desktop setup. Physical mobile input,
+the system picker, and browser 3D have separate verification paths.

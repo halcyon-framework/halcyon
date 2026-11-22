@@ -2,8 +2,8 @@
 doc-id: halcyon-guide-index
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
-verified-at: 2026-07-24
+halcyon-revision: fd243ae8548ce1da5c6a3b638175a35c13d6eb95
+verified-at: 2026-11-22
 governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-309
@@ -51,8 +51,9 @@ architecture and never silently resolves contradictions.
 
 ## Reading Paths By Task
 
-- **Build a first application:** `overview.md` → `getting-started.md` →
-  `widget-catalog.md` → `examples-index.md`.
+- **Build a first application:** [Getting started](getting-started.md) gives
+  both the source-root commands and a complete separate Cargo application.
+  The widget catalog and example inventory retain the historical pins below.
 - **Understand the frame and update machinery:** `overview.md` →
   `runtime-and-frame-lifecycle.md` → `data-and-update-patterns.md`.
 - **Rendering, text, and theming work:** `rendering-and-compositor.md` →
@@ -68,19 +69,20 @@ architecture and never silently resolves contradictions.
 - **Audit documentation truth:** `audits/implementation-status.md` →
   `audits/contradictions.md` → `audits/legacy-claim-accounting.md`.
 
-The 2026-07-24 verification used `b3be05fc`, the last code-bearing revision
-at that review. The two market-detail-adjacent guides also recorded four
-uncommitted files in their verified provenance. The registry preserves those
-pins and records freshness at verification. Later revisions require their own
-verification before these guides can support current implementation claims.
+The index and Getting Started were refreshed for Halcyon 0.268.1-beta on
+2026-11-22. The other rows record freshness at their own historical
+verification. The 2026-07-24 review used `b3be05fc`, and the two
+market-detail-adjacent guides recorded four uncommitted files in their
+provenance. Those historical pins require reverification before the guides
+can support current implementation claims.
 
 ## Document Registry
 
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| `index.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| `index.md` | first-class | current | `fd243ae8548ce1da5c6a3b638175a35c13d6eb95` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
-| `getting-started.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018 | First application, runnable |
+| `getting-started.md` | first-class | current | `fd243ae8548ce1da5c6a3b638175a35c13d6eb95` | 2026-11-22 | SPEC-HAL-002/011/018/309/398/400 | First native and Web application with a separate Cargo root |
 | `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
 | `rendering-and-compositor.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
 | `layout-scrolling-and-geometry.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |
