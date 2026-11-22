@@ -1562,13 +1562,18 @@ mod bounded_text_area_tests {
             repeat,
             modifiers: Modifiers::default(),
         };
+        let enter_downs = 32;
         let mut expected = initial.clone();
         let mut previous_height = initial_height;
+        let mut previous_content_height = form
+            .widget::<TextArea>(editor)
+            .debug_scroll_state_for_test()
+            .0
+            .height;
         let mut first_capped = None;
-        let mut capped_presses = 0;
         let mut grew_before_cap = false;
-        for press in 0..64 {
-            form.route(enter(KeyState::Down, press != 0, form.now));
+        for press in 1..=enter_downs {
+            form.route(enter(KeyState::Down, press > 1, form.now));
             expected.push('\n');
             form.frame();
             let area = form.widget::<TextArea>(editor);
@@ -1595,20 +1600,25 @@ mod bounded_text_area_tests {
             );
             previous_height = height;
             grew_before_cap |= height > initial_height && height < 220.0;
+            let content_height = area.debug_scroll_state_for_test().0.height;
             if height == 220.0 {
                 let layout = form_geometry(&form);
-                let (first_layout, _) =
-                    first_capped.get_or_insert((layout, area.scroll_y_for_test()));
+                let (first_layout, _, _) =
+                    first_capped.get_or_insert((layout, area.scroll_y_for_test(), press));
                 assert_eq!(*first_layout, layout);
-                capped_presses += 1;
+                assert!(
+                    content_height > previous_content_height,
+                    "Enter down {press} must grow the content at capped height"
+                );
             }
+            previous_content_height = content_height;
         }
         assert!(grew_before_cap);
-        let (capped_layout, first_capped_scroll) =
+        let (capped_layout, first_capped_scroll, first_capped_press) =
             first_capped.expect("held Enter should reach 220 logical pixels");
         assert!(
-            capped_presses > 32,
-            "repeat must continue well past the cap"
+            first_capped_press < enter_downs,
+            "repeat must continue after reaching the cap"
         );
         form.settle_caret(editor);
         let area = form.widget::<TextArea>(editor);
