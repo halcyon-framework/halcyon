@@ -71,6 +71,18 @@ pub struct CompositeEditReply {
 }
 
 impl CompositeEditReply {
+    fn observed(snapshot: CompositeEditSnapshot) -> Self {
+        Self {
+            id: Some(snapshot.id.clone()),
+            session: Some(snapshot.session),
+            snapshot: Some(snapshot),
+            outcome: CompositeEditOutcome::Unchanged,
+            handled: false,
+            stage: 1,
+            host_action_already_emitted: false,
+        }
+    }
+
     pub(crate) fn failure(outcome: CompositeEditOutcome) -> Self {
         Self {
             id: None,
@@ -179,15 +191,7 @@ impl CompositeEditorOwnerContext<'_> {
 
     fn unchanged(&self, id: &CompositeEditorId) -> CompositeEditReply {
         match self.snapshot(id) {
-            Ok(snapshot) => CompositeEditReply {
-                id: Some(id.clone()),
-                session: Some(snapshot.session),
-                snapshot: Some(snapshot),
-                outcome: CompositeEditOutcome::Unchanged,
-                handled: false,
-                stage: 1,
-                host_action_already_emitted: false,
-            },
+            Ok(snapshot) => CompositeEditReply::observed(snapshot),
             Err(error) => CompositeEditReply::failure_for(id, error),
         }
     }
@@ -498,15 +502,30 @@ impl WidgetTree {
             ready: true,
         });
         self.node_mut(child_node).unwrap().composite_editor_child = true;
-        let bound = crate::widgets::composite_edit_host::bind(
-            self.node_mut(host_node).unwrap().widget.as_mut(),
-            id,
-            child_node,
-        );
+        let host_widget = self.node_mut(host_node).unwrap().widget.as_mut();
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+        let seeded_selection = host_widget
+            .as_any()
+            .downcast_ref::<crate::widgets::ComboBox>()
+            .filter(|combo| combo.has_seeded_display_selection())
+            .map(|_| id.clone());
+        let bound = crate::widgets::composite_edit_host::bind(host_widget, id, child_node);
         assert!(
             bound,
             "HAL-101 composite construction cannot publish an unbound child"
         );
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+        if let Some(id) = seeded_selection {
+            // Capture the new child's canonical revision before its first host projection.
+            let snapshot = self
+                .composite_editor_snapshot(&id)
+                .expect("newly bound child");
+            let reply = CompositeEditReply::observed(snapshot);
+            assert!(crate::widgets::composite_edit_host::observe(
+                self.node_mut(host_node).unwrap().widget.as_mut(),
+                &reply,
+            ));
+        }
     }
 
     pub(crate) fn retire_composite_editor(&mut self, node: crate::core::widget_tree::NodeId) {

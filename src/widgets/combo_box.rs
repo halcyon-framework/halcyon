@@ -708,6 +708,24 @@ impl OptionSnapshot {
 
 type TypeToSelectMatcher = dyn Fn(&str, &[OptionEntry<'_>]) -> Option<OptionId>;
 
+/// Refusal to apply a model-owned selection to a display-only ComboBox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DisplaySelectionError {
+    #[error("display selection requires a noneditable ComboBox")]
+    Editable,
+    #[error("option ID {0:?} is absent from the current projection")]
+    UnknownOption(OptionId),
+    #[error("could not set the initial ComboBox caption: {0:?}")]
+    Editor(CompositeEditOutcome),
+}
+
+#[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+#[derive(Clone, Copy)]
+enum HostSelectedOption {
+    Seed(OptionId),
+    Observed(OptionId, u64),
+}
+
 /// SPEC-HAL-201: ComboBox widget.
 ///
 /// Resolver-driven, zero-semantics interaction shell. The widget handles
@@ -738,7 +756,7 @@ pub struct ComboBox {
     // Latched commit output (one-shot retrieval by parent)
     committed_latch: Option<CommittedValue>,
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
-    host_selected_option: Option<(OptionId, u64)>,
+    host_selected_option: Option<HostSelectedOption>,
     // Whether the current highlight was set by hover (vs keyboard)
     highlight_from_hover: bool,
     // Type-to-search: prefix-match bias (does not filter options)
@@ -1067,8 +1085,20 @@ impl ComboBox {
             read_only: false,
         }
     }
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+    pub(crate) fn has_seeded_display_selection(&self) -> bool {
+        matches!(self.host_selected_option, Some(HostSelectedOption::Seed(_)))
+    }
+
     pub(crate) fn composite_observe(&mut self, reply: &CompositeEditReply) -> bool {
         let applied = self.text_field.absorb(reply);
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+        if applied
+            && let Some(HostSelectedOption::Seed(id)) = self.host_selected_option
+            && let Some(snapshot) = self.text_field.snapshot.as_ref()
+        {
+            self.host_selected_option = Some(HostSelectedOption::Observed(id, snapshot.revision));
+        }
         if applied && self.ghost_completion.is_some() {
             self.set_ghost_completion(self.ghost_completion.clone());
         }
@@ -1591,6 +1621,36 @@ impl ComboBox {
         Ok(())
     }
 
+    /// Project the model's current selection and caption before mounting.
+    ///
+    /// Disable text input and install the flat or grouped options first.
+    /// `selected` must identify a real current option. Use `None` for an
+    /// unselected display. Mounting qualifies the selection against the child
+    /// editor's initial text revision for native pickers. This operation
+    /// leaves popup highlighting and explicit Resolver commits to input.
+    pub fn set_display_selection(
+        &mut self,
+        selected: Option<OptionId>,
+        caption: String,
+    ) -> Result<(), DisplaySelectionError> {
+        if self.text_input_enabled {
+            return Err(DisplaySelectionError::Editable);
+        }
+        if let Some(id) = selected
+            && !self.snapshot.items.iter().any(|(item, _)| *item == id)
+        {
+            return Err(DisplaySelectionError::UnknownOption(id));
+        }
+        self.text_field
+            .set_initial_text(caption)
+            .map_err(DisplaySelectionError::Editor)?;
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
+        {
+            self.host_selected_option = selected.map(HostSelectedOption::Seed);
+        }
+        Ok(())
+    }
+
     /// One-shot retrieval: returns and clears latch.
     pub fn take_committed(&mut self) -> Option<CommittedValue> {
         self.committed_latch.take()
@@ -1726,10 +1786,12 @@ impl ComboBox {
         if !self.enabled || !self.has_popup_content() {
             return None;
         }
-        let selected = self.host_selected_option.and_then(|(id, revision)| {
-            (self.text_field.snapshot.as_ref().is_some_and(|snapshot| snapshot.revision == revision)
-                && self.snapshot.items.iter().any(|(item, _)| *item == id)).then_some(id)
-        });
+        let selected = match self.host_selected_option {
+            Some(HostSelectedOption::Observed(id, revision))
+                if self.text_field.snapshot.as_ref().is_some_and(|snapshot| snapshot.revision == revision)
+                    && self.snapshot.items.iter().any(|(item, _)| *item == id) => Some(id),
+            _ => None,
+        };
         Some(crate::core::event_router::host_choice::ChoiceOptions {
             revision: self.popup_input_revision,
             items: &self.snapshot.items,
@@ -1808,8 +1870,11 @@ impl ComboBox {
         #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
         {
             self.host_selected_option = match &value {
-                CommittedValue::ExistingOption(id) => self.text_field.snapshot.as_ref()
-                    .map(|snapshot| (*id, snapshot.revision)),
+                CommittedValue::ExistingOption(id) => self
+                    .text_field
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| HostSelectedOption::Observed(*id, snapshot.revision)),
                 CommittedValue::CustomValue(_) => None,
             };
         }
@@ -6729,6 +6794,215 @@ mod text_z_order_tests {
                 (CommitSource::Selection, Some(options[248].0)),
             ]
         );
+    }
+
+    #[test]
+    fn hal401_display_selection_survives_locale_remount_without_commit() {
+        use crate::model::selection_resolver::{RejectionReason, SelectionResolver};
+        use std::{cell::RefCell, rc::Rc};
+
+        struct Resolver(Rc<RefCell<Vec<(CommitSource, Option<OptionId>)>>>);
+        impl SelectionResolver for Resolver {
+            fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
+                assert_eq!(input.options.len(), 249);
+                assert_eq!(input.options[248].id, OptionId::from_raw(1447254615));
+                self.0
+                    .borrow_mut()
+                    .push((input.commit_source, input.highlighted_id));
+                input
+                    .highlighted_id
+                    .map_or(ResolverDecision::Reject(RejectionReason::NoMatch), |id| {
+                        ResolverDecision::Commit(CommittedValue::ExistingOption(id))
+                    })
+            }
+        }
+
+        let mut f = MountedHostChoice::new(false);
+        let calls = Rc::clone(&f.calls);
+        let callbacks = Rc::new(Cell::new(0));
+        let selected = OptionId::from_raw(1447254615);
+        let mut options = grouped_test_options();
+        options[248] = (selected, "Zimbabwe");
+        let build = |options: &[(OptionId, &str)], caption: &str| {
+            let mut combo = ComboBox::new(ResolverHandle::new(Resolver(Rc::clone(&calls))));
+            combo.set_text_input_enabled(false);
+            combo
+                .set_grouped_projection(options, &COUNTRY_GROUPS, Some(options[0].0), 0, 5)
+                .unwrap();
+            combo
+                .set_display_selection(Some(selected), caption.to_owned())
+                .unwrap();
+            let callbacks = Rc::clone(&callbacks);
+            combo.set_on_committed(move |_| callbacks.set(callbacks.get() + 1));
+            combo
+        };
+        f.tree
+            .replace_widget_only(f.combo, Box::new(build(&options, "Zimbabwe")));
+        let assert_restored = |f: &MountedHostChoice, caption: &str| {
+            let combo = f.combo();
+            assert_eq!(combo.input_text(), caption);
+            assert_eq!(combo.highlighted_id, Some(options[0].0));
+            assert_eq!(
+                combo.host_choice_options().unwrap().selected,
+                Some(selected)
+            );
+            let child = combo.composite_id().unwrap();
+            let snapshot = f.tree.composite_editor_snapshot(child).unwrap();
+            assert_eq!(combo.text_field.snapshot.as_ref(), Some(&snapshot));
+            assert!(matches!(combo.host_selected_option,
+                Some(HostSelectedOption::Observed(id, revision))
+                    if id == selected && revision == snapshot.revision
+            ));
+            assert!(!combo.popup_open.get());
+            assert!(combo.committed_latch.is_none());
+            assert!(calls.borrow().is_empty());
+            assert_eq!(callbacks.get(), 0);
+        };
+        assert_restored(&f, "Zimbabwe");
+        f.layout(MountedHostChoice::VIEWPORT);
+        f.tap(1, f.center());
+        let previous = f.router.take_host_choice_request().unwrap();
+        assert_eq!(previous.selected, Some(selected));
+        assert_eq!(previous.initial_picker_row(), 250);
+
+        let mut localized = options.clone();
+        for (_, label) in &mut localized[..30] {
+            *label = "Choix européen";
+        }
+        f.tree
+            .replace_widget_only(f.combo, Box::new(build(&localized, "Зимбабве")));
+        assert_restored(&f, "Зимбабве");
+        f.layout(MountedHostChoice::VIEWPORT);
+        assert!(!f.reply(previous.lease.clone(), Some(selected)));
+        f.tap(2, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        assert_ne!(request.lease.target.mount, previous.lease.target.mount);
+        assert_eq!(request.selected, Some(selected));
+        assert_eq!(request.items[0].1, "Choix européen");
+        assert_eq!(request.initial_picker_row(), 250);
+        assert_eq!(request.picker_reply(Some(250)).selection, Some(selected));
+        let header = request.picker_reply(Some(31));
+        assert!(!f.reply(header.lease, header.selection));
+        assert_restored(&f, "Зимбабве");
+
+        f.tap(3, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        let cancel = request.picker_reply(None);
+        assert!(!f.reply(cancel.lease, cancel.selection));
+        assert_restored(&f, "Зимбабве");
+        f.tap(4, f.center());
+        let request = f.router.take_host_choice_request().unwrap();
+        assert!(f.reply(request.lease.clone(), Some(selected)));
+        assert!(!f.reply(request.lease, Some(selected)));
+        assert_eq!(
+            &*calls.borrow(),
+            &[(CommitSource::Selection, Some(selected))]
+        );
+        assert_eq!(callbacks.get(), 1);
+        assert!(matches!(f.combo_mut().take_committed(),
+            Some(CommittedValue::ExistingOption(id)) if id == selected));
+    }
+
+    #[test]
+    fn hal400_flat_display_selection_validates_atomically_and_tracks_live_sources() {
+        use crate::core::event::{Modifiers, RawInputEvent, WindowId};
+        use crate::runtime::actions::ActionId;
+        use DisplaySelectionError::*;
+
+        let options = MountedHostChoice::OPTIONS;
+        let selected = options[1].0;
+        let unknown = OptionId::from_raw(31);
+        let mut f = MountedHostChoice::new(false);
+        let make = || {
+            let mut combo = ComboBox::simple(Vec::new());
+            combo.set_projection(&options, Some(options[0].0), 0, 8);
+            assert_eq!(
+                combo.set_display_selection(Some(selected), "Refused".into()),
+                Err(Editable)
+            );
+            assert!(combo.input_text().is_empty());
+            combo.set_text_input_enabled(false);
+            combo
+                .set_display_selection(Some(selected), "Model caption".into())
+                .unwrap();
+            assert_eq!(
+                combo.set_display_selection(Some(unknown), "Refused".into()),
+                Err(UnknownOption(unknown)),
+            );
+            assert_eq!(combo.input_text(), "Model caption");
+            combo
+                .set_display_selection(Some(selected), "New model caption".into())
+                .unwrap();
+            combo
+        };
+        f.tree.replace_widget_only(f.combo, Box::new(make()));
+        assert_eq!(f.combo().input_text(), "New model caption");
+        assert_eq!(
+            f.combo().host_choice_options().unwrap().selected,
+            Some(selected)
+        );
+        assert_eq!(
+            f.combo_mut().set_display_selection(None, "Refused".into()),
+            Err(Editor(CompositeEditOutcome::OwnerContextRequired)),
+        );
+        assert_eq!(f.combo().input_text(), "New model caption");
+        assert_eq!(
+            f.combo().host_choice_options().unwrap().selected,
+            Some(selected)
+        );
+        assert!(f.combo().committed_latch.is_none());
+
+        f.combo_mut()
+            .set_projection(&[options[2], options[1], options[0]], None, 0, 8);
+        assert_eq!(
+            f.combo().host_choice_options().unwrap().selected,
+            Some(selected)
+        );
+        f.combo_mut()
+            .set_projection(&[options[0], options[2]], None, 0, 8);
+        assert_eq!(f.combo().host_choice_options().unwrap().selected, None);
+
+        let mut cleared = make();
+        cleared
+            .set_display_selection(None, "Choose a profile".into())
+            .unwrap();
+        f.tree.replace_widget_only(f.combo, Box::new(cleared));
+        assert_eq!(f.combo().input_text(), "Choose a profile");
+        assert_eq!(f.combo().host_choice_options().unwrap().selected, None);
+        assert_eq!(f.combo().highlighted_id, Some(options[0].0));
+
+        let mut legacy = make();
+        legacy.set_input_text("Unqualified caption".into()).unwrap();
+        f.tree.replace_widget_only(f.combo, Box::new(legacy));
+        assert_eq!(f.combo().host_choice_options().unwrap().selected, None);
+
+        f.tree.replace_widget_only(f.combo, Box::new(make()));
+        assert_eq!(
+            f.combo().host_choice_options().unwrap().selected,
+            Some(selected)
+        );
+        f.combo_mut().set_text_input_enabled(true);
+        f.layout(MountedHostChoice::VIEWPORT);
+        let owner = f.tree.node(f.combo).unwrap().id;
+        f.router
+            .request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+        assert!(f.router.handle_engine_action(
+            &mut f.tree,
+            ActionId::ENTER_WIDGET,
+            Some(f.root),
+            f.domains.primary_state_mut(),
+            &mut f.text,
+            Some(f.frame.animation_context()),
+        ));
+        f.route_raw(RawInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: web_time::Instant::now(),
+            text: "λ".into(),
+            modifiers: Modifiers::default(),
+        });
+        assert_ne!(f.combo().input_text(), "New model caption");
+        assert_eq!(f.combo().host_choice_options().unwrap().selected, None);
+        assert!(f.combo().committed_latch.is_none());
     }
 
     #[test]
