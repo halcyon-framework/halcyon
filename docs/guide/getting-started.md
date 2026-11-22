@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-getting-started
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: fd243ae8548ce1da5c6a3b638175a35c13d6eb95
+halcyon-revision: eec0b3045b653195d3b9d43c761d2b3170fe8dc9
 verified-at: 2026-11-22
 governing-specs:
   - SPEC-HAL-002
@@ -15,7 +15,7 @@ governing-specs:
 
 # Getting started
 
-Halcyon 0.268.1-beta provides the native and browser App used below. Start with
+Halcyon 0.268.2-beta provides the native and browser App used below. Start with
 the provided `halcyon` source directory. The tested setup uses Apple Silicon
 macOS, Rust and Cargo 1.100.0, native build tools, `cmake` on `PATH`, and
 Python 3.9 or later for local Web serving.
@@ -334,7 +334,7 @@ the page and console.
 
 ## Source and authority
 
-The source links below refer to Halcyon 0.268.1-beta at the revision in this
+The source links below refer to Halcyon 0.268.2-beta at the revision in this
 guide’s metadata. The [documentation index](index.md) records the scope and
 provenance of other guides.
 

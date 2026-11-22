@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-index
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: fd243ae8548ce1da5c6a3b638175a35c13d6eb95
+halcyon-revision: eec0b3045b653195d3b9d43c761d2b3170fe8dc9
 verified-at: 2026-11-22
 governing-specs:
   - SPEC-HAL-002
@@ -69,7 +69,7 @@ architecture and never silently resolves contradictions.
 - **Audit documentation truth:** `audits/implementation-status.md` →
   `audits/contradictions.md` → `audits/legacy-claim-accounting.md`.
 
-The index and Getting Started were refreshed for Halcyon 0.268.1-beta on
+The index and Getting Started were refreshed for Halcyon 0.268.2-beta on
 2026-11-22. The other rows record freshness at their own historical
 verification. The 2026-07-24 review used `b3be05fc`, and the two
 market-detail-adjacent guides recorded four uncommitted files in their
@@ -80,9 +80,9 @@ can support current implementation claims.
 
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| `index.md` | first-class | current | `fd243ae8548ce1da5c6a3b638175a35c13d6eb95` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| `index.md` | first-class | current | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
-| `getting-started.md` | first-class | current | `fd243ae8548ce1da5c6a3b638175a35c13d6eb95` | 2026-11-22 | SPEC-HAL-002/011/018/309/398/400 | First native and Web application with a separate Cargo root |
+| `getting-started.md` | first-class | current | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` | 2026-11-22 | SPEC-HAL-002/011/018/309/398/400 | First native and Web application with a separate Cargo root |
 | `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
 | `rendering-and-compositor.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
 | `layout-scrolling-and-geometry.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |
