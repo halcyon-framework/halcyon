@@ -195,6 +195,8 @@ struct NavigationOverlayRecord {
 
 #[derive(Debug)]
 struct NavigationSurfaceMechanics {
+    // The ordinary App owns one render target for the whole window.
+    window_surface: Option<CompositorSurfaceId>,
     projection_path: Vec<NavigationEntry>,
     entry_surface_map: HashMap<NavigationEntry, NavigationSurfaceRecord>,
     active_surface: Option<CompositorSurfaceId>,
@@ -412,7 +414,7 @@ impl NavigationSurfaceOrchestratorHandle {
         {
             return Err(NavigationProjectionError::PathMappingMismatch);
         }
-        let navigation_surfaces = mechanics
+        let mut navigation_surfaces = mechanics
             .projection_path
             .iter()
             .map(|entry| {
@@ -425,6 +427,12 @@ impl NavigationSurfaceOrchestratorHandle {
             .collect::<Result<Vec<_>, _>>()?;
         if mechanics.active_surface != navigation_surfaces.last().copied() {
             return Err(NavigationProjectionError::ActiveSurfaceMismatch);
+        }
+        if let Some(surface) = mechanics.window_surface {
+            if navigation_surfaces.iter().any(|candidate| *candidate != surface) {
+                return Err(NavigationProjectionError::PathMappingMismatch);
+            }
+            navigation_surfaces.truncate(1);
         }
         Ok(NavigationProjection {
             navigation_surfaces,
@@ -592,6 +600,7 @@ impl NavigationSurfaceOrchestrator {
         Self {
             nav_host,
             mechanics: Rc::new(RefCell::new(NavigationSurfaceMechanics {
+                window_surface: None,
                 projection_path: initial_path,
                 entry_surface_map,
                 active_surface,
@@ -606,6 +615,19 @@ impl NavigationSurfaceOrchestrator {
             scene_key_allocator,
             viewport,
         }
+    }
+
+    /// The App realizes the current route inside its existing ScreenHost. The
+    /// prepared navigation transaction retains the window's render target.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn with_window_projection(self, surface: CompositorSurfaceId) -> Self {
+        {
+            let mut mechanics = self.mechanics.borrow_mut();
+            assert_eq!(mechanics.projection_path.len(), 1);
+            assert_eq!(mechanics.active_surface, Some(surface));
+            mechanics.window_surface = Some(surface);
+        }
+        self
     }
 
     /// Create an orchestrator with an explicit root-local z-band.
@@ -644,6 +666,7 @@ impl NavigationSurfaceOrchestrator {
         Self {
             nav_host,
             mechanics: Rc::new(RefCell::new(NavigationSurfaceMechanics {
+                window_surface: None,
                 projection_path: initial_path,
                 entry_surface_map,
                 active_surface,
@@ -689,6 +712,7 @@ impl NavigationSurfaceOrchestrator {
             Self {
                 nav_host,
                 mechanics: Rc::new(RefCell::new(NavigationSurfaceMechanics {
+                    window_surface: None,
                     projection_path: initial_path,
                     entry_surface_map,
                     active_surface: None,
@@ -1253,7 +1277,7 @@ impl NavigationSurfaceOrchestrator {
             return Err(NavigationSurfacePreparationError::RootMutationForbidden);
         }
 
-        let (old_map, old_focused, old_overlays, next_generation, frame_projection_participation) = {
+        let (old_map, old_focused, old_overlays, next_generation, frame_projection_participation, window_surface) = {
             let mechanics = self.mechanics.borrow();
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
@@ -1296,6 +1320,7 @@ impl NavigationSurfaceOrchestrator {
                 mechanics.overlay_stack.clone(),
                 next_generation,
                 frame_projection_participation,
+                mechanics.window_surface,
             )
         };
 
@@ -1360,7 +1385,12 @@ impl NavigationSurfaceOrchestrator {
             }
         }
 
-        for entry in from_path[prefix_len..].iter().rev() {
+        let retired_path = if window_surface.is_some() {
+            &[][..]
+        } else {
+            &from_path[prefix_len..]
+        };
+        for entry in retired_path.iter().rev() {
             let surface = old_map
                 .get(entry)
                 .ok_or(NavigationSurfacePreparationError::HostStateMismatch)?
@@ -1388,7 +1418,7 @@ impl NavigationSurfaceOrchestrator {
             (1, 0) => StepTransition::Retreat,
             _ => StepTransition::Replace { removed, added },
         };
-        if step_transition == StepTransition::NoOp {
+        if step_transition == StepTransition::NoOp && window_surface.is_none() {
             return Err(NavigationSurfacePreparationError::HostStateMismatch);
         }
 
@@ -1402,13 +1432,18 @@ impl NavigationSurfaceOrchestrator {
 
         let mut staged_surfaces = Vec::with_capacity(added);
         for (offset, entry) in to_path[prefix_len..].iter().enumerate() {
-            let scene_key = self.scene_key_allocator.allocate();
-            let surface = compositor.create_hidden_surface(
-                self.z_base + (prefix_len + offset) as i32,
-                self.viewport,
-                scene_key,
-            );
-            staged_surfaces.push(surface);
+            let surface = if let Some(surface) = window_surface {
+                surface
+            } else {
+                let scene_key = self.scene_key_allocator.allocate();
+                let surface = compositor.create_hidden_surface(
+                    self.z_base + (prefix_len + offset) as i32,
+                    self.viewport,
+                    scene_key,
+                );
+                staged_surfaces.push(surface);
+                surface
+            };
             new_map.insert(
                 entry.clone(),
                 NavigationSurfaceRecord {
@@ -1434,14 +1469,18 @@ impl NavigationSurfaceOrchestrator {
         }
 
         let mut mechanical_batch = SurfaceMutationBatch::new();
-        for (depth, entry) in to_path.iter().enumerate() {
-            let surface = new_map[entry].surface;
-            mechanical_batch.set_z_index(surface, self.z_base + depth as i32);
-            mechanical_batch.set_bounds(surface, self.viewport);
+        if window_surface.is_none() {
+            for (depth, entry) in to_path.iter().enumerate() {
+                let surface = new_map[entry].surface;
+                mechanical_batch.set_z_index(surface, self.z_base + depth as i32);
+                mechanical_batch.set_bounds(surface, self.viewport);
+            }
         }
         mechanical_batch.set_visibility(new_active, SurfaceVisibility::Visible);
-        for entry in to_path.iter().take(to_path.len() - 1) {
-            mechanical_batch.set_visibility(new_map[entry].surface, SurfaceVisibility::Hidden);
+        if window_surface.is_none() {
+            for entry in to_path.iter().take(to_path.len() - 1) {
+                mechanical_batch.set_visibility(new_map[entry].surface, SurfaceVisibility::Hidden);
+            }
         }
 
         let dismissed_overlay_count = overlay_exit
@@ -1469,7 +1508,7 @@ impl NavigationSurfaceOrchestrator {
         }
         if removed > 0 {
             let reason = Self::classify_termination_reason(removed, added, to_path.len());
-            for entry in from_path[prefix_len..].iter().rev() {
+            for entry in retired_path.iter().rev() {
                 let surface = old_map[entry].surface;
                 mechanical_batch.destroy(surface);
                 terminated_surfaces.push((surface, reason));

@@ -1296,6 +1296,19 @@ impl AppRoot {
         let cmds = self.context.take_nav_queue();
 
         for cmd in cmds {
+            #[cfg(target_arch = "wasm32")]
+            if self.context.web_navigation.is_some()
+                && matches!(
+                    &cmd,
+                    NavCommand::PushScreen(_)
+                        | NavCommand::PopScreen
+                        | NavCommand::ReplaceScreen(_)
+                        | NavCommand::ClearScreens
+                )
+            {
+                tracing::warn!("a Web route Screen must submit typed navigation intents");
+                continue;
+            }
             match cmd {
                 NavCommand::PushScreen(screen) => {
                     self.push_screen(screen);

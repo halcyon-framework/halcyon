@@ -225,10 +225,17 @@ impl App {
             }
         }
 
-        app_root.push_screen(Box::new(screen));
-
-        // Initial rebuild to populate the tree before first frame
-        app_root.rebuild_active_view(&mut widget_tree);
+        let mut initial_screen = Some(screen);
+        #[cfg(target_arch = "wasm32")]
+        let mut web_navigation_config = self.config.web_navigation.take();
+        #[cfg(target_arch = "wasm32")]
+        let bind_web_navigation = web_navigation_config.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let bind_web_navigation = false;
+        if !bind_web_navigation {
+            app_root.push_screen(Box::new(initial_screen.take().expect("initial Screen")));
+            app_root.rebuild_active_view(&mut widget_tree);
+        }
 
         let mut event_router = EventRouter::new();
         #[cfg(all(target_os = "macos", debug_assertions))]
@@ -313,13 +320,25 @@ impl App {
             compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);
         // SPEC-HAL-248: Main winit frame loop owns the same projection pull path as run_ui_loop.
         let shared_scene_key_allocator = SharedSceneKeyAllocator::new(SceneKey::BASE.get() + 1);
+        #[cfg(target_arch = "wasm32")]
+        let navigation_host = web_navigation_config.as_mut()
+            .map(WebNavigation::make_host)
+            .unwrap_or_else(|| NavigationHost::new(NavigationNodeId(1)));
+        #[cfg(not(target_arch = "wasm32"))]
+        let navigation_host = NavigationHost::new(NavigationNodeId(1));
         let nav_orchestrator = NavigationSurfaceOrchestrator::new_with_existing_root_surface(
-            NavigationHost::new(NavigationNodeId(1)),
+            navigation_host,
             viewport_rect,
             base_surface_id,
             &mut compositor,
             Box::new(shared_scene_key_allocator.clone()),
         );
+        #[cfg(target_arch = "wasm32")]
+        let mut nav_orchestrator = if bind_web_navigation {
+            nav_orchestrator.with_window_projection(base_surface_id)
+        } else {
+            nav_orchestrator
+        };
         let overlay_domains = OverlayDomainCoordinator::new()
             .expect("primary overlay-domain coordinator identity must be available");
         overlay_domains
@@ -359,6 +378,26 @@ impl App {
                     &guard,
                 )
                 .expect("primary ScreenHost frame binding must install");
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        let mut web_navigation = web_navigation_config.map(|config| {
+            let coordinator = crate::core::navigation_application::NavigationApplicationCoordinator::new(
+                overlay_domains.clone(),
+            );
+            let participant = projection_bindings.guard_identity(screen_host_key);
+            let mount = widget_tree.concrete_mount(
+                widget_tree.node(screen_host).expect("primary ScreenHost").id,
+            ).expect("primary ScreenHost mount");
+            let navigation = super::web_navigation::AppWebNavigation::bind(
+                config, &window, &mut app_root.context, mount, &coordinator,
+                &mut nav_orchestrator, &mut compositor,
+            );
+            (navigation, coordinator, participant)
+        });
+        if let Some(screen) = initial_screen {
+            app_root.push_screen(Box::new(screen));
+            app_root.rebuild_active_view(&mut widget_tree);
         }
 
         // SPEC-HAL-081B: Register the render target for the base surface
@@ -700,6 +739,12 @@ impl App {
                 }
                 // Winit may deliver queued callbacks after stop was requested.
                 // A consumed (now empty) role must not admit another UI frame.
+                #[cfg(target_arch = "wasm32")]
+                if (elwt.exiting() || matches!(event, WinitEvent::LoopExiting))
+                    && let Some((navigation, _, _)) = web_navigation.as_mut()
+                {
+                    navigation.retire();
+                }
                 if elwt.exiting() { return; }
                 // INV-333-QUIT-NO-RENDER-DEPENDENCY: a previously queued redraw
                 // can precede the unit wake. Settle the published lifecycle role
@@ -1487,6 +1532,42 @@ impl App {
 
                         // Process navigation commands
                         app_root.process_nav_queue();
+
+                        #[cfg(target_arch = "wasm32")]
+                        if let Some((navigation, coordinator, participant)) = web_navigation.as_mut() {
+                            if projection_bindings.guard_identity(screen_host_key) != *participant {
+                                navigation.retire();
+                            } else if !scale_geometry_pending
+                                && !browser.geometry_pending
+                                && !widget_tree.has_pending_widget_availability()
+                                && fused_events.is_empty()
+                                && deferred_scale_input.is_empty()
+                                && navigation.process(
+                                    &mut app_root.context, coordinator, &mut nav_orchestrator,
+                                    &mut compositor,
+                                )
+                            {
+                                event_router.clear_focus_with_text_engine(
+                                    &mut widget_tree, interaction_domains.primary_state_mut(),
+                                    Some(renderer.text_engine_mut()),
+                                );
+                                event_router.retire_host_choice_window(WindowId::PRIMARY);
+                                if let Some(choice) = browser_text.as_ref().and_then(|text| text.choice()) {
+                                    choice.clear(&widget_tree);
+                                }
+                                let previous_size = browser.visible_size;
+                                browser.restore_canvas_focus = true;
+                                browser.retire_session(browser_text.as_ref());
+                                browser.pending_paste = None;
+                                if previous_size.is_some() {
+                                    constraints = browser_input_constraints(
+                                        physical_size, platform_density, scale, None,
+                                    );
+                                }
+                                app_root.close_all_modals();
+                                app_root.screens.mark_top_rebuild();
+                            }
+                        }
 
                         // Check for exit request
                         if app_root.context.exit_requested() {

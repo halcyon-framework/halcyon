@@ -443,6 +443,11 @@ impl NavigationMechanicsSnapshot {
     pub fn history_cursor(&self) -> usize {
         self.cursor
     }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn history_state(&self, cursor: usize) -> Option<&NavigationState> {
+        self.history.get(cursor)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -480,6 +485,11 @@ impl ResolvedNavigationCandidate {
 
     pub fn to(&self) -> &NavigationState {
         &self.to
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn prospective_cursor(&self) -> usize {
+        self.prospective_cursor
     }
 }
 
@@ -588,7 +598,7 @@ impl NavigationHost {
         if snapshot.host_identity != self.host_identity {
             return NavigationResolution::Retry;
         }
-        Self::resolve_from_snapshot(snapshot, intent.clone(), intent)
+        Self::resolve_from_snapshot(snapshot, intent.clone(), intent, None)
     }
 
     pub fn authorize(
@@ -605,6 +615,59 @@ impl NavigationHost {
             NavigationResolution::Unavailable => NavigationAuthorizationResult::Unavailable,
             NavigationResolution::NoOp => NavigationAuthorizationResult::NoOp,
             NavigationResolution::Retry => NavigationAuthorizationResult::Retry,
+        }
+    }
+
+    /// One directional intent to a confirmed cursor, including multi-entry
+    /// traversals. The caller qualifies the external observation separately.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn authorize_history_cursor(
+        &self,
+        snapshot: &NavigationMechanicsSnapshot,
+        cursor: usize,
+    ) -> NavigationAuthorizationResult {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+
+        if snapshot.host_identity != self.host_identity {
+            return NavigationAuthorizationResult::Retry;
+        }
+        let intent = match cursor.cmp(&snapshot.cursor) {
+            Equal => return NavigationAuthorizationResult::NoOp,
+            Less => NavigationIntent::HistoryBack,
+            Greater => NavigationIntent::HistoryForward,
+        };
+        match Self::resolve_from_snapshot(snapshot, intent.clone(), intent, Some(cursor)) {
+            NavigationResolution::Candidate(candidate) => {
+                self.authorize_candidate(snapshot, candidate, None, None)
+            }
+            NavigationResolution::Unavailable => NavigationAuthorizationResult::Unavailable,
+            NavigationResolution::NoOp => NavigationAuthorizationResult::NoOp,
+            NavigationResolution::Retry => NavigationAuthorizationResult::Retry,
+        }
+    }
+
+    /// Admit the initial route against the normal guard before any projection
+    /// is published. The root remains the structural ancestor, with one
+    /// initial committed history slot.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn authorize_initial_route(
+        &self,
+        snapshot: &NavigationMechanicsSnapshot,
+        entry: NavigationEntry,
+    ) -> NavigationAuthorizationResult {
+        if snapshot.generation != NavigationMechanicsGeneration(1)
+            || snapshot.history.len() != 1
+        {
+            return NavigationAuthorizationResult::Unavailable;
+        }
+        match self.authorize(snapshot, NavigationIntent::NavigateTo(entry), None, None) {
+            NavigationAuthorizationResult::Authorized(mut authorization) => {
+                let candidate = &mut authorization.candidate;
+                candidate.prospective_history = vec![candidate.to.clone()];
+                candidate.prospective_cursor = 0;
+                NavigationAuthorizationResult::Authorized(authorization)
+            }
+            refusal => refusal,
         }
     }
 
@@ -658,6 +721,7 @@ impl NavigationHost {
                         snapshot,
                         requested_intent.clone(),
                         replacement,
+                        None,
                     ) {
                         NavigationResolution::Candidate(candidate) => candidate,
                         NavigationResolution::Unavailable => {
@@ -885,8 +949,18 @@ impl NavigationHost {
         snapshot: &NavigationMechanicsSnapshot,
         requested_intent: NavigationIntent,
         evaluated_intent: NavigationIntent,
+        exact_history_cursor: Option<usize>,
     ) -> NavigationResolution {
         let from = snapshot.state().clone();
+        let history_cursor = match &evaluated_intent {
+            NavigationIntent::HistoryBack => {
+                exact_history_cursor.or_else(|| snapshot.cursor.checked_sub(1))
+            }
+            NavigationIntent::HistoryForward => {
+                exact_history_cursor.or_else(|| snapshot.cursor.checked_add(1))
+            }
+            _ => None,
+        };
         let to = match &evaluated_intent {
             NavigationIntent::NavigateTo(entry) => {
                 if from.current() == entry {
@@ -933,29 +1007,22 @@ impl NavigationHost {
                 path.pop();
                 NavigationState::from_valid_path(path)
             }
-            NavigationIntent::HistoryBack => {
-                if snapshot.cursor == 0 {
+            NavigationIntent::HistoryBack | NavigationIntent::HistoryForward => {
+                let Some(state) = history_cursor.and_then(|cursor| snapshot.history.get(cursor))
+                else {
                     return NavigationResolution::Unavailable;
-                }
-                snapshot.history[snapshot.cursor - 1].clone()
-            }
-            NavigationIntent::HistoryForward => {
-                if snapshot.cursor + 1 >= snapshot.history.len() {
-                    return NavigationResolution::Unavailable;
-                }
-                snapshot.history[snapshot.cursor + 1].clone()
+                };
+                state.clone()
             }
         };
 
-        let (prospective_history, prospective_cursor) = match evaluated_intent {
-            NavigationIntent::HistoryBack => (snapshot.history.clone(), snapshot.cursor - 1),
-            NavigationIntent::HistoryForward => (snapshot.history.clone(), snapshot.cursor + 1),
-            _ => {
-                let mut history = snapshot.history[..=snapshot.cursor].to_vec();
-                history.push(to.clone());
-                let cursor = history.len() - 1;
-                (history, cursor)
-            }
+        let (prospective_history, prospective_cursor) = if let Some(cursor) = history_cursor {
+            (snapshot.history.clone(), cursor)
+        } else {
+            let mut history = snapshot.history[..=snapshot.cursor].to_vec();
+            history.push(to.clone());
+            let cursor = history.len() - 1;
+            (history, cursor)
         };
 
         let Some(identity) = allocate_identity(&NEXT_CANDIDATE_IDENTITY) else {

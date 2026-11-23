@@ -270,12 +270,20 @@ impl BrowserTextBridge {
         let Ok(mut handler) = handler.try_borrow_mut() else {
             return;
         };
-        self.0.canvas_focus_restore.set(CanvasFocusRestore::Reporting);
+        self.begin_dispatch();
         if let Some(handler) = handler.as_mut() {
             handler(event, None);
         }
         // Canvas focus can synchronously dispatch a winit event back to App.
         drop(handler);
+        self.finish_dispatch();
+    }
+
+    pub(super) fn begin_dispatch(&self) {
+        self.0.canvas_focus_restore.set(CanvasFocusRestore::Reporting);
+    }
+
+    pub(super) fn finish_dispatch(&self) {
         if let CanvasFocusRestore::Requested = self
             .0
             .canvas_focus_restore

@@ -45,7 +45,7 @@ glyphon = "=0.12.0"
 wasm-bindgen = "=0.2.127"
 wasm-bindgen-futures = "=0.4.77"
 js-sys = "=0.3.104"
-web-sys = { version = "=0.3.104", features = ["console", "Window", "Document", "Element", "ClipboardEvent", "DataTransfer", "HtmlCanvasElement", "CssStyleDeclaration", "HtmlInputElement", "HtmlTextAreaElement", "HtmlSelectElement", "HtmlOptionElement", "InputEvent", "CompositionEvent", "KeyboardEvent", "PointerEvent", "VisualViewport", "DomRect", "FocusOptions", "Navigator", "Performance"] }
+web-sys = { version = "=0.3.104", features = ["console", "Window", "Document", "Element", "ClipboardEvent", "DataTransfer", "HtmlCanvasElement", "CssStyleDeclaration", "HtmlInputElement", "HtmlTextAreaElement", "HtmlSelectElement", "HtmlOptionElement", "InputEvent", "CompositionEvent", "KeyboardEvent", "PointerEvent", "VisualViewport", "DomRect", "FocusOptions", "Navigator", "Performance", "Crypto", "History", "Location", "PopStateEvent"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 wgpu = { version = "=30.0.2", features = ["fragile-send-sync-non-atomic-wasm"] }
@@ -94,6 +94,11 @@ crate-type = ["cdylib"]
 [[example]]
 name = "web_grouped_combo_box"
 path = "examples/web_grouped_combo_box.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "web_navigation_history"
+path = "examples/web_navigation_history.rs"
 crate-type = ["cdylib"]
 
 # Native integration fixtures use process/system APIs and the test harness.

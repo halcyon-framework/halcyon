@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Web App navigation** — Project public routes from the existing navigation host to native browser history. Trusted Back and Forward traverse the committed route trail under the application's guard.
+
 - **Browser TextField clipboard** — Copy and Cut export the focused editor's selection through the trusted browser clipboard event. Cut deletes the selection only after the transfer succeeds and records one undo step.
 
 - **Grouped ComboBox scrolling (HAL-401)** — Keep the current group name and real option count visible beneath the scrollable rows. Strengthen heading contrast and dividers.

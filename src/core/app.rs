@@ -86,6 +86,12 @@ use web_time::{Duration, Instant};
 
 mod cursor_output;
 mod ui_scale;
+#[cfg(target_arch = "wasm32")]
+mod web_navigation;
+#[cfg(test)]
+mod web_navigation_tests;
+#[cfg(target_arch = "wasm32")]
+pub use web_navigation::{WebNavigation, WebNavigationIntentSink, WebNavigationRequestError, WebRouteError};
 pub use cursor_output::UiThreadCursorOutput;
 use ui_scale::UiScaleState;
 pub use ui_scale::{
@@ -2248,6 +2254,23 @@ struct AppBrowserEditor {
 
 #[cfg(any(target_arch = "wasm32", test))]
 impl AppBrowserEditor {
+    fn retire_session(
+        &mut self,
+        #[cfg(target_arch = "wasm32")] browser_text: Option<&crate::platform::web::BrowserTextBridge>,
+    ) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(text) = browser_text {
+            let restore_focus = self.restore_canvas_focus && text.has_proxy_focus();
+            text.retire();
+            if restore_focus {
+                text.restore_canvas_focus();
+            }
+        }
+        self.session = None;
+        self.geometry_pending |= self.visible_size.take().is_some();
+        self.restore_canvas_focus = false;
+    }
+
     fn record_proxy_paste(&self, deferred: &mut VecDeque<DeferredAppInput>) {
         if self.session.is_some() {
             deferred.push_back(DeferredAppInput::ProxyPaste);
@@ -2899,17 +2922,10 @@ impl AppInputDelivery<'_> {
     }
 
     fn retire_browser_session(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        if let Some(text) = self.browser_text {
-            let restore_focus = self.browser.restore_canvas_focus && text.has_proxy_focus();
-            text.retire();
-            if restore_focus {
-                text.restore_canvas_focus();
-            }
-        }
-        self.browser.session = None;
-        self.browser.geometry_pending |= self.browser.visible_size.take().is_some();
-        self.browser.restore_canvas_focus = false;
+        self.browser.retire_session(
+            #[cfg(target_arch = "wasm32")]
+            self.browser_text,
+        );
     }
 
     fn apply_browser_report(
@@ -8105,6 +8121,8 @@ pub struct AppContext {
     ui_scale_runtime: bool,
     /// SPEC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
     nav_queue: Vec<NavCommand>,
+    #[cfg(target_arch = "wasm32")]
+    web_navigation: Option<web_navigation::WebNavigationBinding>,
     /// SPEC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
     pub registry: ActionRegistry,
     /// SPEC-HAL-031: Reactive signals for targeted widget invalidation.
@@ -8156,6 +8174,8 @@ impl AppContext {
             ui_scale: UiScaleState::initial(UiScale::ONE),
             ui_scale_runtime: false,
             nav_queue: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            web_navigation: None,
             registry: ActionRegistry::new(),
             signals: SignalStore::new(),
             signal_bus: crate::core::signal_bus::SignalBus::new(),
@@ -9375,6 +9395,8 @@ mod app_signal_tests;
 ///
 /// Allows customizing window title, windowed size, startup fullscreen, and theme.
 pub struct AppConfig {
+    #[cfg(target_arch = "wasm32")]
+    web_navigation: Option<WebNavigation>,
     /// Application input policy; keyboard navigation and Capture remain the default.
     pub ui_interaction_policy: crate::core::event::UiInteractionPolicy,
     developer_shortcuts_enabled: bool,
@@ -9405,6 +9427,8 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             title: "Halcyon App".to_string(),
+            #[cfg(target_arch = "wasm32")]
+            web_navigation: None,
             ui_interaction_policy: crate::core::event::UiInteractionPolicy::default(),
             developer_shortcuts_enabled: true,
             ui_scale: UiScale::ONE,
@@ -9424,6 +9448,15 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Bind public paths to the ordinary App's root. Its Screen renders from
+    /// the committed projection and submits intents instead of stacking base
+    /// screens. Applications without a route declaration retain their screen API.
+    #[cfg(target_arch = "wasm32")]
+    pub fn with_web_navigation(mut self, navigation: WebNavigation) -> Self {
+        self.web_navigation = Some(navigation);
+        self
+    }
+
     pub(crate) fn interaction_domains(&self) -> InteractionDomains {
         InteractionDomains::with_ui_interaction_policy(self.ui_interaction_policy)
     }

@@ -19,6 +19,8 @@ mod text_input;
 pub(crate) use text_input::{BrowserTextBridge, BrowserTextReport};
 mod choice_picker;
 pub(crate) use choice_picker::create_input_overlay;
+mod history;
+pub(crate) use history::{BrowserHistory, BrowserTraversal};
 
 struct PasteListener {
     canvas: web_sys::HtmlCanvasElement,
@@ -133,6 +135,7 @@ pub(crate) fn read_paste_text(
 /// after the host has supplied a real nonempty primary-window size.
 pub(crate) struct BrowserAppLoop {
     handler: Rc<RefCell<Option<Handler>>>,
+    text: Rc<RefCell<Option<BrowserTextBridge>>>,
     ready: Option<JsFuture>,
     proxy: EventLoopProxy<()>,
 }
@@ -142,13 +145,24 @@ impl BrowserAppLoop {
         let proxy = event_loop.create_proxy();
         let handler: Rc<RefCell<Option<Handler>>> = Rc::new(RefCell::new(None));
         let target = handler.clone();
+        let text: Rc<RefCell<Option<BrowserTextBridge>>> = Rc::new(RefCell::new(None));
+        let dispatch_text = text.clone();
         let mut resolve_size = None;
         let promise = js_sys::Promise::new(&mut |resolve, _reject| {
             resolve_size = Some(resolve);
         });
         event_loop.spawn(move |event, active| {
-            if let Some(handler) = target.borrow_mut().as_mut() {
+            let mut target = target.borrow_mut();
+            if let Some(handler) = target.as_mut() {
+                let text = dispatch_text.borrow();
+                if let Some(text) = text.as_ref() {
+                    text.begin_dispatch();
+                }
                 handler(AppLoopEvent::Native(event), Some(active));
+                drop(target);
+                if let Some(text) = text.as_ref() {
+                    text.finish_dispatch();
+                }
             } else if matches!(&event, Event::WindowEvent {
                 window_id,
                 event: WindowEvent::Resized(size),
@@ -163,6 +177,7 @@ impl BrowserAppLoop {
         });
         Self {
             handler,
+            text,
             ready: Some(JsFuture::from(promise)),
             proxy,
         }
@@ -187,6 +202,7 @@ impl BrowserAppLoop {
             choice_picker::BrowserChoiceBridge::install(window, overlay, &self.handler).ok()
         });
         let text = BrowserTextBridge::install(window, &self.handler, choice)?;
+        self.text.replace(Some(text.clone()));
         let previous = self.handler.replace(Some(Box::new(move |event, active| {
             let _listener_lifetime = &listener;
             let event = match event {
