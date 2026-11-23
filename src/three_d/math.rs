@@ -1447,6 +1447,7 @@ impl Matrix3F32 {
         self.columns
     }
 
+    #[cfg(test)]
     pub(crate) fn transform_vector(self, vector: [f32; 3]) -> [f32; 3] {
         let [x, y, z] = vector;
         [
@@ -1479,6 +1480,7 @@ impl Matrix4F32 {
         self.columns
     }
 
+    #[cfg(test)]
     pub(crate) fn transform_homogeneous(self, point: [f32; 3]) -> [f32; 4] {
         let [x, y, z] = point;
         [
@@ -1519,6 +1521,7 @@ impl CheckedModelTransform3 {
         self.model_to_render
     }
 
+    #[cfg(test)]
     pub(crate) const fn linear_to_world(self) -> Matrix3F32 {
         self.linear_to_world
     }
@@ -1527,6 +1530,7 @@ impl CheckedModelTransform3 {
         self.normal_to_world
     }
 
+    #[cfg(test)]
     pub(crate) const fn determinant(self) -> f32 {
         self.determinant
     }

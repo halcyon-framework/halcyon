@@ -2382,26 +2382,6 @@ fn find_index_of_pos(boundaries: &[ClusterBoundary], pos: usize) -> usize {
         .expect("Cursor.pos must always be a valid boundary")
 }
 
-/// Find the boundary index on the given line closest to the specified x position.
-///
-/// Returns None if no boundaries exist on that line.
-fn find_closest_on_line(boundaries: &[ClusterBoundary], line: usize, x: f32) -> Option<usize> {
-    let mut best_idx: Option<usize> = None;
-    let mut best_distance = f32::MAX;
-
-    for (i, b) in boundaries.iter().enumerate() {
-        if b.line_index == line {
-            let dist = (b.x_logical - x).abs();
-            if dist < best_distance {
-                best_distance = dist;
-                best_idx = Some(i);
-            }
-        }
-    }
-
-    best_idx
-}
-
 impl ClusterBoundary {
     /// Build cluster boundaries from laid-out lines.
     ///

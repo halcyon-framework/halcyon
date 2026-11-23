@@ -103,7 +103,7 @@ impl BloomPipelines {
         Self { layouts, pipelines }
     }
 
-    pub(crate) fn get(&self, stage: BloomStage) -> &wgpu::RenderPipeline {
+    pub(in crate::renderer) fn get(&self, stage: BloomStage) -> &wgpu::RenderPipeline {
         &self.pipelines[stage as usize]
     }
 }

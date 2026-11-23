@@ -377,6 +377,7 @@ impl EffectivePaintOrder {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn scalar(z_index: ZIndex) -> Self {
         Self::new(z_index, None)
     }
