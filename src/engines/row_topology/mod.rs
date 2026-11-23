@@ -129,12 +129,6 @@ impl RowTopologyEngine {
         }
     }
 
-    /// Number of logical rows in the topology.
-    ///
-    /// Placeholder: returns 0 until row logic is extracted.
-    pub(crate) fn row_count(&self) -> usize {
-        0
-    }
 }
 
 impl TopologyEngine for RowTopologyEngine {

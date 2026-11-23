@@ -844,6 +844,7 @@ pub(super) struct PbrProgram3D {
     color_layout: Option<wgpu::BindGroupLayout>,
     profile: super::indirect::Presence3D,
     sampling: SamplingFamily3D,
+    #[cfg(test)]
     pub(super) object_binding_bytes: u64,
     shadow_layout: Option<wgpu::PipelineLayout>,
     shadow_pipelines: Mutex<HashMap<(bool, bool), Arc<PbrPipeline3D>>>,
@@ -5253,6 +5254,7 @@ impl PbrProgram3D {
             color_layout,
             profile,
             sampling,
+            #[cfg(test)]
             object_binding_bytes,
             shadow_layout,
             shadow_pipelines: Mutex::new(HashMap::new()),
