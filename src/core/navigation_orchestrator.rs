@@ -414,7 +414,7 @@ impl NavigationSurfaceOrchestratorHandle {
         {
             return Err(NavigationProjectionError::PathMappingMismatch);
         }
-        let mut navigation_surfaces = mechanics
+        let navigation_surfaces = mechanics
             .projection_path
             .iter()
             .map(|entry| {
@@ -432,7 +432,6 @@ impl NavigationSurfaceOrchestratorHandle {
             if navigation_surfaces.iter().any(|candidate| *candidate != surface) {
                 return Err(NavigationProjectionError::PathMappingMismatch);
             }
-            navigation_surfaces.truncate(1);
         }
         Ok(NavigationProjection {
             navigation_surfaces,

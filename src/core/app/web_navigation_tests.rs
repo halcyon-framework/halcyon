@@ -121,7 +121,11 @@ impl Root {
         assert_eq!(prepared.next_active_surface(), self.surface);
         assert_eq!(prepared.commit().active_surface(), Some(self.surface));
         let projection = self.orchestrator.projection_handle().project().unwrap();
-        assert_eq!(projection.navigation_surfaces, [self.surface]);
+        assert_eq!(
+            projection.navigation_surfaces,
+            vec![self.surface; self.orchestrator.nav_host().path().len()]
+        );
+        assert_eq!(projection.active_surface, Some(self.surface));
         assert_eq!(self.compositor.snapshot_multi().iter().count(), 1);
     }
 
@@ -152,6 +156,8 @@ fn web_history_deep_link_keeps_one_initial_slot_and_structural_up() {
     assert_eq!(before.history_len(), 1);
     assert_eq!(before.history_cursor(), 0);
     assert_eq!(host.path(), [HOME, CONFIRM]);
+    let projection = root.orchestrator.projection_handle().project().unwrap();
+    assert_eq!(projection.navigation_surfaces, [root.surface, root.surface]);
     assert!(host.control_projection().can_navigate_up);
     assert!(!host.control_projection().can_history_back);
     assert!(matches!(
@@ -169,6 +175,8 @@ fn web_history_deep_link_keeps_one_initial_slot_and_structural_up() {
     root.commit(&snapshot, result);
     let host = root.orchestrator.nav_host();
     assert_eq!(host.current(), HOME);
+    let projection = root.orchestrator.projection_handle().project().unwrap();
+    assert_eq!(projection.navigation_surfaces, [root.surface]);
     assert!(host.control_projection().can_history_back);
 }
 
