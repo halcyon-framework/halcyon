@@ -200,6 +200,7 @@ impl SessionQualifiedInput {
         self.registered_global_shortcut
     }
 
+    #[cfg(test)]
     pub(crate) fn unqualified(event: FusedInputEvent) -> Self {
         Self::emitted(event, None)
     }

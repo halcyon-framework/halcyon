@@ -1137,18 +1137,6 @@ fn cached_wrapped_lines(
     lines
 }
 
-/// Measure wrapped height for a single console entry.
-fn measure_wrapped_entry_height(
-    line: &ConsoleLine,
-    available_width: f32,
-    base_line_height: f32,
-    font_size: f32,
-    text_engine: &mut dyn crate::core::text_engine::TextEngine,
-) -> f32 {
-    let wrapped = compute_wrapped_lines(line, available_width, font_size, text_engine);
-    wrapped.len().max(1) as f32 * base_line_height
-}
-
 /// Hit-test byte offset within a wrapped console entry.
 fn byte_offset_in_wrapped_entry(
     line: &ConsoleLine,
@@ -1190,99 +1178,6 @@ fn byte_offset_in_wrapped_entry(
 
     let last = wline.segments.last().unwrap();
     span_byte_starts[last.span_index] + last.byte_end
-}
-
-/// Paint a single console entry with word-wrapping.
-fn paint_wrapped_entry(
-    line: &ConsoleLine,
-    entry_y: f32,
-    rect_x: f32,
-    pad_left: f32,
-    available_width: f32,
-    base_line_height: f32,
-    font_size: f32,
-    font_metrics: &crate::core::text_engine::TextMetrics,
-    level_color: Color,
-    sel_range: Option<(usize, usize)>,
-    sel_color: Color,
-    cx: &mut PaintContext,
-) {
-    let text_y_offset =
-        (base_line_height - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
-    let wrapped = compute_wrapped_lines(line, available_width, font_size, cx.text_engine);
-
-    let span_byte_starts: Vec<usize> = {
-        let mut offsets = Vec::with_capacity(line.spans.len());
-        let mut cum = 0_usize;
-        for span in &line.spans {
-            offsets.push(cum);
-            cum += span.text.len();
-        }
-        offsets
-    };
-
-    for (line_idx, wrapped_line) in wrapped.iter().enumerate() {
-        let y = entry_y + line_idx as f32 * base_line_height;
-
-        for seg in &wrapped_line.segments {
-            let span = &line.spans[seg.span_index];
-            let seg_text = &span.text[seg.byte_start..seg.byte_end];
-            let x = rect_x + pad_left + seg.x_offset;
-
-            let mut color = span.style.fg.unwrap_or(level_color);
-            if span.style.bold {
-                color = color.lighten(0.2);
-            }
-            if span.style.dim {
-                color = color.with_alpha(color.a * 0.5);
-            }
-
-            let run = cx.text_engine.shape(seg_text, font_size);
-
-            let global_byte_start = span_byte_starts[seg.span_index] + seg.byte_start;
-            let global_byte_end = span_byte_starts[seg.span_index] + seg.byte_end;
-
-            let mut backgrounds = Vec::new();
-            if let Some((sel_start, sel_end)) = sel_range {
-                if sel_end > global_byte_start && sel_start < global_byte_end {
-                    let os = sel_start.max(global_byte_start) - global_byte_start;
-                    let oe = sel_end.min(global_byte_end) - global_byte_start;
-                    let x0 = x_for_offset(&run, os);
-                    let x1 = x_for_offset(&run, oe);
-                    if (x1 - x0) > 0.01 {
-                        backgrounds.push(TextBackgroundSpan {
-                            x_offset: x0,
-                            y_offset: -(text_y_offset),
-                            width: x1 - x0,
-                            height: base_line_height,
-                            color: sel_color,
-                        });
-                    }
-                }
-            }
-
-            if backgrounds.is_empty() {
-                cx.text_engine.draw(
-                    &run,
-                    x,
-                    y + text_y_offset,
-                    color,
-                    CONSOLE_TEXT_LAYER,
-                    cx.scene,
-                );
-            } else {
-                cx.text_engine.draw_with_backgrounds(
-                    &run,
-                    x,
-                    y + text_y_offset,
-                    color,
-                    backgrounds,
-                    CONSOLE_TEXT_LAYER,
-                    cx.scene,
-                );
-            }
-        }
-    }
 }
 
 /// Extract selected text as plain string. Entries joined by newlines.

@@ -316,10 +316,6 @@ impl FocusDomainGraphMutationTestimony<'_> {
         self.removals
     }
 
-    pub(crate) fn parents_before(&self) -> &HashMap<FocusDomainId, Option<FocusDomainId>> {
-        self.before_parents
-    }
-
     pub(crate) fn parents_after(&self) -> &HashMap<FocusDomainId, Option<FocusDomainId>> {
         self.after_parents
     }
