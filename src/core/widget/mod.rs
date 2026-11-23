@@ -137,6 +137,7 @@ impl<'a> LayoutContext<'a> {
     ///
     /// Called by layout_child before invoking widget.layout().
     /// Used for authority lookup.
+    #[cfg(test)]
     pub(crate) fn set_current_node(&mut self, node_id: crate::core::widget_tree::NodeId) {
         self.current_node = Some(node_id);
     }

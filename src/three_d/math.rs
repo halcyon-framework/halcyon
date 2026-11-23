@@ -1544,10 +1544,12 @@ pub(crate) struct PreparedViewMatrices3 {
 }
 
 impl PreparedViewMatrices3 {
+    #[cfg(test)]
     pub(crate) const fn view(self) -> Matrix4F32 {
         self.view
     }
 
+    #[cfg(test)]
     pub(crate) const fn projection(self) -> Matrix4F32 {
         self.projection
     }

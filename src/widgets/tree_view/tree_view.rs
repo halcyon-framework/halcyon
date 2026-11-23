@@ -232,8 +232,6 @@ pub struct TreeView {
     body_height: f32,
     /// Cached body width from last layout (for probe geometry).
     body_width: f32,
-    /// Cached scale factor for geometry resolution.
-    scale_factor: f32,
 }
 
 impl TreeView {
@@ -296,7 +294,6 @@ impl TreeView {
             text_padding: 6.0,
             body_height: 0.0,
             body_width: 0.0,
-            scale_factor: 1.0,
         }
     }
 

@@ -1703,6 +1703,7 @@ impl WidgetTree {
         self.structure_generation
     }
 
+    #[cfg(test)]
     pub(crate) fn has_custom_render_participants(&self) -> bool {
         !self.custom_render_participant_nodes.is_empty()
     }
@@ -4357,47 +4358,6 @@ impl WidgetTree {
         }
 
         result
-    }
-
-    /// Build path from node to root by walking parent links.
-    /// Path is returned in root-to-leaf order.
-    fn build_path_to_root(
-        &self,
-        node_id: NodeId,
-        leaf_abs_rect: RectF,
-        path: &mut Vec<(NodeId, RectF)>,
-    ) {
-        let mut current_id = Some(node_id);
-        let mut current_abs = leaf_abs_rect;
-
-        while let Some(cid) = current_id {
-            path.push((cid, current_abs));
-
-            let n = match self.node(cid) {
-                Some(n) => n,
-                None => break,
-            };
-
-            current_id = n.parent;
-
-            if let Some(parent_id) = current_id {
-                if let Some(parent_node) = self.node(parent_id) {
-                    // Compute parent's absolute rect by subtracting child's relative offset
-                    let r = n.rect;
-                    current_abs = RectF::new(
-                        current_abs.x - r.x,
-                        current_abs.y - r.y,
-                        parent_node.rect.width,
-                        parent_node.rect.height,
-                    );
-                } else {
-                    break;
-                }
-            }
-        }
-
-        // Path is leaf → root; reverse to get root → leaf
-        path.reverse();
     }
 
     /// Hit-test with path tracking for debugging.
