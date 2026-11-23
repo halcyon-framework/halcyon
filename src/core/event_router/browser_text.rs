@@ -9,7 +9,7 @@ use crate::core::{event::RawInputEvent, math::Size};
 use std::rc::Rc;
 use crate::core::text_engine::TextEngine;
 use crate::core::widget::{EventContext, Widget};
-use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
+use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetNode, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::{combo_box::ComboBox, text_area::TextArea, text_field::TextField};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -376,12 +376,12 @@ impl BrowserTextSource {
 }
 
 impl BrowserTextTarget {
-    pub(crate) fn qualify(
-        tree: &WidgetTree,
+    fn focused_editor<'a>(
+        tree: &'a WidgetTree,
         domains: &InteractionDomains,
         window: WindowId,
         root: NodeId,
-    ) -> Option<(Self, BrowserTextProjection)> {
+    ) -> Option<(InteractionDomainId, u64, &'a WidgetNode)> {
         if domains.active_window() != Some(window) || tree.has_pending_widget_availability() {
             return None;
         }
@@ -399,6 +399,17 @@ impl BrowserTextTarget {
         {
             return None;
         }
+        Some((domain, state.focus_manager.browser_focus_epoch(), node))
+    }
+
+    pub(crate) fn qualify(
+        tree: &WidgetTree,
+        domains: &InteractionDomains,
+        window: WindowId,
+        root: NodeId,
+    ) -> Option<(Self, BrowserTextProjection)> {
+        let (domain, focus_epoch, node) = Self::focused_editor(tree, domains, window, root)?;
+        let owner = node.id;
         let mut editor = owner;
         let mut composite_session = None;
         let projection = if let Some(field) = node.widget.as_any().downcast_ref::<TextField>() {
@@ -427,7 +438,7 @@ impl BrowserTextTarget {
                 owner: tree.concrete_mount(owner)?,
                 editor: tree.concrete_mount(editor)?,
                 composite_session,
-                focus_epoch: state.focus_manager.browser_focus_epoch(),
+                focus_epoch,
             },
             projection,
         ))
@@ -435,6 +446,33 @@ impl BrowserTextTarget {
 
     pub(crate) fn owner(&self) -> TreeWidgetId {
         self.owner.owner()
+    }
+
+    pub(crate) fn copy_selection<'a>(
+        tree: &'a WidgetTree,
+        domains: &InteractionDomains,
+        window: WindowId,
+        root: NodeId,
+        proxy_session: Option<&BrowserTextSession>,
+    ) -> Option<&'a str> {
+        let node = if let Some(session) = proxy_session {
+            if session.target.window != window || session.target.composite_session.is_some() {
+                return None;
+            }
+            let current = session.target.current_projection(tree, domains, root)?;
+            if !session.source().matches_projection(&current) {
+                return None;
+            }
+            tree.node(tree.find_by_id(session.target.owner())?)?
+        } else {
+            // Read-only fields can own selection and Copy on canvas. They
+            // do not need an editable DOM projection to authorize that read.
+            Self::focused_editor(tree, domains, window, root)?.2
+        };
+        node.widget
+            .as_any()
+            .downcast_ref::<TextField>()?
+            .browser_copy_selection()
     }
 
     pub(crate) fn current_projection(

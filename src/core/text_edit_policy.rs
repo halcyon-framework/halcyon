@@ -86,13 +86,20 @@ pub enum PolicyDecision {
 /// 2. enabled == true AND read_only == true AND event is mutation → DenyConsume
 /// 3. Otherwise → Allow
 pub fn decide_text_edit_policy(policy: &TextEditPolicy, event: &Event) -> PolicyDecision {
+    decide_text_edit_operation(policy, || is_mutation_event(event))
+}
+
+pub(crate) fn decide_text_edit_operation(
+    policy: &TextEditPolicy,
+    mutates_document: impl FnOnce() -> bool,
+) -> PolicyDecision {
     // Rule 1: Disabled widget denies all interaction
     if !policy.enabled {
         return PolicyDecision::DenyBubble;
     }
 
     // Rule 2: Read-only widget denies mutations but consumes them
-    if policy.read_only && is_mutation_event(event) {
+    if policy.read_only && mutates_document() {
         return PolicyDecision::DenyConsume;
     }
 

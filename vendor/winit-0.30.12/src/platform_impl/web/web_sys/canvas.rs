@@ -324,11 +324,12 @@ impl Canvas {
         self.on_keyboard_press =
             Some(self.common.add_input_event("keydown", move |event: KeyboardEvent| {
                 // Let the browser produce its original trusted ClipboardEvent.
-                let primary_paste = (event.meta_key() || event.ctrl_key())
+                let character = event.key();
+                let primary_clipboard = (event.meta_key() || event.ctrl_key())
                     && !event.alt_key()
                     && !event.shift_key()
-                    && event.key().eq_ignore_ascii_case("v");
-                if prevent_default.get() && !primary_paste {
+                    && (character.eq_ignore_ascii_case("v") || character.eq_ignore_ascii_case("c"));
+                if prevent_default.get() && !primary_clipboard {
                     event.prevent_default();
                 }
                 let key = event::key(&event);

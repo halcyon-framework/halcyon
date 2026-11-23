@@ -530,6 +530,73 @@ impl App {
                         window.request_redraw();
                         return;
                     }
+                    AppLoopEvent::Copy { window: origin, text, from_proxy, event } => {
+                        use crate::core::event_router::browser_text::BrowserTextTarget;
+                        if origin != window.id() || app_root.context.exit_requested() {
+                            return;
+                        }
+                        let Some(data) = event.clipboard_data() else { return; };
+                        let proxy_source = if from_proxy {
+                            let Some(session) = &browser.session else { return; };
+                            Some(session.source())
+                        } else {
+                            None
+                        };
+                        // The trusted event's data expires on return. Settle any
+                        // earlier keys (including selection) through the ordinary
+                        // input drain before sampling the canonical editor.
+                        let geometry_pending = scale_geometry_pending
+                            || pending_resize.is_some()
+                            || pending_platform_density.is_some();
+                        cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
+                        let mut default_cursor_event = false;
+                        let drained = AppInputDelivery {
+                            app_root: &mut app_root,
+                            widget_tree: &mut widget_tree,
+                            event_router: &mut event_router,
+                            interaction_domains: &mut interaction_domains,
+                            input_fusion: &mut input_fusion,
+                            text_engine: renderer.text_engine_mut(),
+                            transition_layer: &mut transition_layer,
+                            active_layout_transitions: &active_layout_transitions,
+                            tooltip_manager: &mut tooltip_manager,
+                            last_pointer_pos: &mut last_pointer_pos,
+                            window: Some(window.as_ref()),
+                            viewport: compositor.viewport(),
+                            browser: &mut browser,
+                            browser_text: Some(&text),
+                        }.drain_browser_input(
+                            &mut fused_events, &mut deferred_scale_input,
+                            geometry_pending, &mut default_cursor_event,
+                        );
+                        apply_window_cursor(
+                            window.as_ref(), &mut event_router, default_cursor_event,
+                            EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
+                        );
+                        pending_render = true;
+                        ticker.notify_reason(FrameReason::Input);
+                        window.request_redraw();
+                        let proxy_session = browser.session.as_ref().filter(|_| from_proxy);
+                        if drained == AppInputDrain::Drained
+                            && proxy_source.as_ref().is_none_or(|source| {
+                                proxy_session.is_some_and(|session| session.owns_source(source))
+                            })
+                            && text.owns_copy_event(&event, from_proxy)
+                            && let Some(root) = app_root.browser_paste_root()
+                            && let Some(selection) = BrowserTextTarget::copy_selection(
+                                &widget_tree,
+                                &interaction_domains,
+                                WindowId::PRIMARY,
+                                root,
+                                proxy_session,
+                            )
+                            && data.set_data("text/plain", selection).is_ok()
+                            && data.get_data("text/plain").is_ok_and(|staged| staged == selection)
+                        {
+                            event.prevent_default();
+                        }
+                        return;
+                    }
                     AppLoopEvent::Paste { window: origin, event } => {
                         use crate::core::event_router::browser_paste::{BrowserPasteTarget, PasteRefusal};
                         let intake = (|| {

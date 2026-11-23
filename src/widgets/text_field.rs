@@ -3506,6 +3506,21 @@ impl TextField {
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn browser_copy_selection(&self) -> Option<&str> {
+        let policy = TextEditPolicy {
+            enabled: self.config.is_enabled,
+            read_only: self.config.is_read_only,
+        };
+        if self.config.is_password
+            || crate::core::text_edit_policy::decide_text_edit_operation(&policy, || false)
+                != PolicyDecision::Allow
+        {
+            return None;
+        }
+        delegate::get_selection_text(self.state.document.text(), &self.state.selection)
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn handle_browser_text(
         &mut self, cx: &mut EventContext,
         action: crate::core::event_router::browser_text::BrowserTextAction,
@@ -5226,13 +5241,15 @@ impl Widget for TextField {
                     )
                     .map(str::to_owned);
 
-                    if self.config.is_password {
-                        cx.clipboard_set_text("");
-                    } else if let Some(ref selected_text) = selected_text {
-                        cx.clipboard_set_text(selected_text);
-                    }
+                    let transferred = if self.config.is_password {
+                        cx.clipboard_set_text("")
+                    } else {
+                        selected_text
+                            .as_deref()
+                            .is_some_and(|text| cx.clipboard_set_text(text))
+                    };
 
-                    if selected_text.is_some() {
+                    if transferred && selected_text.is_some() {
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
                         // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
@@ -8706,6 +8723,91 @@ mod smooth_caret_tests {
                 bits == 2,
                 "native non-macOS modifier bits={bits}"
             );
+        }
+    }
+
+    #[test]
+    fn browser_copy_uses_canonical_unicode_and_requalifies_proxy_source() {
+        use crate::core::event_router::browser_text::{BrowserTextSession, BrowserTextTarget};
+
+        let original = "λ e\u{301} 👩🏽‍🚀 ".repeat(18);
+        let mut f = Fixture::with_field(TextField::new().with_text(&original));
+        f.key(KeyCode::Home, Modifiers::default());
+        let extend = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        f.key(KeyCode::End, extend);
+        let (target, projection) = BrowserTextTarget::qualify(
+            &f.tree, &f.domains, WindowId::PRIMARY, f.root,
+        )
+        .unwrap();
+        assert_ne!(projection.value, original, "the proxy only holds a selection marker");
+        let session = BrowserTextSession::new(target, projection);
+        let copy = |f: &Fixture, proxy| {
+            BrowserTextTarget::copy_selection(&f.tree, &f.domains, WindowId::PRIMARY, f.root, proxy)
+                .map(str::to_owned)
+        };
+        assert_eq!(copy(&f, None).as_deref(), Some(original.as_str()));
+        assert_eq!(copy(&f, Some(&session)).as_deref(), Some(original.as_str()));
+        assert!(!f.field().state.undo_history.can_undo());
+
+        f.key(KeyCode::Left, extend);
+        assert!(copy(&f, None).is_some());
+        assert!(copy(&f, Some(&session)).is_none());
+        f.field_mut().set_password(true);
+        assert!(copy(&f, None).is_none());
+        f.field_mut().set_password(false);
+        assert!(f.router.handle_engine_action(
+            &mut f.tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(f.root),
+            f.domains.primary_state_mut(),
+            &mut f.text,
+            None,
+        ));
+        assert!(copy(&f, None).is_none());
+        assert_eq!(f.field().text(), original);
+
+        let mut read_only =
+            Fixture::with_field(TextField::new().with_text("read-only λ").with_read_only(true));
+        read_only.key(KeyCode::Home, Modifiers::default());
+        read_only.key(KeyCode::End, extend);
+        assert_eq!(copy(&read_only, None).as_deref(), Some("read-only λ"));
+        assert!(!read_only.field().state.undo_history.can_undo());
+    }
+
+    #[test]
+    fn browser_copy_cut_shortcut_cannot_delete_without_clipboard_transfer() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let changes = Rc::new(Cell::new(0));
+        let observed = changes.clone();
+        let mut field = TextField::new().with_text("original λ");
+        field.set_on_change(move |_| observed.set(observed.get() + 1));
+        let mut f = Fixture::with_field(field);
+        f.router.use_browser_clipboard_transport_for_test();
+        f.key(KeyCode::Home, Modifiers::default());
+        f.key(KeyCode::End, Modifiers { shift: true, ..Modifiers::default() });
+        let before = f.field().state.selection.clone();
+        assert_ne!(before.anchor, before.head);
+        for command in ["c", "x"] {
+            f.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: f.time,
+                text: command.into(),
+                modifiers: Modifiers {
+                    meta: cfg!(target_os = "macos"),
+                    ctrl: !cfg!(target_os = "macos"),
+                    ..Modifiers::default()
+                },
+            });
+            assert_eq!(f.field().text(), "original λ");
+            let selection = &f.field().state.selection;
+            assert_eq!((selection.anchor, selection.head), (before.anchor, before.head));
+            assert!(!f.field().state.undo_history.can_undo());
+            assert_eq!(changes.get(), 0);
         }
     }
 
