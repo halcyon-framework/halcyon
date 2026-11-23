@@ -109,7 +109,10 @@ impl ReferenceETrial {
         renderer
             .register_headless_render_target(
                 surface,
-                ((bounds.width * scale) as u32, (bounds.height * scale) as u32),
+                (
+                    (bounds.width * scale) as u32,
+                    (bounds.height * scale) as u32,
+                ),
                 scale,
             )
             .unwrap();
@@ -333,8 +336,7 @@ impl ReferenceETrial {
             })
             .expect("current admitted SDF Image batch");
         assert_eq!(
-            image_batch.clip_state.rect,
-            clip,
+            image_batch.clip_state.rect, clip,
             "expanded E keeps the actual inherited clip"
         );
         let gpu = self.renderer.gpu_resources();
@@ -432,7 +434,7 @@ fn canonical_button_sdf_theme_policy_all_densities() {
     use crate::renderer::sdf_material_status::SdfMaterialSource;
 
     let captions = ["Apply", "Rollback"];
-    for scale in [1.0, 2.0] {
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(
             Box::new(
@@ -482,7 +484,10 @@ fn canonical_button_sdf_theme_policy_all_densities() {
             trial.tree.mark_subtree_dirty(root);
             let deadline = Instant::now() + Duration::from_secs(15);
             let bindings = loop {
-                assert!(Instant::now() < deadline, "{density:?} dark={dark} {scale}x did not settle");
+                assert!(
+                    Instant::now() < deadline,
+                    "{density:?} dark={dark} {scale}x did not settle"
+                );
                 trial.frame();
                 if trial.last_material_pending {
                     continue;
@@ -492,7 +497,10 @@ fn canonical_button_sdf_theme_policy_all_densities() {
                 let mut bindings = Vec::new();
                 for ((button, owner), caption) in buttons.into_iter().zip(owners).zip(captions) {
                     assert_eq!(trial.tree.node(button).unwrap().id, owner);
-                    let request = current.iter().find(|input| input.key.owner() == owner).unwrap();
+                    let request = current
+                        .iter()
+                        .find(|input| input.key.owner() == owner)
+                        .unwrap();
                     assert_eq!(request.source, SdfMaterialSource::V3 { dark });
                     let face = trial.tree.get_absolute_paint_rect(button).unwrap();
                     assert_eq!(request.key.metrics().final_logical_rect, face);
@@ -500,8 +508,12 @@ fn canonical_button_sdf_theme_policy_all_densities() {
                     assert_eq!(face.height, trial.theme.geometry.button.height);
 
                     let local = trial.harness.local_fragment(owner).unwrap();
-                    assert!(leaves(&local).iter().any(|node| matches!(node, SceneNode::Text(text)
-                        if text.text == caption)));
+                    assert!(
+                        leaves(&local)
+                            .iter()
+                            .any(|node| matches!(node, SceneNode::Text(text)
+                        if text.text == caption))
+                    );
                     let painted: Vec<_> = leaves(&local)
                         .into_iter()
                         .filter_map(|node| match node {
@@ -509,26 +521,40 @@ fn canonical_button_sdf_theme_policy_all_densities() {
                             _ => None,
                         })
                         .collect();
-                    let input = trial.harness.cache.sdf_paint_inputs.as_ref()
+                    let input = trial
+                        .harness
+                        .cache
+                        .sdf_paint_inputs
+                        .as_ref()
                         .and_then(|inputs| inputs.get(&owner));
-                    if let Some((input, image)) = input.and_then(|input| {
-                        input.image.as_ref().map(|image| (input, image))
-                    }) {
+                    if let Some((input, image)) =
+                        input.and_then(|input| input.image.as_ref().map(|image| (input, image)))
+                    {
                         assert_eq!(input.key, request.key, "stale geometry or material basis");
                         assert_eq!(input.requested_revision, request.request_revision);
                         assert_eq!(image.binding.availability(), Ok(()));
-                        assert!(trial.harness.cache.sdf_scene_custody.has_reference(
-                            &input.key, image.binding.identity(),
-                        ));
+                        assert!(
+                            trial
+                                .harness
+                                .cache
+                                .sdf_scene_custody
+                                .has_reference(&input.key, image.binding.identity(),)
+                        );
                         assert_eq!(painted.len(), 1);
                         assert_eq!(
                             painted[0].texture_source,
                             ImageTextureSource::Admitted(image.binding.identity()),
                         );
-                        assert!(painted[0].rect.contains(Point::new(face.x + face.width / 2.0, face.y + face.height / 2.0)));
+                        assert!(painted[0].rect.contains(Point::new(
+                            face.x + face.width / 2.0,
+                            face.y + face.height / 2.0
+                        )));
                         bindings.push(image.binding.clone());
                     } else {
-                        assert!(painted.is_empty(), "only a current admission may paint an Image");
+                        assert!(
+                            painted.is_empty(),
+                            "only a current admission may paint an Image"
+                        );
                     }
                 }
                 if bindings.len() == buttons.len() {
@@ -545,7 +571,10 @@ fn canonical_button_sdf_theme_policy_all_densities() {
             let point = Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
             trial.pointer_at(true, point);
             trial.pointer_at(false, point);
-            assert_eq!(trial.domains.primary_state().focus_manager.focused(), Some(owner));
+            assert_eq!(
+                trial.domains.primary_state().focus_manager.focused(),
+                Some(owner)
+            );
             assert_eq!(count.get(), 1);
         }
     }
@@ -872,9 +901,8 @@ fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
             );
             assert_eq!(tail, background, "LightV3 finite shadow tail at {scale}x");
             for channel in 0..3 {
-                let contrast = |pixel: [u8; 4]| {
-                    i16::from(background[channel]) - i16::from(pixel[channel])
-                };
+                let contrast =
+                    |pixel: [u8; 4]| i16::from(background[channel]) - i16::from(pixel[channel]);
                 assert!(
                     (6..=16).contains(&contrast(contact)),
                     "LightV3 {scale}x contact contrast channel {channel}: {}",

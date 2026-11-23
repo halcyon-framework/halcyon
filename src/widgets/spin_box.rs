@@ -228,8 +228,13 @@ pub(crate) enum CompositeSpinContinuation {
 }
 
 impl SpinBox {
-    pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
-        crate::core::appearance::CellEditorVisualFacts { disabled: self.state.disabled, hovered: self.cell_hovered }
+    pub(crate) fn cell_editor_visual_facts(
+        &self,
+    ) -> crate::core::appearance::CellEditorVisualFacts {
+        crate::core::appearance::CellEditorVisualFacts {
+            disabled: self.state.disabled,
+            hovered: self.cell_hovered,
+        }
     }
 
     /// Select shared text-entry presentation before mounting this control.
@@ -578,11 +583,18 @@ impl Widget for SpinBox {
             == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let control_budget = if integrated && constraints.max_width.is_finite() {
             let label = self.label.as_ref().map_or(0.0, |text| {
-                cx.text_engine.measure(text, cx.theme.typography.font_size).0 + geom.label_gap
+                cx.text_engine
+                    .measure(text, cx.theme.typography.font_size)
+                    .0
+                    + geom.label_gap
             });
             Some((constraints.max_width - label).max(0.0))
-        } else { None };
-        let button_width = control_budget.map_or(geom.button_width, |width| geom.button_width.min(width * 0.5));
+        } else {
+            None
+        };
+        let button_width = control_budget.map_or(geom.button_width, |width| {
+            geom.button_width.min(width * 0.5)
+        });
         let height_font_size = if self.label.is_some() {
             cx.theme
                 .typography
@@ -629,7 +641,9 @@ impl Widget for SpinBox {
         let natural_value_width = (widest_text_w + padding_x * 2.0)
             .max(floor_w + padding_x * 2.0)
             .max(geom.value_width);
-        let value_width = control_budget.map_or(natural_value_width, |width| (width - 2.0 * button_width).max(0.0));
+        let value_width = control_budget.map_or(natural_value_width, |width| {
+            (width - 2.0 * button_width).max(0.0)
+        });
 
         let control_width = button_width + value_width + button_width;
 
@@ -740,14 +754,34 @@ impl Widget for SpinBox {
             == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         if cell_integrated {
             cx.scene.begin_clip(rect, None);
-            cx.scene.push_rect(rect, field_chrome.fill.unwrap_or(theme.colors.surfaces.content), 2, None);
+            cx.scene.push_rect(
+                rect,
+                field_chrome.fill.unwrap_or(theme.colors.surfaces.content),
+                2,
+                None,
+            );
         }
-        for button_rect in [
-            RectF::new(dec_x, by, dec_w, bh),
-            RectF::new(inc_x, by, inc_w, bh),
-        ] {
-            if !cell_integrated {
-                cx.scene.push_border_rect(button_rect, border_color, one_px, 3, None);
+        if !cell_integrated {
+            // The value TextField paints the two internal seams. Button chrome
+            // owns only the exterior frame; closed button borders would paint
+            // a second vertical edge beside each field edge.
+            for (x, width) in [(dec_x, dec_w), (inc_x, inc_w)] {
+                cx.scene
+                    .push_rect(RectF::new(x, by, width, one_px), border_color, 3, None);
+                cx.scene.push_rect(
+                    RectF::new(x, bb - one_px, width, one_px),
+                    border_color,
+                    3,
+                    None,
+                );
+            }
+            for x in [bx, br - one_px] {
+                cx.scene.push_rect(
+                    RectF::new(x, by + one_px, one_px, bh - 2.0 * one_px),
+                    border_color,
+                    3,
+                    None,
+                );
             }
         }
 
@@ -929,10 +963,12 @@ impl Widget for SpinBox {
         }
 
         // Focus ring on the value field area only, not full widget
-        if !cell_integrated && !matches!(
-            field_state,
-            ControlChromeState::Focused | ControlChromeState::Captured
-        ) {
+        if !cell_integrated
+            && !matches!(
+                field_state,
+                ControlChromeState::Focused | ControlChromeState::Captured
+            )
+        {
             let focus_t = self.focus_t.get();
             if focus_t > 0.001 {
                 cx.scene.push_border_rounded_rect(
@@ -1249,25 +1285,34 @@ impl Widget for SpinBox {
         self.focus_anim.set(None);
     }
 
-    fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
+    fn touch_target(
+        &self,
+        hit: crate::core::event::TouchHit,
+    ) -> Option<crate::core::event::TouchTarget> {
         use crate::core::event::TouchTarget;
-        if self.state.disabled || !(0.0..=self.layout_bounds.height).contains(&hit.local_position.y) {
+        if self.state.disabled || !(0.0..=self.layout_bounds.height).contains(&hit.local_position.y)
+        {
             return None;
         }
-        self.hit_region(hit.local_position.x).map(|region| match region {
-            HitRegion::Increment => TouchTarget::Increment,
-            HitRegion::Decrement => TouchTarget::Decrement,
-            HitRegion::Value => TouchTarget::Editor,
-        })
+        self.hit_region(hit.local_position.x)
+            .map(|region| match region {
+                HitRegion::Increment => TouchTarget::Increment,
+                HitRegion::Decrement => TouchTarget::Decrement,
+                HitRegion::Value => TouchTarget::Editor,
+            })
     }
 
     fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
         use crate::core::event::TouchTarget;
         match tap.target {
-            TouchTarget::Editor => cx.request_composite_edit(
-                CompositeEditOperation::PlaceTouchCaret { local_x: tap.local_position.x },
-                CompositeHostContinuation::Spin(CompositeSpinContinuation::Input),
-            ).is_ok(),
+            TouchTarget::Editor => cx
+                .request_composite_edit(
+                    CompositeEditOperation::PlaceTouchCaret {
+                        local_x: tap.local_position.x,
+                    },
+                    CompositeHostContinuation::Spin(CompositeSpinContinuation::Input),
+                )
+                .is_ok(),
             TouchTarget::Increment | TouchTarget::Decrement => {
                 if self.editing {
                     self.cancel_edit();

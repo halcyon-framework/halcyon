@@ -179,6 +179,21 @@ No full-row accidental activation.
 
 ---
 
+### INV-D4: Single-owner button/value seams (2026-11-23)
+
+A standalone SpinBox projects exactly one border at each internal seam
+between the numeric TextField region and its decrement/increment controls.
+The shared TextField input surface paints those internal borders; the SpinBox
+paints only the two button zones' top and bottom segments and the outer left
+and right edges. The complete control uses the existing layout-cached region
+geometry and physical-pixel snapping. Closed button-zone borders overlapping
+the TextField's own edges are forbidden.
+
+This is a paint-ownership clarification only. Preserve the unchanged
+CellIntegrated presentation, stable tree-owned editor, value/step semantics,
+existing Focus/Capture, text selection, disabled behavior, and exact region
+hit testing.
+
 ## Invariant Class E — Keyboard Semantics
 
 ### INV-E1: Arrow Keys Are Explicit

@@ -10,6 +10,16 @@ pub(super) const SHADER: &str = include_str!("shaders/button_4e_sdf.wgsl");
 pub(super) const OUTSETS_1X: [f32; 4] = [4.4, 4.4, 3.3, 5.5];
 pub(super) const OUTSETS_2X: [f32; 4] = [4.15, 4.15, 3.05, 5.25];
 
+/// V3's finite effect coverage is the face shadow's logical support plus
+/// half a physical pixel of sampling headroom. This reproduces both frozen
+/// 1x/2x mappings exactly while retaining the true target scale.
+pub(super) fn v3_outsets(scale: f32) -> Option<[f32; 4]> {
+    if !scale.is_finite() || !(0.5..=4.0).contains(&scale) {
+        return None;
+    }
+    let aa = 0.5 / scale;
+    Some([3.9 + aa, 3.9 + aa, 2.8 + aa, 5.0 + aa])
+}
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct StaticSdfMaterial {
@@ -175,29 +185,39 @@ pub(super) fn material_shader_layout(
     gpu: &GpuResources,
     source: &str,
     label: &str,
-) -> (wgpu::ShaderModule, wgpu::BindGroupLayout, wgpu::PipelineLayout) {
-    let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
-    let bindings = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Button SDF material parameters"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
-    });
-    let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("Button SDF private pipeline layout"),
-        bind_group_layouts: &[Some(&bindings)],
-        immediate_size: 0,
-    });
+) -> (
+    wgpu::ShaderModule,
+    wgpu::BindGroupLayout,
+    wgpu::PipelineLayout,
+) {
+    let shader = gpu
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+    let bindings = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Button SDF material parameters"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+    let layout = gpu
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Button SDF private pipeline layout"),
+            bind_group_layouts: &[Some(&bindings)],
+            immediate_size: 0,
+        });
     (shader, bindings, layout)
 }
 

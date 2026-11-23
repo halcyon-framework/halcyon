@@ -18,7 +18,7 @@ use crate::renderer::sdf_material_status::{
     SdfMaterialUnavailableCause,
 };
 use crate::renderer::sdf_static_material::{
-    OUTSETS_1X, OUTSETS_2X, StaticSdfMaterial, StaticSdfPipelines,
+    OUTSETS_1X, OUTSETS_2X, StaticSdfMaterial, StaticSdfPipelines, v3_outsets,
 };
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -101,12 +101,17 @@ impl MaterialMapping {
                     "ChampagneV4 requires a finite target scale from 0.5 through 4",
                 ));
             }
+            SdfMaterialSource::V3 { .. } => {
+                v3_outsets(scale).ok_or(PreparationError::UnsupportedScale(
+                    "V3 requires a finite target scale from 0.5 through 4",
+                ))?
+            }
             _ => match scale {
                 1.0 => OUTSETS_1X,
                 2.0 => OUTSETS_2X,
                 _ => {
                     return Err(PreparationError::UnsupportedScale(
-                        "only the admitted 1x and 2x static profiles are supported",
+                        "only the admitted 1x and 2x V1/V2 profiles are supported",
                     ));
                 }
             },
@@ -278,7 +283,10 @@ impl StagingFailure {
     fn unavailable_cause(&self, source: SdfMaterialSource) -> Option<SdfMaterialUnavailableCause> {
         match self {
             Self::Preparation(PreparationError::UnsupportedScale(_))
-                if matches!(source, SdfMaterialSource::ChampagneV4(_)) =>
+                if matches!(
+                    source,
+                    SdfMaterialSource::V3 { .. } | SdfMaterialSource::ChampagneV4(_)
+                ) =>
             {
                 Some(SdfMaterialUnavailableCause::UnsupportedScale)
             }
@@ -1138,6 +1146,8 @@ mod window_eligibility_tests {
             pressed: false,
             hovered: false,
         };
+        assert_eq!(v3_outsets(1.0), Some(OUTSETS_1X));
+        assert_eq!(v3_outsets(2.0), Some(OUTSETS_2X));
         for scale in [0.5_f32, 0.73, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0] {
             let metrics = CustomRenderTargetSnapshot::new(
                 original.surface_id,
@@ -1212,10 +1222,38 @@ mod window_eligibility_tests {
                 SdfMaterialSource::V3 { dark: false },
             ] {
                 let input = with_metrics(metrics, source);
+                let mapping = MaterialMapping::new(&input);
                 assert_eq!(
-                    MaterialMapping::new(&input).is_ok(),
-                    matches!(scale, 1.0 | 2.0)
+                    mapping.is_ok(),
+                    matches!(source, SdfMaterialSource::V3 { .. }) || matches!(scale, 1.0 | 2.0),
+                    "{source:?} at {scale}x",
                 );
+                if matches!(source, SdfMaterialSource::V3 { .. }) {
+                    let m = mapping.unwrap();
+                    let coverage = m.coverage;
+                    let expected = v3_outsets(scale).unwrap();
+                    for (actual, expected) in [
+                        (face.x - coverage.x, expected[0]),
+                        (coverage.right() - face.right(), expected[1]),
+                        (face.y - coverage.y, expected[2]),
+                        (coverage.bottom() - face.bottom(), expected[3]),
+                    ] {
+                        assert!(
+                            (actual - expected).abs() < 0.0002,
+                            "{scale}x: {actual} != {expected}"
+                        );
+                    }
+                    assert_eq!(m.cells.len(), 2, "V3 retains resting/pressed cells");
+                } else if !matches!(scale, 1.0 | 2.0) {
+                    let Err(error @ PreparationError::UnsupportedScale(_)) = mapping else {
+                        panic!("V1/V2 must preserve the existing scale refusal");
+                    };
+                    assert_eq!(
+                        StagingFailure::Preparation(error).unavailable_cause(source),
+                        None,
+                        "V1/V2 failure projection must not change",
+                    );
+                }
             }
         }
         for scale in [0.49, 4.01, f32::NAN, f32::INFINITY, -0.5] {
@@ -1232,6 +1270,20 @@ mod window_eligibility_tests {
             assert_eq!(
                 StagingFailure::Preparation(error).unavailable_cause(source),
                 Some(SdfMaterialUnavailableCause::UnsupportedScale)
+            );
+        }
+        for scale in [0.49, 4.01, f32::NAN, f32::INFINITY, -0.5] {
+            let mut metrics = original;
+            metrics.scale_factor = scale;
+            let source = SdfMaterialSource::V3 { dark: false };
+            let input = with_metrics(metrics, source);
+            let Err(error @ PreparationError::UnsupportedScale(_)) = MaterialMapping::new(&input)
+            else {
+                panic!("unsupported V3 {scale}x must not allocate a material");
+            };
+            assert_eq!(
+                StagingFailure::Preparation(error).unavailable_cause(source),
+                Some(SdfMaterialUnavailableCause::UnsupportedScale),
             );
         }
     }

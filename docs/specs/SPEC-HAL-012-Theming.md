@@ -442,7 +442,8 @@ range 0.5 through 4.0 and a face large enough for radius 8. The exact target rat
 governs the SDF, physical storage and UV crop. Whole-pixel storage padding and
 cell alignment leave F and E at their original logical positions.
 Unsupported scale or geometry is an explicit material refusal before GPU
-allocation. The V1, V2 and V3 profiles retain their existing 1x and 2x admission.
+allocation. V1 and V2 retain 1x/2x admission; V3 uses the scoped 2026-11-23
+scale extension below without changing the 1x/2x source or output.
 No decorative shadow, layout change or new clip capability is required.
 
 ## 10. Focus/capture appearance under the paired 328 amendment
@@ -813,8 +814,9 @@ caption placement, input, Focus/Capture and mount identity remain unchanged.
 
 Theme-derived requests use exactly the existing HAL-266A/HAL-295A request,
 qualification, preparation, admission, publication and custody path. Existing
-canonical App/base-target scope, V3 1x/2x capability, valid geometry, initial
-staged admission, active-size Pending, and Ready/Unavailable truth remain binding.
+canonical App/base-target scope, V3 effective-scale admission as amended
+on 2026-11-23, valid geometry, initial staged admission, active-size Pending,
+and Ready/Unavailable truth remain binding.
 Selection alone is neither resource readiness nor proof of unsupported execution.
 No SurfaceFill variant, shader, producer, resource owner or fallback is added.
 
@@ -829,8 +831,32 @@ remain unchanged.
 Verification must establish selection independence on multiple mounted Buttons
 at all four densities, light/dark replacement on the same mounts, explicit
 override/withdrawal and prepared-style precedence, and actual current admitted
-material with correct geometry at the existing 1x/2x targets. A submitted request
-or an ordinary cold-frame projection is not SDF output evidence.
+material with correct geometry at the supported target scales. A submitted
+request or an ordinary cold-frame projection is not SDF output evidence.
+
+### V3 fractional target-scale admission (2026-11-23)
+
+**Status: Adopted / Binding, scoped Windows/HiDPI correction.** The existing
+SdfV3 Button material accepts finite effective target scale in the inclusive
+range 0.5 through 4.0, including fractional DPI. Earlier V3 1x/2x statements
+remain exact reference profiles, not an exclusion of intermediate scales.
+
+**INV-012-V3-SCALE:** V3 coverage outsets (left, right, top, bottom) are
+`[3.9, 3.9, 2.8, 5.0] + 0.5 / effective_scale` logical units. At 1x and 2x
+these are exactly the previously admitted outsets, respectively
+`[4.4, 4.4, 3.3, 5.5]` and `[4.15, 4.15, 3.05, 5.25]`.
+The source must use the exact current target ratio for physical storage, UV,
+shader evaluation, and generation qualification; no quantization to the nearest
+integer scale is authorized. Invalid or out-of-range scales are reported as
+typed material unavailability; the existing Button pending/ordinary appearance
+policy remains unchanged. V1/V2 keep their original exactly 1x/2x admission.
+
+This extension preserves the existing Button theme policy, the V3 shader and
+material ABI, two resting/pressed cells, retained image and Focus/Capture
+ownership, target-qualified resource admission, and every current lifetime and
+publication requirement. Headless GPU tests exercise V3 at 1x, 1.25x, 1.5x,
+1.75x, and 2x; mapping tests cover the larger finite range. They do not
+establish physical Windows display acceptance.
 
 ## Text-selection palette and LightV3 shadow correction (2026-11-22)
 
@@ -840,6 +866,6 @@ or an ordinary cold-frame projection is not SDF output evidence.
 
 This rule includes TextField, TextArea, selectable TextBlock and Label, existing selectable readout text, MarkdownView user selection and Console output in both overflow modes. EventLog detail consumes it through its existing mounted TextBlock. It does not change row/item selection, search-match decoration, Markdown code/strikethrough decoration, caret color, selection eligibility or an input policy. Existing theme replacement and retained invalidation owners remain controlling.
 
-**INV-012-LIGHTV3-SHADOW-REFINEMENT:** The existing private LightV3 reference profile uses shadow opacity 0.16 in place of 0.34. DarkV3 remains at 0.30. The existing one-pass shadow shape, logical offset (0.0, 1.1), sigma 1.3, directional weighting, finite tail, 1x/2x support and F/E mapping remain unchanged. The material face, perimeter, grain and independent hover/focus cues remain unchanged. The existing Pressed endpoint retains its 0.45 shadow multiplier and concave face response; its shadow therefore scales from the revised light base. Input ownership, endpoint selection, current admission and resource lifetime remain unchanged.
+**INV-012-LIGHTV3-SHADOW-REFINEMENT:** The existing private LightV3 reference profile uses shadow opacity 0.16 in place of 0.34. DarkV3 remains at 0.30. The existing one-pass shadow shape, logical offset (0.0, 1.1), sigma 1.3, directional weighting, finite tail, and the 1x/2x output and F/E mappings remain unchanged. The material face, perimeter, grain and independent hover/focus cues remain unchanged. The existing Pressed endpoint retains its 0.45 shadow multiplier and concave face response; its shadow therefore scales from the revised light base. Input ownership, endpoint selection, current admission and resource lifetime remain unchanged. The V3 fractional-scale admission is governed by the 2026-11-23 extension above.
 
 This correction neither changes the framework's Standard material default nor adds a public material/shadow API or a density/caption-specific recipe. Visual acceptance requires actual output at the relevant size, theme, scale and interaction state; implementation and passing tests alone do not establish that acceptance.

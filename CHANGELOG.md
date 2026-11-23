@@ -4,6 +4,9 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Windows HiDPI Button material** — Keep Showcase's selected SdfV3 image material at fractional effective target scales, preserving exact 1x/2x profiles and V1/V2 limits. Headless GPU validation covers 125%, 150%, and 175%; physical Windows display verification remains open.
+- **SpinBox borders** — Give the embedded numeric field sole ownership of its two interior seams, retaining the side buttons' exterior borders and all numeric editing behavior.
+
 - **Windows DX12 build** — Align `gpu-allocator` 0.28.0 and the vendored `wgpu-hal` 30.0.2 on `windows` 0.62.0, eliminating the conflicting `ID3D12Device` types. The Windows-target Showcase `cargo check` passed; native GUI execution remains separately unverified.
 
 - **Web App navigation** — Project public routes from the existing navigation host to native browser history. Trusted Back and Forward traverse the committed route trail under the application's guard.

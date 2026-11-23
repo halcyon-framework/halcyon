@@ -21,9 +21,39 @@ fn texts(nodes: &[SceneNode]) -> Vec<TextNode> {
         .collect()
 }
 
+fn spin_border_geometry(
+    nodes: &[SceneNode],
+    edges: &mut Vec<crate::core::scene::RectNode>,
+    closed: &mut usize,
+) {
+    for node in nodes {
+        match node {
+            SceneNode::Rect(rect) if rect.z_index == 3 => edges.push(rect.clone()),
+            SceneNode::BorderRect(border) if border.z_index == 3 => *closed += 1,
+            SceneNode::RetainedFragment(fragment) => {
+                spin_border_geometry(&fragment.children, edges, closed)
+            }
+            SceneNode::Clip(clip) => spin_border_geometry(&clip.children, edges, closed),
+            SceneNode::Scroll(scroll) => spin_border_geometry(&scroll.children, edges, closed),
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
-    for (dark, scale) in [(false, 1.0), (false, 2.0), (true, 1.0), (true, 2.0)] {
+    for (dark, scale) in [
+        (false, 1.0),
+        (false, 1.25),
+        (false, 1.5),
+        (false, 1.75),
+        (false, 2.0),
+        (true, 1.0),
+        (true, 1.25),
+        (true, 1.5),
+        (true, 1.75),
+        (true, 2.0),
+    ] {
         let theme = if dark { Theme::dark() } else { Theme::light() };
         assert_eq!(theme.typography.font_size, 13.0);
         assert_eq!(theme.typography.input_font_size, 14.0);
@@ -131,6 +161,29 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             false,
         );
         assert!(frame.scene_built);
+        // The shared TextField owns each interior seam. Only the six
+        // horizontal/exterior button frame segments remain at layer 3.
+        let spin_fragment = harness.local_fragment(tree.node(spin).unwrap().id).unwrap();
+        let mut edges = Vec::new();
+        let mut closed = 0;
+        spin_border_geometry(&spin_fragment, &mut edges, &mut closed);
+        assert_eq!(
+            closed, 0,
+            "adjacent closed button borders double the input seams"
+        );
+        assert_eq!(
+            edges.len(),
+            6,
+            "two top, two bottom and two exterior edge segments"
+        );
+        let one_px = 1.0 / scale;
+        for edge in edges {
+            assert!(
+                (edge.rect.height - one_px).abs() < 0.001
+                    || (edge.rect.width - one_px).abs() < 0.001,
+                "button frame segments must remain one physical pixel wide",
+            );
+        }
         let local = |harness: &RetainedSceneTestHarness, tree: &WidgetTree, node| {
             texts(&harness.local_fragment(tree.node(node).unwrap().id).unwrap())
         };
@@ -480,7 +533,10 @@ fn export_compact_input_scene(
     let path = directory.join(format!("{name}.ppm"));
     let mut file = std::fs::File::create(&path).unwrap();
     write!(file, "P6\n{width} {height}\n255\n").unwrap();
-    let mapped = buffer.slice(..).get_mapped_range().expect("mapped readback range");
+    let mapped = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("mapped readback range");
     for row in mapped.chunks_exact(stride as usize).take(height as usize) {
         for pixel in row[..(width * 4) as usize].chunks_exact(4) {
             let rgb = match gpu.format {
