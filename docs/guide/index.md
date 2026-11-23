@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-index
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: eec0b3045b653195d3b9d43c761d2b3170fe8dc9
+halcyon-revision: 0a633294d43dbc8ccc9df9c7bda3baf1dc600357
 verified-at: 2026-11-22
 governing-specs:
   - SPEC-HAL-002
@@ -51,6 +51,8 @@ architecture and never silently resolves contradictions.
 
 ## Reading Paths By Task
 
+- **Find common answers:** [FAQ](faq.md) covers getting started,
+  architecture, participation, licensing status, and project status.
 - **Build a first application:** [Getting started](getting-started.md) gives
   both the source-root commands and a complete separate Cargo application.
   The widget catalog and example inventory retain the historical pins below.
@@ -69,20 +71,22 @@ architecture and never silently resolves contradictions.
 - **Audit documentation truth:** `audits/implementation-status.md` →
   `audits/contradictions.md` → `audits/legacy-claim-accounting.md`.
 
-The index and Getting Started were refreshed for Halcyon 0.268.2-beta on
-2026-11-22. The other rows record freshness at their own historical
-verification. The 2026-07-24 review used `b3be05fc`, and the two
-market-detail-adjacent guides recorded four uncommitted files in their
-provenance. Those historical pins require reverification before the guides
-can support current implementation claims.
+The index navigation and FAQ were checked for Halcyon 0.270.2-beta on
+2026-11-22. Getting Started retains its verified 0.268.2-beta source pin.
+The other rows record freshness at their own historical verification.
+The 2026-07-24 review used `b3be05fc`, and the two market-detail-adjacent
+guides recorded four uncommitted files in their provenance. Those
+historical pins require reverification before supporting current
+implementation claims; updating this index does not reverify their content.
 
 ## Document Registry
 
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| `index.md` | first-class | current | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| `index.md` | first-class | current | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
 | `getting-started.md` | first-class | current | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` | 2026-11-22 | SPEC-HAL-002/011/018/309/398/400 | First native and Web application with a separate Cargo root |
+| `faq.md` | first-class | current | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309 | Common questions, founder and AI workflow, participation, licensing status, and verification boundaries |
 | `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
 | `rendering-and-compositor.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
 | `layout-scrolling-and-geometry.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |
@@ -102,7 +106,14 @@ can support current implementation claims.
 | `audits/contradictions.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Contradiction register C1-C14 |
 | `audits/legacy-claim-accounting.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Per-claim §10 accounting of all four legacy documents |
 | `audits/conformance-census.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-25 | SPEC-HAL-002, SPEC-HAL-309 | Conformance-census methodology, evidence map, classification coverage, unknowns, owner dispositions |
+| `audits/spec-hal-355-conformance.md` | audit | stale | Candidate based on `7985f1ddb945108248d17c32efb4268bc4684a4d` | 2026-08-23 | SPEC-HAL-355, SPEC-HAL-295A, SPEC-PM-007 | Historical candidate and backend conformance record |
+| `audits/spec-hal-362-macos-conformance.md` | audit | stale | Not recorded in document metadata | Not recorded in document metadata | SPEC-HAL-362 | Historical macOS capture and admission record; current conformance unverified |
 | `drafts/readme.md` | draft | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Draft-area rules (drafts are never canonical reading) |
+
+The two historical conformance audit rows provide navigation to existing
+records. HAL-355 identifies a candidate base; HAL-362 does not declare a
+document verification revision or date. These entries do not establish
+current implementation or backend conformance.
 
 ## Governing SPECs Of The Documentation System
 

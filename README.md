@@ -24,3 +24,16 @@ guide includes the exact pins and patches.
 - [Documentation index](docs/guide/index.md)
 - [Web Showcase](examples/web_showcase/README.md)
 - [Web Touch Input](examples/web_touch_input/README.md)
+
+## Participation
+
+Halcyon is developed and maintained by its founder, with extensive AI
+assistance. Architectural decisions and responsibility for the official
+implementation remain with the founder.
+
+Bug reports, reproducible examples, technical questions, criticism, and
+proposals are welcome through Issues. External pull requests are not
+accepted, and there is no scheduled date for changing this policy.
+
+Read the [FAQ](docs/guide/faq.md) for the development model, participation
+rules, licensing status, and verified project boundaries.
