@@ -328,7 +328,9 @@ impl Canvas {
                 let primary_clipboard = (event.meta_key() || event.ctrl_key())
                     && !event.alt_key()
                     && !event.shift_key()
-                    && (character.eq_ignore_ascii_case("v") || character.eq_ignore_ascii_case("c"));
+                    && (character.eq_ignore_ascii_case("v")
+                        || character.eq_ignore_ascii_case("c")
+                        || character.eq_ignore_ascii_case("x"));
                 if prevent_default.get() && !primary_clipboard {
                     event.prevent_default();
                 }

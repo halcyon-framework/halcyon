@@ -30,7 +30,7 @@ pub(crate) enum AppLoopEvent {
     #[cfg(target_arch = "wasm32")]
     BrowserChoiceGeometry(winit::window::WindowId),
     #[cfg(target_arch = "wasm32")]
-    Copy {
+    ClipboardWrite {
         window: winit::window::WindowId,
         text: crate::platform::web::BrowserTextBridge,
         from_proxy: bool,

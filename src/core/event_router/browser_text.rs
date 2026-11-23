@@ -46,6 +46,7 @@ pub(crate) enum BrowserTextAction {
         end: usize,
         text: String,
     },
+    Cut,
     Composition(ImeEvent),
 }
 
@@ -472,7 +473,7 @@ impl BrowserTextTarget {
         node.widget
             .as_any()
             .downcast_ref::<TextField>()?
-            .browser_copy_selection()
+            .browser_clipboard_selection(false)
     }
 
     pub(crate) fn current_projection(
@@ -487,6 +488,43 @@ impl BrowserTextTarget {
 }
 
 impl EventRouter {
+    pub(crate) fn route_browser_cut(
+        &mut self,
+        tree: &mut WidgetTree,
+        domains: &mut InteractionDomains,
+        window: WindowId,
+        root: NodeId,
+        proxy_session: Option<&BrowserTextSession>,
+        text_engine: &mut dyn TextEngine,
+        transfer: impl FnOnce(&str) -> bool,
+    ) -> bool {
+        let Some((target, before)) = BrowserTextTarget::qualify(tree, domains, window, root) else {
+            return false;
+        };
+        if proxy_session.is_some_and(|session| {
+            session.target != target || !session.source().matches_projection(&before)
+        }) {
+            return false;
+        }
+        let Some(selection) = tree
+            .find_by_id(target.owner())
+            .and_then(|id| tree.node(id))
+            .and_then(|node| node.widget.as_any().downcast_ref::<TextField>())
+            .and_then(|field| field.browser_clipboard_selection(true))
+        else {
+            return false;
+        };
+        if !transfer(selection) {
+            return false;
+        }
+        // The ordinary browser edit route requalifies the exact mount, focus
+        // epoch, revision and selection before dispatching the one Cut.
+        self.route_browser_text(
+            tree, domains, root, &target, &before, &BrowserTextAction::Cut, text_engine,
+        )
+        .is_some_and(|after| after.revision != before.revision)
+    }
+
     pub(crate) fn take_touch_keyboard_activation(
         &mut self,
     ) -> Option<(crate::core::event::QualifiedTouchMotion, TreeWidgetId)> {

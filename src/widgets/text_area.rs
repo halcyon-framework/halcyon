@@ -536,6 +536,7 @@ impl TextArea {
             return false;
         }
         match action {
+            BrowserTextAction::Cut => false,
             BrowserTextAction::Composition(ime) => {
                 self.handle_event(cx, &Event::Ime(ime), EventPhase::Target)
             }

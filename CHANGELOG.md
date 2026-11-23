@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Browser TextField clipboard** — Copy and Cut export the focused editor's selection through the trusted browser clipboard event. Cut deletes the selection only after the transfer succeeds and records one undo step.
+
 - **Grouped ComboBox scrolling (HAL-401)** — Keep the current group name and real option count visible beneath the scrollable rows. Strengthen heading contrast and dividers.
 
 - **Grouped ComboBox popup (HAL-401)** — Give headings neutral bands, smaller titles and one-pixel section dividers. Indent grouped option labels and fit whole rows within the viewport.

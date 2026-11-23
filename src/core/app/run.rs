@@ -530,7 +530,7 @@ impl App {
                         window.request_redraw();
                         return;
                     }
-                    AppLoopEvent::Copy { window: origin, text, from_proxy, event } => {
+                    AppLoopEvent::ClipboardWrite { window: origin, text, from_proxy, event } => {
                         use crate::core::event_router::browser_text::BrowserTextTarget;
                         if origin != window.id() || app_root.context.exit_requested() {
                             return;
@@ -550,7 +550,7 @@ impl App {
                             || pending_platform_density.is_some();
                         cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
                         let mut default_cursor_event = false;
-                        let drained = AppInputDelivery {
+                        let mut delivery = AppInputDelivery {
                             app_root: &mut app_root,
                             widget_tree: &mut widget_tree,
                             event_router: &mut event_router,
@@ -565,10 +565,51 @@ impl App {
                             viewport: compositor.viewport(),
                             browser: &mut browser,
                             browser_text: Some(&text),
-                        }.drain_browser_input(
+                        };
+                        let drained = delivery.drain_browser_input(
                             &mut fused_events, &mut deferred_scale_input,
                             geometry_pending, &mut default_cursor_event,
                         );
+                        let proxy_session = delivery.browser.session.as_ref().filter(|_| from_proxy);
+                        if drained == AppInputDrain::Drained
+                            && proxy_source.as_ref().is_none_or(|source| {
+                                proxy_session.is_some_and(|session| session.owns_source(source))
+                            })
+                            && text.owns_clipboard_write_event(&event, from_proxy)
+                            && let Some(root) = delivery.app_root.browser_paste_root()
+                        {
+                            let write_selection = |selection: &str| {
+                                if data.set_data("text/plain", selection).is_err()
+                                    || !data.get_data("text/plain").is_ok_and(|staged| staged == selection)
+                                    || !text.owns_clipboard_write_event(&event, from_proxy)
+                                {
+                                    return false;
+                                }
+                                event.prevent_default();
+                                event.default_prevented()
+                            };
+                            if event.type_() == "cut" {
+                                if delivery.event_router.route_browser_cut(
+                                    delivery.widget_tree,
+                                    delivery.interaction_domains,
+                                    WindowId::PRIMARY,
+                                    root,
+                                    proxy_session,
+                                    delivery.text_engine,
+                                    write_selection,
+                                ) {
+                                    delivery.refresh_browser_projection();
+                                }
+                            } else if let Some(selection) = BrowserTextTarget::copy_selection(
+                                delivery.widget_tree,
+                                delivery.interaction_domains,
+                                WindowId::PRIMARY,
+                                root,
+                                proxy_session,
+                            ) {
+                                write_selection(selection);
+                            }
+                        }
                         apply_window_cursor(
                             window.as_ref(), &mut event_router, default_cursor_event,
                             EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
@@ -576,25 +617,6 @@ impl App {
                         pending_render = true;
                         ticker.notify_reason(FrameReason::Input);
                         window.request_redraw();
-                        let proxy_session = browser.session.as_ref().filter(|_| from_proxy);
-                        if drained == AppInputDrain::Drained
-                            && proxy_source.as_ref().is_none_or(|source| {
-                                proxy_session.is_some_and(|session| session.owns_source(source))
-                            })
-                            && text.owns_copy_event(&event, from_proxy)
-                            && let Some(root) = app_root.browser_paste_root()
-                            && let Some(selection) = BrowserTextTarget::copy_selection(
-                                &widget_tree,
-                                &interaction_domains,
-                                WindowId::PRIMARY,
-                                root,
-                                proxy_session,
-                            )
-                            && data.set_data("text/plain", selection).is_ok()
-                            && data.get_data("text/plain").is_ok_and(|staged| staged == selection)
-                        {
-                            event.prevent_default();
-                        }
                         return;
                     }
                     AppLoopEvent::Paste { window: origin, event } => {

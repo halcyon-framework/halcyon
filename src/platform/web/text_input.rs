@@ -55,7 +55,7 @@ struct Proxy {
     element: HtmlElement,
     kind: BrowserTextKind,
     projected_selection: Cell<(u32, u32)>,
-    refused_copy_cursor: Cell<Option<u32>>,
+    refused_clipboard_cursor: Cell<Option<u32>>,
     _listeners: Vec<Listener>,
 }
 
@@ -109,7 +109,7 @@ impl Proxy {
 
     fn project(&self, projection: &BrowserTextProjection) {
         self.projected_selection.set(projection.selection);
-        self.refused_copy_cursor.set(None);
+        self.refused_clipboard_cursor.set(None);
         let changed = self.value().as_deref() != Some(projection.value.as_str());
         if changed {
             if let Some(input) = self.element.dyn_ref::<web_sys::HtmlInputElement>() {
@@ -123,19 +123,19 @@ impl Proxy {
         }
     }
 
-    fn omit_default_copy(&self) {
-        // A declined copy leaves the event uncanceled. Clear only the proxy's
+    fn omit_default_clipboard_write(&self) {
+        // A declined transfer leaves the event uncanceled. Clear only the proxy's
         // selectable range so the browser cannot export its transport text.
         if let Some((anchor, head)) = self.selection()
             && anchor != head
             && self.set_selection((head, head))
         {
-            self.refused_copy_cursor.set(Some(head));
+            self.refused_clipboard_cursor.set(Some(head));
         }
     }
 
-    fn restore_after_refused_copy(&self) -> bool {
-        let Some(cursor) = self.refused_copy_cursor.take() else {
+    fn restore_after_refused_clipboard_write(&self) -> bool {
+        let Some(cursor) = self.refused_clipboard_cursor.take() else {
             return false;
         };
         if self.selection() != Some((cursor, cursor)) {
@@ -212,17 +212,19 @@ impl BrowserTextBridge {
             }
         })?;
         state.listeners.borrow_mut().push(touch);
-        let weak = Rc::downgrade(&state);
-        state.listeners.borrow_mut().push(Listener::install(
-            state.canvas.as_ref(),
-            "copy",
-            false,
-            move |event| {
-                if let Some(state) = weak.upgrade() {
-                    BrowserTextBridge(state).copy_event(&event, false);
-                }
-            },
-        )?);
+        for kind in ["copy", "cut"] {
+            let weak = Rc::downgrade(&state);
+            state.listeners.borrow_mut().push(Listener::install(
+                state.canvas.as_ref(),
+                kind,
+                false,
+                move |event| {
+                    if let Some(state) = weak.upgrade() {
+                        BrowserTextBridge(state).clipboard_write_event(&event, false);
+                    }
+                },
+            )?);
+        }
         if let Some(viewport) = state
             .canvas
             .owner_document()
@@ -283,12 +285,12 @@ impl BrowserTextBridge {
         }
     }
 
-    fn copy_event(&self, event: &Event, from_proxy: bool) {
+    fn clipboard_write_event(&self, event: &Event, from_proxy: bool) {
         let Some(event) = event.dyn_ref::<web_sys::ClipboardEvent>() else {
             return;
         };
-        if self.owns_copy_event(event, from_proxy) {
-            self.dispatch(AppLoopEvent::Copy {
+        if self.owns_clipboard_write_event(event, from_proxy) {
+            self.dispatch(AppLoopEvent::ClipboardWrite {
                 window: self.0.window,
                 text: self.clone(),
                 from_proxy,
@@ -297,7 +299,9 @@ impl BrowserTextBridge {
         }
     }
 
-    pub(crate) fn owns_copy_event(&self, event: &web_sys::ClipboardEvent, from_proxy: bool) -> bool {
+    pub(crate) fn owns_clipboard_write_event(
+        &self, event: &web_sys::ClipboardEvent, from_proxy: bool,
+    ) -> bool {
         let proxy = self.0.proxy.borrow();
         let target: &HtmlElement = if from_proxy {
             let Some(proxy) = proxy.as_ref() else {
@@ -473,7 +477,7 @@ impl BrowserTextBridge {
             element,
             kind,
             projected_selection: Cell::new((0, 0)),
-            refused_copy_cursor: Cell::new(None),
+            refused_clipboard_cursor: Cell::new(None),
             _listeners: listeners,
         })
     }
@@ -482,17 +486,17 @@ impl BrowserTextBridge {
         if self.0.projecting.get() || !event.is_trusted() {
             return;
         }
-        if name == "copy" {
+        if matches!(name, "copy" | "cut") {
             let target = self.0.proxy.borrow().as_ref().map(|proxy| proxy.element.clone());
             if let Some(target) = target
                 && event.target().as_ref() == Some(target.as_ref())
             {
-                self.copy_event(&event, true);
+                self.clipboard_write_event(&event, true);
                 if !event.default_prevented()
                     && let Some(proxy) = self.0.proxy.borrow().as_ref()
                     && proxy.element == target
                 {
-                    proxy.omit_default_copy();
+                    proxy.omit_default_clipboard_write();
                 }
             }
             return;
@@ -507,7 +511,7 @@ impl BrowserTextBridge {
             }
             // setSelectionRange queues a select event. Restore the last
             // engine projection without feeding the temporary gap to App.
-            if name != "blur" && proxy.restore_after_refused_copy() && name == "select" {
+            if name != "blur" && proxy.restore_after_refused_clipboard_write() && name == "select" {
                 return;
             }
             match name {
@@ -563,11 +567,13 @@ impl BrowserTextBridge {
                     let Some((raw, shortcut_text)) = physical_key(key, name == "keydown") else {
                         return;
                     };
+                    let character = key.key();
                     let clipboard_shortcut = (key.ctrl_key() || key.meta_key())
-                        && (key.key().eq_ignore_ascii_case("v")
+                        && (character.eq_ignore_ascii_case("v")
                             || (!key.alt_key()
                                 && !key.shift_key()
-                                && key.key().eq_ignore_ascii_case("c")));
+                                && (character.eq_ignore_ascii_case("c")
+                                    || character.eq_ignore_ascii_case("x"))));
                     if !clipboard_shortcut {
                         event.prevent_default();
                     }
@@ -594,11 +600,6 @@ impl BrowserTextBridge {
                             None,
                         );
                     }
-                    return;
-                }
-                "cut" => {
-                    // The proxy cannot perform a document cut.
-                    event.prevent_default();
                     return;
                 }
                 "blur" => BrowserTextReport::Blur,

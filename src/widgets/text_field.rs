@@ -3506,13 +3506,14 @@ impl TextField {
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
-    pub(crate) fn browser_copy_selection(&self) -> Option<&str> {
+    pub(crate) fn browser_clipboard_selection(&self, cut: bool) -> Option<&str> {
         let policy = TextEditPolicy {
             enabled: self.config.is_enabled,
             read_only: self.config.is_read_only,
         };
         if self.config.is_password
-            || crate::core::text_edit_policy::decide_text_edit_operation(&policy, || false)
+            || (cut && self.state.is_composing())
+            || crate::core::text_edit_policy::decide_text_edit_operation(&policy, || cut)
                 != PolicyDecision::Allow
         {
             return None;
@@ -3532,6 +3533,15 @@ impl TextField {
             return false;
         }
         match action {
+            BrowserTextAction::Cut => {
+                if self.browser_clipboard_selection(true).is_none() {
+                    return false;
+                }
+                let range = (!self.smooth_caret.snap && self.range_destination().is_some())
+                    .then_some(CaretRangeKind::SelectionDelete);
+                self.apply_cut(cx, range);
+                true
+            }
             BrowserTextAction::Composition(ime) => {
                 if let ImeEvent::Commit { text } = &ime
                     && self.input_filter.as_ref().is_some_and(|filter| {
@@ -3651,6 +3661,37 @@ impl TextField {
         } else {
             Err(BrowserPasteRefusal::ContentRejected)
         }
+    }
+
+    /// Complete the Cut after the clipboard transport has accepted the selection.
+    fn apply_cut(&mut self, cx: &mut EventContext, range_event: Option<CaretRangeKind>) {
+        let before = self.capture_snapshot();
+        let timestamp = cx.frame_time_ms();
+        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read.
+        if self.layout_dirty.get() {
+            self.rebuild_layout_cache_now(cx.text_engine());
+        }
+        let range_origin = range_event.and_then(|_| self.range_destination());
+        let boundaries = self.state.layout_cache.boundaries();
+        delegate::perform_cut(
+            self.state.document.content_mut(),
+            &mut self.state.selection,
+            &mut self.state.cursor,
+            boundaries,
+        );
+        self.state.document.mark_modified();
+        self.layout_dirty.set(true);
+        self.state.layout_cache.mark_stale();
+        self.rebuild_layout_cache_now(cx.text_engine());
+        if let Some(kind) = range_event {
+            self.record_range_boundary(&before, range_origin, kind, cx.text_engine());
+        } else {
+            self.snap_smooth_caret();
+        }
+        self.record_edit(before, EditKind::Cut, timestamp);
+        cx.invalidate_layout();
+        self.reset_caret_blink(cx);
+        self.fire_on_change();
     }
 
     /// Shared native/browser Paste transaction. Transport never owns editing/history.
@@ -5250,38 +5291,7 @@ impl Widget for TextField {
                     };
 
                     if transferred && selected_text.is_some() {
-                        let before = self.capture_snapshot();
-                        let timestamp = cx.frame_time_ms();
-                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
-                        if self.layout_dirty.get() {
-                            self.rebuild_layout_cache_now(cx.text_engine());
-                        }
-                        let range_origin = range_event.and_then(|_| self.range_destination());
-                        let boundaries = self.state.layout_cache.boundaries();
-                        delegate::perform_cut(
-                            self.state.document.content_mut(),
-                            &mut self.state.selection,
-                            &mut self.state.cursor,
-                            boundaries,
-                        );
-                        self.state.document.mark_modified();
-                        self.layout_dirty.set(true);
-                        self.state.layout_cache.mark_stale();
-                        self.rebuild_layout_cache_now(cx.text_engine());
-                        if let Some(kind) = range_event {
-                            self.record_range_boundary(
-                                &before,
-                                range_origin,
-                                kind,
-                                cx.text_engine(),
-                            );
-                        } else {
-                            self.snap_smooth_caret();
-                        }
-                        self.record_edit(before, EditKind::Cut, timestamp);
-                        cx.invalidate_layout();
-                        self.reset_caret_blink(cx);
-                        self.fire_on_change();
+                        self.apply_cut(cx, range_event);
                     }
                     return true;
                 }
@@ -8809,6 +8819,135 @@ mod smooth_caret_tests {
             assert!(!f.field().state.undo_history.can_undo());
             assert_eq!(changes.get(), 0);
         }
+    }
+
+    #[test]
+    fn browser_cut_transfers_the_exact_selection_and_records_one_undoable_edit() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let selected = "λ e\u{301} 👩🏽‍🚀 ".repeat(18);
+        let original = format!("a{selected}z");
+        let changes = Rc::new(Cell::new(0));
+        let observed = changes.clone();
+        let mut field = TextField::new().with_text(&original);
+        field.set_on_change(move |_| observed.set(observed.get() + 1));
+        let mut f = Fixture::with_field(field);
+        let extend = Modifiers { shift: true, ..Modifiers::default() };
+        f.key(KeyCode::Home, Modifiers::default());
+        f.key(KeyCode::Right, Modifiers::default());
+        f.key(KeyCode::End, extend);
+        f.key(KeyCode::Left, extend);
+        let before = f.field().capture_snapshot();
+        assert_eq!((before.selection_anchor, before.selection_head), (1, original.len() - 1));
+
+        let cut = |f: &mut Fixture, accept| {
+            f.router.route_browser_cut(
+                &mut f.tree, &mut f.domains, WindowId::PRIMARY, f.root, None, &mut f.text,
+                |text| {
+                    assert_eq!(text, selected);
+                    accept
+                },
+            )
+        };
+        assert!(!cut(&mut f, false));
+        assert_eq!(f.field().text(), original);
+        assert_eq!(f.field().state.cursor.pos, before.cursor_pos);
+        assert_eq!(f.field().state.selection.head, before.selection_head);
+        assert!(!f.field().state.undo_history.can_undo());
+        assert_eq!(changes.get(), 0);
+
+        assert!(cut(&mut f, true));
+        assert_eq!(f.field().text(), "az");
+        assert_eq!(f.field().state.cursor.pos, 1);
+        assert!(!f.field().has_active_selection());
+        assert_eq!(changes.get(), 1);
+        assert!(!cut(&mut f, true), "a collapsed selection cannot transfer or delete");
+        assert_eq!(changes.get(), 1);
+        f.tick(0.250);
+        assert_eq!(f.field().state.scroll_x, 0.0);
+
+        let command = Modifiers {
+            meta: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            ..Modifiers::default()
+        };
+        for redo in [false, true] {
+            f.route(FusedInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: f.time,
+                text: "z".into(),
+                modifiers: Modifiers { shift: redo, ..command },
+            });
+            if redo {
+                assert_eq!(f.field().text(), "az");
+                assert_eq!(f.field().state.cursor.pos, 1);
+                assert!(!f.field().has_active_selection());
+                assert_eq!(changes.get(), 3);
+            } else {
+                assert_eq!(f.field().text(), original);
+                let state = f.field().capture_snapshot();
+                assert_eq!(state.cursor_pos, before.cursor_pos);
+                assert_eq!(state.selection_anchor, before.selection_anchor);
+                assert_eq!(state.selection_head, before.selection_head);
+                assert!(!f.field().state.undo_history.can_undo());
+                assert_eq!(changes.get(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn browser_cut_refuses_stale_proxy_and_protected_editor_state_before_transfer() {
+        use crate::core::event_router::browser_text::{
+            BrowserTextAction, BrowserTextSession, BrowserTextTarget,
+        };
+
+        let mut f = Fixture::with_field(TextField::new().with_text("email λ"));
+        f.key(KeyCode::Home, Modifiers::default());
+        let extend = Modifiers { shift: true, ..Modifiers::default() };
+        f.key(KeyCode::End, extend);
+        let (target, before) =
+            BrowserTextTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).unwrap();
+        let stale = BrowserTextSession::new(target, before);
+        let refuse = |f: &mut Fixture, proxy| {
+            assert!(!f.router.route_browser_cut(
+                &mut f.tree, &mut f.domains, WindowId::PRIMARY, f.root, proxy, &mut f.text,
+                |_| panic!("refused Cut must never stage clipboard data"),
+            ));
+            assert_eq!(f.field().text(), "email λ");
+            assert!(!f.field().state.undo_history.can_undo());
+        };
+
+        f.key(KeyCode::Left, extend);
+        refuse(&mut f, Some(&stale));
+        f.field_mut().set_password(true);
+        refuse(&mut f, None);
+        f.field_mut().set_password(false);
+        f.field_mut().apply_availability_policy(true, true);
+        refuse(&mut f, None);
+        f.field_mut().apply_availability_policy(true, false);
+
+        let (target, before) =
+            BrowserTextTarget::qualify(&f.tree, &f.domains, WindowId::PRIMARY, f.root).unwrap();
+        let active = f.router.route_browser_text(
+            &mut f.tree, &mut f.domains, f.root, &target, &before,
+            &BrowserTextAction::Composition(ImeEvent::PreEdit {
+                text: "preedit".into(),
+                cursor: None,
+            }),
+            &mut f.text,
+        ).unwrap();
+        assert!(active.composing);
+        refuse(&mut f, None);
+        let canceled = f.router.route_browser_text(
+            &mut f.tree, &mut f.domains, f.root, &target, &active,
+            &BrowserTextAction::Composition(ImeEvent::Cancel),
+            &mut f.text,
+        ).unwrap();
+        assert!(!canceled.composing);
+        refuse(&mut f, Some(&stale));
+        f.domains.set_active_window(None);
+        refuse(&mut f, None);
     }
 
     #[test]
