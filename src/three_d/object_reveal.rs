@@ -513,6 +513,7 @@ const _: [(); 120] = [(); std::mem::offset_of!(Object128Reveal, span_axis)];
 const _: [(); 124] = [(); std::mem::offset_of!(Object128Reveal, axis)];
 
 impl Object128Reveal {
+    #[cfg(test)]
     pub(crate) fn checked(
         original: ObjectBlockBytes,
         progress: f32,

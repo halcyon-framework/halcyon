@@ -1403,6 +1403,7 @@ impl CellMechanicsSubstrate {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn composite_choice_ready(&self, key: CompositeChoiceRoleKey) -> bool {
         self.always_mounted_combo_box_editors
             .get(&key)

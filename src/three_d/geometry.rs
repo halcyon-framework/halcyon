@@ -300,6 +300,7 @@ fn pbr_unit(v: [f64; 3]) -> Option<[f64; 3]> {
 }
 
 impl PbrGeometrySource3D {
+    #[cfg(test)]
     pub(crate) fn try_new(
         vertices: Vec<PbrVertexSource3D>,
         indices: GeometryIndices,
@@ -1653,6 +1654,7 @@ impl PbrGeometrySource3D {
     pub(crate) fn certified_input(&self) -> Option<&PbrCertifiedInput3D> {
         self.certified.as_ref().map(|c| &c.input)
     }
+    #[cfg(test)]
     pub(crate) fn certified_frames(&self) -> Option<&[PbrCheckedFrame3D]> {
         self.certified.as_ref().map(|c| c.frames.as_ref())
     }

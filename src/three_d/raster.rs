@@ -3868,6 +3868,7 @@ pub(crate) fn prepare_material_scene_with_capacity(
     Ok(prepared)
 }
 
+#[cfg(test)]
 pub(crate) fn prepare_material_scene(
     context: &Context3D,
     source: Arc<super::pbr::MaterialSceneSource3D>,
