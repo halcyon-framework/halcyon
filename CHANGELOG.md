@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Windows DX12 build** — Align `gpu-allocator` 0.28.0 and the vendored `wgpu-hal` 30.0.2 on `windows` 0.62.0, eliminating the conflicting `ID3D12Device` types. The Windows-target Showcase `cargo check` passed; native GUI execution remains separately unverified.
+
 - **Web App navigation** — Project public routes from the existing navigation host to native browser history. Trusted Back and Forward traverse the committed route trail under the application's guard.
 
 - **Browser TextField clipboard** — Copy and Cut export the focused editor's selection through the trusted browser clipboard event. Cut deletes the selection only after the transfer succeeds and records one undo step.

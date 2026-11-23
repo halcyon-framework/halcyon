@@ -516,7 +516,7 @@ version = "0.1"
 optional = true
 
 [target."cfg(windows)".dependencies.windows]
-version = "0.62"
+version = "=0.62.0"
 optional = true
 default-features = false
 
