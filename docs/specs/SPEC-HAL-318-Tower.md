@@ -15,8 +15,8 @@
 
 Tower is Halcyon's built-in agent orchestration module. It
 bridges a running Halcyon application to a local LLM, enabling
-autonomous UI exploration, testing, and reporting — supervised
-by an external architect (Claude/Daedalus) via MCP.
+autonomous UI exploration, testing, and reporting under an external
+MCP client's supervision.
 
 Tower is a system module, not an example. Any Halcyon app
 can spawn Tower as part of its runtime configuration.
@@ -25,37 +25,20 @@ can spawn Tower as part of its runtime configuration.
 
 # 2. Architecture
 
+```mermaid
+flowchart TD
+    Client["External MCP client"] -->|"Objectives · stdio / SSE"| Objectives
+    Reports -->|"Reports · stdio / SSE"| Client
+    subgraph Tower["Tower"]
+        Objectives["Objective Manager"] --> Orchestrator["LLM Orchestrator"]
+        Orchestrator --> Reports["Report Collector"]
+    end
+    Orchestrator <--> Model["Local model server · port 1234"]
+    Orchestrator <--> App["Halcyon application · port 9317"]
 ```
-┌──────────────────────────────────────────┐
-│  Claude / Daedalus (MCP client)          │
-│  Issues objectives, reads reports        │
-└─────────────┬────────────────────────────┘
-              │ MCP (stdio / SSE)
-┌─────────────▼────────────────────────────┐
-│  Tower (system module)                  │
-│                                          │
-│  ┌─────────────┐  ┌──────────────────┐   │
-│  │ Objective    │  │ Report           │   │
-│  │ Manager      │  │ Collector        │   │
-│  └──────┬──────┘  └──────▲───────────┘   │
-│         │                │               │
-│  ┌──────▼──────────────────────────┐     │
-│  │ LLM Orchestrator                │     │
-│  │  - prompt construction          │     │
-│  │  - JSON validation / retry      │     │
-│  │  - context management           │     │
-│  │  - model routing                │     │
-│  │  - idle poke                    │     │
-│  └──────┬──────────▲───────────────┘     │
-│         │          │                     │
-└─────────┼──────────┼─────────────────────┘
-          │          │
-    ┌─────▼──┐  ┌────┴─────┐
-    │ LM     │  │ Halcyon  │
-    │ Studio │  │ App      │
-    │ :1234  │  │ :9317    │
-    └────────┘  └──────────┘
-```
+
+The orchestrator owns prompt construction, JSON validation and retry,
+context management, model routing and idle work.
 
 ---
 
@@ -275,7 +258,7 @@ Send your next action."
 
 # 7. MCP Interface
 
-Tower exposes MCP tools for Claude/Daedalus:
+Tower exposes MCP tools for the supervising client:
 
 ```
 tower:status
@@ -393,7 +376,5 @@ idle poke.
 
 # 12. Naming
 
-**Tower** — named after Dee Dee from Dexter's Laboratory.
-The curious, tireless explorer who wanders into the lab,
-presses every button, and reports what exploded. Daedalus
-designs; Tower pokes.
+Tower explores the application, exercises its controls and reports failures.
+The supervising client supplies objectives and reviews the resulting evidence.

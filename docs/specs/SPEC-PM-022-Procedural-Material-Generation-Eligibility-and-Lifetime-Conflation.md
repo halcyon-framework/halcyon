@@ -47,10 +47,8 @@ generation admission from fresh eligibility for complete current K.
 Scoped unchanged-content reuse retains the original admitted generation,
 while authenticating current placement, visibility, attempt and registrar state.
 
-Evidence: [content/target packet](../proposals/button-sdf-content-target-eligibility-amendment-2026-10-28.md),
-sections Current truth and Measured evidence, lines 75–164. Its pinned baseline
-is `793d02a713c8cc6fd41a18ae68f09d12833a7c16`. Its passing observation command
-recorded the defect; it did not prove repair.
+Historical source-bound evidence at revision `793d02a713c8cc6fd41a18ae68f09d12833a7c16`
+recorded the missing-face defect, not a demonstrated repair.
 
 ### 1.2 Current placement cannot be inherited from original production
 
@@ -64,10 +62,9 @@ paint valid content at an old location. Fresh current eligibility must carry
 the corresponding current destination and UV mapping while retaining original
 generation admission unchanged.
 
-Evidence: [current-placement packet](../proposals/button-sdf-current-placement-eligibility-amendment-2026-10-28.md),
-Source basis and bounded finding, lines 37–45. This was an identified unsafe
-shortcut. No inspected receipt proves a separate stale-generation GPU-sampling
-incident; this record does not invent one.
+Historical source inspection identified reuse of the stale destination as an
+unsafe shortcut. No inspected receipt proves a separate stale-generation
+GPU-sampling incident; this record does not infer one.
 
 ### 1.3 Real face-size replacement under custody backpressure
 
@@ -83,8 +80,8 @@ explicit-request F-size replacement with target-local dependent-output Pending.
 A blocked replacement produces no fresh target scene; caption-only or stale
 material cannot be submitted as successful current replacement output.
 
-Evidence: [active-size packet](../proposals/button-sdf-active-size-replacement-amendment-2026-10-28.md),
-Verified cause and preserved boundaries, lines 54–56;
+Historical failure analysis established the capacity hold and its distinct
+writer-completion boundary; see
 [HAL-266A §4](SPEC-HAL-266A-Per-Target-Custom-Render-Preparation.md#4-boundary-ordering),
 lines 311–336. Initial optional activation and out-of-scope changes retain
 staged A/B admission.
@@ -102,7 +99,7 @@ ordering and submitted-pending state, not GPU completion. The adopted correction
 retains the same authenticated writer record through reservation, admission and
 retirement and requires independent writer, CPU and sampling settlement.
 
-Evidence: active-size packet, line 58;
+Evidence: the historical writer-completion audit, reinforced by
 [HAL-295A §3.3](SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md#33-publication-boundary),
 lines 200–240. The established defect is the missing retirement check.
 No corruption or device-loss event is inferred.

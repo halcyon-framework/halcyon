@@ -2,7 +2,7 @@
 
 ### *Phase 2 — Deterministic Row Expansion for EventLog*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft
 **Depends on:**
 

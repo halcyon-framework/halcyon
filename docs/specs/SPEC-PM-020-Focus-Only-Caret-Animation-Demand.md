@@ -1,6 +1,6 @@
 # SPEC-PM-020: Focus-Only Caret Animation Demand
 
-**Status:** Proposed pathology record pending Daedalus review  
+**Status:** Proposed pathology record pending independent technical review  
 **Date:** 2026-10-25  
 **Scope:** Confirmed standalone TextField and TextArea demand failures
 

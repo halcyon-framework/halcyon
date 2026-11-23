@@ -2,7 +2,7 @@
 
 ### *Preventing Draw Order Instability Across Clip Boundaries*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Post-Mortem + Permanent Rule
 **Severity:** P0 — Caused 2+ months of visible flicker in ListView
 **Applies to:** All widgets that paint at the same z_index across different clip states
@@ -74,7 +74,7 @@ higher effective order, regardless of whether they share the same clip state.
 Ordinary callers and primitives within one member require a strictly higher
 `z_layer`. The independently accepted SPEC-HAL-359 §2.5 closed ordinary-control
 scope additionally admits explicit member precedence over unchanged local Z.
-This 2026-10-08 delegated Daedalus qualification does not adopt 363/364, grant
+This 2026-10-08 delegated technical qualification does not adopt 363/364, grant
 equal-effective-key semantics, or change the failure history below.
 
 Relying on clip_hash ordering for visual layering is

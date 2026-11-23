@@ -1494,8 +1494,6 @@ pub struct WgpuRenderer {
     path_globals_bind_group: wgpu::BindGroup,
     path_clips_buffer: wgpu::Buffer,
     path_clips_bind_group: wgpu::BindGroup,
-    /// SPEC-R-004 Stage 13: Current capacity of path clips buffer (in ClipRectUniform count)
-    path_clips_capacity: u32,
     /// SPEC-HAL-081B: Number of per-target clip slots in the slab buffer.
     /// Each slot is `path_clips_slot_stride` bytes and contains one target's clips.
     path_clips_slab_capacity: u32,
@@ -2316,9 +2314,6 @@ impl WgpuRenderer {
             path_globals_bind_group,
             path_clips_buffer,
             path_clips_bind_group,
-            path_clips_capacity: (PATH_CLIPS_SLOT_SIZE
-                / std::mem::size_of::<ClipRectUniform>() as u64)
-                as u32,
             path_clips_slab_capacity: INITIAL_PATH_CLIPS_SLAB_CAPACITY,
             path_clips_slot_stride: PATH_CLIPS_SLOT_SIZE,
             mesh_cache: MeshCache::new(),

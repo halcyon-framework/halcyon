@@ -97,7 +97,7 @@ pub struct CompositorIdentity(u64);
 fn allocate_compositor_identity() -> CompositorIdentity {
     CompositorIdentity(
         NEXT_COMPOSITOR_IDENTITY
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .expect("compositor identity space exhausted"),

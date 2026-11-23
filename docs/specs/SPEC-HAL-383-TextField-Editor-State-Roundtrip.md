@@ -1,14 +1,14 @@
 # SPEC-HAL-383 - TextField Editor-State Handoff for Retained Screen Rebuild
 
 **Date:** 2026-11-12
-**Status:** S1A/S1B BLOCKED / NO CODE CHANGE; S1C READ-ONLY SUCCESS; S1D IMPLEMENTED and independently ACCEPTED for the section 9 source, public API and headless ownership/phase gates only. Physical macOS input, Solace Conversation/Work navigation and real model acceptance remain UNVERIFIED. Earlier constructor-time and Layout-time publication designs stay forbidden under SPEC-HAL-002/002A. No general editor service or extra frame phase is admitted.
-**Product authority:** JC's 2026-11-12 autonomous Conversation-first Solace objective, including expressly designated Halcyon Actual. **Architect, task author, independent reviewer:** Daedalus, Solace Primary. **Execution:** existing Halcyon Actual.
-**Governing:** Halcyon Constitution SPEC-HAL-002 and 002A, SPEC-HAL-052 editing positions, SPEC-HAL-101 TextField, SPEC-HAL-105 state unification, current Halcyon Screen lifecycle, Work Doctrine. No amendment to the Constitution is selected or required.
-**Consumer evidence:** Solace SPEC-SOL-033 G2, blocked at its native selection retention requirement by SOL-G2-NATIVE-CONVERSATION-ENTRY-033-S1. This is a verified prerequisite of its real user-facing result, not a framework feature invented for its own sake.
+**Status:** S1A/S1B BLOCKED / NO CODE CHANGE; S1C READ-ONLY SUCCESS; S1D IMPLEMENTED and independently ACCEPTED for the section 9 source, public API and headless ownership/phase gates only. Physical macOS input, application screen navigation and real backend acceptance remain UNVERIFIED. Earlier constructor-time and Layout-time publication designs stay forbidden under SPEC-HAL-002/002A. Sections 1-8 retain that historical design and investigation context; section 9 owns the accepted phase-qualified contract. No general editor service or extra frame phase is admitted.
+**Authority:** JC's 2026-11-12 direction to preserve native editor state across retained screen navigation and rebuild.
+**Governing:** Halcyon Constitution SPEC-HAL-002 and 002A, SPEC-HAL-052 editing positions, SPEC-HAL-101 TextField, SPEC-HAL-105 state unification and the existing Halcyon Screen lifecycle. No amendment to the Constitution is selected or required.
+**Originating requirement:** Preserve the exact native input selection across navigation. Framework proof and consumer native acceptance remain separate.
 
 ## 1. Specific observable obstacle and result
 
-A native Solace question input must preserve exact unsent UTF-8 text, cursor and directional selection when it opens a genuine Work Screen and returns. Halcyon ScreenStack retains the old Screen object, but AppRoot::rebuild_active_view removes the old WidgetTree subtree and constructs a new TextField. The existing TextField::text is readable; selection and cursor are not publicly readable or restorable. TextField::set_text collapses selection at end. Work cannot claim preservation by retaining only a FormBinder string.
+The originating native input had to preserve exact unsent UTF-8 text, cursor and directional selection while navigating to another Screen and returning. Halcyon ScreenStack retained the old Screen object, but AppRoot::rebuild_active_view removed its WidgetTree subtree and constructed a new TextField. At the original investigation, TextField::text was readable; selection and cursor were not publicly readable or restorable, and TextField::set_text collapsed selection at the end. Retaining only a FormBinder string could not prove editor-state preservation.
 
 This S1 lets a trusted consumer capture **pure editor-value data** from its currently mounted TextField through an ordinary read-only WidgetTree borrow after input settlement, and use that data to configure a fresh TextField before its new WidgetTree mount. The consumer never owns, retains, swaps or borrows a live widget across phases. In particular, this does not change ScreenStack, Focus, WidgetTree, input routing or a producer's policy.
 
@@ -52,15 +52,15 @@ Restore is a configuration operation on a **fresh, unmounted TextField** during 
 
 On admitted restore set exact text, cursor including stable affinity, ordered selection and valid editing state; mark text/layout/caret caches dirty for normal owning Halcyon phases. Reset ephemeral drag and visual animation state; do not regrant focus or capture, issue callbacks, replay typing, create undo entries or change unrelated policies. Subsequent layout must bring the caret into the current viewport under existing viewport logic, without blindly restoring stale geometry.
 
-This is **not** full undo-history serialization, across-process restart, IME preedit preservation or a security boundary. The source state held by a private Solace screen is transient and may be dropped only under its own user-authorized lifetime. A value handoff does not make any source model or input operation authorized.
+This is **not** full undo-history serialization, across-process restart, IME preedit preservation or a security boundary. The source state held by an application Screen is transient and may be dropped only under its own user-authorized lifetime. A value handoff does not make any source backend or input operation authorized.
 
 ## 3. Required event/lifecycle boundary for the first consumer
 
-Existing `src/core/app.rs` `flush_pending_actions_inner` provides ScreenContext.tree=Some(tree) to a Screen's `flush_pending_actions` after canonical input routing. The actual app loop runs this flush **before** `process_nav_queue` and `rebuild_active_view` (`src/core/app.rs:7378-7421`). In that post-route callback, the private Solace Conversation screen can read the **exact mounted NodeId** TextField through `tree.node(id).widget().as_any().downcast_ref::<TextField>()`, capture the owned handoff, and store only the value in its own Screen state. It then queues navigation by `ScreenContext::nav_push_screen`.
+Existing `src/core/app.rs` `flush_pending_actions_inner` provides ScreenContext.tree=Some(tree) to a Screen's `flush_pending_actions` after canonical input routing. The actual app loop runs this flush **before** `process_nav_queue` and `rebuild_active_view` (`src/core/app.rs:7378-7421`). In that post-route callback, the application Screen can read the **exact mounted NodeId** TextField through `tree.node(id).widget().as_any().downcast_ref::<TextField>()`, capture the owned handoff, and store only the value in its own Screen state. It then queues navigation by `ScreenContext::nav_push_screen`.
 
-When the screen is revealed after `nav_pop_screen`, create a fresh TextField and restore the saved handoff before mounting. Both sides preserve the existing WidgetTree as sole widget owner. The existing screen/on_leave callback has tree=None, so do not require it to access the retiring TextField. On an attempted Work activation, if capture is refused, keep the original screen/widget mounted and report a human-visible refusal; do not open Work and silently drop the selection.
+When the screen is revealed after `nav_pop_screen`, create a fresh TextField and restore the saved handoff before mounting. Both sides preserve the existing WidgetTree as sole widget owner. The existing screen/on_leave callback has tree=None, so do not require it to access the retiring TextField. On an attempted navigation action, if capture is refused, keep the original screen/widget mounted and report a human-visible refusal; do not navigate and silently drop the selection.
 
-If any other native rebuild can invalidate the mounted editor without the pre-removal settled capture, the consumer must not claim the full G2 preservation. The Halcyon S1 proof should establish that the read-only post-route snapshot is fresh before ordinary Screen route/rebuild and identify any remaining gap in the active IME or native resize path. This specification does not authorize a new post-frame queue or a global state mirror merely to avoid such evidence.
+If any other native rebuild can invalidate the mounted editor without the pre-removal settled capture, the consumer must not claim complete native editor-state preservation. The Halcyon S1 proof should establish that the read-only post-route snapshot is fresh before ordinary Screen route/rebuild and identify any remaining gap in the active IME or native resize path. This specification does not authorize a new post-frame queue or a global state mirror merely to avoid such evidence.
 
 ## 4. Invariants and forbidden implementations
 
@@ -88,7 +88,7 @@ Current source anchors (requalify before editing):
 - `src/core/editing.rs:47-55,188-239`: byte cursor, affinity, directional selection.
 - `src/core/widget_tree.rs:3292-3423`: layout-private take/restore and widget-replacement semantics, not consumer state extraction.
 
-S1 is owned only by `src/widgets/text_field.rs`, the existing relevant widget/interaction owner test surface, and the minimum public black-box TextField proof in Halcyon's existing `tests/` if distinct public compilation requires it. Do not touch `src/core/app.rs`, WidgetTree, ScreenStack, original SPEC-HAL-002/052/101/105, Halcyon renderer/layout/texture/animation, Cargo/feature/dependency files, other WTL repositories, or concurrently modified source. No new general editor service, binding transport, host window or persisted state.
+S1 is owned only by `src/widgets/text_field.rs`, the existing relevant widget/interaction owner test surface, and the minimum public black-box TextField proof in Halcyon's existing `tests/` if distinct public compilation requires it. Do not touch `src/core/app.rs`, WidgetTree, ScreenStack, original SPEC-HAL-002/052/101/105, Halcyon renderer/layout/texture/animation, Cargo/feature/dependency files, consumer or backend repositories, or concurrently modified source. No new general editor service, binding transport, host window or persisted state.
 
 Do not use source-guard bypass or directly mutate private cursor/selection from tests as a substitute for public API proof. The test harness can assist internal negative fixtures but the acceptance must also exercise the **ordinary production public method** from a consumer.
 
@@ -96,28 +96,27 @@ Do not use source-guard bypass or directly mutate private cursor/selection from 
 
 Required proof at owner-correct scope:
 1. Real editable TextField with multibyte Unicode and a noncollapsed reversed selection yields exact text, cursor and anchor/head after capture and fresh unmounted restore; another keyboard edit continues from the correct selection. Repeat with collapsed middle-of-text caret.
-2. Focus loss, resize/rebuild, selected Work navigation and re-entry where emulated by the actual documented Screen lifecycle preserve values without outside-tree widget references; distinguish native input not physically observed from source/test proof.
+2. Focus loss, resize/rebuild, selected screen navigation and re-entry where emulated by the actual documented Screen lifecycle preserve values without outside-tree widget references; distinguish native input not physically observed from source/test proof.
 3. Active IME composition fails closed with no preedit conversion or discarded acknowledged draft; incompatible max text/filters and invalid original boundary reject atomically where representable. No lossy fallback.
 4. Existing TextField ordinary typing/selection/caret/undo, native focus/capture and controls remain unchanged; test-specific APIs cannot masquerade as production.
 5. Focused Halcyon package check + tests via Grip, exact owned diff inspection, no collateral source change. Avoid broad unrelated test replay.
 
-This S1 does NOT complete Solace G2 or the real inference vertical. After implementation Halcyon Actual returns exact source/test evidence to **Solace Primary Daedalus**, regardless of success, failure or blocker. Daedalus reviews independently and re-dispatches bounded Solace G2 only if the missing owner contract is proven.
+This S1 does not establish native application navigation or real backend behavior. Exact source and test evidence requires independent framework review; consumer acceptance remains dependent on proof of the missing editor-state owner contract.
 
 ## 7. S1B corrective contract after exact shaping-evidence blocker - 2026-11-12
 
 ### 7.1 Independent review and supersession
 
-Halcyon Actual returned `HAL383-TEXTFIELD-EDITOR-STATE-HANDOFF-S1`
-**BLOCKED / NO CODE CHANGE**. Daedalus independently re-read current
-`src/widgets/text_field.rs` SHA-256
+The original constructor-time handoff attempt returned **BLOCKED / NO CODE CHANGE**.
+Independent review re-read `src/widgets/text_field.rs` SHA-256
 `7499f1ecf45747e2fe466aff499dcdbb9dea6ab799733d4ce984985db81f8c10`,
 `src/widgets/text_layout_cache.rs` SHA-256
 `71b8492eabff02dfc92d124301195d3650d74c3295a4d1fac6d368beb54cb960`,
 and the existing SPEC-HAL-052 cluster authority. A fresh TextField is
 unmounted, and TextLayoutCache starts empty/stale. Target legal caret
 positions depend on real TextEngine shaping under the actual current
-font, width and theme, which are available only in the canonical
-`TextField::layout()` phase. An unmounted, context-free direct
+font, width and theme, available in that design only during canonical
+`TextField::layout()`. An unmounted, context-free direct
 `restore_edit_handoff(&mut self, &value) -> Result<(), Error>`
 **cannot truthfully certify final restoration**.
 
@@ -218,7 +217,7 @@ produce exactly one terminal status before its first Paint.
 The handoff does **not** transfer active composition, undo history,
 focus, capture or source layout geometry. Active IME capture
 refuses; a mere `Screen` lifetime is not editor-state survival.
-Retaining the original user draft and selection in the Solace
+Retaining the original user draft and selection in the application
 Screen is necessary until actual `Applied` is observed. On
 `Rejected`, the original value remains available for an explicit
 human-visible refusal and later lawful recovery, never replaced
@@ -230,7 +229,7 @@ Source-backed ordering: `Screen::flush_pending_actions` receives
 `ScreenContext.tree=Some(tree)` after input settlement and before
 `process_nav_queue` and `rebuild_active_view` in
 `src/core/app.rs:7378-7421,10322-10360`. It may capture a mounted
-source `TextField` read-only and then request Work navigation.
+source `TextField` read-only and then request screen navigation.
 The old Screen retains the pure snapshot only, and the new
 TextField is constructed with private Pending staging on return.
 Actual `TextField::layout` uses target
@@ -242,7 +241,7 @@ ScreenStack or TextEngine API change is authorized here.
 
 S1B source owner remains `src/widgets/text_field.rs` and
 focused existing TextField/public-consumer tests only. No other
-Halcyon source, user data, feature flag or WTL workspace changes.
+Halcyon source, user data, feature flag or other workspace changes.
 Do not change existing editing, font, input event, focus/capture,
 layout phase or error semantics for ordinary TextField uses.
 
@@ -273,19 +272,16 @@ SPEC-HAL-002/052 or changing an out-of-scope owner, stop and
 return precise **BLOCKED** with source lines. Do not try another
 unadmitted signature or fake success.
 
-**S1B disposition:** this correction is an independently selected
-bounded prerequisite to Solace G2 under JC's 2026-11-12
-back-to-back direction, not an approval of unrelated Halcyon
-changes. Halcyon Actual reports to Solace Primary
- on **every**
-SUCCESS/PARTIAL/BLOCKED/FAILED/NO-CHANGE outcome. Solace G2
-remains blocked until independently verified S1B public proof.
+**S1B disposition:** this correction was selected as a bounded prerequisite to
+native consumer editor-state preservation under JC's 2026-11-12 direction. It
+did not approve unrelated framework changes. Consumer acceptance remained
+blocked until independent public-boundary proof; the later S1B rejection below
+remains part of the historical record.
 
 ## 8. S1B phase-authority rejection and held next implementation - 2026-11-12
 
-Halcyon Actual returned `HAL383-TEXTFIELD-SHAPING-QUALIFIED-HANDOFF-S1B`
-**BLOCKED / NO CODE CHANGE**. Daedalus independently verified the
-governing conflict:
+The shaping-qualified Layout-time handoff attempt returned
+**BLOCKED / NO CODE CHANGE**. Independent review verified the governing conflict:
 
 - S1B correctly recognized that real TextField Layout has the
   target TextEngine, theme/width and shaping-cluster evidence.
@@ -317,34 +313,27 @@ not assume a natural second frame, relabel editor state
 as geometry, borrow a live widget across phases, use a
 test-only cluster map, or relax UTF-8/shaping/IME requirements.
 
-To determine the current owner-correct mechanism without
-another speculative API, Daedalus sent the **READ-ONLY**
-`HAL383-PHASE2-PUBLICATION-EXISTING-OWNER-FACTS-S1C`
-to existing Halcyon Actual.
-That assignment permits no code or documentation change,
-and delegates no architectural choice. A terminal report is
-required to Solace Primary
- regardless of
-result. Delivery was accepted; execution unobserved at
-this record. There is **no active S1C implementation
-contract**. Solace G2 stays blocked pending a genuinely
+A read-only investigation was commissioned to identify an existing phase-correct
+publication owner without inventing another API. It permitted no source or
+documentation change and selected no architecture. At this historical entry,
+delivery was confirmed but execution had not been observed. There was **no active
+S1C implementation contract**; native consumer acceptance remained blocked on a
 phase-correct owner contract and public proof.
 
 ## 9. S1D adopted: single-cut phase-qualified TextField handoff - 2026-11-12
 
 ### 9.1 Selection and exact supersession
 
-Daedalus independently reviewed the successful **read-only**
-`HAL383-PHASE2-PUBLICATION-EXISTING-OWNER-FACTS-S1C` receipt against
-current Halcyon source, the supreme SPEC-HAL-002/002A, accepted
-SPEC-HAL-052 and SPEC-HAL-354 section 4.1. S1C performed no source
-changes. Its relevant additional fact is that ordinary single-line
+Independent review accepted the successful **read-only** existing-owner
+investigation against Halcyon source, supreme SPEC-HAL-002/002A, accepted
+SPEC-HAL-052 and SPEC-HAL-354 section 4.1. S1C performed no source changes.
+Its additional fact was that ordinary single-line
 `TextField::layout_width_for_policy` selects the existing constant
-`SINGLE_LINE_LAYOUT_WIDTH = 100_000.0`. The visible widget viewport
-width remains independently Layout-owned; it does not alter that
-single-line shaping width. The genuine target text engine and the
-settled current Theme are simultaneously available at Halcyon's
-**existing pre-Layout deferred mutation owner cut**.
+`SINGLE_LINE_LAYOUT_WIDTH = 100_000.0`. The visible widget viewport width
+remains independently Layout-owned; it does not alter that single-line shaping
+width. The genuine target text engine and settled current Theme are
+simultaneously available at Halcyon's **existing pre-Layout deferred mutation
+owner cut**.
 
 This section is the only **ADOPTED / ACTIVE / BINDING** HAL383
 implementation scope, S1D. It supersedes S1A's context-free immediate
@@ -353,7 +342,7 @@ and 7 remain historical evidence where their former phases or public
 signatures conflict with this section. No constitutional amendment,
 new global phase or alternate mode is selected. The exact user
 result is unchanged: byte-exact pending question, native cursor and
-ordered selection survive Screen/Work navigation and ordinary rebuild.
+ordered selection survive Screen navigation and ordinary rebuild.
 
 ### 9.2 Authoritative same-frame phase cut
 
@@ -450,7 +439,7 @@ Validation is atomic and fail-closed. The only successful staging
 side effect is retaining an **owned inert pending value** in that
 fresh widget. `Ok(())` means `Pending`, never `Applied`.
 It does not publish a document, cursor, selection, undo/history,
-focus or capture, nor emit callbacks. The original Solace Screen
+focus or capture, nor emit callbacks. The original application Screen
 keeps its own detached snapshot until it can observe the actual
 owner's `Applied` terminal status.
 
@@ -522,26 +511,23 @@ snap them or rewrite the saved selection under a fake exactness
 claim. Report the actual first such failing case for a separate
 owner decision; this S1D does not add a global editing repair.
 
-### 9.5 Solace consumer sequence and tests
+### 9.5 Consumer sequence and tests
 
-The `ConversationScreen` captures its real native TextField's
-pure snapshot from `Screen::flush_pending_actions` after routing
-and before any Work navigation or tree rebuild; a rejected active
-IME snapshot blocks the affected navigation and preserves the
-mounted input. It also refreshes this pure value before any
-normal screen rebuild that would retire the mounted field, not
-only on user-initiated Work transitions. Returning to Conversation
-builds a **fresh** TextField staged with that owned snapshot.
-The engine's real pre-Layout deferred owner cut applies it
-before the same frame's input control is painted. At the next
-normal screen action/flush the consumer reads the mounted
-`TextField::edit_handoff_status()` to distinguish true
-`Applied` from typed refusal; it never treats `Pending`
-as success. On refusal it keeps the original value, displays
-the typed error using the existing screen state and does not
-silently throw the question away or create a fake owner.
-The ordinary Work OwnerStamp and WorkspaceWorker do not enter
-this interaction until the explicit Work action.
+The application Screen captures its real native TextField's pure snapshot from
+`Screen::flush_pending_actions` after routing and before any navigation or tree
+rebuild; a rejected active IME snapshot blocks the affected navigation and
+preserves the mounted input. It also refreshes this pure value before any normal
+screen rebuild that would retire the mounted field, not only on user-initiated
+navigation. Returning to the original screen builds a **fresh** TextField staged
+with that owned snapshot. The engine's real pre-Layout deferred owner cut applies
+it before the same frame's input control is painted. At the next normal screen
+action/flush the consumer reads the mounted `TextField::edit_handoff_status()`
+to distinguish true `Applied` from typed refusal; it never treats `Pending`
+as success. On refusal it keeps the original value, displays the typed error
+using the existing screen state and does not silently discard the draft or
+create a fake owner. Separate application work ownership and background execution
+begin only through their explicit application action; editor handoff does not
+activate them.
 
 Required **Halcyon S1D proof**:
 
@@ -573,42 +559,32 @@ Implementation scope is ONLY `src/widgets/text_field.rs`,
 `src/core/widget_tree.rs`, the minimum exactly two owner-cut
 call sites in `src/core/app.rs`, and focused existing
 Halcyon tests/one distinct public consumer proof if required.
-The current two core files already contain unrelated active
-work. Read and preserve all foreign edits exactly; if a
-same-region conflict is found, report `BLOCKED` rather
-than overwriting or relocating unrelated logic. No changes
-to Constitution, ordinary TextField/Screen/Stage contracts,
+The two core files contained unrelated active work at adoption.
+Preserve foreign edits; a same-region conflict is not permission
+to overwrite or relocate unrelated logic. No changes to the
+Constitution, ordinary TextField/Screen/Stage contracts,
 `TextEngine`, `TextLayoutCache`, `src/core/editing.rs`,
-Runa, Solace, other WTL workspaces, production resources,
+consumer/backend repositories, production resources,
 Cargo dependencies/flags or filesystem data.
 
-**S1D status:** the preceding S1A/S1B code mandates remain
-explicitly rejected. S1C was read-only. S1D is the
-first authorized phase-qualified production attempt.
-Implementation must not be called ACCEPTED merely because
-its delivery is queued. Halcyon Actual must return an exact
-terminal report (SUCCESS, PARTIAL, BLOCKED, FAILED or
-NO-CHANGE) to Solace Primary
- on any outcome;
-Daedalus independently reviews native/source proof and only
-then may reissue Solace G2 under SPEC-SOL-033.
+**S1D status:** the preceding S1A/S1B code mandates remain explicitly rejected.
+S1C was read-only. S1D is the first authorized phase-qualified production
+attempt. Delivery alone is not acceptance: exact terminal source and
+verification evidence requires independent review before dependent native
+consumer acceptance can resume.
 
 ## 10. Independent S1D source/headless acceptance - 2026-11-12
 
-Halcyon Actual returned
-`HAL383-TEXTFIELD-SINGLE-CUT-PHASE2-HANDOFF-S1D`
-**SUCCESS** with scoped source implementation and owner, public
-consumer and headless proof, explicitly without physical macOS
-input or native Solace result. Daedalus independently verified
-the reported exact source identities and reran the relevant
-Grip package qualification. The implemented public
-`TextFieldEditHandoff`, `capture_edit_handoff`,
-`try_stage_edit_handoff` and `edit_handoff_status`
-are present without test-only production features.
-A fresh unmounted field stages inert Pending; the
-only canonical text/cursor/selection publication is
-the exact owner-held existing deferred cut with real
-TextEngine and settled Theme, never Layout or Paint.
+The phase-qualified deferred handoff implementation returned **SUCCESS** with
+scoped source, owner, public-consumer and headless proof, explicitly without
+physical macOS input or a native consumer result. Independent review verified
+the exact reported source identities and reran the relevant package
+qualification. The implemented public `TextFieldEditHandoff`,
+`capture_edit_handoff`, `try_stage_edit_handoff` and
+`edit_handoff_status` are present without test-only production features.
+A fresh unmounted field stages inert Pending; canonical text/cursor/selection
+publication occurs only at the existing owner-held deferred cut with real
+TextEngine and settled Theme, never during Layout or Paint.
 
 Accepted source identities, SHA-256:
 
@@ -631,7 +607,7 @@ actual Layout/scene. The exact private candidate uses
 target font, 100000-width single-line shaping,
 checks the complete cluster evidence, and atomically
 accepts full cursor/affinity/selection or returns a typed
-refusal. The original Work's Stage ownership is not
+refusal. Existing application work and Stage ownership are not
 modified by this change.
 
 The executor's scoped verification recorded:
@@ -641,7 +617,7 @@ The executor's scoped verification recorded:
 `--lib core::widget_tree::` 26 passed;
 all zero failures. A normal production rlib
 compiled the public consumer without a test-harness.
-Independent Primary Grip verification additionally
+Independent Grip verification additionally
 recorded `verify package halcyon test edit_handoff
 refresh check timeout 240`: check exit 0,
 zero errors, 9 matching tests passed; and
@@ -655,18 +631,16 @@ executor's controlled before/after baseline and
 not modified or claimed repaired by S1D. HAL383
 does not add broad animation changes to address
 unrelated tests. No physical OS pointer, keyboard,
-active IME or native Conversation/Work roundtrip was
+active IME or native screen-navigation roundtrip was
 executed by this unit; its headless retained
 first-Paint evidence must not be relabeled physical
 acceptance.
 
-**Disposition:** independently ACCEPT S1D only as
-the public/owner/headless prerequisite for a
-separately scoped Solace native G2 consumer unit.
-Do not declare that G2 or an actual Runa text turn
-works merely because this prerequisite is accepted.
-No other Halcyon API, model, client-data, memory
-or cross-project grant follows from this evidence.
+**Disposition:** independently ACCEPT S1D only as the public/owner/headless
+prerequisite for separately scoped native consumer acceptance. Native
+editor-state preservation and real backend text generation are not established
+merely because this prerequisite is accepted. No other Halcyon API, backend,
+client-data, memory or cross-project grant follows from this evidence.
 
 ## 11. Shared existing handoff cut, Markdown-only extension - 2026-11-14
 

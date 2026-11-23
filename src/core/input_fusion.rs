@@ -122,8 +122,6 @@ struct PendingDragUpdate {
     window_id: WindowId,
     /// Drag origin (unchanged throughout drag)
     origin: Point,
-    /// Last emitted drag position (for delta calculation if needed)
-    last_pos: Point,
     /// Latest position in coalesced batch
     pos: Point,
     /// Accumulated delta since last emitted DragUpdate
@@ -1528,7 +1526,6 @@ impl InputFusion {
                 press: self.physical_presses[PointerFusionState::button_index(button)].clone(),
                 window_id: self.current_window_id,
                 origin,
-                last_pos: origin,
                 pos,
                 delta,
                 button,

@@ -1,6 +1,13 @@
 # Local control alignment
 
-Status: HAL-VISUAL-08B/09 received independent source/engineering acceptance; HAL-VISUAL-10A adds explicit ordering on JC's mandate (2026-10-19) and awaits independent implementation acceptance. This guide explains that bounded decision; it is not a new SPEC and does not promote Draft008/275/226A/369 or Proposed332/363/364. Constitution002/002A and applicable024/026/012/141/328/354 remain governing.
+**Status:** Explanatory, non-binding guidance for local control alignment.
+
+The Constitution (SPEC-HAL-002/002A) and the applicable geometry, invalidation,
+theming, widget-ownership, input and retained-rendering contracts
+(SPEC-HAL-024/026/012/141/328/354) govern the mechanisms described here.
+SPEC-HAL-008/275/226A/369 retain their Draft status; SPEC-HAL-363/364 retain
+their Proposed status. SPEC-HAL-332 is rejected and retired. This guide does
+not adopt any of them or establish runtime or visual conformance.
 
 ## Opt in
 
@@ -10,11 +17,11 @@ Direct participants are horizontal Slider Track/Bar/Pill and linear RangeSlider.
 
 ## Explicit composition
 
-ControlAlignmentGroup::with_trailing_order(ControlTrailingOrder::ValueThenLabel) opts this group into body → numeric value → right caption. The default LabelThenValue keeps body → caption → value. Named columns, their full actual extents and assignments remain the existing value-only protocol; public parts struct fields are unchanged. Participants consume the supplied slots instead of reconstructing the default order. Equal final columns reuse the existing cache; a changed assignment reaches current Layout.
+ControlAlignmentGroup::with_trailing_order(ControlTrailingOrder::ValueThenLabel) opts this group into body → numeric value → right caption. The default LabelThenValue keeps body → caption → value. Named columns carry their full actual extents and assignments through the value-only parts protocol. Participants consume the supplied slots instead of reconstructing the default order. Equal final columns reuse the existing cache; a changed assignment reaches current Layout.
 
-Slider::with_label_side(SliderLabelSide::Left) places its own caption before a horizontal Track/Bar/Pill. Right is the unchanged default; numeric with_value_field_side remains independent. A labeled Radial plus Left is not supported and fails explicitly in Layout. The new horizontal Left path also resolves its local parts outside a group; normal ancestor clipping remains responsible for overflow. No new widget-owned self clipping is claimed. RangeSlider and ControlCaption do not acquire a left-caption API in this unit.
+Slider::with_label_side(SliderLabelSide::Left) places its own caption before a horizontal Track/Bar/Pill. Right is the unchanged default; numeric with_value_field_side remains independent. A labeled Radial plus Left is not supported and fails explicitly in Layout. The horizontal Left path also resolves its local parts outside a group; normal ancestor clipping remains responsible for overflow. No new widget-owned self clipping is claimed. RangeSlider and ControlCaption do not expose this Slider left-caption API.
 
-Calibration demonstrates two independent local groups: A uses ValueThenLabel with right Slider captions; B uses left Slider captions and right numeric fields. Both keep values42/75, domains, natural parts and actual existing editor ownership. Only track allocation absorbs extra width; composition/resize does not edit values or emit callbacks.
+The Calibration panel in the [Showcase inputs example](../examples/showcase/tab_inputs.rs) demonstrates two independent local groups: A uses ValueThenLabel with right Slider captions; B uses left Slider captions and right numeric fields. Both keep values 42/75, domains, natural parts and existing editor ownership. Only track allocation absorbs extra width; composition/resize does not edit values or emit callbacks.
 
 ## Captioned editor rows
 
@@ -28,7 +35,7 @@ During scoped Measure the current control reports ControlPartsRequirements throu
 
 The local group recomputes maxima from current rows. It assigns one visible logical body interval, plus per-side label/value slots, in scoped Arrange. Right labels start next to the body; left labels end next to it. Glyphs and numeric editors keep their natural widths and existing order. Missing parts leave empty reserves, not input/editor targets. The group owns no value, callback, focus, Capture, tooltip timing or editing state.
 
-Participants publish their final body, owned-label and numeric-field geometry in Layout. Paint reads it; input can use it before the next Paint. The visible body interval is shared directly rather than shortened again by individual decorative gutters. Existing paint projection owns physical snapping; no scale/absolute coordinate enters Layout and no arbitrary rounded screen pixel is promised to invert to an exact float.08A decoration remains centered on existing value geometry under admitted ancestor clips.
+Participants publish their final body, owned-label and numeric-field geometry in Layout. Paint reads it; input can use it before the next Paint. The visible body interval is shared directly rather than shortened again by individual decorative gutters. Existing paint projection owns physical snapping; no scale/absolute coordinate enters Layout and no arbitrary rounded screen pixel is promised to invert to an exact float. Slider decoration remains centered on existing value geometry under admitted ancestor clips.
 
 ## Constraints, overflow and input
 
@@ -42,6 +49,13 @@ No new body drag or mapping is admitted without available travel (Track body wid
 
 Only rows using this local capability receive optional per-node natural/assignment bookkeeping. Natural requirements and final assignment are distinct dependencies. A real natural probe forces final Arrange; equal outer Constraints alone do not permit reuse. Ordinary layout after leaving the group clears aligned geometry. Equal effective assignment and clean metrics reuse settled output.
 
-Membership, metric, theme/font and structural changes use ordinary Layout invalidation. Removing the widest row recomputes current maxima; replacement invalidates the old owner's measurement. Temporary take/restore is not mount/removal. No borrowed widget, text/shaping/context references are stored in protocol values. Existing retained rendering still clears its cache on a topology-generation change; this unit does not redesign that owner. Independent fragment reuse is proved across actual nonstructural shared-metric/membership updates; removal/insertion separately prove fresh Layout and current reserves, not a new topology-cache guarantee.
+Membership, metric, theme/font and structural changes use ordinary Layout invalidation. Removing the widest row recomputes current maxima; replacement invalidates the old owner's measurement. Temporary take/restore is not mount/removal. No borrowed widget, text/shaping/context references are stored in protocol values. Existing retained rendering clears its cache on a topology-generation change. The `slider_alignment_local_dependencies_preserve_retained_peers` regression in [slider_value_field_side.rs](../src/tests/slider_value_field_side.rs) checks independent fragment reuse across nonstructural shared-metric and membership updates. It checks fresh Layout and current reserves after removal or insertion separately; it does not assert independent cache retention across a topology-generation change. Test source identifies the intended checks, not a current executed result.
 
-Envelope and Calibration demonstrate separate opt-in groups, allocated through their existing Stretch Flex hosting. The local group itself keeps natural/loose sizing; a parent supplies explicit width through normal tight/stretch constraints. Showcase owns no text measurement or fixed label widths. Envelope keeps its three sliders and adds independent captioned TextField/ComboBox rows in the same group; Calibration compares both explicit compositions in independent groups with numeric fields on the right. Framework left-side field support is unchanged. Source/scene evidence is not native aesthetic acceptance.
+The Envelope and Calibration panels in the [Showcase inputs example](../examples/showcase/tab_inputs.rs) demonstrate separate opt-in groups, allocated through Stretch Flex hosting. The local group itself keeps natural/loose sizing; a parent supplies explicit width through normal tight/stretch constraints. Showcase owns no text measurement or fixed label widths. Envelope keeps its three sliders and adds independent captioned TextField/ComboBox rows in the same group; Calibration compares both explicit compositions in independent groups with numeric fields on the right. Framework left-side field support is unchanged. These examples illustrate composition; native visual quality requires review of the rendered result.
+
+## Implementation references
+
+- [ControlAlignmentGroup](../src/widgets/control_alignment_group.rs) owns the local row layout.
+- [ControlCaption](../src/widgets/control_caption.rs) places one real editor child and its caption.
+- [Control-parts values](../src/core/layout.rs) describe requirements and assigned columns.
+- [LayoutContext](../src/core/widget/mod.rs) dispatches scoped measurement, arrangement and forwarding.

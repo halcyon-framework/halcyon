@@ -3,26 +3,23 @@
 **Status:** Adopted / Active / Binding [S1 TECHNICAL CONTRACT ONLY, 2026-11-05]
 **Authority:** JC direct mandate; selected and adopted through delegated independent architectural review.
 **Implementation classification:** ABSENT for this specific reveal effect; no S2 source, GPU, public S3 or native S4 proof follows from S1.
-**Source review:** PRIMARY verified existing PbrScene3D identity, PBR shader FragmentIn.position, Object112 uniform and dynamic offsets, complete R024/R025/R026/R028 shader composition, R027 depth/front and HAL021 timeline; exact selected closure appears in section 10.
-**Historical reading:** Earlier Draft/Inactive assertions and the original Pre-Flight apply to the original proposal before this dated S1 adoption; all unlisted material and binding parent restrictions remain in force.
+**Source review:** Independent architectural review verified existing PbrScene3D identity, PBR shader FragmentIn.position, Object112 uniform and dynamic offsets, complete R024/R025/R026/R028 shader composition, R027 depth/front and HAL021 timeline; exact selected closure appears in section 10.
+**Historical reading:** Earlier Draft/Inactive assertions and the original drafting scope apply to the original proposal before this dated S1 adoption; all unlisted material and binding parent restrictions remain in force.
 **Date:** 2026-11-05
-**Supervising technical owner:** Daedalus
-**Executor:** Halcyon Actual
 **Layer:** Optional current-source PBR render-only visibility presentation
 
-## Pre-Flight
+## Historical drafting scope
 
 - **Objective:** specify only render-only appearance of one qualified object/visual group in an already admitted current PBR scene; preserve semantic source and ordinary working output.
-- **Standing objective:** support faithful consumer-authored placement presentation without inferring physical assembly or interfering with Fabiana's separately owned original-source work.
-- **Role and continuation:** Daedalus selected the logical requirements; Actual records their source concordance and unresolved technical choices. JC retains product/constitutional control. Return this inactive document for independent review; no execution or consumer task follows from its existence.
-- **Mandatory reading:** current materialized AGENTS/PRE-FLIGHT/ENGINEERING and PROJECT-ENTRY; HAL002/002A/309, binding HAL021/HAL355/HAL370 and R024/R027/R028; affected scene, snapshot, viewport, raster and Timeline source. Reuse of unchanged complete reads follows the global Efficiency Law. HAL358/359 scope and the inactive/rejected statuses listed in section 9 were checked; they grant no additional effect authority.
-- **Owned artifact:** this file only. ID372/file absence was checked through Grip. Existing SPECs, indexes, guides, runtime, tests, manifests, assets, Fabiana and task graph are outside the write scope. Preexisting foreign R024/R028/HAL370/proposal bytes remain protected.
+- **Standing objective:** support faithful consumer-authored placement presentation without inferring physical assembly or interfering with the source producer's independently owned original-source work.
+- **Review authority:** The delegated architectural reviewer selected the logical requirements; this historical draft records their source concordance and unresolved technical choices. JC retains product/constitutional control. The draft itself grants no implementation or consumer-integration authority.
+- **Governing contracts:** HAL002/002A/309, binding HAL021/HAL355/HAL370 and R024/R027/R028; affected scene, snapshot, viewport, raster and Timeline source. HAL358/359 scope and the inactive/rejected statuses listed in section 9 grant no additional effect authority.
+- **Owned artifact:** this file only. Existing SPECs, indexes, guides, runtime, tests, manifests, assets, consumer applications and task graph are outside the write scope. Preexisting foreign R024/R028/HAL370/proposal bytes remain protected.
 - **Named invariants and forbidden cases:** section 7. Reuse existing Context, Device, Queue, preparation, target/front, Timeline and retained publication; no second renderer, clock, scheduler, source registry or semantic owner.
 - **External boundary:** consumer supplies accepted semantic source/model/placement and any genuine physical-part provenance. HAL supplies only qualified render mechanics. No asset or private consumer-source inspection is needed.
 - **Verification:** documentary source concordance, full changed-file readback, links/headings/status, exact owned diff and protected beforeimages. Section 8 is future proof, not tests executed here. No Cargo/build/GPU/GUI or runtime workload.
-- **Release/history:** documentation-only inactive candidate; SemVer/changelog N/A, no manifest change or publication. One scoped local documentation commit under Work Doctrine; no push or history rewrite.
 
-### Halcyon Pre-Flight
+### Architecture boundaries
 
 - Governing law remains HAL002/002A and the exact accepted source/time/render owners; no operative amendment.
 - Widget policy/new interaction: none. Existing focus, Capture, navigation, picking and input policy are unchanged.
@@ -94,7 +91,7 @@ Use only HAL021's existing engine-owned time and scoped value operations. One ca
 
 An eligible retarget must begin from the current actually admitted visual presentation sampled at that timestamp and continue toward the new target without returning to an initial hidden state, replaying entry or introducing a value discontinuity/flicker. Timeline identity/state distinctions remain explicit. This does not promise velocity continuity or select a curve, spatial interpolation, GPU sequence or a public retarget method. Their required representation and proof remain open.
 
-For Fabiana's current ordinary indoor-placement use case, this mandate selects the product default **160ms**, within **120–200ms**. This is product policy, not a claim that the consumer already implements it. HAL accepts an explicit finite admitted timing parameter; it does not globally prescribe that default/range, an artistic genre or a new motion-approval gate. No flashy entry, mandatory outro, artificial waiting period or physical assembly claim is part of this primitive.
+Applications explicitly supply a finite admitted duration. The reference indoor-placement regression uses **160ms**; this is a test input, not a framework default or a global timing range. Halcyon prescribes no artistic genre or additional motion-approval gate. No flashy entry, mandatory outro, artificial waiting period or physical assembly claim is part of this primitive.
 
 The new semantic state and all its actions remain available as soon as accepted by their owner, independently of visual progress. Disabled/reduced-motion presentation selects the fully readable current endpoint at the next lawful current-request publication, with no animation-duration wait. This is phase-correct immediacy, not a claim of physical display before a frame is submitted. The preference's input source is not selected here; no ENV/diagnostic gate, alternate runtime or quality fallback follows.
 
@@ -134,7 +131,7 @@ The implementation task, fixtures, observables and acceptance criteria require i
 | Required future distinction | Source-grounded proof required |
 | --- | --- |
 | Complete source preserved; scoped group only | Same original source/model/material identities through progression; unaffected room/groups unchanged; no semantic revision per tick. Unknown/stale group effect refusal is attributable. |
-| Fabiana timing and frame-stable completion | Explicit 160ms fixture at 60/120 cadence, shared-timestamp values, exact terminal observation and ordinary full presentation afterward. No global HAL timing policy inferred. |
+| Application-supplied timing and frame-stable completion | Explicit 160ms fixture at 60/120 cadence, shared-timestamp values, exact terminal observation and ordinary full presentation afterward. No global HAL timing policy inferred. |
 | Interruption/retarget | Retarget at a non-boundary time from current admitted presentation; no hidden reset, replay or discontinuity. Same request/repaint/camera-only update does not restart. |
 | Semantic/input independence and no-effect | Operations and canonical picking remain available from source acceptance. Exact normal complete presentation for explicit no-effect/disabled/reduced-motion; no artificial wait. |
 | Source/lifetime changes | One genuine removed/replaced source, late observations and repeated cancellation/retirement; no stale revival or unrelated successor cancellation. |
@@ -164,7 +161,7 @@ Predeclare predictions and observations separately for source/host admission, ac
 
 ## 10. Primary owner technical S1 adoption - eight CLOSED decisions, 2026-11-05
 
-JC's direct execution mandate authorizes this narrow technical choice. PRIMARY adopts ONLY the fully specified, optional, whole-source PBR Object Reveal v1 below. This is technical S1 law, not a claim of a built effect, working GPU code, backend acceptance, physical appearance, product semantic part knowledge or new framework scheduling.
+JC's direct execution mandate authorizes this narrow technical choice. Delegated independent architectural review adopts ONLY the fully specified, optional, whole-source PBR Object Reveal v1 below. This is technical S1 law, not a claim of a built effect, working GPU code, backend acceptance, physical appearance, product semantic part knowledge or new framework scheduling.
 
 ### 10.1 BLOCK-372-GROUP-ASSOCIATION - CLOSED
 
@@ -176,7 +173,7 @@ Keep existing Viewport3D::new_pbr and request_pbr_scene APIs and no-effect behav
 
 ### 10.3 BLOCK-372-RETARGET-EVALUATOR - CLOSED
 
-Use solely HAL021's captured engine frame time and AnimationContext start/cancel/sample. Selected easing is LINEAR, not unqualified cubic-Bezier x-inversion (animation.rs:219-230). Progress p is a finite valid f32 in [0,1], 0 hidden at entry and 1 fully ordinary-visible at completion. The consumer explicitly supplies duration; Fabiana default 160ms (within its 120-200ms product range), never a global mandatory HAL duration. An admissible same-source retarget starts from the LAST ACTUALLY ADMITTED p sampled at the shared current frame timestamp; never from an uninstalled requested endpoint. Original source replacement retires old occurrence and starts a new one; never transfer progress between Arcs. p=1 terminal must be observed and stop requesting new frames. No-effect/disabled/reduced-motion selects p=1 without waiting. Input/focus/capture/selection/semantic action are never delayed by reveal.
+Use solely HAL021's captured engine frame time and AnimationContext start/cancel/sample. Selected easing is LINEAR, not unqualified cubic-Bezier x-inversion (animation.rs:219-230). Progress p is a finite valid f32 in [0,1], 0 hidden at entry and 1 fully ordinary-visible at completion. The consumer explicitly supplies duration; the 160ms regression does not establish a global mandatory HAL duration. An admissible same-source retarget starts from the LAST ACTUALLY ADMITTED p sampled at the shared current frame timestamp; never from an uninstalled requested endpoint. Original source replacement retires old occurrence and starts a new one; never transfer progress between Arcs. p=1 terminal must be observed and stop requesting new frames. No-effect/disabled/reduced-motion selects p=1 without waiting. Input/focus/capture/selection/semantic action are never delayed by reveal.
 
 ### 10.4 BLOCK-372-COVERAGE-DEPTH-SHADOW - CLOSED
 
@@ -196,7 +193,7 @@ Build controlled opt-in shader variant from the SAME existing pbr::PBR_WGSL / mi
 
 One current occurrence/Timeline handle per viewport and one source-bound finite geometry-extent proof per exact immutable source, retired with its legal leases. Source extent traversal is bounded by existing admitted packet/triangle counts and performed ONCE per new qualified source, never once per animation tick. Potentially expensive source scan must be prepared through an already admitted CPU-owned source preparation path without blocking native UI, or the effect is refused with an exact owner/capacity cause: no invented scheduler, uncharged Arc or long UI scan. Charge the real Object128 per-packet arena incl. actual dynamic alignment (even if unchanged physical stride in one device), real shader/module/pipeline cache variants, target bind groups, uploads and overlap with pending/current/last-good/in-flight/retirement through existing Context3D/Device/Queue budget/lease owners. Old no-effect route allocates NONE of these reveal-specific resources. No increased quotas, global cache, second device/compositor, open-ended histories or hidden feature gate.
 
-### 10.6A PRIMARY CPU extent handoff selection - binding S1 amendment (2026-11-05)
+### 10.6A CPU extent handoff selection - binding S1 amendment (2026-11-05)
 
 A current PbrScene3D has NO precomputed complete source-wide extent and NO existing generic extent worker. This explicit decision supersedes section 10.6's assumption of an already admitted CPU path without weakening no-long-UI-scan. HAL372 owns one CPU-only job interface but starts NO worker, scheduler, timer, or event loop. The existing consumer CPU executor dispatches the job.
 
@@ -208,7 +205,7 @@ PbrObjectRevealRequest3D additionally carries extent:Option<PbrObjectRevealExten
 
 **Retained cost law:** original registered source CPU arrays remain accounted for while ANY cloned Arc exists. Precharge all additional CPU descriptors, result/capture and actual concurrent retention. An owner-issued Send-safe retention escrow shared by CPU job and pending must remain live until the worker-held last Arc and UI pending are retired, including cancellation/stale results; never move Context or GPU lease to worker and never release a source charge early. Cooperatively cancel without UI join/recv/block; typed capacity failure before capture. No unbounded allocation, duplicate accounting of physically shared Arc, hidden cache or new scheduler.
 
-Must test actual indexed/unindexed geometry, multiple rotated placements, referenced-only extrema, no UI vertex reads, Send job/!Send pending, exact source/Context mismatch/stale/cancel/retire, retained budget until last Arc, real original PBR N1/N4 and no-effect regression. This is PRIMARY-selected S1 technical contract, NOT a claim of implemented or GPU-accepted source; the same active S2 engineering task continues.
+Must test actual indexed/unindexed geometry, multiple rotated placements, referenced-only extrema, no UI vertex reads, Send job/!Send pending, exact source/Context mismatch/stale/cancel/retire, retained budget until last Arc, real original PBR N1/N4 and no-effect regression. This is S1 technical contract selected through delegated independent architectural review, NOT a claim of implemented or GPU-accepted source; the same active S2 engineering task continues.
 
 ### 10.7 BLOCK-372-TARGET-FAILURE-POLICY - CLOSED
 
@@ -220,4 +217,4 @@ Separate S2 implementation must show exact source/identity/mixed packet refusal;
 
 ### 10.9 Disposition
 
-These are PRIMARY's **ADOPTED, ACTIVE, BINDING S1 technical selections**, replacing the prior unselected eight-block register ONLY in the v1 whole-source case. The capability itself is still NOT IMPLEMENTED. JC's 2026-11-05 mandate authorizes active progression: after independent verification of this source-bound S1, the sole Actual is to receive a distinct exact S2 implementation task including real source/GPU/native effect. Neither Actual nor a test may invent a new semantic source grouping, solver, rendering shortcut or missing detail. Source contradictions found during S2 go to PRIMARY for immediate owner resolution without silently reducing the product outcome.
+These are **ADOPTED, ACTIVE, BINDING S1 technical selections** made through delegated independent architectural review, replacing the prior unselected eight-block register ONLY in the v1 whole-source case. The capability itself is still NOT IMPLEMENTED. JC's 2026-11-05 mandate authorizes active progression: after independent verification of this source-bound S1, a distinct exact S2 implementation authorization must include real source/GPU/native effect. Neither implementation nor a test may invent a new semantic source grouping, solver, rendering shortcut or missing detail. Source contradictions found during S2 require a decision by the delegated architectural reviewer without silently reducing the product outcome.

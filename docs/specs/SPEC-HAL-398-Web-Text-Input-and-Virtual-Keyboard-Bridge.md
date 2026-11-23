@@ -1,20 +1,22 @@
 # SPEC-HAL-398: Web Text Input and Virtual Keyboard Bridge
 Status: Adopted / Active / Binding. Date: 2026-11-21.
 Authority: JC's direct priority for fully usable Halcyon TextField, TextArea and text-enabled composite editors in WebAssembly on phone/tablet while preserving native shells and desktop keyboard/navigation.
-Owner: existing Halcyon browser/window input transport, Focus/KeyboardAuthority, EventRouter and text-editing substrate. Sole runtime executor: existing Halcyon Actual.
+Owner: existing Halcyon browser/window input transport, Focus/KeyboardAuthority, EventRouter and text-editing substrate.
 
-## Pre-Flight
+## Scope and verification
+
 - Objective: After one physical tap on an actual canvas TextField, the mobile soft keyboard appears and Unicode input edits the original Halcyon document; ComboBox retains Halcyon/Resolver choice authority while HAL-400 governs the device-native Touch picker projection; no desktop keyboard/focus regression.
 - Consumer scenario: Text entry, choice selection and one-finger scrolling work together in the same Halcyon runtime, including a mobile form with an email field and selection-only controls.
 - Governing: HAL-002/002A engine sovereignty, HAL-052 editing model, HAL-101 TextField, HAL-108 policy, HAL-201 ComboBox, HAL-397 touch activation, HAL-396 scroll, PM-014/023 composite ownership, current native IME action mapping.
-- Live source: Halcyon src/platform/web/mod.rs implements BrowserAppLoop and PasteListener but no browser text-input owner; vendored winit-0.30.12 Web set_ime_allowed and set_ime_purpose are no-ops. TextField and TextArea already process typed Event::Text and Event::Ime under KeyboardAuthorityMode::Capture. Existing Windows/macOS/native iOS app shell paths must remain intact.
+- Source baseline at adoption: Halcyon src/platform/web/mod.rs implements BrowserAppLoop and PasteListener but no browser text-input owner; vendored winit-0.30.12 Web set_ime_allowed and set_ime_purpose are no-ops. TextField and TextArea already process typed Event::Text and Event::Ime under KeyboardAuthorityMode::Capture. Existing Windows/macOS/native iOS app shell paths must remain intact.
 - Owned files: browser window/event loop transport, exact InputFusion/EventRouter keyboard ingress and existing text/composite action adapters, a single per-window text proxy, focused tests and representative existing example.
 - Forbidden: independent DOM editor, HTML text field replacing canvas widget, OS-owned widget focus, hidden global proxy, untrusted edits without qualified session, duplicate key/IME delivery, user-click requirement repeated twice, background focus() to fake iOS keyboard, blanket preventDefault on unrelated events.
 - Verification: exact typed bridge tests on genuine browser events and actual iPhone Safari/Brave/Android Chrome physical keyboard with Unicode/IME, backspace, selection, focus/blur, viewport; keyboard/mouse native preservation, wasm32 build. Unsupported platform behavior must be observed, not guessed.
 - Effects: platform-local DOM transport only, no network/logging/persistence, no extra feature flag, no product-specific JS.
 - Completeness: actual soft keyboard and text editing on device, not only fixture/compile success.
 
-## Halcyon Pre-Flight
+## Architectural boundaries
+
 - Binding owners: this SPEC with HAL-002, HAL-052, HAL-101, HAL-108, HAL-201, HAL-397, PM-014/023.
 - Widget policy: selection and edits remain with the same tree-owned editor and its TextEditPolicy.
 - Interaction: host keyboard request only after a qualified, accepted trusted touch activation of actual editable control, or existing explicitly focused editing action.

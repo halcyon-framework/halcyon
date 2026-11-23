@@ -2,7 +2,7 @@
 
 ### *Radial Arc Meter with Zones, Needle, and Value Display*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (v2)
 **Depends on:** SPEC-HAL-002 (Constitution), SPEC-HAL-278 (Radial Gauge Primitive)
 

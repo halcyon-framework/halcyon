@@ -2,7 +2,7 @@
 
 ### *The Assembled Node Graph Editing Surface*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Binding
 **Depends on:**
 

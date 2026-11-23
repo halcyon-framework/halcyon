@@ -2,6 +2,7 @@
 
 use halcyon::core::{
     app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+    appearance::ButtonMaterialPolicy,
     layout::{Constraints, LayoutResult},
     math::{Point, RectF, Size},
     paint::{
@@ -287,13 +288,15 @@ fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)
         .init();
-    App::new(AppConfig::new("Iridescent Glass").with_size(WINDOW_SIZE.width, WINDOW_SIZE.height))
-        .run(Demo {
-            binder: FormBinder::new(),
-            placeholder: Label::new(""),
-            comparison: None,
-            swap: false,
-        });
+    let mut config =
+        AppConfig::new("Iridescent Glass").with_size(WINDOW_SIZE.width, WINDOW_SIZE.height);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    App::new(config).run(Demo {
+        binder: FormBinder::new(),
+        placeholder: Label::new(""),
+        comparison: None,
+        swap: false,
+    });
 }
 
 #[cfg(test)]

@@ -30,7 +30,7 @@ Visual-policy amendment: §12 governs skin-selected focus/capture projection tog
 
 ## Application interaction policy — adopted 2026-10-14
 
-JC's HAL-POINTER-DRIVEN-2026-10-14 mandate qualifies navigation and cue clauses
+JC's 2026-10-14 pointer-driven interaction mandate qualifies navigation and cue clauses
 below with one construction-time `UiInteractionPolicy`. `NavigationAndCapture`
 is the unchanged default. `PointerDriven` uses the same owners, domain lifecycle,
 input chain and immutable appearance publication; it is neither a third authority
@@ -70,7 +70,7 @@ Inactive/background domains, rebuilds, focus loss and modal suspension retain
 their existing lifecycle; policy restores neither focus nor Capture and creates
 no second state stack. No stale key or presentation state survives those owners.
 
-**Scoped adopted execution — 2026-10-26:** Daedalus's delegated decision in
+**Scoped adopted execution — 2026-10-26:** the delegated architectural decision in
 SPEC-HAL-108 §13.5 admits one engine-owned deferred availability transition.
 Construction-time UiInteractionPolicy and static interaction capabilities remain
 unchanged; effective disabledness gates delivery through that operation. Enabled
@@ -83,8 +83,8 @@ Contract adoption does not establish source conformance. The existing renderer
 and resource owners must verify producer identity, typed request/publication and
 commit transport, precise failure causes, generation protection and the actual
 Button content/focus/retained integration before execution is claimed.
-Unresolved implementation admission remains unresolved and requires Daedalus/JC
-resolution, not executor invention. This correction selects no new source, ABI,
+Unresolved implementation admission remains unresolved and requires governing-owner
+resolution, not implementation-side invention. This correction selects no new source, ABI,
 target, runtime, material default or consumer behavior and adopts no Proposed
 SPEC-HAL-363/364 clauses.
 Verification establishes conformance and evidence; it does not admit another
@@ -1349,9 +1349,9 @@ scope-stack resolution.
 
 ## Scoped physical response capture — 2026-10-10
 
-**Author:** JC. Daedalus accepts the physical-input prerequisite, independently
+**Author:** JC. The accepted physical-input prerequisite is independent
 of unadopted Draft/Proposed scope. Implementation is a 0.211.0-beta source candidate
-with focused executor proof recorded in PROJECT-ENTRY. Independent source
+with retained focused implementation proof. Independent source
 acceptance remains pending. The owner's later scoped refinement below supersedes
 the candidate's original clipboard-interruption interpretation; earlier proof
 remains bound to its original source.
@@ -1362,7 +1362,7 @@ a continuous recorder. Ordinary responses remain captured and carry both logical
 and native physical identity, including wrong/unbound keys. Existing logical UI
 defaults retain their policy.
 
-**Owner scope refinement (Daedalus, 2026-10-10):** The existing native clipboard
+**Owner scope refinement (2026-10-10):** The existing native clipboard
 annotation selects the ordinary clipboard/text path only outside opted-in
 physical Capture. There it delivers the existing text payload exactly once and
 does not additionally deliver the annotated Key. Inside live physical Capture,
@@ -1384,7 +1384,7 @@ remain intact. A dead mount receives no synthesized capture callback.
 An OS operation absent from both key and lifecycle transport cannot be invented
 as a physical event. Unverified native/layout behavior is not claimed as proof.
 
-**Observable-boundary decision (Daedalus, 2026-10-10; Author JC):** Settlement for
+**Observable-boundary decision (2026-10-10; Author JC):** Settlement for
 an observed hard reservation or declared App/global consumption precedes the
 original operation, not merely its return. The existing shared qualified drain
 owns this ordering, including the native fullscreen actuator. Capture loss/focus
@@ -1426,10 +1426,10 @@ Default Markdown and every other current widget retain original behavior
 through default delegation. Retention does not make an unfocused view an
 input or Copy recipient. HAL315's remaining Draft scope is not adopted.
 
-Implementation remains part of HAL-MARKDOWN-READING-STATE-HANDOFF-S1 under
-the same executor and return destination. HAL390 section16.5 names the exact
-expanded files and real routed regression proof. This owner clarification
-does not amend the Constitution or authorize a general selection service.
+Implementation remains part of the HAL390 reading-state handoff. HAL390
+section16.5 names the exact expanded files and real routed regression proof.
+This owner clarification does not amend the Constitution or authorize a general
+selection service.
 
 ## 20. Captured modifier keys reach the widget before the application - 2026-11-14
 
@@ -1443,7 +1443,7 @@ cannot reinterpret a shortcut already consumed by its captured editor.
 
 Current app.rs:2514 calls AppRoot::handle_fused_input_modal_first before
 the ordinary widget router. That method invokes Screen::handle_input and
-App bindings before widget delivery (10180-10290). Solace's existing Stage
+App bindings before widget delivery (10180-10290). An application's Screen
 handler can therefore consume Ctrl+Tab before the captured editor.
 Conversely, event_router.rs:6648-6724 offers the key to the widget but has
 no actual App continuation after an unhandled modifier; its binding argument
@@ -1504,8 +1504,8 @@ Tab/Shift+Tab use the original section3.7 auto-capture chain.
 
 All original input pipeline phases, availability settlement, clipboard
 annotation, IME/editor authority, signals, frame ordering and original key-up
-transport remain. No hard reservation for the Solace switcher is introduced.
-No key names, Stage state or Solace types enter the framework.
+transport remain. No hard reservation for an application switcher is introduced.
+No application key names, state or types enter the framework.
 
 **INV-MODIFIER-WIDGET-FIRST:** an eligible captured key reaches its real widget
 before Screen/App action handling, once.
@@ -1518,14 +1518,12 @@ production dispatch and existing deferred navigation.
 
 ### 20.3 Scope and complete proof
 
-HAL-CAPTURED-MODIFIER-WIDGET-FIRST-APP-FALLTHROUGH-S1 belongs to
-Halcyon Actual. It preserves separate HAL-GLASS-SIDE-REFLECTION-AND-GLINT
-work and its ownership. Solace Primary independently reviews the result.
+Implementation belongs to the existing App and EventRouter owners.
 
 Own src/core/app.rs and src/core/event_router.rs, nearest existing inline
 App/router tests and their qualified loop fixtures, and scoped release files.
 No public Screen/Widget/Event API, platform input, widget algorithm, renderer,
-Solace/Runa source or optical behavior change. This is an internal conformance
+application source or optical behavior change. This is an internal conformance
 fix: increment the current package patch once under the existing release rule,
 preserving the beta suffix and only its own lock record. Do not lower another
 owner's intervening release.
@@ -1544,6 +1542,6 @@ private result function while bypassing App intake.
 Run focused new cases, affected existing keyboard/physical/modal tests,
 changed refresh/check and package build sequentially. Preserve earlier RED
 receipts and produce a final exact source/receipt boundary. No model job,
-system clipboard or replay of closed Solace S5. The later complete Solace
-switcher native scenario supplies consumer observation; this unit does not
-claim physical keystrokes or a completed product.
+system clipboard access or replay of previously closed consumer proof is admitted.
+The complete application-switcher native scenario supplies separate consumer
+observation; this unit does not claim physical keystrokes or a completed product.

@@ -2,7 +2,7 @@
 
 ### *Virtualized Variable-Height Log Display with DataSource Backend*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft
 **Depends on:** SPEC-HAL-002 (Constitution)
 

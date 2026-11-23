@@ -3,7 +3,7 @@
 Inline Composition, Pre-Edit Text, Candidate Windows, Commit/Cancel Semantics
 
 Status: Design – Not Implemented
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **SPEC-HAL-052** (Interactive Text Editing Model)

@@ -6,6 +6,7 @@ pub fn main() {}
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use halcyon::core::app::{App, AppConfig, Screen, ScreenFrameContext, WebNavigation};
+    use halcyon::core::appearance::ButtonMaterialPolicy;
     use halcyon::core::layout::{EdgeInsets, FlexParams};
     use halcyon::core::widget::Widget;
     use halcyon::model::navigation_host::{
@@ -135,9 +136,10 @@ mod browser {
         let routes = WebNavigation::new(HOME, [(HOME, "/"), (CONFIRM, "/confirm")])
             .expect("static public route mapping")
             .with_guard(BackGuard(deny_back.clone()));
-        let config = AppConfig::new("Halcyon Web Navigation")
+        let mut config = AppConfig::new("Halcyon Web Navigation")
             .with_size(390.0, 640.0)
             .with_web_navigation(routes);
+        config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
         App::new(config).run(RoutesScreen {
             placeholder: Label::new(""),
             rebuild: true,

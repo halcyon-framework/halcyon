@@ -7,8 +7,8 @@
 
 ## Verified failure
 
-`HAL-131A-SAME-PARENT-WIRED-CONTENT-NODEID-REUSE-READONLY-RED-01` sealed a
-live ScrollArea on first Layout. Removing its original child retired
+The original read-only reproduction sealed a live ScrollArea on first Layout.
+Removing its original child retired
 `TreeWidgetId(3)` and concrete mount generation `3`. Adding a different child
 under the surviving ScrollArea reused `NodeId(2)` with `TreeWidgetId(4)` and
 mount generation `4`. The sealed `Deferred<NodeId>` still returned `NodeId(2)`.

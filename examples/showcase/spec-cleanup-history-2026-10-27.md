@@ -75,9 +75,8 @@ from revoking an image already emitted by the assembled scene; and actual Button
 consumer owner with focus/retained-proof entry. No such choice is delegated to
 executor invention. This adoption claims no source conformance, changes no
 default Button/Theme/Switch, and adopts no unrelated Proposed 363/364 clauses.
-The [decision packet](../proposals/button-sdf-binding-decision-packet.md) and its
-detailed appendix remain unchanged historical design evidence, not executable
-admission.
+The original decision packet and its appendix are preserved as historical
+design evidence outside the active source tree, not as executable admission.
 ~~~~
 
 ### docs/specs/SPEC-HAL-012-Theming.md:182-318

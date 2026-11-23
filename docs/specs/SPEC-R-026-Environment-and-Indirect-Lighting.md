@@ -1,8 +1,6 @@
 # SPEC-R-026: Environment and Indirect Lighting
 
 **Author:** JC  
-**Supervising architect/verifier:** Daedalus, historical review  
-**Executor:** Halcyon Actual, Codex thread  
 **Date:** 2026-10-31  
 **Status:** Adopted / Binding [S1 — PbrEnvironmentIndirectV1 under HAL-370]  
 **Adoption:** PERFORMED 2026-10-31 through coordinated S1 technical adoption under JC's express decision delegation; JC retains final veto.  
@@ -51,7 +49,7 @@ This and the following Halcyon Pre-Flight retain the original inactive-draft tas
 
 Let D mean at least one separately admitted R-025 direct source. D/E/G have exactly eight finite presence combinations (§8). E=G=0 has no R-026 resource, bind, pass, allocation, scan, job or idle cost, whether D is present or not. Retiring previously live resources remains necessary lifetime work.
 
-This is an S1 binding companion to PbrMetallicRoughnessRealtimeF32V1, PbrDirectLightShadowV1 and HdrSceneColorToneMapV1 within [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records the express delegated Daedalus decision; no S2 engineering permission or S3/S4 proof follows. No existing baseline appearance or 2D consumer is migrated.
+This is an S1 binding companion to PbrMetallicRoughnessRealtimeF32V1, PbrDirectLightShadowV1 and HdrSceneColorToneMapV1 within [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records the express delegated technical adoption; no S2 engineering permission or S3/S4 proof follows. No existing baseline appearance or 2D consumer is migrated.
 
 Distant IBL does not evaluate scene occlusion or interreflection. G requires separately proved source geometry/material/visibility transport. A plausible sampled cube or six numbers establishes neither.
 

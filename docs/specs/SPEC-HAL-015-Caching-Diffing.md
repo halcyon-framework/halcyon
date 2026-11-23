@@ -1,5 +1,5 @@
 **SPEC-HAL-015: Halcyon — High-Performance Caching & Diffing Layer**
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** Scene graph diffing, dirty-region tracking, GPU resource reuse, partial repaints.

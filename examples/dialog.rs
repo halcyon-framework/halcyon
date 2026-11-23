@@ -1,6 +1,7 @@
 // Dialog Demo: demonstrates Dialog modal with three configurations.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::Justification;
 use halcyon::model::dialog::DialogHandle;
@@ -13,7 +14,9 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    let app = App::new(AppConfig::new("Dialog Demo").with_size(500.0, 400.0));
+    let mut config = AppConfig::new("Dialog Demo").with_size(500.0, 400.0);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    let app = App::new(config);
     app.run(DialogDemoScreen::new());
 }
 

@@ -1,6 +1,7 @@
 //! Local browser transport probe using the ordinary Halcyon App and widgets.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::frame_realization::{AppFrameAttemptId, AppFrameObserver};
 use halcyon::core::layout::EdgeInsets;
 use halcyon::core::widget::Widget;
@@ -137,9 +138,10 @@ impl Screen for LocalProbe {
 
 /// Runs the same retained tree through the platform's ordinary App transport.
 pub fn run_probe() {
-    let (config, observer) = AppConfig::new("external application — Halcyon local probe")
+    let (mut config, observer) = AppConfig::new("Halcyon — Local browser probe")
         .with_size(760.0, 480.0)
         .with_frame_realization_observer();
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
     App::new(config).run(LocalProbe::new(observer));
 }
 

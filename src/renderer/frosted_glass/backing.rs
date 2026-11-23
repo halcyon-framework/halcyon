@@ -108,7 +108,7 @@ impl EncodedTargetCommands {
         Ok(())
     }
     pub(in crate::renderer) fn submit(
-        mut self,
+        self,
         queue: &Arc<wgpu::Queue>,
     ) -> Result<
         wgpu::SubmissionIndex,

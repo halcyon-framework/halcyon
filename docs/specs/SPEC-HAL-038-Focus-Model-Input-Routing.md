@@ -1,6 +1,6 @@
 # **SPEC-HAL-038 — Focus Model & Input Routing Hierarchy**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Implemented / Locked
 **Category:** Core / Input / Architecture

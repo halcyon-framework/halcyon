@@ -19,10 +19,9 @@ until JC accepts the scoped amendments in §8.
 - Reading: live AGENTS, PRE-FLIGHT, ENGINEERING, PROJECT-ENTRY, 002/002A;
   governing 020B/C, 176, 328, 329 and 361; relevant 020/020A, draft 018/033/041,
   adopted 309, advisory Design Intelligence, PM-000 and matching PM-014/018.
-- Evidence: live source at the baseline above; read-only consumer research at
-  WTL `4c23fa90ef55e7222dc9a2cfc35dd431f03503f2`,
-  `docs/research/HALCYON-INPUT-COMPATIBILITY-2026-10-07.md` and
-  `docs/research/HALCYON-TRAINER-INPUT-AUTHORITY-TASK.md`.
+- Evidence: live source at the baseline above and read-only consumer research
+  on keyboard-response and presentation-timing requirements. Consumer research
+  supplies use cases, not framework adoption authority.
 - Changes: this proposed SPEC only. No runtime, test, Cargo, release or consumer
   edits; documentation source/reference/status review only; no build or test run.
 - Reuse: existing Widget capture/target event route, InputFusion, Shortcut,
@@ -363,6 +362,6 @@ before runtime implementation. In particular, acceptance must cover:
    one-shot receipt. If physical cue visibility/onset is required instead, this
    contract is insufficient; that needs separate platform/display authority.
 
-No implementation/native proof is claimed at this revision. WTL/Last Try's
-research and draft product policy do not constitute Halcyon adoption, and this
+No implementation/native proof is claimed at this revision. Consumer research
+and draft application policy do not constitute Halcyon adoption, and this
 framework proposal does not accept a product's cue/attempt policy.

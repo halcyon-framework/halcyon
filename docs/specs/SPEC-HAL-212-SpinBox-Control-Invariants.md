@@ -279,4 +279,4 @@ Those belong to higher-level abstractions.
 
 This SPEC locks SpinBox as a **mechanical control**, not a smart one.
 
-Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under supervising Daedalus's coordinated adoption, with JC's final ownership and veto retained. [PROJECT-ENTRY](../../PROJECT-ENTRY.md#composite-textfield-coordinated-adoption--2026-10-29) records the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.

@@ -1,6 +1,6 @@
 # Halcyon Design Intelligence
 
-**Revision:** 2026-10-24  
+**Revision:** 2026-11-23  
 **Status:** Advisory design guidance; retained legacy document under SPEC-HAL-309.  
 **Scope:** Professional UI-system quality, default controls, interaction design,
 widget selection, and application composition. This is not an implementation
@@ -48,9 +48,9 @@ compositor, shell, or new platform backend. Those capabilities need their own
 accepted authority and implementation evidence. A polished skin does not prove
 that Halcyon is ready to supply an entire operating-system environment.
 
-Halcyon remains proprietary. This objective concerns the quality experienced by
-users and the quality available to its application developers, not publication,
-marketing, or an external framework launch.
+This objective concerns the quality experienced by users and the capabilities
+available to application developers. Project participation and licensing are
+documented separately in the [FAQ](guide/faq.md).
 
 ### 0.2 Guidance Is Not Framework Authority
 
@@ -77,6 +77,12 @@ or the proposed 363/364 package. Read the exact owning contract for each task.
 Canonical implementation references remain under `docs/guide/`; this file is
 not a competing registry or a declaration that its quality goals are complete.
 
+Guidance about the standard control family concerns its default design.
+Applications retain their own artistic direction through the framework's actual
+capabilities. The [rejected visual charter](specs/SPEC-HAL-332-Professional-Visual-Charter.md)
+does not impose a universal genre or categorical motion and decoration bans.
+Current component contracts retain their own scoped requirements.
+
 ### 0.3 Diagnose at the Correct Layer
 
 Classify a finding before assigning work:
@@ -96,20 +102,17 @@ nor a beautiful custom demo is sufficient evidence about the whole framework.
 Keep widget review and application-composition review separate, then verify
 that their results work together.
 
-### 0.4 How This Revision Uses the Earlier Document
+### 0.4 How to Use This Guidance
 
-The original interaction-first selection rules, four layout paradigms, spatial
-guidance, composition patterns, anti-patterns, and decision sequence remain.
-This revision adds the framework/default-control quality layer and review
-criteria in sections 10-12.
+Use the interaction-first selection rules, four layout paradigms, spatial
+guidance, composition patterns and decision sequence to reason about a screen.
+Sections 10-12 address the default control family and review of the result.
 
-It intentionally qualifies earlier heuristics rather than presenting them as
-universal facts: option counts do not determine semantics; a numeric range
-alone does not decide whether stepping is useful; and no single layout is used
-by every professional application. Earlier separate-label Switch constructions
-conflict with current 208/208A and are replaced by ownership-correct design
-patterns. Former JSON/tool-call examples are not retained as purported current
-APIs. Section 5 describes layouts, not executable constructions.
+Treat numeric thresholds as heuristics: option counts do not determine
+semantics, a numeric range alone does not decide whether stepping is useful,
+and no single layout suits every professional application. Control-owned labels
+remain with their controls under 208/208A. Section 5 describes composition
+patterns, not executable API examples.
 
 ## 1. Widget Selection — Interaction First
 
@@ -135,8 +138,8 @@ not silent correction or substitution inferred from appearance.
 
 Prefer a SpinBox when stepping by the configured increment is a frequent,
 natural action: font size, compression level, retry count, or a small thread
-count. The earlier guidance of roughly 50 meaningful values and roughly ten
-clicks to a likely nearby value is a warning heuristic, not a framework limit.
+count. Roughly 50 meaningful values and roughly ten clicks to a likely nearby
+value are review heuristics, not framework limits.
 
 Ports, large connection limits, timestamps, versions, and values normally
 pasted are poor choices merely because they are numeric. Duration or timeout
@@ -298,7 +301,7 @@ and compact numeric controls usually need a deliberate content-based width.
 TextField, TextArea, and Slider often benefit from remaining space. Equivalent
 controls may share widths for scanning; arbitrary equal division is not a rule.
 
-Treat grow=0 for compact content and grow=1 for flexible content as the original
+Treat grow=0 for compact content and grow=1 for flexible content as a
 composition starting point, not universal widget policy. Verify the actual
 container and control behavior. Preserve intrinsic minimums, long content,
 explicit fill-width variants, and resize behavior.
@@ -312,8 +315,8 @@ row; reduce that count when actual content or available width demands it.
 
 ### 3.3 Vertical Rhythm and Density
 
-The earlier starting values remain useful reference proportions: 8 logical
-units within sections, 16-24 between sections, 12 between related groups, and
+Useful starting proportions are 8 logical units within sections, 16-24
+between sections, 12 between related groups, and
 8-12 vertical padding in comfortable settings rows. Compact inspectors may use
 2-4 units between rows. These are design starting points, not new hardcoded
 constants or promises that a density API already exists.
@@ -350,7 +353,7 @@ Explain ambiguous settings and non-obvious consequences beside the relevant
 control rather than requiring discovery through a tooltip. Omit redundant
 descriptions for self-explanatory content or a deliberately compact inspector.
 
-Use a secondary text role with adequate readability. The earlier approximate
+Use a secondary text role with adequate readability. An approximate
 11-unit size is not a legibility guarantee or a universal requirement. Resolve
 size, contrast, wrapping, and baseline from the chosen recipe and actual text.
 Description text does not replace the control's principal owned label.
@@ -419,9 +422,8 @@ editing, but is not the default representation of measured data.
 
 ## 5. Composition Patterns
 
-These are design descriptions, not JSON schemas, public API examples, or
-permission to create missing controls. Implement each through verified existing
-mechanisms. If the required layout is unavailable, identify the owning gap;
+These patterns describe composition. Implement each through verified existing
+mechanisms; they do not define public APIs or establish missing capabilities. If the required layout is unavailable, identify the owning gap;
 do not simulate label ownership or event routing in application code.
 
 ### 5.1 Settings Row — Owned Label and Compact Control
@@ -574,11 +576,10 @@ Do not let the desired visual variety reverse this sequence.
 
 ### 8.1 Establish the Actual Surface
 
-Use the available source geometry and authorized runtime evidence to establish
-window size, display scale, content length, theme, and current state. Do not
-invent measurements from appearance or assume that old tool names still exist.
-This guide grants no permission for desktop capture, input, window manipulation,
-or application launch. Follow the active operational constraints.
+Establish window size, display scale, content length, theme and current state
+from the actual source geometry and rendered surface. Do not invent measurements
+from appearance. Use the display and input configuration relevant to the claim
+being reviewed.
 
 ### 8.2 Choose the Task and Paradigm
 
@@ -610,16 +611,16 @@ hidden child controls or a parallel visual-state engine to obtain a preferred
 appearance. A missing mechanism is an explicit design question, not permission
 to improvise a shortcut.
 
-### 8.7 Evaluate Now, Not as a Future Step
+### 8.7 Evaluate the Rendered Result
 
-Inspect the actual rendered result and exercise the intended interaction under
-authorized conditions. Review both resting appearance and state transitions.
+Inspect the actual rendered result and exercise the intended interaction on
+the relevant target. Review both resting appearance and state transitions.
 Change the owning design when the result fails the objective; do not accept it
 because the code matches a sketch or because a test passed.
 
 ## 9. Future Directions — Candidates, Not Capability Claims
 
-The earlier candidate directions remain useful: content-based selector sizing,
+Candidate design directions include content-based selector sizing,
 responsive arrangements, reusable settings/form/dashboard patterns, density
 recipes, named text-color roles, and associated required-field presentation.
 Their presence here establishes neither current absence nor implementation.
@@ -700,13 +701,13 @@ visually armed. Disabled content should remain readable while clearly inactive.
 
 Motion may clarify a transition, not delay the semantic result or the only
 required cue. It must settle through the existing timing and lifetime owner.
-No permanent animation, repaint request, or anonymous effect is justified simply
-to make a control feel alive. Reduced-motion needs must be assessed without
+For standard controls, assess the purpose and ongoing cost of animation and
+repaint demand; decorative motion alone does not establish a useful default. Reduced-motion needs must be assessed without
 claiming a preference or API exists before it is verified.
 
 ### 10.6 Preserve the Default-Selector Ruling
 
-Under JC's 2026-10-24 ruling in SPEC-HAL-208 INV-D3, the default Checkbox,
+Under SPEC-HAL-208 INV-D3, the default Checkbox,
 RadioButton/RadioGroup options, and Switch have **no additional enclosing focus
 rectangle around indicator, gap, and label**, and require no substitute
 navigation-focus ornament. Preserve their square/tick, circle/dot, track/thumb,
@@ -817,8 +818,7 @@ accept a separate one-off painter as proof of the framework control.
 the supported contract, and let the surface settle. Judge continuity and
 resource behavior using appropriate evidence rather than an idle screenshot.
 
-Use existing review surfaces and proof mechanisms. These views do not mandate
-new harnesses, new demo applications, or desktop automation.
+Use existing review surfaces and proof mechanisms where they cover the claim.
 
 ### 12.3 Evidence Must Match the Claim
 
@@ -828,13 +828,23 @@ new harnesses, new demo applications, or desktop automation.
 | Interaction and state preservation are correct | Executed, source-bound tests of the affected intended paths. |
 | The intended primitives, geometry, and retained replacements occur | Actual scene/retained-path observations. |
 | The controls look refined and readable | Review of actual rendered output at the relevant size, scale, theme, content, and state. |
-| Motion and sustained use feel correct | Authorized live observation and suitable timing/resource evidence on the intended target. |
-| A platform or integration capability is supported | Its separately authorized implementation and target-specific evidence. |
+| Motion and sustained use feel correct | Live observation and suitable timing/resource evidence on the intended target. |
+| A platform or integration capability is supported | Its governing contract, implemented behavior and target-specific evidence. |
+
+For a visual capability, record the source identity and semantic owner; the
+renderer, target and timing owners; the source data and interaction behavior
+that must remain unchanged; and the relevant resource, cancellation and
+lifetime limits. Keep authority, implementation, backend execution, native
+rendered output and physical interaction evidence distinct. The applicable
+[3D substrate](specs/SPEC-HAL-355-Native-3D-Rendering-Substrate.md),
+[selection outline](specs/SPEC-HAL-374-Source-Qualified-3D-Selection-Outline-and-Halo.md)
+and [geometry admission](specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md)
+contracts illustrate these ownership and evidence boundaries; their declared
+statuses and exact scopes remain controlling.
 
 Generated concepts and mockups can communicate a design direction; they do not
 prove that Halcyon renders it. Headless primitive checks do not establish native
-visual quality. User-provided captures are valid visual review inputs within
-their visible scope. No review method bypasses current operational restrictions.
+visual quality. Captures support visual review within their visible scope.
 
 ### 12.4 Acceptance Is Not an Average Score
 
@@ -847,9 +857,9 @@ needs correction with a concrete finding, or unverified with the missing
 evidence named. Do not call a whole widget, family, or framework complete from
 one passing filter. Do not make a writing task an implementation-completion claim.
 
-The owner decides the intended visual direction and final visual acceptance.
-The reviewer verifies the result against that direction and the owning contracts;
-the executor does not invent policy to close a gap.
+The maintainer defines the default visual direction and accepts changes to the
+standard family. Application authors define their product's design. Reviewers
+evaluate each scope against that direction and its governing contracts.
 
 ### 12.5 The Standard to Hold
 

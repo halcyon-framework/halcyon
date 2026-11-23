@@ -10,9 +10,7 @@
 
 - Objective: Document a concrete, implementable-first visual outcome and existing-owner boundaries for moving reflected light.
 - Standing objective: Two differently colored lights move independently on a surface, cross, visually merge and separate, preserving the actual material and sharp UI.
-- Current role and delegation: Daedalus authors the S0 specification under JC's current explicit request; JC retains product, constitutional and final-adoption decisions.
 - Continuation disposition: S0 document only; no engineering task, renderer change or test success claim.
-- Mandatory startup and authority entry chain completed: Current Grip Work Doctrine AGENTS/PRE-FLIGHT/ENGINEERING; Halcyon AGENTS, PROJECT-ENTRY, HAL-002 Constitution, HAL-002A amendment law, HAL-012/021/084/085A/145/150/354/359/385-389 and actual paint/WGSL material implementation.
 - Governing authority and status: HAL-002 is supreme and HAL-002A permanent; existing named HAL owners retain their adopted/binding scopes. HAL-384 remains inactive.
 - Authority change, if any: NONE.
 - Target layer and existing state verified: SurfaceAnalytic and GlassSurfaceOptics already accept two checked AnalyticSurfaceLight records each. Their shaders calculate independent elliptical light envelopes, directed specular response, bevel normals and source RGB; no private light-motion owner exists.
@@ -22,9 +20,7 @@
 - Existing mechanisms inspected and reuse decision: HAL-021 Timeline plus HAL-354 immutable Update-owned material publication; HAL-386/389 two-source shader. REUSE, not replacement.
 - Relevant external or dependent boundaries: Component/application author owns animation intent and light parameters. Material interference is HAL-394; true Bloom is HAL-395.
 - Test ownership and placement: Current analytic_surface CPU/Metal renderer tests, retained-value and renderer_z_order tests, and existing glass_material_lab public/native consumer after an admitted task.
-- Exact runnable verification commands and expected proof: `read docs/specs/SPEC-HAL-393-Dynamic-Specular-Flow-on-Analytic-Surfaces.md 1 5000` and `state capsule` in the selected Halcyon Grip workspace. The former establishes the full S0/S1-candidate text and the latter the exact changed files; Cargo/GPU/native verification is not proof of a document-only edit.- Output or artifact completeness boundary: One complete S0 feature and acceptance contract, no source or target changes.
 - SemVer and changelog impact: N/A, documentary-only.
-- Repository, destructive and external effects: Guarded creation of this document; no other file or runtime changes.
 - Out of scope: Physical light collisions, ray tracing, new 3D material features, spectral evaluation, HDR output and global default skins.
 
 ## Halcyon Pre-Flight
@@ -137,7 +133,7 @@ state capsule
 For separately authorized later implementation the narrowly scoped existing test surface is `verify package halcyon test glass_material_lab check timeout 600` plus `verify package halcyon test analytic_surface timeout 600`. A native result is separately required, not inferred from these commands.
 ## 8. Binding S1 technical adoption — 2026-11-18
 
-**Decision:** ADOPTED / BINDING for the complete source-verified first two-source SurfaceAnalytic/GlassSurfaceOptics motion profile of section 7. JC expressly delegated technical S1 ratification to Daedalus on 2026-11-18, recorded in PROJECT-ENTRY.md; JC retains product/visual judgment, constitutional authority and veto. The earlier S0 and section 7 candidate status lines are historical, not the present status of this exact first profile.
+**Decision:** ADOPTED / BINDING for the complete source-verified first two-source SurfaceAnalytic/GlassSurfaceOptics motion profile of section 7. JC expressly delegated technical S1 ratification on 2026-11-18; JC retains product/visual judgment, constitutional authority and veto. The earlier S0 and section 7 candidate status lines are historical, not the present status of this exact first profile.
 
 Adopt exactly the two 2.4-second HAL-021 Animation<Point> source-center tracks, independent static colors/directions, unit-safe angular reconstruction when authored, checked complete material publication at normal Update, exact terminal and cancellation semantics, no new clock, GPU/material manager or ABI. The current HAL-386/389 face and coating equations are unchanged. First comparison and numerical cases in section 7 are the accepted implementation target, not a claim of live evidence. HAL-012/021/354/359 retain their established ownership. More than two lights in one evaluator, physical light interactions, automatic film or Bloom, and 3D PBR changes are not admitted. Implementation, Metal/native and JC appearance acceptance remain OPEN.
 

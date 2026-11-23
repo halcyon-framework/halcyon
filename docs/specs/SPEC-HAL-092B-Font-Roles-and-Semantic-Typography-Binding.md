@@ -2,7 +2,7 @@
 
 **Status:** Draft
 
-Scoped relationship (Author JC, delegated Daedalus A1 acceptance, 2026-10-10):
+Scoped relationship (Author JC, delegated technical A1 acceptance, 2026-10-10):
 HAL-048's accepted dated addition permits immutable product typography requests
 on ordinary Label/Button, resolved solely by the framework's registered-face
 owner. The role-only restrictions below do not prohibit that mechanism. This

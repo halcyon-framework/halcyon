@@ -13,11 +13,11 @@
 **Status:** Stable
 **Implementation:** Complete
 **Supersedes:** All coordinate-related content in SPEC-HAL-001…011
-**Enforced by:** Claude Code, Halcyon Core
+**Enforced by:** Halcyon Core
 **Scope:** Layout → Paint → Scene → Renderer → Events → Hit-Test
 
 > **App-local UI Scale — Accepted / Binding (2026-10-16):** JC's direct mandate
-> records Daedalus's independent acceptance of draft `ec307c53` and authorizes
+> records independent architectural acceptance of draft `ec307c53` and authorizes
 > scoped reconciliation and implementation. Layer E and the expressly reconciled
 > coordinate clauses below are binding; implementation proof remains pending.
 > The pre-existing coordinate implementation status does not certify UI Scale.
@@ -47,7 +47,7 @@ It overrides and replaces all older definitions.
 # ============================================================
 
 These laws override *all* other documentation.
-Claude Code must treat them as **absolute truth**.
+Implementations must treat them as **binding coordinate rules**.
 
 Short. Brutal. Final.
 
@@ -766,15 +766,13 @@ See: SPEC-HAL-131A Section L.3 (INV-SA-GEOM-1)
 # LAYER E — App-local UI Scale (accepted scoped addition)
 
 **Author:** JC. **Status:** Accepted / Binding, 2026-10-16.
-**Assignment:** Halcyon Actual.
-JC owns final authority; Daedalus owns design/specification decisions and
-independent review. **Acceptance:** JC's direct continuation mandate records
-Daedalus's independent review and approval of signed draft
+JC owns final authority. **Acceptance:** JC's direct continuation mandate records
+independent architectural review and approval of signed draft
 `ec307c537b0a430875ee0bb769a6971dfe903387`, following initial draft `1259519c`.
 Only this App-scale contract and its narrow dependent clauses are adopted.
 **Implementation:** Canonical `App::run` and per-target owners implemented;
 bounded Windows proof is recorded in E.7. Dedicated runtime remains at `S = 1`.
-Independent implementation review remains with Daedalus.
+Independent implementation review remains required.
 **Superseding owner disposition, 2026-10-16:** HAL-081B INV-P2-007 requires base
 presence and Visible state, not successful GPU output at a zero physical extent.
 Keep the base registered and Visible; transport actual `P = 0` as inactive through
@@ -796,12 +794,11 @@ The runtime unit and its executed proof are recorded separately in E.7.
   DESIGN-INTELLIGENCE read fully as advisory material.
 - Governing authority and status: supreme Foundational 002, Permanent 002A,
   Stable 024 and the status-bound owners in E.1; JC's direct mandate records
-  scoped Daedalus acceptance and authorizes implementation.
+  scoped architectural acceptance and authorizes implementation.
 - Authority change, if any: accepted Layer E, exact 024 coordinate clauses,
   scoped 018 App entry and 266/266A effective-density semantics only.
-- Target layer and existing state verified: `master`,
-  `ec307c537b0a430875ee0bb769a6971dfe903387`, `0.215.0-beta`;
-  empty index, no tracked worktree changes, unrelated untracked `.codex/`.
+- Target layer and existing state verified: source baseline
+  `ec307c537b0a430875ee0bb769a6971dfe903387`, `0.215.0-beta`.
 - Owned mechanisms and files: this authority unit owns 024/018/266/266A only;
   implementation follows through existing App/input/target/retained owners.
 - Named invariants: logical-only layout; traversal-owned placement/clips;
@@ -811,7 +808,7 @@ The runtime unit and its executed proof are recorded separately in E.7.
 - Existing mechanisms inspected and reuse decision: E.1 records the existing
   configuration, coordinate, target, text, image, input and retained owners.
 - Relevant external or dependent boundaries: product sizing/persistence remain
-  product-owned; no Trainer, asset or consumer adoption.
+  product-owned; no asset or application adoption.
 - Test ownership and placement: authority unit uses document checks; following
   implementation uses nearest existing functional owners under E.6.
 - Exact runnable verification commands and expected proof:
@@ -910,11 +907,11 @@ No rounded logical intermediate may become a second geometry authority.
 
 Changing `S` does not request a different physical window size, alter OS DPI,
 rewrite AppConfig's requested OS-logical window size, or change fullscreen mode.
-At `S = 1.0` the existing behavior is preserved. Trainer action bars and
-unit/party/raid frames keep product-owned logical sizes and optional local size
-choices. Do not rewrite/multiply those stored element settings by `S`, apply
-them globally, infer them from OS DPI, or adopt density modes. No Blizzard
-internal implementation is inferred from screenshots.
+At `S = 1.0` the existing behavior is preserved. Application controls and panels
+keep product-owned logical sizes and optional local size choices. Do not
+rewrite/multiply those stored element settings by `S`, apply them globally,
+infer them from OS DPI, or adopt density modes. Screenshots do not establish
+another application's internal scaling implementation.
 
 ## E.3 Configuration, change and persistence
 
@@ -1138,7 +1135,7 @@ compensation is admitted.
 
 ## E.6 Accepted decisions and compact functional acceptance
 
-Daedalus's independent review and JC's continuation mandate accept the following:
+Independent architectural review and JC's continuation mandate accept the following:
 
 | Scoped accepted decision | Rationale and boundary |
 |---|---|
@@ -1181,7 +1178,7 @@ without substituting a weaker mechanism.
 
 ## E.7 Scoped implementation and executed proof — 2026-10-16
 
-**Superseding owner disposition:** Daedalus's subsequent plain-text decision
+**Superseding owner disposition:** the subsequent architectural decision
 withdraws the earlier reopening instruction and zero-area hold. INV-P2-007 is
 preserved by retaining base registration, identity, presence and Visible state;
 zero output at an unusable physical extent does not violate it. No new contract
@@ -1199,12 +1196,11 @@ in `src/core/app.rs:13771–13778,14660–14665`,
 App. This finding does not extend the dedicated loop's scale capability.
 
 The runtime unit is based on authority reconciliation
-`d8504b5ce01de6046a836593cb7397bf60bb746a` and JC's explicit Daedalus disposition
-for the dedicated-loop boundary. Mandatory reading is retained; governing hashes
-were rebound before edits. Owners are `core/app` request/state/checkpoint and
+`d8504b5ce01de6046a836593cb7397bf60bb746a` and JC's explicit architectural disposition
+for the dedicated-loop boundary. Owners are `core/app` request/state/checkpoint and
 input ingress, `utils/coords` checked conversion, and the existing render-target
 registry/Compile/submission path. Package version is `0.216.0-beta`; no dependency,
-Trainer, asset, widget or native IME implementation was changed.
+application, asset, widget or native IME implementation was changed.
 
 Canonical App implements E.3's typed initial scale, one deferred request slot and
 request/admission/target readback. The existing input checkpoint closes the old
@@ -1243,8 +1239,7 @@ reported no accepted backend on this Windows host; Cargo checks/tests used Grip.
 Formatting used exact-file rustfmt with child traversal disabled after Grip's
 file formatter produced child-module output in the root-file preview. No new
 pixel-test family was added. Other OS execution, universal runtime support and
-native IME continuity are not certified by this proof. Daedalus retains independent
-implementation review; a dedicated-loop transport contract requires separate owner
+native IME continuity are not certified by this proof. Independent implementation review remains required; a dedicated-loop transport contract requires separate owner
 authority and is not adopted here.
 
 ### E.7.1 Native primary inactivity and restoration — 2026-10-16

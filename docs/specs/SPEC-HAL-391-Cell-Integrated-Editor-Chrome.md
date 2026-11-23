@@ -4,7 +4,7 @@
 **Date:** 2026-11-15\
 **Scope clarification:** 2026-11-16 — JC: substrate-wide cell-hosting capability, not a ListView-only enhancement. §13 records the adopted mechanism and narrow closed-scope reconciliation.\
 **Design intent:** JC — an editor in a cell occupies the cell; the cell edge is its frame.\
-**Supervising authority:** Halcyon Primary Daedalus. JC approved implementation: “Да, я согласен, выход уровень всего Halcyon это правильная модель мышления. Приступай.”\
+**Authority:** Direct maintainer approval for the framework-wide substrate capability and its implementation.\
 **Implementation status:** Implementation and evidence are required by §13; this status change alone proves no runtime or visual acceptance. JC's acceptance of actual pixels remains open.
 
 ## 1. Purpose and status of requirements

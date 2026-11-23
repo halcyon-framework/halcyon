@@ -351,6 +351,7 @@ impl EventRouter {
         }
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn route_input_event_with_relative_facts(
         &mut self,

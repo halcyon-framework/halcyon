@@ -13,7 +13,7 @@ and motion-property/frame-percentage quotas are retired, not pending approval.
 Spring, bounce, overshoot, rotation, scale and long transitions are not categorically
 prohibited by Halcyon.
 
-Fabiana Spaces and other consumers own their artistic expression. Halcyon supplies
+Applications own their artistic expression. Halcyon supplies
 high-performance implementation mechanisms, not a compulsory austere visual genre.
 This disposition creates no replacement restriction, curve whitelist, duration cap,
 per-animation permit, motion-approval system, mode exception or Showcase-only exemption.

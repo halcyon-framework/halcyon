@@ -1,6 +1,6 @@
 # SPEC-PM-021: Telemetry Polling Is Not Animation
 
-**Status:** Proposed pathology record pending Daedalus review
+**Status:** Proposed pathology record pending independent technical review
 
 **Date:** 2026-10-26
 

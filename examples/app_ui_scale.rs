@@ -14,7 +14,7 @@ use halcyon::core::appearance::{
     AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy,
     AppearanceImageSource, AppearanceSelector, AppearanceSurface, ButtonAppearanceConfiguration,
     ButtonAppearanceContract, ButtonAppearanceDefinition, ButtonAppearanceMetrics,
-    PreparedButtonStyle, ProductAppearanceOwner,
+    ButtonMaterialPolicy, PreparedButtonStyle, ProductAppearanceOwner,
 };
 use halcyon::core::frame_realization::AppFrameObserver;
 use halcyon::core::layout::{
@@ -52,10 +52,11 @@ fn main() -> Result<(), String> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)
         .init();
-    let (config, observer) = AppConfig::new("Halcyon — App UI Scale")
+    let (mut config, observer) = AppConfig::new("Halcyon — App UI Scale")
         .with_size(840.0, 620.0)
         .with_ui_scale(initial)
         .with_frame_realization_observer();
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
     let (sender, actions) = mpsc::channel();
     App::new(config).run(ScaleDemo {
         placeholder: Label::new(""),

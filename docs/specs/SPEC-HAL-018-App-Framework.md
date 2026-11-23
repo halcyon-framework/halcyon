@@ -431,7 +431,7 @@ This is the **final structural layer** before you start using Halcyon to build y
 
 # 15. Scoped Native Startup Fullscreen — Binding Addition (2026-10-10)
 
-**Author:** JC. **Decision:** Daedalus's delegated
+**Author:** JC. **Decision:** the delegated
 HAL-STARTUP-FULLSCREEN-2026-10-10-F1 decision under JC's native-fullscreen
 startup mandate. Only this addition is binding; the document-wide Draft status
 and the unrelated HAL-018/HAL-082 proposals remain unchanged. HAL-002/002A,
@@ -468,7 +468,7 @@ four `startup_fullscreen_` tests passed on 2026-10-10; independent source review
 is pending. Creation-attribute and obtained-extent tests establish the source
 contract, not observed native fullscreen timing or platform quality.
 
-RV1 source acceptance (Daedalus, 2026-10-10): the complete seven-file F1 candidate has been independently source-reviewed and accepted. The recorded four-test/check/build receipt remains its executor evidence. The F1 unstaged hold is released only for an isolated ordinary local commit; native observation, original-worktree integration and consumer adoption remain separate.
+RV1 source acceptance, 2026-10-10: the complete seven-file F1 candidate was independently source-reviewed and accepted. The recorded four-test/check/build receipt remains its implementation evidence. Native observation, integration into the original application workspace and consumer adoption remain separate.
 
 # 16. Scoped First-Frame Visibility — Binding Addition (2026-10-14)
 
@@ -550,7 +550,7 @@ scanout or certify other platforms.
 # 17. App-local UI Scale — Accepted Scoped Addition (2026-10-16)
 
 **Author:** JC. **Status:** Accepted / Binding; implementation proof pending.
-JC's direct continuation mandate records Daedalus's independent acceptance of
+JC's direct continuation mandate records independent technical acceptance of
 HAL-024 Layer E at `ec307c537b0a430875ee0bb769a6971dfe903387` and authorizes its
 reconciliation and implementation. This addition does not adopt the rest of
 HAL-018's Draft scope, any new UI/IME behavior, or the proposed 363/364 package.

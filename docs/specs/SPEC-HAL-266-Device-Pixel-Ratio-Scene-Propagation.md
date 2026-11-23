@@ -6,7 +6,7 @@
 **Status:** Active
 **Amended by:** SPEC-HAL-266A (Adopted / Binding)
 **Scoped App-density amendment:** Accepted / Binding, 2026-10-16, under JC's
-mandate recording Daedalus acceptance of HAL-024 Layer E (`ec307c53`). Only the
+mandate recording technical acceptance of HAL-024 Layer E (`ec307c53`). Only the
 App-owned effective-ratio semantics below are added; implementation proof is
 pending. No unrelated Draft or proposed 363/364 authority is adopted.
 **Depends on:**

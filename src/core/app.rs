@@ -1440,6 +1440,7 @@ type FlatViewport3DFrameTransfer<'a> = Option<(
     Option<crate::core::frame_realization::AppFrameAttemptId>,
 )>;
 
+#[cfg(test)]
 fn pre_layout_update_widgets(
     tree: &mut WidgetTree,
     root: NodeId,
@@ -3175,6 +3176,7 @@ fn prepare_session_input_for_app(
     router.prepare_session_input(tree, input, state)
 }
 
+#[cfg(test)]
 pub(crate) fn dispatch_session_input_to_app_root(
     app: &mut AppRoot,
     tree: &mut WidgetTree,
@@ -3246,6 +3248,7 @@ impl From<bool> for SessionAppInputDispatch {
     }
 }
 
+#[cfg(test)]
 fn dispatch_session_input_to_app_root_with_reserved_action(
     app: &mut AppRoot,
     tree: &mut WidgetTree,
@@ -3471,7 +3474,6 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 router,
                 state,
                 input,
-                text_engine,
                 &target,
                 outcome,
             );
@@ -3496,7 +3498,6 @@ fn finish_captured_app_key(
     router: &mut EventRouter,
     state: &mut crate::core::event::InteractionDomainState,
     input: &crate::core::event::SessionQualifiedInput,
-    text_engine: &mut dyn crate::core::text_engine::TextEngine,
     target: &crate::core::event_router::CapturedAppKeyTarget,
     outcome: crate::core::event_router::CapturedAppKeyOutcome,
 ) {

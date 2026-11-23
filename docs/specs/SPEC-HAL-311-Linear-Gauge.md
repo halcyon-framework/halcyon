@@ -1,6 +1,6 @@
 # SPEC-HAL-311: Linear Gauge
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft
 **Depends on:** SPEC-HAL-307 (Gauge — shared types)
 

@@ -1,6 +1,6 @@
 **SPEC-HAL-009: Halcyon — Event Routing & Hit-Testing**
 
-**Author:** Daedalus  
+**Author:** JC
 **Date:** 2025-11-16  
 **Status:** Draft  
 **Scope:** Event model, coordinate spaces, hit-testing, capture/target/bubble routing, focus, and trading-grade pointer handling.  

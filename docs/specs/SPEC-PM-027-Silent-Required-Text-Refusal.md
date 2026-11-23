@@ -7,12 +7,12 @@
 
 ## Observed pathology
 
-Solace accepted a real resident-model response and replaced the mounted answer
-and status TextBlocks. Native S3 receipt 873 for SurfaceId(1), FrameEpoch(798),
-then reported MissingGlyph at primitive 14/glyph 0 with output, submission and
-present-call all false. Repeated failures left the earlier pending frame visible.
-An independent user-supplied log from a different process recorded the same
-failure indices. Their attempts/processes must not be merged.
+A native application accepted a real resident-backend response and replaced the
+mounted answer and status TextBlocks. Native receipt 873 for SurfaceId(1),
+FrameEpoch(798), then reported MissingGlyph at primitive 14/glyph 0 with output,
+submission and present-call all false. Repeated failures left the earlier pending
+frame visible. An independent user-supplied log from a different process recorded
+the same failure indices. Their attempts/processes must not be merged.
 
 The exact responsible character/font is not yet established. The typed HAL360
 refusal is correct protection, not evidence that incomplete text may be drawn.

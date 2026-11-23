@@ -318,6 +318,7 @@ impl PropertyEditor {
     /// funnel (SPEC-HAL-260A §12.2). The permission gate runs inside the
     /// core funnel — this adds no second entry path (INV-PE-INTENT-FUNNEL).
     /// Exists for tests and programmatic intent dispatch.
+    #[cfg(test)]
     pub(crate) fn dispatch_intent(&mut self, intent: PEIntent) -> bool {
         self.core.borrow_mut().dispatch_intent(intent)
     }

@@ -3,11 +3,11 @@
 Author: JC
 Status: Accepted / Binding
 Acceptance date: 2026-10-07
-Implementation status: Implemented; R4 mechanical proof and independent source review accepted on 2026-10-08. WTL consumer and native proof remain separate.
+Implementation status: Implemented; R4 mechanical proof and independent source review accepted on 2026-10-08. Application integration and native proof remain separate.
 
-Daedalus accepted this bounded design under JC's standing supervision delegation
-in HAL-RETAINED-X-2026-10-07-P2. This records that delegated acceptance, not a
-separate explicit JC decision on the method signatures.
+This bounded design was accepted under JC's standing delegation for architectural
+review. This records delegated acceptance, not a separate explicit JC decision
+on the method signatures.
 
 ## Pre-Flight
 
@@ -164,7 +164,7 @@ verify package halcyon test treeview_scroll_area_reconstruction_clamps_retained_
 No consumer offset compensation, generic persistence, new scroll handle/service,
 shared ScrollState, item anchoring extension, numeric extent ceiling, f64
 migration, physics/virtualization rewrite, new input class, extra update/layout
-loop, WTL implementation, native/client acceptance, file chooser or timing work.
+loop, application implementation, native/client acceptance, file chooser or timing work.
 HAL-239/365 and proposed HAL-363/364 are not adopted by this SPEC.
 
 ## 7. Candidate evidence and review boundary
@@ -249,7 +249,7 @@ obsolete realization and suppresses that scene. No production bytes, suppression
 guard, expected clamp or first-scene assertion were changed. The initialization
 ordering correction requires a separately reviewed owner boundary; R3 proposes
 that boundary directly without adopting or implementing it here. The candidate
-remains unaccepted, unstaged and uncommitted; WTL must not adopt it.
+remains unaccepted, unstaged and uncommitted; applications must not adopt that candidate.
 
 ### R4 initialization correction and observed results
 
@@ -299,6 +299,6 @@ verify package halcyon test listview_dynamic_invalidation timeout 600
 
 The first two apply to the unchanged final runtime; the last verifies the corrected
 fixture. This closes the required mechanical first-scene proof, not independent
-implementation acceptance, WTL adoption, release or native/product proof. The full
+implementation acceptance, application adoption, release or native/product proof. The full
 0.205.0-beta candidate remains unstaged and uncommitted for review. All earlier
 failed receipts above remain historical evidence.

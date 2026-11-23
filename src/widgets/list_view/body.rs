@@ -27,7 +27,9 @@ use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    CompositeChoiceOwnerHandle, EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_mechanics::{
     CompositeChoiceManifest, CompositeChoiceMountFacts, CompositeChoiceOwner, CompositeChoiceRole,
@@ -643,8 +645,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         self.id
     }
 
-    fn composite_choice_owner_mut(&mut self) -> Option<&mut dyn CompositeChoiceOwner> {
-        Some(self)
+    fn composite_choice_owner_mut(&mut self) -> Option<CompositeChoiceOwnerHandle<'_>> {
+        Some(CompositeChoiceOwnerHandle::new(self))
     }
 
     fn needs_viewport_constraint(&self) -> bool {

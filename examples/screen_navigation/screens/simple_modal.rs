@@ -1,6 +1,4 @@
-// SPEC-HAL-018 Demo: SimpleModal
-//
-// Modal screen demonstrating modal navigation and incremental rebuild.
+// Modal overlay for the screen navigation example.
 
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

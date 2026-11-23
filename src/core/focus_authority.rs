@@ -123,7 +123,7 @@ impl InteractionDomainTransitionCapability {
         guard_generation: u64,
     ) -> Result<Self, FocusAuthorityError> {
         let capability_identity = NEXT_INTERACTION_DOMAIN_CAPABILITY_IDENTITY
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .map_err(|_| FocusAuthorityError::Exhausted)?;
@@ -898,7 +898,7 @@ impl FocusResolver {
             return Err(FocusAuthorityError::InconsistentFocusState);
         }
         let preparation_identity = NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .map_err(|_| FocusAuthorityError::Exhausted)?;
@@ -1119,7 +1119,7 @@ impl FocusResolver {
 
         let after_parents = Self::parent_map(&focus_domains);
         let preparation_identity = NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .map_err(|_| FocusAuthorityError::Exhausted)?;

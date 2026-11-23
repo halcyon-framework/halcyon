@@ -9,9 +9,7 @@
 
 - Objective: Specify what an actual iridescent material must do, distinguish it from decorative color animation and record the precise technical admission still missing.
 - Standing objective: Reflected color shifts reproducibly with the optical angle and surface parameters while independently colored moving highlights remain attributable to their sources.
-- Current role and delegation: Daedalus authors S0 for JC; final product choices, adoption and any constitutional decision remain reserved.
 - Continuation disposition: Inactive documentary result only; no shader development is authorized.
-- Mandatory startup and authority entry chain completed: Grip Work Doctrine triplet, Halcyon project entry, HAL-002/002A, HAL-012/021/085A/354/359/386/389, R-024/027 status and live analytic and glass optics code.
 - Governing authority and status: HAL-002/002A supreme. The existing adopted 2.5D material scopes remain binding. HAL-384 and R-029 are inactive and grant nothing here.
 - Authority change, if any: NONE.
 - Target layer and existing state verified: The current material uses two checked RGB sources, Fresnel-like roughness response, synthetic SDF bevel normals and a fixed screen-facing view; it has no source-qualified thin-film spectral evaluator.
@@ -21,9 +19,7 @@
 - Existing mechanisms inspected and reuse decision: SurfaceAnalytic, GlassSurfaceOptics and existing HAL-386/389 shading are reused, not replaced.
 - Relevant external or dependent boundaries: Application authors material selection. Source wavelengths/illuminant would require new explicit evidence. HAL-395 is separate output policy.
 - Test ownership and placement: Existing analytic pipeline CPU oracle, current renderer GPU tests and real glass_material_lab after an admitted task.
-- Exact runnable verification commands and expected proof: `read docs/specs/SPEC-HAL-394-Iridescent-2p5D-Surface-Response.md 1 5000` and `state capsule` after `ws halcyon`; these verify the document and affected-file scope, not the unimplemented optical evaluator. No Cargo/native action is justified by a document-only correction.- Output or artifact completeness boundary: Inactive optical intent, cause/effect constraints, reserved model decision and concrete acceptance cases.
 - SemVer and changelog impact: N/A for S0 documentation.
-- Repository, destructive and external effects: Guarded creation of this one file only.
 - Out of scope: True spectral scene transport, caustics, ray tracing, arbitrary 3D clearcoat, automatically animated skins or HDR display.
 
 ## Halcyon Pre-Flight
@@ -159,7 +155,7 @@ state capsule
 A later separately adopted implementation would qualify the existing `verify package halcyon test analytic_surface check timeout 600` and `verify package halcyon test glass_material_lab timeout 600` surfaces plus the original ordinary native material lab. This document-only correction does not run or claim those checks.
 ## 9. Binding S1 technical adoption — 2026-11-18
 
-**Decision:** ADOPTED / BINDING for the selected Normalized Three-Wavelength Thin-Film RGB Surrogate V1 of section 8, with the exact 650/530/460 nm sample law, optical input domains, angular half-vector convention, strength-zero identity, source-RGB modulation and test oracles. JC delegated the technical decision to Daedalus on 2026-11-18 in PROJECT-ENTRY.md, retaining product/visual, constitutional and veto authority. Earlier S0 unresolved alternatives and section 8 candidate labels are historical for this selected first profile.
+**Decision:** ADOPTED / BINDING for the selected Normalized Three-Wavelength Thin-Film RGB Surrogate V1 of section 8, with the exact 650/530/460 nm sample law, optical input domains, angular half-vector convention, strength-zero identity, source-RGB modulation and test oracles. JC delegated the technical decision on 2026-11-18, retaining product/visual, constitutional and veto authority. Earlier S0 unresolved alternatives and section 8 candidate labels are historical for this selected first profile.
 
 Scoped adoption includes the immutable optional ThinFilmParams on the current GlassSurfaceOptics coating, with the exact coordinated HAL-085A/HAL-385/HAL-386 versioned material-record additions 688->704 and 1344->1360 bytes. Current old material prefixes/constructors and non-film rendering remain unchanged. A three-sample RGB surrogate is explicitly NOT a spectral-radiometric or colorimetrically accurate simulation. The existing R-024/029 3D PBR family, additional maps/normal fields and HDR-display output remain outside this admission. Shader/source implementation, reference comparison, native performance and JC appearance acceptance remain OPEN.
 

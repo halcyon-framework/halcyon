@@ -1,33 +1,32 @@
 # SPEC-HAL-390: Native Read-Only Markdown Viewer
 
-**Author:** Daedalus. **Product authority:** JC.
+**Author:** JC **Product authority:** JC.
 **Date:** 2026-11-13.
 **Status:** ADOPTED / ACTIVE within section 14; sections 1-13 retain historical proposal context.
 **Owner:** Halcyon document presentation and existing text, layout and input owners.
-**First consumer:** Solace Conversation, under the separate SPEC-SOL-035 candidate.
-**Review owner:** Solace Primary.
-**Halcyon architectural review context:** .
+**Originating use case:** Render application-supplied response text as a native
+read-only document. Framework delivery and application integration have separate
+acceptance boundaries.
 
 ## 1. Purpose, mandate and limits
 
-JC raised a native Markdown viewer as a separate topic from the MissingGlyph
-failure, explicitly separated those topics, and subsequently directed continuing
-development after the S5 review. Daedalus selects this document as the next
-design unit under the standing architecture/task-authoring role. That selects
-neither a new external recipient nor permission to activate the entire Draft
-document/editor corpus. This specification records a proposed complete viewing
-contract; a later exact scoped adoption must precede implementation.
+JC requested a native Markdown viewer independently of the MissingGlyph repair
+and subsequently directed continued design work after reviewing that repair.
+This historical proposal does not activate the entire Draft document/editor
+corpus. Its original complete viewing contract required scoped adoption before
+implementation; section 14 records that later adoption and its precedence.
 
 The human result is readable native answers and supplied documents: actual
 headings, paragraphs, emphasis, lists, quotations, code and tables rather than
-raw Markdown delimiters in one uniform TextBlock. The same component must be
-usable outside Solace. It is a reader, not an editor, browser, model runtime,
+raw Markdown delimiters in one uniform TextBlock. The component is reusable
+across applications. It is a reader, not an editor, browser, model runtime,
 universal document store, resource fetcher or independent rendering engine.
 
 The font repair remains separate accepted evidence. HAL048/049 supply actual
 registered face bindings; HAL360/361 distinguish Complete, renderable Degraded
 and Unavailable. A Markdown document must inherit those mechanisms unchanged.
-Moving on does not relabel the open three-turn Solace physical gate as passed.
+This design progression did not close the then-open native three-request
+consumer acceptance boundary.
 
 ## 2. Pre-flight and status of existing mechanisms
 
@@ -318,15 +317,15 @@ source-bearing event spam, hidden global or renderer-owned document state.
 
 ## 10. First consumer boundary
 
-SPEC-SOL-035 separately proposes using this component for the derived visible
-assistant answer. Solace's original question, model identity, token/stop metadata,
-pending state and errors remain separate semantic content. They are not parsed
-as model-authored Markdown.
+A consuming application may use this component for a derived visible response.
+Its original request, backend identity, token/stop metadata, pending state and
+errors remain separate semantic content. They are not parsed as
+response-authored Markdown.
 
-Neither this document nor source-only qualification changes model choice,
+Neither this document nor source-only qualification changes backend choice,
 resident lifetime, token limit, source disclosure, tool access, retained memory,
-conversation history, Work/Stage navigation or shutdown. A future Markdown
-document may be produced by other callers without importing Solace or Runa.
+conversation history, screen navigation or shutdown. Other callers can produce
+a Markdown document without importing the originating application or backend.
 
 ## 11. Required proof before completion
 
@@ -349,12 +348,13 @@ Native owner/renderer proof:
 - Original unrelated TextBlock, selection, typography and font behavior remains.
 
 Consumer proof:
-- Normal Solace displays a real model answer through the same public viewer,
-  with question/metadata separate and raw LocalReply untouched.
+- An ordinary application displays a real backend response through the same
+  public viewer, with request/metadata separate and the original raw response
+  untouched.
 - Code and selected readable text can actually be copied; Unicode remains
   renderable or explicitly Degraded without freezing healthy controls.
 - Cancellation, a new request and a stale presentation result retain original
-  turn identity and do not show an earlier answer as a later one.
+  request identity and do not show an earlier response as a later one.
 - Real native window observation is separate from scene/Compile/test evidence.
 
 Use existing test modules/harnesses and nearest consumer tests; a showcase is
@@ -363,20 +363,21 @@ repeating the whole investigation. No claimed test result exists from this Draft
 
 ## 12. Exact design-adoption gates and next bounded review
 
-Before selecting implementation, Daedalus must resolve these specific remaining
-source/contract facts. Actual supplies factual evidence only, not a replacement
-architecture:
+Before selecting implementation, the historical proposal required resolution
+of these source/contract facts; factual investigation alone did not select
+replacement architecture:
 1. Validate the proposed parser package 0.13.4, feature surface, offset semantics,
    dependency/licensing compatibility and whether the selected package is
    available through the existing permitted dependency process.
 2. Pin the minimal public document/view API and typed errors against actual
    Widget/UpdateContext and selection APIs; define caller-visible parse limits.
-3. Select the real admitted bold/italic/monospace asset/typography path without
+3. Select the admitted bold/italic/monospace asset/typography path without
    font downloads, redistribution or hidden discovery.
-4. Qualify the current ScrollArea finite-width/wide-content composition and exact
+4. Qualify the existing ScrollArea finite-width/wide-content composition and
    source/layout/copy mapping; select one coherent overflow policy.
-5. Qualify the existing Solace off-UI completion lifetime for CPU-only document
-   preparation and matching-nonce UI adoption, without changing Runa truth.
+5. Qualify the consumer's existing off-UI completion lifetime for CPU-only
+   document preparation and matching-nonce UI adoption, without changing the
+   original backend result.
 
 These gates are bounded design inputs. They do not reopen the resolved
 MissingGlyph root cause or authorize another model/native-input experiment.
@@ -418,20 +419,18 @@ Halcyon authority or evidence that any viewer is already implemented.
 ## 14. Adopted native viewer and first-consumer unit - 2026-11-13
 
 **Status: ADOPTED / ACTIVE / BINDING for this section and the requirements it
-selects below.** Daedalus acts under the recorded continuing Markdown design
-mandate and delegated technical-owner role. Sections 1-13 preserve the original
-proposal and factual ledger; their no-implementation, proposed and unresolved
-gate wording is historical for this exact selected scope. This section resolves
-section 12 and takes precedence over contrary proposal wording. HAL002/002A
-remain supreme. No unrelated Draft is adopted.
+selects below.** This scoped adoption follows JC's continuing Markdown design
+mandate. Sections 1-13 preserve the original proposal and factual ledger;
+their no-implementation, proposed and unresolved gate wording is historical
+for this exact selected scope. This section resolves section 12 and takes
+precedence over contrary proposal wording. HAL002/002A remain supreme.
+No unrelated Draft is adopted.
 
-The result is one reusable native read-only Markdown widget, connected to
-ordinary Solace answers through SOL035 section 10. It is not a parser-only
-delivery. Existing sole Halcyon Actual implements the framework, serially after
-the other owner's active optical unit reaches its safe boundary. Existing
-Solace Actual integrates the consumer only after the public framework boundary
-is delivered and independently reviewed. Their source ownership does not
-overlap; both return to Primary.
+The result is one reusable native read-only Markdown widget, suitable for an
+ordinary application's supplied response text. A parser-only delivery does not
+complete this framework boundary. Consumer integration follows delivery and
+independent review of the public framework API; consumer source ownership
+remains separate from the framework implementation.
 
 ### 14.1 Parser and dependency selection
 
@@ -440,13 +439,14 @@ Select exactly:
     pulldown-cmark = { version = "=0.13.4", default-features = false }
 
 This is a deliberately pinned reviewed version, not a claim of the latest
-release. Primary inspected the actual registry record and the 155043-byte
+release. Independent review inspected the registry record and the 155043-byte
 published archive in memory. SHA256
 e9f068eba8e7071c5f9511831b44f32c740d5adf574e990f946ddb53db2f314e
-matches the registry checksum; the version is not yanked, declares MIT and
-Rust 1.71.1, and uses edition 2021. The default-disabled HTML/getopts,
-serde, SIMD and gen-tests features are not selected. The ordinary build script
-is inert without gen-tests. This reading did not install the crate locally.
+matched the registry checksum; at that review the version was not yanked,
+declared MIT and Rust 1.71.1, and used edition 2021. The default-disabled
+HTML/getopts, serde, SIMD and gen-tests features were not selected. The ordinary
+build script was inert without gen-tests. This reading did not install the crate
+locally.
 
 Cargo acquisition of this exact dependency and its required normal transitive
 closure is now authorized through the existing build workflow. Preserve
@@ -610,7 +610,7 @@ regular closest-match must not be described as bold/italic. Validate the code
 primary as fixed-pitch from its admitted font metadata, not a name heuristic.
 Coverage fallback may legitimately use a different face for unsupported
 clusters; preserve its actual metrics rather than stretching it to pretend
-monospacing. Solace's exact startup assets are selected in SOL035 section 10.
+monospacing. The application owns its explicit startup font-asset selection.
 
 Missing typography capability/required style or invalid layout produces a typed
 MarkdownLayoutError, not a panic or fake formatted success. Present a local
@@ -648,9 +648,9 @@ use actual bold prose style. No nested scrolling owner is introduced.
 Return allocated size constrained by the parent separately from natural
 content_size. Do not clamp away code/table extent or expand prose wrapping to
 that wider extent. Existing Flex::layout_no_wrap aggregates child content_size,
-so Solace can keep a single wired column with separate question/view/metadata.
+so a consumer can keep a single wired column with separate request/view/metadata.
 Do not change Flex or ScrollArea algorithms. A necessary mismatch in these
-actual semantics is a concrete owner finding, not permission for another engine.
+semantics is an owner finding, not permission for another engine.
 
 ### 14.6 Selection and explicit copy
 
@@ -663,10 +663,12 @@ maps to the original TAB interval; copied text has no visual expansion.
 
 Cmd/Ctrl+Shift+C, delivered through the same existing Text event route while
 this view is the eligible target, copies the entire exact Markdown source.
-It does not mean a raw model receipt if Solace applied the accepted EOS slice.
-Ordinary Cmd/Ctrl+C copies reading selection. No clipboard read, cut, paste,
-link activation or implicit copy occurs. code_literal additionally supports
-an explicit caller-owned code-copy action; no embedded Button is required.
+That source is the document supplied by the caller, including any accepted
+application-side terminal-marker slice; it is not an upstream raw backend
+receipt. Ordinary Cmd/Ctrl+C copies reading selection. No clipboard read, cut,
+paste, link activation or implicit copy occurs. code_literal additionally
+supports an explicit caller-owned code-copy action; no embedded Button is
+required.
 
 Resize/theme/DPR changes on the SAME mounted document preserve selection
 indices. A replacement document or concrete mount resets selection. Remounting
@@ -700,24 +702,24 @@ Existing relevant typography/paragraph/S5 regressions run once after their
 affected shared helper changes, not as an S4 restart. Existing passing evidence
 may be reused when those owners remain unchanged.
 
-Solace integration under SOL035 section 10 completes the consumer objective
-after this framework boundary is reviewed. Deterministic document tests establish
-formatting coverage; one genuine native answer establishes the changed consumer
-route when verified input is available. Do not repeat stochastic requests to
-obtain a desired Markdown shape. Keep native input/pixel limits explicit.
+Consumer integration completes the application objective after review of this
+framework boundary. Deterministic document tests establish formatting coverage;
+one genuine native response establishes the changed consumer route when
+verified input is available. Do not repeat stochastic requests to obtain a
+desired Markdown shape. Keep native input/pixel limits explicit.
 
-Additive framework API is classified minor: selected Halcyon version
-0.234.0-beta with the matching own-package metadata and a scoped Unreleased
-note; preserve the other owner's optical changes. Do not lower any newly
-observed greater version. Solace remains unreleased 0.1.0. This is not remote
-publication, packaging fonts for distribution, a release build or a permission
-to change other applications.
+The original additive framework delivery was classified minor and selected
+Halcyon 0.234.0-beta with matching own-package metadata and a scoped Unreleased
+note. It preserved independently owned rendering changes and could not lower
+a greater existing version. It changed no consumer version and authorized no
+remote publication, font redistribution, release build or unrelated application
+change.
 
 ## 15. Independent framework-boundary review - 2026-11-13
 
-Solace Primary independently accepts the
-delivered HAL390 public framework boundary for the selected SOL035 consumer.
-This is not acceptance of Solace integration or physical gestures/clipboard.
+Independent review accepted the delivered HAL390 public framework boundary
+for consumer use. This is not acceptance of application integration or physical
+gestures/clipboard.
 
 The review inspected the actual document parser/projection and view sources,
 public exports and public-only test, selected dependency declaration, example,
@@ -737,38 +739,36 @@ public-test-300.txt records the explicit public target exit0/1 pass;
 metal-portable-evidence.txt records 3 affected internal passes;
 check-final.txt records exit0, zero errors and 123 warnings; package-build.txt
 and the example check/build record actual exit0. These are retained executor
-runs verified by Primary, not new supervisory executions.
+runs independently reviewed, not new verification executions.
 
-Private evidence root:
-`the retained local evidence`.
-Its native.json and native.log identify ordinary example PID51180/window33195
-and an actual Complete/produced/submitted/present-called first attempt, with
-no injected input and owned termination by SIGTERM. The captured image remains
-executor visual evidence; this review did not independently inspect its pixels.
-No physical selection/clipboard, exact scanout join, Solace answer or resident
-reuse is inferred. No S4/S5 or optical investigation is reopened.
+Privately retained native records identify an ordinary example process/window
+and a Complete/produced/submitted/present-called first attempt, with no injected
+input and owned termination by SIGTERM. The captured image remains executor
+visual evidence; independent acceptance did not inspect its pixels again.
+These records are historical evidence, not public reproduction artifacts
+linked by this document. No physical selection/clipboard, exact scanout join,
+application response or resident reuse is inferred; earlier font and rendering
+investigations are not reopened.
 
-The public dependency gate for SOL035 section10 is satisfied. The existing
-Solace Actual may now implement that already-selected consumer under its
-separate exact task. Halcyon remains the only Markdown implementation owner.
+The public framework prerequisite for consumer integration is satisfied.
+Application integration remains separately scoped; Halcyon remains the sole
+Markdown implementation owner.
 
 ## 16. Same-document reading-selection handoff for Stage navigation - 2026-11-14
 
 **Status: ADOPTED / ACTIVE for this exact additive owner boundary.**
-Daedalus selects this prerequisite under JC's continuation of the native Solace
-Stage/switcher objective. The consumer is SOL013 section17; independent review
-returns to Solace Primary. Existing Halcyon
-Actual is the sole framework executor.
-This is not adoption of the rest of HAL315 or a new document/editor service.
+This section implements JC's requirement to preserve native reading selection
+across screen navigation and switching. It is not adoption of the rest of
+HAL315 or a new document/editor service.
 
 ### 16.1 Concrete gap and compatibility
 
 The current MarkdownView privately owns ReadOnlyTextSelection. on_mount and
 on_blur clear it. A preserved Arc<MarkdownDocument> is not a preserved selection,
-and ScreenStack rebuilds returning widget subtrees. SOL013 requires an exact
-same-document reading selection across navigation; a consumer cannot implement
-that by inspecting private fields, saving glyphs, keeping widgets outside the
-tree or fabricating selection events.
+and ScreenStack rebuilds returning widget subtrees. Exact same-document reading
+selection across navigation therefore requires an owner-qualified handoff; a
+consumer cannot implement it by inspecting private fields, saving glyphs,
+keeping widgets outside the tree or fabricating selection events.
 
 Section14.6's default concrete-mount reset remains the default. This section
 adds an explicit ordinary public value handoff, and an explicit per-view blur
@@ -869,8 +869,9 @@ Own only markdown/mod.rs and markdown/view.rs; the narrow private helper in
 core/text_selection.rs; the original WidgetTree handoff index and its exact
 App call sites; nearest existing markdown internal/public tests; scoped own
 package version/lock and Unreleased note. HAL383 coordinated section11 keeps
-its owner contract. Do not edit Solace, Runa, font assets, TextBlock, text
-shaping, ScrollArea, optical work, or any original TextField algorithm.
+its owner contract. No consumer/backend source, font asset, TextBlock, text
+shaping, ScrollArea, independent rendering or original TextField algorithm
+changes are authorized.
 
 Extend src/tests/markdown_view.rs and tests/markdown_public.rs, not a new test
 framework. Prove capture after real routed selection, reverse and collapsed
@@ -899,9 +900,9 @@ If another authorized unit has advanced the package first, requalify that
 serial boundary and apply the declared additive-release policy without lowering
 it or modifying unrelated dependency resolutions.
 
-Completion means implemented public handoff plus the stated exact owner/native
-proof, returned for independent review, not completed Solace integration.
-Solace's product executor resumes its one complete Stage consumer afterward.
+Completion means implemented public handoff plus the stated owner/native proof
+and independent review. It does not establish the separately scoped consumer
+screen-navigation integration.
 
 ### 16.5 Implicit outside-down versus explicit clear - 2026-11-14
 
@@ -937,7 +938,7 @@ Change only the call inside EventRouter's existing outside-down helper to
 invoke the new method. Preserve its current phase/order, focused-widget
 lookup, descendant hit test, no-hit behavior, original non-touch/Primary/
 !is_captured entry checks, and existing changed-state invalidation. Do not
-add a second dispatch, downcast, widget-name test, Views/action-ID special
+add a second dispatch, downcast, widget-name test, application-screen/action-ID special
 case, observer, queue, or new input/lifecycle state. The router determines
 the reason from its actual route; the widget owns its selection policy.
 
@@ -970,7 +971,7 @@ this one call-site change. No other router algorithm is authorized. Owning
 HAL328 section19 records the same boundary. Extend the existing markdown
 tests; tests/focus_pointer_assignment.rs is additionally authorized only for
 focused default-delegation/unchanged-routing proof. No TextBlock, Label,
-Readout, Solace or other widget implementation is to be changed.
+Readout, consumer source or other widget implementation is to be changed.
 
 Required proof must use the real EventRouter, not only direct on_blur calls:
 settle a routed reverse Unicode selection on the actual MarkdownView, then
@@ -995,21 +996,21 @@ additive unit; this clarification alone does not select another increment.
 
 ### 16.6 Independent acceptance and consumer release - 2026-11-14
 
-Daedalus independently accepts HAL-MARKDOWN-READING-STATE-HANDOFF-S1 at
-the public value/API, routed selection, concrete-mount deferred application,
-real Screen cover/return and selected Metal first-Paint boundaries. The final
-source identities match the implementations reviewed during execution:
-MarkdownView capture/stage/application, the atomic selection helper, the lazy
-WidgetTree owner-kind dispatch, and the one implicit-clear router replacement.
-The original App deferred call sites and TextField algorithm are unchanged.
+Independent review accepts the reading-state handoff at the public value/API,
+routed selection, concrete-mount deferred application, real Screen cover/return
+and selected Metal first-Paint boundaries. Final source identities match the
+implementations reviewed during execution: MarkdownView capture/stage/application,
+the atomic selection helper, the lazy WidgetTree owner-kind dispatch and the one
+implicit-clear router replacement. The original App deferred call sites and
+TextField algorithm are unchanged.
 
-Evidence is the original private directory
-`the retained local evidence`.
-The reviewed final raw Markdown receipt has 14 internal and 2 public passes;
-edit_handoff has 9 passes. The three explicit public/pointer targets, check
-and package build have actual successful child outcomes. Earlier failed
-fixture receipts remain failures. Independent review inspected the assertions
-and original receipts, not a repeated test execution.
+The original verification evidence was retained privately. The final raw
+Markdown record has 14 internal and 2 public passes; edit_handoff has 9 passes.
+The three explicit public/pointer targets, check and package build have actual
+successful child outcomes. Earlier failed fixture records remain failures.
+Independent review inspected assertions and original records, not a repeated
+test execution. These are historical verification records, not public
+reproduction artifacts linked by this document.
 
 The exact accepted sequence is routed reverse Unicode selection, original
 outside Button activation and focus transfer, real Screen retirement/remount,
@@ -1018,10 +1019,10 @@ Complete Metal highlight output. Copy is proved through the original reader
 command and an isolated clipboard; this is not system-clipboard or physical
 keyboard proof. Continued routed selection, explicit/default clear and
 confusable stale/mismatched handoff cases retain their separate assertions.
-No OS input, scanout or finished Solace integration is asserted.
+No OS input, scanout or finished consumer integration is asserted.
 
-HAL390 section16's public prerequisite for SOL013 section17 is now satisfied.
-The dedicated Solace executor may implement that consumer without another
-handoff audit or unchanged test replay. The separately identified captured
-modifier ordering gap is governed by HAL328 section20; it does not reopen
-this accepted reading-state work or prevent independent consumer development.
+HAL390 section16's public prerequisite for consumer reading-state preservation
+is satisfied. Consumer implementation can use that accepted contract without
+another handoff audit or unchanged test replay. The separately identified
+captured-modifier ordering gap is governed by HAL328 section20; it does not
+reopen this accepted work or prevent independent consumer development.

@@ -12,7 +12,7 @@ consumer-style exclusions, categorical decoration and motion bans, genre-review
 protocol, mandatory recalibration agenda and automatic visual Test of Adoption
 are retired, not pending approval.
 
-Fabiana Spaces and other consumers own their artistic expression. Halcyon supplies
+Applications own their artistic expression. Halcyon supplies
 high-performance implementation mechanisms, not a compulsory design genre. Spring,
 bounce, overshoot, rotation, scale and long transitions are not categorically
 prohibited by Halcyon. This disposition creates no replacement aesthetic charter,

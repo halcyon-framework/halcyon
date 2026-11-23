@@ -2,8 +2,8 @@
 
 ## Scoped UI typography — accepted 2026-10-10
 
-**Author:** JC. **Decision:** delegated Daedalus acceptance,
-HAL-UI-TYPOGRAPHY-2026-10-09-A1. **Implementation:** Pending source proof and
+**Author:** JC. **Decision:** delegated architectural acceptance of the
+scoped UI typography contract. **Implementation:** Pending source proof and
 independent review. Document-wide status and unrelated Draft/Proposed authority
 remain unchanged.
 
@@ -34,7 +34,7 @@ remain unchanged.
 - Existing mechanisms inspected and reuse decision: FontManager/FontResolver,
   TextStyle/TextShaper, existing native constructors, TextEngine/PaintSink,
   TextNode/FlatPrimitive, Compile atlas, Label/Button and retained fragments.
-- Relevant external or dependent boundaries: SOLACE retains its accepted font;
+- Relevant external or dependent boundaries: existing applications retain their accepted fonts;
   no consumer adoption/build or native windows/input during this source window.
 - Test ownership and placement: existing inline and registered internal owners;
   exact `ui_typography_` claims and compatibility commands are declared in ENTRY.
@@ -119,7 +119,7 @@ The existing crate-private ephemeral whole-string glyph-to-source qualification 
 
 ### Scoped non-editing source-range ink presentation
 
-JC's delegated Daedalus decision on 2026-11-18 admits
+JC's delegated architectural decision on 2026-11-18 admits
 `TextEngine::qualify_source_range` for current, fully shaped, bound non-editing
 text. This is a separate public range operation. The HAL-101 private
 glyph-attribution clauses above retain their existing scope. Both owners may

@@ -1,12 +1,13 @@
 # SPEC-HAL-400: Host-Native Choice Picker for Touch
 Status: Adopted / Active / Binding. Date: 2026-11-21.
-Owner decision: JC directly requires standard device-native choice pickers for touch on phones and tablets after real iPhone Early Access acceptance. This overrides only the old Halcyon-popup-only TOUCH presentation restriction in HAL-397 section 3 and HAL-398 section 5. Halcyon remains owner of OptionId, Resolver, focus, capture and commit; HAL-201 original Mouse/Pen/keyboard popup stays intact.
-Owners: HAL-002 sovereign InputFusion/EventRouter, HAL-139 host mediation, HAL-199/201 model+resolver, HAL-397 qualified Touch Tap, HAL-398 existing browser window bridge. Implementer: existing sole Halcyon Actual.
+Owner decision: JC directly requires standard device-native choice pickers for touch on phones and tablets after physical iPhone acceptance. This overrides only the old Halcyon-popup-only TOUCH presentation restriction in HAL-397 section 3 and HAL-398 section 5. Halcyon remains owner of OptionId, Resolver, focus, capture and commit; HAL-201 original Mouse/Pen/keyboard popup stays intact.
+Owners: HAL-002 sovereign InputFusion/EventRouter, HAL-139 host mediation, HAL-199/201 model+resolver, HAL-397 qualified Touch Tap, HAL-398 existing browser window bridge.
 
-## Pre-Flight
-- Objective: On iPhone Early Access, touch Country or Business Profile and use the standard OS-native picker, confirm one OptionId through existing ComboBox Resolver, dismiss with no change; preserve touch pan/kinetic scroll and all current mouse/keyboard routes.
+## Scope and verification
+
+- Objective: On iPhone, touch an application choice field and use the standard OS-native picker, confirm one OptionId through existing ComboBox Resolver, dismiss with no change; preserve touch pan/kinetic scroll and all current mouse/keyboard routes.
 - Standing objective: all Halcyon widgets usable on mobile WebAssembly and native iOS app shell without switching to a separate mobile widget system.
-- Delegation and authority: direct new JC UX decision adopted by Daedalus; HAL-002/002A, HAL-139, HAL-199/201, HAL-396/397/398/399, PM-014/023/029. Changes in host PRESENTATION only; no altered core selection semantics or locked HAL-131A.
+- Delegation and authority: direct new JC UX decision adopted by the delegated technical reviewer; HAL-002/002A, HAL-139, HAL-199/201, HAL-396/397/398/399, PM-014/023/029. Changes in host PRESENTATION only; no altered core selection semantics or locked HAL-131A.
 - Source verified: ComboBox::snapshot.items is Vec<(OptionId, String)>; its typed TouchTarget::Control opens the Halcyon popup and TouchTarget::Item invokes existing attempt_commit(CommitSource::Selection). The source adapter must use this actual ordered snapshot and the same explicit Resolver path. Native Webkit HTMLSelectElement.showPicker is unsupported; a real touch-targeted rendered SELECT must receive the actual trusted user gesture, rather than relying on synthetic click/focus/showPicker.
 - Scope: existing WidgetTree/ComboBox and browser window transport plus native host choice transport, existing qualification/callback and focused tests. No app-specific HTML widgets, new input engine, global mobile flag or feature gates.
 - Verification: real native routed Tap vs Pan and Resolver tests, WASM transport tests and physical iPhone Safari/Brave host picker behavior. Existing desktop Mouse/Pen/keyboard and native shell regressions must remain green. Build/test alone does not prove OS picker appearance.

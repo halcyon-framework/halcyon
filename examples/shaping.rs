@@ -23,7 +23,7 @@ fn main() -> ExitCode {
 
     let (font_path, font_name, test_texts) = match font_choice {
         "arabic" => (
-            "assets/fonts/NotoSansArabic-Regular.ttf",
+            "assets/fonts/Noto/NotoSansArabic-Regular.ttf",
             "NotoSansArabic-Regular",
             vec![
                 ("مرحبا", "Hello"),
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
             ],
         ),
         "hebrew" => (
-            "assets/fonts/NotoSansHebrew-Regular.ttf",
+            "assets/fonts/Noto/NotoSansHebrew-Regular.ttf",
             "NotoSansHebrew-Regular",
             vec![
                 ("שלום", "Hello"),
@@ -43,7 +43,7 @@ fn main() -> ExitCode {
             ],
         ),
         "devanagari" => (
-            "assets/fonts/NotoSansDevanagari-Regular.ttf",
+            "assets/fonts/Noto/NotoSansDevanagari-Regular.ttf",
             "NotoSansDevanagari-Regular",
             vec![
                 ("नमस्ते", "Hello"),
@@ -53,7 +53,7 @@ fn main() -> ExitCode {
             ],
         ),
         "latin" => (
-            "assets/fonts/NotoSans-Regular.ttf",
+            "assets/fonts/Noto/NotoSans-Regular.ttf",
             "NotoSans-Regular",
             vec![
                 ("Hello", "Hello"),

@@ -1850,7 +1850,7 @@ mod tests {
 
     fn make_test_shaper() -> Option<TextShaper> {
         // Load Inter font for testing
-        let font_path = "assets/fonts/InterVariable.ttf";
+        let font_path = "assets/fonts/Inter/InterVariable.ttf";
         let font_data = std::fs::read(font_path).ok()?;
         let font_data = std::sync::Arc::new(font_data);
         TextShaper::from_data(font_data)
@@ -1858,7 +1858,7 @@ mod tests {
 
     /// Create a FontManager with embedded Inter font for testing layout_with_fonts.
     fn make_test_font_manager() -> Option<(FontManager, u64)> {
-        let font_path = "assets/fonts/InterVariable.ttf";
+        let font_path = "assets/fonts/Inter/InterVariable.ttf";
         let font_data = std::fs::read(font_path).ok()?;
         let font_data = std::sync::Arc::new(font_data);
 

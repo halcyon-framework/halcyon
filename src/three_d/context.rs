@@ -945,7 +945,7 @@ impl Drop for DynamicStorageLease3D {
         state.retained_cpu_bytes = state
             .retained_cpu_bytes
             .saturating_sub(self.retained_cpu_bytes);
-        let _ = self.accounting.storage_release_revision.fetch_update(
+        let _ = self.accounting.storage_release_revision.try_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |revision| revision.checked_add(1),
@@ -3517,7 +3517,7 @@ impl ResourceLeaseOwnership {
     fn acquire(record: Arc<ResourceGeneration>) -> Result<Arc<Self>, Context3DError> {
         record
             .lease_owners
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |owners| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |owners| {
                 owners.checked_add(1)
             })
             .map_err(|_| Context3DError::ArithmeticOverflow {
@@ -3536,7 +3536,7 @@ impl Drop for ResourceLeaseOwnership {
         let _ =
             self.record
                 .lease_owners
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |owners| {
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |owners| {
                     owners.checked_sub(1)
                 });
     }

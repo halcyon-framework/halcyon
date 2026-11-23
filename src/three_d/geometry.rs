@@ -1881,7 +1881,7 @@ impl PbrGeometrySource3D {
                         }
                     }
                 }
-                let mut separator = None;
+                let separator;
                 let mut supplied_lower = None;
                 match &certificate.frame {
                     PbrFrameCertificate3D::SourceGeometric {

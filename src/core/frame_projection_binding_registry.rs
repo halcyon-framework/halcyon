@@ -605,7 +605,7 @@ static NEXT_PROJECTION_PREPARATION_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
 fn allocate_projection_preparation_identity() -> Result<u64, FrameProjectionBindingError> {
     NEXT_PROJECTION_PREPARATION_IDENTITY
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         })
         .map_err(|_| FrameProjectionBindingError::Exhausted)

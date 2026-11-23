@@ -21,7 +21,7 @@
 **Runtime scope:** Canonical `App::run` path
 
 **Scoped App-density amendment — Accepted / Binding (2026-10-16):** JC's mandate
-records Daedalus acceptance of HAL-024 Layer E (`ec307c53`). In this contract,
+records technical acceptance of HAL-024 Layer E (`ec307c53`). In this contract,
 `DPR`/`scale_factor` means the admitted target physical/logical ratio: `E = D × S`
 for an App-owned target, or its explicitly supplied admitted ratio otherwise.
 Raw OS density and App preference remain outside participant authority.
@@ -39,7 +39,7 @@ Contract adoption does not establish source conformance. The existing renderer
 and resource owners must verify producer identity, typed request/publication and
 commit transport, precise failure causes, generation protection and the actual
 Button content/focus/retained integration before execution is claimed.
-Unresolved implementation admission remains unresolved and requires Daedalus/JC
+Unresolved implementation admission remains unresolved and requires the governing contract owner's
 resolution, not executor invention. This correction selects no new source, ABI,
 target, runtime, material default or consumer behavior and adopts no Proposed
 SPEC-HAL-363/364 clauses.
@@ -347,7 +347,7 @@ registration drain SHALL NOT revoke a generation under either custody.
 
 Except for the coupled already-admitted explicit-request F-size replacement and temporary dependent-output gate above, existing phase order and staged publication remain unchanged. No second Update, Paint-time resource poll or additional execution admission follows.
 
-**ChampagneV4 enabled continuity (HAL-012 §7.1, scoped owner amendment
+**Rounded gold Button profile: enabled continuity (HAL-012 §7.1, scoped owner amendment
 2026-11-18).** Enabled is one C and one checked basis revision in K. Its
 private producer renders Rest, Hover, Rest with Pressed, and Hover with Pressed
 in four bounded cells of one immutable texture. Admission certifies the whole
@@ -359,8 +359,8 @@ changes require only owner-local paint invalidation and retain that generation.
 Already-admitted Enabled generations use the same-basis F-size replacement and
 Pending rules above for all four cells. Availability switches to and from the
 single static Disabled basis use ordinary staged publication. Current
-eligibility and generation custody apply to the entire texture. ChampagneV4
-uses the current K's exact finite target
+eligibility and generation custody apply to the entire texture. The rounded gold
+profile uses the current K's exact finite target
 ratio from 0.5 through 4.0 for its one-physical-pixel outset, SDF and per-cell
 UV crop. A changed ratio requires current eligibility and a new material source
 generation. Reject ratios outside that range before allocating material
@@ -1200,7 +1200,7 @@ SPEC-HAL-363/364 provisions remain inactive.
 **Authority status:** Adopted / Binding scoped coordinated owner amendment.
 **Owner decision:** JC's owner direction on 2026-10-28, authorizes adoption
 after independent consistency validation of the exact proposal
-[Button SDF current-placement eligibility amendment](../proposals/button-sdf-current-placement-eligibility-amendment-2026-10-28.md),
+`Button SDF current-placement eligibility amendment`,
 SHA-256 `5d92d6d33288f0e4e01414076dc6803d21f7aef5fe50cdbaffc6ccdea3749878`
 (15,585 bytes). That validation passed against the current Constitution and
 SPEC-HAL-012, SPEC-HAL-024, SPEC-HAL-266A and SPEC-HAL-295A.
@@ -1245,9 +1245,8 @@ Contract adoption does not establish source conformance or native visual/perform
 
 ## Plot active size replacement Pending adoption - 2026-11-10
 
-**Status** Adopted / Binding, scoped technical amendment. Supervising Primary Daedalus
-adopted the exact §3.1 and §3.2 text of the
-[Plot active resize Pending proposal](../proposals/halcyon-plot-active-resize-pending-s1-2026-11-10.md)
+**Status** Adopted / Binding, scoped technical amendment. The supervising technical reviewer adopted the exact §3.1 and §3.2 text of the
+`Plot active resize Pending proposal`
 in HAL-PLOT-ACTIVE-RESIZE-PENDING-S1-ADOPTION-AND-S2-EXECUTION-01. The historical
 proposal SHA-256 is `a3a3c6f10190e36b2c8f5ef342000ca5e29fcf59ff6a519d8ce24a960cb79e00`.
 The adoption covers only Plot active same-SurfaceId physical size replacement.

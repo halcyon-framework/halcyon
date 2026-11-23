@@ -1,19 +1,21 @@
 # SPEC-HAL-397: Unified Touch Widget Interactions
 Status: Adopted / Active / Binding. Date: 2026-11-21.
 Authority: JC directly approved the unified input model and prioritized completion of native device interaction on WebAssembly and iOS/Android shells, without changing non-gesture mouse, pen or keyboard navigation.
-Owners: existing InputFusion, EventRouter, GestureRegistry, pointer capture and widget semantic actions. Executor: existing sole Halcyon Actual.
+Owners: existing InputFusion, EventRouter, GestureRegistry, pointer capture and widget semantic actions.
 
-## Pre-Flight
+## Scope and verification
+
 - Objective: One tap activates existing controls exactly once, touch-drag selects the right gesture, and native ScrollArea can pan from interactive surfaces without accidental activation.
 - Consumer scenario: A Halcyon form on iPhone supports TextField editing, ComboBox selection, Checkbox and other control taps while one-finger scrolling continues to work. Existing desktop behavior is preserved.
 - Authority: HAL-002/002A, HAL-101/108, HAL-112, HAL-128, locked HAL-131A, HAL-201, HAL-396, PM-002/014/018/023; this new SPEC supplements, not edits, locked contracts.
-- Verified source: Widget::accepts_touch_pointer_input defaults false; Button opts in; TextField, TextArea, ComboBox and Checkbox do not. TextField captures directly on PointerDown; ComboBox opens popup on PointerDown; Checkbox previews active press and captures on Down. Enabling touch alone would obstruct HAL-396 pan arbitration.
+- Source baseline at adoption: Widget::accepts_touch_pointer_input defaults false; Button opts in; TextField, TextArea, ComboBox and Checkbox do not. TextField captures directly on PointerDown; ComboBox opens popup on PointerDown; Checkbox previews active press and captures on Down. Enabling touch alone would obstruct HAL-396 pan arbitration.
 - Owned surface: existing qualified event ingestion, touch activation state, gesture registry, capture manager, widget implementations, focus/action owners and focused route tests.
 - Forbidden: synthetic Mouse events, global mobile mode, second touch event router, consumer HTML widgets, cross-widget references, early value commits, broad source/type interpretation by widgets.
 - Verification: real raw touch through InputFusion and EventRouter at 320/390 logical widths, native mouse/keyboard regressions, original device interaction and browser startup boundary. Preserve all unrelated source and behavior.
 - Completion: functioning widgets, not merely compiled traits; HAL-398 separately supplies platform keyboard transport.
 
-## Halcyon Pre-Flight
+## Architectural boundaries
+
 - Governing SPEC: this new touch profile plus HAL-002, 101, 112, 128, 201 and 396.
 - Widget policy: present actions remain owned by their widget's existing state/action contract; new touch only provides a qualified initiation and cancellation path.
 - Interaction: pending Tap, candidate Drag and ancestor Pan resolved through one existing GestureRegistry.

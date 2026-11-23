@@ -1,4 +1,4 @@
-// SPEC-HAL-018 Demo: Navigation and Screen Architecture
+// Screen navigation with a main screen, a debug screen, and a modal.
 //
 // This example demonstrates:
 // - ScreenHost as root widget
@@ -32,7 +32,7 @@ fn main() {
     let event_loop = create_event_loop();
     let window_obj = Window::new(
         &event_loop,
-        "SPEC-HAL-018 Demo: Screens & Navigation",
+        "Halcyon - Screen Navigation",
         1280,
         720,
     );

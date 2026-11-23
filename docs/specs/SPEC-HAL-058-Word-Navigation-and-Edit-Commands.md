@@ -3,7 +3,7 @@
 Double-Click Selection, Ctrl+Arrow Movement, Ctrl+Backspace/Delete, Home/End, Select-All
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **SPEC-HAL-052** (Editing Model)

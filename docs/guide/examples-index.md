@@ -11,6 +11,29 @@ governing-specs:
 
 # Examples Index
 
+## Current beginner entry points (2026-11-23)
+
+The Halcyon `0.270.2-beta` source tree currently exposes **119 Cargo examples**. These four entry points were added or renamed after the July 2026 inventory documented below. Their native source paths and Cargo target discovery were checked; all four linked in the focused native build. No GUI/input acceptance is implied by that build.
+
+| Target | Purpose |
+| --- | --- |
+| [`hello_world`](../../examples/hello_world.rs) | Minimal ordinary `App`/`Screen`: greeting, Button, and application-owned counter reflected in a mounted Label |
+| [`listview_basic`](../../examples/listview_basic.rs) | Read-only three-column ListView with 12 stable rows and revision-qualified, bounded provider windows |
+| [`treeview_basic`](../../examples/treeview_basic.rs) | Nine-node project tree with one Name column, root expanded and standard TreeView interaction |
+| [`screen_navigation`](../../examples/screen_navigation/main.rs) | Renamed former `rfc018_demo`; retains its historical manual driver and known Layout/Escape defects, so **not** the recommended App starter |
+
+From the Halcyon source root, the first three are the ordinary introductory examples:
+
+```sh
+cargo run --locked -p halcyon --example hello_world
+cargo run --locked -p halcyon --example listview_basic
+cargo run --locked -p halcyon --example treeview_basic
+```
+
+The detailed inventory below is a **historical snapshot**, pinned to 2026-07-24. Its counts and individual build failures must not be read as current diagnostics.
+
+## Historical examples inventory (2026-07-24)
+
 Complete per-file documentation of `examples/` at revision
 `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`: 99 top-level example files
 plus two directory examples (`showcase/`, `rfc018_demo/`) — inventory
@@ -475,4 +498,4 @@ before commit).
 
 Every major feature needs a runnable example in `examples/`
 [authority: SPEC-HAL-000 §11 (:322-324)]. Example code never consumes
-Escape — the framework owns it (Demo Law, DAEDALUS.md §Laws).
+Escape — the framework owns that input route.

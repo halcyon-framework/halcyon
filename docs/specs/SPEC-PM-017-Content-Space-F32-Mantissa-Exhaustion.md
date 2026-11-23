@@ -2,7 +2,7 @@
 
 ### *Large Scroll Extents Quantize All Per-Row Geometry, Paint, and Hit-Testing*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Post-Mortem + Permanent Rule
 **Severity:** P0 — Silent visual and input corruption for all virtualized
 content past ~16.7M logical px; progressive degradation from ~4.2M px

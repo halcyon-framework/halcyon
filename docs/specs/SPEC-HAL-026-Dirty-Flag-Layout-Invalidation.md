@@ -112,7 +112,7 @@ Used for:
 
 ## 4. Dirty Propagation Rules
 
-HAL-128's geometry-dependent Absolute profile (delegated Daedalus decision,
+HAL-128's geometry-dependent Absolute profile (delegated technical decision,
 2026-10-08) observes the actual invalidation origin before early return/upward
 propagation. Its bounded causal evidence is distinct from propagated dirtiness
 and later geometry production. It permits pre-Layout terminal retirement only;
@@ -224,7 +224,7 @@ Any dirty widget marks all ancestors dirty (once per frame).
 These five rules guarantee deterministic, recursive, correct reflow.
 
 The scoped HAL-354 section 2.2 incremental-layout qualification (Author JC;
-delegated Daedalus R1 decision, 2026-10-10) owns the corresponding retained-paint
+delegated technical R1 decision, 2026-10-10) owns the corresponding retained-paint
 dependencies. An actually executed layout invalidates its local paint; a cached
 child visit does not. Final changed geometry/viewport publication invalidates
 its affected consumers without changing these upward propagation or skip rules.

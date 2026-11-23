@@ -2,7 +2,7 @@
 
 ### *Structured Entry-Level Log Viewer with Row Selection and Detail Expansion*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft
 **Depends on:**
 

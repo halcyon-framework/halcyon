@@ -1,26 +1,25 @@
 # SPEC-HAL-378: Source-Qualified PBR Material Crossfade
 
-**Author:** JC, with product-intent recording by PRIMARY Daedalus, 2026-11-05.
+**Author:** JC, with product intent recorded through delegated technical review, 2026-11-05.
 **Status:** DRAFT / INACTIVE / NOT BINDING.
 **Technical authority:** None newly adopted. No source S2, shader change, public API, implicit animation policy or native capability is authorized by this document.
 **Implementation:** This exact capability is unimplemented/unverified; related existing features have only their respective scope.
 **Owner:** Halcyon original PBR source/material and target/HDR presentation owners; caller only requests qualified visual transition
-**Supreme law:** HAL002 Constitution, HAL002A amendment procedure, current common Work Doctrine and adopted HAL309 documentation law.
+**Supreme law:** HAL002 Constitution, HAL002A amendment procedure, adopted HAL309 documentation law.
 **Related sources:** HAL021, HAL355/370/372, R024/R025/R027/R028 and HAL359 as separately applicable; HAL363/364 remain Proposed
 
-## Pre-Flight
+## Historical contract scope
 
 - Objective: record the product-visible effect, exact separate ownership, existing source constraints and S1 decisions that remain open.
-- Standing objective: source-qualified, native and responsive Halcyon/Fabiana visual quality; not a static viewer, screenshot trick or infrastructure-for-infrastructure's-sake.
-- Current roles: JC owns product goal and native visual acceptance; PRIMARY Daedalus makes explicit technical selections and independently verifies; sole Halcyon Actual implements selected S1 only when separately authorized.
-- Continuation: draft is not a runtime authority; select and adopt exact technical S1 with code/owner evidence before issuing an implementation task. Existing HAL372 S2 continues independently.
-- Mandatory startup: canonical Work Doctrine, materialized AGENTS/PRE-FLIGHT/ENGINEERING, Halcyon PROJECT-ENTRY, entire HAL002/002A, adopted HAL309, advisory DESIGN-INTELLIGENCE and affected parent specs examined.
+- Standing objective: source-qualified, native and responsive application presentation through Halcyon; not a static viewer, screenshot trick or infrastructure-for-infrastructure's-sake.
+- Review authority: JC owns product goal and native visual acceptance; the delegated architectural reviewer makes explicit technical selections and independently verifies; implementation of selected S1 requires separate authorization.
+- Adoption and implementation: draft is not a runtime authority; select and adopt exact technical S1 with code/owner evidence before issuing an implementation task. Existing HAL372 S2 continues independently.
 - Governing and status: no change to HAL002, HAL002A, HAL021, HAL355, HAL357, HAL372, HAL068/069 or any Draft/Proposed text. Those contracts retain their actual stated statuses.
 - Authority change: NONE. No implicit adoption, new renderer/consumer behavior or additional Scene writer.
 - Existing implementation: R024 and later R-series own exact source material roles, normal/texture validation, reverse-Z, R027 FP16 and HDR target. HAL372 v1 explicitly excludes Material Crossfade. Existing PBR blend=None and Mask semantics prevent claiming that fractional visibility is a supported material transition. HAL355 rejected generic fractional translucent objects in its present binding scope.
 - Owned scope: only this new Markdown file; no code, existing SPEC, assets, tests or foreign working changes.
 - Invariants and prohibited cases: sections 3 and 4. Reuse existing source/target, Update, Timeline, GPU, text and layout owners rather than creating any competing machinery.
-- Dependent boundary: Fabiana owns real product evidence, physical meaning, user configuration and authoritative semantic updates; HAL owns appearance, projection, frame timing, routing, target and renderer mechanics.
+- Dependent boundary: The application owns real product evidence, physical meaning, user configuration and authoritative semantic updates; HAL owns appearance, projection, frame timing, routing, target and renderer mechanics.
 - Verification now: file content, classification, source/authority separation and intact reference names. This is a document-only check, not Cargo/native proof.
 - Test owner after adoption: actual nearest source/backend/current native App test paths, selected after S1 source inspection.
 - Completion boundary: user-facing goal and safety/ownership intent with explicit unresolved technical design, not a prematurely executable implementation plan.
@@ -40,7 +39,7 @@ An existing animation or render program does not imply this source-qualified eff
 
 ## 3. Owner-correct data flow and required invariants
 
-Fabiana or another consumer explicitly supplies an accepted product material choice/current and successor identities; HAL validates both real admitted PBR sources and exact material/texture/normal dependencies. A temporary current-target visual occurrence may display a blend of their separately qualified radiance under a future selected color/depth/coverage contract. Semantic choice is accepted by the domain owner and is never controlled by a shader clock or GPU pixel readback.
+The application explicitly supplies an accepted product material choice/current and successor identities; HAL validates both real admitted PBR sources and exact material/texture/normal dependencies. A temporary current-target visual occurrence may display a blend of their separately qualified radiance under a future selected color/depth/coverage contract. Semantic choice is accepted by the domain owner and is never controlled by a shader clock or GPU pixel readback.
 
 INV-378-SOURCE: source A and B independently admitted and immutable; no ghost material. INV-378-COLOR: linear HDR/FP16 and tone ownership retained. INV-378-NORMAL: original normal mapping and R028 UV derivative obligations not bypassed. INV-378-DEPTH: near/far and Mask coverage stay truthful. INV-378-TIME: HAL021 engine time only. INV-378-TARGET: complete valid old/current fronts or explicit refusal. INV-378-RESOURCES: finite residency/overlap accounting.
 
@@ -56,7 +55,7 @@ No second WidgetTree, renderer, frame clock, global effects registry, independen
 
 Decide which material transitions are lawful under existing R024 source roles and HAL355 excluded transparency, exact two-source geometry/identity matching and changed-topology refusal, premultiplied/linear color and HDR/tone composition, depth and Mask/alpha-to-coverage/shadow policy, shader or same-target dual-source execution without alternate renderer, N1/N4 sample correctness, resource overlap/budget, retarget and cancellation, reduced-motion/no-effect, stage error precedence and visible conformance reference. If such an effect genuinely requires a scoped amendment, propose it to the lawful owner rather than implying current permission.
 
-PRIMARY must make and record these exact choices after inspecting current owner source. Actual does not decide between alternatives. The unresolved design is not an excuse to mark the effect implemented or invent missing behavior.
+The delegated architectural reviewer must make and record these exact choices after inspecting current owner source. Implementation cannot decide between alternatives. The unresolved design is not an excuse to mark the effect implemented or invent missing behavior.
 
 ## 6. Required causal proof after a separately adopted S1
 

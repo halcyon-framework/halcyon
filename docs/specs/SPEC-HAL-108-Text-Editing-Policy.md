@@ -407,7 +407,7 @@ The `test-harness` feature MUST NOT be enabled in production builds.
 
 ### 13.5 Atomic runtime availability — adopted execution, 2026-10-26
 
-Daedalus's architectural decision under JC's delegated approval admits this
+The architectural decision under JC's delegated approval admits this
 scoped execution contract for ordinary Button, TextField, TextArea and TextEdit.
 The document's existing status and all unrelated constraints remain unchanged.
 This adopts no Proposed 363/364 or Draft cadence/typography clauses.

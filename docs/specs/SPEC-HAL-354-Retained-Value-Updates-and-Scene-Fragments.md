@@ -34,8 +34,8 @@ Contract adoption does not establish source conformance. The existing renderer
 and resource owners must verify producer identity, typed request/publication and
 commit transport, precise failure causes, generation protection and the actual
 Button content/focus/retained integration before execution is claimed.
-Unresolved implementation admission remains unresolved and requires Daedalus/JC
-resolution, not executor invention. This correction selects no new source, ABI,
+Unresolved implementation admission remains unresolved and requires governing-owner
+resolution, not implementation-side invention. This correction selects no new source, ABI,
 target, runtime, material default or consumer behavior and adopts no Proposed
 SPEC-HAL-363/364 clauses.
 Verification establishes conformance and evidence; it does not admit another
@@ -121,7 +121,7 @@ not imply layout.
 Layout invalidation always implies affected paint/composition invalidation. It must never convert paint-only
 invalidation into layout invalidation.
 
-**Scoped incremental-layout qualification — Author JC; delegated Daedalus R1
+**Scoped incremental-layout qualification — Author JC; delegated architectural
 decision, 2026-10-10.** Every actually executed successful layout dispatch
 invalidates that owner's local paint and ancestor composition after its widget
 borrow is released, including same-sized results whose internal paint inputs
@@ -322,7 +322,7 @@ work is required or to reuse a completed immutable result.
 
 ### 4.1 Update phase
 
-**Scoped adopted execution — 2026-10-26:** Daedalus's JC-delegated availability
+**Scoped adopted execution — 2026-10-26:** the JC-delegated availability
 decision in SPEC-HAL-108 §13.5 settles through the existing App deferred executor
 before ordinary Widget Update and framework appearance/focus publication. Pending
 availability cuts semantic intake between events, preserving original qualified
@@ -471,7 +471,7 @@ Retired with shutdown cause as far as that running application can observe;
 already terminal results retain their original meaning. No persistence,
 post-process delivery or external observation is implied, and no silent close
 or indefinitely accumulating application memory is permitted. This mechanical
-obligation does not settle Viora G2 semantic accepted commands.
+obligation does not settle application-owned semantic command acceptance.
 
 **INV-354-G1-RETURN / FORBID-354-G1-CROSS-PHASE-STATUS-BORROW.** Application/Screen
 MUST observe prepared target status at its next ordinary lawful tree-access
@@ -500,8 +500,8 @@ values from it; they SHALL NOT sample/mutate Timeline or revise semantic/control
 state. A post-layout outcome is an immutable observation reconciled by the next
 legal Update, not a late write to the group controller.
 
-**HAL-128 geometry retirement qualification (Daedalus, 2026-10-08, delegated
-HAL-GEOMETRY-GESTURE-RETIREMENT-2026-10-08-P2):** The qualified production scene
+**HAL-128 geometry retirement qualification (2026-10-08, delegated
+architectural acceptance):** The qualified production scene
 entry runs one bounded terminal checkpoint after the single normal Widget Update,
 with widget borrows released and before Layout. Existing tree-aware cancellation
 retires exact opted-in press lineages; actually changed live opted-in capture
@@ -643,7 +643,7 @@ merely because retained presentation suppresses visual work.
 Text content changes invalidate the owning paint fragment. Text shaping and layout remain governed by the Constitution's
 text ephemerality law: no glyph/layout references survive across frames, and any cache uses stable value keys.
 
-The scoped HAL-048 UI typography addition (Author JC, delegated Daedalus A1
+The scoped HAL-048 UI typography addition (Author JC, delegated architectural
 acceptance, 2026-10-10) makes exact admitted face/configuration and cluster gap
 dependencies of text measurement and retained logical output. A lawful changed
 control request invalidates LayoutAndPaint and ancestor composition before the
@@ -788,16 +788,16 @@ claimed implemented by the versions above. At amendment time, live
 `UpdateContext` does not yet expose the SPEC-HAL-021 read-only sampling capability
 or the §8.14 same-frame custom-preparation proof.
 
-Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under supervising Daedalus's coordinated adoption, with JC's final ownership and veto retained. [PROJECT-ENTRY](../../PROJECT-ENTRY.md#composite-textfield-coordinated-adoption--2026-10-29) records the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
+Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under coordinated architectural adoption, with JC's final ownership and veto retained. The retained adoption record identifies the exact three source bindings and adopted scope. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
 
 
 ## 10. App-owned F12 outlines and change-only retained invalidation (2026-11-14)
 
-**Status: ADOPTED scoped correction under the Binding HAL354 sections 3.1 and 5 and Foundational HAL002.** This neither activates Proposed HAL093/HAL365 nor changes keyboard policy. Halcyon Primary makes the owner decision; existing Halcyon Actual implements it.
+**Status: ADOPTED scoped correction under the Binding HAL354 sections 3.1 and 5 and Foundational HAL002.** This neither activates Proposed HAL093/HAL365 nor changes keyboard policy.
 
 ### 10.1 Demonstrated failure
 
-HAL-RETAINED-IDLE-CONTEXT-CAUSAL-PROOF-20261114 executed one owner-context App suite with 129 selected, 93 passing and 36 failing cases. Two original ui_wake tests share one witnessed first cause: an earlier passing F12 test leaves DEBUG_WIDGET_OUTLINES true globally. Original paint_tree_reusing subsequently calls mark_subtree_paint_dirty(root) on every frame solely because the flag is true, despite unchanged inputs, clean retained entries, and no appearance/scale/structure change. This repaints clean locals and fabricates another scene after a settled Timeline. The observation code was removed and the original source restored. The remaining 34 App failure cases and the separately failing Router case retain their unresolved status; this finding does not explain all 14 context-dependent App failures.
+The retained 2026-11-14 investigation executed one owner-context App suite with 129 selected, 93 passing and 36 failing cases. Two original ui_wake tests share one witnessed first cause: an earlier passing F12 test leaves DEBUG_WIDGET_OUTLINES true globally. Original paint_tree_reusing subsequently calls mark_subtree_paint_dirty(root) on every frame solely because the flag is true, despite unchanged inputs, clean retained entries, and no appearance/scale/structure change. This repaints clean locals and fabricates another scene after a settled Timeline. The observation code was removed and the original source restored. The remaining 34 App failure cases and the separately failing Router case retain their unresolved status; this finding does not explain all 14 context-dependent App failures.
 
 ### 10.2 Owned value and exact invalidation
 
@@ -818,8 +818,8 @@ Implement in the current existing App, retained-paint and adjacent owner-test sc
 
 ### 10.4 Independent source and receipt disposition (2026-11-14)
 
-**ACCEPTED within HAL354 section10's scoped implementation and original App owner-context proof. The complete App suite remains RED.** Halcyon Primary independently reread live app.rs, the bound section10 contract and the retained original receipts from app-owned-outlines-20261114-3i09dozp. Live revision 94e2d67d and Halcyon0.237.0-beta match the delivered candidate. The process-global DEBUG_WIDGET_OUTLINES control is absent. AppContext owns the default-false value; the public receiver methods replace unscoped module functions, F12 changes that AppContext, and UiWakeHandle is used only on a real changed set. The two ordinary loops supply explicit immutable snapshots. The original pre-Layout retained comparison invalidates on a bit delta; the former steady-true subtree-repaint branch is removed. Original outline source paint, colors, depth and physical-pixel sizing remain present.
+**ACCEPTED within HAL354 section10's scoped implementation and original App owner-context proof. The complete App suite remains RED.** Independent review reread live app.rs, the bound section10 contract and the retained original execution receipts. Live revision 94e2d67d and Halcyon0.237.0-beta match the delivered candidate. The process-global DEBUG_WIDGET_OUTLINES control is absent. AppContext owns the default-false value; the public receiver methods replace unscoped module functions, F12 changes that AppContext, and UiWakeHandle is used only on a real changed set. The two ordinary loops supply explicit immutable snapshots. The original pre-Layout retained comparison invalidates on a bit delta; the former steady-true subtree-repaint branch is removed. Original outline source paint, colors, depth and physical-pixel sizing remain present.
 
 The scoped native Grip receipts show changed-check child0 and package build child0. The corrected App owner test execution was real Cargo child101 with 131 selected, 109 passed, 22 failed, zero ignored; do not relabel its terminal status PASS. Two added owner/scene regressions and both original byte-identical ui_wake representatives passed. Comparing the previous 129-case owner receipt shows 14 formerly failing selectors now passing, zero newly failed selectors. That comparison does not prove the causes of every recovered selector. The initial 25 E0061 diagnostics prevented test execution until four existing private test fixture modules received ten explicit standalone false arguments; original assertion/other bytes were preserved. The afterward-only F12 comment edit did not change the verified runtime behavior.
 
-The 22 remaining App failures are distinct: two cursor/input-typography owners and twenty transient_presentation owners. The transient presentation pair HAL363/364 remains Proposed, not activated by this debugging acceptance. The separately recorded EventRouter baseline failure was not rerun or closed. JC's native visual judgement, OS physical input, Present/scanout and dependent-product acceptance are not asserted. No additional verification was repeated for Primary review. Other authority/entry dirty files remain foreign and untouched.
+The 22 remaining App failures are distinct: two cursor/input-typography owners and twenty transient_presentation owners. The transient presentation pair HAL363/364 remains Proposed, not activated by this debugging acceptance. The separately recorded EventRouter baseline failure was not rerun or closed. JC's native visual judgement, OS physical input, Present/scanout and dependent-product acceptance are not asserted. No additional verification was repeated for this independent review.

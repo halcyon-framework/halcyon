@@ -57,7 +57,7 @@ The required directional term is HAL-386 section 8.6: g=clamp(sum(E*light_streng
 
 HAL-386 section 8 defines the complete checked inputs, geometry, 384-byte shader record, one-round-ancestor admission, retained behavior and required tests. Native comparisons must isolate rim-off from rim-on on an otherwise identical material and reverse the eligible source direction without moving the actual surface. This profile does not silently extend private Button shading, Solid/Gradient consumers, Frosted Glass or Metal profiles; those integrations require their own explicit owner admission. Existing HAL-358 emitted contour and HAL-388 ambient halo are preserved.
 
-This is executable design authority for the sole Actual, not a report of implementation or visual approval.
+This design authorizes implementation; it does not establish implementation or visual acceptance.
 
 ## 8. Coordinated S2 optical coating rim (2026-11-14)
 

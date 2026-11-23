@@ -1,18 +1,20 @@
 # SPEC-HAL-399: Kinetic Touch Scrolling
 Status: Adopted / Active / Binding. Date: 2026-11-21.
 Authority: JC directly approved native-feeling flick/inertia as part of prioritized cross-device Halcyon functionality. This SPEC deliberately extends HAL-396 section 6's no-inertia Touch profile only AFTER a qualified non-canceled Touch Up. HAL-131A remains locked and unchanged.
-Owner: the existing ScrollArea interaction/motion and ScrollContainer presentation owners, not ScrollState, an OS scroll view, or a second registry. Runtime implementer: existing sole Halcyon Actual.
+Owner: the existing ScrollArea interaction/motion and ScrollContainer presentation owners, not ScrollState, an OS scroll view, or a second registry.
 
-## Pre-Flight
+## Scope and verification
+
 - Objective: A touch pan follows the finger precisely, then a genuine flick continues decelerating after release; next touch stops it immediately; no change to mouse, trackpad, wheel, keyboard or geometry contracts.
 - Consumer scenario: Mobile content follows direct touch manipulation and decelerates after a flick, while all controls remain touch-responsive and desktop behavior is preserved.
 - Authority: HAL-002/002A, HAL-086, HAL-112/128, locked HAL-131A, HAL-396, HAL-397, PM-002/005/018. This new SPEC supersedes only HAL-396 section 6's explicit exclusion of post-Up inertial motion and supplements its exclusive-owner terminal policy.
-- Verified state: ScrollState is pure geometric offset with explicit no inertia/timer restriction; ScrollArea HAL-396 touch currently jumps visual offset to finger displacement, then ends motion on Up; ScrollContainer has existing presentation smoothing for wheel but no Touch release velocity. QualifiedTouchMotion and TouchScrollMotion currently carry no timestamp, while InputFusion events already carry monotonic event times.
+- Source baseline at adoption: ScrollState is pure geometric offset with explicit no inertia/timer restriction; ScrollArea HAL-396 touch currently jumps visual offset to finger displacement, then ends motion on Up; ScrollContainer has existing presentation smoothing for wheel but no Touch release velocity. QualifiedTouchMotion and TouchScrollMotion currently carry no timestamp, while InputFusion events already carry monotonic event times.
 - Owned surface: timestamp-qualified touch sample ingress, same ScrollArea active motion state, existing scroll-intent admission, frame update scheduling, scroll links, retained invalidation and routed tests.
 - Forbidden: smoothing lag while finger is down, extra authoritative offset, browser scroll/CSS momentum, layout/paint mutations, frame-rate-dependent math, edge chaining, synthetic Wheel events, foreign-domain interrupts, hidden feature switch, changing HAL-131A source.
 - Verification: deterministic motion samples and frame times, bounds/range changes, capture/keyboard/wheel/cancellation, native regression and actual iPhone flick.
 
-## Halcyon Pre-Flight
+## Architectural boundaries
+
 - Governing: HAL-002, 086, 128, 131A, 396, 397 and this exact post-release continuation.
 - Widget: existing ScrollArea is still the only content scrolling widget/owner; no duplicated ScrollState.
 - Interaction: kinetic continuation after successful release of the same qualified native Touch pan.

@@ -1,5 +1,5 @@
 **SPEC-HAL-016: Halcyon — Window & Docking System**
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** Floating windows, dock layout, splitters, tabs, persistence.

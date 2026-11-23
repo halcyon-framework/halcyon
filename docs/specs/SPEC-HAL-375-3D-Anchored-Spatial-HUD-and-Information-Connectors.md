@@ -1,20 +1,19 @@
 # SPEC-HAL-375: 3D-Anchored Spatial HUD and Information Connectors
 
-**Author:** JC; product direction recorded by PRIMARY Daedalus on 2026-11-05.
+**Author:** JC; product direction recorded through delegated technical review on 2026-11-05.
 **Status:** Adopted / Active / Binding [scoped §9 first passive PBR HUD and §10 sole-binding companion S1].
 **Historical authority of §§1–8:** DRAFT / INACTIVE / NOT BINDING. Product intent and the source candidate are preserved for provenance.
 **Implementation:** §10 S2 source, Metal and native frame evidence are recorded in §10.4.
 **Owner:** existing HAL 3D projection plus retained 2D text/layout/compositor/input; semantic content and real world anchors supplied by consumer.
-**Governing foundation:** SPEC-HAL-002 Constitution and SPEC-HAL-002A amendment law; canonical Work Doctrine, adopted SPEC-HAL-309. HAL021, HAL048/050/066, HAL081C, HAL150, HAL226, Draft HAL316, HAL343, HAL354/355/357/359/360.
+**Governing foundation:** SPEC-HAL-002 Constitution and SPEC-HAL-002A amendment law; adopted SPEC-HAL-309. HAL021, HAL048/050/066, HAL081C, HAL150, HAL226, Draft HAL316, HAL343, HAL354/355/357/359/360.
 **Constitutional amendment:** none selected.
 
-## Pre-Flight
+## Historical contract scope
 
 - Objective: preserve the missing distinct product visual goal and its exact authority boundary before any implementation assignment.
-- Standing objective: deliver excellent source-faithful native Halcyon/Fabiana presentation, without a disconnected visual demo, parallel runtime or inferred product semantics.
-- Current role and delegation: JC owns product intent and final visual acceptance; PRIMARY Daedalus chooses technical architecture within the active delegation; sole Halcyon Actual implements only after a separately accepted technical contract.
-- Continuation disposition: this file remains Draft. PRIMARY source-verifies and closes the decisions in section 5, separately adopts a valid binding S1 and only then issues a complete S2 engineering task. The running HAL372 Object Reveal S2 continues under its own accepted contract.
-- Mandatory reading: current canonical Work Doctrine and Halcyon AGENTS/PRE-FLIGHT/ENGINEERING/PROJECT-ENTRY, full HAL002/002A, adopted HAL309, source-relevant existing authorities and advisory DESIGN-INTELLIGENCE.
+- Standing objective: deliver excellent source-faithful native application presentation through Halcyon, without a disconnected visual demo, parallel runtime or inferred product semantics.
+- Review authority: JC owns product intent and final visual acceptance; the delegated architectural reviewer selects the technical contract; implementation requires its separate acceptance.
+- Adoption and implementation: this historical scope was Draft. The delegated architectural reviewer must verify the source, close the decisions in section 5 and separately adopt a valid binding S1 before authorizing a complete S2 engineering unit. The running HAL372 Object Reveal S2 continues under its own accepted contract.
 - Governing status: Constitution is superior, HAL309 adopted, this document inactive. Every cited Draft/Proposed/Design remains at its original status.
 - Authority change: NONE. No production edit, new feature flag, render resource allocation or new user behavior is granted.
 - Target owner and verified existing boundary: HAL316 (Draft) proposes widget/screen/Plot annotations, NOT an accepted world-to-screen product anchor system. HAL357 section 12 expressly excludes 3D labels, billboards and world-to-screen text. HAL050/066 and HAL360 supply qualified basic shaping/glyphs and HAL359 real 2D order; none carries source-aware 3D HUD membership, depth visibility and lifecycle.
@@ -22,7 +21,7 @@
 - Reuse and dependencies: existing HAL021 time, HAL355 source/target, R-series source material/depth and appropriate text/overlay owners, only where source compatible. No new runtime mechanism is prescribed by this Draft.
 - Named invariants: INV-375-ANCHOR exact source/coordinate/current revision; INV-375-PROJECTION current camera/origin/DPR/viewport; INV-375-TEXT shaping/layout ephemeral and metrics stable; INV-375-OVERLAY actual clip/order/modal/focus/capture; INV-375-CONTENT consumer facts only; INV-375-LIMIT bounded connector routing and labels.
 - Forbidden behavior: FORBID-375-INFERRED-PART-ANCHOR; FORBID-375-RENDERER-PRODUCT-FACTS; FORBID-375-CLIP-ESCAPE; FORBID-375-CROSS-PHASE-LAYOUT; FORBID-375-PERSISTENT-GLYPH-BORROW; FORBID-375-SECOND-ANNOTATION-MANAGER; FORBID-375-IMPLIED-HAL316-ADOPTION.
-- External boundary: Fabiana remains sole owner of product identity, real physical components, source facts, configuration and domain semantic state. Halcyon owns qualified visual execution and its existing input, text, layout, GPU and target mechanisms.
+- External boundary: The application remains sole owner of product identity, real physical components, source facts, configuration and domain semantic state. Halcyon owns qualified visual execution and its existing input, text, layout, GPU and target mechanisms.
 - Verification here: source/draft-classification, exact file and reference checks; no code, Cargo, backend, native or physical visual proof follows.
 - Future test placement: actual nearest engine source tests and existing canonical native owner, as determined during S1 by source inspection.
 - Output boundary: product goal, owners, refusal laws and open decisions, not a selected executable ABI, pipeline or complete implementation.
@@ -42,7 +41,7 @@ A working neighboring primitive, an old draft, a rendered mockup, a shader compi
 
 ## 3. Source and effect ownership
 
-Fabiana publishes explicit current semantic part/product instance identity, real source revision, content and an authorized 3D anchor in an admitted coordinate frame. HAL checks source/view/target identity, projects to screen space, and composes bounded text/cards/connectors using established retained 2D layout, renderer and overlay owners. Interactive cards use ordinary canonical widget input; connector projection itself is noninteractive and not a product-state writer.
+The application supplies explicit current semantic part/product instance identity, real source revision, content and an authorized 3D anchor in an admitted coordinate frame. HAL checks source/view/target identity, projects to screen space, and composes bounded text/cards/connectors using established retained 2D layout, renderer and overlay owners. Interactive cards use ordinary canonical widget input; connector projection itself is noninteractive and not a product-state writer.
 
 **INV:** INV-375-ANCHOR exact source/coordinate/current revision; INV-375-PROJECTION current camera/origin/DPR/viewport; INV-375-TEXT shaping/layout ephemeral and metrics stable; INV-375-OVERLAY actual clip/order/modal/focus/capture; INV-375-CONTENT consumer facts only; INV-375-LIMIT bounded connector routing and labels.
 
@@ -58,7 +57,7 @@ An incomplete, stale or unsupported extra effect must be refused at its actual o
 
 Select exact typed anchor/occurrence and source association; actual world-to-screen transform and invalidation; depth/occlusion plus behind-camera/offscreen policy; label overlap, leader-line placement, clipping and bounded routing; text measurement/caching, accessibility, interactive-card hit/focus; compositing and finite resources; whether HAL316 is amended/adopted in separate owner unit or left Draft.
 
-These are PRIMARY/JC decisions subject to live source and constitutional review. Actual does not select or implement alternatives from this file. No general engine feature is activated simply by publishing this Draft.
+These decisions require delegated architectural review subject to live source, constitutional constraints and JC's retained authority. This file does not authorize selection or implementation of alternatives. No general engine feature is activated simply by publishing this Draft.
 
 ## 6. Required independent conformance after future adoption
 
@@ -108,7 +107,7 @@ pub fn request_pbr_spatial_hud(
 ) -> PbrSourceResult3D<bool>;
 ~~~
 
-`PbrSpatialHud3D` is an opaque immutable, quota-backed scene association. `label_id` is unique in the supplied ordered batch. `packet_slot` names an actual PBR occurrence in that scene. Two occurrences sharing a geometry lease remain distinct. Check finite world points, slot range and kind, live resource/Context/Device association and selected capacity before retaining a batch. The consumer owns the semantic relationship among occurrence, text and point. HAL cannot infer a part or move the point to a guessed surface. Fabiana's current center-point anchors illustrate why occurrence association and geometric visibility are separate tests.
+`PbrSpatialHud3D` is an opaque immutable, quota-backed scene association. `label_id` is unique in the supplied ordered batch. `packet_slot` names an actual PBR occurrence in that scene. Two occurrences sharing a geometry lease remain distinct. Check finite world points, slot range and kind, live resource/Context/Device association and selected capacity before retaining a batch. The consumer owns the semantic relationship among occurrence, text and point. HAL cannot infer a part or move the point to a guessed surface. An application-supplied center-point anchor does not by itself establish visibility on the source surface. Occurrence association and geometric visibility require separate checks.
 
 `Some` must match the exact requested complete source. `None` clears the HUD. An unchanged accepted immutable HUD on an unchanged tuple is clean. An invalid request cannot rebind an older HUD to a new source. PBR source and front keep their own refusal and publication state. [Existing viewport request pattern](../../src/three_d/viewport.rs#L1318)
 
@@ -124,7 +123,7 @@ Map the UV into the full `CustomRenderTargetMetrics.final_logical_rect`. The usa
 
 The actual PBR pass stores reverse-Z depth at N1/N4. Its canonical `Depth32Float[N]` has `RENDER_ATTACHMENT` usage only. The fourth R027 plane is binary coverage, and the registered FP16 image contains toned RGB and coverage. Neither identifies depth or a winning occurrence. The existing final-color pin does not pin depth. [hdr.rs:651](../../src/three_d/hdr.rs#L651), [raster.rs:2917](../../src/three_d/raster.rs#L2917), [HdrOutput3D::pin_front](../../src/three_d/hdr.rs#L771)
 
-Both branches of the existing viewport encoder receive the exact canonical depth view. The HDR owner calls them before tone, submit, swap and registration. PRIMARY must select one use of that stored depth and an exact GPU result ABI. [viewport.rs:3764](../../src/three_d/viewport.rs#L3764), [hdr.rs:930](../../src/three_d/hdr.rs#L930)
+Both branches of the existing viewport encoder receive the exact canonical depth view. The HDR owner calls them before tone, submit, swap and registration. The delegated architectural reviewer must select one use of that stored depth and an exact GPU result ABI. [viewport.rs:3764](../../src/three_d/viewport.rs#L3764), [hdr.rs:930](../../src/three_d/hdr.rs#L930)
 
 1. Permit an opt-in sampled view of canonical depth with `TEXTURE_BINDING` and actual Device-qualified N1/N4 loads. A bounded GPU evaluation compares against the matching physical pixels and samples and supplies the anchor and stroke visibility result. This needs a named attachment-usage and binding extension.
 2. Keep attachment-only depth and encode a private depth-tested annotation pass against the stored canonical view. Disable depth writes and produce a bounded GPU result for each anchor and visible stroke. HAL374 establishes the read-only depth attachment pattern on its own replay depth. HAL375 still needs the canonical association, result capture and text delivery. HAL374's opaque-only replay cannot establish canonical Mask/discard visibility. [outline.rs:1145](../../src/three_d/outline.rs#L1145)
@@ -137,9 +136,9 @@ Select the sample and occluder rules explicitly. Strict reverse-Z `Greater` can 
 
 Use layout's resolved typography and scalar measurements. Existing Label layout obtains shaped width and line metrics. Retain stable keys, immutable text, resolved bindings and owned numeric measurements. Key them by label/content and typography/scale generation. On orbit with unchanged typography, only the bounded projection and placement change. Glyph runs, atlas UVs and temporary layout borrows stay ephemeral. Paint consumes frozen placements and uses the existing text and line owners. [Label::layout](../../src/widgets/label.rs#L142), [GlyphRun](../../src/core/text_engine.rs#L267), [TextEngine](../../src/core/text_engine.rs#L485)
 
-The bounded placement candidate processes the supplied batch in order and tries measured single-line rectangles above, right, below and left. Accept the first rectangle fully in the usable crop, disjoint from accepted rectangles, and within the approved leader length. Join the anchor to the nearest point of its accepted box boundary. Constrain glyph ink and stroke to their authorized boxes and inherited clip. Omit the pair if no position fits. For `A` anchors this evaluates at most four candidates per anchor and `2*A*(A-1)` rectangle comparisons. Reserving boxes before GPU occlusion allows a suppressed anchor to keep its slot for that view. PRIMARY must select this rule or a fixed alternative and approve overflow handling, clip behavior, typography/gap/padding, and explicit caps on anchors, bytes, glyphs, box area, leader length/width and raster work. Existing Label and Context caps do not define these choices.
+The bounded placement candidate processes the supplied batch in order and tries measured single-line rectangles above, right, below and left. Accept the first rectangle fully in the usable crop, disjoint from accepted rectangles, and within the approved leader length. Join the anchor to the nearest point of its accepted box boundary. Constrain glyph ink and stroke to their authorized boxes and inherited clip. Omit the pair if no position fits. For `A` anchors this evaluates at most four candidates per anchor and `2*A*(A-1)` rectangle comparisons. Reserving boxes before GPU occlusion allows a suppressed anchor to keep its slot for that view. The delegated architectural reviewer must select this rule or a fixed alternative and approve overflow handling, clip behavior, typography/gap/padding, and explicit caps on anchors, bytes, glyphs, box area, leader length/width and raster work. Existing Label and Context caps do not define these choices.
 
-The layout/text and GPU result phases need one selected admission seam. `CustomRenderParticipant` receives final metrics before Paint without a text engine. `UpdateContext` also has no layout text measurement. Use layout-owned immutable metrics and the existing viewport preparation for derived placement. HAL360 §4 rejects the surface when admitted text demand is unavailable. The optional HUD therefore needs an owner-qualified complete text working set before it can enter ordinary surface demand. PRIMARY must select this scoped admission boundary with actual preparation order. Silent glyph loss or raw diagnostic scene text cannot supply it. [custom_render_prepare.rs:170](../../src/renderer/custom_render_prepare.rs#L170), [UpdateContext](../../src/core/widget/mod.rs#L2644), [wgpu_renderer.rs:7768](../../src/renderer/wgpu_renderer.rs#L7768), [HAL360 §4](SPEC-HAL-360-Complete-Text-Realization.md#4-render-admission-and-compatibility)
+The layout/text and GPU result phases need one selected admission seam. `CustomRenderParticipant` receives final metrics before Paint without a text engine. `UpdateContext` also has no layout text measurement. Use layout-owned immutable metrics and the existing viewport preparation for derived placement. HAL360 §4 rejects the surface when admitted text demand is unavailable. The optional HUD therefore needs an owner-qualified complete text working set before it can enter ordinary surface demand. The delegated architectural reviewer must select this scoped admission boundary with actual preparation order. Silent glyph loss or raw diagnostic scene text cannot supply it. [custom_render_prepare.rs:170](../../src/renderer/custom_render_prepare.rs#L170), [UpdateContext](../../src/core/widget/mod.rs#L2644), [wgpu_renderer.rs:7768](../../src/renderer/wgpu_renderer.rs#L7768), [HAL360 §4](SPEC-HAL-360-Complete-Text-Realization.md#4-render-admission-and-compatibility)
 
 Within the existing viewport clip and surface, keep the image below the leader and the leader below its label with strict Z for overlapping classes. Keep text-native backgrounds contiguous with their glyph run. Preserve control and modal order and normal input routing. The viewport's layout/projection owner supplies immutable geometry for the compositor to execute. [HAL359 §§2.3–2.4,3](SPEC-HAL-359-Cross-Pipeline-Z-Order-Execution.md#23-surface-and-compositor-boundary), [HAL150 §D](SPEC-HAL-150-Compositor-Authority-and-Limits.md#section-d--authority-boundaries)
 
@@ -153,7 +152,7 @@ Check association, work limits, Device capabilities and all reservations before 
 
 ### 8.6 Adoption gate and one S2 vertical
 
-**PRIMARY decision required.** Select the depth and GPU visibility delivery ABI, comparison and label/leader policy, scoped text admission and numeric placement/work/capacity limits. Adopt a named HAL375 extension for target-local depth access and ordered passive text/leader output under HAL355 §§9–11 and R027 §§6–8/HAL370. Any chosen presentation, geometry or text-admission exception must name its exact HAL150/359/360 boundary. Canonical MRT4 and FP16 registration keep their existing rules. HAL357 §12 supplies no HUD implementation authority. The source seams above are available for review. The added ABI has no Device/backend proof.
+**Delegated architectural-review decision required.** Select the depth and GPU visibility delivery ABI, comparison and label/leader policy, scoped text admission and numeric placement/work/capacity limits. Adopt a named HAL375 extension for target-local depth access and ordered passive text/leader output under HAL355 §§9–11 and R027 §§6–8/HAL370. Any chosen presentation, geometry or text-admission exception must name its exact HAL150/359/360 boundary. Canonical MRT4 and FP16 registration keep their existing rules. HAL357 §12 supplies no HUD implementation authority. The source seams above are available for review. The added ABI has no Device/backend proof.
 
 After adoption, put typed ingress next to `src/three_d/material_api.rs` and `viewport.rs` and the selected depth operation next to `raster.rs`/`hdr.rs`. Extend the current `custom_render_prepare.rs`/`draw_plan_builder.rs` and text realization/render execution owners only as required by the selected GPU delivery. Keep one viewport, one retained tree and the existing text atlas.
 
@@ -162,7 +161,7 @@ After adoption, put typed ingress next to `src/three_d/material_api.rs` and `vie
 3. Prove source/target/mount switch, resize, cancellation and Device loss with correct last-good provenance and Queue retirement. Compare disabled, suppressed and refused cases with the canonical N1/N4 front and ordinary draw plan. No HUD allocations or frame demand on the disabled/no-op path.
 4. Add one bounded real `App::run` fixture in `tests/app_frame_realization_native.rs` following the current HAL374 native owner. Verify actual realized text, the registered matching front, submitted and presented_called AppFrame, and quiet static reuse. Physical input, scanout and JC visual review are separate evidence. This S1 adds no demo or consumer integration.
 
-The app-private projection and current-front guard in Fabiana establish the existing caller boundary. The screenshot symptom is the product input. This candidate records source qualification only.
+The inspected application's private projection and current-front guard in `src/application/editor_ui.rs:441–626` establish the existing caller boundary. The screenshot symptom is the product input. This candidate records source qualification only.
 
 ## 9. Adopted first passive PBR HUD profile — 2026-11-07 [S1]
 

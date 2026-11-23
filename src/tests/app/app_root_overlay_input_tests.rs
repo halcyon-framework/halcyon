@@ -1588,7 +1588,6 @@
                 &mut f.router,
                 &mut f.state,
                 &input,
-                &mut f.text,
                 &target,
                 actual,
             );
@@ -1786,7 +1785,6 @@
             &mut f.router,
             &mut f.state,
             &foreign_input[0],
-            &mut f.text,
             &target,
             CapturedAppKeyOutcome::AppFallback,
         );

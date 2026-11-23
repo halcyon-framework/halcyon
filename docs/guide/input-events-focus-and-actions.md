@@ -164,9 +164,9 @@ dispatch (trait doc, `src/core/app.rs:4785-4909`).
 
 ## 8. Recorded Divergences
 
-- SPEC-HAL-009 is Draft and carries `Author: Daedalus`
-  (SPEC-HAL-009:3-5) — attribution contradicts DAEDALUS.md §Role ("SPEC
-  authorship is attributed to JC"); recorded for audit, not fixed here.
+- SPEC-HAL-009 remains Draft. The header-attribution finding was resolved
+  on 2026-11-23 under HAL-309's maintainer-authorship rule; that editorial
+  correction does not adopt the draft's behavioral requirements.
 - SPEC-HAL-033 is Draft while the fusion engine is live (§2):
   draft-intent + implemented.
 - Gesture-driven redraw escalation is real (`Stage 42I` per

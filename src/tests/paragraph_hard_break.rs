@@ -7,7 +7,7 @@ use crate::core::paragraph::{
 use crate::core::text_shaper::TextShaper;
 
 fn test_shaper() -> TextShaper {
-    let font_data = std::fs::read("assets/fonts/InterVariable.ttf")
+    let font_data = std::fs::read("assets/fonts/Inter/InterVariable.ttf")
         .expect("tracked InterVariable.ttf test fixture must be readable");
     TextShaper::from_data(Arc::new(font_data)).expect("test fixture must construct a shaper")
 }

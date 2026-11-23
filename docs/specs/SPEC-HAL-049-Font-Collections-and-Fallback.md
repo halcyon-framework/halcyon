@@ -2,14 +2,14 @@
 
 Status: Implemented
 
-Scoped addition (JC, delegated Daedalus A1 acceptance, 2026-10-10): HAL-048's
+Scoped addition (JC, delegated technical A1 acceptance, 2026-10-10): HAL-048's
 dated UI typography contract adds an immutable FontManager face-catalog view for
 the existing resolver/adapters, with exact backing and actual metadata, no native
 handles or mutable manager. Requested and actual style remain separate; existing
 registered-face matching and truthful closest-weight fallback apply. No synthetic
 weight or new per-codepoint fallback is admitted. This addition is pending source
 proof and independent review, without changing the document-wide status.
-Author: Daedalus
+Author: JC
 
 Depends on:
 
@@ -433,11 +433,11 @@ Fallback chain and resolution work identically to native.
 ## 15. Registered coverage repair for ordinary TextBlock - 2026-11-13
 
 **Status: SELECTED / BINDING implementation authority.** JC ordered correction of
-the ordinary Solace presentation failure and an early required-text safeguard.
-S4 completed that safeguard and qualified a CURRENT missing-glyph witness using
-the admitted .AppleSystemUIFont backing. This section selects the remaining
-root correction, not another S4 diagnostic. Solace Daedalus is the reviewing
-owner. HAL002/002A remain supreme.
+the ordinary application text-presentation failure and an early required-text
+safeguard. S4 completed that safeguard and qualified a current missing-glyph
+witness using the admitted .AppleSystemUIFont backing. This section selects the
+remaining root correction, not another diagnostic pass. HAL002/002A remain
+supreme.
 
 ### 15.1 Facts and exact scope
 
@@ -454,7 +454,7 @@ Selected owners: FontManager/CoverageMap and its immutable FontFaceCatalog;
 FontResolver; ParagraphLayoutEngine; the original TextEngine adapters; and
 TextBlock layout, paint and read-only hit/selection projection. Reuse these
 owners. No new font service, OS fallback, alternate text renderer, Markdown
-viewer, Runa change, public SceneGraph/FlatPrimitive glyph storage or mutable
+viewer, backend change, public SceneGraph/FlatPrimitive glyph storage or mutable
 FontManager reference in a widget. Other widgets retain existing policy.
 Existing single-shaper public entrypoints remain available.
 
@@ -553,7 +553,7 @@ Application assembly selects supplemental assets before the first screen
 measurement through original AppConfig::with_font_assets. SystemUI remains the
 default. Framework resolution consults only admitted bytes; no runtime font
 discovery, download, CoreText fallback list or hidden font substitution is
-authorized. SPEC-SOL-034 section24 selects the current macOS consumer asset.
+authorized. The application owns the choice and availability of those assets.
 
 Required regression evidence: real default-font missing-glyph RED; actual
 registered covering-face GREEN through original TextBlock -> retained scene ->
@@ -566,27 +566,29 @@ prove that no-covering-face input still produces the original typed refusal
 and S4 first-fault signal. Preserve S4's 11/11 and 7/7 existing evidence; rerun
 affected owners after changes, not unrelated full suites.
 
-The implementation gate also requires the normal Solace binary with the explicit
-supplemental asset and three successive genuine local requests, with visible
-terminal answers, at least one actually containing U+770B, continued native input,
-no permanent stale Generating frame and original same-resident-worker ownership.
-Model generation completion alone is not pixel acceptance. The bounded evidence was kept separately.
+The original consumer acceptance scenario also requires the ordinary application
+binary with its explicit supplemental asset and three successive genuine local
+requests, with visible terminal text results, at least one actually containing
+U+770B, continued native input, no permanently stale pending-result frame and
+unchanged resident-worker ownership. Source production completion alone is not
+pixel acceptance. The retained evidence remains private and separate from build
+artifacts.
 
 This correction may add only the named defaulted TextEngine capabilities and
 the catalog paragraph entry. All existing APIs remain. It selects no dependency
-upgrade, font redistribution, new thread/timer, forced redraw, changed model
-budget or other product redesign. Halcyon release metadata, if changed for this
-additive capability, is limited to 0.233.0-beta and its own corresponding note;
-Solace remains 0.1.0. Concurrent unrelated owner work is preserved.
+upgrade, font redistribution, new thread/timer, forced redraw, changed consumer
+backend budget or other product redesign. The original additive framework
+delivery was limited to 0.233.0-beta and its corresponding release note; it did
+not change the consumer's version. Concurrent unrelated owner work is preserved.
 
 ## 16. Systemic framework responsibility - 2026-11-13
 
 **Status: SELECTED / BINDING under JC's explicit systemic-Halcyon directive.**
 Section15's exact registered coverage and bound-run repair continues unchanged
-for the admitted TextBlock path. It is a framework capability, not a Solace-only
-exception. Consumers may supply font assets through existing AppConfig; they
-must not inspect each model answer, delete Unicode, choose fonts per failure or
-install custom error panels to keep a window responsive.
+for the admitted TextBlock path. It is a framework capability, not an
+application-specific exception. Consumers may supply font assets through existing
+AppConfig; they must not inspect each generated answer, delete Unicode, choose
+fonts per failure or install custom error panels to keep a window responsive.
 
 Where valid ordinary shaped text still contains an uncovered cluster, HAL360
 section7 and HAL361 section7 provide the common renderer-owned visible marker,
@@ -595,8 +597,8 @@ supersedes section15's requirement that every unresolved MissingGlyph alone
 must refuse the whole ordinary surface. It does not authorize silent .notdef,
 Unicode replacement, an OS-selected font, or claiming full text coverage.
 
-No special treatment of U+770B, model output or Solace is permitted. Keep the
-selected supplemental Solace font admission as coverage input, not as the
+No special treatment of U+770B, generated text or one application is permitted.
+Explicit supplemental font admission remains coverage input, not the
 framework's liveness mechanism. Other widgets retain their original input,
 editing, layout and font-selection policies; renderer containment applies
 without those consumers adopting a new widget API.
@@ -618,24 +620,28 @@ coverage fallback and actual metrics. Never manufacture a monospace width for
 a fallback face. HAL360/361 Degraded containment remains the shared no-cover
 behavior; structural/raster/resource failures are not hidden.
 
-SOL035 section10 selects the current macOS consumer's already-installed
-Arial and Courier New regular/bold/italic/bold-italic assets, in addition to its
-existing Arial Unicode asset, through the original startup FontManager and
-AppConfig admission. SystemUI remains the default for other controls. No font
-download, redistribution or discovery from the widget is authorized.
+The original macOS consumer configuration admitted already-installed Arial and
+Courier New regular/bold/italic/bold-italic assets, in addition to its existing
+Arial Unicode asset, through the original startup FontManager and AppConfig
+admission. SystemUI remained the default for other controls. This configuration
+is historical consumer evidence, not a required font bundle for every
+application. No font download, redistribution or discovery from the widget is
+authorized.
 
 ## 18. Registered editable-text coverage and bound-run coherence
 
 **Status: ADOPTED / ACTIVE scoped correction under JC's systemic-Halcyon
-mandate.** Solace Daedalus and Halcyon independently review the complete HAL-REGISTERED-EDITABLE-TEXT-BOUND-RUN-REPAIR-S1 unit.
+mandate.** This section owns the registered editable-text bound-run repair.
+Framework implementation and consumer acceptance remain separately qualified.
 
 ### 18.1 Observed blocker and exact caller extension
 
-SOL035 native S3 established actual ordinary editor ingress and two correlated
-answers using one resident worker. The third fixed request reached the real
-TextField byte-for-byte, but the executor's staged-window observation reports
-a missing-glyph box at U+770B. No third Send occurred. This is not evidence of
-another inference stall or recurrence of the former whole-surface refusal.
+The retained native consumer run established ordinary editor ingress and two
+correlated text results using one resident worker. The third fixed request
+reached the real TextField byte-for-byte, but the staged-window observation
+reported a missing-glyph box at U+770B. No third submission occurred. This is not
+evidence of another backend stall or recurrence of the former whole-surface
+refusal.
 
 Independent source inspection establishes the relevant missing connection:
 TextLayoutCache::rebuild uses the single-shaper paragraph entry; ordinary
@@ -750,10 +756,10 @@ Production scope: src/widgets/text_layout_cache.rs, text_field.rs and
 text_area.rs; only exact crate-private reuse factoring in the current text
 owner if required, without changing its public surface or accepted behavior.
 No App/WidgetTree/router/renderer/backend/font-selection algorithm changes.
-No Solace/Runa/model/Work source edits, new fonts, dependencies, flags, timers,
-workers, queues or font redistribution. This correction retains current
-0.234.0-beta and adds one scoped Unreleased correction note; independent
-owner release work is not overwritten.
+No consumer or model-runtime source edits, new fonts, dependencies, flags,
+timers, workers, queues or font redistribution. The original correction retained
+0.234.0-beta and added one scoped Unreleased correction note; independent owner
+release work was not overwritten.
 
 Required proof uses the existing owner tests and real registered font bytes:
 1. Reproduce the original default-face failure for the exact native request in
@@ -781,23 +787,23 @@ Previously recorded unrelated failures remain distinct; do not weaken their
 assertions or silently label them new regressions. Preserve foreign optical
 source and authority.
 
-After independent framework review, Solace Actual resumes SOL035's ORIGINAL
-native three-turn scenario using the now-proved measured ingress route and
-unchanged source/model limits. This framework delivery does not certify those
-turns, physical clipboard, human gestures, exact scanout or shutdown ACK.
-Every terminal outcome returns to the supervising Primary above.
+After independent framework review, the original native three-request consumer
+scenario remains the dependent acceptance boundary, using the measured editor
+ingress route and unchanged source/backend limits. This framework delivery does
+not certify those requests, physical clipboard, human gestures, exact scanout or
+shutdown acknowledgement.
 
 ### 18.6 Independent source/Metal acceptance and consumer-native continuation - 2026-11-14
 
 **Status: source and selected automated/Metal boundary ACCEPTED; ordinary-window
-editor observation and the original Solace three-turn result remain OPEN.**
-Primary reviewed the current shared cache, TextField/TextArea changes, HAL383
-validation, actual regression sources and saved original execution receipts.
-The six current owned files match the retained source manifest. The cache prepares
+editor observation and the original three-request consumer result remain OPEN.**
+Independent review covered the shared cache, TextField/TextArea changes, HAL383
+validation, regression sources and retained original execution records. The six
+owned files matched the recorded tested source identities. The cache prepares
 registered Lines and original ClusterBoundaries atomically; both painters use
 the final source/face/direction bindings and canonical baselines. Password
 presentation remains mask-only; qualified motion and existing input owners
-remain separate. No product inference was performed during this review.
+remain separate. No consumer backend execution was performed during this review.
 
 The original 44-byte routed-request RED reports Degraded/MissingGlyph and the
 covering-face assertion failure. Final registered_editable_ reports 7/7;
@@ -821,16 +827,16 @@ capture cannot prove the corrected field visible. This failure remains recorded;
 it is not evidence that the repaired font path failed and is not a native PASS.
 
 **Selected acceptance-route clarification:** the still-required ordinary
-App::run editor/input observation in section18.5 item5 is now to be obtained
-in the ORIGINAL Solace Conversation under SOL035 section16, together with its
-already-required three-turn run. This is the real consumer of the same ordinary
-TextField, registered fonts and original native renderer. It replaces only the
-separate example prerequisite, not the input/glyph/pixel requirement. Native
-success may not be inferred from the accepted Metal test.
+App::run editor/input observation in section18.5 item5 is obtained in the
+original consumer application together with its already-required three-request
+run. This exercises the same ordinary TextField, registered fonts and native
+renderer. It replaces only the separate example prerequisite, not the
+input/glyph/pixel requirement. Native success may not be inferred from the
+accepted Metal test.
 
-No further demo-layout edits, new demo, framework implementation, model fixture
-replay or font acquisition are selected. The failed example stays byte-identical
-and recorded. The existing Solace Actual owns the dependent build and native
-run after this scoped source/Metal review; no Halcyon writer or parallel
-verification is needed for that run. If an actual new framework defect is
-observed there, return its exact evidence to this Primary before source repair.
+No further demo-layout edits, new demo, framework implementation, backend
+fixture replay or font acquisition are selected. The failed example remains
+unchanged and recorded. The dependent application build and native run belong
+to the consumer acceptance boundary; this source/Metal review requires no
+additional framework writer or parallel verification. Any new framework defect
+requires its own exact observed evidence before source repair.

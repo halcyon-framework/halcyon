@@ -1,21 +1,23 @@
 # SPEC-HAL-401: Grouped Choice Projections
 
 **Status:** Adopted / Active / Binding. **Date:** 2026-11-22.
-**Authority:** JC approves grouped choices as a reusable ComboBox projection. The originating application’s catalog remains separately owned.
-**Owner:** existing ComboBox projection / popup / keyboard input and existing HAL-400 host-choice transport. The sole existing Halcyon Actual implements the engine. the consuming application’s owner alone implements the consuming country catalog after a reusable Halcyon source exists.
+**Authority:** JC approved grouped choice presentation and explicitly directed implementation. This SPEC governs reusable Halcyon projection, popup and host-picker behavior. Applications own their option catalogs, ordering, localization and stable value identities.
+**Owner:** Existing ComboBox projection, popup and keyboard input, together with the HAL-400 host-choice transport. Applications supply the catalog through the public projection API.
 **Depends:** HAL-002 / 002A Constitution, HAL-199/201 Resolver/popup, HAL-112/128/396/397 touch/gesture, HAL-398 browser editing, HAL-400 host-native picker, and PM-002/014/018/023/029. HAL-131A remains locked.
 
-## Pre-Flight
+## Scope and verification
+
 - **Objective:** Add group headings to a normal Halcyon ComboBox using the SAME canonical ordered selectable OptionIds and Resolver. Render nonselectable headers in the Halcyon popup for mouse/keyboard; project native HTML optgroups in WASM and explicitly uncommittable section rows in UIKit. Preserve all existing flat ComboBox behavior.
-- **Standing objective:** Support a caller-defined priority group in the caller’s existing order, a visible separation, and a remaining group. Preserve the existing choice semantics and keep catalog policy in the consuming application.
-- **Role/delegation:** Daedalus authors complete normative architecture. Sole Halcyon Actual executes framework work; solely the consuming application’s owner consumes through an independently authorized product-country list. No parallel runtime writer and no application-side HTML picker.
-- **Current primary source:** src/widgets/combo_box.rs OptionSnapshot stores Vec<(OptionId,String)>; current set_projection is flat; popup scroll, paint and row hit assume every display row corresponds to one option. HAL-201 sends only actual options to Resolver. src/core/event_router/host_choice.rs ChoiceOptions and ChoiceRequest project flat tuples; src/platform/web/choice_picker.rs::make_selector creates one HTML option per tuple; src/platform/native_choice_ios.rs currently returns each picker row as an OptionId. Grouping currently does not exist.
+- **Consumer scenario:** A grouped selector presents two ordered groups with independently authored labels. The representative fixture contains 30 and 219 real options. A normal touch opens the host-native picker; selection from either group commits its original OptionId exactly once; cancellation and panning preserve state. Existing flat selectors, mouse navigation, touch input, IME and kinetic scrolling retain their behavior.
+- **Boundary:** Halcyon supplies the reusable grouped presentation. Applications supply catalog contents through the public API; they do not implement a second HTML picker.
+- **Source baseline at adoption:** src/widgets/combo_box.rs OptionSnapshot stores Vec<(OptionId,String)>; current set_projection is flat; popup scroll, paint and row hit assume every display row corresponds to one option. HAL-201 sends only actual options to Resolver. src/core/event_router/host_choice.rs ChoiceOptions and ChoiceRequest project flat tuples; src/platform/web/choice_picker.rs::make_selector creates one HTML option per tuple; src/platform/native_choice_ios.rs currently returns each picker row as an OptionId. Grouping currently does not exist.
 - **Owned files:** existing ComboBox/projection model and tests, existing host-choice projection, Web SELECT builder, UIKit picker delegate, original examples where useful; no new widget subtree or generic list infrastructure.
 - **Forbidden:** fake selectable separator, reserved OptionId, adding header to ResolverInput.options, grouping by label guesses, automatic sorting or locale guessing inside ComboBox, index-based commit after a header, duplicate model/host owner, second popup/native select, changes to mouse/keyboard input route, extra feature flag or product HTML control.
-- **Acceptance:** two groups of real options, headers visible and never accepted or highlighted as options in each presentation; 249-entry consumer performance as an ordinary list; no double selection, stale host revision/capture, keyboard or scroll regressions. Real iPhone native display requires separately observed physical evidence.
+- **Acceptance:** Two groups of real options, with visible headings that are never accepted or highlighted as options; ordinary-list performance for the 249-entry fixture; no double selection, stale host revision/capture, keyboard or scroll regressions. Actual iPhone native presentation requires separately observed physical evidence.
 - **Scope:** normal source, focused tests, demo/example. No network/persistent state/API/deployment/release side effects.
 
-## Halcyon Pre-Flight
+## Architectural boundaries
+
 - Governing: unchanged Constitution HAL-002/002A and HAL-199/201 OptionId/Resolver exclusivity; HAL-400 already owns one native host picker; this SPEC extends only presentation of the original list.
 - Widget semantics: group is optional presentational structure from the adapter. It never becomes a selectable value, index, search result, data owner, or Resolver input.
 - Interaction: group headers do not receive hover selection, pointer capture, Tap, keyboard focus or Enter/Space commit. Search/type-to-select operates on real options only.
@@ -37,7 +39,7 @@
 3. Pointer down/up/touch hit on Header never begins a choice press, commits, highlights, changes focus, or calls the Resolver. A scroll gesture beginning on a header remains eligible for the normal popup Scroll candidate; it does not click through to the page.
 4. Up/Down/End/Home, wheel scroll and type-to-select operate on REAL selectable options, not header rows. Navigation skips headings in both directions and at group boundaries. Keyboard Enter/Space commits only a highlighted real OptionId. Escape cancels as before.
 5. Match highlights remain indexed by real-item position, NOT derived display-row position. Existing popup search, projection revisions, list bounds, overlay order, focus and cancellation remain owner-correct. No O(249) work in every pointer move or frame; compute the display-row mapping only on projection change.
-6. Preserve all current popup behaviors for language, business profile and every preexisting flat ComboBox. No group headers or margins may appear for a flat projection.
+6. Preserve every preexisting flat ComboBox's popup behavior, including independently supplied language and profile selectors. No group headings or margins may appear for a flat projection.
 
 ## 3. HAL-400 Web native SELECT
 1. Extend the existing one browser SELECT transport to receive an immutable grouped presentation from the owner-qualified ChoiceRequest/ChoiceOptions. Render actual HTML optgroup nodes with supplied labels; each member is a real option value mapped to the original OptionId. No fake option or select-element separator.
@@ -56,7 +58,7 @@
 2. WASM build and genuine browser SELECT fixture verify two optgroups, exact 249 option values with no extra option, original option order, first-Tap native SELECT delivery and pan never opening chooser. A real iPhone physical test is still needed to confirm UA's actual group display.
 3. Native iOS UIKit target build and picker request/result mapping test cover header selection rejection, current chosen real row, Done and Cancel with no wrong neighboring option. No simulator compilation should be reported as interactive physical evidence.
 4. Recheck only affected existing HAL-201/397/400 focused tests, normal rustc check and wasm32 target. No unnecessary unrelated audits.
-5. Product acceptance is separate. The consuming application owns the catalog membership, ordering, and localization. Preserve existing projection and selection behavior.
+5. Application catalog completeness and localization remain separate from framework acceptance. Use the 30+219 grouped fixture alongside independent 26-option and 5-option flat selectors. Select the first and last real options, preserve supplied labels and ordering, and retain the exact supplied OptionId through language changes and widget remounts. The framework defines no geographic catalog, network request or application-publication behavior.
 
 ## 6. Grouped popup bands and viewport fit (2026-11-22)
 

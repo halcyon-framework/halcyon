@@ -7,8 +7,8 @@
 **Runtime scope:** `App::run`
 **Extends:** SPEC-HAL-266A, SPEC-HAL-354, SPEC-HAL-360
 **Depends on:** SPEC-HAL-002, SPEC-HAL-084, SPEC-HAL-163, SPEC-HAL-295A, SPEC-HAL-359
-**Adoption authority:** Daedalus selection in Halcyon coordination session
-`coord_5ee89830d7b3581e`, m000019, following the source audit in m000018.
+**Adoption authority:** Delegated architectural adoption on 2026-09-15,
+following the source audit.
 
 ## Pre-Flight
 
@@ -52,7 +52,7 @@
   `0.199.0-beta`, synchronized manifest/lockfile and newest changelog entry.
 - Git/external effects: exact owned commit; no push, reset or clean.
 - Out of scope: HAL-360's nine accepted aggregate failures, HAL-040 recovery,
-  staging infrastructure, `OVERNIGHT-AUDIT.md`, draft runtime and agent contracts.
+  staging infrastructure, draft runtime and agent contracts.
 
 ## Halcyon Pre-Flight
 
@@ -257,18 +257,17 @@ the staging high-water assertion. The staging comparison was 45600 versus
 The HAL-360 source-based debt classification and its missing clean executable
 baseline remain unchanged. Neither this native consumer proof nor the focused
 receipt tests establish HAL-040 stabilization/recovery. The failing fixtures,
-their guard/state owners and staging lifecycle are unchanged. The unrelated
-`docs/OVERNIGHT-AUDIT.md` is preserved outside this unit.
+their guard/state owners and staging lifecycle are unchanged.
 
 ## 6. Required-text refusal safeguard - 2026-11-13
 
 **Status: Selected / Binding; implementation and native acceptance pending.**
 Authority: JC explicitly requested an early safeguard using Halcyon's existing
-poison-pill/contract-guard patterns while correcting Solace's stale native frame.
+poison-pill/contract-guard patterns while correcting a consumer application's stale native frame.
 This addition preserves HAL002/002A, HAL360 complete-required admission and
 sections 1-5 above. It adds no font fallback or degraded rendering policy.
 
-The native S3 evidence contains terminal TextBlock mutations followed by
+The native consumer-reproduction evidence contains terminal TextBlock mutations followed by
 MissingGlyph(primitive 14, glyph 0), with no output/submission/present. The
 capture overflow prevents complete-run acceptance but does not invalidate the
 individual recorded refusal. A later SceneUnchanged receipt is not recovery.
@@ -322,7 +321,7 @@ A different healthy surface remains independent. A deliberately contradictory
 same-attempt success must trigger the named invariant guard. No test may
 manufacture a production model result or classify unavailable text as Complete.
 
-The safeguard is not itself the glyph repair. For the original Solace failure,
+The safeguard is not itself the glyph repair. For the original consumer failure,
 identify the first failing source cluster and the actual admitted shaping face
 before selecting a text/font behavior correction. Bounded private diagnosis may
 record only that cluster's scalar values (maximum eight), byte range, mechanical
@@ -332,10 +331,11 @@ Preserve all original Unicode bytes. An unsupported-font policy is not an
 invitation to activate Draft font fallback. Root-policy changes remain with
 the supervising architectural owner; existing accepted behavior stays binding.
 
-Acceptance returns to ordinary Solace with two genuine sequential questions,
-current resident Q6 and original rendering. Validate matching native receipts
-and app-only pixels. A useful first-fault record or a headless test alone does
-not close the still-open physical product failure.
+Acceptance returns to the original application reproduction with two genuine
+sequential questions, the original resident model configuration and unchanged
+rendering. Validate matching native receipts and app-only pixels. A useful
+first-fault record or a headless test alone does not close the still-open physical
+product failure.
 
 ### 6.3 Exact source attribution without a parallel provenance system - 2026-11-13
 
@@ -358,7 +358,7 @@ the already-selected safeguard or current first-failure capture.
 ## 7. Missing-cluster containment observation - 2026-11-13
 
 **Status: SELECTED / BINDING, coordinated with HAL360 section7.** JC selected
-framework-owned handling rather than a Solace error callback. S4's permanent
+framework-owned handling without requiring an application error callback. The existing permanent
 guard is retained; its text-fault state must distinguish output refusal from a
 renderable but explicitly Degraded missing-cluster result.
 

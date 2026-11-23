@@ -116,9 +116,6 @@ impl PresenceOutput {
     pub(crate) fn view(&self) -> &wgpu::TextureView {
         &self.generation.view
     }
-    pub(crate) fn is_readable(&self) -> bool {
-        !self.retired.load(Ordering::Acquire) && self.gpu.private_hdr_owner_live()
-    }
 }
 impl Drop for PresenceOutput {
     fn drop(&mut self) {

@@ -3,11 +3,11 @@
 Author: JC
 Status: Accepted / Binding
 Acceptance and materialization date: 2026-10-08
-Implementation status: Implemented; R4 mechanical proof and independent source review accepted on 2026-10-08. WTL consumer and native proof remain separate.
+Implementation status: Implemented; R4 mechanical proof and independent source review accepted on 2026-10-08. Application integration and native proof remain separate.
 
-Daedalus accepted this bounded extension under JC's standing supervision
-delegation in HAL-RETAINED-X-2026-10-08-R4. This records delegated acceptance,
-not a separate explicit JC decision on the signatures.
+This bounded extension was accepted under JC's standing delegation for
+architectural review. This records delegated acceptance, not a separate explicit
+JC decision on the signatures.
 
 ## Pre-Flight
 
@@ -49,11 +49,11 @@ not a separate explicit JC decision on the signatures.
   then `verify package halcyon test treeview_scroll_area_reconstruction_clamps_retained_position_on_first_layout timeout 600`;
   expected eighteen ListView passes, one TreeView pass and successful package check.
 - Output or artifact completeness boundary: bounded source/proof candidate for
-  independent review, unstaged/uncommitted; no WTL dependency or native acceptance.
+  independent review, unstaged/uncommitted; no application dependency update or native acceptance.
 - SemVer and changelog impact: same additive retained-scroll unit at
   0.205.0-beta; extend its existing newest entry, no second bump.
 - Git, history-rewrite, destructive, and external effects: no stage/commit/ref,
-  push, grant, native or WTL effects; preserve frozen afterimages and 239/365.
+  push, grant, native or application effects; preserve frozen afterimages and 239/365.
 - Out of scope: virtualization algorithms, unknown-height policy, anchors,
   scroll physics/numeric migration, input, product/editor and native proof.
 
@@ -216,4 +216,4 @@ variable test proves current 360-unit extent; the mounted expansion test proves
 304 units including Fixed(64), stable child/row identity and child hit ownership.
 No repair frame, private offset injection or manual final publisher is used.
 This remains an unstaged/uncommitted candidate at 0.205.0-beta for independent
-source review; no native, client, WTL adoption or release acceptance is claimed.
+source review; no native, client integration or release acceptance is claimed.

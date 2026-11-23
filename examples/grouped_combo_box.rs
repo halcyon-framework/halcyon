@@ -1,6 +1,7 @@
 //! Grouped choices and model-owned selection across a locale rebuild.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{EdgeInsets, FlexParams};
 use halcyon::core::widget::Widget;
@@ -19,7 +20,9 @@ fn main() {
 }
 
 pub(crate) fn run_grouped_combo_box() {
-    App::new(AppConfig::new("Grouped ComboBox").with_size(280.0, 500.0)).run(GroupedForm {
+    let mut config = AppConfig::new("Grouped ComboBox").with_size(280.0, 500.0);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    App::new(config).run(GroupedForm {
         placeholder: Label::new(""),
         rebuild: true,
         french: Rc::new(Cell::new(false)),

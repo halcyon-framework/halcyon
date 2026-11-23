@@ -1,6 +1,6 @@
 # SPEC-HAL-272: **ColorPicker — Structural Contract and Invariants**
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Binding
 **Layer:** Widget Primitives / Value Controls
 **Scope:** Inline ColorPicker and composite ColorPickerField. OpacityPicker and palette systems are deferred.

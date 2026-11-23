@@ -3,6 +3,7 @@
 // Single button, visual confirmation only.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
@@ -19,7 +20,9 @@ fn main() {
     println!("Close the window to exit.");
     println!("===========================================\n");
 
-    let app = App::new(AppConfig::new("Button Animation Demo").with_size(400.0, 300.0));
+    let mut config = AppConfig::new("Button Animation Demo").with_size(400.0, 300.0);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    let app = App::new(config);
     app.run(ButtonHoverScreen::new());
 }
 

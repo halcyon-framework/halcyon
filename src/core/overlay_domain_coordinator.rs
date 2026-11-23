@@ -929,7 +929,7 @@ pub struct OverlayDomainCoordinator {
 impl OverlayDomainCoordinator {
     pub fn new() -> Result<Self, OverlayDomainError> {
         let identity = NEXT_COORDINATOR_IDENTITY
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .map_err(|_| OverlayDomainError::Exhausted)?;

@@ -51,7 +51,7 @@ No source behavior or runtime capability changes follow from this inactive candi
 
 ## 7. Adopted S1: filtered material-local micrograin (2026-11-13)
 
-**Status: ADOPTED / BINDING under JC's standing independent-effects implementation mandate.** Primary Daedalus owns this decision. The first consumer is the existing HAL-386 SurfaceAnalytic face, with HAL-389 rim remaining independently optional. This section supersedes inconsistent candidate clauses above, not existing working material behavior. It adds no Frosted Glass implementation, product skin adoption, renderer family, pass, texture or global noise state.
+**Status: ADOPTED / BINDING under JC's standing independent-effects implementation mandate.** The first consumer is the existing HAL-386 SurfaceAnalytic face, with HAL-389 rim remaining independently optional. This section supersedes inconsistent candidate clauses above, not existing working material behavior. It adds no Frosted Glass implementation, product skin adoption, renderer family, pass, texture or global noise state.
 
 ### 7.1 Material contrast domain
 
@@ -108,13 +108,13 @@ For spatial qualification, evaluate 512x512 fields for seeds387 and305419896 at 
 
 Run `verify package halcyon test analytic_surface check timeout 600 output summary` through Grip's typed verification surface. Reuse unaffected contour/glow evidence rather than broad suite loops. Keep exact native/source/GPU evidence distinct and preserve pre-existing diagnostics. JC alone grants optical acceptance. No physical output claim follows from reference-domain maths.
 
-## 8. Primary source and retained-evidence review (2026-11-13)
+## 8. Independent source and retained-evidence review (2026-11-13)
 
 Independent review checked the checked SurfaceMicrograin constructor, zero-amplitude canonicalization, the 416-byte record preserving its original 384-byte prefix, the exact footprint integral and pre-rim colour operation, and real retained invalidation/text isolation against section 7. Live source and the archived source-evidence.json agree at the reviewed owners.
 
-The typed initial check completed with zero errors and 118 warnings. The executed analytic_surface test run has 16 passing tests and one failed new fixture; the corrected owning test has its separate typed exit-zero 1/1 receipt. These establish passing evidence for the 17 selected tests, not one fresh 17/17 run. Primary retrieved job_d683d77b2bc322c6dff4c825b68578ce: it is the earlier four Color namespace compilation errors, whose corrected explicit paint Color uses are present in the reviewed source. It is not an unresolved running job or a new failure of the final source.
+The typed initial check completed with zero errors and 118 warnings. The executed analytic_surface test run has 16 passing tests and one failed new fixture; the corrected owning test has its separate typed exit-zero 1/1 receipt. These establish passing evidence for the 17 selected tests, not one fresh 17/17 run. The retained earlier compile receipt records four Color namespace compilation errors, whose corrected explicit paint Color uses are present in the reviewed source. It is not an unresolved running job or a new failure of the final source.
 
-Primary checked the twelve stored GPU spatial records against the specified bounds: maximum absolute mean 0.00494384765625, row/column ratio 0.09370506383007525, absolute lag correlation 0.007498292120192468. The native snapshot bytes match SHA256 d4db255df6682d4ed045f3ec1fc96e4f16019a8a045e7a6d2da3592c6a039d51. Capture provenance, execution and numerical evidence are qualified; Primary has not independently accepted the screenshot's aesthetics, monitor accuracy or physical scanout. No equivalent test or capture was repeated. Technical source/API and focused CPU/Metal acceptance is granted within these limits. Existing winit diagnostics and the separate broad-ordering timeout remain outside this result.
+Independent review checked the twelve stored GPU spatial records against the specified bounds: maximum absolute mean 0.00494384765625, row/column ratio 0.09370506383007525, absolute lag correlation 0.007498292120192468. The native snapshot bytes match SHA256 d4db255df6682d4ed045f3ec1fc96e4f16019a8a045e7a6d2da3592c6a039d51. Capture provenance, execution and numerical evidence are qualified; independent review has not accepted the screenshot's aesthetics, monitor accuracy or physical scanout. No equivalent test or capture was repeated. Technical source/API and focused CPU/Metal acceptance is granted within these limits. Existing winit diagnostics and the separate broad-ordering timeout remain outside this result.
 
 ## 9. Adopted S2 authored texture range (2026-11-14)
 

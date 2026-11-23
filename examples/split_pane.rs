@@ -3,6 +3,7 @@
 // keyboard navigation, double-click reset, min constraints, and nesting.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
@@ -26,7 +27,9 @@ fn main() {
     println!("Close the window to exit");
     println!("=======================\n");
 
-    let app = App::new(AppConfig::new("SplitPane Demo").with_size(800.0, 600.0));
+    let mut config = AppConfig::new("SplitPane Demo").with_size(800.0, 600.0);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    let app = App::new(config);
     app.run(SplitPaneDemoScreen::new());
 }
 

@@ -522,7 +522,7 @@ static NEXT_SURFACE_TRANSITION_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
 fn allocate_surface_transition_identity() -> Option<u64> {
     NEXT_SURFACE_TRANSITION_IDENTITY
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         })
         .ok()

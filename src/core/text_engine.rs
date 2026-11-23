@@ -71,7 +71,6 @@ impl PartialEq for FontFaceBinding {
 impl Eq for FontFaceBinding {}
 impl std::hash::Hash for FontFaceBinding {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        use std::hash::Hash;
         self.font_id.hash(state);
         self.digest.hash(state);
         self.family_name.hash(state);

@@ -3,6 +3,7 @@
 // SPEC-HAL-018: Migrated to App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::layout::FlexParams;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
@@ -25,9 +26,10 @@ fn main() {
     println!("Resize window to see responsive behavior");
     println!("=========================");
 
-    let app = App::new(
-        AppConfig::new("FlowGrid GroupBoxes - Fieldset Composability").with_size(1000.0, 800.0),
-    );
+    let mut config =
+        AppConfig::new("FlowGrid GroupBoxes - Fieldset Composability").with_size(1000.0, 800.0);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    let app = App::new(config);
     app.run(FlowGridGroupBoxesScreen::new());
 }
 

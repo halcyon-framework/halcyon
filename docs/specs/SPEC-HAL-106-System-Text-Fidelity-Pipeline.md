@@ -3,7 +3,7 @@
 SwiftUI-Parity Text Rendering: Optical Sizes, Metrics, Gamma, and Pixel Rules
 
 Status: Design
-Author: Daedalus
+Author: JC
 Target: Renderer + Text Stack
 Depends on:
 - SPEC-HAL-048 (Paragraph & Text Layout Engine)

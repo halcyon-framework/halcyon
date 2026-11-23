@@ -115,7 +115,7 @@ Press alone MUST NOT activate.
 
 For the ordinary rectangular Button, layout computes its natural content-plus-padding box, constrains that box to the admitted parent constraints, and uses the same final size for LayoutResult and the layout-owned activation bounds. Tight constraints define the final control box; loose constraints preserve natural size when it fits. Position remains WidgetTree/layout-owned. Paint and input consume that completed geometry; neither recomputes or repairs it. This does not enlarge intentionally smaller indicator/label hit regions and changes no activation, capture or cancellation rule.
 
-Delegated R5 clarification accepted by Daedalus on 2026-10-08 under JC's standing development delegation.
+Delegated R5 clarification accepted by the delegated technical reviewer on 2026-10-08 under JC's standing development delegation.
 
 ---
 
@@ -188,7 +188,7 @@ When disabled, a button:
 
 Disabled state overrides all other interaction rules.
 
-**Scoped adopted execution — 2026-10-26:** Daedalus's JC-delegated decision in
+**Scoped adopted execution — 2026-10-26:** the JC-delegated decision in
 SPEC-HAL-108 §13.5 governs ordinary Button's private enabled policy and deferred
 runtime requests. Disable cancels its pending activation/captures without click;
 re-enable requires fresh activation. No writable effective bypass, skin-only

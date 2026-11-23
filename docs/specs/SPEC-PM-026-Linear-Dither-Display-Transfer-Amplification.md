@@ -19,13 +19,13 @@ The original shader was SHA-256
 Real Apple M4 Max Metal controls at 1x and 2x compared that exact source with
 the same shader with only its dither block omitted. The original opaque dark
 linear/radial outputs differed by up to seven encoded red steps. Unchanged
-native AppKit Search captures and a separately built no-dither control confirmed
+native AppKit application captures and a separately built no-dither control confirmed
 that removing this block removed the repeating blank-pane pattern. Lossless
 SCK pixel-buffer PNGs, actual color-space metadata and fixed physical crops
 qualified this comparison; lossy video alone was insufficient.
 
 This is a color-domain error in one shared renderer operation. It is separate
-from the Inspector's valid-transition sibling overlap, typography layout lag,
+from the application's valid-transition sibling overlap, typography layout lag,
 equal-Z composition, image identity and physical scanout.
 
 ## Prevention

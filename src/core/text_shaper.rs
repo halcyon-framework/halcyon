@@ -413,7 +413,7 @@ mod tests {
     #[test]
     fn ui_typography_cluster_gap_preserves_shaping() {
         let shaper = TextShaper::from_data(Arc::new(
-            include_bytes!("../../assets/fonts/InterVariable.ttf").to_vec(),
+            include_bytes!("../../assets/fonts/Inter/InterVariable.ttf").to_vec(),
         ))
         .unwrap();
         for text in [

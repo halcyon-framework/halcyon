@@ -29,7 +29,7 @@ Contract adoption does not establish source conformance. The existing renderer
 and resource owners must verify producer identity, typed request/publication and
 commit transport, precise failure causes, generation protection and the actual
 Button content/focus/retained integration before execution is claimed.
-Unresolved implementation admission remains unresolved and requires Daedalus/JC
+Unresolved implementation admission remains unresolved and requires the governing contract owner's
 resolution, not executor invention. This correction selects no new source, ABI,
 target, runtime, material default or consumer behavior and adopts no Proposed
 SPEC-HAL-363/364 clauses.
@@ -307,10 +307,11 @@ withdrawal or revocation prevents stale projection and follows existing admissio
 and certified whole-texture retirement, protecting old compiled uses and bounded
 overlap. Registrar protection, exact writer/CPU/sampling settlement, failure/late-Compile checks and resource ownership remain unchanged. Only SPEC-HAL-266A section 4's already-admitted explicit-request F-size replacement and coupled temporary pending-output gate qualify phase order; initial optional A/B admission is unchanged. No generic shader/cache API, new default/state/scale/caller capability or native visual/latency claim follows.
 
-**ChampagneV4 (HAL-012 §7.1).** The same private producer and registrar admit
-one immutable texture for the current basis. Enabled bases use the existing
-two-cell representation. Disabled uses a single static face. Both follow
-the same original admission, current eligibility and exact generation custody.
+**Rounded gold Button profile (HAL-012 §7.1).** The same private producer and
+registrar admit one immutable texture for the current basis. Enabled bases contain
+the four Rest, Hover, Rest with Pressed, and Hover with Pressed cells specified
+by HAL-012 §7.1. Disabled uses a single static face. Both follow the same original
+admission, current eligibility and exact generation custody.
 
 ### 3.4 Rebuildable GPU State
 
@@ -714,7 +715,7 @@ SPEC-HAL-363/364 provisions remain inactive.
 **Authority status:** Adopted / Binding scoped coordinated owner amendment.
 **Owner decision:** JC's owner direction on 2026-10-28, authorizes adoption
 after independent consistency validation of the exact proposal
-[Button SDF current-placement eligibility amendment](../proposals/button-sdf-current-placement-eligibility-amendment-2026-10-28.md),
+`Button SDF current-placement eligibility amendment`,
 SHA-256 `5d92d6d33288f0e4e01414076dc6803d21f7aef5fe50cdbaffc6ccdea3749878`
 (15,585 bytes). That validation passed against the current Constitution and
 SPEC-HAL-012, SPEC-HAL-024, SPEC-HAL-266A and SPEC-HAL-295A.

@@ -6,26 +6,26 @@ Authority: JC's implementation mandate after the control audit and rework of the
 Owner: Halcyon core input and the existing ScrollArea.
 Canonical scope: This document adopts the reviewed Button-to-ScrollArea transfer and supplies the complete direct touch-pan profile required to execute it.
 
-## 0. Pre-Flight
+## 0. Scope and verification
 
 - Objective: Make the existing Halcyon ScrollArea move its content with a native touch contact through the canonical input pipeline, including a contact beginning on a Button.
 - Consumer scenario: Finger scrolling in a Halcyon WASM application, preserving ordinary taps, keyboard activation, mouse input and independent contacts.
 - Governing authority: HAL-002 and HAL-002A retain permanent authority. HAL-112 governs Button activation. HAL-128 governs qualified input, arbitration and capture. Locked HAL-131A retains scroll-substrate and exclusive-authority invariants. This new SPEC is the explicit supplemental touch profile required by its locked status; it does not unlock that document.
 - Authority change: Adopt the audited unfinished-Button-press exception and the recognition, pending priority, nesting, first-contact, motion, cancellation and browser-canvas rules below. The historical proposal alone is no longer an execution gate or a second active owner.
-- Verified existing state: Halcyon 0.263.0-beta. Native Touch is normalized into separately identified qualified input. Existing DragStart/DragUpdate routing is Mouse-oriented. ScrollArea has scrollbar and wheel handling but no admitted direct touch-content pan. A captured Button prevents ordinary Move bubbling to its ancestors.
+- Source baseline at adoption: Halcyon 0.263.0-beta. Native Touch is normalized into separately identified qualified input. Existing DragStart/DragUpdate routing is Mouse-oriented. ScrollArea has scrollbar and wheel handling but no admitted direct touch-content pan. A captured Button prevents ordinary Move bubbling to its ancestors.
 - Existing owners: InputFusion, the qualified input envelope, EventRouter, GestureRegistry, PointerCaptureManager, interaction-domain scroll authority, Widget policy, Button, ScrollArea, ScrollState, ScrollContainer and Halcyon's WASM window/canvas initialization.
 - Named invariants: Immutable physical-press lineage; ordered delivery; one gesture winner and capture owner; one scroll authority per interaction domain; disarmed Button never re-arms; no false start; exactly-once displacement; current geometry survives cancellation; narrow retained-paint invalidation.
 - Forbidden behavior: A second arena/router/contact allocator; fake Mouse/Wheel input; direct cross-widget mutation; full-session teardown to cancel the former Button; replacement of a winning gesture; overlay/domain escape; stale callbacks; unqualified shared touch state; browser/HTML scrolling substituted for Halcyon scrolling.
 - Reuse: Extend the existing qualified transport, candidate registry, explicit capture, owner-local callbacks and scroll substrate. Draft HAL-079 is not adopted. No new gesture framework or feature flag is required.
 - External boundaries: The library must compile for WASM. Browser ingress evidence and physical iPhone/Android results remain separately identified. Application deployment, backend and origin configuration remain outside this framework contract.
 - Test owner: tests/gesture_cancellation_stage4.rs and existing InputFusion/platform inline tests; no duplicate harness. Section 9 names the acceptance traces.
-- Verification commands: Grip `verify package halcyon test touch_scroll_ check timeout 600`; then `verify package halcyon test touch_contact_ timeout 600`; then `verify package halcyon test positioned_consumer_absolute timeout 600`; then `exec build timeout 600 -- cargo check --package halcyon --lib --target wasm32-unknown-unknown --locked --offline`. Successful terminal results, not queue acceptance, are required.
+- Verification commands: `cargo check --locked --offline -p halcyon`; `cargo test --locked --offline -p halcyon touch_scroll_`; `cargo test --locked --offline -p halcyon touch_contact_`; `cargo test --locked --offline -p halcyon positioned_consumer_absolute`; `cargo check --locked --offline -p halcyon --lib --target wasm32-unknown-unknown`. Report the actual selected tests, compilation target and terminal results.
 - Completeness: Runtime source, routed acceptance evidence, native regressions and the WASM gate must be reported. Missing browser/device observation must stay explicit and must not be represented by mounted-widget results.
 - Version/changelog impact: This adds supported touch-content scrolling. Apply the repository's additive-feature version rule after runtime qualification; current package version is 0.263.0-beta. Documentation adoption alone does not change that version.
 - Preservation: Keep every existing working capability and all unrelated work. Edits are confined to this feature's existing owners and their necessary declarations/tests/documentation. No destructive or external action.
 - Out of scope: Pinch, rotation, kinetic/inertial scrolling, edge handoff, two-finger pan, general touch admission of other controls, Mouse/Pen gesture redesign, UI replacement and consumer publication.
 
-### Halcyon Pre-Flight
+### Architectural boundaries
 
 - Governing clauses and relevant owners have been inspected; this contract is subordinate to HAL-002/002A.
 - Widget policy is static. Button keeps ordinary touch activation. ScrollArea declares gesture-only touch participation. Display-only widgets gain no input.
@@ -170,7 +170,7 @@ Use real qualified RawInputEvent::Touch -> InputFusion -> EventRouter routing in
 
 Retain the existing touch_contact_ and positioned_consumer_absolute gates. Extend the existing Absolute-refusal fixture to prove rejection occurs before any winner, loser cancellation or start callback. Cover eligible pending non-Scroll priority and exact same-owner/uncaptured success without broad unrelated test expansion.
 
-Run the explicit WASM command from the Pre-Flight. If a required target or locked offline dependency is unavailable, report the exact gate failure; do not silently change target, online policy or qualification criteria. Do not repeat unchanged green tests without a concrete unresolved risk.
+Run the explicit WASM command in §0. If a required target or locked offline dependency is unavailable, report that gate failure; do not silently change target, online policy or qualification criteria.
 
 Report four evidence classes separately: core routed behavior; WASM compilation; browser runtime; physical device. Mounted fixtures establish only the first class.
 

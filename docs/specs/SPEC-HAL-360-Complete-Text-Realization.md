@@ -3,7 +3,7 @@
 **Status:** Adopted / Binding
 **Author:** JC
 
-Scoped addition (delegated Daedalus A1 acceptance, 2026-10-10): HAL-048's dated
+Scoped addition (delegated architectural acceptance, 2026-10-10): HAL-048's dated
 UI typography contract carries exact immutable admitted face backing and logical
 cluster spacing into Compile. Compile reshapes with that face and rasterizes its
 matching native backing; unchecked IDs/names or a changed shaper alone are not
@@ -13,10 +13,9 @@ atlas residency and Execute rules remain. Implementation pending source proof
 and independent review, with no document-wide status change.
 **Owner:** Halcyon renderer
 **Observation extension:** SPEC-HAL-361 (Adopted / Binding; canonical App attempt/surface receipts without changing renderer Compile identity or text realization authority)
-**Authority:** Daedalus decision `coord_5ee89830d7b3581e / m000003`,
-2026-09-15, following the owner/source audit in `m000002`.
-The bounded ListView compatibility correction below was adopted in `m000007`
-from the exact proposal and authority audit in `m000006`.
+**Authority:** Delegated architectural adoption on 2026-09-15 following the
+owner/source audit. The bounded ListView compatibility correction below was
+also adopted following review of its exact proposal and authority audit.
 
 ## 1. Scope and authority reconciliation
 
@@ -181,8 +180,7 @@ The renderer-filter run reported 246 passed and one staging-test failure.
 The full check passed with zero errors and 55 warnings; its library tests
 reported 2019 passed and nine failed. These aggregate test runs remain red.
 The full library failure prevented subsequent integration-test execution in
-that invocation. Scope disposition is recorded in coordination session
-`coord_5ee89830d7b3581e`, message `m000014`.
+that invocation. The retained review records the scope disposition.
 
 ### 6.1 Unrelated source-controlled verification debt
 
@@ -235,12 +233,12 @@ unchanged; no production-envelope stabilization proof is claimed here.
 ## 7. Framework-owned missing-cluster containment - 2026-11-13
 
 **Status: SELECTED / BINDING.** JC explicitly directed that this failure be
-solved systemically in Halcyon, not by a Solace error handler. Under that mandate,
+solved systemically in Halcyon, without requiring an application error handler. Under that mandate,
 this section adopts the degraded-text policy previously reserved by section1.
 It supersedes sections1,2,4 only for valid shaped text containing MissingGlyph;
 other unavailable outcomes retain strict admission. HAL002/002A, original
 source bytes, font identity, phase isolation and executable-plan custody remain
-unchanged. This is the same S5 product correction, not another S4 investigation.
+unchanged. This scoped correction retains the existing safeguard and its separate proof limits.
 
 ### 7.1 Responsibility and result
 
@@ -253,9 +251,10 @@ A missing glyph in otherwise valid shaped ordinary text must not suppress the
 rest of its surface. The renderer emits an explicit geometric missing-cluster
 marker at the affected cluster, renders all remaining valid text/geometry, and
 reports a non-Complete result. This applies to ordinary text primitives from
-every consumer, not only TextBlock, Solace, model answers or one codepoint.
+every consumer, including TextBlock and application-generated text, without a
+single-codepoint restriction.
 No application callback, opt-in flag, per-widget policy switch, replacement
-answer panel, new thread, timer, retry loop or special Solace code is required.
+answer panel, new thread, timer, retry loop or special application code is required.
 
 Add TextRealizationOutcome::Degraded with primitive_count, glyph_count,
 no_ink_glyph_count, missing_cluster_count and first_failure. Counts retain
@@ -329,10 +328,10 @@ failure must still refuse. Existing no-ink, residency and optional HUD semantics
 remain covered. Update tests whose earlier all-surface MissingGlyph expectation
 this explicit adoption supersedes, retaining separate strict-failure controls.
 
-Join this framework proof to the S5 registered-covering-face regression and the
-ordinary Solace three-turn acceptance. A separate real Halcyon native fixture
-must prove continuing input and visible frame changes with deliberately uncovered
-text on the same surface, without a consumer error hook. No repeated model job
-is needed merely to exercise the deterministic unsupported-cluster control.
-No font files are redistributed. Classification is the same S5 additive
-zero-major API unit; follow its already selected release boundary.
+Join this framework proof to the registered-covering-face regression and the
+ordinary three-turn conversational-application acceptance scenario. A separate
+real Halcyon native fixture must prove continuing input and visible frame changes
+with deliberately uncovered text on the same surface, without a consumer error
+hook. No repeated model job is needed merely to exercise the deterministic
+unsupported-cluster control. No font files are redistributed. Classification
+remains the already selected additive zero-major API unit and release boundary.

@@ -47,7 +47,7 @@ No hardware performance measurement, source code change or native appearance cla
 
 ## 7. Binding S1: Local Ambient Glow through Existing ShapePipeline (2026-11-13)
 
-**Mandate and status:** JC selected independent optical effects, instructed Daedalus to write the SPECs itself, and explicitly ordered implementation to begin. This is the first individually useful complete renderer capability. S1 implementation is NOT YET VERIFIED. HAL-385/386/387/389 remain Candidate/Inactive, HAL-384 remains PROPOSED/INACTIVE and HAL-358 stays binding and unchanged.
+**Mandate and status:** JC selected independent optical effects and explicitly authorized specification and implementation. This is the first individually useful complete renderer capability. S1 implementation is NOT YET VERIFIED. HAL-385/386/387/389 remain Candidate/Inactive, HAL-384 remains PROPOSED/INACTIVE and HAL-358 stays binding and unchanged.
 
 ### 7.1 Observable result
 

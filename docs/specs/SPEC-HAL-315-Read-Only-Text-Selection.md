@@ -2,7 +2,7 @@
 
 ### *Subsystem for Selecting and Copying Non-Editable Text*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft
 **Depends on:**
 

@@ -77,6 +77,20 @@ AI tools are a substantial part of Halcyon’s engineering workflow, including i
 
 Architectural decisions, scope, acceptance criteria, and responsibility remain with me. I decide which changes become part of the official implementation and which claims the available evidence supports.
 
+### How does sponsorship work?
+
+Sponsorship supports Halcyon's ongoing development and maintenance. The founder
+remains responsible for the project's direction, architecture, releases, and
+participation policies.
+
+Sponsorship does not confer decision-making authority, approval rights, or a
+commitment to implement a particular feature. Sponsors are welcome to submit
+questions and proposals through the same channels as other users.
+
+Paid development or support services are agreed separately in writing, with
+explicit scope, deliverables, and terms. Such agreements do not transfer
+governance of the project.
+
 ### Why are external pull requests not accepted?
 
 Halcyon is developed through an established workflow that keeps architectural decisions, implementation, and verification under one engineering lead.
@@ -169,6 +183,7 @@ and implementation are classified separately under
 | Claims | Authority | Implementation | Source |
 |---|---|---|---|
 | Founder, AI use, participation, and decision ownership | binding maintainer decision | not-applicable | Maintainer's explicit statements and public-documentation instructions, 2026-11-22 |
+| Sponsorship and project governance | binding maintainer decision | not-applicable | Maintainer's sponsorship-policy instructions, 2026-11-23; this addition does not advance the source verification pin |
 | Constitutional rules and amendment procedure | binding | not-applicable | HAL-002 and HAL-002A linked above; this FAQ makes no blanket implementation-conformance claim |
 | Documentation hierarchy and claim status | binding | not-applicable | HAL-309 and the documentation index linked above |
 | Starter setup and application-root patches | none; explanatory source report | implemented at the Getting Started pin | Getting Started; its historical verification is not advanced by this FAQ |

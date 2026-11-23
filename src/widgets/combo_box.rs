@@ -2675,7 +2675,7 @@ impl ComboBox {
                         snapped,
                         0.0,
                         surface.definition(),
-                        (layer_offset + LAYER_CONTENT),
+                        layer_offset + LAYER_CONTENT,
                         cx.scene_key,
                     );
                 } else {
@@ -2683,7 +2683,7 @@ impl ComboBox {
                     cx.scene.push_rect(
                         snapped,
                         bg_color,
-                        (layer_offset + LAYER_CONTENT),
+                        layer_offset + LAYER_CONTENT,
                         cx.scene_key,
                     );
                 }

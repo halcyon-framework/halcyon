@@ -64,7 +64,7 @@ All commands ran from the Halcyon repository on 2026-08-23.
 | cargo test -q -p halcyon metal_backend_conformance_gate_requires_an_actual_default_profile_device -- --nocapture | PASS: 1 passed. Direct cargo was used only because Grip cannot expose test stdout. The gate fails instead of skipping when Metal is unavailable. |
 | Metal adapter record | name="Apple M4 Max", vendor=0x0, device=0x0, type=IntegratedGpu, driver="", driver_info="", backend=Metal; the requested device asserts Features::empty() and Limits::default(). |
 | cargo build --release --example showcase | PASS for halcyon v0.194.0-beta. Direct cargo was used because Grip does not express release example builds. |
-| Release Showcase operator run | PASS for visible textured geometry and ordinary 2D composition at both 4x and 1x. Local supplementary captures do not replace executable proof. |
+| Release Showcase operator run | PASS for visible textured geometry and ordinary 2D composition at both 4x and 1x. Local non-versioned captures: /tmp/halcyon-showcase-p2-release-viewport.png and /tmp/halcyon-showcase-p2-release-viewport-1x.png. These captures are supplementary and do not replace executable proof. |
 
 The three_d_ filter covers tests in the three_d_* modules, not merely files or
 targets. The reported count is 99 runnable cases.

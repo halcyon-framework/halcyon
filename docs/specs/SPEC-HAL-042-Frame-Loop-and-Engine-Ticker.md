@@ -340,7 +340,7 @@ let frame_time = engine_ticker.begin_frame();
 This `frame_time` object is passed (or made visible) to any subsystem that needs `now` / `dt`.
 
 **2026-10-08 scoped accounting clarification (HAL-FRAME-BEGIN-ACCOUNTING-2026-10-08-A1):**
-Daedalus accepted this correction under JC's standing delegation. The existing
+The delegated technical reviewer accepted this correction under JC's standing delegation. The existing
 once-per-frame `EngineTicker::begin_frame`, through `begin_frame_at`, also
 initializes that actual frame's existing layout-call accounting. Debug builds
 reject a frame begin from an executing frame critical section, Update, Layout,

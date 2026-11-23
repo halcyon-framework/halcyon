@@ -3,6 +3,7 @@
 // Press F5 to toggle theme. Close the window to exit.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::Widget;
@@ -28,10 +29,12 @@ fn main() {
     println!("Close the window to exit");
     println!("=========================\n");
 
+    let mut theme = Theme::dark();
+    theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
     let app = App::new(
         AppConfig::new("Theme Toggle Demo")
             .with_size(480.0, 600.0)
-            .with_theme(Theme::dark()),
+            .with_theme(theme),
     );
     app.run(ThemeToggleScreen::new());
 }
@@ -190,11 +193,13 @@ impl Screen for ThemeToggleScreen {
                 KeyCode::F5 => {
                     // Direct system state change — model syncs from system in build()
                     let density = cx.app.theme.density;
-                    if self.model.is_dark {
-                        cx.set_theme(Theme::light_with_density(density));
+                    let mut theme = if self.model.is_dark {
+                        Theme::light_with_density(density)
                     } else {
-                        cx.set_theme(Theme::dark_with_density(density));
-                    }
+                        Theme::dark_with_density(density)
+                    };
+                    theme.button_material_policy = cx.app.theme.button_material_policy;
+                    cx.set_theme(theme);
                     cx.invalidate();
                     true
                 }
@@ -215,11 +220,13 @@ impl Screen for ThemeToggleScreen {
         if new_dark != old_dark {
             self.model.is_dark = new_dark;
             let density = cx.app.theme.density;
-            if new_dark {
-                cx.set_theme(Theme::dark_with_density(density));
+            let mut theme = if new_dark {
+                Theme::dark_with_density(density)
             } else {
-                cx.set_theme(Theme::light_with_density(density));
-            }
+                Theme::light_with_density(density)
+            };
+            theme.button_material_policy = cx.app.theme.button_material_policy;
+            cx.set_theme(theme);
             cx.invalidate();
         }
     }

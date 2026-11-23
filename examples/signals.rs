@@ -4,6 +4,7 @@
 // without full screen rebuild.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
@@ -28,7 +29,9 @@ fn main() {
     println!("Close the window to exit");
     println!("==================================\n");
 
-    let app = App::new(AppConfig::new("Signals Demo").with_size(400.0, 400.0));
+    let mut config = AppConfig::new("Signals Demo").with_size(400.0, 400.0);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    let app = App::new(config);
     app.run(SignalsDemoScreen::new());
 }
 

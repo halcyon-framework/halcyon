@@ -1,6 +1,6 @@
 # SPEC-HAL-371: TreeView Focus-Owned Node Activation
 
-**Author:** JC. Technical contract selected by Daedalus; materialized by Halcyon Actual.
+**Author:** JC. Technical contract selected through delegated independent architectural review.
 **Status:** ACCEPTED / ACTIVE / BINDING — narrow TreeView node activation contract.
 **Date:** 2026-11-05.
 **Layer:** TreeView widget interaction and consumer output.
@@ -8,14 +8,14 @@
 **Implementation:** Implemented and source/input-route verified in the owner-qualified unit recorded in section 10.4. Absent at the original pinned before-image. Physical GUI acceptance remains unobserved.
 **Scope:** One TreeView-owned callback carrying a stable leaf `node_id` after a qualified native row click or focused, routed Enter.
 
-## Pre-Flight — historical drafting unit
+## Historical drafting scope
 
 The following records the original inactive drafting unit. Current adoption and implementation authority are recorded in section 10; historical Draft statements below do not override that decision.
 
 - Objective: specify the narrow TreeView activation output needed by a genuine one-column, headerless source-model tree; no application input workaround.
 - Standing objective: preserve existing TreeView composition and navigation, ListView, Workbench, retained publication and PBR while enabling a separately authorized consumer integration.
-- Roles: JC retains final product and constitutional authority; Daedalus selects and independently reviews this technical contract; Halcyon Actual authors this inactive document only. Fabiana retains its source mapping and UI ownership.
-- Startup: the complete previously read, unchanged Work Doctrine triplet, PROJECT-ENTRY and HAL-002/002A are reused under the Efficiency Law. The live capsule and affected authority/source spans were checked at the revision above. HAL-309 governs the distinction between proposed authority and implemented evidence.
+- Roles: JC retains final product and constitutional authority; The delegated architectural reviewer selects and independently reviews this technical contract; the original drafting scope was this inactive document only. The application retains its source mapping and UI ownership.
+- Authority and evidence: the affected contract/source spans were checked at the revision above. HAL-309 governs the distinction between proposed authority and implemented evidence.
 - Governing status: HAL-002 is supreme and HAL-002A permanent; HAL-328 is Binding, HAL-176 Design / Binding, HAL-347 and HAL-348 Active / Binding, HAL-193 LOCKED / Binding. HAL-262 and HAL-337 remain Draft (Binding upon adoption). HAL-369 remains Draft / Proposed, INACTIVE, NOT ACCEPTED, NOT BINDING.
 - Authority change: none. This is a new candidate, not adoption of this document, HAL-262, HAL-337, HAL-369 or their unrelated provisions.
 - Verified current state: TreeView owns one shared core and one ordered-selection state, has no activation callback and no Enter arm; its existing Target-phase key route and body-owned pointer route are the proposed insertion owners.
@@ -24,9 +24,8 @@ The following records the original inactive drafting unit. Current adoption and 
 - Reuse: the existing TreeViewCore, HTS identity/projection, OrderedSelectionState, TreeViewBody hit-testing, EventRouter and Screen deferred-action boundary. No second router, focus owner, substrate callback store or listener system.
 - External boundary: a consumer maps `node_id` to its own current domain entry and decides whether to act; this output proves no model/source eligibility.
 - Verification: documentary source concordance, complete readback, status/link/heading and exact owned-diff checks only. Section 9 specifies future implementation proof; no runtime tests are added or run here.
-- Completeness: one independently reviewable inactive contract and full text returned to Daedalus. Adoption and implementation require separate authorization.
-- Release and repository effects: no SemVer/changelog or runtime change; one local documentation commit under Work Doctrine, no push, no destructive or external publication effects. Unrelated working/index state is preserved.
-- Out of scope: Fabiana implementation, raw Screen key interception, focus-manager exposure, new input modes, activation-timing policy, ListView API changes, geometry, PBR, asset processing and native visual acceptance.
+- Completeness: one complete inactive contract for independent review. Adoption and implementation require separate authorization.
+- Out of scope: application implementation, raw Screen key interception, focus-manager exposure, new input modes, activation-timing policy, ListView API changes, geometry, PBR, asset processing and native visual acceptance.
 
 ## 1. Purpose and authority boundary
 
@@ -101,7 +100,7 @@ The existing canonical router encodes the second and third physical Down as `Dou
 
 Completion requires the same active pointer/button/owner, unchanged topology and live original visible leaf, current in-row geometry and no cancellation. Clear the press terminally on Move outside the original row/bounds, DragStart, second Down/other button, focus/capture loss, owner removal, topology replacement or another observed invalidating gesture/lifecycle. Release capture through the existing owner where still owned. Valid Up clears the press and releases capture before callback delivery; framework teardown remains authoritative. No late Up can rearm or complete a canceled press. Parents, disclosure controls, separators, scrollbars and modified presses never take activation capture.
 
-**Checked descendant retirement (Daedalus, 2026-11-05):** When TreeView loses focus with a HAL371 press armed, it first removes that press and requests one crate-private EventContext effect containing the original `(PointerId, body_widget_id)`. After the lifecycle callback's widget/core borrows end, EventRouter must resolve both real owners in the current WidgetTree, require the requesting TreeView to be a strict ancestor of the requested body and require that exact body to be the current capture holder for that pointer in the same interaction domain. Only then it calls the existing `cancel_pointer_session_with_tree` once with `SystemCancel`. That existing engine operation revokes capture, settles the gesture/cursor and notifies the actual body through `on_pointer_capture_cancel`; the body clears its press idempotently. An absent/mismatched owner, non-descendant, different current capture holder or absent HAL371 press cannot cancel another capture. Settlement occurs synchronously before the new focused widget's on_focus, never on a timer or later Up. No parent impersonation, fabricated EventContext or public focus/capture API is admitted.
+**Checked descendant retirement (delegated technical review, 2026-11-05):** When TreeView loses focus with a HAL371 press armed, it first removes that press and requests one crate-private EventContext effect containing the original `(PointerId, body_widget_id)`. After the lifecycle callback's widget/core borrows end, EventRouter must resolve both real owners in the current WidgetTree, require the requesting TreeView to be a strict ancestor of the requested body and require that exact body to be the current capture holder for that pointer in the same interaction domain. Only then it calls the existing `cancel_pointer_session_with_tree` once with `SystemCancel`. That existing engine operation revokes capture, settles the gesture/cursor and notifies the actual body through `on_pointer_capture_cancel`; the body clears its press idempotently. An absent/mismatched owner, non-descendant, different current capture holder or absent HAL371 press cannot cancel another capture. Settlement occurs synchronously before the new focused widget's on_focus, never on a timer or later Up. No parent impersonation, fabricated EventContext or public focus/capture API is admitted.
 
 Hover, focus gain, selection API calls, scroll and native parent expansion/collapse never generate activation. A parent row or its disclosure caret never activates a model. DoubleClick on a grouping parent continues its native disclosure behavior without activation. Existing editable-cell behavior is not reinterpreted as this output.
 
@@ -129,7 +128,7 @@ Before invoking the callback, the widget MUST release every TreeViewCore, HTS an
 
 The receiver may only enqueue the pure `u64` identity into the consumer's explicit pending action. The consumer drains that action at its existing lawful deferred boundary, such as `Screen::flush_pending_actions`, after event routing. No synchronous AppState, WidgetTree, source, layout, navigation, focus or GPU mutation is permitted from the callback. No nested routing or fabricated key/pointer replay is admitted.
 
-Qualification establishes a live leaf interaction, not semantic source eligibility. The consumer owns the mapping from node_id to its current domain entry, revalidates that association before its deferred action, and may ignore arbitrary identities. Provider/manufacturer groups remain consumer topology; Halcyon knows no Fabiana model, HAC, catalog or source provider. There is no automatic playback or activation when WidgetTree, topology or selection changes.
+Qualification establishes a live leaf interaction, not semantic source eligibility. The consumer owns the mapping from node_id to its current domain entry, revalidates that association before its deferred action, and may ignore arbitrary identities. Provider/manufacturer groups remain consumer topology; Halcyon does not interpret application models, asset containers, catalogs or source-provider semantics. There is no automatic playback or activation when WidgetTree, topology or selection changes.
 
 ## 7. Invariants and forbidden behaviors
 
@@ -198,7 +197,7 @@ Use one real mounted two-level topology with a grouping root and real leaves, th
 5. With no callback, existing behavior is unchanged. Disclosure, structural arrows, selection/range, Tab/focus, scrolling, highlight and the optional hidden header remain correct; no duplicate focus owner or selection state is introduced.
 6. Holding a real leaf Down and pressing Tab proves immediate body capture retirement on parent Blur, before the neighboring TextField receives Focus; late Move/Up cannot activate or recapture. The checked engine effect must preserve capture on non-descendant/mismatched-holder requests and deliver one terminal notification on an authenticated request. A separate Shift-range press without a HAL371 press retains its existing capture behavior.
 
-Tests must assert semantic output and actual routed identity, not a fake source label, pixel golden, manually called callback or direct private `handle_keyboard` result. Passing these later tests would prove their exercised framework route, not Fabiana source admission, GPU rendering or physical native-window acceptance.
+Tests must assert semantic output and actual routed identity, not a fake source label, pixel golden, manually called callback or direct private `handle_keyboard` result. Passing these later tests would prove their exercised framework route, not application source admission, GPU rendering or physical native-window acceptance.
 
 ## 10. Review, adoption and implementation disposition
 
@@ -219,13 +218,13 @@ This adoption authorizes implementation only at the existing TreeView/core/body 
 
 The canonical click-to-focus path itself is present: EventRouter lines 5699–5716 selects the nearest focusable ancestor, and TreeView is focusable. No app focus workaround is needed or authorized. Body capture-loss notification already exists in `Widget::on_pointer_capture_cancel`; it follows revocation and cannot cause an otherwise absent revocation on parent Blur.
 
-The missing owner selection was returned before runtime edits. The original task excluded EventRouter/runtime-owner changes unless this precise boundary was returned. No alternate release owner, fabricated context, duplicate lifecycle or weakened cancellation condition was selected by Actual.
+The missing owner selection was returned before runtime edits. The original task excluded EventRouter/runtime-owner changes unless this precise boundary was returned. No alternate release owner, fabricated context, duplicate lifecycle or weakened cancellation condition was selected during implementation.
 
 No runtime code or tests were changed or executed at that blocked checkpoint. This preserves the original causal evidence, not a current unresolved authority hold.
 
 ### 10.3 Same-unit owner-scope resolution — 2026-11-05
 
-PRIMARY Daedalus independently verified the blocker and explicitly extended the same incomplete `HAL-371-NATIVE-TREEVIEW-NODE-ACTIVATION-ADOPTION-IMPLEMENT-01` unit to `core/widget/mod.rs` and `core/event_router.rs`. The exact selected operation is the checked descendant retirement in section 4: one optional ID-only effect, strict real-tree ancestry and exact current capture-holder checks, followed by the existing central SystemCancel operation after lifecycle borrows end. It is not a global focus-loss rule or a change to PointerCaptureManager, focus ownership, routing order, HAL-128, public application API or unrelated widgets. Section 9 proof is required before implementation completion.
+Independent architectural review verified the blocker and explicitly extended the same incomplete `HAL-371-NATIVE-TREEVIEW-NODE-ACTIVATION-ADOPTION-IMPLEMENT-01` unit to `core/widget/mod.rs` and `core/event_router.rs`. The exact selected operation is the checked descendant retirement in section 4: one optional ID-only effect, strict real-tree ancestry and exact current capture-holder checks, followed by the existing central SystemCancel operation after lifecycle borrows end. It is not a global focus-loss rule or a change to PointerCaptureManager, focus ownership, routing order, HAL-128, public application API or unrelated widgets. Section 9 proof is required before implementation completion.
 
 ### 10.4 Implementation verification
 
@@ -243,4 +242,4 @@ Executed through attached local Grip, sequentially with no concurrent Cargo job:
 
 Raw output was used to retain exact nonzero test counts and failure diagnostics; bounded terminal summaries omitted unrelated compiler output. Every filter executed actual tests. Initial attempts remain failures: a test probe used the obsolete paint signature (compiler E0050), and a Ctrl single-click assertion accidentally exercised the router's second-click kind. The fixture was corrected using the actual route, and original physical double/triple-click cycles were added to the owner proof. A combined verification invocation ended before a completed second-filter receipt; the filters were subsequently executed individually and reached the terminals above. No missing result is relabeled PASS.
 
-This is source and synthetic qualified-input proof through the actual framework owners. It is not observation of OS-delivered macOS gestures, Fabiana integration, source-model admission, GPU rendering, physical display or JC visual acceptance. Those remain independently owned and unobserved. HAL-262, HAL-337 and HAL-369 remain Draft; no unrelated authority is adopted.
+This is source and synthetic qualified-input proof through the actual framework owners. It is not observation of OS-delivered macOS gestures, application integration, source-model admission, GPU rendering, physical display or JC visual acceptance. Those remain independently owned and unobserved. HAL-262, HAL-337 and HAL-369 remain Draft; no unrelated authority is adopted.

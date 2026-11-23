@@ -10,7 +10,7 @@ locale publication, retained text dependencies, and consumer ownership.
 **Source baseline:** Halcyon 0.213.0-beta at
 b303927f754976a1fad4a6f108b0c9e8b42bc12e.
 **Authority:** JC's direction to begin with specifications and his accepted
-Halcyon/Trainer ownership split. The detailed contract below is proposed, not adopted.
+framework/application ownership split. The detailed contract below is proposed, not adopted.
 
 The SPEC ID and existing path are retained. Existing references to accessibility
 in HAL-023 refer to the deferred material preserved in Appendix A. This revision
@@ -33,8 +33,7 @@ adopt this Draft or change HAL-034's scope.
   neither supplies localization implementation authority.
 - Authority change: rewrite this Draft only; no adoption, constitutional amendment,
   backend selection, or permission to implement its proposed requirements.
-- Verified target: original Halcyon master at the source baseline, empty index and
-  clean tracked files; existing untracked .codex/ preserved.
+- Verified target: original Halcyon source at the recorded baseline.
 - Owned file: only docs/specs/SPEC-HAL-023-Accessibility-i18n.md; no path rename,
   companion SPEC, guide, index, ENTRY, consumer, or release-metadata edits.
 - Invariants: App-local explicit state, stable identity, retained tree ownership,
@@ -47,7 +46,7 @@ adopt this Draft or change HAL-034's scope.
 - Forbidden: hidden global locale, parallel locale/shaper/renderer/input engines,
   a new message DSL or framework for every translation backend, inferred
   commit/cancel, stale fragments, and read-phase or cross-thread semantic mutation.
-- Dependent boundaries: product catalogs and semantics stay with Trainer;
+- Dependent boundaries: product catalogs and semantics stay with the application;
   text/font/layout/interaction owners retain their authority. HAL-034/132/125
   and unadopted HAL-363/364 are not changed or promoted.
 - Test ownership: documentation only. Section 11 declares future functional
@@ -95,9 +94,9 @@ have already run.
 ## 1. Authority, Scope, and Current Evidence
 
 JC has accepted that reusable localization infrastructure belongs to Halcyon,
-while Trainer owns its product translations and language choices. The accepted
-Configuration/Options topology remains a product decision; this SPEC does not
-implement or redefine that UI.
+while each application owns its product translations and language choices.
+Configuration and options UI topology remains an application decision; this SPEC
+does not implement or redefine that UI.
 
 All MUST/SHALL requirements in Sections 2-12 describe this proposed contract if
 adopted. They do not upgrade this Draft, create APIs, select a library, or
@@ -140,15 +139,15 @@ preferences are advisory inputs admitted through the existing owner, not
 authority to switch a running App behind the user's choice.
 
 Halcyon owns reusable resolution/formatting/publication mechanics and a namespace
-for its own framework messages. Trainer owns product catalogs, WoW terminology,
-available languages, defaults, user selection, and persistence policy. Other
-consumers own their corresponding product choices. This SPEC chooses no default
-language, storage format or fixed supported-locale list.
+for its own framework messages. Each application owns its product catalogs and
+domain terminology, available languages, defaults, user selection, and persistence
+policy. This SPEC chooses no default language, storage format or fixed
+supported-locale list.
 
 Message namespaces SHALL have explicit ownership and collision behavior.
 Localizing a label MUST NOT replace a domain enum, ActionId, property identity,
 widget ID, binding meaning, or imported fact. Framework catalogs do not acquire
-Trainer content merely because a framework widget displays it.
+application content merely because a framework widget displays it.
 
 ## 3. Message Identity, Arguments, and Formatting
 
@@ -733,7 +732,7 @@ All implemented lazily.
 
 ---
 
-# 10. Implementation Checklist (Claude Code)
+# 10. Implementation Checklist
 
 ### Phase 1 (Stub)
 

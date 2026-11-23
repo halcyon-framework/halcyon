@@ -1,26 +1,25 @@
 # SPEC-HAL-379: Glyph Cascade and Source-Qualified Text Entrance
 
-**Author:** JC, with product-intent recording by PRIMARY Daedalus, 2026-11-05.
+**Author:** JC, with product intent recorded through delegated technical review, 2026-11-05.
 **Status:** DRAFT / INACTIVE / NOT BINDING.
 **Technical authority:** None newly adopted. No source S2, shader change, public API, implicit animation policy or native capability is authorized by this document.
 **Implementation:** This exact capability is unimplemented/unverified; related existing features have only their respective scope.
 **Owner:** Halcyon text shaping/retained paint, HAL021 Update timing and actual glyph atlas/compositor; consumer supplies source text and optional stylistic request
-**Supreme law:** HAL002 Constitution, HAL002A amendment procedure, current common Work Doctrine and adopted HAL309 documentation law.
+**Supreme law:** HAL002 Constitution, HAL002A amendment procedure, adopted HAL309 documentation law.
 **Related sources:** HAL021, HAL047/048/050/066, HAL067 (Design), HAL068 (Design), HAL069 (Design), HAL104, HAL359/360; HAL363/364 remain Proposed
 
-## Pre-Flight
+## Historical contract scope
 
 - Objective: record the product-visible effect, exact separate ownership, existing source constraints and S1 decisions that remain open.
-- Standing objective: source-qualified, native and responsive Halcyon/Fabiana visual quality; not a static viewer, screenshot trick or infrastructure-for-infrastructure's-sake.
-- Current roles: JC owns product goal and native visual acceptance; PRIMARY Daedalus makes explicit technical selections and independently verifies; sole Halcyon Actual implements selected S1 only when separately authorized.
-- Continuation: draft is not a runtime authority; select and adopt exact technical S1 with code/owner evidence before issuing an implementation task. Existing HAL372 S2 continues independently.
-- Mandatory startup: canonical Work Doctrine, materialized AGENTS/PRE-FLIGHT/ENGINEERING, Halcyon PROJECT-ENTRY, entire HAL002/002A, adopted HAL309, advisory DESIGN-INTELLIGENCE and affected parent specs examined.
+- Standing objective: source-qualified, native and responsive application presentation through Halcyon; not a static viewer, screenshot trick or infrastructure-for-infrastructure's-sake.
+- Review authority: JC owns product goal and native visual acceptance; the delegated architectural reviewer makes explicit technical selections and independently verifies; implementation of selected S1 requires separate authorization.
+- Adoption and implementation: draft is not a runtime authority; select and adopt exact technical S1 with code/owner evidence before issuing an implementation task. Existing HAL372 S2 continues independently.
 - Governing and status: no change to HAL002, HAL002A, HAL021, HAL355, HAL357, HAL372, HAL068/069 or any Draft/Proposed text. Those contracts retain their actual stated statuses.
 - Authority change: NONE. No implicit adoption, new renderer/consumer behavior or additional Scene writer.
 - Existing implementation: HAL048/050/066 and HAL360 provide qualified text shaping, atlas, glyph quads and real compositor delivery. HAL067 SDF/MSDF and LCD paths are Design/Not Implemented; HAL068 static text shadows/outline/glow and HAL069 animated text are likewise Design/Not Implemented. They cannot be treated as implemented prerequisites or newly binding. No current SPEC names a source-safe per-glyph Glyph Cascade staged appearance.
 - Owned scope: only this new Markdown file; no code, existing SPEC, assets, tests or foreign working changes.
 - Invariants and prohibited cases: sections 3 and 4. Reuse existing source/target, Update, Timeline, GPU, text and layout owners rather than creating any competing machinery.
-- Dependent boundary: Fabiana owns real product evidence, physical meaning, user configuration and authoritative semantic updates; HAL owns appearance, projection, frame timing, routing, target and renderer mechanics.
+- Dependent boundary: The application owns real product evidence, physical meaning, user configuration and authoritative semantic updates; HAL owns appearance, projection, frame timing, routing, target and renderer mechanics.
 - Verification now: file content, classification, source/authority separation and intact reference names. This is a document-only check, not Cargo/native proof.
 - Test owner after adoption: actual nearest source/backend/current native App test paths, selected after S1 source inspection.
 - Completion boundary: user-facing goal and safety/ownership intent with explicit unresolved technical design, not a prematurely executable implementation plan.
@@ -56,7 +55,7 @@ No second WidgetTree, renderer, frame clock, global effects registry, independen
 
 Decide exact source cluster/run identity and visually staged order across bidi/ligatures; eligibility of reshaping/reflow/async fonts/selection/IME changes; original R8 grayscale path and whether any concrete shadow/glow needs separately accepted HAL068/HAL067 (not assumed); pixel coverage/blend and per-cluster interpolation path in HAL359/360; bounded glyph count/time/atlas resources; source/value replacement retarget/cancel; disabled/reduced-motion; lifetime and no-effect parity; accessibility text reading during reveal.
 
-PRIMARY must make and record these exact choices after inspecting current owner source. Actual does not decide between alternatives. The unresolved design is not an excuse to mark the effect implemented or invent missing behavior.
+The delegated architectural reviewer must make and record these exact choices after inspecting current owner source. Implementation cannot decide between alternatives. The unresolved design is not an excuse to mark the effect implemented or invent missing behavior.
 
 ## 6. Required causal proof after a separately adopted S1
 

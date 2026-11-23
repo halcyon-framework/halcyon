@@ -163,9 +163,6 @@ pub(crate) enum CompositeHostStep {
     },
 }
 
-pub(crate) type CompositeEditContinuation = CompositeHostContinuation;
-pub(crate) type CompositeHostResume = CompositeHostStep;
-
 pub(crate) fn construction_seed(widget: &dyn Widget) -> Option<CompositeEditorSeed> {
     if let Some(host) = widget.as_any().downcast_ref::<super::combo_box::ComboBox>() {
         Some(host.composite_seed())

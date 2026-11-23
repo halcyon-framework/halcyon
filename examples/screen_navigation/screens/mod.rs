@@ -1,6 +1,4 @@
-// SPEC-HAL-018 Stage 14: Example screens
-//
-// Screen implementations for the SPEC018_demo example.
+// Screens and modal used by the screen navigation example.
 
 pub mod debug_screen;
 pub mod main_screen;

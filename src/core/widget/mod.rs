@@ -23,6 +23,7 @@ use crate::core::theme::Theme;
 use crate::core::widget_tree::{
     ComboPopupInputGeometry, OverlayHitEntry, OverlayHitRegion, WidgetTree,
 };
+use crate::engines::cell_mechanics::CompositeChoiceOwner;
 use crate::model::signal_store::{SignalHandle, SignalStore};
 use crate::model::tooltip::{TooltipPayload, TooltipPlacement, TooltipTrigger};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -3302,6 +3303,21 @@ impl FocusIndicatorGeometry {
     }
 }
 
+#[doc(hidden)]
+pub struct CompositeChoiceOwnerHandle<'a> {
+    owner: &'a mut dyn CompositeChoiceOwner,
+}
+
+impl<'a> CompositeChoiceOwnerHandle<'a> {
+    pub(crate) fn new(owner: &'a mut dyn CompositeChoiceOwner) -> Self {
+        Self { owner }
+    }
+
+    pub(crate) fn owner_mut(&mut self) -> &mut dyn CompositeChoiceOwner {
+        &mut *self.owner
+    }
+}
+
 /// Core widget trait - all UI components implement this
 ///
 /// Widgets also explicitly implement the publicly re-exported `WidgetDowncast`
@@ -3309,9 +3325,7 @@ impl FocusIndicatorGeometry {
 /// automatic blanket implementation of this prerequisite.
 pub trait Widget: Any + sealed::WidgetDowncast {
     /// Closed data-owner bridge for the admitted composite choice path.
-    fn composite_choice_owner_mut(
-        &mut self,
-    ) -> Option<&mut dyn crate::engines::cell_mechanics::CompositeChoiceOwner> {
+    fn composite_choice_owner_mut(&mut self) -> Option<CompositeChoiceOwnerHandle<'_>> {
         None
     }
 

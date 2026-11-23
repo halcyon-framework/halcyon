@@ -1,11 +1,11 @@
 # SPEC-R-025: Direct Lighting and Geometric Shadows
 
-## Pre-Flight
+## Historical drafting scope
 
-This and the following Halcyon Pre-Flight preserve the historical 2026-10-31 draft-authoring task. Their inactive/no-adoption and single-file scope statements are task-time receipts, not current authority; the S1 header and §1 govern present status.
+This section and the following architecture review preserve the historical 2026-10-31 draft-authoring task. Their inactive/no-adoption and single-file scope statements are task-time receipts, not current authority; the S1 header and §1 govern present status.
 
 - Objective: Specify the complete architect-selected inactive PbrDirectLightShadowV1 direct-light/geometric-shadow profile, including the supplied six-chart Decision7 topology resolution, while preserving all existing substrate/alpha/target owners.
-- Mandatory startup and authority entry chain completed: Current AGENTS.md, PRE-FLIGHT.md, docs/ENGINEERING.md, PROJECT-ENTRY.md, HAL-002/002A/309 and current R-023/R-024/R-027 read completely once. Exact affected HAL-355/263A/295A/266A/354/357 clauses and live raster/appearance/context/viewport/pass source inspected. This is documentary rendering design; no UI/widget/demo/runtime-bug branch is triggered.
+- Source qualification: HAL-002/002A/309, R-023/R-024/R-027, affected HAL-355/263A/295A/266A/354/357 clauses and live raster/appearance/context/viewport/pass source were inspected.
 - Governing authority and status: HAL-002 Foundational supreme, HAL-002A Permanent; HAL-355/263A/295A/266A/354/357 binding and HAL-309 adopted. R-023/R-024/R-027 are inactive proposals. The explicit HAL-R025-DIRECT-LIGHT-SHADOW-ARCHITECTURE-DRAFT-01 mandate authorizes this draft only.
 - Authority change: NONE effective; no parent amendment/adoption, implementation permission or runtime capability.
 - Target layer and existing state verified: Halcyon0.227.18-beta, master312e25c7, wgpu25.0.2/Naga25.0.1. Initial state: tracked modified R-023, untracked R-024/R-027, zero staged; R-025 absent. Existing groups0–2, target/pass and Queue are production source; group3/light/shadow/HDR profiles are not implemented.
@@ -18,10 +18,9 @@ This and the following Halcyon Pre-Flight preserve the historical 2026-10-31 dra
 - Exact runnable verification and expected proof: §14 gives Grip ws/headings/full read/hash/state commands. Verify this single inactive artifact, math/ABI, correct sibling dependencies and unchanged other paths. No Cargo, shader, GPU or native execution and no habitual mass hash inventory.
 - Output/artifact completeness: One self-contained inactive contract for supplied decisions1–13 and the exact six-chart Decision7 resolution: source/units/BRDF/shadow/ABI/resources/transaction, ideal chart proof, parent obligations and OPEN implementation/backend/native gates. No global-continuity or visual-seam guarantee.
 - SemVer/changelog: N/A — document only; no executable/API/release change.
-- Git/history/destructive/external effects: No staging/commit/push/rewrite/rename/delete, asset download or cross-project mutation. Native apply_patch creates this file. Report THIS unit only to Daedalus; reporting is not independent acceptance.
-- Out of scope: R-026/R-028 files, R-027 transfer changes, legacy LDR or parent edits, material/source implementation, Vera, native trials, camera/input/Capture and successor work.
+- Out of scope: R-026/R-028 files, R-027 transfer changes, legacy LDR or parent edits, material/source implementation, consumer applications, native trials, camera/input/Capture and successor work.
 
-## Halcyon Pre-Flight
+## Historical architecture review
 
 - Governing SPEC/read status: Supreme HAL-002/002A, binding affected HAL-355/263A/295A/266A/354/357, adopted HAL-309; R-023/R-024/R-027 remain inactive.
 - Widget policy: N/A — specialized3D documentary evaluation only.
@@ -34,12 +33,10 @@ This and the following Halcyon Pre-Flight preserve the historical 2026-10-31 dra
 **Author:** JC  
 **Date:** 2026-10-31  
 **Status:** Adopted / Binding [S1 — PbrDirectLightShadowV1 under HAL-370]  
-**Technical decisions:** Daedalus, HAL-R025-DIRECT-LIGHT-SHADOW-ARCHITECTURE-DRAFT-01 decisions1–13, with HAL-R025-D7-POINT-PCF-TOPOLOGY-DECISION-RESOLUTION  
-**Executor:** Halcyon Actual  
-**Original design-task reviewer:** Daedalus.  
+**Technical decision record:** HAL-R025-DIRECT-LIGHT-SHADOW-ARCHITECTURE-DRAFT-01 decisions1–13, with HAL-R025-D7-POINT-PCF-TOPOLOGY-DECISION-RESOLUTION  
 **Final owner/veto:** JC  
 **Point-PCF design disposition:** Six-chart deterministic face-local rule selected; ideal nondegeneracy proved in §7.3. Actual f32/cube/PCF/native quality remains OPEN.  
-**Adoption:** PERFORMED 2026-10-31 through Daedalus's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
+**Adoption:** PERFORMED 2026-10-31 through the delegated architectural reviewer's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
 **Implementation / proof:** NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3 source/numerical/compiler/Device/backend OPEN / S4 native/performance/JC OPEN. NOT IMPLEMENTATION-READY for engineering or user-facing admission.  
 **Current adoption record:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01.
 
@@ -51,7 +48,7 @@ At most one directional, four point and four spot sources are admitted; each cou
 
 When all three counts are0, no R-025 group3, shadow pool/binding/uniform/pass/job or idle demand exists. Independent R-024 emission or separately admitted R-026 work keeps its own identity/cost. No default2D or legacy shader acquires group3, resources or a clock. A nonzero source with zero RGB remains an explicit validated source; zero coefficients cannot conceal stale or missing declared resources.
 
-Requirements below are binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records the delegated Daedalus adoption; it grants no S2 engineering permission or S3/S4 proof. The §7.3 atlas resolves the original global-frame obstruction with declared face-boundary discontinuities, not a guarantee of invisible seams.
+Requirements below are binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records the delegated independent technical adoption; it grants no S2 engineering permission or S3/S4 proof. The §7.3 atlas resolves the original global-frame obstruction with declared face-boundary discontinuities, not a guarantee of invisible seams.
 
 ## 2. Authority, real baseline and semantic owners
 

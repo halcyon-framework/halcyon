@@ -10,9 +10,7 @@
 
 - Objective: Write the exact optical objective, existing source limitations and owner-correct future HDR/Bloom graph admission, without replacing the functioning SDR renderer.
 - Standing objective: Intersecting reflected highlights may become bright enough for a local halo while sharp text, other surfaces and disabled effects remain correct.
-- Current role and delegation: Daedalus authors an S0 SPEC under JC request; no S1 adoption, implementation or display-output grant follows.
 - Continuation disposition: Complete document only. Later numerical, ABI, graph, capability and native acceptance require independent decisions.
-- Mandatory startup and authority entry chain completed: Grip Work Doctrine, Halcyon AGENTS/PROJECT-ENTRY, HAL-002 Constitution, HAL-002A, HAL-012/040/084/085A/150/354/359/385-389, HAL-370/R-027 and current material/analytic/3D HDR WGSL/source.
 - Governing authority and status: Constitution supreme; existing owner laws binding only in their scopes. This is inactive and does not amend any existing source or contract.
 - Authority change, if any: NONE.
 - Target layer and existing state verified: Existing analytic/glass sources and HAL-388 emission produce bounded display-linear premultiplied SDR output. HAL-388 Local Ambient Glow is finite alpha-union, not physical Bloom. R-027 private 3D HDR stores four R32Float scene channels, tone maps before publication of Rgba16Float display-LDR. It explicitly is not HDR display output.
@@ -22,10 +20,8 @@
 - Existing mechanisms inspected and reuse decision: HAL-084 Build/Compile/Execute, HAL-040 resource owner, HAL-385 acyclic same-surface prefix and HAL-359 order. Reuse, never parallel compositor or custom renderer.
 - Relevant external or dependent boundaries: HDR monitor presentation requires separate actual OS/device/color capability and output policy; OS is transport only. HAL-393 motion and HAL-394 color remain independent.
 - Test ownership and placement: Existing renderer_z_order/RenderGraph, optical material CPU/GPU suites and ordinary native material lab after lawful adoption; distinct HDR-display hardware proof only if admitted.
-- Exact runnable verification commands and expected proof: After `ws halcyon`, run `read docs/specs/SPEC-HAL-395-Selective-Bloom-and-HDR-UI-Composition.md 1 5000` and `state capsule`; those prove current S0 text and exact affected-file scope, not shader/GPU/native behavior.
 - Output or artifact completeness boundary: One complete nonbinding first-consumer candidate covering optical math, appearance ingress, graph, ABI, failure/readiness and visual proof.
 - SemVer and changelog impact: N/A for S0 text only.
-- Repository, destructive and external effects: One guarded new-document creation, no other effects.
 - Out of scope: Full-screen glow default, dynamic GI, caustics, reflected illumination of unrelated materials, ray tracing, global HDR compositor and rewriting the R-027 3D renderer.
 
 ## Halcyon Pre-Flight
@@ -291,7 +287,7 @@ state capsule
 S0 remains NOT BINDING. These corrections supply the selected engineering contract, not executable implementation or HDR-monitor qualification.
 ## 10. Binding S1 technical adoption — 2026-11-18
 
-**Decision:** ADOPTED / BINDING for the complete first one-Bloom-per-SurfaceId GlassSurfaceOptics profile defined by the combined precise optical equations of sections 8.2-8.3 and the controlling integration corrections of sections 9.1-9.7. Under JC's directly recorded 2026-11-18 delegated technical adoption, Daedalus accepts this scoped design and its coordinated parent amendments; JC retains constitutional/product/visual authority and veto. Historical S0, S1-candidate and Pending-adoption statements in preceding sections are superseded ONLY within this exact first profile.
+**Decision:** ADOPTED / BINDING for the complete first one-Bloom-per-SurfaceId GlassSurfaceOptics profile defined by the combined precise optical equations of sections 8.2-8.3 and the controlling integration corrections of sections 9.1-9.7. Under JC's directly recorded 2026-11-18 delegated technical adoption, the delegated technical reviewer accepts this scoped design and its coordinated parent amendments; JC retains constitutional/product/visual authority and veto. Historical S0, S1-candidate and Pending-adoption statements in preceding sections are superseded ONLY within this exact first profile.
 
 The accepted execution contract uses a checked per-instance SurfaceBloom, positive body opacity (zero typed refusal), existing AnalyticSurface/Frosted material ingress, source ordinal and actual HAL-359 final schedule, one same-surface ROI triangle per selected GPU stage, source/filter/composite ABI of 304/848/144 bytes, HAL-084 acyclic graph custody, fixed source radiance/soft knee/Gaussian/screen-composite mathematics, existing HAL-040/HAL-385 combined resource budgets, and one frozen renderer-owned Pending generation for asynchronous browser resource qualification. Source/foreground Z, current-prefix Frosted sampling, no-Bloom byte identity and target-color/alpha restrictions remain strict. New prospective error variants become accepted design obligations but are NOT represented as already implemented.
 

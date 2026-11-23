@@ -3,7 +3,7 @@
 Mobile/Tablet Input, Touch Selection Handles, Auto-Scroll, Soft Keyboard Control, Long-Press Actions
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **SPEC-HAL-052** (Editing Model)

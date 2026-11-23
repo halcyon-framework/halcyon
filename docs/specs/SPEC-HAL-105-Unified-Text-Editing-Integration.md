@@ -1,7 +1,7 @@
 # **SPEC-HAL-105: Unified Text Editing Integration**
 
 **Status:** Design
-**Author:** Daedalus
+**Author:** JC
 **Depends on:**
 
 * **SPEC-HAL-052** (Text Editing Substrate)

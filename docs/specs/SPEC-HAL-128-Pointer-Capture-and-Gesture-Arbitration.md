@@ -491,9 +491,8 @@ origin subtraction, DPR conversion, or manual scroll compensation is allowed.
 ### Opt-in geometry dependency and qualified physical press
 
 **Author:** JC
-**Decision:** Accepted by Daedalus on 2026-10-08 under JC's standing delegation,
-HAL-GEOMETRY-GESTURE-RETIREMENT-2026-10-08-P2, adopting P1 as corrected by R2 and
-the explicit P2 qualifications.
+**Decision:** Accepted on 2026-10-08 under JC's standing delegation, adopting
+the reviewed proposal with its explicit qualifications and corrections.
 **Implementation:** Implemented in 0.208.0-beta; independent source review accepted
 2026-10-08. R4 closes current owner-target proof: Grip refresh/check passed;
 native lib geometry 4/4, stage4 geometry 4/4, stage4 positioned 4/4 and lib focus
@@ -510,12 +509,12 @@ native lib geometry 4/4, stage4 geometry 4/4, stage4 positioned 4/4 and lib focu
 - Named invariants: Original press lineage; reserve is not install; exact mount/session lifetime; causal complete dependency domain; terminal before input/paint; coherent final capture appearance; one Update/Layout sequence.
 - Forbidden behavior: Drain-time session stamping, pointer tombstones, alternate allocator/router/normalizer, dirty-root heuristics, late callbacks, second Update/repair frame, widget cross-reads, synthesized input or click-history reset.
 - Existing mechanisms inspected and reuse decision: Existing registry allocator, Fusion normalization/coalescing, tree invalidation, router cancellation, App ingress/frame sequence, pending scroll/reveal/transition and immutable appearance publication.
-- Relevant external or dependent boundaries: WTL held at 623449d4 on 0.206.1; no product mutation/adoption. Preview/order/XY/accounting remain; HAL-239/365 and 236/363/364 remain inactive.
+- Relevant external or dependent boundaries: no application mutation/adoption. Preview/order/XY/accounting remain; HAL-239/365 and 236/363/364 remain inactive.
 - Test ownership and placement: Three public stage4 tests and three internal retained_value_updates tests declared in PROJECT-ENTRY; preserve all existing proofs and assertions.
 - Exact runnable verification commands and expected proof: Sequential Grip commands `verify package halcyon test geometry_dependent_absolute_ check timeout 600`, `verify package halcyon test positioned_consumer_absolute timeout 600`, and `verify package halcyon test focus_appearance_ timeout 600`. Six new executed proofs plus actual compatibility counts; no native/GPU campaign.
 - Output or artifact completeness boundary: Complete production-qualified 21-path candidate, raw receipts and exact pins, unstaged/uncommitted for independent review.
 - SemVer and changelog impact: Additive 0.208.0-beta; own manifest/lock version only and substantive newest Unreleased entry.
-- Git, history-rewrite, destructive, and external effects: Beforeimages/index outside source; no stage/commit/ref/push/reset/stash/worktree/permission/native/WTL effects; preserve foreign bytes.
+- Git, history-rewrite, destructive, and external effects: Beforeimages/index outside source; no stage/commit/ref/push/reset/stash/worktree/permission/native/application effects; preserve foreign bytes.
 - Out of scope: Product dragging/import/training, renderer/scene records, Open/timing and general layout/input redesign.
 
 #### Halcyon Pre-Flight
@@ -615,12 +614,12 @@ Earlier owned compile failures and the dead-mount cleanup assertion failure
 remain historical failed receipts, followed by their causal corrections. Exact
 argv, environment, source pins, exit status, duration and raw output are retained
 outside the repository. Candidate source review and successful whole-command
-geometry verification remain open; these results do not admit WTL adoption or
+geometry verification remain open; these results do not admit application adoption or
 native behavior.
 
 #### R3 conformance correction and retained timeout evidence — 2026-10-08
 
-Daedalus's R3 review rejected the submitted P2 candidate pending ordinary
+The R3 independent review rejected the submitted P2 candidate pending ordinary
 capture preservation and complete watched clip evidence. The correction keeps
 a live mounted capture and its initiating session when another button's
 qualified Down arrives; that event retains its own reservation and follows the
@@ -657,17 +656,17 @@ process or hang. No new verification or runner polling was performed in R3.
 
 #### R4 owner-target proof and RV1 acceptance — 2026-10-08
 
-Daedalus independently accepted the corrected 21-path implementation under
-HAL-GEOMETRY-GESTURE-RETIREMENT-2026-10-08-RV1 after complete source review.
-R4 is executor evidence, not a supervisor rerun. The preceding P2 timeouts remain
-failed whole commands, and R3's uncompiled/unexecuted disposition remains dated
-history. No source correction or equivalent green rerun was made in R4/RV1.
+Independent review accepted the corrected 21-path implementation after complete
+source review on 2026-10-08. R4 is implementation evidence, not a reviewer rerun.
+The preceding P2 timeouts remain failed whole commands, and R3's
+uncompiled/unexecuted disposition remains dated history. No source correction
+or equivalent green rerun was made in R4/RV1.
 
-Evidence root: `/private/tmp/hal-geometry-p2-iy2hnoea/r4-0xj26h25/`.
-For each receipt prefix below, `.request.json` records exact requested/executed
-argv, environment and start; `.stdout.txt`/`.stderr.txt` retain raw output;
-`.terminal.json` records end, duration, exit and child termination. `final.json`
-and `review-report.md` bind the named results and final source comparison.
+Retained execution evidence includes, for each receipt prefix below, a
+`.request.json` with exact requested/executed argv, environment and start;
+`.stdout.txt`/`.stderr.txt` with raw output; and `.terminal.json` with end,
+duration, exit and child termination. `final.json` and `review-report.md`
+bind the named results and final source comparison.
 
 | Action | Actual result | Whole-command exit | Receipt elapsed | Receipt prefix |
 |---|---|---|---|---|
@@ -682,7 +681,7 @@ processes exited normally with code 0. They are the specifically admitted native
 fallback, not Grip-ledger results. Each had the same 300-second hard bound through
 the installed `gtimeout` owned-process-group mode; none emitted a timeout signal.
 The Grip refresh/check likewise ended normally under its 300-second action bound.
-The exact successful launches, copied from the retained request records, were:
+The recorded launches comprised these package/target/filter operations:
 
 | Operation | Recorded package and target selection |
 |---|---|
@@ -753,7 +752,7 @@ execution. The five commands ran once and sequentially. All 21 candidate hashes
 matched R3 before and after; all 1348 tracked/nonignored file records, HEAD,
 manifest/lock/changelog and index bytes remained unchanged. HAL-239/365 stayed
 byte-exact and excluded. R4/RV1 accepts only this bounded framework implementation
-and proof; broad-suite, GPU, native/product and WTL integration acceptance remain
+and proof; broad-suite, GPU, native and application integration acceptance remain
 separate.
 
 ### INV-GS1 — Widget Declaration is Static

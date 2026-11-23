@@ -3,6 +3,7 @@
 // Static content; no live data; no Escape consumption (Demo Law).
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{Alignment, FlexParams};
 use halcyon::core::paint::Color;
@@ -524,6 +525,8 @@ impl Screen for CardDemoScreen {
 }
 
 fn main() {
-    let app = App::new(AppConfig::new("Card Demo").with_size(1200.0, 800.0));
+    let mut config = AppConfig::new("Card Demo").with_size(1200.0, 800.0);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    let app = App::new(config);
     app.run(CardDemoScreen::new());
 }

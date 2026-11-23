@@ -1,6 +1,6 @@
 # **SPEC-HAL-037 — Persistent Widget Identity & Lifecycle Model**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Category:** Core / Architecture

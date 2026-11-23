@@ -4,18 +4,13 @@
 **Date:** 2026-11-03
 **Status:** Draft / INACTIVE / NOT BINDING — S0 documentary candidate only
 **Proposed profile:** PbrMetallicRoughnessSheenF32V1
-**Architecture selection:** HAL-R029 factor-only sheen S0 draft for Vera,
-issued by Daedalus chat the historical review.
-**S0 reference correction:** HAL-R029-EXACT-PROJECTED-AREA-GRAZING-CORRECTION-S0-01,
-selected by Daedalus on 2026-11-03;
-documentary baseline c5c75b5c, no adoption or implementation grant.
-**Current supervising review/report destination:** Daedalus chat
-, supplied by JC during this unit.
-**Executor:** Halcyon Actual.
+**Architecture selection:** Factor-only sheen for the original Bed reference scene.
+**S0 reference correction:** Exact projected-area grazing correction, selected
+through delegated technical review on 2026-11-03; documentary baseline c5c75b5c, no adoption or implementation grant.
 **Implementation and conformance:** NOT AUTHORIZED / NOT RUN under this draft.
 **S1/S2/S3/S4 for this profile:** NOT GRANTED. JC retains final veto.
 
-## Pre-Flight — initial S0 authoring record
+## Historical initial S0 drafting scope
 
 - Objective: Specify the complete selected factor-only sheen material, its exact
   reference equations, source/lighting association, resource custody, proof gates
@@ -23,15 +18,12 @@ documentary baseline c5c75b5c, no adoption or implementation grant.
 - Standing objective: Preserve the original artist material and high-quality
   GPU-first real-time PBR without weakening source, actual host, shadow, HDR or
   publication correctness. This document does not establish Bed support.
-- Current role and delegation: Daedalus selected the mathematical design;
-  Actual records it and identifies exact gaps. JC retains reserved approval.
-  The changed report destination above does not change the selected mathematics.
-- Continuation disposition: Return this S0 artifact for independent review.
+- Review authority: The delegated architectural reviewer selected the mathematical
+  design; the draft records it and identifies exact gaps. JC retains reserved approval.
+- Adoption boundary: This S0 artifact requires independent review.
   No implementation, source intake, benchmark or successor work follows.
-- Mandatory startup and authority entry chain completed: Current Work Doctrine
-  AGENTS/PRE-FLIGHT/ENGINEERING and PROJECT-ENTRY requalified; unchanged prior
-  full constitutional reads retained; affected R024/025/026/027/028, HAL355 and
-  HAL370 clauses and public material/source owners inspected.
+- Source qualification: Affected R024/025/026/027/028, HAL355 and HAL370 clauses
+  and public material/source owners were inspected.
 - Governing authority and status: HAL002/002A supreme; adopted parent contracts
   listed in §1 remain binding. This draft supplies no adopted parent delta.
 - Authority change, if any: None. Only S0 document authoring is authorized.
@@ -63,12 +55,10 @@ documentary baseline c5c75b5c, no adoption or implementation grant.
   reported as a blocker, never replaced with a guessed value or approximation.
 - SemVer and changelog impact: N/A; inactive design adds no executable behavior,
   supported profile, public interface or data format. No metadata changes.
-- Git, history-rewrite, destructive, and external effects: One local coherent
-  documentary commit only; no publication, history rewrite or foreign mutation.
 - Out of scope: All source/tests/shaders, R024 amendments, private Bed bytes,
   importer/HAC wire, native UI, assets, performance work and runtime admission.
 
-## Halcyon Pre-Flight
+## Architecture boundaries
 
 - Governing SPEC and read status: HAL002/002A; HAL355 resource/generation law;
   R024 source/material and 2026-11-03 proof boundary; R025 real shadows/radiance;
@@ -543,7 +533,7 @@ cosine cutoff or source restriction closes them implicitly.
 
 Recorded on 2026-11-04 under
 HAL-R029-BED-ROUGHNESS05-EXACT-P-DELTA-Q-COROLLARY-S0-01, with these exact
-identities selected by PRIMARY Daedalus.
+identities selected by the delegated architectural reviewer.
 This is an S0 corollary inside the INACTIVE draft, not adoption or executable
 material behavior. It applies when the original source sheen roughness is
 **exactly s=0.5** in the ideal model, as supplied in
@@ -671,7 +661,7 @@ S1/S2/S3/S4 are not granted by this exact-ideal corollary.
 #### 5.6.7 Exact one-dimensional E for source sheen roughness 0.5
 
 Recorded on 2026-11-04 under HAL-R029-BED05-EXACT-ONE-DIMENSIONAL-E-REDUCTION-S0-01,
-selected by PRIMARY Daedalus. This is an
+selected by the delegated architectural reviewer. This is an
 exact-ideal S0 identity inside the INACTIVE draft, only for s=0.5. It reduces
 the SAME [§5.4 hemisphere reference](#54-e-is-the-reflectance-of-this-exact-unit-color-lobe),
 not the material model or its general roughness domain.
@@ -755,13 +745,13 @@ at grazing. The corner nu=mu=0 is not evaluated; its value is immaterial to the
 integral. This selects no stored E(0), endpoint interpolation, runtime quadrature
 or zero-cosine fragment behavior. All nv<=0/nl<=0 rules remain unchanged.
 
-**Retained numerical concordance, not error certification.** PRIMARY supplied
+**Retained numerical concordance, not error certification.** The delegated architectural reviewer supplied
 the following 65-digit-quadrature observations (digits shown below). Retained
 original L-hemisphere and H-reflection observations from
 HAL-R029-PROJECTED-AREA-PE-NUMERIC-DOMAIN-EVIDENCE-01, and the independent
 normal-incidence control already recorded in §5.6.6, are compatible with them:
 
-| nu | PRIMARY one-dimensional observation | Retained original L hemisphere | Retained independent control |
+| nu | Supplied one-dimensional observation | Retained original L hemisphere | Retained independent control |
 |---|---|---|---|
 | 1/1024 | 0.9894643546304061908538896138108347 | 0.9894643548934227 | H reflection: 0.9894643546304059 |
 | 1/2 | 0.2096228803467250989500477195679275 | 0.20962288034673043 | H reflection: 0.209622880346725 |
@@ -782,7 +772,7 @@ UNSUPPORTED; R029 remains Draft / INACTIVE, with no S1/S2/S3/S4 grant.
 #### 5.6.8 Exact logarithmic grazing asymptotic for source sheen roughness 0.5
 
 Recorded on 2026-11-04 under HAL-R029-BED05-E-GRAZING-LOGARITHMIC-ASYMPTOTIC-S0-01,
-selected by PRIMARY Daedalus. This is an
+selected by the delegated architectural reviewer. This is an
 INACTIVE exact-reference proof for s=0.5 only. Use
 [§5.6.7's original one-dimensional E](#567-exact-one-dimensional-e-for-source-sheen-roughness-05),
 write t=nu in (0,1], mu in [0,1] and c0=15/16; log below is the natural logarithm.
@@ -928,8 +918,8 @@ a missing bound.
 #### 6.1.1 Exact ideal direct-response bound for source sheen roughness 0.5
 
 Recorded on 2026-11-04 under
-HAL-R029-BED-ROUGHNESS05-DIRECT-RADIANCE-IDEAL-BOUND-S0-01, selected by PRIMARY
-Daedalus. This is an INACTIVE S0
+HAL-R029-BED-ROUGHNESS05-DIRECT-RADIANCE-IDEAL-BOUND-S0-01, selected by the
+delegated architectural reviewer. This is an INACTIVE S0
 source-specific corollary, not a new-profile executable source certificate.
 It uses only the exact s=0.5 case in
 [§5.6.6](#566-exact-ideal-corollary-for-source-sheen-roughness-05) and the
@@ -1057,8 +1047,8 @@ target-bound ordinary Image and one existing same-Queue publisher. Alpha,
 coverage and native output encoding remain the original contracts.
 
 A material change is not permission to change exposure, tone curve, resolve
-order, attachment format, final registration or serial identity. The reported
-Vera authored lights/exposure are not tuned by this specification.
+order, attachment format, final registration or serial identity. The reported original Bed reference scene's
+authored lights/exposure are not tuned by this specification.
 
 ## 7. Source, actual-host and backend proof boundaries
 
@@ -1087,8 +1077,8 @@ source validation.
 ### 7.1 Inactive conditioning note: indistinguishable packed directions
 
 Recorded on 2026-11-04 under
-HAL-R029-PACKED-DIRECTION-INDISTINGUISHABILITY-S0-PROOF-01, selected by PRIMARY
-Daedalus. This is an exact mathematical
+HAL-R029-PACKED-DIRECTION-INDISTINGUISHABILITY-S0-PROOF-01, selected by the
+delegated architectural reviewer. This is an exact mathematical
 conditioning example inside the INACTIVE draft. It changes no accepted source,
 actual-host input interpretation, shader or backend contract.
 
@@ -1170,8 +1160,8 @@ raw packed components are not automatically exact unit vectors.
 [R024 §8.2.4](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md),
 [R028 §15](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md) and
 [HAL370 §9](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md) retain exact source,
-actual host/packing and supported observable backend boundaries. PRIMARY
-Daedalus must select the finite input/reference domain and authorized error
+actual host/packing and supported observable backend boundaries. The delegated
+architectural reviewer must select the finite input/reference domain and authorized error
 criteria before [§14 R029-F32-EVALUATOR](#14-open-decisions-and-exact-implementation-blockers)
 can close; reserved JC judgment and separate adoption remain. No source
 whitelist, cosine cutoff, repair, implementation or ABI is selected here.
@@ -1187,7 +1177,7 @@ R029+E/G remains UNSUPPORTED, and S1/S2/S3/S4 are not granted.
 ### 7.2 Proposed source, host and ideal-reference semantics (S0 only)
 
 Recorded on 2026-11-04 under HAL-R029-SOURCE-HOST-IDEAL-REFERENCE-SEMANTICS-S0-01,
-selected by PRIMARY Daedalus. This inactive
+selected by the delegated architectural reviewer. This inactive
 logical boundary follows [R024 §8.2.4](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md),
 [R028 §15](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md) and
 [HAL370 §§7/9](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md); it modifies none
@@ -1231,13 +1221,13 @@ of those parents and grants no executable work.
    identical finite packed data cannot reconstruct every differing ideal
    prepacking direction. It neither accepts changed source factors or
    unrepresentable host data, nor proves its theoretical witness reachable from
-   admitted Vera sources. It authorizes no guessed epsilon, correction shader,
+   admitted original reference-scene sources. It authorizes no guessed epsilon, correction shader,
    per-frame readback or new source-invalid predicate.
 
 6. **Remaining numerical S1 decisions.** This selects the logical reference
    boundary only. Exact f32 WGSL operations, rounding/underflow/normalization,
    finite supported input domain, attributable error treatment and authorized
-   observable criteria remain unselected for PRIMARY. Every
+   observable criteria remain unselected by the delegated architectural reviewer. Every
    [§14 decision](#14-open-decisions-and-exact-implementation-blockers) stays OPEN:
    R029-F32-EVALUATOR, E-REPRESENTATION, FULL-RADIANCE, TYPED-ABI,
    INDIRECT-COMPOSITION, SOURCE-INTEGRATION and OBSERVABLE-CRITERIA. The split is
@@ -1280,7 +1270,7 @@ route all draws through a slower unselected material family.
 ### 8.1 Proposed typed material-kernel ownership and routing (S0 only)
 
 Recorded on 2026-11-04 under HAL-R029-MATERIAL-KERNEL-TYPED-ROUTING-S0-CONTRACT-01,
-selected by PRIMARY Daedalus. These are
+selected by the delegated architectural reviewer. These are
 proposed logical obligations under §1, not an adopted interface or implementation.
 The labels below name logical alternatives, not Rust type/function spellings,
 enum representation, discriminant values or packed storage.

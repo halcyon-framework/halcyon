@@ -23,7 +23,7 @@ Contract adoption does not establish source conformance. The existing renderer
 and resource owners must verify producer identity, typed request/publication and
 commit transport, precise failure causes, generation protection and the actual
 Button content/focus/retained integration before execution is claimed.
-Unresolved implementation admission remains unresolved and requires Daedalus/JC
+Unresolved implementation admission remains unresolved and requires the governing contract owner's
 resolution, not executor invention. This correction selects no new source, ABI,
 target, runtime, material default or consumer behavior and adopts no Proposed
 SPEC-HAL-363/364 clauses.
@@ -116,7 +116,7 @@ Resolved values MUST NOT retain references into transient AppState, text-layout 
 
 The appearance system MUST NOT impose a new batching identity. Renderer batching and cross-pipeline order remain renderer-owned. Equivalent style values do not authorize reordering overlapping draws.
 
-**Scoped §5 qualification — 2026-10-08:** Under Daedalus's delegated
+**Scoped §5 qualification — 2026-10-08:** Under the delegated
 HAL-GEOMETRY-GESTURE-RETIREMENT-2026-10-08-P2 acceptance, HAL-128's opted-in
 geometry-terminal owner may synchronously settle only its cached gesture/capture
 presentation from final owner-qualified `FrameworkAppearanceFacts` after normal
@@ -197,11 +197,12 @@ capture semantics, Timeline handle or continuous animation follows. Hover and
 required focus remain independently truthful. Equivalent input must not churn
 resources or request revisions merely because another frame occurs.
 
-**ChampagneV4 — Adopted / Binding, 2026-11-18.** JC's delegated owner decision
-admits `ButtonSdfRestingProfile::ChampagneV4` through the existing explicit
-Button request, subordinate to prepared appearance. The renderer owns one
-private fixed gold source with linear-light interpolation of the sRGB stops
-`#F1D1A0` at 0.00, `#EBC597` at 0.22, `#D3A776` at 0.66 and `#C69662` at 1.00.
+**Rounded gold Button material — Adopted / Binding, 2026-11-18.**
+The public selector `ButtonSdfRestingProfile::ChampagneV4` requests this profile
+through the existing explicit Button request, subordinate to prepared appearance.
+The renderer owns one private fixed gold source with linear-light interpolation
+of the sRGB stops `#F1D1A0` at 0.00, `#EBC597` at 0.22, `#D3A776` at 0.66
+and `#C69662` at 1.00.
 The face has a localized upper-left sheen and a warm inset edge. The Button
 draws its caption in `#0A1117` over the admitted face. The existing focus cue
 remains independent of material readiness and above content. Its outline uses
@@ -219,14 +220,14 @@ interaction revision. Pre-Paint selects their current UV cell under the same
 certified K. Hover, press, release, and cancellation change only that projection.
 The same Ready face binding and dark caption continue through each transition.
 Disabled uses one softer static face and preserves HAL-112 inertness.
-Availability changes use ordinary staged admission. Pending or unavailable
-ChampagneV4 retains ordinary legible content and its rounded focus cue.
+Availability changes use ordinary staged admission. When the rounded gold material
+is pending or unavailable, ordinary legible content and the rounded focus cue remain.
 Animation samples stay outside the material key and producer inputs.
 
-This scope replaces the earlier ChampagneV4 enabled cell count in HAL-295A
-§3.3. The same private producer and registrar certify the whole texture and
-retain its exact writer, CPU and GPU sampling custody. Other admitted
-endpoint representations follow their existing contracts.
+This scope supersedes the earlier two-cell description of the rounded gold
+profile in HAL-295A §3.3. The same private producer and registrar certify the
+whole texture and retain its exact writer, CPU and GPU sampling custody.
+Other admitted endpoint representations follow their existing contracts.
 
 **Prepared material endpoints.**
 
@@ -247,8 +248,8 @@ non-overlapping cells of one finite offscreen texture. Each cell preserves the
 canonical face F, derived finite effect domain, AA/shadow support and exact
 target-scale mapping. The existing authenticated admission and generation
 custody protect the whole texture's one current ImageBinding identity/generation.
-For ChampagneV4's Enabled basis, the same whole-texture requirements cover all
-four fixed cells described above.
+For the rounded gold profile's Enabled basis, the same whole-texture requirements
+cover all four fixed cells described above.
 
 At the ordinary pre-Paint cutoff, the current Update-published pressed value
 selects exactly the corresponding endpoint UV. This selection creates neither a
@@ -434,7 +435,7 @@ shadow/face order in a baked material Image. Replacement/removal SHALL account
 for old and new E in existing retained/culling/damage paths. No global dirtiness,
 clip escape, new layout extent or OS partial-damage guarantee is inferred.
 
-ChampagneV4 uses an 8-logical-unit rounded distance field on F for face coverage
+The rounded gold profile uses an 8-logical-unit rounded distance field on F for face coverage
 and its inset edge. Its finite E carries one physical pixel of antialias support
 around F. The profile admits every finite effective target scale in the inclusive
 range 0.5 through 4.0 and a face large enough for radius 8. The exact target ratio
@@ -689,10 +690,9 @@ SPEC-HAL-363/364 provisions remain inactive.
 ## Current-placement eligibility contract adoption - 2026-10-28
 
 **Authority status:** Adopted / Binding scoped coordinated owner amendment.
-**Owner decision:** JC's owner direction, conveyed through Daedalus chat
-on 2026-10-28, authorizes adoption
+**Owner decision:** JC's owner direction on 2026-10-28, authorizes adoption
 after independent consistency validation of the exact proposal
-[Button SDF current-placement eligibility amendment](../proposals/button-sdf-current-placement-eligibility-amendment-2026-10-28.md),
+`Button SDF current-placement eligibility amendment`,
 SHA-256 `5d92d6d33288f0e4e01414076dc6803d21f7aef5fe50cdbaffc6ccdea3749878`
 (15,585 bytes). That validation passed against the current Constitution and
 SPEC-HAL-012, SPEC-HAL-024, SPEC-HAL-266A and SPEC-HAL-295A.
@@ -729,7 +729,7 @@ Proposed SPEC-HAL-363/364 provisions remain inactive.
 
 ## Active Button SDF size-replacement contract adoption - 2026-10-28
 
-**Status: Adopted / Binding, scoped owner amendment.** JC's explicit owner decision, recorded through Daedalus chat the historical review, adopts the coordinated literal changes in [Active explicit Button SDF size-replacement amendment](../proposals/button-sdf-active-size-replacement-amendment-2026-10-28.md), exact proposal SHA-256 `f6bc9795425cdb8a92e1a1c7eebc88a3d78cbb08fa7a881b242db30b82781e5c`.
+**Status: Adopted / Binding, scoped owner amendment.** JC's explicit owner decision, adopts the coordinated literal changes in `Active explicit Button SDF size-replacement amendment`, exact proposal SHA-256 `f6bc9795425cdb8a92e1a1c7eebc88a3d78cbb08fa7a881b242db30b82781e5c`.
 
 This scope is only the existing canonical already-admitted Rest/Pressed pair's active F-size replacement after its initial resource and first-target-output lifecycle: fresh current-C/G/full-K admission before Paint, temporary target-local replacement Pending, and independently authenticated producer-write/CPU/sampling custody. Initial optional A/B activation, HAL-018 section 16 startup, existing source/profile/state/scale and public API/caller limits, genuine failure and every unrelated rule remain unchanged. Universal default replacement remains on hold; no inactive universal-default or HAL-363/364 provision is adopted.
 

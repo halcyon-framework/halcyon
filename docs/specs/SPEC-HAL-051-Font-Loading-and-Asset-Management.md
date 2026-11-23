@@ -5,7 +5,7 @@
 **Status:** Implemented
 **Author:** JC
 
-Scoped addition (delegated Daedalus A1 acceptance, 2026-10-10): HAL-048's dated
+Scoped addition (delegated technical A1 acceptance, 2026-10-10): HAL-048's dated
 UI typography contract admits optional immutable FontAssets through App bootstrap
 before the first Screen build/measurement. Existing omitted configuration keeps
 the same SystemUI bytes/identity. The catalog transfers owned bytes/metadata,

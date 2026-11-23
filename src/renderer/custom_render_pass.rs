@@ -236,7 +236,7 @@ impl CustomRenderAdmission {
     }
 
     fn new() -> Self {
-        let value = match NEXT_CUSTOM_RENDER_PRESENTATION_ID.fetch_update(
+        let value = match NEXT_CUSTOM_RENDER_PRESENTATION_ID.try_update(
             Ordering::Relaxed,
             Ordering::Relaxed,
             |current| current.checked_add(1),

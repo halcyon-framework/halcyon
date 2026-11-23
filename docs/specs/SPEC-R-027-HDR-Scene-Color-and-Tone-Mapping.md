@@ -6,14 +6,14 @@
 
 The current clauses below supersede ONLY the former single Rgba16Float private scene, single b1 scene-load interface, old attachment-byte formula and unconditional actual nearest-rounding premise. The final linear Rgba16Float pair, native surface/Image ABI, source mathematics, coverage, exposure/tone order, existing Device/Queue and lifetime owners remain unchanged. Earlier FP16-scene descriptions and authoring receipts are historical within that superseded scope. This documentary amendment grants no production edit, Device feature request, S2 implementation or native/physical acceptance.
 
-## Pre-Flight — historical FP16-correction record, 2026-10-31
+## Historical FP16-correction scope — 2026-10-31
 
-This and the following Halcyon Pre-Flight retain the original correction-task status, one-file scope and receipts. Their inactive/no-adoption statements were true at that cut; the current S1 header and §1 govern present authority without upgrading any source/backend evidence.
+This section and the following architecture review retain the original correction-task status, one-file scope and receipts. Their inactive/no-adoption statements were true at that cut; the current S1 header and §1 govern present authority without upgrading any source/backend evidence.
 
 This is the current HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02 documentary unit. The original A–J authoring unit and its beforeimages are historical provenance in §14; the architect's fixed linear-FP16 final-front decision below supersedes only the contradicted surface-format final-storage premise, not the other selected A–J decisions.
 
 - Objective: Correct the known 8-bit sRGB final-front premultiplied-alpha counterexample by selecting one fixed linear Rgba16Float single-sample final pair for this inactive profile, with exact parent/format/filter/identity/budget/proof obligations.
-- Mandatory startup and authority entry chain completed: Entire current AGENTS.md, PRE-FLIGHT.md, docs/ENGINEERING.md, PROJECT-ENTRY.md, HAL-002/002A/309 and complete R-027/R-023/R-024 read afresh; exact affected HAL-355/263A/266A/295A/354/357 clauses and actual renderer/pass/target/registration source requalified. Current complete source reads match the required beforeimages. This is a proposed-contract mathematical correction, not a new production bug claim, widget/UI change, demo or native execution.
+- Source qualification: HAL-002/002A/309, R-027/R-023/R-024, affected HAL-355/263A/266A/295A/354/357 clauses and actual renderer/pass/target/registration source were requalified. Complete source reads matched the required beforeimages. This is a proposed-contract mathematical correction and supplies no new production defect or native-execution claim.
 - Governing authority and status: HAL-002 Foundational and HAL-002A Permanent remain supreme; HAL-355/263A/266A/295A/354/357 binding; R-023/R-024/R-027 Draft / Proposed / INACTIVE / NOT BINDING. JC's exact mandate authorizes this correction only; adopted HAL-309 governs truthful status.
 - Authority change, if any: NONE effective. Only the proposed opt-in final format and necessary future parent-extension obligations change; no parent adoption, implementation permission or runtime capability is conferred.
 - Target layer and existing state verified: Halcyon0.227.18-beta, master HEAD312e25c7a6a6d923ff4db26a311cff32fdb717a4, wgpu25.0.2/Naga25.0.1. Required exact beforeimages: R-027 SHA2568355e3f4a17ca50a214aefa25dd8342ff12c2003068efbbe7f6d8e9e04cf4862 (458 lines / 58253 bytes), R-023 bc3cbed9c0bfc8e3df5bdcbdfeda4f893d04b0b62c94f5f081eccb404a0c7f36 (483 / 78241), R-024 99d745f68e26690c7c695444a3126627d13ef17b2c60e488b088a2a055b36e53 (578 / 95993). Initial state: tracked modified R-023, untracked R-024/R-027, zero staged; no other changed path.
@@ -21,15 +21,14 @@ This is the current HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02 docum
 - Named invariants: All eleven existing INV-R027/FORBID-R027 names in §10; HAL-263A §3.2 and INV-002/004/005/006/008, HAL-355 target/front/budgets, HAL-295A same-Queue publication and HAL-266A current indexed preparation; constitutional owner/phase/ID laws.
 - Forbidden behavior: Runtime/API/WGSL/pipeline changes, parent activation, baseline surface/2D changes, Image alpha repair, approximate 8-bit sRGB called exact premultiplied, a new global/publisher/renderer, alternative curve/format/fallback, native/GPU proof from this draft or self-adoption.
 - Existing mechanisms inspected and reuse decision: Existing Image requires a filterable float single-sample view; CustomRenderPass currently forces gpu.format. Reuse its private identity/front/back/same-Queue publication owner only after an exact admitted per-profile internal-format extension; no parallel subsystem or public raw texture API.
-- Relevant external or dependent boundaries: Complete <=60000 source certificate, R-024's material/producer/f32 proof, R-025/R-026 light integration and actual wgpu25/Naga25/Device/FP16/filter proof remain OPEN. Official transfer/format references are evidence, not runtime authority; no Vera or other consumer edit.
+- Relevant external or dependent boundaries: Complete <=60000 source certificate, R-024's material/producer/f32 proof, R-025/R-026 light integration and actual wgpu25/Naga25/Device/FP16/filter proof remain OPEN. Official transfer/format references are evidence, not runtime authority; no consumer edit.
 - Test ownership and placement: Documentary proof only now; future existing three_d_raster/backend/context/viewport and native Image-association owners must prove both old k2/k3 counterexamples, exact binary16 coverage storage and actual scene->final->Image/output behavior. No test, shader or source is added/run here.
 - Exact runnable verification commands and expected proof: §14 gives Grip full read/hash/state commands; verify one corrected inactive artifact, unchanged tone/coverage oracles and eleven names, exact R-023/R-024 hashes and protected source hashes. No Rust/build/GPU/native job is requested or run.
 - Output or artifact completeness boundary: One coherent corrected R-027 with known contradiction, fixed linear display-LDR FP16 final, rigorous ideal representation/filter argument, complete identity/target/format/lease/budget/parent updates and all seven implementation gates still OPEN.
 - SemVer and changelog impact: N/A — inactive document only; no executable/API/release change, package remains0.227.18-beta.
-- Git, history-rewrite, destructive, and external effects: No stage/commit/push/rewrite/deletion/download or cross-project mutation. Native apply_patch changes this one document; Grip performs inspection/verification. Report THIS task only to Daedalus, no other task routing change.
-- Out of scope: HDR scene format, per-sample curve/order, EV range, R-023/R-024 edits, HAL parent/source adoption, baseline defect declaration, R-025/026/028 files, actual sample execution, Vera, widgets/2D effects and successor work.
+- Out of scope: HDR scene format, per-sample curve/order, EV range, R-023/R-024 edits, HAL parent/source adoption, baseline defect declaration, R-025/026/028 files, actual sample execution, consumer applications, widgets/2D effects and successor work.
 
-## Halcyon Pre-Flight
+## Historical architecture review
 
 - Governing SPEC/read status: Supreme HAL-002/002A; binding affected HAL-355/263A/266A/295A/354/357 and adopted HAL-309 read; all R drafts remain inactive.
 - Widget policy or N/A: N/A — document-only 3D output correction, no widget.
@@ -43,11 +42,9 @@ This is the current HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02 docum
 **Date:** 2026-10-31  
 **Status:** Adopted / Binding [S1 — HdrSceneColorToneMapV1 under HAL-370]  
 **Layer:** Optional 3D scene-color and final-output profile  
-**Technical decisions:** Daedalus, original HAL-R027-HDR-COLOR-ALPHA-ARCHITECTURE-DRAFT-01 A–J, with final-storage premise corrected by HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02  
-**Sole executor:** Halcyon Actual  
-**Original FP16-correction reviewer:** Daedalus.  
+**Technical decision record:** original HAL-R027-HDR-COLOR-ALPHA-ARCHITECTURE-DRAFT-01 A–J, with final-storage premise corrected by HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02  
 **Final owner/veto:** JC  
-**Adoption:** PERFORMED 2026-10-31 through Daedalus's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
+**Adoption:** PERFORMED 2026-10-31 through the delegated architectural reviewer's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
 **Implementation / proof:** NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3 source/numerical/compiler/Device/backend OPEN / S4 native/performance/JC OPEN. NOT IMPLEMENTATION-READY for engineering or user-facing admission.  
 **Current adoption record:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01.
 
@@ -59,7 +56,7 @@ HAL-355's current legacy LDR profile remains byte/behavior compatible at sample 
 
 This document selects neither light units nor a lighting/GI algorithm. R-024's material response cannot create incident illumination. R-025/R-026 must separately admit the actual bounded light/environment inputs and their complete integration. Emission is part of the bounded scene-color result, not authority for an engine light source or indirect transport.
 
-Normative language is binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records delegated Daedalus adoption, not implementation or JC's personal technical review. S2 engineering requires separate authorization; S3/S4 remain OPEN. Ordinary draft existence or documentary review alone never supplies adoption or runtime proof.
+Normative language is binding at S1 in [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's acknowledgment. HAL-370 §1 records delegated independent technical adoption, not implementation or JC's personal technical review. S2 engineering requires separate authorization; S3/S4 remain OPEN. Ordinary draft existence or documentary review alone never supplies adoption or runtime proof.
 
 ## 2. Binding authority and verified baseline
 
@@ -330,13 +327,13 @@ The current proof chain is source L -> four source-linear stored/loaded R32Float
 
 ### 7.4 Adopted finite numerical oracles and qualification boundary
 
-PRIMARY selects the controlled radiometric oracle: unchanged source-linear2^-26 at EV16 and2^-24 at EV14, at N1 k=0,1 and N4 k=0..4. Both have exposed radiance2^-10 and exact ideal covered tone1/1025; ideal final RGB per component is(k/N)/1025, alpha=k/N. Require bit-identical actual final arrays between the paired requests and absolute per-channel RGB error<=2^-20 against that ideal for THIS oracle. Exact alpha, zero-alpha zeroRGB, finiteness and RGB<=alpha have NO epsilon.
+The delegated architectural reviewer selects the controlled radiometric oracle: unchanged source-linear2^-26 at EV16 and2^-24 at EV14, at N1 k=0,1 and N4 k=0..4. Both have exposed radiance2^-10 and exact ideal covered tone1/1025; ideal final RGB per component is(k/N)/1025, alpha=k/N. Require bit-identical actual final arrays between the paired requests and absolute per-channel RGB error<=2^-20 against that ideal for THIS oracle. Exact alpha, zero-alpha zeroRGB, finiteness and RGB<=alpha have NO epsilon.
 
 The separately listed stress fixtures use absolute per-channel RGB error<=2^-11: full-coverage[60000;3] at EV±16; full-coverage[60000,2^-26,0] at EV16; covered black; and original late-Greater-depth controls with far60000, near2^-26, EV16 and k=1 at N1 or k=2 near samples at N4, retaining far samples elsewhere. Clear/coverage/depth correctness remains exact. At N4 the two-near/two-far tone mixture has a same-WGSL FP32-output control0.5004878044128418; actual final binary16 readback was0.5, while mathematical nearest half is0.50048828125. Its error is within2^-11, NOT2^-20. This observation establishes neither a universal rounding mode nor a substitute final format.
 
 The prior M4 Max/Metal Features::empty feasibility fixture proved these controlled assertions only; no test is executed by this amendment. Its recorded14 pair frames had maximum ideal RGB error2.39116389577e-7;10 stress frames had maximum0.000487804750892. These bounds are NOT full-domain/backend promises or source admission epsilons. Exact ideal tone, source radiance units, full <=60000 certificate and R024/R026 source-zero branches remain unchanged.
 
-Before any wider support claim, separately authorized S2/S3 must state the actual source/evaluator input domain, f32/normal-subnormal range exercised, EV, sample/Mask/coverage/depth cases, backend/Device capability family, final-format conversion/Image/filtering stage and predeclared comparison rule. Keep exact evidence provenance separate from runtime source keys. PRIMARY independently selects any essential additional numerical bound and accepts the declared domain/envelope under the existing R024/HAL370 trust boundary; executor/producer cannot extrapolate either fixture tolerance, silently narrow source support or invent a blanket threshold. Unsupported/invalid target/capability or unqualified required domain refuses through its actual owner before publication. Any observed nonfinite/negative value, alpha mismatch, RGB>alpha, zero-alpha nonzeroRGB, wrong sample/depth result or oracle failure invalidates that qualification. No clamp, floor, hidden production readback, feature switch or self-authored acceptance may conceal it.
+Before any wider support claim, separately authorized S2/S3 must state the actual source/evaluator input domain, f32/normal-subnormal range exercised, EV, sample/Mask/coverage/depth cases, backend/Device capability family, final-format conversion/Image/filtering stage and predeclared comparison rule. Keep exact evidence provenance separate from runtime source keys. The delegated architectural reviewer independently selects any essential additional numerical bound and accepts the declared domain/envelope under the existing R024/HAL370 trust boundary; executor/producer cannot extrapolate either fixture tolerance, silently narrow source support or invent a blanket threshold. Unsupported/invalid target/capability or unqualified required domain refuses through its actual owner before publication. Any observed nonfinite/negative value, alpha mismatch, RGB>alpha, zero-alpha nonzeroRGB, wrong sample/depth result or oracle failure invalidates that qualification. No clamp, floor, hidden production readback, feature switch or self-authored acceptance may conceal it.
 
 ## 8. Finite resources, reuse and lifetime
 
@@ -485,7 +482,7 @@ Compatibility proof includes unchanged ordinary 2D/legacy LDR1×/4× behavior, n
 | BLOCK-R027-NUMERIC-TRANSFER | OPEN for production and wider input/backend-domain acceptance. §§7.3–7.4 fix the pair/stress criteria and exact association requirements; actual source evaluation/R32Float transport/tone/final/Image/filter behavior needs separately authorized proof. No universal nearest or blanket ideal-error claim. |
 | BLOCK-R027-NAGA-DEVICE | OPEN for production: four-target writer variants, b1..b4 N1/N4 loads, common depth, exact limits/features-empty admission and unchanged FP16 final/Image compatibility; isolated feasibility alone is not full integration. |
 | BLOCK-R027-RESOURCE-FRONT | OPEN for production: P*(20*N+16), four objects/bindings and unchanged caps; atomic bundle/current/last-good/retiring custody, mixed old/new ABI separation, resize/cancel/device/retone/publication through the existing owner. |
-| BLOCK-R027-CONSUMER-NATIVE | OPEN — complete real consumer inputs/native frames/quality, unchanged baseline/absence evidence and JC visual acceptance. No Vera edit or support claim. |
+| BLOCK-R027-CONSUMER-NATIVE | OPEN — complete real consumer inputs/native frames/quality, unchanged baseline/absence evidence and JC visual acceptance. No consumer edit or support claim. |
 
 The S1 contract is adopted while implementation and proof gates remain open. Neither this status table nor typed failure causes constitute a runtime capability. No source work, new authority change or successor follows automatically.
 
@@ -493,7 +490,7 @@ The S1 contract is adopted while implementation and proof gates remain open. Nei
 
 **Historical original authoring cut.** R-027 was absent; R-023 beforeimage was SHA256 a9b9d326f9595691665c74a8013f300fbdb9de2f29d0960a74d1116fb0327c94 and R-02499d745f68e26690c7c695444a3126627d13ef17b2c60e488b088a2a055b36e53. Original R-027 output was8355e3f4a17ca50a214aefa25dd8342ff12c2003068efbbe7f6d8e9e04cf4862,458 lines/58253 bytes; original R-023 status-only output wasbc3cbed9c0bfc8e3df5bdcbdfeda4f893d04b0b62c94f5f081eccb404a0c7f36,483/78241. These are historical receipts, not today's configurable runtime/source claim.
 
-**Current correction cut.** HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02 begins from exactly those three hashes, all freshly re-read and matched. R-023/R-024 must remain unchanged. Only R-027 is corrected; its resulting source SHA/line/byte receipt is reported after full readback rather than embedded as a self-referential hash. Mandatory startup and initial dirty/staged state are recorded in the current Pre-Flight above.
+**Current correction cut.** HAL-R027-ALPHA-QUANTIZATION-ARCHITECTURE-CORRECTION-02 begins from exactly those three hashes, all freshly re-read and matched. R-023/R-024 must remain unchanged. Only R-027 is corrected; its resulting source SHA/line/byte receipt is reported after full readback rather than embedded as a self-referential hash.
 
 Exact documentary Grip proxy block (sequential, not shell):
 
@@ -568,4 +565,4 @@ Source qualification at this documentary cut: `src/three_d/hdr.rs:193–296,365�
 
 This unit edits ONLY R027/HAL370; no runtime/shader/Device/source/test/asset changes or build/GPU/native execution. Existing isolated Metal M4 Max Features::empty N1/N4 feasibility remains evidence ONLY for the stated transport/tone/depth fixtures, not a full original-PBR or native result. Prior1194 black-witness measurements are not rerun/reclassified. R024/R026 source-zero/residual causes remain OPEN.
 
-After independent S1 readback, PRIMARY must separately authorize ONE coherent S2 GPU/native production unit at the existing HDR/raster/viewport/context/test owners: integrate all legal original certified PBR writer/profile families; prove N1/N4 four MRT and unchanged source/normal/geometry/Mask/derivatives/shadows; all k and late depth plus exact §7.4 pair/stress; unchanged final Image/native surface; target/source/bundle/last-good/current/retiring/residency/cancel/resize/retone and mixed old/new key separation; exact single/aggregate/overlap reservation and oversized typed refusal before allocation, without new caps/fallback. Actual canonical native publication and JC physical visual review remain separate stages. No claim that this HDR remedy fixes every black wedge is admitted.
+After independent S1 readback, the delegated architectural reviewer must separately authorize ONE coherent S2 GPU/native production unit at the existing HDR/raster/viewport/context/test owners: integrate all legal original certified PBR writer/profile families; prove N1/N4 four MRT and unchanged source/normal/geometry/Mask/derivatives/shadows; all k and late depth plus exact §7.4 pair/stress; unchanged final Image/native surface; target/source/bundle/last-good/current/retiring/residency/cancel/resize/retone and mixed old/new key separation; exact single/aggregate/overlap reservation and oversized typed refusal before allocation, without new caps/fallback. Actual canonical native publication and JC physical visual review remain separate stages. No claim that this HDR remedy fixes every black wedge is admitted.

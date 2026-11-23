@@ -378,7 +378,7 @@ buttons at the bottom."
 
 ### 7.2 Agent Composes
 
-Daedalus (or Tower with a capable LLM) sends composition actions:
+The application author or an authorized agent sends composition actions:
 1. AddWidget: Flex column (root layout)
 2. AddWidget: Label "Settings" (title)
 3. AddWidget: GroupBox "General"
@@ -404,9 +404,9 @@ Agent sends Snapshot command. Blueprint saved as JSON.
 
 ### 7.5 Production Implementation
 
-Daedalus reads the blueprint, writes a proper Screen implementation with
-data bindings, validation, and event handling. CC implements. The layout
-matches the approved design because it was designed in the actual framework.
+The application author turns the approved blueprint into a Screen implementation
+with data bindings, validation and event handling. The layout matches the approved
+design because it was composed in the actual framework.
 
 ---
 

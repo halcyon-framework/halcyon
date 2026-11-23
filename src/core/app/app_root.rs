@@ -1072,6 +1072,7 @@ impl AppRoot {
         );
     }
 
+    #[cfg(test)]
     pub(super) fn flush_pending_startup_modal_actions(&mut self, tree: &mut WidgetTree) {
         self.flush_pending_startup_modal_actions_inner(tree, None);
     }

@@ -1,11 +1,11 @@
 # SPEC-R-023: 3D Visual Rendering Extension Architecture
 
-## Pre-Flight
+## Historical drafting scope
 
-This pre-flight and the following Halcyon Pre-Flight record the historical original authoring unit. Its original source receipt and the historical adversarial receipt in §17 are retained; §18 preserves the subsequent decision-lock/dual-space authoring receipt. Their task-time inactive/no-adoption statements do not override the current S1 header and §1.
+This section and the following architecture review record the historical original authoring unit. Its original source receipt and the historical adversarial receipt in §17 are retained; §18 preserves the subsequent decision-lock/dual-space authoring receipt. Their task-time inactive/no-adoption statements do not override the current S1 header and §1.
 
 - Objective: Specify one optional, domain-neutral 3D visual-quality extension foundation over HAL-355, with explicit parent-contract dependencies and source-to-native proof gates. This unit creates a draft, not a renderer or an implementation task.
-- Mandatory startup and authority entry chain completed: Entire current AGENTS.md, PRE-FLIGHT.md, docs/ENGINEERING.md, PROJECT-ENTRY.md, HAL-002 and HAL-002A read. Applicable HAL-355, HAL-357, HAL-295A, HAL-266A, HAL-263A and adopted HAL-309 read; HAL-000 §11 and HAL-354's Update/publication boundary checked. All 20 existing R-series filenames and declared statuses inspected, including the relevant R-013, R-021 and R-022 bodies. No bug correction, widget interaction, example modification or guide migration is undertaken; those conditional branches are not triggered.
+- Source qualification: HAL-355, HAL-357, HAL-295A, HAL-266A, HAL-263A, adopted HAL-309, HAL-000 §11 and HAL-354's Update/publication boundary were checked. Existing R-series declarations and the relevant R-013, R-021 and R-022 bodies were inspected.
 - Governing authority and status: HAL-002 Foundational and HAL-002A Permanent are supreme; HAL-355/357/295A/266A/263A are Adopted / Binding; HAL-354 is Binding; HAL-309 is Adopted. The explicit HAL-R-023-3D-VISUAL-RENDERING-EXTENSION-ARCHITECTURE-01 mandate authorizes this draft only. Existing Design, Draft and Proposed texts supply no additional authority.
 - Authority change, if any: NONE. This entire document is Draft / Proposed / INACTIVE / NOT BINDING. Its requirements describe a proposed future contract; they do not amend a parent, authorize engineering, or activate any capability.
 - Target layer and existing state verified: Halcyon 0.227.18-beta, master HEAD `17884db5b09862d8013805cefa232c7c71b2f810`, current working-tree source bindings in §15. Receipt baseline: nine tracked modified files, two existing untracked picker files, no staged files. R-023 was absent; literal `R-023` search across 480 SPEC Markdown files returned no references before creation.
@@ -13,15 +13,14 @@ This pre-flight and the following Halcyon Pre-Flight record the historical origi
 - Named invariants: HAL-002 phase/identity/snapshot/sole-tree ownership; HAL-355 AUTH-001/002/003, ABSENCE-001, complete tuple, finite resources and truthful publication; HAL-266A INV-001/003/005/007/014; HAL-295A INV-003 through INV-010; HAL-263A INV-001 through INV-008. Proposed INV-R-023 / FORBID-R-023 pairs are in §10.
 - Forbidden behavior: Parent-law override by draft, another renderer/device/queue/scheduler, retained 3D semantic graph, hidden light/global context, raw GPU escape, arbitrary shader bindings, 2D contamination, partial/mixed fronts, unbounded resources, guessed color transfer, double tone mapping or alpha association, GPU-derived application authority, and invented implementation/backend/native evidence.
 - Existing mechanisms inspected and reuse decision: Reuse explicit Context3D resources, checked geometry/texture/sampler/appearance admission, flat RenderSnapshot plus complete ModelState, ordinary Viewport3D participation, HAL-266A metrics, HAL-295A front publication and normal Image composition. The actual ABI, LDR output and single-mip material texture limitations are qualified in §3; no replacement mechanism is selected.
-- Relevant external or dependent boundaries: Applications own asset decoding, scene content, light placement/meaning, physical validity and consumer policy. Halcyon owns mechanical rendering and resource/target admission. Vera is a motivating consumer, not an architectural authority; no Vera source or assets are touched.
+- Relevant external or dependent boundaries: Applications own asset decoding, scene content, light placement/meaning, physical validity and consumer policy. Halcyon owns mechanical rendering and resource/target admission. The reference application motivates this work but supplies no architectural authority; no consumer source or assets are touched.
 - Test ownership and placement: No tests added or executed. Future CPU/ABI/resource/raster/viewport proof belongs at the existing `src/tests/three_d_*.rs` owners; retained target proof at `src/tests/custom_render_preparation.rs`; external canonical runtime proof at `tests/app_frame_realization_native.rs`. §12 defines the additional proof, not claims that current tests cover new features.
 - Exact runnable verification commands and expected proof: §14 gives Grip file discovery, complete readback, hash and status commands. Expected proof is one complete inactive Markdown artifact with valid owner/source references and preserved baseline bytes. No Cargo check, build, test or native launch can prove adoption of this draft and none is run.
 - Output or artifact completeness boundary: One self-contained foundation containing current baseline, owner/request/color/resource/target laws, paired invariants/prohibitions, exact parent-extension matrix, prospective subordinate scopes, conformance gates, status separation and source bindings. It contains no proposed Rust signature or delegated implementation choice.
 - SemVer and changelog impact: N/A — inactive documentation only; no product/API/release change, no manifest or changelog edit.
-- Git, history-rewrite, destructive, and external effects: NONE. No staging, commit, push, rewrite, deletion, deployment, network or cross-project mutation. Reporting to the named supervisor is the authorized delivery boundary.
 - Out of scope: Parent-SPEC edits, adoption, runtime implementation, shader experiments, importers/assets, camera/Capture or target-eligibility policy decisions, device recovery, 2D R-series modifications and creation of R-024 through R-028 files.
 
-## Halcyon Pre-Flight
+## Historical architecture review
 
 - Governing SPEC and read status: Supreme HAL-002/002A and exact affected HAL-355/357/295A/266A/263A/309 clauses source-read; HAL-354 Update and current R-series status checked. Source bindings are explicit in §15.
 - Widget policy or N/A: N/A — a rendering architecture draft with no widget behavior change.
@@ -35,10 +34,9 @@ This pre-flight and the following Halcyon Pre-Flight record the historical origi
 **Date:** 2026-10-31  
 **Status:** Adopted / Binding [S1 — foundational optional visual architecture under HAL-370]  
 **Layer:** Optional 3D visual-quality extension architecture  
-**Technical decision source:** Daedalus task HAL-R-023-3D-VISUAL-RENDERING-EXTENSION-ARCHITECTURE-01  
-**Related source work:** Vera.  
+**Technical decision record:** HAL-R-023-3D-VISUAL-RENDERING-EXTENSION-ARCHITECTURE-01  
 **Final owner and veto:** JC  
-**Adoption:** PERFORMED 2026-10-31 through Daedalus's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
+**Adoption:** PERFORMED 2026-10-31 through the delegated architectural reviewer's coordinated S1 decision under JC's express decision delegation; JC retains final veto.  
 **Implementation and proof:** NOT IMPLEMENTED; S2 NOT AUTHORIZED; S3 source/numerical/compiler/Device/backend and S4 native/performance/JC proof OPEN.  
 **Implementation readiness:** NOT IMPLEMENTATION-READY for engineering or user-facing capability admission; the selected architecture is binding, while the remaining gates are distinguished in §13.1.  
 **Current adoption record:** HAL-370-R023-R028-S1-COORDINATED-BINDING-ADOPTION-01. Earlier decision-lock/correction identifiers retain historical provenance.
@@ -51,7 +49,7 @@ R-023 defines the common architecture for optional visual-quality extensions: on
 
 The first demonstrable vertical is a modest native indoor room with actual textured floor, walls and furniture, source-qualified lights, and shadows that respond to moving occluders. It is not a promise of photorealism, physically validated dimensions, indoor collision/Walk, offline path tracing or a game engine. Opaque and alpha-mask geometry come first. Glass and general fractional translucency are deferred and receive no authority here.
 
-All MUST/SHALL/FORBID language below is binding at S1 within [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's narrow acknowledgment. HAL-370 §1 records Daedalus's affirmative adoption under JC's express acceptance delegation; JC did not thereby personally review the technical SPECs and retains final veto. This coordinated decision adopts R-023–028 together, not by inheritance from R-023. Constitution and all unextended parent boundaries remain controlling. S1 supplies no S2 engineering grant, implemented capability or S3/S4 proof.
+All MUST/SHALL/FORBID language below is binding at S1 within [HAL-370](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md)'s exact opt-in scope and HAL-355 §17.1's narrow acknowledgment. HAL-370 §1 records the delegated architectural reviewer's affirmative adoption under JC's express acceptance delegation; JC did not thereby personally review the technical SPECs and retains final veto. This coordinated decision adopts R-023–028 together, not by inheritance from R-023. Constitution and all unextended parent boundaries remain controlling. S1 supplies no S2 engineering grant, implemented capability or S3/S4 proof.
 
 ## 2. Governing authorities and existing R-series boundary
 
@@ -261,7 +259,7 @@ The first five feature scopes cannot be implemented by merely labeling the curre
 
 ### 12.1 Subordinate scope ownership only
 
-The architect-selected scopes in [R-024](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md), [R-025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md), [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md) and [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md), together with this R-023 foundation, are Adopted / Binding [S1] under HAL-370. Adoption was an express delegated Daedalus decision, not an inference from file existence or documentary review. All remain NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3–S4 OPEN / NOT IMPLEMENTATION-READY. Numbering identifies independent feature ownership, not execution or acceptance order: R-027's admitted color/HDR/tone-map chain must precede any earlier-numbered feature's indoor quality acceptance that needs out-of-range scene radiance. No required authority, engineering or proof gate may be bypassed.
+The architect-selected scopes in [R-024](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md), [R-025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md), [R-026](SPEC-R-026-Environment-and-Indirect-Lighting.md), [R-027](SPEC-R-027-HDR-Scene-Color-and-Tone-Mapping.md) and [R-028](SPEC-R-028-Texture-Sampling-Quality-and-Rendering-Conformance.md), together with this R-023 foundation, are Adopted / Binding [S1] under HAL-370. Adoption was an express delegated technical-review decision, not an inference from file existence or documentary review. All remain NOT IMPLEMENTED / S2 NOT AUTHORIZED / S3–S4 OPEN / NOT IMPLEMENTATION-READY. Numbering identifies independent feature ownership, not execution or acceptance order: R-027's admitted color/HDR/tone-map chain must precede any earlier-numbered feature's indoor quality acceptance that needs out-of-range scene radiance. No required authority, engineering or proof gate may be bypassed.
 
 | Feature SPEC | Separate S1 binding feature scope | Remaining engineering/proof dependencies |
 |---|---|---|
@@ -290,7 +288,7 @@ Native evidence SHALL distinguish request acceptance, target preparation, enqueu
 
 The native room gate requires actual textured geometry and authored lights, not procedural boxes presented as imported furniture. Its evidence must identify material channels actually exercised and any unused/deferred capability. No test is added or native execution requested in this documentary unit; exact runnable implementation commands belong to the later admitted source unit.
 
-Supervisor-supplied Vera evidence showed solid-palette appearance and geometry with positions and normals but no UVs. This unit did not perform a new consumer checkout/hash audit. That state does not satisfy C3’s textured floor/wall ingress. The application must separately supply source-qualified UVs, textures and mappings. Engine material support cannot supply missing asset facts. Existing consumer AABB checks establish only their stated geometric bounds. Physical contact, shadows and native visual success remain unproved. Consumer source locations and implementation identifiers are withheld. No Vera files were changed.
+Supervisor-supplied consumer evidence for this correction identifies the reference application's `src/presentation.rs:49–82` as solid-palette appearance and `unit_cube:318–366` as positions/normals with UV absent. These paths/ranges are attributable task evidence, not a fresh consumer-source audit by this Halcyon unit. They do not currently satisfy C3's textured floor/wall ingress. The consumer must separately supply source-qualified UVs, textures and mappings; engine material support cannot supply missing asset facts by implication. Existing consumer AABB checks prove only their stated geometric bounds, never physical contact, shadows or native visual success. No consumer file is changed.
 
 ## 13. Constitutional consistency and reserved decisions
 
@@ -389,7 +387,7 @@ All hashes below are complete-file SHA-256, observed on 2026-10-31 against HEAD 
 | `examples/showcase/tab_viewport_3d.rs` | `1587b6fe7153e2709f3005123cb066efcfd79dab20911d8763b92ef9f21b499e` |
 | `tests/app_frame_realization_native.rs` | `5737eaf55cd499bed8def0aa544c44977edfe6dc7f0fea97d90e8bc3d8149a4f` |
 
-Fresh complete startup coverage: AGENTS 1–1504, PRE-FLIGHT 1–207, ENGINEERING 1–284, PROJECT-ENTRY 1–758, HAL-002 1–637, HAL-002A 1–225. HAL-355 1–2043 and HAL-309 1–472 were read completely; other authorities were read at the exact scope/definition/lifecycle/invariant/status sections cited in this draft. Grip semantic inspection qualified actual content descriptors, Context3D members/registration, Viewport3D preparation and its indexed production caller. No API is invented from a filename or example.
+The source review qualified actual content descriptors, Context3D members/registration, Viewport3D preparation and its indexed production caller against HAL-355, HAL-309 and the owner clauses cited in this draft. No API is inferred from a filename or example.
 
 ## 16. Historical original R-series filename and declared-status inventory
 
@@ -428,24 +426,23 @@ Historical task-time status — 2026-10-31, HAL-R023-R026-CURRENT-R-SERIES-COHER
 
 This preserves the original A–F review and then-OPEN decisions. The subsequent architect decision lock/dual-space correction is §18; the current selected design versus remaining proof/adoption gates are R-024 §§7/8.2/8.4 and this §13.1. Historical claims of missing architectural choices are not a competing current rule.
 
-This is the bounded HAL-R-023-R-024-ADVERSARIAL-CORRECTION-01 task, directed to existing Halcyon Actual. Daedalus independently reviews the correction. JC retains final decisions/veto. This is a proposed-document correction, not acceptance or engineering authority.
+The historical `HAL-R-023-R-024-ADVERSARIAL-CORRECTION-01` record covers the bounded proposed-document correction below. JC retains final decisions/veto. This was not acceptance or engineering authority.
 
-| Current pre-flight field | Source-qualified correction boundary |
+| Historical review field | Source-qualified correction boundary |
 |---|---|
 | Objective | Correct both inactive drafts for supplied decisions A–F without discarding their sound baseline, channel/default or regular-model clauses. |
-| Startup / authority | Full current AGENTS/PRE-FLIGHT/ENGINEERING/PROJECT-ENTRY/002/002A/309 and both original drafts read; exact affected HAL-355 §§8–17 and HAL-357/263A/266A/295A/354 owner clauses/source requalified. |
+| Source qualification | Both original drafts and the affected HAL-355 §§8–17 and HAL-357/263A/266A/295A/354 owner clauses/source were requalified. |
 | Status / authority change | Both Draft / Proposed / INACTIVE / NOT BINDING; NONE effective. Neither implementation-ready nor runtime-admitted. |
 | Target / beforeimages | Halcyon 0.227.18-beta, master HEAD `312e25c7a6a6d923ff4db26a311cff32fdb717a4`; original R-023 SHA `00ca077084293f59c793f86560709dd57a8d9d558535fbe2193cf36b2792a6f5` (397 lines/58922 bytes), R-024 SHA `23a7f11e4c3dfd750d67406c6df2283a7f1eed79a93797c2602466b2966bb4f2` (424 lines/68540 bytes). |
 | Owned files | Only this R-023 and `SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md`; the original R-024 was already untracked. |
 | Invariants | Permanent owners/phases/identities; complete immutable source/resource/front association; finite evaluation/resources; exact linear/alpha seam; 2D absence and stage truth. |
-| Forbidden | Parent/code/assets/Vera edits, new ABI/coefficients, importer/global state/second renderer, self-adoption, runtime proof and R-025+ successor work. |
+| Forbidden | Parent/code/assets/consumer edits, new ABI/coefficients, importer/global state/second renderer, self-adoption, runtime proof and R-025+ successor work. |
 | Reuse | Existing typed geometry/normal/UV, leases, Naga, flat snapshot/model, offscreen preparation/publication and Image owners only. |
-| External boundary | Vera asset/surface/AABB findings are explicitly supervisor-supplied, not new consumer inspection or physical/native proof; Khronos is reference only. |
+| External boundary | External-consumer asset/surface/AABB findings are explicitly supervisor-supplied, not new consumer inspection or physical/native proof; Khronos is reference only. |
 | Proof owner | Documentary changed-clause/dependency review and full readback; future C0–C7 and R-024 D0–D9 remain unexecuted. |
 | Verification | Existing Grip read/hash/status commands, full continuation coverage and before/after protected hashes. No Cargo/build/test/native job. |
 | Completeness | Six corrections, explicit unresolved blocks/owners and complete corrected documents; no guessed mathematical solution or callable API. |
 | SemVer / release | N/A; manifest, changelog and runtime unchanged. |
-| Git / external effects | No staging, commit, rewrite, push, deletion, download or cross-project mutation; only authorized recipient reporting. |
 | Out of scope | All runtime/parent authority, asset generation, other current work and future feature drafting. |
 
 Halcyon-specific pre-flight: rendering proposal only; no widget policy, interaction or demo changes. Constitution and all HAL-355/263A/266A/295A FORBIDs remain intact. Existing specialized 3D owners are reused; no generic bus or duplicate renderer is admitted. The mandatory runtime-bug/UI/example branches do not trigger for this documentary correction.
@@ -458,23 +455,22 @@ Disposition: documentary correction delivered for independent review; every §13
 
 HAL-R024-ARCH-DECISIONS-LOCK-01 is completed with the architect's HAL-R024-D3-D5-DUAL-SPACE-CERTIFICATE-CORRECTION-02 replacing ONLY the false D3/D5 world-space premise and its D7 varying/stage dependency. All other D1–D10 choices remain selected as supplied. JC retains final authority/veto.
 
-| Required task pre-flight field | Current source-qualified boundary |
+| Historical review field | Current source-qualified boundary |
 |---|---|
 | Objective | Concretize the selected named realtime material/numerical/producer/typed-ABI design and corrected local-frame-first ideal proof in the two inactive drafts only. |
-| Mandatory startup/authority | Full current AGENTS/PRE-FLIGHT/ENGINEERING/PROJECT-ENTRY/002/002A/309 and R-023/R-024 fetched without omission and re-read/compared to identical current bytes; affected355/263A/266A/295A/354/357 owners and real source seams requalified. |
+| Source qualification | R-023/R-024 were compared against identical current bytes; affected HAL355/263A/266A/295A/354/357 owners and real source seams were requalified. |
 | Governing authority/status | Supreme002/002A; named HAL parents binding. Drafts remain Draft / Proposed / INACTIVE / NOT BINDING, not implementation-ready. |
 | Authority change | NONE effective; no parent/Constitution adoption, source or implementation authorization. |
 | Target/beforeimages | Halcyon0.227.18-beta, master312e25c7a6a6d923ff4db26a311cff32fdb717a4; R-023 SHA32fca8ebf6aaed25f220244fba54c0c6854374a1b6249d20e123f597efde08e5 (448lines/71270bytes), R-024 SHAd94296f49eb4fcb220d54bddcba2edbd1c242d0fa73f10083c068b5c35902904 (460lines/79186bytes), exact matches. |
 | Owned files | Only existing R-024 and directly dependent R-023 paragraphs. Pre-existing tracked R-023 modification and untracked R-024 preserved, no staged files. |
 | Named invariants | Existing role/color/basis/response/lease/front/absence/proof pairs; baseline ABI, typed complete provenance, linear premultiplied Image, finite resources and phase/sovereignty. |
-| Forbidden | Source/asset/Vera/parent changes, legacy ABI/stage change, new GPU runtime/importer/global, hidden numerical repair, f32/native claim from ideal math, self-adoption or R-025 successor. |
+| Forbidden | Source/asset/consumer/parent changes, legacy ABI/stage change, new GPU runtime/importer/global, hidden numerical repair, f32/native claim from ideal math, self-adoption or R-025 successor. |
 | Reuse | Existing Device/Queue/context leases/snapshot/model/target/offscreen publication. Only a separate inactive proposed PBR family/interface is selected. |
 | Dependencies | Producer MikkTSpace execution, exact HAL parent adoption/integration, actual f32/Naga/Device proof, R-025/R-026 light transport and R-027 output remain separate. Khronos/Filament/WGSL/wgpu are reference only. |
 | Test owner | Future geometry/context/appearance/raster/backend/viewport/internal and external native surfaces; no test/source added or run now. |
 | Verification | Grip ws/read full max-lines1000/hash/state git and protected hash comparison; full proof/ABI consistency review. No Cargo/build/native job. |
 | Complete result | Exact selected D1–D10 with dual-space amendment, mathematical derivation/counterexample oracle, ABI tables and truthful remaining gates; no executor-selected replacement policy. |
 | Version/changelog | N/A, inactive documents only; manifest/runtime unchanged. |
-| Git/external/destructive | No stage/commit/push/rewrite/delete/download or cross-project mutation; task-specific reporting only beyond the two document bytes. |
 | Out of scope | Implementation/API source, parent adoption, future feature drafts, actual asset generator/loader, full glTF optical support and native acceptance. |
 
 Halcyon pre-flight: (1) governing owners/status as above; (2) widget policy N/A, no widget; (3) no interaction; (4) all Constitution/355/263A/266A/295A FORBIDs preserved; (5) live fixed geometry, Naga, ObjectBlock and target/front seams inspected; (6) no second renderer/generic bus or hidden ownership; (7) no demo/example change.

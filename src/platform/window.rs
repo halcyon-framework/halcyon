@@ -914,7 +914,9 @@ pub fn create_event_loop() -> EventLoop<()> {
 }
 
 fn event_loop_builder() -> winit::event_loop::EventLoopBuilder<()> {
-    let mut builder = EventLoop::<()>::with_user_event();
+    let builder = EventLoop::<()>::with_user_event();
+    #[cfg(target_os = "windows")]
+    let mut builder = builder;
     #[cfg(target_os = "windows")]
     {
         use winit::platform::windows::EventLoopBuilderExtWindows;

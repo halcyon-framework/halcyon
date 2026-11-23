@@ -2,7 +2,7 @@
 
 ### *Integer Truncation of Logical Viewport Dimensions Causes Sub-Pixel Position Drift*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Post-Mortem + Permanent Rule
 **Severity:** P0 — Caused 3+ months of visible jitter in ALL widgets at non-integer DPI
 **Applies to:** Renderer projection matrix construction

@@ -239,6 +239,45 @@ Rules:
 - SPEC status is reported exactly as declared, never upgraded or
   paraphrased.
 
+## 7.1 Public framework scope
+
+Public framework documentation must explain Halcyon's behavior without requiring
+knowledge of a private application, development conversation or execution task.
+
+- Express consumer-driven requirements through the actual framework mechanism,
+  ownership boundary and observable behavior. Applications retain their domain
+  catalogs, business rules, visual choices and deployment policy.
+- Preserve exact public type, method and variant names. Explain an unfamiliar
+  identifier in descriptive prose; editorial cleanup does not rename an API.
+- Keep normative contracts self-contained in their owning SPECs. When an adopted
+  amendment is incorporated from a separate packet, integrate its complete accepted
+  scope and reconcile references before retiring that packet from the public tree.
+  Preserve later amendments, status boundaries and the original acceptance record.
+- Public RFC proposals and decision rationale belong in the separate
+  `halcyon-framework/rfcs` repository. The framework source repository keeps
+  the complete effective contracts in `docs/specs/`; it does not maintain a
+  competing `docs/proposals/` layer.
+- Each RFC states its problem, scope, rationale, status and governing SPEC
+  relationships. RFC discussion and acceptance do not establish implementation
+  or conformance. Adoption integrates the complete accepted scope into the
+  owning SPEC, with explicit supersession and a reference to the decision.
+  No external RFC is required to recover a current contract's normative meaning.
+  Existing SPEC identifiers and their declared status remain intact.
+- Issues remain the intake for reports, questions and proposals. The maintainer
+  owns RFC text and final decisions; this structure does not open external
+  implementation pull requests or create a delivery commitment.
+- Superseded draft packets, executor tasks, conversation routing, workstation
+  paths, private receipt inventories and application-specific acceptance plans
+  are development records. Preserve required provenance separately and exclude
+  those originals from the clean public source snapshot.
+- A public contract must not depend on a private sibling repository or an
+  unpublished task for its normative meaning. Describe the necessary framework
+  requirement locally and link to publicly available specifications where relevant.
+- Preserve the exact identity, inputs, result and limitations of regression and
+  conformance evidence. Removing a consumer name must not turn one historical
+  run into a general success claim, replace a required original fixture with an
+  arbitrary example, or present unavailable evidence as reproducible public proof.
+
 ---
 
 # 8. Revision Discipline
@@ -473,3 +512,11 @@ Updated §12 to name `AGENTS.md` as the sole implementing-agent operating author
 Classified the current Work Doctrine files outside the guide classes, removed
 deleted role-file references, and aligned documentation ownership with the live
 `AGENTS.md` / `PRE-FLIGHT.md` / `PROJECT-ENTRY.md` chain.
+
+
+**2026-11-23 — Public framework scope.**
+Added §7.1 under the maintainer's documentation-cleanup mandate. Public contracts
+must explain framework behavior independently of private consumers and execution
+history. Exact API names, adopted requirements, original conformance obligations
+and qualified evidence remain preserved. Historical packet retirement requires
+complete integration of any incorporated normative scope.

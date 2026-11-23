@@ -888,7 +888,7 @@ static NEXT_PREPARATION_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
 fn allocate_preparation_identity() -> Result<u64, NavigationRootFocusBindingError> {
     NEXT_PREPARATION_IDENTITY
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         })
         .map_err(|_| NavigationRootFocusBindingError::Exhausted)
@@ -3450,7 +3450,7 @@ static NEXT_ROUTER_PREPARATION_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
 fn allocate_router_preparation_identity() -> Result<u64, NavigationDomainRouterError> {
     NEXT_ROUTER_PREPARATION_IDENTITY
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current.checked_add(1)
         })
         .map_err(|_| NavigationDomainRouterError::Exhausted)

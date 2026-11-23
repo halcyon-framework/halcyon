@@ -25,6 +25,7 @@ pub(super) struct PresentationRuntime {
 }
 
 impl PresentationRuntime {
+    #[cfg(test)]
     pub(super) fn inspect(&self) -> Vec<PresentationInspection> {
         let mut values = self.coordinator.inspect();
         for value in &mut values {

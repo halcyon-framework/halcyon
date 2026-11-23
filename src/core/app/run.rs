@@ -817,7 +817,9 @@ impl App {
                             }
                         }
                         required_text_faults.emit_diagnostics();
-                        if let Some(mut recorder) = waiting.attempt.recorder {
+                        if let Some(recorder) = waiting.attempt.recorder {
+                            #[cfg(feature = "test-harness")]
+                            let mut recorder = recorder;
                             #[cfg(feature = "test-harness")]
                             recorder.observe_submitted_hud_for_test_harness(&renderer);
                             if let Some(observer) = app_root.context.frame_realization_observer() {

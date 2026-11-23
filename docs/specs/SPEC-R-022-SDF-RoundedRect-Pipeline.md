@@ -2,7 +2,7 @@
 
 ### *Analytical Distance Field Rendering for Rounded Rects and Borders*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft
 **Depends on:** SPEC-R-021 (RoundedRect Pipeline Contract),
 SPEC-R-013-v2 (Shadow Pipeline — reference pattern),

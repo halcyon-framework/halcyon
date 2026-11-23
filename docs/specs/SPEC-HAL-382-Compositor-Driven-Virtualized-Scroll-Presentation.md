@@ -4,7 +4,7 @@
 
 JC commissioned this design record and the first internal reuse slice. Halcyon
 owns scrolling, input projection, realization, retained scenes, and compositor
-execution. Daedalus owns independent architectural review. Any new runtime
+execution. The delegated technical reviewer owns independent architectural review. Any new runtime
 authority requires separate JC adoption. Consumers supply their existing data and
 widgets through the owning APIs.
 
@@ -148,7 +148,7 @@ Independent composition additionally requires GPU compile/readback equivalence,
 native motion and input observations, exact resource and target qualification,
 and proof under source replacement, interaction pins, superseded work, and
 coverage loss. No performance or native acceptance follows from a scene-only
-test. Daedalus review and JC adoption precede any use of the proposed handoff.
+test. independent technical review and JC adoption precede any use of the proposed handoff.
 
 ### First-slice evidence
 

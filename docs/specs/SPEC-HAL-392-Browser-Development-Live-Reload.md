@@ -7,7 +7,7 @@
 
 Keep one local development server and one open browser tab alive while Halcyon or a Rust/WASM consumer changes. Build only when the developer types `build` and presses Enter in the foreground session terminal. Reload the browser **only after a complete successful generation**. The current page remains usable during compilation or failure.
 
-First implementation target: the ordinary `wasm32-unknown-unknown` WebGPU application path already exercised by `examples/web_local_probe` and external application landing. This is a development convenience, not a product runtime feature.
+The implementation target is the ordinary `wasm32-unknown-unknown` WebGPU application path exercised by `examples/web_local_probe` and a separate Rust/WASM consumer application. This is a development convenience, not a product runtime feature.
 
 ## 2. V1 contract
 
@@ -24,7 +24,7 @@ First implementation target: the ordinary `wasm32-unknown-unknown` WebGPU applic
 
 - This is a **development tool** around the existing build and WebGPU runtime, not a second renderer, a new Halcyon widget, a replacement resource manager or a new event-routing authority.
 - A source change alone is not a successful generation. Build success alone is not evidence that the new page presented real GPU pixels. Never claim visual acceptance without an actual browser observation.
-- The page reload creates a **new application instance**: volatile state such as the external application Email draft resets by default. V1 adds no persistence or hidden state handoff. Existing product semantics remain unchanged.
+- The page reload creates a **new application instance**: volatile state such as an unsent form draft resets by default. V1 adds no persistence or hidden state handoff. Existing application semantics remain unchanged.
 - Existing HAL-012 runtime appearance replacement remains a separate capability; this spec does not reinterpret it as a file-watcher or CSS-like authoring system.
 - The watcher never changes the source, manifests, lockfile or application configuration as a side effect of rebuilding.
 - The dev server must not seize or kill a foreign listener. Source/asset writes and build outputs must not cause a rebuild loop.
@@ -46,8 +46,8 @@ True in-place WASM/module replacement without page reload is **not** V1. It may 
 
 ## 6. Implemented V1
 
-`scripts/web_dev.py` reads `build` from the foreground session terminal and serializes that request through the installed Grip build supervisor and matching wasm-bindgen. Native kqueue notifications track source invalidation. The probe and external application configurations share the same generation protocol. See `examples/web_local_probe/README.md` for runnable local commands.
+`scripts/web_dev.py` reads `build` from the foreground session terminal and serializes that request through the installed Grip build supervisor and matching wasm-bindgen. Native kqueue notifications track source invalidation. The example and consumer configurations share the same generation protocol. See `examples/web_local_probe/README.md` for runnable local commands.
 
-The original save-triggered V1 Safari run on 2026-11-17 established caption and local HAL dependency reloads, failed-build retention and recovery, coherent old/new generation-qualified HTML/JS/WASM and Ctrl+C cleanup during a build. That run remains historical evidence for the generation protocol. Its original receipts are under `the retained local evidence`. The external application configuration is source-qualified.
+The original save-triggered V1 Safari run on 2026-11-17 established caption and local Halcyon dependency reloads, failed-build retention and recovery, coherent generation-qualified HTML/JS/WASM, and Ctrl+C cleanup during a build. That run remains historical evidence for the generation protocol; it does not establish the later explicit-build interaction.
 
 One foreground probe session on 2026-11-18 verified the explicit-build correction in Safari. Startup and saves left the attempt count idle. Explicit caption and dependency builds reloaded the page. Syntax failure and saving the repair preserved the counter until an explicit recovery published. A superseded attempt preserved that generation, and Ctrl+C during an active compile left the page clickable.

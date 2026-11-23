@@ -533,12 +533,12 @@ Keyboard authority in Halcyon is **explicit, exclusive, and mode-driven**.
 
 ## Scoped physical-input prerequisite — 2026-10-10
 
-**Author:** JC. Daedalus accepts physical key identity separate from logical keys
-and composed text for the SOLACE trainer prerequisite. Implementation is a
-0.211.0-beta source candidate with focused synthetic executor proof recorded in
-PROJECT-ENTRY. Independent source acceptance and native input proof remain
-separate. No additional authority mode, draft adoption, or constitutional
-amendment is made.
+**Author:** JC. The accepted prerequisite distinguishes physical key identity
+from logical keys and composed text for applications that record physical-key
+responses. Implementation is a 0.211.0-beta source candidate with retained focused
+synthetic implementation proof. Independent source acceptance and native input
+proof remain separate. No additional authority mode, draft adoption, or
+constitutional amendment is made.
 
 Native physical identity is retained through Raw, Fusion, and routed Key events;
 unknown identity is explicit, and character/layout substitution is forbidden for
@@ -565,7 +565,7 @@ Navigation/Capture remain the existing two modes; no separate physical mode or
 router is admitted. Dual-side modifier accounting, repeat filtering and existing
 focus/unmount settlement remain required.
 
-**Observable-boundary decision (Daedalus, 2026-10-10; Author JC):** Framework-
+**Observable-boundary decision (2026-10-10; Author JC):** Framework-
 observed hard reservations and declared App consumption interrupt the current
 physical Capture before their reserved operation executes. Native fullscreen
 recognition remains transport data until the existing qualified App drain has
@@ -574,10 +574,10 @@ focus loss and capture loss interrupt pending work. Focus return never re-arms
 Capture. If the OS supplies neither key nor lifecycle observation, no interruption
 or answer is promised. No synthetic response, OS hook, or polling is admitted.
 Reserved/unobserved combinations are exposed as unavailable physical training
-bindings. The 0.211.0-beta candidate has focused synthetic executor proof recorded
-in PROJECT-ENTRY; independent source acceptance and native proof remain separate.
+bindings. The 0.211.0-beta candidate has retained focused synthetic implementation
+proof; independent source acceptance and native proof remain separate.
 
-**Original-key reservation correction (Daedalus, 2026-10-10; Author JC):** A
+**Original-key reservation correction (2026-10-10; Author JC):** A
 selected registered Global Fusion shortcut is retained as private immutable
 normalization evidence on its qualified original Down. Under opted-in physical
 Capture, the shared App owner interrupts and leaves Capture before that Down can
@@ -590,5 +590,5 @@ and Navigation retain their existing original-key and derived-shortcut delivery;
 normalization does not inspect authority mode or widget state. No late
 interruption can repair an already committed one-shot value, and no effectful
 Screen callback is used for reservation prediction. This is the accepted bounded
-correction, with focused executor proof recorded in PROJECT-ENTRY and independent
-source review pending.
+correction, with retained focused implementation proof and independent source
+review pending.

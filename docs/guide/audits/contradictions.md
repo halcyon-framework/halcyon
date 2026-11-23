@@ -100,9 +100,10 @@ replacement reverification.**
 
 ## C9 — Author attribution violations in SPEC headers
 
-`SPEC-HAL-009:3` and `SPEC-HAL-012:2` declare `Author: Daedalus`;
-DAEDALUS.md §Role: "SPEC authorship is attributed to JC, never Daedalus."
-**record-only (SPEC files outside documentation writes).**
+The original audit found internal agent attribution in SPEC headers.
+**Resolved — 2026-11-23:** public header attribution follows HAL-309's rule
+that SPEC authorship belongs to JC. Document status and technical acceptance
+are separate from attribution and remain unchanged.
 
 ## C10 — SPEC-HAL-012 §4 style tables vs live StyleSpec (RESOLVED to divergent 2026-07-24)
 
@@ -148,10 +149,10 @@ paint. **draft-intent + implemented-coarser.**
 
 ## C14 — Stale pointer observed outside scope
 
-`DAEDALUS.md:42` references `docs/SHOWCASE.md`, absent from `docs/`.
-Observed and dropped (out of programme scope); `DAEDALUS.md:41`'s pointer
-to `docs/WIDGET-CATALOG.md` is handled by SPEC-HAL-309 §10.4 at legacy
-retirement.
+The original operational instructions pointed to the absent `docs/SHOWCASE.md`.
+This was recorded outside the original audit's scope. The separate legacy
+`docs/WIDGET-CATALOG.md` pointer belongs to HAL-309's legacy-retirement rules;
+neither historical pointer is a public guide entry point.
 
 ## C15 — SPEC-HAL-088 clip-node authority vs failing guard tests at the pin
 

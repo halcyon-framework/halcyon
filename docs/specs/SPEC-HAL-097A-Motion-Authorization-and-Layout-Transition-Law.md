@@ -12,7 +12,7 @@ otherwise must not exist are retired, not pending approval. The blanket denials
 and imported aesthetic restrictions from
 [HAL-097](SPEC-HAL-097-Motion-and-Micro-Animation-Rules.md) are not universal law.
 
-Fabiana Spaces and other consumers own their artistic expression. Spring, bounce,
+Applications own their artistic expression. Spring, bounce,
 overshoot, rotation, scale and long transitions are not categorically prohibited
 by Halcyon. There is no replacement authorization pipeline, per-animation permit,
 genre test, curve/duration restriction, mode exception or Showcase-only exemption.

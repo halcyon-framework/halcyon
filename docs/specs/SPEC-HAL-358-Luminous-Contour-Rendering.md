@@ -487,7 +487,7 @@ compatible halo modulation or zoned core/inner-aura modulation.
 **FORBID-358-HIDDEN-PACKING:** Shader behavior must not depend on undocumented
 float bits, negative sentinels, NaNs, padding, or color-channel overloading.
 
-**FORBID-358-SCOPE-SMUGGLING:** This unit must not add Eidos types, temporal
+**FORBID-358-SCOPE-SMUGGLING:** This unit must not add application-specific types, temporal
 models, path authoring, selection, hit testing, interaction, 3D emission,
 labels, global bloom, or arbitrary effects.
 
@@ -560,7 +560,7 @@ radius, and front-emphasis calibration. A green test cannot prove taste.
 
 This SPEC does not authorize:
 
-- reveal/progress/timeline state or Eidos-specific concepts;
+- reveal/progress/timeline state or application-specific concepts;
 - full-screen bloom, HDR, offscreen blur, or post-processing;
 - arbitrary path effects, Bezier stroking, SVG, or a generic vector framework;
 - topological path union or de-duplication of explicit retraces and
@@ -570,7 +570,7 @@ This SPEC does not authorize:
 - consumer-writable GPU buffers or a persistent contour resource API; or
 - inference of topology, closure, semantics, or front locations.
 
-## 12. Scoped opt-in contour-front opacity response - JC top-navigation material instruction 2026-11-12
+## 12. Scoped contour-front opacity response (2026-11-12)
 
 **Status:** Adopted / Binding for this additive, backward-compatible contour-material extension. JC authorized the scoped extension to the existing GPU primitive while retaining final visual acceptance. This adoption does not activate HAL-384 or change ordinary Button, theme or focus semantics.
 
@@ -582,7 +582,7 @@ This SPEC does not authorize:
 
 **INV-358-SINGLE-PASS-ALPHA-RESPONSE:** In the existing zoned contour fragment path, calculate the existing bounded `front_gain` from the already admitted, arc-length-sampled contour fronts. Define `source_alpha = input.color.a` and `effective_source_alpha = source_alpha + (1 - source_alpha) * front_opacity_boost * front_gain`. For the same existing core and aura coverage, replace the zoned branch's constant `source_alpha` multiplier by `effective_source_alpha` for core_alpha and aura_alpha, retaining the existing core RGB lift and source-hue aura, premultiplied-linear RGBA output and one analytic candidate-quad pass. Bounds [0,1] on all inputs imply effective_source_alpha in [source_alpha,1]. All front distances/half-extents remain consumed strictly through existing HAL-358 knot resolution. The compatible single-zone constructor path stays byte-equivalent when boost=0; older zoned materials with boost=0 MUST likewise render with unchanged alpha, RGB and coverage. The shader's `zoned` branch predicate includes positive front_opacity_boost for valid opacity-only contours and remains false for all old zero-zoned values.
 
-**FORBID-358-ALPHA-OVERLAY:** No second border/stroke/draw, independently blended highlight, thicker core, static bottom underline, new texture, offscreen glow, temporal behavior, extra persistent resource, arbitrary BRDF graph, direct consumer shader handle or override of the existing normal focus and clip policy. This change does not authorize independent per-front hue, physically accurate metal response or fake PBR claims. The product supplies both front coordinates and boost only inside its own selected Header nav paint.
+**FORBID-358-ALPHA-OVERLAY:** No second border/stroke/draw, independently blended highlight, thicker core, static bottom underline, new texture, offscreen glow, temporal behavior, extra persistent resource, arbitrary BRDF graph, direct consumer shader handle or override of the existing normal focus and clip policy. This change does not authorize independent per-front hue, physically accurate metal response or fake PBR claims. The consuming application supplies both front coordinates and boost within its own selected navigation-control paint.
 
 **Reference fixture and verification:** Use the original 29-point rounded contour on the 68×32 selected navigation control, with an authored source hue and bottom-center arc-front placement. The reflective-lip fixture MUST use low base core alpha plus positive boost concentrated at that front; without this explicit selection all other contours remain visually identical. Verify input validation and unchanged old constructors, exact `ShapeVertex.params3.w` data and shader reads, finite premultiplied-alpha bounds (including source alpha 0 and 1 and overlapping fronts), identity, strict Z, ordinary Line/Polyline invariance, and native 1×/2× where physically available. A focused native example or the original consuming application establishes the visual result. Final aesthetic approval remains separate from numerical and structural proof.
 

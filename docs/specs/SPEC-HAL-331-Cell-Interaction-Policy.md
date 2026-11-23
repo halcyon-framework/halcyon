@@ -2,7 +2,7 @@
 
 ### *Per-Cell Mount-Strategy and Display-Mode Capability Knobs for PropertyEditor, with Universal Click-Routing Precedence Under Capture*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft
 **Extends:** SPEC-HAL-260A §11 (PropertyEditorPolicy)
 **Depends on:**

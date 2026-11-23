@@ -2,7 +2,7 @@
 
 **Status:** Proposed / inactive — non-binding, 2026-10-16.
 **Review recommendation:** No reopening; do not adopt or activate this proposal.
-**Author:** JC (direct assignment); Daedalus owns the superseding disposition.
+**Author:** JC (direct assignment); the delegated technical reviewer owns the superseding disposition.
 
 The subsequent governing-owner decision expressly supersedes the earlier
 reopening instruction. HAL-081B INV-P2-007 requires the base surface
@@ -23,4 +23,4 @@ The later withdrawal remains historical; the subsequent review explicitly keeps
 this record Proposed/inactive. No new contract or HAL-081B amendment is proposed
 or activated. HAL-024 records the current owner disposition, verified canonical
 transport seam and the real zero-primary/positive-child/resume proof committed
-in `8784377b31b38f56329b02c6ba48dc54eaf35da3`. Independent review remains with Daedalus.
+in `8784377b31b38f56329b02c6ba48dc54eaf35da3`. Independent review remains with the delegated technical reviewer.

@@ -460,14 +460,17 @@ FORBID-TIMING-HACKS  (2): SPEC-HAL-131A-Scroll-Substrate-and-Input-Arbitration.m
 
 ## 3a. Malformed / Near-Miss Identifier Findings
 
+Paths are relative to the Halcyon repository. Findings retain their original
+generation revision; path normalization is not a new conformance run.
+
 ```text
-the Halcyon checkout
-the Halcyon checkout
-the Halcyon checkout
-the Halcyon checkout
-the Halcyon checkout
-the Halcyon checkout
-the Halcyon checkout
+docs/specs/SPEC-HAL-081B-Multi-Surface-Compositor.md:41:INV-RT-00x
+docs/specs/SPEC-HAL-114-List-and-ListItem-Selection-Model.md:219:INV-K1a
+docs/specs/SPEC-HAL-114-List-and-ListItem-Selection-Model.md:228:INV-K1b
+docs/specs/SPEC-HAL-114-List-and-ListItem-Selection-Model.md:243:INV-K1c
+docs/specs/SPEC-HAL-114-List-and-ListItem-Selection-Model.md:264:INV-K2a
+docs/specs/SPEC-HAL-116-Tree-and-TreeItem-Interaction-Model.md:278:INV-S3a
+docs/specs/SPEC-HAL-117-Columnar-Views-Headers-and-Resize-Contract.md:171:INV-H3a
 ```
 
 ## 3b. Files Missing a Status Line / Title

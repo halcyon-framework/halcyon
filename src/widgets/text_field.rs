@@ -5481,7 +5481,7 @@ impl Widget for TextField {
     }
 
     fn needs_animation(&self) -> bool {
-        (self.config.is_enabled && self.caret_animation_demand.unwrap_or(self.focused))
+        self.config.is_enabled && self.caret_animation_demand.unwrap_or(self.focused)
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {

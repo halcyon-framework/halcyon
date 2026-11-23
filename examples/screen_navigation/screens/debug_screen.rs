@@ -1,6 +1,4 @@
-// SPEC-HAL-018 Demo: MainScreen
-//
-// Primary application screen for the navigation demo.
+// Debug screen showing incremental rebuild during navigation.
 
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
@@ -9,59 +7,52 @@ use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::widgets::label::Label;
 
-use super::{DebugScreen, SimpleModal};
-
-/// MainScreen: The primary application screen.
-///
-/// Demonstrates the Screen-based architecture with incremental rebuild.
-pub struct MainScreen {
+/// DebugScreen: A secondary screen demonstrating navigation.
+pub struct DebugScreen {
     placeholder: Label,
     needs_rebuild: bool,
     counter: u32,
 }
 
-impl MainScreen {
+impl DebugScreen {
     pub fn new() -> Self {
         Self {
-            placeholder: Label::new("MainScreen"),
+            placeholder: Label::new("DebugScreen"),
             needs_rebuild: true,
             counter: 0,
         }
     }
 }
 
-impl Default for MainScreen {
+impl Default for DebugScreen {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Screen for MainScreen {
+impl Screen for DebugScreen {
     fn build<'a>(&'a mut self, cx: &mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         #[cfg(debug_assertions)]
-        tracing::debug!("MainScreen::build (counter={})", self.counter);
+        tracing::debug!("DebugScreen::build (counter={})", self.counter);
 
-        // Title label
+        // Title label - green to distinguish from MainScreen
         let title_label = Box::new(
-            Label::new("Halcyon UI Framework")
+            Label::new("Debug Screen")
                 .with_size(32.0)
-                .with_color(Color::from_hex(0x5bc0ff)),
+                .with_color(Color::from_hex(0x00ff88)),
         );
         let root_id = cx.mount_child(title_label);
 
         // Subtitle label
         let subtitle_label = Box::new(
-            Label::new("SPEC-045: Triple-Buffer Scene Streaming")
+            Label::new("Demonstrating navigation and rebuild flags")
                 .with_size(18.0)
-                .with_color(Color::from_hex(0xff4d4f)),
+                .with_color(Color::from_hex(0xffaa00)),
         );
         let subtitle_id = cx.tree.add_child(root_id, subtitle_label, None, 1);
 
         // Info label with counter
-        let info_text = format!(
-            "UI thread separated from platform thread (enter count: {})",
-            self.counter
-        );
+        let info_text = format!("DebugScreen enter count: {}", self.counter);
         let info_label = Box::new(
             Label::new(&info_text)
                 .with_size(14.0)
@@ -69,9 +60,9 @@ impl Screen for MainScreen {
         );
         let info_id = cx.tree.add_child(root_id, info_label, None, 2);
 
-        // Help label showing navigation keybindings
+        // Help label
         let help_label = Box::new(
-            Label::new("Press D for DebugScreen, M for Modal")
+            Label::new("Press Backspace or Esc to go back")
                 .with_size(12.0)
                 .with_color(Color::from_hex(0x888888)),
         );
@@ -79,13 +70,13 @@ impl Screen for MainScreen {
 
         // Position widgets
         cx.tree
-            .set_rect(root_id, RectF::new(100.0, 100.0, 800.0, 400.0));
+            .set_rect(root_id, RectF::new(100.0, 150.0, 800.0, 400.0));
         cx.tree
             .set_rect(subtitle_id, RectF::new(0.0, 50.0, 800.0, 30.0));
         cx.tree
             .set_rect(info_id, RectF::new(0.0, 90.0, 800.0, 20.0));
         cx.tree
-            .set_rect(help_id, RectF::new(0.0, 120.0, 800.0, 20.0));
+            .set_rect(help_id, RectF::new(0.0, 130.0, 800.0, 20.0));
 
         &mut self.placeholder
     }
@@ -95,29 +86,22 @@ impl Screen for MainScreen {
         self.needs_rebuild = true;
 
         #[cfg(debug_assertions)]
-        tracing::debug!("MainScreen::on_enter (counter now {})", self.counter);
+        tracing::debug!("DebugScreen::on_enter (counter now {})", self.counter);
     }
 
     fn on_leave(&mut self, _cx: &mut ScreenContext<'_>) {
         #[cfg(debug_assertions)]
-        tracing::debug!("MainScreen::on_leave");
+        tracing::debug!("DebugScreen::on_leave");
     }
 
     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
         if let FusedInputEvent::KeyDown { key_code, .. } = event {
             match key_code {
-                KeyCode::Character('d') | KeyCode::Character('D') => {
+                KeyCode::Backspace | KeyCode::Escape => {
                     #[cfg(debug_assertions)]
-                    tracing::debug!("MainScreen: pushing DebugScreen");
+                    tracing::debug!("DebugScreen: back navigation triggered");
 
-                    cx.nav_push_screen(Box::new(DebugScreen::new()));
-                    return true;
-                }
-                KeyCode::Character('m') | KeyCode::Character('M') => {
-                    #[cfg(debug_assertions)]
-                    tracing::debug!("MainScreen: opening SimpleModal");
-
-                    cx.nav_open_modal(Box::new(SimpleModal::new()));
+                    cx.nav_pop_screen();
                     return true;
                 }
                 _ => {}

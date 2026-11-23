@@ -2,7 +2,7 @@
 
 ### *Versatile, substrate-layer row expansion with widget-subtree content*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Active
 **Supersedes:** SPEC-HAL-312A §4–§8 (expansion state, policy, height propagation, activation, cell-painter detail rendering)
 **Depends on:**

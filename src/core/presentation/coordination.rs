@@ -13,7 +13,7 @@ static NEXT_PRESENTATION_VALUE_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn next_value_id() -> Result<u64, PresentationFailure> {
     NEXT_PRESENTATION_VALUE_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .map_err(|_| PresentationFailure::RefusedBudget)
 }
 
@@ -72,6 +72,7 @@ pub(crate) struct UpdatePublication {
 
 /// On-demand detached inspection. It contains identities and values only;
 /// querying it retains no source, resource lease, widget or Timeline handle.
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct PresentationInspection {
     pub ticket: PresentationTicket,
@@ -103,6 +104,7 @@ pub(crate) struct PresentationInspection {
 }
 
 impl PresentationCoordinator {
+    #[cfg(test)]
     pub(crate) fn inspect(&self) -> Vec<PresentationInspection> {
         self.groups
             .iter()

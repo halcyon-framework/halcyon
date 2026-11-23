@@ -3,23 +3,23 @@
 - Objective: propose one bounded shared ordinary-activation timing contract for JC's normative decision; no implementation or adoption.
 - Mandatory startup and authority entry chain completed: retain the completed full Work Doctrine/PROJECT-ENTRY/Constitution/002A reading; live hashes and current owners rebound at the source revision below. Full originals 111/112/122/176/222/223/328 remain current. Adopted HAL-309 was read fully for this documentation unit. No separate accepted-authority index exists.
 - Governing authority and status: supreme HAL-002; permanent HAL-002A;111/112/122 Design—Approved;176 Design/Binding;222/223/328 Binding;333 BindingRev4;309 Adopted. This document is Draft only.
-- Authority change, if any: none. Daedalus authorized this proposal; only JC may accept its normative scope/qualifications. Existing approved/binding files remain untouched.
-- Target layer and existing state verified: master at 13af31cc253812316fca9c75974d69d5517d0edf, package halcyon 0.218.3-beta; initially empty index/clean tracked tree, preserved untracked .codex/config.toml. The prior engineering unit is committed; no concurrent writer/Cargo.
+- Authority change, if any: none. Preparation of this proposal was authorized; only JC may accept its normative scope/qualifications. Existing approved/binding files remain untouched.
+- Target layer and existing state verified: source baseline 13af31cc253812316fca9c75974d69d5517d0edf, package halcyon 0.218.3-beta.
 - Owned mechanisms and files: only this new SPEC-HAL-369 Markdown proposal, including its decision register. Existing App/input/control/menu/identity owners are evidence and proposed future consumers, not edit scope.
 - Named invariants: INV-OAT-SCOPE/POLICY/ORIGIN/ONCE/CANCEL/AUTHORITY/READINESS below, subordinate to HAL-002/002A.
 - Forbidden behavior: runtime/API/accepted-SPEC/Constitution edits, status promotion, new task/branch/worktree/writer, GUI/Computer Use, stage/commit/push/history changes, or product configuration claims.
 - Existing mechanisms inspected and reuse decision: current App/domain deferred requests, qualified Fusion pointer lineage, EventRouter/capture/removal, Button and Checkbox callback/binding paths, MenuSurface/Action dispatch. Extend these owners after acceptance; no second router/scheduler or product input workaround.
 - Relevant external or dependent boundaries: application preference/persistence belongs to the consumer; native menu tracking and absent native contact identity remain qualified in §7. No product-specific control or event policy is introduced.
 - Test ownership and placement: no tests added/run in this proposal-only unit. Future minimal causal proof belongs to existing input/control/menu owners; §10 defines observable criteria, not test scaffolding or an execution task.
-- Exact runnable verification commands and expected proof: native git diff --no-index --check -- NUL docs/specs/SPEC-HAL-369-Application-Selected-Ordinary-Activation-Timing.md; git diff --check; git status --short --untracked-files=all from this checkout. Inspect the entire new file and source hashes. Expect git diff --check to exit0; the no-index check may exit1 because the file is new and must print no whitespace errors. Only this proposal plus unchanged .codex must be untracked, with no tracked/index change. No Cargo/GUI verification is relevant to a nonexecuting Draft.
+- Exact runnable verification commands and expected proof: native git diff --no-index --check -- NUL docs/specs/SPEC-HAL-369-Application-Selected-Ordinary-Activation-Timing.md; git diff --check; git status --short --untracked-files=all from this checkout. Inspect the entire new file and source hashes. Expect git diff --check to exit0; the no-index check may exit1 because the file is new and must print no whitespace errors. Only this proposal may be newly present; unrelated files and existing tracked/index state must remain unchanged. No Cargo/GUI verification is relevant to a nonexecuting Draft.
 - Output or artifact completeness boundary: one reviewable inactive Draft, exact clause-disposition table, explicit JC decision register, content hash and owner report. STOP before adoption/implementation.
 - SemVer and changelog impact: N/A; this inactive documentation proposal changes no release-bearing behavior/API/dependency. Keep manifest/lock/changelog bytes unchanged.
-- Git, history-rewrite, destructive, and external effects: no stage/commit/push or destructive action. Report to the explicitly authorized Daedalus recipient; delivery is not normative acceptance.
+- Git, history-rewrite, destructive, and external effects: no stage/commit/push or destructive action. Delivery for architectural review is not normative acceptance.
 - Out of scope: optical styling, generic gesture rewrites, editors/spinner repeat, product settings UI/persistence, native touch/NSMenu transport implementation, unrelated contract reconciliation.
 
 # SPEC-HAL-369: Application-Selected Ordinary Activation Timing
 
-**Author:** JC (requested outcome); prepared by Codex for Daedalus/JC review.
+**Author:** JC (requested outcome); prepared by Codex for architectural review under JC's ownership.
 **Status:** Draft / Proposed — INACTIVE, NOT ACCEPTED, NOT BINDING.
 **Date:** 2026-10-19.
 **Source revision:** 13af31cc253812316fca9c75974d69d5517d0edf.
@@ -176,7 +176,7 @@ These criteria are not a request for a new test framework or a full-suite run. S
 
 ## 11. JC owner-decision register
 
-All entries are pending JC; Daedalus's proposal authorization accepted none of them.
+All entries are pending JC; proposal preparation authorization accepted none of them.
 
 | Decision | Recommended disposition and reason |
 | --- | --- |
@@ -185,7 +185,7 @@ All entries are pending JC; Daedalus's proposal authorization accepted none of t
 | JC-03 — initial target scope | Admit the framework-rendered mouse/touchpad and keyboard scope in §7; explicitly withhold native-contact and AppKit timing parity until its real transport is included/proven. If JC requires either now, enlarge the subsequent implementation unit explicitly; do not silently lower that requirement or ship a fake switch. |
 | JC-04 — keyboard cycle matching | Adopt first-admitted-key ownership until matching terminal settlement, no rearm from other activation keys/repeat, plus replacement/cancellation rules in §§4–6. This closes ambiguous Up/current-focus completion while preserving independent pointer/keyboard channels. |
 
-API names, file layout and implementation algorithms are not JC policy choices in this register; Codex owns that engineering after normative acceptance and a closed implementation unit. Application configuration/persistence remains a separate consumer unit after real capability exists.
+API names, file layout and implementation algorithms are not JC policy choices in this register; the implementation owner performs that engineering after normative acceptance and a closed implementation unit. Application configuration/persistence remains a separate consumer unit after real capability exists.
 
 ## 12. Source evidence at the pinned revision
 

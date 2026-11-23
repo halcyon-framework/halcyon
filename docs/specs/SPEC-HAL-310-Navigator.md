@@ -2,7 +2,7 @@
 
 ### *Configurable Data Browser with View Modes and Hierarchical Navigation*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (v3)
 **Depends on:** SPEC-HAL-002 (Constitution), SPEC-HAL-188 (DataSource),
 SPEC-HAL-086 (ScrollArea), SPEC-HAL-135 (Selection),

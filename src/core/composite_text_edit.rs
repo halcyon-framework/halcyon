@@ -980,7 +980,7 @@ impl WidgetTree {
             let targets = self
                 .node_mut(owner_node)
                 .and_then(|node| node.widget.composite_choice_owner_mut())
-                .map(|source| source.mounted_composite_choice_targets())
+                .map(|mut source| source.owner_mut().mounted_composite_choice_targets())
                 .unwrap_or_default();
             let mounts = targets
                 .into_iter()
@@ -1005,7 +1005,9 @@ impl WidgetTree {
                 .unwrap()
                 .widget
                 .composite_choice_owner_mut()
-                .map(|source| source.collect_composite_choice_work(manifest, &mounts))
+                .map(|mut source| {
+                    source.owner_mut().collect_composite_choice_work(manifest, &mounts)
+                })
                 .unwrap_or_default();
             // The source Widget/provider borrow has ended. Each work item is an
             // owned value and each structural/data operation requalifies owner.
@@ -1095,11 +1097,11 @@ impl WidgetTree {
                 if self.concrete_mount(owner).as_ref() != Some(&mount) {
                     break;
                 }
-                if let Some(source) = self
+                if let Some(mut source) = self
                     .node_mut(owner_node)
                     .and_then(|node| node.widget.composite_choice_owner_mut())
                 {
-                    source.settle_composite_choice_work(settlement);
+                    source.owner_mut().settle_composite_choice_work(settlement);
                 }
             }
         }

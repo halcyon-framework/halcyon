@@ -86,7 +86,7 @@ implementation claims; updating this index does not reverify their content.
 | `index.md` | first-class | current | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
 | `getting-started.md` | first-class | current | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` | 2026-11-22 | SPEC-HAL-002/011/018/309/398/400 | First native and Web application with a separate Cargo root |
-| `faq.md` | first-class | current | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309 | Common questions, founder and AI workflow, participation, licensing status, and verification boundaries |
+| `faq.md` | first-class | current | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309 | Common questions, founder and AI workflow, participation, sponsorship, licensing status, and verification boundaries |
 | `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
 | `rendering-and-compositor.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
 | `layout-scrolling-and-geometry.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |

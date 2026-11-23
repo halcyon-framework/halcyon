@@ -1,6 +1,7 @@
 //! Tap the controls to edit or select. Drag from the same controls to scroll.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{EdgeInsets, FlexParams};
 use halcyon::core::widget::Widget;
@@ -19,7 +20,9 @@ fn main() {
 }
 
 pub(crate) fn run_touch_input() {
-    App::new(AppConfig::new("Touch Input").with_size(390.0, 640.0)).run(TouchInput {
+    let mut config = AppConfig::new("Touch Input").with_size(390.0, 640.0);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    App::new(config).run(TouchInput {
         placeholder: Label::new(""),
         rebuild: true,
         tap_count: Rc::new(Cell::new(0)),

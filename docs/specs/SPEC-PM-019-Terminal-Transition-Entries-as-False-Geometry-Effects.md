@@ -1,6 +1,6 @@
 # SPEC-PM-019 — Terminal transition entries as false geometry effects
 
-**Status:** Proposed pathology record; inactive pending Core Architecture / Daedalus acceptance.  
+**Status:** Proposed pathology record; inactive pending Core Architecture / technical acceptance.  
 **Date:** 2026-10-20  
 **Owner:** Core Architecture  
 **Scope:** Existing Timeline → layout-transition bookkeeping → App checkpoint → qualified Absolute-drag boundary.

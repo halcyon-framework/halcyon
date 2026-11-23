@@ -2,9 +2,8 @@
 
 **Author / product owner:** JC
 **Status:** Adopted / Active / Binding [narrow S1 technical contract, 2026-11-05]
-**Original S1 technical decision / independent implementation reviewer:** PRIMARY Daedalus under JC's standing delegated technical authority
-**Implementation:** The original four-stage HAL source handoff is implemented at local revision `443872015d43b7350b51410460e805da0d65b763`. The production cost supplement below has separately required implementation and source tests; neither status admits Fabiana integration or native latency.
-**Executor:** sole Halcyon Actual
+**Technical adoption:** Independent architectural review under the maintainer's delegated technical authority.
+**Implementation:** The original four-stage HAL source handoff is implemented at local revision `443872015d43b7350b51410460e805da0d65b763`. The production cost supplement below has separately required implementation and source tests; neither status admits application integration or native latency.
 **Owner layer:** Existing Context3D qualified PBR source admission; CPU-only producer proof; current resource registry, not a new engine service
 **Parent law:** Halcyon Constitution HAL002/HAL002A; HAL355, HAL357, HAL370, R024, R025, R028 and HAL373 only for the existing CPU custody/wake pattern. No parent amendment, R-series normal math or material/profile acceptance is changed.
 
@@ -12,23 +11,19 @@
 
 ## Pre-Flight
 
-- Objective: remove the measured synchronous source-certification portion of Fabiana native Inspector's final UI selection cost, while preserving the complete original R024 geometry/certification/successor and Context registration law through the SAME HAL independent mathematical verifier.
-- Standing objective: the native user can choose a real HAC/3D asset without a long UI callback, while original full PBR and complete current/compatible previous source remain truthful and live. Separate HAL372 Object Reveal is a finished source/render S2; Fabiana consumer integration is independently underway.
-- Role and delegation: JC retains product and constitutional veto, PRIMARY selects this precise technical owner contract, HAL Actual alone implements current source with exact existing owner reuse, no executor architectural substitutions.
-- Continuation: immediately authorize one narrowly complete S2 HAL source/CPU custody implementation task and independently verify before claiming user-visible performance. Fabiana's existing worker consumer is a later distinct task; do not edit Fabiana from HAL.
-- Mandatory authority: current common Work Doctrine, full consumer AGENTS/PRE-FLIGHT/ENGINEERING/PROJECT-ENTRY, complete HAL002/002A, HAL309, HAL355/357/370, adopted R024 source/certificate clauses, HAL373's already proven producer/CPU/UI separation and actual source implementations.
+- Objective: remove the measured synchronous source-certification portion of the native asset inspector's final UI selection cost, while preserving the complete original R024 geometry/certification/successor and Context registration law through the SAME HAL independent mathematical verifier.
+- Standing objective: the native user can choose a real prepared 3D asset without a long UI callback, while original full PBR and complete current/compatible previous source remain truthful and live. Separate HAL372 Object Reveal is a finished source/render S2; the original consumer integration was a separate work item at this baseline.
 - Governing decision: this S1 extends only HAL Context's geometry CPU verification/admission path, leaving the existing synchronous API byte/semantic compatible. Parent normal and material profile and source certificate requirements remain mandatory.
-- Current source and measured reality: The original Fabiana native consumer recorded attributable one-run N1/N4 source-certification and total UI latency samples. Consumer asset identities and timings are withheld. These samples never supplied a universal performance bound. At the inspected HAL source, material_api.rs:416-515 converts original and render CPU inputs. geometry.rs:1442-1518 try_new_certified allocates and validates the actual source through check_certified_input. pbr.rs:767-850 register_pbr_geometry invokes geometry.rs:1531-1544 validate_certified_registration, repeating the full mathematical check before Context resource registration.
-- Scope and existing owners: src/three_d/{material_api.rs,geometry.rs,pbr.rs,context.rs,mod.rs} and real nearest internal source/test owners only. No change to HDR shaders, R025/R028 GPU math, unrelated HAL372 effects, current R024/R028/HAL370/proposal foreign document edits, Fabiana source, original assets or artifact formats.
+- Historical source baseline and measurements: original native asset selection at Context3D::admit_pbr_geometry measured Barrel N1 19.190ms, chair N1 66.327ms, Sofa N4 19.744ms; total UI 23.074/72.864/25.886ms. These are one-run original attributable native samples, not a universal performance bound. Current material_api.rs:416-515 converts original and render CPU inputs; geometry.rs:1442-1518 try_new_certified allocates/validates all actual source and check_certified_input; pbr.rs:767-850 register_pbr_geometry invokes geometry.rs:1531-1544 validate_certified_registration, repeating the full expensive mathematical check before Context resource registration.
+- Scope and existing owners: src/three_d/{material_api.rs,geometry.rs,pbr.rs,context.rs,mod.rs} and real nearest internal source/test owners only. No change to HDR shaders, R025/R028 GPU math, unrelated HAL372 effects, current R024/R028/HAL370/proposal foreign document edits, application source, original assets or artifact formats.
 - Reuse decision: reuse exact existing g::PbrGeometrySource3D::try_new_certified/check_certified_input/validate_certified_successor, typed PbrGeometryDescriptor3D and Context3D register_controlled_source machinery. HAL373 normal_cpu and HAL372 object_reveal demonstrate CPU-only sealed and caller-worker patterns, but DO NOT give their specialized normal/reveal jobs ownership of geometry.
 - Named invariants: INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED, INV-380-LAST-GOOD.
 - Forbidden: fake source certificate, producer Boolean or hash-as-verifier, math bypass or weakened normal cone/C frame/tangent/UV/Jacobian tests, material alpha repair, invented owner, Context/Device/Queue/GPU lease on CPU worker, moving registry mutation off UI, scanning original vertices or certificate elements on UI, an extra thread/scheduler/clock, sleep/polling, ENV feature gate, unbounded source retention, an arbitrary cache that replaces provenance.
-- External boundaries: Fabiana supplies immutable actual CPU input and existing one CPU worker. HAL independently verifies source and admits its Context resource; no consumer authority becomes HAL semantic state. Existing HAL355 complete fronts stay source-qualified.
-- Test ownership: existing src/tests/three_d_context.rs, three_d_geometry.rs, three_d_snapshot.rs and nearest R024 normal/source tests; native Fabiana original Inspector is a separate consumer proof. No standalone root test invented.
-- Exact verification: Grip verify package halcyon test hal380_ timeout 240, verify package halcyon test hal373_ timeout 240, verify package halcyon test hal372_ timeout 240, verify package halcyon build timeout 240; fresh tests must prove real source math, Context owner and compiler. HAL Actual reports actual outcomes; no preset PASS.
-- Completion: a buildable public CPU-only source preparation/checked successor handoff and short Context final registration with complete old source API retained; source-level tests and proven no UI long loops. Physical Inspector latency cannot be claimed resolved before Fabiana consumer integration and a native timing comparison.
+- External boundaries: The application supplies immutable actual CPU input and existing one CPU worker. HAL independently verifies source and admits its Context resource; no consumer authority becomes HAL semantic state. Existing HAL355 complete fronts stay source-qualified.
+- Test ownership: existing src/tests/three_d_context.rs, three_d_geometry.rs, three_d_snapshot.rs and nearest R024 normal/source tests; the original native asset-inspector fixture is a separate consumer proof. No standalone root test invented.
+- Required verification: the existing `hal380_`, `hal373_` and `hal372_` test filters and the Halcyon package build must prove source mathematics, Context ownership and compilation. Record actual outcomes; this requirement supplies no result.
+- Completion: a buildable public CPU-only source preparation/checked successor handoff and short Context final registration with complete old source API retained; source-level tests and proven no UI long loops. Physical Inspector latency cannot be claimed resolved before the original application integration and a native timing comparison.
 - SemVer: additive public API classified under current Halcyon version/compatibility policy; no guessed version edit or new dependency.
-- Destructive/external effects: NONE; preserve all unrelated current files/dirty source, no external services or installs.
 - Out of scope: HAL372, 3D outline/HUD/text effects, geometry source redesign, importer, manufacturer semantics, general asynchronous Context registry, replacement of HAL373, dynamic asset remeshing.
 
 ## 1. Exact owner problem and decision
@@ -60,20 +55,20 @@ One HAL-owned checked formula, `geometry_cpu.rs::preparation_cost`, factors the 
 - The UI Pending is !Send and owns the actual quota reservation and predecessor lease/revocation. CPU Job and Result are Send+Sync and keep only immutable source Arcs, checked scalars, the inert issuer/Binding and ticket, and cancellation tokens. They MUST NOT hold, directly or transitively, a Context3DCore, Device, Queue, GPU cache, registry reference, controlled lease, lease-bearing data object, Context quota owner or globally published custodian. UI cancellation and final teardown remain nonblocking without join/recv, a polling-only UI scheduler or a hidden global. The inert ContextId and ticket confer no ability to finish admission after final core destruction. A stale Result remains a refusal and cannot reattach, admit or publish under a new Context, source, slot or front. An independently active caller/task CPU budget that accounts for worker buffers surviving final Context destruction MUST retain the relevant charge under its own owner until its last covered worker Arc releases the backing. A CPU maximum argument or cost receipt supplies no such reservation. HAL373 §7 governs normal-certificate shutdown in its separate scope and supplies no evidence of this caller charge. This clarification establishes no process-global CPU high-water after final Context teardown.
 - The original source remains eligible and the old complete source/front remains available when the optional prepared admission fails. For a new selected source, no half geometry handle or partially valid model/Scene can be installed; all existing transactional admission and rollback remain. Device loss, mismatched Context, source revocation, changed same-id bytes, capacity and altered previous generations each produce real typed refusal at the current legal owner.
 - Current source math remains exactly HAL's R024/R028 normal and frame certificate law; the CPU move is a scheduling/admission operation, not source qualification weakening. No extra normal proof or worker-global source registry; HAL373 normal chain is independent.
-- For the selected later Fabiana consumer, let `B` be already charged request-owned source/descriptor/other live baseline bytes, `R` the checked sum of earlier successful HAL prepared additional-retained receipts, and `M` the existing request maximum. Before each preparation, checked `B + R + cost.additional_peak_cpu_bytes() <= M` must hold. Call HAL preparation with `M`, compare its `cpu_cost()` to preflight, then checked-add only `additional_retained_cpu_bytes()` to `R`. Failure/cancellation is not a successful retained debit. After all geometry, the unchanged normal protocol receives checked `M - B - R`. The caller's baseline deduplicates shared source allocations across primitives; HAL's additional terms never charge those allocations again. Counts alone, identical per-primitive remaining quotas, arbitrary quota splits, private-size reimplementation or Debug parsing are not aggregate proofs.
+- For the selected application integration, let `B` be already charged request-owned source/descriptor/other live baseline bytes, `R` the checked sum of earlier successful HAL prepared additional-retained receipts, and `M` the existing request maximum. Before each preparation, checked `B + R + cost.additional_peak_cpu_bytes() <= M` must hold. Call HAL preparation with `M`, compare its `cpu_cost()` to preflight, then checked-add only `additional_retained_cpu_bytes()` to `R`. Failure/cancellation is not a successful retained debit. After all geometry, the unchanged normal protocol receives checked `M - B - R`. The caller's baseline deduplicates shared source allocations across primitives; HAL's additional terms never charge those allocations again. Counts alone, identical per-primitive remaining quotas, arbitrary quota splits, private-size reimplementation or Debug parsing are not aggregate proofs.
 - These scalar receipts do not reserve Context capacity. Begin/finish retain their independent live Context charges and predecessor escrow. Caller-owned input references remain charged by the caller while physically retained. No receipt changes source order, normal work/digest law, total quota, thread ownership or last-good eligibility.
 
 ## 4. Conformance and acceptance [CLOSED S1]
 
 - Differential old synchronous versus new CPU-prepared path on REAL original supported geometry, mapped + absent normal, source tangent provenance, sharp/smooth/C modes, original/render seam expansion, U16/U32/unindexed and changed matching source successor: exact certified frame/source bytes, successor acceptance/rejection and resource identities, no weaker certificate outcome, including known RED invalid originals.
-- A challenging original chair-like high triangle count demonstrates O(1) UI begin/finish with zero source vertex/triangle/certificate iteration; actual full original verification on worker. Explicit worker-thread identity, no Send Context/Device/GPU/lease, pending !Send compile guard, one-use result, reliable cancellation before/during/after. Real causal source tests MUST exercise `None` and `Some` with outstanding Job and Result under both Context lifetimes. While the Context lives, prove that charge and optional predecessor escrow survive Pending retirement through actual worker source and ticket release, with lawful collection afterward. At final destruction of the same core, prove that quota termination and retired escrow drop may precede worker Arc release while the held backings remain valid and stale results cannot reattach, admit or publish. Prove one-use currentness, counter and lease lifetimes, nonblocking UI and independent Queue and last-good custody. Any claimed surviving caller budget requires its own charge-lifetime proof. **Source-level conformance for this final-Context accounting clarification — independently VERIFIED / PASS on 2026-11-08.** PRIMARY Daedalus verified the eight causal cases (`None`/`Some` × `Job`/`Result` × live/final Context) and the foreign FINISH control at `abad4903cf9fe1cae4d65fe55a87f7cbeec7153f`. Independent Grip runs exited 0 for `hal380_` (19/19), `hal373_` (13/13), `hal372_` (19/19), the Halcyon package build, and the targeted `PbrGeometryCpu` compile-fail doctests. Surviving caller/task CPU charge through final Arc release and process-wide CPU high-water remain unproven. [Eight causal cases](../../src/tests/three_d_context.rs#L3332-L3565) · [Foreign FINISH control](../../src/tests/three_d_context.rs#L3567-L3599)
-- Current Context resource/device caps, last-good, old/new concurrent source and correct geometry/snapshot/normal+PBR rendering remain complete; original HAL372/373 paths still compile and test; N1/N4 original-source render and native Fabiana integration are separately qualified. This S1 contract does not declare a production improvement until a same-source measured canonical native comparison and actual physical click observation.
+- A challenging original chair-like high triangle count demonstrates O(1) UI begin/finish with zero source vertex/triangle/certificate iteration; actual full original verification on worker. Explicit worker-thread identity, no Send Context/Device/GPU/lease, pending !Send compile guard, one-use result, reliable cancellation before/during/after. Real causal source tests MUST exercise `None` and `Some` with outstanding Job and Result under both Context lifetimes. While the Context lives, prove that charge and optional predecessor escrow survive Pending retirement through actual worker source and ticket release, with lawful collection afterward. At final destruction of the same core, prove that quota termination and retired escrow drop may precede worker Arc release while the held backings remain valid and stale results cannot reattach, admit or publish. Prove one-use currentness, counter and lease lifetimes, nonblocking UI and independent Queue and last-good custody. Any claimed surviving caller budget requires its own charge-lifetime proof. **Source-level conformance for this final-Context accounting clarification — independently VERIFIED / PASS on 2026-11-08.** Independent review verified the eight causal cases (`None`/`Some` × `Job`/`Result` × live/final Context) and the foreign FINISH control at `abad4903cf9fe1cae4d65fe55a87f7cbeec7153f`. Independent Grip runs exited 0 for `hal380_` (19/19), `hal373_` (13/13), `hal372_` (19/19), the Halcyon package build, and the targeted `PbrGeometryCpu` compile-fail doctests. Surviving caller/task CPU charge through final Arc release and process-wide CPU high-water remain unproven. [Eight causal cases](../../src/tests/three_d_context.rs#L3332-L3565) · [Foreign FINISH control](../../src/tests/three_d_context.rs#L3567-L3599)
+- Current Context resource/device caps, last-good, old/new concurrent source and correct geometry/snapshot/normal+PBR rendering remain complete; original HAL372/373 paths still compile and test; N1/N4 original-source render and the original native application integration are separately qualified. This S1 contract does not declare a production improvement until a same-source measured canonical native comparison and actual physical click observation.
 - Named assertions required: INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED, INV-380-LAST-GOOD. Typed refusals required for deliberately invalid source, changed previous, Context mismatch, unavailable capacity, cancellation and Device failure.
 - Cost-supplement proof requires actual two/multiple-primitive preparations with already charged source/descriptor input, differing and shared Arc allocations, exact preflight/success equality, peak admission at each step, additive retained receipts and a subsequent original normal proof against the same remainder. Verify checked overflow, pre-allocation budget refusal, cancellation, and existing Context escrow. Existing differential source/math/successor and zero-UI-source-visit tests remain required; this supplement supplies no native timing acceptance.
 
 ## 5. Disposition
 
-ADOPTED / ACTIVE / BINDING S1 for this narrow measured HAL-only geometry certification/registration split. The prior immutable source and Context registry own all truth; this is NOT a new generic CPU/GPU subsystem. JC's direct ongoing mandate authorizes distinct complete Halcyon S2 implementation and independent verification. Actual owns no authority to change this ABI/worker/semantics, and must send any exact proven source contradiction to PRIMARY for an immediate owner choice while continuing unblocked existing-source work. No S3/native consumer/JC appearance PASS is inferred.
+ADOPTED / ACTIVE / BINDING S1 for this narrow measured HAL-only geometry certification/registration split. The prior immutable source and Context registry own all truth; this is not a new generic CPU/GPU subsystem. Implementation and independent verification retain this ABI, worker and semantic contract. Any proven source contradiction requires a decision by the governing contract owner. No S3 source-input-domain/backend-capability-envelope acceptance, native-consumer acceptance or maintainer appearance acceptance is inferred.
 
 ## 6. Dual-class complete CPU source ingress clarification
 
@@ -86,9 +81,6 @@ The numbered prepared-source records used below are local notation for an inacti
 
 - **Objective** — Specify how one complete mixed-class input could reach HAL380's existing CPU proof and Context admission.
 - **Standing objective** — Preserve faithful original source and complete, responsive PBR admission for supported assets.
-- **Current role and delegation** — PRIMARY selects the proposal. Sole Halcyon Actual drafts it for review.
-- **Continuation disposition** — Return the exact inactive appendix for independent coordinated S1 review.
-- **Mandatory startup and authority entry chain completed** — Complete Grip doctrine `70be2bffea42dcd475355e775fe8556b09cab323039403bf39e1164fe6e27ab5`, PROJECT-ENTRY, HAL002/002A, HAL309 and exact affected source and SPECs, with prior readings reused after exact current matches.
 - **Governing authority and status** — HAL002/002A control. HAL355, the adopted HAL370 and R024 clauses, R025, R027, R028 and HAL380 §§1–5 govern. The dual-class appendices are inactive.
 - **Authority change, if any** — None. The proposed addition to §§2 and 2.1 depends on independent adoption with the source-class clauses.
 - **Target layer and existing state verified** — HAL CPU geometry input, proof, checked successor and UI registration at `9b2604734d255f2523d46c9fe853c4d6fc547445`.
@@ -96,12 +88,10 @@ The numbered prepared-source records used below are local notation for an inacti
 - **Named invariants** — INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED and INV-380-LAST-GOOD.
 - **Forbidden behavior** — Fabricated legacy proof, fallback class selection, proof bypass, unbounded proof work, a second verifier or registrar, and partial publication.
 - **Existing mechanisms inspected and reuse decision** — Reuse the private certified input, checker, HAL380 sealed handoff and controlled Context registry.
-- **Relevant external or dependent boundaries** — The qualified source producer owns Mikk capture in the controlled pack transaction. Fabiana prepared input and wire changes require separate producer and format-owner authority.
+- **Relevant external or dependent boundaries** — The qualified source producer owns Mikk capture in the controlled pack transaction. Prepared input and wire changes require separate adoption by their source-producer owner.
 - **Test ownership and placement** — N/A for this document unit. Existing HAL geometry, admission and rendering owners retain later proof responsibility.
-- **Exact runnable verification commands and expected proof** — `git diff --check` for whitespace, `git diff --name-only` for one owned path and `git diff --unified=0 -- docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md` for an append-only diff. Verify exact prefix bytes, status, link targets and source anchors against the live readback.
 - **Output or artifact completeness boundary** — One self-contained inactive appendix. Qualified producer and completed-capture evidence and bounded proof accounting still require exact owner decisions before adoption.
 - **SemVer and changelog impact** — N/A. Documentary proposal only.
-- **Git, history-rewrite, destructive, and external effects** — One verified local document commit. No history rewrite, push or destructive effects. Report to the designated PRIMARY.
 - **Out of scope** — Binding adoption, Rust and API design, producer or prepared wire changes, shader changes, source math execution, tests, GPU and native execution.
 
 ### 6.2 Complete typed input and shared owner
@@ -140,7 +130,7 @@ unchanged. The proposal selects no new public API name, field layout or ABI.
 
 For qualified evidence the Legacy descriptor cannot express, this inactive
 proposal selects one HAL-owned additive-only CPU preparation entry family
-on `PbrGeometryCpuPrepared3D`, reachable from the separate Fabiana crate
+on `PbrGeometryCpuPrepared3D`, reachable from an external source-producer crate
 with the checker and registry private. A pure bounded cost view and its
 matching worker preparation interpret the same complete immutable input,
 caller ceilings, effective Context snapshot and checked receipt rules
@@ -148,8 +138,8 @@ under §8.7. The qualified source owner supplies the single §8.9 capture
 and exact O/Eo/K backings across rebinding, with their actual index kind,
 bits and Options, the full original/render/corner association, the closed
 ordered roster and flat proof backing, and interpretation/certificate
-revisions. Prepared input comes from Fabiana’s qualified pack or
-checked reopen. Source-only input requires equivalent controlled source facts.
+revisions. Prepared input comes from the producer's qualified pack or checked
+R41 reopen. Source-only input requires equivalent controlled source facts.
 The cost view plans from scalars, identities and checked lengths only.
 The worker checks byte, item and work bounds before untrusted roster scans
 or dependent allocations, then validates roster, source transfer and class
@@ -158,7 +148,7 @@ qualification gives typed refusal. Only full success seals the existing
 result with the matching checked receipt for the existing successor and
 sole registrar. UI BEGIN/FINISH stay O(1) in source size. API spelling,
 type construction and visibility, field layout and ABI, actual invocation,
-independent Fabiana prepared-reopen qualification and wire adoption, common FP/Legacy parity,
+the original-source and prepared-reopen qualification described in §8.9 and producer schema2 adoption, common FP/Legacy parity,
 checkpoints and §8.17 soundness, and full work, Layout, peak and successor
 receipts remain open.
 
@@ -370,13 +360,13 @@ fronts and retire submitted work at the existing Queue-safe boundary.
 
 Independent S1 review and express adoption must coordinate R024
 §§7.1.1–7.1.2/§18, HAL370 §4.1/§14 and this HAL380 clarification of §§2 and
-2.1. Fabiana must separately qualify its provenance and adopt
-the prepared recipe and wire for this source. The current encoder and
-formats retain their existing scope. The exact rational cost and
-implementation decisions under §7 remain proposed. Canonical input and
-output digest preimages, symbol and generation bindings, wire adoption
-and actual producer qualification remain separate Fabiana S1 gates.
-Separate HAL and Fabiana S2 units require
+2.1. The producer must separately qualify its provenance and adopt
+the closed prepared-source recipe and wire format for this source. The
+current encoder and prepared formats have their existing scope. The exact
+rational cost and implementation decisions under §7 remain proposed.
+The canonical R41 digest preimages, R11/R3/R34 symbol and generation
+bindings, wire adoption and actual producer qualification remain separate
+producer S1 gates. Separate HAL and producer S2 units require
 their respective S1 gates. Actual original-source and CPU checks,
 N1/N4 GPU and native execution, independent S3 review and JC physical
 appearance acceptance remain distinct gates. Source and prepared Inspector
@@ -401,9 +391,6 @@ constitutional and product authority and final veto.
 
 - **Objective** — Verify the finite arithmetic and peak-cost basis of the selected Z/N candidate for independent review.
 - **Standing objective** — Preserve faithful original source, complete proof and responsive Context admission for supported assets.
-- **Current role and delegation** — PRIMARY selects the candidate. Sole Halcyon Actual drafts the inactive appendix.
-- **Continuation disposition** — Return exact bounds and unresolved decisions for independent coordinated S1 review.
-- **Mandatory startup and authority entry chain completed** — Full Grip doctrine `70be2bffea42dcd475355e775fe8556b09cab323039403bf39e1164fe6e27ab5`, PROJECT-ENTRY, HAL002/002A, HAL309 and the exact affected SPECs and source. Prior readings were reused after exact live matches.
 - **Governing authority and status** — HAL002/002A, HAL355, adopted HAL380 §§1–5, R024, HAL370, R025, R027 and R028 govern. HAL380 §6, R024 §18 and HAL370 §14 are inactive.
 - **Authority change, if any** — None. This is a candidate for the later coordinated cost and verification decision.
 - **Target layer and existing state verified** — HAL CPU source, cost, proof and Context custody at `1abc9ea7c07fa5bb3ce28a5c495fc5e47d17f381`.
@@ -411,12 +398,10 @@ constitutional and product authority and final veto.
 - **Named invariants** — INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED and INV-380-LAST-GOOD.
 - **Forbidden behavior** — Rounded or incomplete proof, unverified counts, hidden allocation or work, synthetic source association, fallback shading and partial publication.
 - **Existing mechanisms inspected and reuse decision** — Keep the existing HAL checker, worker, sealed handoff and Context owner. Extend only the proposed proof accounting.
-- **Relevant external or dependent boundaries** — FAB021 §13 R43 supplies the nonbinding candidate operand limit. Producer authentication and prepared-wire admission are separate owner decisions.
+- **Relevant external or dependent boundaries** — The proposed R43 record uses the 512-byte operand limit stated in §7.1. Producer authentication and prepared-wire admission are separate owner decisions.
 - **Test ownership and placement** — N/A for this document unit. Existing geometry and admission owners retain later proof responsibility.
-- **Exact runnable verification commands and expected proof** — `git diff --check` for whitespace, `git diff --name-only` for the sole path and `git diff --unified=0 -- docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md` for the append span. Verify exact prefix bytes, status, links and source anchors on readback.
 - **Output or artifact completeness boundary** — One inactive appendix with checked bit, operation and arena bounds and explicit unresolved admission and cost choices.
 - **SemVer and changelog impact** — N/A. Documentary proposal only.
-- **Git, history-rewrite, destructive, and external effects** — One verified local document commit. No history rewrite, push or destructive effects. Report to the designated PRIMARY.
 - **Out of scope** — Binding adoption, S2, public API or ABI selection, Rust, Cargo, tests, GPU, native, source generation and producer or shader changes.
 
 ### 7.2 Encoded operands and exact B envelope
@@ -426,8 +411,7 @@ with a positive denominator and one record for every ordered cross pair,
 including zero weights and off-diagonal pairs. Each numerator and denominator
 has at most 512 bytes (4,096 bits) in canonical unsigned little-endian
 encoding. The reduced zero is `0/1`. Validate lengths, canonicality, counts
-and association before dependent work. The limit is the supplied proposed
-FAB021 §13 R43 operand limit, with no wire authority granted here.
+and association before dependent work. This is the selected candidate's operand limit; it grants no producer wire-format authority.
 
 For each finite packed binary32 component, write the exact value as
 `X·2^-149`. A subnormal lifts its fraction bits directly. A normal lifts
@@ -710,9 +694,6 @@ admission, binding adoption or S2 authority.
 
 - **Objective** — Specify the selected bounded exact verifier and its complete CPU work and custody boundary for independent review.
 - **Standing objective** — Preserve exact original source and responsive complete admission for supported PBR assets.
-- **Current role and delegation** — PRIMARY selects the candidate. Sole Halcyon Actual records it for review.
-- **Continuation disposition** — Return the exact inactive section and unresolved choices for coordinated S1 review.
-- **Mandatory startup and authority entry chain completed** — Full Grip doctrine `70be2bffea42dcd475355e775fe8556b09cab323039403bf39e1164fe6e27ab5`, PROJECT-ENTRY, HAL002/002A, HAL309 and the affected SPECs and source. Prior readings matched the live beforeimages.
 - **Governing authority and status** — HAL002/002A, HAL355, adopted HAL380 §§1–5, R024, HAL370, R025, R027 and R028 govern. The proposed source and CPU extensions remain inactive.
 - **Authority change, if any** — None. This is a candidate for later independent adoption.
 - **Target layer and existing state verified** — HAL geometry checker, CPU preflight and Context escrow at `49152af2fd1ca433327d371f4227c5d1da50b325`.
@@ -720,12 +701,10 @@ admission, binding adoption or S2 authority.
 - **Named invariants** — INV-380-SINGLE-VERIFIER, INV-380-EXACT-SOURCE, INV-380-CPU-ONLY, INV-380-ONE-USE, INV-380-LIVE-CONTEXT, INV-380-FINITE-ESCROW, INV-380-SUCCESSOR, INV-380-OLD-API, INV-380-UI-BOUNDED and INV-380-LAST-GOOD.
 - **Forbidden behavior** — Fake legacy proof, rounded exact predicates, uncharged work or storage, stale source relabel, alternate registrar, feature gate, source-name whitelist and partial publication.
 - **Existing mechanisms inspected and reuse decision** — Reuse the geometry checker, sealed worker and Context registrar. The proposed exact arithmetic is private to that owner.
-- **Relevant external or dependent boundaries** — The prepared record’s digest preimages and wire format remain inactive drafts. Fabiana retains producer and prepared-wire authority.
+- **Relevant external or dependent boundaries** — R41 preimages and producer schema2 remain inactive drafts. The source producer retains provenance and prepared-wire ownership.
 - **Test ownership and placement** — N/A for this document unit. Existing geometry and admission owners retain future conformance responsibility.
-- **Exact runnable verification commands and expected proof** — `git diff --check` for whitespace, `git diff --name-only` for the sole path and `git diff --unified=0 -- docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md` for the append span. Verify exact prefix, links, source anchors and status on readback.
 - **Output or artifact completeness boundary** — One inactive candidate with explicit arithmetic, work and allocation conditions and the remaining decisions before adoption.
 - **SemVer and changelog impact** — N/A. Documentary proposal only.
-- **Git, history-rewrite, destructive, and external effects** — One verified local document commit. No push, history rewrite or destructive effect. Report to the designated PRIMARY.
 - **Out of scope** — Binding adoption, S2, public API or ABI selection, Rust, Cargo, tests, source or asset generation, producer, manifest, wire, shader, GPU and native work.
 
 ### 8.2 Complete additive source and fixed proof backing
@@ -1002,9 +981,8 @@ Use the qualified producer's controlled pack transaction in §6.3 for
 actual capture provenance. The prepared reader verifies structural
 source and stream association. HAL independently checks the complete
 mathematical and material proofs. The selected boundary adds no
-signature or historical attestation infrastructure. The canonical digest
-preimages were supplied in a separate inactive Fabiana draft. They carry
-no binding authority or qualified producer receipt.
+signature or historical attestation infrastructure. The candidate's canonical R41 preimages are producer-format design inputs. They
+carry no binding authority or qualified producer receipt.
 [Capture authority](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#182-proposed-zero-callback-source-class)
 · [Prepared gates](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#142-prepared-source-and-future-gates)
 
@@ -1014,8 +992,8 @@ fields and encoding, bit-operation coefficients and cancellation schedule,
 C witness format and revision, and the full peak phase formulas and
 physical allocation overhead. The 256-operation spacing is selected for
 review. Exact primitive accounting, resumable state and the resulting
-cost must meet it. Qualified producer and capture evidence and Fabiana
-prepared schema2 adoption remain separately required. No actual fit of
+cost must meet it. Qualified producer and capture evidence and adoption of the
+producer's prepared schema2 remain separately required. No actual fit of
 the five rational receipts or GPU/native proof follows. **KOMPLEMENT
 902.779.61 remains NOT ADMITTED.**
 
@@ -1142,16 +1120,15 @@ under the binding contracts.
 [R024 §18.4](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#184-proposed-nonzero-canonical-mikk-class-outside-abc)
 · [HAL370 §14.2](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#142-prepared-source-and-future-gates)
 
-**Records.** Each N triangle has exactly four unique domain/sign pairs in
-order: original/+T, original/−T, actual-packed-smooth/+T,
-actual-packed-smooth/−T. Each carries a domain `u8` (0 original, 1
-normalized/packed smooth), sign `u8` (0 +T, 1 −T), separator seed `f64[3]`
-and six outward lower values `f64[6]`. External wire framing is withheld.
+**Records.** Per N triangle, R40 tag 6 carries `A(R44/schema2)` with exactly
+four unique domain/sign pairs in order: original/+T, original/−T,
+actual-packed-smooth/+T, actual-packed-smooth/−T. R44 tags 1–4 carry domain
+`u8` (0 original, 1 normalized/packed smooth), sign `u8` (0 +T, 1 −T),
+separator seed `f64[3]`, and six outward lower values `f64[6]`, respectively.
 Require a finite seed with at least one nonzero component and six finite,
 strictly positive lower values in every record. Interpret the seed as its
 exact binary64 vector at its supplied magnitude. Use the record sign
 independently of the original `tangent.w` handedness.
-Fabiana’s separate prepared proof design supplies the external framing.
 
 **Source domains.** For original triangle `t` and corner `k`, take raw
 NORMAL binary32 from the checked original vertex index and raw pinned Mikk
@@ -1161,7 +1138,7 @@ directions and `w` exactly ±1. The original R44 domain uses the raw xyz
 and its record sign is independent of `w`. Revision 1 applies only to
 qualified mapped DefaultMikk N with genuine authored TANGENT absence.
 Bind the original and material identity, ordered complete pinned capture
-for prepared input, certificate and packing revision.
+(R41 for prepared input), certificate and packing revision.
 
 The producer's checked N declaration of `B/C_proof_revision = 1` in
 §8.9 selects one canonical recipe. For each of the six raw triples, run `frame_points`
@@ -1188,7 +1165,7 @@ one reconstruction for the nine B crosses and the packed R44 domain.
 The raw R44 domain uses the original bits. A retains its original UNIT
 test against the original face or UV tangent. R42 qualifies the derived
 render separately after the exclusions. Legacy retains its declared
-packing and Fabiana’s exact narrowing behavior. Changed
+packing, including the original producer's direct `geometric_unit` narrowing. Changed
 interpretation, packing revision or proof content follows the exact
 nonwrapping source and certificate successor rules.
 
@@ -1197,7 +1174,7 @@ bit/refusal conformance on each claimed build. The shared leaf still
 uses opaque `powi`. The future source-defined `2^-915` guard and endpoint
 `x*x`, Legacy parity and owner checkpoints remain open. The paper fees
 stay conditional. Physical CPU OOM, §8.17, full work and Layout/Context
-receipts, Mikk qualification and Fabiana schema 2 remain open.
+receipts, Mikk qualification and producer schema 2 remain open.
 [Original corner and smooth packing owner](../../src/three_d/geometry.rs#L1809-L1859)
 · [Packing check](../../src/three_d/geometry.rs#L1012-L1027)
 
@@ -1248,7 +1225,7 @@ sealed O(1)-in-source-size handoff to the Context registrar.
 encoding, exact source bit identity rule, framing and offsets, finite work
 coefficients and charged peak phases, and the complete 256-operation B
 cancellation and successor boundary. Qualified controlled producer capture,
-Fabiana schema2 and coordinated HAL adoption remain separate gates. Preserve
+producer schema2 and coordinated HAL adoption remain separate gates. Preserve
 the proof of genuine normal-role absence and original TANGENT absence, all
 original R025 faces and casters, R028's complete original normal chain and
 `1/510` bound, and R027's compatible last-good, front and Queue law. Retain
@@ -1262,10 +1239,9 @@ or failed qualification supplies no alternate admission. **KOMPLEMENT
 record encoding, framing and offsets left open by §§8.6–8.8 for the
 additive input of §8.2. Public geometry types, legacy preparation and
 cost, and the sole Context registrar retain their current contracts.
-FAB021 §13 defines a separate inactive prepared-wire proposal.
+The corresponding producer wire format remains a separate inactive candidate.
 [R024 source modes](SPEC-R-024-Typed-PBR-Metallic-Roughness-Materials-and-Textures.md#712-exactly-three-mapped-source-frame-modes)
 · [HAL370 proposed coordination](SPEC-HAL-370-Opt-In-3D-Visual-Profile-Admission.md#14-proposed-s1--coordinated-admission-of-two-derived-source-frames)
-Fabiana’s proposed prepared evidence remains a separate source-owner design.
 
 **Primitive-wide owner.** Keep one immutable original identity
 (`source` and `revision` as u64, `node`, `mesh` and `primitive` as u32),
@@ -1285,12 +1261,12 @@ For mapped DefaultMikk Z/N, require a controlled source owner to qualify the
 frozen root and closure, original occurrence and accessors, genuine authored
 TANGENT absence, present source normal role, and pinned successful Mikk
 invocation with every final signed corner in order. For prepared ingress,
-Fabiana independently recomputes the applicable digests and checks
-original occurrence and capture before handing over its checked streams.
-Source-only ingress supplies equivalent checked facts and exact immutable
-streams from its controlled producer transaction, without a synthetic
-prepared wire record.
-The source owner establishes digest correspondence. A self-consistent HAC
+the source producer independently recomputes R41 digests and checks the
+frozen original occurrence and completed capture before handing over its checked R8 streams.
+Source-only ingress uses equivalent checked facts and exact immutable
+streams from its controlled producer transaction without a synthetic R41
+wire record.
+The source owner establishes digest correspondence. A self-consistent prepared-container
 rewrite can reproduce the digests and completion claim, so historical
 qualification depends on the controlled transaction.
 
@@ -1298,7 +1274,7 @@ Obtain one HAL-private additive source-capture input reference only from
 the qualified source owner's checked handoff. It pairs the exact immutable
 original backing references checked under the same root with one fixed,
 inert primitive-wide expectation record. Bind the SourceBinding, canonical
-original-input and signed-output H32 values, original source
+original-input and signed-output H32 values (R41 meanings), original source
 identity/revision, occurrence, node, mesh, primitive, material/normal role,
 POSITION, NORMAL, UV0 and index accessor identities, actual index kind,
 checked O/Eo/K and ordered index/corner coverage, producer identity,
@@ -1325,16 +1301,16 @@ Device and generation checks stay with their existing owners. Missing facts
 or backings, unqualified backings, mismatches and unsupported origins give
 typed refusal without class relabel or Legacy fallback.
 
-For the frozen Fabiana POSITION/NORMAL/TEXCOORD_0 source profile, the source
+For the candidate's frozen POSITION/NORMAL/TEXCOORD_0 source profile, the source
 owner independently checks original `COLOR_0` absence in the primitive
-attribute set and requires original color `None` at qualified pack and
-prepared reopen. Refuse `Some`, including `Some([255; 4])`. The prepared
-source-binding record omits original color and the white render default
-aliases these states. HAL requires the same qualified `None` on each
-original item in the ordered O handoff. For source-only input outside
-this profile, require independently qualified Option presence and
+attribute set and requires original R8 color `None` at qualified pack and
+prepared reopen. Refuse
+`Some`, including `Some([255; 4])`. R41 tag 3 omits original color and the
+white render default aliases these states. HAL requires the same qualified
+`None` on each original item in the ordered O handoff. For source-only input
+outside this profile, require independently qualified Option presence and
 exact bytes when present. Preserve that state and refuse unproved color.
-The prepared-reopen color check remains an open Fabiana owner gate.
+The prepared-reopen color check remains an open source-producer qualification gate.
 
 Work remains open. If another independently checking owner later supplies
 a separate digest receipt for the same fact, compare it byte-exactly. Charge its
@@ -1344,12 +1320,12 @@ Audit the actual reference fields and backing checks, O/Eo/K transfers,
 original color checks, prefix writes and seal/allocation inventory before
 closing W_scan/W_bind. Reuse only proven identical visits.
 
-Producer/consumer qualification rebinds file-local source symbols to the
-actual HAL identities before preparation. Convert qualified prepared
+Producer/consumer qualification rebinds file-local R9/R34/R41 symbols to
+the actual HAL identities before preparation. Convert qualified prepared
 or source-only evidence losslessly into the HAL-owned proof backing,
 preserving source, certificate, version and proof meaning. The same HAL
 checker validates the original association and mathematical proof.
-FAB011/FAB021 TLV parsing stays at its current owner. A filename or digest
+Prepared-container TLV parsing stays at its source-producer owner. A filename or digest
 alone supplies neither source association nor historical Mikk capture.
 This backing is private to the additive input.
 [Current original and descriptor](../../src/three_d/material_api.rs#L265-L307)
@@ -1538,7 +1514,7 @@ The current Legacy checker has no R42 path. This local paper bound
 requires the exact visit and checkpoint graph and reopens on any extra
 visit, changed leaf, poll or replay. Worker checkpoint plumbing, full
 W_frame, W_Z, W_N and request work, source and normal-role provenance,
-qualified Mikk capture, Fabiana schema 2, requested Layout, phase peaks,
+qualified Mikk capture, producer schema 2, requested Layout, phase peaks,
 Context escrow, §8.17 soundness and coordinated adoption remain open.
 This proposal grants no implementation or native admission. KOMPLEMENT
 902.779.61 remains NOT ADMITTED.
@@ -1657,9 +1633,8 @@ Consume exactly those fields and refuse any oversize, malformed or
 unconsumed data. The structural minimum is `169+18+10*(4+2)+296=543`.
 The maximum is `169+18+10*(4+2*512)+296=10,763` bytes. The private stored
 d² pair has the same 512-byte operand limit as the weights. The computed
-quotient bounds in §8.3 remain arithmetic bounds. Fabiana’s separate producer
-bound includes its own framing and association. It is independent of
-the HAL-private proof backing. Private prepared-wire details are withheld.
+quotient bounds in §8.3 remain arithmetic bounds. The separate producer-format candidate's
+11,681-byte full R38 upper bound includes its own framing and association; it is not the private proof backing's bound.
 
 **Preflight and consumers.** Before the roster scan, check the actual
 outer source counts, backing lengths and caller input and worst-case
@@ -1719,7 +1694,7 @@ R027's radiance, compatible last-good, front and Queue law, and actual
 material-role and lease checks. Exact checker/reconstruction revision,
 priced work and 256-operation cancellation proof, predecessor charge,
 final phase peak/escrow and receipts, genuine qualified pack capture and
-Fabiana prepared wire remain open. Use the owner-local arithmetic of §8.3.
+producer prepared wire remain open. Use the owner-local arithmetic of §8.3.
 Source names and triangle IDs confer no eligibility. This proposal supplies
 no source admission or S2 grant. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
 [R025](SPEC-R-025-Direct-Lighting-and-Geometric-Shadows.md)
@@ -2065,7 +2040,7 @@ work. Keep the 1,706 paper R42 polls, Mode B limb cadence, successor byte
 cadence and six F preparation checks separate. This envelope supplies no
 new fee or performance claim. An unverified profile or parity failure gives
 typed Z/N refusal under the shared checker. The private F profile carrier,
-shared FP change, Fabiana/Inspector and native admission, and full request
+shared FP change, the original asset-inspector integration and native admission, and full request
 work remain open.
 [Legacy differential fixtures](../../src/tests/three_d_context.rs#L3603-L3743)
 · [C round-cell fixture](../../src/tests/three_d_geometry.rs#L146-L235)
@@ -2205,9 +2180,9 @@ At equal effective original revision, require exact key and runtime binding
 equality plus §8.10's exact O/Eo/K bit and Option checks and producer/capture
 and role continuity. Refuse any mismatch. The input and signed-output H32s
 stay attached to the actual original streams, whose exact bits, including
-signed zero and raw w, remain required. The prepared source-binding record
-omits color. Independently verified COLOR_0 absence for the frozen Fabiana profile
-and HAL’s exact original `None` check at the O handoff stay separate from the key. A lawful
+signed zero and raw w, remain required. R41 tag 3 omits color. The frozen
+producer profile's independently verified COLOR_0 absence and HAL's exact
+original `None` check at the O handoff stay separate from the key. A lawful
 higher nonwrapping original revision requires independently qualified candidate
 occurrence and source under §8.10's same-logical-original requirement and
 applicable source, certificate, structural and full-extension successors.
@@ -2215,8 +2190,8 @@ A key change requires those owners' authority. Capture-only succession and
 unproved ordinal reappearance remain refusals. Remaining M fields, widths
 and visits, mixed-generation render/frame visits, exact 256-byte and
 two-token checkpoint accounting, and complete successor work remain open.
-The earlier work worksheet remains provisional arithmetic. Fabiana
-source checks and the existing ingress, Layout and escrow gates remain open.
+The earlier work worksheet remains provisional arithmetic. The original-source and prepared-reopen
+checks described in §8.9 and the existing ingress, Layout and escrow gates remain open.
 
 **Planning snapshot and envelope.** Before additive CPU preparation,
 the caller may obtain a planning-only immutable scalar snapshot on UI
@@ -2329,7 +2304,7 @@ front and Queue custody.
 counts, actual requested Layout records and full peak/escrow phases,
 exact B cancellation proof and algorithm revisions still require
 independent selection and proof. This section establishes no work-fit
-receipt. Qualified Mikk pack provenance, Fabiana schema2 and coordinated
+receipt. Qualified Mikk pack provenance, producer schema2 and coordinated
 R024/HAL370/HAL380 S1 remain open. The proposal grants no implementation
 or admission. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
 
@@ -2408,8 +2383,8 @@ bytes. A matching computed reduced pair proves reducedness of stored
 d². The phrase “exact reducedness by gcd” in §8.9 applies to the nine
 weight checks and the computed S/Δ reduction. The stored pair uses
 the equality proof in §8.3. A second stored-pair GCD is outside the
-schedule and could add 8,192 narrow rounds. The separate Fabiana wire
-requirement for canonical reduced d² retains its meaning.
+schedule and could add 8,192 narrow rounds. The separate producer R43
+wire requirement for canonical reduced d² retains its meaning.
 
 **Symbolic work ledger.** Use checked sums of priced primitive visits.
 Let s price one limb shift visit, c compare, a add/subtract with
@@ -2521,7 +2496,7 @@ helper and reuse graph, input/proof/predecessor visit multipliers,
 poll schedules, the exact B cancellation proof and checker revisions.
 Owner-verified requested Layout, P_j peak and Context escrow phases
 remain separate. Qualified
-producer capture, Fabiana schema2, coordinated R024/HAL370/HAL380
+producer capture, producer schema2, coordinated R024/HAL370/HAL380
 adoption and actual asset and native evidence remain open. Preserve
 true normal absence, R025 original faces and casters, R028's full
 `1/510` domain, and R027 last-good, front and Queue custody. This
@@ -2680,7 +2655,7 @@ overhead, numeric upper reservations, closed phase maxima and Context
 escrow charges against the real allocation sites. Separately close the
 binding teardown conflict, versioned CPU work and poll coefficients, Mode B
 checkpoint proof, algorithm revision, qualified controlled Mikk capture,
-Fabiana schema2 and coordinated HAL adoption. This section grants no S1
+producer schema2 and coordinated HAL adoption. This section grants no S1
 adoption, S2 or source admission. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
 
 ### 8.14 Final Context escrow lifetime amendment candidate
@@ -2791,12 +2766,12 @@ with an outstanding Result in each branch.
 
 **Historical disposition and separate gates.** §8.14 remains inactive.
 The conflict descriptions in §§8.13–8.14 record the pre-adoption wording.
-`HAL380-FINAL-CORE-ESCROW-TERMINAL-SCOPE-BINDING-S1-RECONCILIATION-01`
+The adopted final-Context clarification
 resolves that wording conflict only for terminal Context accounting in
 binding §§3–4. Accepted source evidence is recorded in [§4](#4-conformance-and-acceptance-closed-s1). This proposal
 executes no tests and changes no Constitution text. The inactive Z/N
 requested-Layout, peak and escrow receipts, numeric verification work and
-priced cancellation, qualified Fabiana source capture and schema2, and
+priced cancellation, qualified producer source capture and schema2, and
 coordinated R024/HAL370/HAL380 S1 and S2 remain separate gates.
 **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**
 
@@ -2932,7 +2907,7 @@ provenance, allocation and refusal semantics, the exact wrapper, arithmetic,
 interval, decode, cursor and registry growth charges, numeric phase costs,
 and versioned work coefficients and polling. Reproducible build-profile
 receipts and backend evidence are separate conformance gates for each claim.
-Qualified original Mikk capture, Fabiana schema2, coordinated R024/HAL370/
+Qualified original Mikk capture, producer schema2, coordinated R024/HAL370/
 HAL380 binding adoption and asset verification remain separate. The
 final-Context escrow source conformance is closed in §4. This appendix
 executes no tests and grants no S2 or native admission.
@@ -3078,7 +3053,7 @@ no numerical outer default or Device limit.
 `W_N = W_frame + W_A + W_C + W_B` and full request work remain open.
 F/U/H, A, C, normal-role and Z/Legacy proof, typed render and source binding,
 both predecessor versions, owner-proved Layout and peak/escrow receipts,
-qualified producer capture, Fabiana schema2 and coordinated adoption need
+qualified producer capture, producer schema2 and coordinated adoption need
 separate closure. This proposal follows R025 original casters, R028's full
 `1/510` normal domain and R027 last-good and Queue custody. All backend
 claims require the same exact semantics with independent conformance evidence.
@@ -3198,7 +3173,7 @@ release needs independent owner and lifetime evidence. Block on any
 unproved soundness or profile obligation.
 
 F/U/H, A, C, Z, source role and whole-request work, peak/escrow receipts,
-qualified producer capture, Fabiana schema2, independent build-profile
+qualified producer capture, producer schema2, independent build-profile
 conformance and coordinated adoption remain open. R025 original casters,
 R028 full `1/510` normal proof, and R027 last-good and Queue custody
 remain in force. **KOMPLEMENT 902.779.61 remains NOT ADMITTED.**

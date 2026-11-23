@@ -17,7 +17,7 @@ use crate::platform::font_manager::FontWeight;
 use std::sync::Arc;
 
 /// Bundled legacy font (Inter-Regular) for fallback when OS font discovery fails.
-static EMBEDDED_INTER_FONT: &[u8] = include_bytes!("../../assets/fonts/InterVariable.ttf");
+static EMBEDDED_INTER_FONT: &[u8] = include_bytes!("../../assets/fonts/Inter/InterVariable.ttf");
 
 /// Descriptor for a system font, containing all metadata and raw font data.
 #[derive(Clone)]
@@ -340,17 +340,17 @@ pub(crate) fn load_legacy_embedded_inter_styles() -> [SystemFontDescriptor; 3] {
         (
             FontWeight::Bold,
             false,
-            include_bytes!("../../assets/fonts/Inter-Bold.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Inter/Inter-Bold.ttf").as_slice(),
         ),
         (
             FontWeight::Regular,
             true,
-            include_bytes!("../../assets/fonts/Inter-Italic.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Inter/Inter-Italic.ttf").as_slice(),
         ),
         (
             FontWeight::Bold,
             true,
-            include_bytes!("../../assets/fonts/Inter-BoldItalic.ttf").as_slice(),
+            include_bytes!("../../assets/fonts/Inter/Inter-BoldItalic.ttf").as_slice(),
         ),
     ]
     .map(|(weight, italic, data)| SystemFontDescriptor {

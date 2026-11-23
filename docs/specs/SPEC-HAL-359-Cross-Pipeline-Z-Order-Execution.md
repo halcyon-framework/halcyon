@@ -26,7 +26,7 @@
   per-surface `DrawPlan`, `SurfaceCompiledData`, RenderGraph main/overlay passes,
   text-quad lowering, path command lowering, and image registration validation
 - Reinvention risk: adds no scene graph, retained ordering graph, pipeline merger,
-  widget exception, Eidos-specific path, or compositor policy
+  widget exception, application-specific path, or compositor policy
 - Demo/example compliance: N/A
 
 **Author:** JC
@@ -178,9 +178,9 @@ under §4 and Compile/Execute ownership under §5 remain unchanged.
 
 ### 2.5 Closed ordinary-control-subtree order — Accepted / Binding
 
-**Decision:** Daedalus accepted this bounded contract on 2026-10-08 under
-JC's standing delegation (HAL-CONTROL-SUBTREE-ORDER-2026-10-08-P2).
-**Implementation:** Implemented in 0.206.0-beta; independent source review accepted on 2026-10-08. Routed activation and headless GPU proof are complete; native and WTL integration remain separate.
+**Decision:** This bounded contract was accepted on 2026-10-08 under
+JC's standing delegation.
+**Implementation:** Implemented in 0.206.0-beta; independent source review accepted on 2026-10-08. Routed activation and headless GPU proof are complete; native and application integration remain separate.
 This subsection is independent of the Proposed 363/364 occurrence amendments.
 
 `core::widget_tree` exposes `ControlSubtreePlacement::Main { z_index: ZIndex }`,
@@ -257,9 +257,8 @@ absence is unsatisfied visibility proof, not a passing execution witness.
 
 #### 2.5.1 Current workspace main affordances — Accepted / Binding design
 
-**Decision:** Daedalus activated the independently reviewed P1+R1 contract on
-2026-10-08 under JC's standing delegation
-(HAL-WORKSPACE-PREVIEW-COMPOSITION-2026-10-08-P2).
+**Decision:** The independently reviewed contract and its correction were
+adopted on 2026-10-08 under JC's standing delegation.
 **Implementation:** Implemented in 0.207.0-beta; independent source review accepted
 on 2026-10-08. Executor package check, two preview tests and four control-order
 tests passed, including required-adapter GPU readback. Native and product
@@ -446,7 +445,7 @@ This SPEC does not add:
 - a new blend mode, transparency model, LCD-text algorithm, or glyph layout;
 - depth ordering between 2D primitives and contents of an offscreen 3D image;
 - automatic Z allocation for widgets; or
-- any Eidos- or consumer-specific rendering rule.
+- any application-specific rendering rule.
 
 **363/364 scoped amendment:** SPEC-HAL-364 supplies only the explicit closed occurrence scope
 in §2.3, not general producer control of a RenderGraph. The exclusions above

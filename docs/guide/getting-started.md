@@ -35,6 +35,21 @@ See the [Web Showcase](../../examples/web_showcase/README.md) and
 [Web Touch Input](../../examples/web_touch_input/README.md) for the same
 source-root workflow in a WebGPU-capable desktop browser.
 
+For the smallest native `App`, start with [`hello_world`](../../examples/hello_world.rs). It mounts a greeting, Button and live click counter through the ordinary Screen lifecycle:
+
+```sh
+cargo run --locked -p halcyon --example hello_world
+```
+
+For a small data-backed view instead of the larger stress demonstrations:
+
+```sh
+cargo run --locked -p halcyon --example listview_basic
+cargo run --locked -p halcyon --example treeview_basic
+```
+
+The three examples compiled and linked under Halcyon `0.270.2-beta` on Apple Silicon. This does not establish GUI interaction or support on other platforms. The existing [advanced ListView](../../examples/listview.rs) and [TreeView](../../examples/treeview.rs) remain separate stress demonstrations.
+
 ## Create a sibling application
 
 Place `halcyon-starter` beside `halcyon`. Create the four files below in

@@ -10,9 +10,8 @@ relative-pointer event admitted only under the lease defined here
 **Depends on:** SPEC-HAL-002, SPEC-HAL-024, SPEC-HAL-033, SPEC-HAL-079,
 SPEC-HAL-128, SPEC-HAL-132, SPEC-HAL-139, SPEC-HAL-140, SPEC-HAL-151,
 SPEC-HAL-152, SPEC-HAL-356
-**Adoption authority:** Daedalus acceptance in Halcyon coordination session
-`coord_82c118858784d049`, message `m001076`, following draft request `m001069`
-and revision review `m001074`
+**Adoption authority:** Delegated architectural acceptance on 2026-09-21,
+following the draft and revision reviews.
 
 ## Pre-Flight
 
@@ -25,8 +24,7 @@ and revision review `m001074`
 - Existing hard-capture routing, gesture arbitration, focus teardown,
   InputFusion, cursor hiding/restoration, platform window mediation, and native
   macOS event behavior were inspected before drafting.
-- The unrelated untracked audit remains outside this unit.
-- This adoption unit owns only this SPEC. It changes no Rust, Eidos source,
+- This adoption unit owns only this SPEC. It changes no Rust, application source,
   manifest, changelog, or existing SPEC.
 - Governing status is Adopted / Binding. No backend or application may claim
   this capability until its required implementation proof is complete.
@@ -645,7 +643,7 @@ move to escape the platform/InputFusion boundary.
 **FORBID-362-CROSS-DOMAIN:** No global capture, cross-window lease, background
 window acquisition, or routing based on whichever window is currently visible.
 
-**FORBID-362-DIRECT-OS:** No widget, controller, Eidos consumer, camera, model,
+**FORBID-362-DIRECT-OS:** No widget, controller, application consumer, camera, model,
 or renderer call to `winit` or a host pointer API.
 
 **FORBID-362-SEMANTIC-ENGINE:** No engine-owned sensitivity constant, camera
@@ -732,12 +730,12 @@ this provision.
 
 ### 12.3 Consumer proof
 
-Current Eidos cancellation of an already-admitted drag when an absolute position
-leaves `visible_rect` is a consumer defect and MUST be removed during
-integration. This correction does not widen initial hit admission: the original
-pointer-down must still pass the ordinary bounded hit test in item 1. After
-relative activation, `visible_rect` and suppressed absolute motion are not
-cancellation authority.
+Cancelling an already-admitted drag because an absolute position leaves
+`visible_rect` is a consumer defect and MUST be removed during integration.
+This correction does not widen initial hit admission: the original pointer-down
+must still pass the ordinary bounded hit test in item 1. After relative
+activation, `visible_rect` and suppressed absolute motion are not cancellation
+authority.
 
 A consumer test must show that:
 

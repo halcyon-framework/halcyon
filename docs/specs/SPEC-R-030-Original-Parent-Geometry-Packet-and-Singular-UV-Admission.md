@@ -2,12 +2,12 @@
 
 **Status: Draft / INACTIVE / NOT BINDING — complete technical S1 candidate.**
 
-**Date:** 2026-11-03. **Architecture selection:** Daedalus under JC's explicit
+**Date:** 2026-11-03. **Architecture selection:** Delegated technical review under JC's explicit
 `HAL-R030-BED-PARENT-GEOMETRY-PACKET-AND-UV-SINGULAR-ADMISSION-S1-CANDIDATE-01`
 mandate. JC retains constitutional, product and physical appearance approval.
 This file records the selected candidate; it does not independently adopt it.
 
-**S0 correction — 2026-11-03:** Daedalus's
+**S0 correction — 2026-11-03:** The delegated architectural reviewer's
 `HAL-R030-MIKK-SINGULAR-SAME-CENTROID-SIGNED-INTERPOLATION-S0-CORRECTION-01`
 replaces this candidate's false face-constant-sign and independent-nine-pair
 requirements for the exact-zero-UV MikkUvSingular route with the same-centroid
@@ -15,7 +15,7 @@ signed interpolation and six-control sufficiency proof in section 6. Original
 R024 A/B/C and NormalOnly remain binding and unchanged; this correction is not
 an operative parent amendment, S1 adoption or permission to implement.
 
-**S0 source-margin correction — 2026-11-03:** Daedalus's
+**S0 source-margin correction — 2026-11-03:** The delegated architectural reviewer's
 `HAL-R030-SOURCE-DERIVED-POSITIVE-FRAME-MARGIN-S0-CORRECTION-01` supersedes the
 fixed universal 1/16 requirement previously placed on the original-Mikk option
 of this inactive exact-zero route. That option requires a rigorously positive
@@ -24,7 +24,7 @@ The six-control witness is optional sufficient evidence, not the only possible
 source proof. No old R024 A/B/C bound, signed-frame rule or NormalOnly contract
 is reduced, and no operative source class or implementation is activated.
 
-**S0 actual-zero interpretation correction — 2026-11-03:** Daedalus's
+**S0 actual-zero interpretation correction — 2026-11-03:** The delegated architectural reviewer's
 `HAL-R030-ACTUAL-ZERO-FRAME-SOURCE-DEFINED-GEOMETRIC-INTERPRETATION-S0-01`
 records the supplied exact classification of the formerly unresolved 206 faces:
 203 have an original same-centroid N/Mikk cross zero and three are zero-free.
@@ -38,22 +38,19 @@ capability changes through this document. S1 adoption, a separate S2 execution
 grant, S3 source/backend qualification and S4 native/JC acceptance are distinct.
 The original Bed is **not claimed supported, packed or rendered** here.
 
-## Pre-Flight
+## Historical drafting scope
 
 - Objective: specify lossless whole-original-parent packet-set admission and
   explicit mapped zero-UV frame interpretations for the complete original Bed;
   handle the 203 supplied exact original-frame zeros by a declared source-derived
   geometric render frame, preserving original data, signs and separate proof gates.
-- Standing objective: native Vera PBR presentation of the unaltered artist scene;
+- Standing objective: native application PBR presentation of the unaltered original Bed reference scene;
   preserve original geometry, material association, normals, UVs and provenance.
-- Role and continuation: Daedalus selects the technical contract; Halcyon Actual
-  transcribes and checks it against live source, then returns it for independent
-  review. No implementation or successor selection follows from this artifact.
-- Mandatory startup: current Grip doctrine, materialized operational entry,
-  PROJECT-ENTRY and the unchanged constitutional reading were requalified;
-  precisely affected R024/R025/R027/R028/HAL355/HAL370 clauses and the current
-  geometry/material owners were inspected. Existing unchanged full reads remain
-  attributable to the continuous session under the Efficiency Law.
+- Review authority: The delegated architectural reviewer selects the technical
+  contract; documentary source qualification records it for independent review.
+  No implementation or successor selection follows from this artifact.
+- Source qualification: Affected R024/R025/R027/R028/HAL355/HAL370 clauses
+  and the current geometry/material owners were inspected.
 - Governing authority: HAL002/002A remain supreme. Accepted parent contracts
   retain their scopes; the proposed deltas in section 3 have no present effect.
 - Target state: Halcyon 0.230.1-beta, candidate correction baseline `c0a6e91d`;
@@ -64,7 +61,7 @@ The original Bed is **not claimed supported, packed or rendered** here.
   11, including full coverage, exact global provenance and original role truth.
 - Reuse: existing Context3D typed generations/leases, certified PBR52 geometry,
   flat structural snapshots, R025 shadows and R027's sole FP16/Image publisher.
-- External boundary: Vera owns the original scene and whole-primitive Mikk
+- External boundary: The source producer owns the original scene and whole-primitive Mikk
   production; Halcyon independently validates submitted source and certificates.
 - Verification: documentary algebra, actual shader concordance and complete
   source/heading/link/invariant/diff inspection only. No Cargo, GPU, numerical
@@ -77,7 +74,7 @@ The original Bed is **not claimed supported, packed or rendered** here.
 - Non-goals: R029 shading, container wire/packing, importing or opening Bed data,
   a scene renderer, widget behavior, implementation and S3/S4 acceptance.
 
-## Halcyon Pre-Flight
+## Architecture boundaries
 
 - Governing SPEC/read status: HAL002/002A, HAL355, R024 source/frame laws, R025
   source/shadow/currentness, R027 output, R028 sampling and HAL370 staged admission.
@@ -100,7 +97,7 @@ whose material has a genuine normal map. Another 43 zero-UV triangles belong to
 genuinely normal-unmapped material 0. It reported finite original P/N/UV values.
 These are supplied source-owner findings, **not a Halcyon private-file scan**.
 
-The subsequent supplied Vera source-only receipt reports successful canonical
+The subsequent supplied source-only receipt for the original Bed reference scene reports successful canonical
 whole-primitive Mikk 0.3.0 output for all 3,473,112 corners of the measured mapped
 primitive. All 27,448 exactly UV-singular positive-area mapped faces have valid
 reported original corner XYZ/sign outputs: 21,371 faces have mixed corner signs
@@ -130,7 +127,7 @@ earlier checkpoint no exact zero had been found; that observation did not prove
 the unresolved faces nonzero. A positive source norm smaller than 1/16 remains
 consistent with an exact witness below squared norm 1/256.
 
-The later supplied Vera source-owner exact-dyadic elimination receipt classifies
+The later supplied source-owner exact-dyadic elimination receipt for the original Bed reference scene classifies
 **all of those formerly unresolved 206 faces**: 203 have an exact zero of
 `C(a)=cross(sum_i a_i N_i,sum_i a_i T_i)` on the closed barycentric simplex;
 202 of these have an interior zero and original triangle **834878** has an edge
@@ -157,7 +154,7 @@ squared-norm units, original/packed interpretation and covered domain before L
 can be used; section 6.4 forbids silently treating it as delta_source.
 
 These are supplied source-owner receipts, not a Halcyon replay or inspection of
-private execution bytes. Daedalus independently checked rational values of two
+private execution bytes. The delegated architectural reviewer independently checked rational values of two
 exact witnesses and their comparison with 1/256, not the private execution
 dataset. The later 203-zero/three-zero-free classification is also supplied by
 the source owner; Halcyon has not replayed its private execution bytes. These
@@ -579,7 +576,7 @@ frame has been independently qualified; it does not erase the geometric option's
 different shading interpretation or define the original smooth/Mikk frame at
 its actual cross zero.
 
-Vera reported a Bed normal-texture **level-0 only** blue range 203..255. That
+The source owner reported a Bed normal-texture **level-0 only** blue range 203..255. That
 does not supply a complete positive bound for the actual normalized qz across
 the real 13-level mip/filtered/sampler/normal-scale domain. Its complete source
 certificate, actual f32/Metal stability and derivative/sampling behavior remain
@@ -603,7 +600,7 @@ the supplied receipt's scope; Halcyon has not personally remeasured those faces.
 For an otherwise unqualified face with no proved zero, the original-frame option
 may independently certify `C(a)` nonzero over the exact simplex and derive an actual
 positive quantitative norm bound with a complete finite method separately
-selected and qualified by Daedalus, or return an attributable refusal for lack
+selected and qualified by the delegated architectural reviewer, or return an attributable refusal for lack
 of an established certificate for that option. The optional projection-witness
 route is not mandatory when another certificate is lawfully selected and verified.
 The reported exact rational Bernstein source positives are evidence, not automatic
@@ -964,7 +961,7 @@ catalogue of unrelated formats or hypothetical unsupported renderer families.
 ## 10. Complete scene and dependent renderer boundaries
 
 One parent/set covers one complete original primitive. The five original Bed
-primitives require their own truthful parent/material associations. Vera retains
+primitives require their own truthful parent/material associations. The application retains
 the complete original scene/node/placement membership and assembles all required
 sets into one complete immutable structural request. Halcyon validates supplied
 membership/resources; a primitive-complete certificate is not a claim that the
@@ -1088,7 +1085,7 @@ new source scans or obsolete per-view GPU-model sweeps.
 | Full sampled-normal and numeric domain | Complete actual 13-level/filter/sampler/normal-scale positive-qz source bound and f32/Metal interpolation/GS/mapped-normal/derivative behavior under R028; level-0 blue203..255 alone is insufficient | OPEN; symbolic nonzero proof is not source-wide numeric/backend acceptance |
 | S2 engineering | Separately authorize the exact typed public ingress and internal owner changes, generation/error mapping, full reservations/rollback and nearest-owner tests | NOT AUTHORIZED by this artifact |
 | S3 backend domain | Independently accept the versioned source/backend envelope only with the validated source-to-GPU margin and necessary predeclared real N1/N4 observations, including singular-frame and packet/source seams, under unchanged R028 criteria | CLOSED and blocked without the finite-error certificate; no sampling-only worst-case claim, universal GPU theorem or runtime readback admission |
-| S4 native/product | Actual complete Bed originals preserved in one native Vera PBR canvas, separately admitted material response, current shadows/front/lifetime, measured performance and JC physical appearance decision with disclosed geometric shading differences | CLOSED; no bitwise-original smooth/Mikk appearance claim; R029 and source/container/UI owners remain independent |
+| S4 native/product | Actual complete Bed originals preserved in one native application PBR canvas, separately admitted material response, current shadows/front/lifetime, measured performance and JC physical appearance decision with disclosed geometric shading differences | CLOSED; no bitwise-original smooth/Mikk appearance claim; R029 and source/container/UI owners remain independent |
 
 Semantic closure here does not claim a finite profile, source witness or runtime
 implementation has been supplied. Those are explicit gated decisions/evidence,
@@ -1125,6 +1122,6 @@ There is no container/wire design, renderer, global registry, per-chunk Mikk
 service, background work, geometry simplification, source-frame repair or
 selection of R029's response mathematics in this unit.
 
-Return the verified candidate and precise remaining gates to the current
-supervising Daedalus for independent S1 review. A local documentary commit is
-neither adoption nor permission to start implementation. S3/S4 remain CLOSED.
+The candidate and precise remaining gates require independent S1 review.
+Recording this candidate is neither adoption nor permission to start
+implementation. S3/S4 remain CLOSED.

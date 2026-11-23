@@ -3,6 +3,7 @@
 use halcyon::core::{
     animation::{Animation, AnimationSample, Easing, TransitionHandle},
     app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+    appearance::ButtonMaterialPolicy,
     layout::{Constraints, LayoutResult},
     math::{Point, RectF, Size},
     paint::{
@@ -355,7 +356,9 @@ fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::WARN)
         .init();
-    App::new(AppConfig::new("Specular Flow").with_size(WINDOW_SIZE.0, WINDOW_SIZE.1)).run(Demo {
+    let mut config = AppConfig::new("Specular Flow").with_size(WINDOW_SIZE.0, WINDOW_SIZE.1);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    App::new(config).run(Demo {
         binder: FormBinder::new(),
         placeholder: Label::new(""),
         comparison: None,

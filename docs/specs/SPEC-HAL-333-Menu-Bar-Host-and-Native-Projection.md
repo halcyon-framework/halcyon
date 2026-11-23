@@ -461,22 +461,22 @@ unchanged. It does not adopt Draft HAL234.
 
 ### 7.1 Verified boundary and required outcome
 
-The current initial Solace Conversation supplies no MenuModel. The resolved
-winit default menu therefore remains installed and its Quit selects
-`terminate:`. After Work installs a model, Halcyon's standard Quit also targets
-`NSApplication.terminate:`. The consumer's original cleanup owner is retained
-outside `App::run` and is explicitly invoked after that call returns.
-Winit's termination notification/LoopExiting is not that return or a cleanup
-acknowledgement. Source qualification establishes a missing guarantee, not
-the cause of any historical exit.
+In the originating application, the initial screen supplied no MenuModel. The
+resolved winit default menu therefore remained installed and its Quit selected
+`terminate:`. After another screen installed a model, Halcyon's standard Quit
+also targeted `NSApplication.terminate:`. The application's original cleanup
+owner was retained outside `App::run` and explicitly invoked after that call
+returned. Winit's termination notification/LoopExiting is not that return or a
+cleanup acknowledgement. Source qualification established a missing guarantee,
+not the cause of any historical exit.
 
 Required outcome: choosing standard application Quit, including its Cmd-Q
 equivalent, on ordinary `App::run` must become a bounded framework-owned
 termination request, perform the existing native exit preparation, stop the
 original event loop normally and return to the caller. Captured Screen/session
 owners then follow ordinary Rust destruction; the caller can execute its
-existing cleanup. Halcyon neither joins Solace/Runa workers nor claims their
-cleanup succeeded.
+existing cleanup. Halcyon neither joins application/backend workers nor claims
+their cleanup succeeded.
 
 ### 7.2 One native standard menu from startup
 
@@ -611,30 +611,30 @@ consumption, Screen destruction, App::run return and caller-owned cleanup
 sentinel exactly once. The hidden case must not depend on another rendered
 frame. A parent must require the post-return receipt; a child exit0 without it
 fails, including the old direct-terminate path. This is native lifecycle proof,
-not human keyboard input, scanout or a Solace worker receipt.
+not human keyboard input, scanout or an application-worker cleanup receipt.
 
-Run focused menu/quit tests and the actual dependent ordinary Solace build,
-without changing Solace source, model, Runa, fonts, Work or Stage. Reuse the
-accepted source/Metal and real-model evidence where unchanged. No broad renderer,
-Work, font or installed-model fixture replay is justified by this unit.
+Run focused menu/quit tests and the dependent ordinary application build without
+changing consumer source, backend runtime, fonts or screen composition. Reuse
+unchanged accepted source/Metal and backend evidence. No broad renderer, font or
+installed-backend fixture replay is justified by this unit.
 
-After independent framework review, dedicated Solace Actual resumes only the
-remaining consumer native scenario when foreground/input ownership is actually
-available. That scenario must observe the original ConversationShutdown return
-and real retirement/resource result; successful generic native return is its
-prerequisite, not substitute. The three-turn/clipboard/physical evidence limits
-remain explicit.
+Independent framework review is a prerequisite for the remaining consumer native
+scenario when foreground/input ownership is available. That scenario must
+observe the application's original shutdown return and real retirement/resource
+result; successful generic native return is not a substitute. The three-request,
+clipboard and physical-evidence limits remain explicit.
 
-### 7.7 Delivery ownership
+### 7.7 Framework and consumer ownership
 
-HAL-NATIVE-QUIT-CALLER-CLEANUP-RETURN-S1 is one complete framework implementation
-and native return-proof unit for Halcyon Actual. It preserves the separate optical
-unit and its owner. Solace Actual retains consumer ownership and Solace Primary independently reviews its result.
+The framework unit consists of the native Quit correction and its native
+return proof. Application integration and application-owned shutdown acceptance
+remain separate; neither changes framework ownership or authorizes an
+unrelated source writer.
 
 Permanent scope: the existing MenuHost/native menu, App/bootstrap owner and
 nearest tests; mechanically necessary own-package release metadata only.
 No generic lifecycle service, new public cleanup hook, product workaround,
-dependency upgrade or renewal of the old five-file observation loan.
+dependency upgrade or additional internal instrumentation is authorized.
 
 ### 7.8 Independent source and native-return acceptance - 2026-11-14
 
@@ -648,17 +648,18 @@ was repeated during this review.
 The original native RED actually selected terminate: in initial, projected and
 hidden child cases. Each child exited0 without the post-action/return/cleanup
 sequence and the parent returned101. This proves the old path in those owned
-fixtures, not the cause of a historical Solace exit. The final three original
+fixtures, not the cause of a historical application exit. The final three original
 native logs each record the installed action returning, core consumption, native
 stop with exiting=true, original Screen destruction, App::run return and explicit
 caller cleanup once, in order. The parent returned0. Latest frame identity,
 paint count and Screen-flush count remained unchanged after the action; the
 hidden case used its own NSWindow and did not activate or render to quit.
 
-Primary also checked original native_menu_macos4/4, app_menu_host_tests7/7,
-changed check0 errors/127 warnings and dependent ordinary Solace build success.
-The dependent lock delta is only the local Halcyon package version. Successful
-build is not a Solace native turn or resource-retirement receipt.
+Independent review also checked original native_menu_macos 4/4,
+app_menu_host_tests 7/7, package check with 0 errors/127 warnings and successful
+dependent ordinary application build. The dependent lock delta was only the
+local Halcyon package version. Successful build is not a native consumer request
+or resource-retirement receipt.
 
 The reviewed code keeps callback request custody separate from core stop and
 caller cleanup, preserves standard application roles from startup and ordinary
@@ -666,34 +667,33 @@ menu activations, retains pending Quit across model projection, and makes a
 retired target inert. Public low-level event-loop construction stays unchanged.
 The exiting-loop guard prevents a consumed role from admitting another frame.
 
-Original review evidence, privately retained outside target:
-the retained local evidence
-Specifically candidate-source-manifest.json, native-red-final-proof.txt,
-native-red/{initial,projected,hidden}.log, native-final-pass.txt,
-native-green/{initial,projected,hidden}.log, native-menu.txt, app-menu.txt,
-The check, consumer build and lockfile-diff receipts were retained.
+The original candidate source identities, initial/projected/hidden native red
+and green records, focused menu-test results, package check, dependent build
+and lockfile comparison were retained privately outside build output. They are
+historical review evidence, not public reproduction artifacts linked by this
+document.
 
-This acceptance does not establish human Cmd-Q, Solace three-turn foreground/
-input/pixels, physical clipboard or actual ConversationShutdown/Runa cleanup.
-The framework unit is complete; do not replay it or renew the old five-file
-observation loan. The separately authorized optical S2A unit keeps its owner.
+This framework acceptance does not establish human Cmd-Q, the consumer's
+three-request foreground/input/pixel scenario, physical clipboard or actual
+application/backend shutdown. The framework unit is complete; its acceptance
+does not reopen closed instrumentation work or alter unrelated rendering work.
 
 ### 7.9 Return to the original consumer acceptance, not a new product design
 
-Primary selects SOL035-REPAIRED-QUIT-NATIVE-CONSUMER-CLOSURE-S5 for Solace Actual.
-It resumes SOL035 section14’s original consumer result against the reviewed
-lifecycle correction. This selects no new application behavior, visual composition,
-desktop policy, model, source access or storage. JC’s desktop-concept discussion
-remains unresolved where explicitly stated. No layout feature is selected here.
+The original consumer scenario continued against the reviewed lifecycle
+correction. This historical acceptance record selects no new application
+behavior, visual composition, desktop policy, backend, source access or storage.
+Unresolved product-design choices remain separate; no layout feature is
+selected here.
 
-Only SOL035 section14's two temporary passive consumer sites are renewed:
-desktop/src/conversation/mod.rs and the ordinary branch of desktop/src/main.rs.
-No Halcyon source loan, internal router probe, public observer API or alternate
-entry. Exact current beforeimages must be preserved/restored; the proof branch
-and accepted consumer/model/runtime semantics stay unchanged.
+Temporary passive observation was confined to the consumer's original request
+screen and ordinary application entry point. No framework source
+instrumentation, internal router probe, public observer API or alternate entry
+was admitted. Exact beforeimages had to be preserved and restored; accepted
+consumer/backend/runtime semantics remained unchanged.
 
 The later five-file route investigation is closed. For this consumer-only
-acceptance, resume the original section14 post-route staging contract rather
+acceptance, retain the original post-route staging contract rather
 than requiring private App/router/TextField records from the closed loan.
 Before the one fixed-text post, require current owned foreground/window,
 measured click ingress at the live enabled writable editor and returned
@@ -726,27 +726,28 @@ shutdown and released-resource checks, not a generic fixture sentinel. Retain
 an original Err explicitly; exit0/PID absence is corroboration, not replacement.
 No extra generation or changes to cleanup to manufacture acknowledgement.
 
-Keep the original240s owned watchdog and512-record/262144-byte content-free
+Keep the original 240s owned watchdog and 512-record/262144-byte content-free
 consumer trace; log relevant state changes and selected-event flush return,
 not every frame or pointer motion. Retain original own-window images and exact
-Keep the original results private. Capture no unrelated windows or user text.
-After the observation restore both source files and rebuild ordinary Solace.
-Only checks affected by the temporary observation are required. The unchanged
-framework, Work and model fixtures retain their previous scope. The historical
-Grip busy state supplied no authority to cancel other work.
+results privately outside build output. Capture no unrelated windows or user
+text. After any outcome restore both source files and rebuild the ordinary
+application. Run only checks affected by the temporary consumer observation,
+not unchanged framework or backend fixtures. No parallel builds against active
+framework work. Busy execution ownership is not a cancellation grant or
+permission to introduce another writer.
 
 This record is admission only. Queue delivery, executor observation, native
 execution and independent consumer acceptance require their own evidence.
 
-### 7.10 S5 loaded-resident acknowledgement and capture-path continuation - 2026-11-14
+### 7.10 Historical partial cleanup and capture evidence - 2026-11-14
 
-**Status: partial evidence ACCEPTED; SAME consumer S5 continuation selected.**
-Primary independently read the original S5 native.log, effect-005.json,
-observed-boundaries.json, the executed main observation diff, helper source,
-restoration and focused-test/supervisor receipts. The first selected question
-reached the current editor and enabled Send, but capture refused its new path
-before producing an image. The helper still restricted captures to its earlier
-Halcyon evidence directory. No inspected-stage scripted Send occurred.
+**Status: partial evidence ACCEPTED; the same consumer scenario remained OPEN.**
+Independent review covered the original native run, observed boundaries,
+temporary observation diff, helper source, restoration and focused verification
+records. The first selected request reached the current editor and enabled
+submission, but capture refused its new path before producing an image. The
+helper still restricted captures to an earlier evidence directory. No
+inspected-stage scripted submission occurred.
 
 The later uncommanded request produced an actual selected Local(Metal) reply
 and left worker27962/generation1 admitted and Ready. Original native.log ends
@@ -759,19 +760,18 @@ exit actor/selector or establish controlled Quit, visible answer pixels,
 three prescribed turns or physical clipboard. Those boundaries stay distinct.
 The two consumer sources and original model/runtime match restored beforeimages.
 
-Solace Actual continues SOL035-REPAIRED-QUIT-NATIVE-CONSUMER-CLOSURE-S5.
-Section7.9 and SOL035 section14 remain the complete ordinary scenario.
-No Halcyon writer or source loan is renewed.
+Section7.9 remained the complete consumer scenario after this partial result.
+Its continuation did not reopen framework implementation or authorize additional
+framework source instrumentation.
 
-Only the private verification helper's evidence binding is amended. Preserve
-the original S5 evidence and pinned helper byte-for-byte. Create the new private
-sibling directory, exclusively and without overwriting:
-the retained local evidence
-The helper COPY in that directory must bind its evidence constant to this exact
-current directory. This changed copy has its own recorded identity; do not
-assert that it retains the original helper hash. Keep the existing capture-path
-guard, authenticated own-window checks, event builders, flags, source/tap,
-ordering, payloads and controller predicates. No old archive becomes writable.
+Only the private verification helper's evidence binding was corrected. The
+original evidence and pinned helper remained unchanged. The corrected copy used
+a newly owned private directory, created exclusively without overwriting, and
+bound its evidence constant to that exact directory. The copy had its own
+recorded identity; it could not claim the original helper hash. Existing
+capture-path guards, authenticated own-window checks, event builders, flags,
+source/tap, ordering, payloads and controller predicates remained unchanged.
+No original archive became writable.
 
 Before any application launch, factor the EXISTING capture-path Boolean into
 one private pure predicate shared by capture and an added no-post path check.
@@ -807,10 +807,9 @@ native gate. No visual/desktop, model, storage, lifecycle or input-policy change
 is selected. The coherent result is the original consumer scenario, not a
 helper-only success. Delivery and execution require separate receipts.
 
-### 7.11 Original scripted Solace consumer scenario accepted - 2026-11-14
+### 7.11 Original scripted consumer scenario accepted - 2026-11-14
 
-**Status: ACCEPTED and CLOSED for SOL035-REPAIRED-QUIT-NATIVE-CONSUMER-CLOSURE-S5
-at its selected scripted ordinary-window boundary.**
+**Status: ACCEPTED and CLOSED at the selected scripted ordinary-window boundary.**
 
 Independent review covered the original native log, per-request/staging records,
 all 27 helper effects, separate controller results, ordered visual-review
@@ -820,12 +819,12 @@ request was rerun during acceptance. Image inspection was the executor's
 recorded individual review; independent acceptance checked original hashes and
 correlation, not a separate pixel reinspection.
 
-One fresh ordinary zero-argument application29144/window34564, session
-bb1d8f8ca615aa09f072b2c5b388825b, completed the three prescribed requests.
-Exact staged inputs57/55/44 bytes and current editor identities precede separate
-Send calls. Capture and Send are distinct controller invocations; the retained
-inspection record places each stage review before its Send. The third staged
-image records recognizable U+770B, not the earlier missing-cluster box.
+One fresh ordinary zero-argument application completed the three prescribed
+requests. Exact staged inputs of 57/55/44 bytes and current editor identities
+preceded separate submission calls. Capture and submission were distinct
+controller invocations; the retained inspection record placed each stage review
+before submission. The third staged image recorded recognizable U+770B rather
+than the earlier missing-cluster box.
 
 Actual selected Q6_K Local(Metal) replies used the same worker29189/native
 generation1, registry1/revision1. Per-turn completed remains1; lifetime completed
@@ -845,7 +844,7 @@ or fourth generation is recorded.
 
 Effect027 is one controlled original native Quit with both intended Command
 key edges. The original native trace then records App::run return followed by
-the actual ConversationShutdown result Ok. The unchanged resident/scheduler
+the actual application-owned shutdown result Ok. The unchanged resident/scheduler
 owners qualify resource retirement through that join. The close-controller
 and supervisor return0 and reap the child; those process results corroborate,
 rather than replace, the owner acknowledgement. This closes the controlled
@@ -854,9 +853,9 @@ loaded-resident caller-cleanup gap left open in sections7.9-7.10.
 The corrected helper copy preserves the original event/ownership guards and
 qualifies its current private capture root before launch. The original archive
 remains unchanged. Both temporary consumer files are byte-identical to their
-preserved beforeimages and current source; original model/runtime/presentation/
+preserved beforeimages and current source; original backend/runtime/presentation/
 font owners are unchanged. The ordinary build succeeded after restoration and
-contains no SOL035_ROUTE_S1 marker.
+contains no temporary observation marker.
 
 The original native log, 27 effect records, four stage records, three request
 records, ordered visual review, native-proof summary, shutdown controller,

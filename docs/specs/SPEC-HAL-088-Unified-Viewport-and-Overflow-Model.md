@@ -164,8 +164,7 @@ pointer ∈ absolute_paint_rect(W)
 The **viewport** test ensures clipping correctness.
 The **paint rect** ensures layout correctness.
 
-**2026-10-10 scoped A1/R1 clarification (Author: JC; delegated owner decision:
-Daedalus):** Local target containment and permission to descend are distinct.
+**2026-10-10 scoped A1/R1 clarification (Author: JC; delegated technical decision):** Local target containment and permission to descend are distinct.
 An `OverflowMode::Visible` ancestor's allocation does not clip its descendants,
 even when its own target region misses the pointer or is fully clipped. Canonical
 DFS and the existing grid collector/candidate validation use the same effective

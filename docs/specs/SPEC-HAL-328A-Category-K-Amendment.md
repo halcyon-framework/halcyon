@@ -460,7 +460,7 @@ The above text is the exact insertion proposed for SPEC-HAL-328 §11 (appended a
 
 ## Scoped physical recording — 2026-10-10
 
-**Author:** JC. Daedalus accepts an explicit construction-time physical-key
+**Author:** JC. The delegated technical reviewer accepts an explicit construction-time physical-key
 choice on the existing KeybindEditor. Implementation is a 0.211.0-beta source
 candidate with focused executor proof recorded in PROJECT-ENTRY. Independent
 source acceptance remains pending; all other scope and the document-wide status
@@ -477,7 +477,7 @@ unmodified Backspace keep their existing laws. Equivalent repeated or trailing
 events cannot issue a second commit. `on_unavailable` is a typed recording failure,
 not an action or registry mutation.
 
-**Observable-boundary decision (Daedalus, 2026-10-10; Author JC):** The physical
+**Observable-boundary decision (the delegated technical reviewer, 2026-10-10; Author JC):** The physical
 choice uses the shared checked physical-response admission. Reserved/unsupported
 input is reported through the existing typed `on_unavailable` callback with no
 value/commit. An observed reserved interruption reports its reason before the

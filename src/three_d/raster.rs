@@ -1550,7 +1550,7 @@ fn encode_direct_shadows(
     }
 }
 
-struct MaterialFrameBytes3D {
+pub(crate) struct MaterialFrameBytes3D {
     object_binding_bytes: u64,
     view: Vec<u8>,
     objects: Vec<u8>,
@@ -2366,7 +2366,7 @@ impl MaterialCapacityBudget3D {
         use std::sync::atomic::Ordering;
         let maximum = context.limits().policy.max_dynamic_storage_bytes_per_target;
         self.bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
                 old.checked_add(bytes)
                     .filter(|total| total.checked_add(tone).is_some_and(|n| n <= maximum))
             })
@@ -4068,7 +4068,9 @@ fn prepare_material_scene_with_reveal(
         }
     }
     let program = programs.first().cloned();
-    let mut observer_bytes = 0u64;
+    let observer_bytes = 0u64;
+    #[cfg(test)]
+    let mut observer_bytes = observer_bytes;
     #[cfg(test)]
     if source.observe && has_pbr {
         let row_bytes = if source.direct.is_some() { 320 } else { 176 };
@@ -5034,11 +5036,13 @@ impl PbrProgram3D {
             });
         }
         let reservation = context.reserve_controlled_shader_module()?;
-        let mut source = super::object_reveal::controlled_material_source(
+        let source = super::object_reveal::controlled_material_source(
             profile,
             sampling,
             object_binding_bytes == 128,
         )?;
+        #[cfg(test)]
+        let mut source = source;
         #[cfg(test)]
         if !direct_enabled && !profile.indirect() {
             if sampling == SamplingFamily3D::V2 {
@@ -5319,7 +5323,9 @@ impl PbrProgram3D {
                 shader_location: 4,
             },
         ];
-        let mut layout = &self.layout;
+        let layout = &self.layout;
+        #[cfg(test)]
+        let mut layout = layout;
         let mut entry = if self.direct_layout.is_some() {
             "direct_fragment"
         } else {

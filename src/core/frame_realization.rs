@@ -319,7 +319,7 @@ impl AppFrameAttempts {
     pub(crate) fn new() -> Self {
         static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
         let run = NEXT_RUN
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
                 next.checked_add(1)
             })
             .expect("SPEC-HAL-361: application run identity exhausted");
