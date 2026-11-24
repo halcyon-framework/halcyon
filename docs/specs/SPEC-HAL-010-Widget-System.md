@@ -548,7 +548,7 @@ In Halcyon, the chart becomes just another `Widget` implementation:
 
 ```rust
 pub struct ChartWidget {
-    // internally: Babylon renderer handle, snapshot refs, interaction state, etc.
+    // internally: chart renderer handle, snapshot refs, interaction state, etc.
 }
 
 impl Widget for ChartWidget {
@@ -561,7 +561,7 @@ impl Widget for ChartWidget {
     }
 
     fn paint(&self, builder: &mut SceneBuilder) {
-        // Chart-specific painting via Babylon integration (later SPEC).
+        // Chart-specific painting via external renderer integration.
     }
 
     fn handle_event(&mut self, event: &Event, phase: EventPhase) -> bool {

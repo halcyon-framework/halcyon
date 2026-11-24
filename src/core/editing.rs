@@ -2725,12 +2725,11 @@ mod tests {
     };
     use crate::core::text_engine::TextMetrics;
     use crate::core::text_shaper::TextShaper;
+    use crate::platform::system_font_provider::load_legacy_embedded_inter;
 
-    fn make_test_shaper() -> Option<TextShaper> {
-        let font_path = "assets/fonts/Inter-Regular.ttf";
-        let font_data = std::fs::read(font_path).ok()?;
-        let font_data = std::sync::Arc::new(font_data);
-        TextShaper::from_data(font_data)
+    fn make_test_shaper() -> TextShaper {
+        let font_data = load_legacy_embedded_inter().data;
+        TextShaper::from_data(font_data).expect("bundled Inter must be a valid font")
     }
 
     fn make_simple_line(glyphs: Vec<ShapedGlyph>, range: std::ops::Range<usize>) -> Line {
@@ -3274,9 +3273,7 @@ mod tests {
 
     #[test]
     fn test_with_real_shaper() {
-        let Some(shaper) = make_test_shaper() else {
-            return; // Skip if font not available
-        };
+        let shaper = make_test_shaper();
 
         let text = "Hello World!";
         let para = Paragraph::new(text, TextStyle::default());
@@ -3310,9 +3307,7 @@ mod tests {
 
     #[test]
     fn test_byte_alignment() {
-        let Some(shaper) = make_test_shaper() else {
-            return;
-        };
+        let shaper = make_test_shaper();
 
         // Test with multi-byte characters
         let text = "café";

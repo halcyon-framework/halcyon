@@ -15,10 +15,15 @@ governing-specs:
 
 # Getting started
 
-Halcyon 0.268.2-beta provides the native and browser App used below. Start with
-the provided `halcyon` source directory. The tested setup uses Apple Silicon
-macOS, Rust and Cargo 1.100.0, native build tools, `cmake` on `PATH`, and
-Python 3.9 or later for local Web serving.
+Start with the complete `halcyon` source distribution. The initial
+`halcyon-rs` 0.0.0 registry package contains no framework implementation
+and cannot substitute for that source tree.
+
+The original native and browser App walkthrough was verified against
+Halcyon 0.268.2-beta. Its source-based build route was separately qualified
+with Halcyon 0.270.2-beta on 2026-11-24, as recorded below. The original
+tested setup uses Apple Silicon macOS, Rust and Cargo 1.100.0, native build
+tools, `cmake` on `PATH`, and Python 3.9 or later for local Web serving.
 
 ## Run a source-tree example
 
@@ -55,8 +60,9 @@ The three examples compiled and linked under Halcyon `0.270.2-beta` on Apple Sil
 Place `halcyon-starter` beside `halcyon`. Create the four files below in
 `halcyon-starter`. This application has its own Cargo workspace and lockfile.
 Cargo uses the patches from the application’s root manifest for this build.
-The `winit` patch supplies the Web input-overlay route, and the `wgpu-hal`
-patch lets the native macOS App acquire the first hidden Metal drawable.
+The `winit` patch supplies the corrected browser input and clipboard route.
+The `wgpu-hal` patch supplies the native macOS first-frame backport and
+Windows DX12 dependency alignment.
 The two exact direct dependency constraints pin the corrected versions. With
 `default-features = false`, the pins enable no default features on their own.
 See the source notes for [winit](../../vendor/winit-0.30.12/HALCYON-PATCH.md)
@@ -361,6 +367,9 @@ provenance of other guides.
 
 ## What was verified
 
+The following original observations retain the guide's historical
+0.268.2-beta verification pin.
+
 - **Build:** Cargo resolved the starter as a separate workspace with the
   corrected `winit` 0.30.12 and `wgpu-hal` 30.0.2 paths and one wgpu/Naga
   30.0.2 family. The locked native and WASM builds and bindgen completed.
@@ -374,3 +383,44 @@ provenance of other guides.
 
 These observations cover the tested desktop setup. Physical mobile input,
 the system picker, and browser 3D have separate verification paths.
+
+### Separate source-distribution build qualification (2026-11-24)
+
+The four literal starter file blocks were built from an isolated copy of
+the prepared Halcyon 0.270.2-beta public source set, based on original
+revision `51beb5c3e5a1c86b3cc7b75e1c94cb4b4c9f6c71` and the selected source
+candidate bytes. The copy excluded private repository metadata, configuration,
+and internal development materials. The standalone application's manifest
+owned both dependency patches, and Cargo resolved its own lockfile.
+
+- Native Apple Silicon macOS starter check and executable linking: passed.
+- Locked WASM starter library build and matching `wasm-bindgen` 0.2.127
+  Web export: passed.
+- Locked `x86_64-pc-windows-msvc` starter check: passed. This establishes
+  cross-target compilation, not Windows linking or native execution.
+- Dependency resolution: corrected `winit` 0.30.12 and `wgpu-hal` 30.0.2
+  selected from the isolated source tree, with one Winit, one wgpu-hal,
+  and one wgpu/Naga 30.0.2 family. The Windows DX12 dependencies of
+  wgpu-hal and gpu-allocator 0.28.0 select the same `windows` 0.62.0.
+
+This is a separate build qualification, not an advancement of the original
+runtime verification pin. No new native or browser interaction observation
+is implied by these builds.
+
+### Release qualification (2026-11-24)
+
+The prepared Halcyon 0.270.3-beta source distribution was qualified using
+the same standalone application and corrected dependency sources.
+The native executable, WebAssembly library, and matching Web export built
+successfully. Source-tree native examples and Web examples also built.
+
+The Apple Silicon macOS run produced its first window and a successor
+frame, and an AppKit-routed Button event incremented the visible counter.
+Native text input was not exercised in that run. The Brave run produced
+its first visible frame, accepted trusted input of `hello λ`, selected
+**Option 2**, and incremented the Button counter to 1. No page or GPU errors
+were observed in that run. These results do not establish physical device
+input or runtime acceptance on other platforms.
+
+The earlier Windows cross-target result is retained at its 0.270.2-beta
+basis; the release qualification did not repeat native Windows validation.

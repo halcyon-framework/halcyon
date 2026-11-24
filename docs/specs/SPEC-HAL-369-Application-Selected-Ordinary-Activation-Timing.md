@@ -19,7 +19,7 @@
 
 # SPEC-HAL-369: Application-Selected Ordinary Activation Timing
 
-**Author:** JC (requested outcome); prepared by Codex for architectural review under JC's ownership.
+**Author:** JC
 **Status:** Draft / Proposed — INACTIVE, NOT ACCEPTED, NOT BINDING.
 **Date:** 2026-10-19.
 **Source revision:** 13af31cc253812316fca9c75974d69d5517d0edf.

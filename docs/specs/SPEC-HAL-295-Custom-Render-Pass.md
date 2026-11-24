@@ -492,7 +492,7 @@ registered texture as a back buffer while presentation is pending.
 
 # 8. What the Chart Renderer Becomes
 
-`babylon-renderer` currently owns its own window, surface, event loop,
+The original standalone chart renderer owns its own window, surface, event loop,
 and render passes. Under this SPEC, it is decomposed into:
 
 | Current (standalone) | Under Halcyon |

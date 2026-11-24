@@ -156,8 +156,8 @@ neither historical pointer is a public guide entry point.
 
 ## C15 — SPEC-HAL-088 clip-node authority vs failing guard tests at the pin
 
-Authority: SPEC-HAL-088 (binding-set member by verbatim status;
-`generated/authority-conformance-ledger.md` §4/§6 block). Implementation
+Authority: SPEC-HAL-088 (binding-set member by verbatim status in the original
+historical mechanical ledger, retained privately, §4/§6 block). Implementation
 evidence: its four named clip-node tests
 `core::widget_tree::tests::test_SPEC088_clip_node_{for_overflow_clip,
 for_scroll_container,nesting,no_duplicate_push}` FAIL deterministically

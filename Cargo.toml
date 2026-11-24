@@ -1,7 +1,11 @@
 [package]
 name = "halcyon"
-version = "0.270.2-beta"
+version = "0.270.3-beta"
 edition = "2024"
+license = "MIT"
+description = "GPU-first retained-mode UI framework for Rust."
+repository = "https://github.com/halcyon-framework/halcyon"
+readme = "README.md"
 
 [features]
 default = []

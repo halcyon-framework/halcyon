@@ -120,7 +120,7 @@ pub struct Axis {
 
 ## 3.2 ViewState
 
-Carried forward from babylon-renderer. Pure data — the "camera."
+Carried forward from the original chart renderer. Pure data — the "camera."
 
 ```rust
 /// Viewport state in world-space coordinates.
@@ -400,7 +400,7 @@ It calls `prepare()` then `render()`.
 
 ```rust
 /// OHLC candlestick rendering. Instanced draw with in-shader borders.
-/// Uses candle_body.wgsl + overlay.wgsl from babylon-renderer.
+/// Uses candle_body.wgsl + overlay.wgsl from the original chart renderer.
 pub struct CandleSeries { ... }
 
 /// Line series (moving averages, indicators, equity curves).
@@ -426,7 +426,7 @@ pub struct HeatmapSeries { ... }
 pub struct DepthBarSeries { ... }
 ```
 
-`CandleSeries` carries forward the entire babylon-renderer GPU pipeline:
+`CandleSeries` carries forward the entire GPU pipeline of the original chart renderer:
 `CandleInstance` struct, `GeometryBuilder`, viewport culling, instanced
 draw (6 vertices × N instances), `candle_body.wgsl` for in-shader
 borders/selection/hover, `overlay.wgsl` for wicks/crosshair/box selection.
@@ -594,7 +594,7 @@ The Halcyon widget just displays whatever texture is current.
 
 # 7. PlotInteraction
 
-Interaction state and handlers, carried forward from babylon-renderer's
+Interaction state and handlers, carried forward from the original chart renderer's
 `InteractionState`, adapted to `Widget::handle_event`.
 
 ```rust
@@ -1050,7 +1050,7 @@ pure data in, explicit actions out).
 # 12. Data Flow
 
 ```
-Trading Engine (Babylon)
+Trading Engine (external consumer)
     ↓ produces Candle objects (mutable, engine-side)
     ↓
 SnapshotBuilder (engine-side, dedicated thread)
@@ -1087,7 +1087,7 @@ jitter on BTC (100,000).
 
 # 13. Precision Guarantees
 
-These rules are carried forward from babylon-renderer's design. They are
+These rules are carried forward from the original chart renderer's design. They are
 non-negotiable.
 
 **INV-296-PR1:** All price/value coordinates are f64 in ViewState,
@@ -1121,7 +1121,7 @@ Explicit consumer formatters remain authoritative.
 
 # 14. GPU Pipeline (CandleSeries Specifics)
 
-CandleSeries uses the proven babylon-renderer pipeline:
+CandleSeries uses the proven original chart renderer pipeline:
 
 **candle_body.wgsl** — instanced rendering with in-shader borders.
 
@@ -1584,7 +1584,7 @@ modify Series data. It is overlay-only.
 - Built-in technical analysis calculations (convenience builders in SPEC-302; engine provides raw data)
 - Drag-to-reorder series z-order within a Plot (z_order is set by consumer, not interactive)
 - Real-time ticker/streaming text overlay (use annotation widgets)
-- Log scale (deferred — linear first, per babylon-renderer's precision rules)
+- Log scale (deferred — linear first, per the original chart renderer's precision rules)
 - Order book rendering (→ SPEC-300)
 - Heatmap/depth visualization (→ SPEC-301)
 

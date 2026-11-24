@@ -52,10 +52,14 @@ architecture and never silently resolves contradictions.
 ## Reading Paths By Task
 
 - **Find common answers:** [FAQ](faq.md) covers getting started,
-  architecture, participation, licensing status, and project status.
+  development history, architecture, participation, licensing, security
+  reporting, and project status.
 - **Build a first application:** [Getting started](getting-started.md) gives
   both the source-root commands and a complete separate Cargo application.
   The widget catalog and example inventory retain the historical pins below.
+- **Understand why Halcyon is designed this way:** [Design philosophy and
+  architectural rationale](design-rationale.md) explains its original goals,
+  constitutional invariants, ownership, extension model, and trade-offs.
 - **Understand the frame and update machinery:** `overview.md` →
   `runtime-and-frame-lifecycle.md` → `data-and-update-patterns.md`.
 - **Rendering, text, and theming work:** `rendering-and-compositor.md` →
@@ -69,15 +73,20 @@ architecture and never silently resolves contradictions.
 - **Look up a public signature:** `generated/api-quick-reference.md`
   (complete member inventories, zero omissions).
 - **Audit documentation truth:** `audits/implementation-status.md` →
-  `audits/contradictions.md` → `audits/legacy-claim-accounting.md`.
+  `audits/contradictions.md`. Private historical audit sources are not distributed.
 
-The index navigation and FAQ were checked for Halcyon 0.270.2-beta on
-2026-11-22. Getting Started retains its verified 0.268.2-beta source pin.
-The other rows record freshness at their own historical verification.
-The 2026-07-24 review used `b3be05fc`, and the two market-detail-adjacent
-guides recorded four uncommitted files in their provenance. Those
-historical pins require reverification before supporting current
-implementation claims; updating this index does not reverify their content.
+The index navigation and FAQ were originally checked for Halcyon
+0.270.2-beta on 2026-11-22. Getting Started retains its verified
+0.268.2-beta runtime source pin and records the separate 0.270.2-beta
+source build and 0.270.3-beta release qualifications dated 2026-11-24.
+The later public release documentation additions do not advance unrelated
+source pins.
+
+The other rows record freshness at their own historical verification,
+not a guarantee of current implementation coverage. The 2026-07-24 review
+used `b3be05fc`, and the two market-detail-adjacent guides recorded four
+uncommitted files in their provenance. Those historical pins require
+reverification before supporting current implementation claims.
 
 ## Document Registry
 
@@ -85,8 +94,9 @@ implementation claims; updating this index does not reverify their content.
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
 | `index.md` | first-class | current | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
-| `getting-started.md` | first-class | current | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` | 2026-11-22 | SPEC-HAL-002/011/018/309/398/400 | First native and Web application with a separate Cargo root |
-| `faq.md` | first-class | current | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309 | Common questions, founder and AI workflow, participation, sponsorship, licensing status, and verification boundaries |
+| `design-rationale.md` | first-class | rationale verified against governing sources; no full implementation requalification | `51beb5c3e5a1c86b3cc7b75e1c94cb4b4c9f6c71` | 2026-11-24 | SPEC-HAL-000/001/002/002A/010/018/266A/295/295A/309/354, SPEC-PM-000/001/027 | Original goals, design rationale, Constitution, extension boundaries, engineering lessons, and trade-offs |
+| `getting-started.md` | first-class | historical runtime pin; separately qualified source build and release runtime scopes | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9`; newer qualification bases recorded in the guide | 2026-11-22; further qualification 2026-11-24 | SPEC-HAL-002/011/018/309/398/400 | First native and Web application with a separate Cargo root |
+| `faq.md` | first-class | source pin retained; public release guidance updated | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22; public guidance 2026-11-24 | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309; additional topic sources cited in FAQ | Common questions, project history, design rationale, founder and AI workflow, participation, sponsorship, licensing, security reporting, limitations and verification boundaries |
 | `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
 | `rendering-and-compositor.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
 | `layout-scrolling-and-geometry.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |
@@ -99,12 +109,12 @@ implementation claims; updating this index does not reverify their content.
 | `plot-and-market-detail.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` +4 dirty files | 2026-07-24 | SPEC-HAL-296/303 | Plot subsystem and market-detail composition (working-tree provenance noted in doc) |
 | `agent-and-remote-control.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-317/318 | Agent server, capability profiles, bounded querying, fused input |
 | `examples-index.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-000/309 | Example inventory and navigation; complete per-file purposes, APIs, SPEC refs, and verified build status |
-| `generated/api-quick-reference.md` | generated | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Mechanical signature extract via Grip inspect; member inventory complete, zero omissions |
-| `generated/authority-conformance-ledger.md` | generated | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-25 | SPEC-HAL-002, SPEC-HAL-309 | Mechanical authority census: all 452 SPECs (status verbatim, identifiers, binding-verb lines) with union proofs; conformance layers extend it |
+| `generated/api-quick-reference.md` | generated | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Mechanical signature extract via internal rust-analyzer-backed semantic inspection; member inventory complete, zero omissions |
+| `generated/authority-conformance-ledger.md` | generated | private historical record; not distributed | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-25 | SPEC-HAL-002, SPEC-HAL-309 | Original mechanical authority census retained privately; public audits describe its qualified results |
 | `generated/rustdoc-inventory.md` | generated | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-25 | SPEC-HAL-309 | Mechanical public-API census: 330 exported modules, 6187 items with rustdoc-presence per item; quality sample in the census audit |
 | `audits/implementation-status.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Coverage, evidence ledger, known unknowns |
 | `audits/contradictions.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Contradiction register C1-C14 |
-| `audits/legacy-claim-accounting.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Per-claim §10 accounting of all four legacy documents |
+| `audits/legacy-claim-accounting.md` | audit | private historical record; not distributed | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Original per-claim accounting of the four legacy documents retained privately |
 | `audits/conformance-census.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-25 | SPEC-HAL-002, SPEC-HAL-309 | Conformance-census methodology, evidence map, classification coverage, unknowns, owner dispositions |
 | `audits/spec-hal-355-conformance.md` | audit | stale | Candidate based on `7985f1ddb945108248d17c32efb4268bc4684a4d` | 2026-08-23 | SPEC-HAL-355, SPEC-HAL-295A, SPEC-PM-007 | Historical candidate and backend conformance record |
 | `audits/spec-hal-362-macos-conformance.md` | audit | stale | Not recorded in document metadata | Not recorded in document metadata | SPEC-HAL-362 | Historical macOS capture and admission record; current conformance unverified |
@@ -133,7 +143,7 @@ reading; reuse requires per-claim reverification (SPEC-HAL-309 §10).
 
 | Path | Designation | State |
 |------|-------------|-------|
-| `docs/DESIGN-INTELLIGENCE.md` | legacy | Composition guidance; advice layer retained-unique pending owner promotion; accounted (`audits/legacy-claim-accounting.md` §4) |
+| `docs/DESIGN-INTELLIGENCE.md` | legacy | Composition guidance; advice layer retained-unique pending owner promotion; accounted for in the private historical legacy review |
 
 ## Freshness Legend
 

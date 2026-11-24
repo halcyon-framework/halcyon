@@ -381,7 +381,7 @@ Modals built cleanly over screen.
 
 # 13. Implementation Checklist
 
-For Claude Code when integrating:
+Integration tasks:
 
 ### Framework
 
@@ -416,7 +416,7 @@ With this SPEC implemented:
 
 * Halcyon becomes a **full application platform**, not just a widget library.
 * You get **deterministic, simple navigation**, avoiding React/XAML hell.
-* Babylon chart integration becomes first-class and composable.
+* External chart integration becomes first-class and composable.
 * Trading apps become clean to structure:
 
   ```

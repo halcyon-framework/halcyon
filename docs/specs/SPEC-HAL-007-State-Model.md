@@ -338,7 +338,7 @@ Callbacks only.
 
 Guaranteed separation.
 
-### **Charting & Babylon integration remain trivial**
+### **Charting integration remains trivial**
 
 Because chart widget receives:
 

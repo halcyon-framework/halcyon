@@ -322,16 +322,10 @@ DPR must be integer.
 
 ---
 
-# **2. Handoff Package for the New Chat (Copy/Paste)**
+# Historical implementation plan (December 2025)
 
-Paste the following as the first message to Claude Code in the new chat:
-
----
-
-**HALCYON HANDOFF — December 2025**
-
-You are Claude Code.
-Load this context and operate strictly on it.
+This is the retained historical implementation record, not a new task or a
+statement of current platform conformance.
 
 ## **State Summary**
 
@@ -347,7 +341,7 @@ Implement **SPEC-HAL-064 — macOS Subpixel Text Renderer** (LCD RGB AA).
 This is Level 3.
 We must match Safari/TextEdit pixel quality.
 
-## **Your Tasks**
+## Implementation steps
 
 1. Implement RGB CGContext rasterization in `native_font_backend_coretext.rs`
 2. Produce RGBA8 glyph bitmaps with 3 coverage channels

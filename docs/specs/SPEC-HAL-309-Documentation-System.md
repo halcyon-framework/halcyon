@@ -98,7 +98,7 @@ docs/guide/
 
 Rules:
 
-- Filenames are `lowercase-with-hyphens.md` (AGENTS.md §Project Structure).
+- Filenames are `lowercase-with-hyphens.md`.
 - Canonical first-class guides stay flat directly under `docs/guide/`. No
   deeper nesting for canonical material.
 - `generated/`, `audits/`, and `drafts/` are the only subdirectories. They
@@ -128,10 +128,10 @@ detection, external review intake.
 **Draft** — proposed text, unverified AI output, speculative architecture,
 incomplete migration material. Never canonical reading.
 
-**Operational doctrine** (outside the guide classes) — root `AGENTS.md`,
-the common AGENTS/PRE-FLIGHT/ENGINEERING snapshot it loads through Grip, and
-`PROJECT-ENTRY.md`. These govern repository work and verification. Product
-architecture remains under the governing SPECs.
+**Operational doctrine** (outside the guide classes) — the internal development
+rules and project-entry guidance govern repository work and verification. These
+are separate from the public framework documentation. Product architecture
+remains under the governing SPECs.
 
 **Legacy** (transitional designation, not a class) — pre-contract documents
 outside `docs/guide/`. The adoption inventory is recorded in §10.
@@ -314,8 +314,7 @@ staleness mechanically detectable. Work that changes a public API includes
 the corresponding documentation update in its task definition.
 
 **9.6 Changelog as memory.** Root `CHANGELOG.md` remains the chronological
-record, per AGENTS.md §Versioning And Changelog. One line per entry,
-precise, grep-able.
+record. One line per entry, precise and searchable.
 
 ---
 
@@ -349,10 +348,10 @@ Plan:
    to them are updated in that unit, not before.
 5. The surveys and review ledger served as research and audit intake.
 
-On 2026-11-21, the top-level overview and widget catalog were retired after
-the [legacy claim audit](../guide/audits/legacy-claim-accounting.md) accounted
-for their useful claims. The surveys and review ledger were also retired.
-The [guide index](../guide/index.md) lists the remaining legacy material.
+On 2026-11-21, the top-level overview and widget catalog were retired after a
+historical claim audit accounted for their useful claims. The surveys and review
+ledger were also retired. The original audit record is retained privately; the
+[guide index](../guide/index.md) lists the remaining legacy material.
 
 ---
 
@@ -386,8 +385,8 @@ with one integrator owning `index.md`.
 # 12. Ownership
 
 - JC is sole owner and final authority; SPEC authorship is attributed to JC.
-- Documentation work follows `AGENTS.md`, its common Grip doctrine snapshot, and
-  the repository's `PROJECT-ENTRY.md`.
+- Documentation work follows the maintainer's internal development rules and
+  the repository's governing project authority.
 - Generated documents are produced mechanically; the producing command is
   recorded in the file (§6).
 - Tasks that change a public API carry the affected-guide update step
@@ -491,8 +490,7 @@ Reconciled the original Draft against live repository state at revision
   subdirectories;
 - removed stale inventory claims (`docs/roadmap.md`, `docs/CHANGELOG.md`,
   widget/SPEC counts) and the stale `grip:symbols` tooling reference
-  (superseded by the Grip proxy surface, AGENTS.md §Grip Proxy-Only
-  Invariant);
+  (superseded by the current internal verification workflow);
 - replaced the stale actor-specific ownership table and corrected author
   attribution to JC;
 - added: authority model (§2), document classes (§4), index contract (§5),
@@ -504,14 +502,13 @@ Reconciled the original Draft against live repository state at revision
 Status: Draft → Adopted. The guide corpus itself is under construction per
 §11; per-document state is recorded in the `docs/guide/index.md` registry.
 
-**2026-08-24 — Agent authority consolidation** (owner decision, JC).
-Updated §12 to name `AGENTS.md` as the sole implementing-agent operating authority after removal of the duplicate
-`CLAUDE.md` file.
+**2026-08-24 — Development authority consolidation (owner decision, JC).**
+Updated §12 to identify one implementing-agent operating authority after
+retiring the duplicate internal instruction file.
 
-**2026-08-27 — Work Doctrine operational alignment** (owner decision, JC).
-Classified the current Work Doctrine files outside the guide classes, removed
-deleted role-file references, and aligned documentation ownership with the live
-`AGENTS.md` / `PRE-FLIGHT.md` / `PROJECT-ENTRY.md` chain.
+**2026-08-27 — Work Doctrine operational alignment (owner decision, JC).**
+Classified internal development rules outside the guide classes, removed retired
+role-file references, and aligned documentation ownership with the project entry.
 
 
 **2026-11-23 — Public framework scope.**

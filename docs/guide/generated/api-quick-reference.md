@@ -10,14 +10,13 @@ governing-specs:
 
 # API Quick Reference (Generated)
 
-**Generated mechanically** from rust-analyzer-backed Grip semantic
+**Generated mechanically** from internal rust-analyzer-backed semantic
 inspection at revision `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`
 (INV-309-8). Authority is exactly that revision — nothing more.
 
-**Historical method:** rust-analyzer-backed Grip semantic inspection in the
-Halcyon repository, using commands of the form
-`inspect <Type> facets members limit <n> [after <cursor>]` and
-`inspect <Type> facets source`. Signatures are verbatim anchored
+**Historical method:** semantic member and source inspection in the Halcyon
+repository, with bounded pagination to exhaustion. The original internal
+command transcript is retained privately. Signatures are verbatim anchored
 extracts; multi-line signatures are collapsed to one line
 (whitespace-only transformation). **Coverage for every listed type is
 complete** — all pagination cursors recorded by the original generation

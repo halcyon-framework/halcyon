@@ -36,8 +36,8 @@ the two working-tree-provenance guides on owner order, never staged.
 | `examples-index.md` | current | 99+2 inventory with complete per-file purposes/APIs/SPEC refs/build status (mechanical pass 2026-07-24); union proven against the live listing; fixed its own prior `time_picker` omission |
 | `generated/api-quick-reference.md` | current (generated) | method + omission table recorded |
 | `audits/contradictions.md` | current | C1-C14; C5/C10 resolved, C13 traced |
-| `audits/legacy-claim-accounting.md` | current | §10 per-claim accounting of all four legacy documents; deviating claims evidenced |
-| `generated/authority-conformance-ledger.md` | current | 2026-07-25 census: 452 SPECs, 3272+362 identifiers, binding set 196, 196 classification rows; union proofs embedded |
+| Historical legacy-claim audit (private) | current at the original pin; not distributed | §10 per-claim accounting of all four legacy documents; deviating claims evidenced |
+| Historical authority-conformance ledger (private) | current at the original pin; not distributed | 2026-07-25 census: 452 SPECs, 3272+362 identifiers, binding set 196, 196 classification rows; original union proofs retained privately |
 | `audits/conformance-census.md` | current | census methodology, evidence map, coverage, boundary dispositions, unknowns register |
 | `generated/rustdoc-inventory.md` | current | public-API census: 330 exported modules, 6187 items, per-item rustdoc presence, missing list |
 | `audits/implementation-status.md` | current | this file |
@@ -47,10 +47,10 @@ the two working-tree-provenance guides on owner order, never staged.
 
 ## 2. Verification Method and Its Limits
 
-- Every material claim in the corpus carries a citation produced from a
-  same-session read of the cited lines via Grip semantic
-  inspection/reads at the pinned revision; SPEC statuses are quoted as
-  declared (SPEC-HAL-309 §7).
+- Every material claim in the original corpus carries a citation produced from a
+  same-session read of the cited lines via internal semantic inspection and
+  source reads at the pinned revision; SPEC statuses are quoted as declared
+  (SPEC-HAL-309 §7).
 - 2026-07-24 re-verification to `b3be05fc…` (SPEC-HAL-309 §8, no blind
   replacement): the range `68216f25..b3be05fc` touches only
   `CHANGELOG.md`, `Cargo.toml`/`Cargo.lock`, SPEC-HAL-347, SPEC-HAL-354,
@@ -154,5 +154,5 @@ uncommitted files and take a final clean re-pin when that unit commits.
 The legacy register (`index.md`) holds the pre-contract documents;
 `docs/OVERVIEW.md` + `docs/WIDGET-CATALOG.md` remain duplicated
 (387/666 lines) and all four legacy files are now per-claim accounted
-(`audits/legacy-claim-accounting.md`); their retirement stays an
-owner-ordered §10.4 unit.
+(the historical legacy-claim audit, retained privately); their retirement stays
+an owner-ordered §10.4 unit in this historical report.

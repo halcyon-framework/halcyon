@@ -710,9 +710,9 @@ diagnostics, scene content, figure selectors and model-transform bindings remain
 consumer-owned; this SPEC does not prescribe them or infer a transform target.
 
 The previous consumer-specific requirements in this section are superseded.
-Their exact text and related evidence are retained in the non-binding
-[historical record](../../examples/showcase/spec-cleanup-history-2026-10-27.md#spatial-and-3d-consumer-policy-history).
-That record supplies no framework authority or implementation admission.
+Their exact text and related evidence are preserved in the private historical
+development record dated 2026-10-27. That record supplies no framework
+authority or implementation admission.
 
 ---
 

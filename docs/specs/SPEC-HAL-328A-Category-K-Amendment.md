@@ -62,7 +62,7 @@ This SPEC defines:
 
 Three reasons:
 
-1. **PropertyEditor (SPEC-HAL-260A) needs an editor for `PropertyValue::KeyBinding(Shortcut)` cells.** The PE rewrite under SPEC-HAL-260A explicitly consumes `KeybindEditor` from this SPEC (§6.4 of SPEC-HAL-260A). PE does not implement the editor inline — Foundation Doctrine (DAEDALUS.md §0) forbids transitional / partial / replaced-later implementations.
+1. **PropertyEditor (SPEC-HAL-260A) needs an editor for `PropertyValue::KeyBinding(Shortcut)` cells.** The PE rewrite under SPEC-HAL-260A explicitly consumes `KeybindEditor` from this SPEC (§6.4 of SPEC-HAL-260A). PE does not implement the editor inline: transitional, partial, or replaced-later implementations are forbidden.
 2. **Halcyon has an Action System (SPEC-HAL-020A) and a layered Binding Registry (SPEC-HAL-020C) but no UI for entering a shortcut.** This widget closes that gap.
 3. **The capture semantics are subtle.** Pressing a key combination in capture mode is conceptually different from typing text or changing a value. The widget is its own category; making it a SPEC-grade declaration prevents future widgets from reinventing the one-shot capture model.
 

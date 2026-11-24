@@ -11,9 +11,10 @@ governing-specs:
 
 # Conformance Census — Methodology, Coverage, Unknowns, Dispositions
 
-Audit companion to `generated/authority-conformance-ledger.md`
-(the mechanical layer). Generated content lives there; judgment,
-methodology, contradictions, and owner dispositions live here.
+Audit companion to the historical mechanical authority-conformance ledger.
+The original ledger is retained privately, outside the public framework corpus.
+This report preserves its recorded methodology and qualified findings, not a
+claim that the original private evidence can be reproduced from this snapshot.
 Executed at working-tree HEAD `fa9fd4511b687a86e1738b95261a9f3955404135`
 whose `src/` and `docs/specs/` are byte-identical to the pin
 `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (docs-only commits between;
@@ -280,7 +281,7 @@ edited during this census.
   §6 here).
 - **`audits/contradictions.md`**: C15 added (SPEC-HAL-088); no
   existing entry proved stale by the census.
-- **`audits/legacy-claim-accounting.md`**: untouched by census
+- **Historical legacy-claim audit** (retained privately): untouched by census
   findings; its dispositions stand.
 - **`examples-index.md`**: build-status rows agree with the §6
   evidence map (99/101, same two named failures).

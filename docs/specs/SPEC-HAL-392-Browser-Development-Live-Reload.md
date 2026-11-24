@@ -46,7 +46,7 @@ True in-place WASM/module replacement without page reload is **not** V1. It may 
 
 ## 6. Implemented V1
 
-`scripts/web_dev.py` reads `build` from the foreground session terminal and serializes that request through the installed Grip build supervisor and matching wasm-bindgen. Native kqueue notifications track source invalidation. The example and consumer configurations share the same generation protocol. See `examples/web_local_probe/README.md` for runnable local commands.
+V1 was implemented as a local development utility with an explicit foreground build command, a native build supervisor, matching wasm-bindgen, and native kqueue notifications for source invalidation. The example and consumer configurations share the same generation protocol. This development infrastructure is retained privately rather than distributed as part of the framework. The public [browser probe](../../examples/web_local_probe/README.md) documents the ordinary manual build and serve route.
 
 The original save-triggered V1 Safari run on 2026-11-17 established caption and local Halcyon dependency reloads, failed-build retention and recovery, coherent generation-qualified HTML/JS/WASM, and Ctrl+C cleanup during a build. That run remains historical evidence for the generation protocol; it does not establish the later explicit-build interaction.
 

@@ -72,7 +72,7 @@ Examples:
 
 * A modal dialog box
 * A docked panel
-* A sub-pane in Babylon
+* A sub-pane in an application
 
 There is always a **root scope** (the whole app), and optionally nested scopes.
 
@@ -901,5 +901,5 @@ It’s the foundation for:
 
 * TextField,
 * complex hotkey models,
-* Babylon docked layouts,
+* docked application layouts,
 * and sane trading UI keyboard behavior overall.

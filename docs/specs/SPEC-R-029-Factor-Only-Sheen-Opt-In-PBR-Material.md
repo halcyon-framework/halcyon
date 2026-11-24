@@ -1023,7 +1023,7 @@ for their declared old response. G6 supplies its declared irradiance model,
 not a new Charlie angular transport certificate. They cannot be relabeled as
 sheen preintegration or automatically implement the two-direction A integral.
 
-**OPEN FOR DAEDALUS DECISION — R029-INDIRECT-COMPOSITION.** Complete E/G transport
+**OPEN FOR ARCHITECTURAL DECISION — R029-INDIRECT-COMPOSITION.** Complete E/G transport
 inputs/approximation, normal/world association, sheen integration, base
 attenuation, AO placement, source bounds, finite resources and actual backend
 proof must be selected coherently before mixing R029 with R026. AO never
@@ -1555,7 +1555,7 @@ by the exact projected-area correction and proofs in §5.6. It is not an S1
 adoption, a finite numerical representation, a scene certificate or backend
 conformance. No positive-grazing cutoff is required by the ideal reference.
 
-Every REMAINING item below is **OPEN FOR DAEDALUS DECISION**. No numerical
+Every REMAINING item below is **OPEN FOR ARCHITECTURAL DECISION**. No numerical
 representation, table, layout, guard or approximation is selected to fill it.
 
 | ID | Exact missing decision/evidence | Gate |

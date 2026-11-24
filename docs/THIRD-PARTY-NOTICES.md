@@ -1,7 +1,39 @@
 # Third-party notices
 
-This file covers only the dependency closure introduced for HAL390. It is not
-an inventory or license statement for the framework's other dependencies.
+Halcyon's own code is licensed under the [MIT License](../LICENSE).
+Bundled third-party code and font files retain their applicable licenses
+and notices. The project license does not replace those terms.
+
+## Vendored source
+
+- [winit 0.30.12](../vendor/winit-0.30.12/README.md), Apache License 2.0:
+  [LICENSE](../vendor/winit-0.30.12/LICENSE).
+  See the [Halcyon patch notes](../vendor/winit-0.30.12/HALCYON-PATCH.md)
+  for the changes to the upstream release.
+- wgpu-hal 30.0.2, MIT OR Apache-2.0:
+  [MIT](../vendor/wgpu-hal-30.0.2/LICENSE.MIT) and
+  [Apache 2.0](../vendor/wgpu-hal-30.0.2/LICENSE.APACHE).
+  See the [backport notes](../vendor/wgpu-hal-30.0.2/HALCYON-BACKPORT.md)
+  for the changes to the upstream release.
+
+## Bundled fonts
+
+The font collections use the SIL Open Font License 1.1. Their copyright
+and license notices are included with the original assets:
+
+- [Inter](../assets/fonts/Inter/Inter-LICENSE.txt)
+- [Noto](../assets/fonts/Noto/Noto-LICENSE.txt)
+- [Onest](../assets/fonts/Onest/OFL.txt)
+
+The [font inventory](../assets/fonts/README.md) describes the bundled
+collections and their provenance.
+
+## Additional dependency notices
+
+The following notices were recorded for the Markdown implementation.
+Cargo dependencies obtained separately from their registries retain their
+own licensing terms. This document is not an exhaustive notice inventory
+for a compiled application or WebAssembly distribution.
 
 ## pulldown-cmark-0.13.4
 
