@@ -1767,7 +1767,7 @@ fn pbr_unlinked_material_source_metal_n1_n4() {
         r024_prepare(&mut viewport, &metrics);
         // HAL-PBR-VIEW-ONLY-ZOOM-STAGE-ATTRIBUTION-01. The existing immutable
         // six-vertex/two-triangle public B source is reused; this is not the
-        // original Vera furniture or its native 2840x1904 viewport workload.
+        // original external consumer furniture or its native 2840x1904 viewport workload.
         let zoom_view = |degrees: f32| {
             ViewDescriptor3::new(
                 r025_view().pose(),

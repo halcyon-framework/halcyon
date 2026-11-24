@@ -1854,7 +1854,7 @@ mod pbr_object_reveal_native {
                 let context =
                     Arc::new(Context3D::new(cx.app.gpu_resources().unwrap().clone()).unwrap());
                 assert!(cx.app.gpu_resources().unwrap().device.features().is_empty());
-                // Original HAL-owned certified fixture, independent of external assets.
+                // Original HAL-owned certified fixture, NOT private baseball_bat.
                 let a = source(&context, SampleCount3D::FOUR, false);
                 let b = context
                     .admit_pbr_scene(PbrSceneDescriptor3D {
@@ -2055,7 +2055,7 @@ mod pbr_object_reveal_native {
                 .unwrap();
             assert!(done.load(Ordering::Acquire));
             println!(
-                "native_idle_wake PASS: actual App::run/UiWakeHandle, one source-intent wake, no post-settlement rescue, qualified HAL PBR N4->N1 view5 registered current front, no OS input/resize/debugger, settled quiet. Fabiana original-asset qualification and physical display remain separate."
+                "native_idle_wake PASS: actual App::run/UiWakeHandle, one source-intent wake, no post-settlement rescue, qualified HAL PBR N4->N1 view5 registered current front, no OS input/resize/debugger, settled quiet. The external consumer's baseball_bat and physical display remain separate."
             );
         }
     }

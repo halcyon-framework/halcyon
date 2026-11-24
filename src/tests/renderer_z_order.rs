@@ -838,11 +838,21 @@ fn glass_material_lab_temporal_build_and_metal_1x_2x() {
                 "worst_error_codes":worst,"probe_logical":[x-5,y-5,10,10]}));
         }
     }
-    let evidence = std::env::temp_dir()
-        .join(format!("hal-s2b-metal-{}",std::process::id()));
-    std::fs::create_dir(&evidence).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let evidence = std::env::temp_dir().join(format!(
+        "hal-s2b-metal-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&evidence)
+        .unwrap();
     std::fs::set_permissions(&evidence,std::fs::Permissions::from_mode(0o700)).unwrap();
+    eprintln!("HAL_S2B Metal evidence at {}", evidence.display());
     let output = evidence.join("proof.json");
     std::fs::write(&output,serde_json::to_vec_pretty(&serde_json::json!({
         "source":"actual Lab::build and common Timeline", "build_samples":samples.len(),
@@ -3028,11 +3038,21 @@ fn frosted_glass_real_metal_current_prefix_gaussian_and_replacement_1x_2x() {
     use crate::core::paint::{Color as PaintColor,FrostedGlassAppearance,RoundedCorners as Corners};
     use crate::core::text_engine::TextEngine;
     use std::sync::Arc;
-    let root=std::env::temp_dir();
-    let evidence=root.join(format!("hal385-metal-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()));
-    std::fs::create_dir_all(&evidence).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let evidence = std::env::temp_dir().join(format!(
+        "hal385-metal-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&evidence)
+        .unwrap();
     std::fs::set_permissions(&evidence,std::fs::Permissions::from_mode(0o700)).unwrap();
+    eprintln!("HAL385 Metal evidence at {}", evidence.display());
     for scale in [1.0_f32,2.0] {
         let (mut renderer,compositor,id)=setup_with_size_and_scale(72,56,scale).expect("HAL385 actual Metal adapter required");
         let info=renderer.gpu_resources().adapter.get_info();assert_eq!(info.backend,wgpu::Backend::Metal);

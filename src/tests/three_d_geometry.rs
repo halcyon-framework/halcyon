@@ -26,7 +26,7 @@ pub(super) fn r024_vertices() -> Vec<PbrVertexSource3D> {
         .collect()
 }
 
-/// Analytic, test-owned signed tangent attributes, not a claim that Vera's
+/// Analytic, test-owned signed tangent attributes, not a claim that the original external consumer's
 /// external default-Mikk producer or its original furniture ran in this test.
 pub(super) mod r024_abc_fixture {
     use crate::three_d::GeometryIndices;

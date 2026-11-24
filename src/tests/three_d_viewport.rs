@@ -5399,7 +5399,7 @@ fn r027_actual_n1_n4_tone_fp16_and_target_bound_image_composition() {
     #[cfg(target_os = "macos")]
     assert_eq!(adapter.backend, wgpu::Backend::Metal);
     // Direct process stderr keeps successful Device/readback evidence in the
-    // ordinary Grip test log; libtest captures println output on passing tests.
+    // ordinary test log; libtest captures println output on passing tests.
     std::io::Write::write_fmt(
         &mut std::io::stderr(),
         format_args!("R027 actual Device: {adapter:?}; pinned wgpu30.0.2/Naga30.0.2\n"),

@@ -7,7 +7,7 @@
 // each editor mounts on rebuild with `.with_value(model[i])`, so the displaced
 // editor visually clears on the next frame.
 //
-// Demo Law (DAEDALUS.md §4 Hard Law 12): handle_input returns false for all
+// Demo Law: handle_input returns false for all
 // events. The demo does NOT consume Escape. The framework owns Escape for
 // capture release and focus reset.
 
@@ -213,7 +213,7 @@ impl Screen for KeybindEditorDemoScreen {
     }
 
     fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        // DEMO LAW (DAEDALUS.md Hard Law 12): demos do not consume any input.
+        // DEMO LAW: demos do not consume any input.
         // The framework owns Escape (capture release / focus reset), Tab
         // (focus traversal), and all other framework keys.
         false

@@ -1506,7 +1506,7 @@ fn r028_actual_zero_large_uv_prewrite_refusal_and_target_sample_resize_absence_n
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         assert_eq!(context.target_charges_for_test(), (0, 0));
         std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-            "R028 viewport host prewrite/last-good: {adapter:?}; initialN{n} failedTargetN{} at16x16; finite camera requires unrepresentable actual packed object translation; exact {expected:?}; no new encode/HDR swap; retained exact prior source Image#{last_good_id} RGBA8={last_good_image:?} FP16={initial:?}; zero/4096 UV, sample/resize/inactive/retirement checks passed; no original Vera GPU claim\n",
+            "R028 viewport host prewrite/last-good: {adapter:?}; initialN{n} failedTargetN{} at16x16; finite camera requires unrepresentable actual packed object translation; exact {expected:?}; no new encode/HDR swap; retained exact prior source Image#{last_good_id} RGBA8={last_good_image:?} FP16={initial:?}; zero/4096 UV, sample/resize/inactive/retirement checks passed; no original external consumer GPU claim\n",
             next.samples,
         )).unwrap();
     }

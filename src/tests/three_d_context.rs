@@ -1002,7 +1002,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     assert_eq!(bounded.resource_usage().unwrap(), before);
 
     // Bounded same-binary kernel timing: test-owned negative-BLUE bytes, not
-    // original Vera input or a native click-to-display measurement. No timing
+    // original external consumer input or a native click-to-display measurement. No timing
     // threshold changes test acceptance; exact summary equality remains required.
     let source = f::constant(88500, 256, 256);
     let policy = r028_fixture::sampler(
@@ -1042,7 +1042,7 @@ fn r028_certified_negative_blue_chain_material_boundary() {
     compare(&previous, &quad).unwrap();
     let summary = compare(&quad, &reused).unwrap();
     std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-        "R028 EXACT LEAF AXIS REUSE test-owned256x256/full9levels/negativeBLUE127/LinearMipLinear+Linear/Repeat+Mirror/scale1: original_reference_ms={:.6} scalar_corner_reuse_ms={:.6} corner_and_byte_reuse_ms={:.6} local_quad_reuse_ms={:.6} leaf_axis_reuse_ms={:.6}; exact_summary_bits={:?}; eight checks/work per default cell unchanged; no native/Vera speed claim\n",
+        "R028 EXACT LEAF AXIS REUSE test-owned256x256/full9levels/negativeBLUE127/LinearMipLinear+Linear/Repeat+Mirror/scale1: original_reference_ms={:.6} scalar_corner_reuse_ms={:.6} corner_and_byte_reuse_ms={:.6} local_quad_reuse_ms={:.6} leaf_axis_reuse_ms={:.6}; exact_summary_bits={:?}; eight checks/work per default cell unchanged; no native or external consumer speed claim\n",
         original_time.as_secs_f64() * 1000.0, scalar_corner_time.as_secs_f64() * 1000.0, previous_time.as_secs_f64() * 1000.0, quad_time.as_secs_f64() * 1000.0, reused_time.as_secs_f64() * 1000.0,
         summary_bits(summary),
     )).unwrap();
@@ -3972,7 +3972,7 @@ fn hal380_large_geometry_math_runs_on_cpu_and_ui_has_zero_source_visits() {
             .len(),
         triangles
     );
-    std::io::Write::write_fmt(&mut std::io::stdout(),format_args!("HAL380 measured fixture triangles={triangles} ui={ui:?} worker={worker:?} kernel_calls={work:?} peak_cpu_bytes={bytes} prepare_ms={prepare_ms:.6} begin_ms={begin_ms:.6} finish_ms={finish_ms:.6} ui_geometry_visits=0; source-only CPU fixture, not native Fabiana latency\n")).unwrap();
+    std::io::Write::write_fmt(&mut std::io::stdout(),format_args!("HAL380 measured fixture triangles={triangles} ui={ui:?} worker={worker:?} kernel_calls={work:?} peak_cpu_bytes={bytes} prepare_ms={prepare_ms:.6} begin_ms={begin_ms:.6} finish_ms={finish_ms:.6} ui_geometry_visits=0; source-only CPU fixture, not native external consumer latency\n")).unwrap();
 }
 
 #[test]

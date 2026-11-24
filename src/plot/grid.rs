@@ -10,7 +10,7 @@ use crate::plot::transform::Transform;
 /// Calculate nice tick positions for a range.
 ///
 /// Returns evenly-spaced values at "nice" intervals (1, 2, 5, 10, 20, 50, etc.).
-/// Ported from babylon-renderer scale.rs.
+/// Ported from `scale.rs` in the original chart renderer.
 pub fn calculate_ticks(min: f64, max: f64, target_count: usize) -> Vec<f64> {
     if max <= min || target_count == 0 {
         return vec![];

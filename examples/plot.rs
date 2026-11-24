@@ -2,7 +2,7 @@
 //!
 //! Standalone wgpu app. Renders CandleSeries directly to the window
 //! surface — no offscreen texture, no Halcyon renderer, no sampler.
-//! Pixel-perfect, same architecture as babylon-renderer.
+//! Pixel-perfect, same architecture as the original chart renderer.
 //!
 //! Left drag = pan, scroll = zoom, right drag = box zoom
 //! Double-click = reset to latest, Escape = exit
@@ -29,7 +29,7 @@ fn main() {
     event_loop.run_app(&mut app).unwrap();
 }
 
-/// Generate mock candle data — exact port of babylon-renderer's MockSnapshotBuilder.
+/// Generate mock candle data — exact port of the original chart renderer's MockSnapshotBuilder.
 fn generate_candles(count: usize, base_price: f64) -> Vec<RenderCandle> {
     let mut candles = Vec::with_capacity(count);
     let mut price = base_price;
@@ -521,7 +521,7 @@ impl ApplicationHandler for App {
         let size = window.inner_size();
         self.size = size;
 
-        // Initialize wgpu — same as babylon-renderer
+        // Initialize wgpu — same as the original chart renderer
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
             ..wgpu::InstanceDescriptor::new_without_display_handle()

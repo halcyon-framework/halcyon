@@ -54,7 +54,7 @@ impl Screen for LocalProbe {
             0,
         );
         cx.tree
-            .add_child(root, Box::new(Label::new("Early access")), None, 1);
+            .add_child(root, Box::new(Label::new("Local browser probe")), None, 1);
         cx.tree.add_child(
             root,
             Box::new(TextField::new().with_text("Browser input")),

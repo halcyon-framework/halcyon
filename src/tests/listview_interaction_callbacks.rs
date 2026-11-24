@@ -186,7 +186,7 @@ fn committed_column_resize_survives_list_view_reconstruction_through_view_config
     let column_id = ColumnId::from_raw(70_001);
 
     let mut first = ListView::new(InteractionSource::new(Vec::new()))
-        .with_app_namespace("babylon")
+        .with_app_namespace("example-app")
         .with_view_id("market-inspector")
         .with_config_store(Box::new(store.clone()));
     first.add_column_raw(
@@ -203,7 +203,7 @@ fn committed_column_resize_survives_list_view_reconstruction_through_view_config
     drop(first);
 
     let mut reconstructed = ListView::new(InteractionSource::new(Vec::new()))
-        .with_app_namespace("babylon")
+        .with_app_namespace("example-app")
         .with_view_id("market-inspector")
         .with_config_store(Box::new(store));
     reconstructed.add_column_raw(

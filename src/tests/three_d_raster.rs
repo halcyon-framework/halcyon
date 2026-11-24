@@ -119,7 +119,7 @@ fn r028_uv_gradient_original_attribution() {
     use crate::three_d::pbr::*;
     use crate::three_d::{PbrOriginalIdentity3D as PublicIdentity, PbrSourceError3D};
 
-    // Analytic original source, not Vera furniture: the first triangle crosses
+    // Analytic original source, not the original external consumer's furniture: the first triangle crosses
     // the left clip plane and the second has an independently selected UV scale.
     let identity = PbrOriginalIdentity3D {
         source: 471,
@@ -393,17 +393,18 @@ fn r028_uv_gradient_original_attribution() {
         );
     }
     std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-        "R028 attributable UV host checks: clipped source qualified2/excluded0; wholly outside excluded2; source1e17/source1e20 admitted with optional helper minimum=None, no GPU finiteness claim; source1e17 whole-span squared={} >f32MAX but nominal per-pixel gradient squared={} <f32MAX; actual host overflow {public}; singular screen models admitted without positive bounds; public mapping bit-exact; no Vera GPU claim\n",
+        "R028 attributable UV host checks: clipped source qualified2/excluded0; wholly outside excluded2; source1e17/source1e20 admitted with optional helper minimum=None, no GPU finiteness claim; source1e17 whole-span squared={} >f32MAX but nominal per-pixel gradient squared={} <f32MAX; actual host overflow {public}; singular screen models admitted without positive bounds; public mapping bit-exact; no external consumer GPU claim\n",
         whole_span_squared,
         nominal_gradient_squared,
     )).unwrap();
 
-    // Daedalus's unchanged Vera MAIN/packet0/source10000 rev1/node0/mesh0/
-    // primitive0/triangle0 refusal. These POSITION/UV/object/projection bits are
+    // Independent review supplied the original external consumer's unchanged
+    // MAIN/packet0/source10000 rev1/node0/mesh0/primitive0/triangle0 refusal.
+    // These POSITION/UV/object/projection bits are
     // the actual supplied numerical counterexample, including corrected clip-Y
     // endpoints. Normal/Mikk attributes were NOT supplied: this UV-only test
     // container uses explicitly analytical normal-only attributes (source900),
-    // never claims to be the original furniture material or a Vera GPU render.
+    // never claims to be the original furniture material or an external consumer GPU render.
     // The qualifier depends only on these exact positions/UVs/matrices/extent.
     let positions = [
         [3209900768, 1057964898, 1049042363],
@@ -476,13 +477,13 @@ fn r028_uv_gradient_original_attribution() {
         Some(0.22723593930719696_f64.to_bits())
     );
     std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-        "R028 original packed UV counterexample: MAIN packet0/ordinal0/source10000 rev1 node0 mesh0 primitive0 triangle0; exact determinant=-11919563343432475850284962937730387775*2^-139; conditioned modeled-host determinant margin={} helper_q_lower={}; qualified1/excluded0/conditioned1 at192x128 role1024; UV-only source reproduction, no full Vera GPU claim\n",
+        "R028 original packed UV counterexample: MAIN packet0/ordinal0/source10000 rev1 node0 mesh0 primitive0 triangle0; exact determinant=-11919563343432475850284962937730387775*2^-139; conditioned modeled-host determinant margin={} helper_q_lower={}; qualified1/excluded0/conditioned1 at192x128 role1024; UV-only source reproduction, no full external consumer GPU claim\n",
         f64::from_bits(proof.minimum_determinant_margin_bits.unwrap()),
         f64::from_bits(proof.minimum_helper_q_lower_bits.unwrap()),
     )).unwrap();
 
-    // Captured MAIN sofa_02 triangle63 numerical input, delivered by Daedalus
-    // at 2026-11-01T15:38:22.122Z (message UTF8 SHA256
+    // Captured MAIN sofa_02 triangle63 numerical input, supplied by independent
+    // review at 2026-11-01T15:38:22.122Z (message UTF8 SHA256
     // 0e2339aacffe723764d4d3af48e0ca4fffc470430538eda505b32e56a3180208).
     // POSITION/UV/object/projection/extent and attribution are exact. As above,
     // original furniture normal/Mikk data were not supplied: normal-only
@@ -603,7 +604,7 @@ fn r028_uv_gradient_original_attribution() {
     );
     assert_eq!(proof.minimum_helper_q_lower_bits, None);
     std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
-        "R028 captured original triangle63 host admission: MAIN packet0/ordinal0/source10000 rev1 node0 mesh0 primitive0 original63/render63 at192x128 role1024; nonzero modeled determinant margin={}; original helper-q enclosure[-0.018375466166951293,-0.01837546616695116] remains indeterminate, summary helper minimum=None despite later positive model; qualified65/excluded0/conditioned65 in explicit UV-only ordinal scaffolding, no original Vera GPU/FP16/Image claim\n",
+        "R028 captured original triangle63 host admission: MAIN packet0/ordinal0/source10000 rev1 node0 mesh0 primitive0 original63/render63 at192x128 role1024; nonzero modeled determinant margin={}; original helper-q enclosure[-0.018375466166951293,-0.01837546616695116] remains indeterminate, summary helper minimum=None despite later positive model; qualified65/excluded0/conditioned65 in explicit UV-only ordinal scaffolding, no original external consumer GPU/FP16/Image claim\n",
         f64::from_bits(proof.minimum_determinant_margin_bits.unwrap()),
     )).unwrap();
 }

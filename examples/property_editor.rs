@@ -71,7 +71,7 @@
 //     `revision` so subsequent paints observe the new value (live `cell()`
 //     reads — no extra revision-driven rebuild needed for cell-value updates).
 //
-// Demo Law (`DAEDALUS.md` §4 Hard Law 12): `handle_input` returns `false`
+// Demo Law: `handle_input` returns `false`
 // for every event. The demo does NOT consume Escape. The framework owns
 // Escape for capture release and focus reset.
 
@@ -690,7 +690,7 @@ impl Screen for PEv2DemoScreen {
     }
 
     fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        // DEMO LAW (DAEDALUS.md §4 Hard Law 12): demos do not consume any
+        // DEMO LAW: demos do not consume any
         // input. The framework owns Escape (capture release / focus reset),
         // Tab (focus traversal), and all other framework keys.
         false
