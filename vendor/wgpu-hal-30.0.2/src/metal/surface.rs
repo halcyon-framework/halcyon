@@ -1,3 +1,4 @@
+// Modified for Halcyon; see HALCYON-BACKPORT.md in this vendored crate.
 use std::sync::LazyLock;
 
 use alloc::borrow::ToOwned as _;

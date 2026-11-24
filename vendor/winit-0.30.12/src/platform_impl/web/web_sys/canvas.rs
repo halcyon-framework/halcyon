@@ -1,3 +1,4 @@
+// Modified for Halcyon; see HALCYON-PATCH.md in this vendored crate.
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;

@@ -1,3 +1,4 @@
+// Modified for Halcyon; see HALCYON-PATCH.md in this vendored crate.
 //! # Web
 //!
 //! The officially supported browsers are Chrome, Firefox and Safari 13.1+,

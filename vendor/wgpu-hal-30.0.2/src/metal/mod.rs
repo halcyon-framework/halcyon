@@ -1,3 +1,4 @@
+// Modified for Halcyon; see HALCYON-BACKPORT.md in this vendored crate.
 /*!
 # Metal API internals.
 

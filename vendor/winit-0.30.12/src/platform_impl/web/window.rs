@@ -1,3 +1,4 @@
+// Modified for Halcyon; see HALCYON-PATCH.md in this vendored crate.
 use crate::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
 use crate::error::{ExternalError, NotSupportedError, OsError as RootOE};
 use crate::icon::Icon;
