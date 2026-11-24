@@ -41,6 +41,7 @@ impl OccurrenceId {
         assert_ne!(value, 0);
         Self(value)
     }
+    #[cfg(debug_assertions)]
     pub(crate) fn qualify(self, key: SceneNodeKey) -> SceneNodeKey {
         key.for_occurrence(self.0)
     }

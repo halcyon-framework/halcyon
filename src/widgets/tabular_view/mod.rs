@@ -465,6 +465,7 @@ pub struct TabularSubstrate {
     /// Whether this substrate is embedded in a ListViewCore.
     /// When true, update_visible_range_from_scroll (token path) is forbidden;
     /// scroll sync must use set_scroll_y_from_scroll_area instead.
+    #[cfg(any(debug_assertions, test))]
     is_listview_embedded: bool,
 
     /// SPEC-HAL-313 §3.2: Row expansion state.
@@ -503,6 +504,7 @@ impl TabularSubstrate {
             visible_range: None,
             scroll_epoch: 0,
             evaluation_mode: EvaluationMode::None,
+            #[cfg(any(debug_assertions, test))]
             is_listview_embedded: false,
             row_expansion: RowExpansion::default(),
         }
@@ -535,6 +537,7 @@ impl TabularSubstrate {
             visible_range: None,
             scroll_epoch: 0,
             evaluation_mode: EvaluationMode::None,
+            #[cfg(any(debug_assertions, test))]
             is_listview_embedded: false,
             row_expansion: RowExpansion::default(),
         }
@@ -721,6 +724,7 @@ impl TabularSubstrate {
     /// Read-only predicate — does not cause resolution or mutate state.
     /// Used by wrapper widgets to gate geometry reads (e.g., separator_hit_bands)
     /// so they never access geometry before TabularSubstrate::layout() resolves it.
+    #[allow(dead_code, reason = "Retained current-epoch geometry admission query")]
     pub(crate) fn geometry_resolved_for_current_epoch(&self) -> bool {
         self.geometry_table.is_resolved()
             && !self
@@ -830,6 +834,7 @@ impl TabularSubstrate {
     }
 
     /// Get body domain mutable reference.
+    #[cfg(test)]
     pub(crate) fn body_mut(&mut self) -> &mut BodyDomain {
         &mut self.body
     }
@@ -979,11 +984,13 @@ impl TabularSubstrate {
     ///
     /// When embedded, the token-based scroll path (update_visible_range_from_scroll)
     /// is forbidden in debug builds. Scroll sync must use set_scroll_y_from_scroll_area.
+    #[cfg(test)]
     pub(crate) fn set_listview_embedded(&mut self) {
         self.is_listview_embedded = true;
     }
 
     /// Whether this substrate is embedded in a ListViewCore.
+    #[cfg(any(debug_assertions, test))]
     pub(crate) fn is_embedded_in_listview(&self) -> bool {
         self.is_listview_embedded
     }
@@ -1000,6 +1007,7 @@ impl TabularSubstrate {
     /// Layout phase = resolution phase. No geometry reads may occur until this
     /// has run. This method also drains any pre-existing VisibleRangeToken to
     /// prevent INV-VZ-34 in subsequent frames.
+    #[cfg(test)]
     pub(crate) fn resolve_layout_geometry(&mut self, available_width: f32, scale_factor: f32) {
         // SPEC-HAL-164: Begin new evaluation frame.
         self.evaluation_guard.begin_evaluation();
@@ -1112,6 +1120,7 @@ impl TabularSubstrate {
     /// Returns true if scroll_y changed (caller should mark layout dirty).
     ///
     /// SPEC-HAL-174 INV-174-5: Scroll during editing → Cancel.
+    #[cfg(test)]
     pub(crate) fn set_scroll_y_from_scroll_area(&mut self, scroll_y: f32) -> bool {
         if scroll_y == self.body.scroll_y() {
             return false;
@@ -1787,15 +1796,17 @@ impl TabularSubstrate {
     //
     // =========================================================================
 
-    /// Take pending intents (clears the list).
+    /// Drain pending intents in FIFO order without executing them.
     pub fn take_intents(&mut self) -> Vec<TabularIntent> {
         std::mem::take(&mut self.pending_intents)
     }
 
-    /// Emit an intent into the pending queue.
-    ///
-    /// SPEC-HAL-174 INV-174-5: All intents are accepted into the queue.
-    /// Destabilization cancel happens at handle_intent time, not at queue entry.
+    /// Admit an intent to the deferred queue under SPEC-HAL-177A.
+    /// The callback observes admission before the intent is enqueued.
+    #[allow(
+        dead_code,
+        reason = "HAL-177A retains the dormant private deferred intent entry"
+    )]
     fn emit_intent(&mut self, intent: TabularIntent) {
         if let Some(handler) = &self.on_intent {
             handler(&intent);
@@ -2058,6 +2069,7 @@ impl TabularSubstrate {
     /// Compute all rows between anchor and target in effective order.
     ///
     /// SPEC-HAL-178 INV-178-7: Range computed over effective_row_order().
+    #[allow(dead_code, reason = "Retained effective-order row-range computation")]
     fn compute_row_range(&mut self, anchor: row::RowId, target: row::RowId) -> Vec<row::RowId> {
         let row_order = self.effective_row_order();
         let anchor_pos = row_order
@@ -2411,14 +2423,13 @@ impl TabularSubstrate {
         for intent in &intents {
             self.handle_intent(intent);
         }
-        // Put back for external consumption if needed
-        self.pending_intents = intents;
     }
 
     /// Sort a set of row indices in-place using the current sort state.
     ///
     /// SPEC-HAL-171: Applies sort ordering to an arbitrary index set.
     /// Used when tree projection filters rows before sort.
+    #[allow(dead_code, reason = "Retained subset ordering helper")]
     fn sort_visible_indices(&self, indices: &mut Vec<usize>) {
         let (column_id, direction) =
             match (self.sort_state.active_column(), self.sort_state.direction()) {
@@ -2480,6 +2491,7 @@ impl TabularSubstrate {
     ///
     /// SPEC-HAL-256: Delegates through RowTopologyEngine. The engine is a
     /// pure passthrough today; future extraction will intercept here.
+    #[allow(dead_code, reason = "Retained topology-engine query delegation")]
     fn logical_row_count(&self) -> usize {
         let count = self.body.row_model().len();
         self.row_topology.logical_row_count(count)
@@ -2489,6 +2501,7 @@ impl TabularSubstrate {
     ///
     /// SPEC-HAL-257: Delegates through VirtualizationEngine. The engine is a
     /// pure passthrough today; future extraction will intercept here.
+    #[allow(dead_code, reason = "Retained virtualization-engine query delegation")]
     fn visible_row_range(&self, start: usize, end: usize) -> (usize, usize) {
         self.virtualization.visible_range_from(start, end)
     }
@@ -2847,6 +2860,7 @@ pub const TREE_GUIDE_LINE_WIDTH: f32 = 1.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
 
     fn setup_view() -> (TabularSubstrate, Vec<column::ColumnId>, Vec<row::RowId>) {
         let mut view = TabularSubstrate::new();
@@ -2882,25 +2896,125 @@ mod tests {
         ));
         assert!(view.is_editing());
 
-        // INV-174-5: All intents accepted into queue during edit
-        view.emit_intent(TabularIntent::Focus(intents::FocusIntent::RequestFocus {
-            row_id: rows[2],
-            column_id: cols[1],
-        }));
-        view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
-            column_id: cols[0],
-            direction: Some(intents::SortDirection::Ascending),
-        }));
-        view.emit_intent(TabularIntent::Tree(intents::TreeIntent::Toggle {
-            row_index: 0,
-        }));
-        view.emit_intent(TabularIntent::Resize(intents::ResizeIntent::Begin {
-            column_id: cols[0],
-            initial_width: 100.0,
-        }));
+        let editing_cell = view.edit_state().editing_cell();
+        let focus = view.focus_state().focused();
+        let sort_version = view.sort_state().version();
+        let expected = [
+            TabularIntent::Focus(intents::FocusIntent::RequestFocus {
+                row_id: rows[2],
+                column_id: cols[1],
+            }),
+            TabularIntent::Sort(intents::SortIntent::RequestSort {
+                column_id: cols[0],
+                direction: Some(intents::SortDirection::Ascending),
+            }),
+            TabularIntent::Tree(intents::TreeIntent::Toggle { row_index: 0 }),
+            TabularIntent::Resize(intents::ResizeIntent::Begin {
+                column_id: cols[0],
+                initial_width: 100.0,
+            }),
+        ];
+        for intent in &expected {
+            view.emit_intent(intent.clone());
+        }
 
         let pending = view.take_intents();
-        assert_eq!(pending.len(), 4);
+        assert_eq!(pending, expected);
+        assert_eq!(view.edit_state().editing_cell(), editing_cell);
+        assert_eq!(view.focus_state().focused(), focus);
+        assert_eq!(view.sort_state().version(), sort_version);
+        assert!(!view.sort_state().is_active());
+
+        view.process_pending_intents();
+        assert!(view.take_intents().is_empty());
+        assert_eq!(view.edit_state().editing_cell(), editing_cell);
+        assert_eq!(view.focus_state().focused(), focus);
+        assert_eq!(view.sort_state().version(), sort_version);
+    }
+
+    #[test]
+    fn test_queued_sort_notifies_once_and_executes_only_once() {
+        let (mut view, cols, rows) = setup_view();
+        view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
+            row_id: rows[1],
+            column_id: cols[1],
+        }));
+        let pre_edit_focus = view.focus_state().focused();
+        assert!(pre_edit_focus.is_some());
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        assert!(view.is_editing());
+
+        let notifications = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&notifications);
+        view.on_intent = Some(Box::new(move |intent| {
+            received.lock().unwrap().push(intent.clone());
+        }));
+        let sort = TabularIntent::Sort(intents::SortIntent::RequestSort {
+            column_id: cols[0],
+            direction: None,
+        });
+        let sort_version = view.sort_state().version();
+        view.emit_intent(sort.clone());
+
+        assert_eq!(view.pending_intents.as_slice(), std::slice::from_ref(&sort));
+        assert_eq!(
+            notifications.lock().unwrap().as_slice(),
+            std::slice::from_ref(&sort)
+        );
+        assert!(view.is_editing());
+        assert_eq!(view.sort_state().version(), sort_version);
+        assert!(!view.sort_state().is_active());
+
+        view.process_pending_intents();
+        assert_eq!(*view.edit_state(), EditState::Idle);
+        assert_eq!(view.focus_state().focused(), pre_edit_focus);
+        assert_eq!(view.sort_state().active_column(), Some(cols[0]));
+        assert_eq!(
+            view.sort_state().direction(),
+            Some(intents::SortDirection::Ascending)
+        );
+        assert_eq!(view.sort_state().version(), sort_version + 1);
+        let pending_after_processing = view.pending_intents.len();
+
+        // A replay would toggle the same column to Descending.
+        view.process_pending_intents();
+        assert_eq!(
+            view.sort_state().direction(),
+            Some(intents::SortDirection::Ascending)
+        );
+        assert_eq!(view.sort_state().version(), sort_version + 1);
+        assert_eq!(pending_after_processing, 0);
+        assert!(view.take_intents().is_empty());
+        assert_eq!(
+            notifications.lock().unwrap().as_slice(),
+            std::slice::from_ref(&sort)
+        );
+    }
+
+    #[test]
+    fn test_pending_intents_process_in_fifo_order() {
+        let (mut view, cols, _) = setup_view();
+        let sort_version = view.sort_state().version();
+        for column_id in [cols[0], cols[1], cols[1]] {
+            view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
+                column_id,
+                direction: None,
+            }));
+        }
+
+        view.process_pending_intents();
+        assert_eq!(view.sort_state().active_column(), Some(cols[1]));
+        assert_eq!(
+            view.sort_state().direction(),
+            Some(intents::SortDirection::Descending)
+        );
+        assert_eq!(view.sort_state().version(), sort_version + 3);
+        assert!(view.take_intents().is_empty());
     }
 
     #[test]

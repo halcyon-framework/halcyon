@@ -159,6 +159,7 @@ impl HierarchicalRowTopology {
     }
 
     /// Clear tree metadata.
+    #[allow(dead_code, reason = "Retained topology reset with cache invalidation")]
     pub(crate) fn clear_tree_data(&mut self) {
         self.nodes.clear();
         self.expanded.clear();
@@ -547,6 +548,7 @@ impl TopologyEngine for HierarchicalRowTopology {
         self.sorted_indices_epoch = 0;
     }
 
+    #[cfg(test)]
     fn set_topology_dirty(&mut self, dirty: bool) {
         self.topology_dirty = dirty;
     }

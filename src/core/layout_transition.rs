@@ -45,6 +45,7 @@ use crate::core::transition::TransitionLayer;
 use crate::core::widget_tree::{NodeId, WidgetMountToken, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 
+#[cfg(debug_assertions)]
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
@@ -4747,7 +4748,7 @@ mod tests {
         let child = tree.add_child(parent, Box::new(ConflictTestWidget::new()), None, 0);
 
         let parent_widget_id = tree.node(parent).unwrap().id;
-        let child_widget_id = tree.node(child).unwrap().id;
+        let _child_widget_id = tree.node(child).unwrap().id;
 
         // Both parent and child transitioning
         let mut candidates = vec![
@@ -4765,7 +4766,7 @@ mod tests {
                 "LAW-B2: Parent wins, not child"
             );
             assert_eq!(denial_records.len(), 1);
-            assert_eq!(denial_records[0].widget_id, child_widget_id);
+            assert_eq!(denial_records[0].widget_id, _child_widget_id);
             assert_eq!(
                 denial_records[0].reason,
                 ConflictDenialReason::ParentTransitioning
@@ -4799,7 +4800,7 @@ mod tests {
         tree.set_layout_scroll_offset(scroll, Some((0.0, 0.0)));
 
         let scroll_widget_id = tree.node(scroll).unwrap().id;
-        let child_widget_id = tree.node(child).unwrap().id;
+        let _child_widget_id = tree.node(child).unwrap().id;
 
         // Both scroll container and child transitioning
         let mut candidates = vec![
@@ -4821,7 +4822,7 @@ mod tests {
                 "LAW-B3: Scroll container wins"
             );
             assert_eq!(denial_records.len(), 1);
-            assert_eq!(denial_records[0].widget_id, child_widget_id);
+            assert_eq!(denial_records[0].widget_id, _child_widget_id);
             // LAW-B3 runs before LAW-B2, so reason should be ScrollContainerTransitioning
             assert_eq!(
                 denial_records[0].reason,
@@ -4855,7 +4856,7 @@ mod tests {
         let parent = tree.add_child(root, Box::new(ConflictTestWidget::new()), None, 0);
         let child = tree.add_child(parent, Box::new(ConflictTestWidget::new()), None, 0);
 
-        let parent_widget_id = tree.node(parent).unwrap().id;
+        let _parent_widget_id = tree.node(parent).unwrap().id;
 
         // Test with parent first
         let mut candidates_order1 = vec![
@@ -4894,7 +4895,7 @@ mod tests {
                 "Order independence: same survivor"
             );
             assert_eq!(
-                candidates_order1[0].id, parent_widget_id,
+                candidates_order1[0].id, _parent_widget_id,
                 "Order independence: parent wins"
             );
         }

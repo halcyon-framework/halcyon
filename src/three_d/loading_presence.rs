@@ -98,7 +98,7 @@ const _: () = assert!(std::mem::size_of::<ProxyVertex>() == 36);
 pub(crate) struct ProxyCpu {
     pub provenance: LoadingPresenceSource3D,
     // Keep actual original referents, not a byte-equal reconstruction.
-    pub source: Arc<GeometrySourceDescriptor>,
+    pub _source: Arc<GeometrySourceDescriptor>,
     pub placement: ModelPlacement3,
     pub vertices: Arc<[ProxyVertex]>,
     pub extent: ([f32; 3], [f32; 3]),
@@ -452,7 +452,7 @@ impl LoadingPresenceProxyPrepared3D {
         checkpoint(&cancel)?;
         Ok(Self(Arc::new(ProxyCpu {
             provenance,
-            source,
+            _source: source,
             placement,
             vertices,
             extent: (lower, upper),
@@ -979,11 +979,11 @@ fn value_noise(p:vec3<f32>) -> f32 {
 struct PresenceGpuWork {
     programs: PresenceGpuPrograms,
     terminal: Arc<crate::renderer::wgpu_renderer::PresenceTerminalPipeline>,
-    proxy: wgpu::Texture,
+    _proxy: wgpu::Texture,
     proxy_view: wgpu::TextureView,
     _depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
-    output: wgpu::Texture,
+    _output: wgpu::Texture,
     vertex: wgpu::Buffer,
     uniforms: wgpu::Buffer,
     style_view: wgpu::BindGroup,
@@ -1281,11 +1281,11 @@ impl PresenceGpuTarget {
         let work = Arc::new(PresenceGpuWork {
             programs,
             terminal,
-            proxy: proxy_texture,
+            _proxy: proxy_texture,
             proxy_view,
             _depth: depth,
             depth_view,
-            output: output_texture,
+            _output: output_texture,
             vertex,
             uniforms,
             style_view,
@@ -1324,7 +1324,7 @@ impl PresenceGpuTarget {
     }
     #[cfg(test)]
     pub(crate) fn output_texture(&self) -> &wgpu::Texture {
-        &self.work.output
+        &self.work._output
     }
 
     pub(crate) fn terminal_factory(&self) -> PresenceTerminalFactory {
@@ -1628,7 +1628,7 @@ mod tests {
         .join()
         .unwrap();
         assert_ne!(owner_thread, worker_thread);
-        assert!(Arc::ptr_eq(&original, &prepared.0.source));
+        assert!(Arc::ptr_eq(&original, &prepared.0._source));
         assert_eq!(prepared.triangle_count(), 1);
         assert_eq!(prepared.extent(), ([0.0; 3], [1.0, 1.0, 0.0]));
         for vertex in prepared.0.vertices.iter() {

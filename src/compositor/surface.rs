@@ -289,6 +289,10 @@ impl SurfaceState {
     /// # Panics (debug builds)
     ///
     /// Panics if called on a base surface. Use `to_descriptor()` instead.
+    #[allow(
+        dead_code,
+        reason = "Retained role-typed compositor-only overlay projection; HAL-081C"
+    )]
     pub(super) fn to_overlay_descriptor(&self) -> SurfaceDescriptor<OverlaySurfaceTag> {
         debug_assert!(
             self.is_overlay(),

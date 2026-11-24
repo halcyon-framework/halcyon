@@ -2935,6 +2935,10 @@ impl Viewport3D {
         Ok(())
     }
 
+    #[allow(
+        dead_code,
+        reason = "Retained exact linked-writer retirement operation"
+    )]
     pub(crate) fn release_flat_viewport3d_writer(
         &mut self,
         authority: &FlatViewport3DWriterAuthority,

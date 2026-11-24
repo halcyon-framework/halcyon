@@ -135,6 +135,7 @@ pub struct CompiledDrawPlan<P: Contract = BaseContract> {
     // ========================================================================
     /// The surface texture output acquired during compile.
     /// Passed to execute phase for final presentation.
+    #[allow(dead_code, reason = "Retained exact acquired surface texture custody")]
     pub(crate) surface_output: wgpu::SurfaceTexture,
 
     // ========================================================================
@@ -156,12 +157,14 @@ pub struct CompiledDrawPlan<P: Contract = BaseContract> {
     // ========================================================================
     /// Map from clip_state.hash to dynamic uniform buffer offset.
     /// Used for per-batch rounded clip binding during execute.
+    #[allow(dead_code, reason = "Retained compiled rounded-clip binding metadata")]
     pub(crate) rounded_clip_offsets: HashMap<u64, u32>,
 
     // ========================================================================
     // Frame Metadata
     // ========================================================================
     /// Clear color converted to wgpu format.
+    #[allow(dead_code, reason = "Retained compiled clear-color metadata")]
     pub(crate) clear_color: wgpu::Color,
 
     // ========================================================================
@@ -174,6 +177,7 @@ pub struct CompiledDrawPlan<P: Contract = BaseContract> {
     ///
     /// This is NOT optional - it's mandatory per SPEC-HAL-081A.
     /// The contract parameter `P` is propagated from the snapshot.
+    #[allow(dead_code, reason = "Retained compositor ordering snapshot")]
     pub(crate) surface_stack: SurfaceStackSnapshot<P>,
 
     /// Phase marker for compile-time enforcement.

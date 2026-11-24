@@ -1,5 +1,6 @@
 //! HAL390 integration at the existing retained/native text/Metal owners.
 #![cfg(all(target_os = "macos", debug_assertions))]
+use super::_support::markdown_fonts as fonts;
 use super::renderer_z_order::{read_compiled_surface, setup_with_size_and_scale};
 use crate::{
     core::{
@@ -20,7 +21,7 @@ use crate::{
         theme::Theme,
         widget_tree::{NodeId, WidgetTree},
     },
-    platform::font_manager::{FontAsset, FontManager, FontWeight},
+    platform::font_manager::{FontManager, FontWeight},
     renderer::{DrawPlanBuilder, TextRealizationOutcome, mesh_cache::MeshCache},
     runtime::binding_registry::BindingRegistry,
     widgets::{
@@ -35,68 +36,6 @@ use crate::{
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Instant};
 
-pub(crate) fn fonts() -> Vec<FontAsset> {
-    let mut manager = FontManager::new();
-    let mut assets = Vec::new();
-    for (file, family, weight, italic) in [
-        ("Arial.ttf", "Arial", FontWeight::Regular, false),
-        ("Arial Bold.ttf", "Arial", FontWeight::Bold, false),
-        ("Arial Italic.ttf", "Arial", FontWeight::Regular, true),
-        ("Arial Bold Italic.ttf", "Arial", FontWeight::Bold, true),
-        ("Courier New.ttf", "Courier New", FontWeight::Regular, false),
-        (
-            "Courier New Bold.ttf",
-            "Courier New",
-            FontWeight::Bold,
-            false,
-        ),
-        (
-            "Courier New Italic.ttf",
-            "Courier New",
-            FontWeight::Regular,
-            true,
-        ),
-        (
-            "Courier New Bold Italic.ttf",
-            "Courier New",
-            FontWeight::Bold,
-            true,
-        ),
-        (
-            "Arial Unicode.ttf",
-            "Arial Unicode MS",
-            FontWeight::Regular,
-            false,
-        ),
-    ] {
-        let id = manager
-            .load_font_file(&format!("/System/Library/Fonts/Supplemental/{file}"))
-            .unwrap();
-        let face = manager.get_face(id).unwrap();
-        let parsed = ttf_parser::Face::parse(&face.data, 0).unwrap();
-        let actual_family = parsed
-            .names()
-            .into_iter()
-            .filter(|n| n.name_id == ttf_parser::name_id::FAMILY)
-            .find_map(|n| n.to_string())
-            .expect("actual Unicode family metadata");
-        assert_eq!(
-            (
-                actual_family.as_str(),
-                FontWeight::from_value(parsed.weight().to_number()),
-                parsed.is_italic()
-            ),
-            (family, weight, italic)
-        );
-        assets.push(FontAsset {
-            family_name: actual_family,
-            weight: face.weight,
-            italic: face.italic,
-            data: face.data.clone(),
-        });
-    }
-    assets
-}
 fn style() -> MarkdownStyle {
     MarkdownStyle::new("Arial", "Courier New")
         .unwrap()

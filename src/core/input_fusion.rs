@@ -710,6 +710,7 @@ impl InputFusion {
         self.flush_impl(out);
     }
 
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn cancel_touch_contacts_with_gesture_sessions(
         &mut self,
         window_id: WindowId,

@@ -180,7 +180,6 @@ pub(super) struct OutlineDraw {
 
 struct Programs {
     context: super::context::ContextId,
-    samples: u32,
     view: wgpu::BindGroupLayout,
     object: wgpu::BindGroupLayout,
     tag: wgpu::BindGroupLayout,
@@ -403,7 +402,6 @@ impl Programs {
             .collect();
         Ok(Arc::new(Self {
             context: context.context_identity(),
-            samples,
             view,
             object,
             tag,
@@ -589,13 +587,13 @@ struct ReplayCapture {
 
 struct GpuWork {
     programs: Arc<Programs>,
-    tags: wgpu::Texture,
+    _tags: wgpu::Texture,
     tags_view: wgpu::TextureView,
     _depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
-    stroke: wgpu::Texture,
+    _stroke: wgpu::Texture,
     stroke_view: wgpu::TextureView,
-    output: wgpu::Texture,
+    _output: wgpu::Texture,
     edges: wgpu::Buffer,
     invalid: wgpu::Buffer,
     _uniforms: wgpu::Buffer,
@@ -616,8 +614,16 @@ pub(crate) struct OutlineGpuTarget {
     gpu: crate::renderer::wgpu_renderer::GpuResources,
     work: Arc<GpuWork>,
     pub(crate) output: crate::renderer::wgpu_renderer::PresenceOutput,
+    #[allow(
+        dead_code,
+        reason = "Retained target extent and attachment accounting facts"
+    )]
     pub(crate) extent: (u32, u32),
     pub(crate) samples: u32,
+    #[allow(
+        dead_code,
+        reason = "Retained target extent and attachment accounting facts"
+    )]
     pub(crate) attachment_bytes: u64,
     composed: bool,
 }
@@ -1046,13 +1052,13 @@ impl OutlineGpuTarget {
         }
         let work = Arc::new(GpuWork {
             programs,
-            tags,
+            _tags: tags,
             tags_view,
             _depth: depth,
             depth_view,
-            stroke,
+            _stroke: stroke,
             stroke_view,
-            output,
+            _output: output,
             edges,
             invalid,
             _uniforms: uniforms,
@@ -1285,15 +1291,15 @@ impl OutlineGpuTarget {
     }
     #[cfg(any(test, feature = "test-harness"))]
     pub(crate) fn output_texture(&self) -> &wgpu::Texture {
-        &self.work.output
+        &self.work._output
     }
     #[cfg(test)]
     pub(crate) fn winners(&self) -> &wgpu::Texture {
-        &self.work.tags
+        &self.work._tags
     }
     #[cfg(test)]
     pub(crate) fn strokes(&self) -> &wgpu::Texture {
-        &self.work.stroke
+        &self.work._stroke
     }
 }
 

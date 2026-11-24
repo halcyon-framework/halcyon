@@ -61,6 +61,10 @@ pub(crate) trait VirtualizationStrategy {
     ///
     /// Passthrough: substrate injects the current start/end; virtualization
     /// engine sits in the query path so future extraction can intercept here.
+    #[allow(
+        dead_code,
+        reason = "Retained virtualization-engine range query boundary"
+    )]
     fn visible_range_from(&self, start: usize, end: usize) -> (usize, usize);
 }
 
@@ -250,17 +254,14 @@ impl VirtualizationEngine {
         self.last_topology_stamp = topology_stamp;
     }
 
-    /// Visible row range in the topology.
-    ///
-    /// Placeholder: returns (0, 0) until realization logic is extracted.
-    pub(crate) fn visible_range(&self) -> (usize, usize) {
-        (0, 0)
-    }
-
     /// Visible range query surface for substrate delegation.
     ///
     /// Passthrough: substrate injects the current start/end; virtualization
     /// engine sits in the query path so future extraction can intercept here.
+    #[allow(
+        dead_code,
+        reason = "Retained virtualization-engine range query boundary"
+    )]
     pub(crate) fn visible_range_from(&self, start: usize, end: usize) -> (usize, usize) {
         (start, end)
     }

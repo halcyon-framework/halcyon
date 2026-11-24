@@ -51,8 +51,11 @@ pub(crate) struct GroupObservation {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PresentationExecution {
+    #[allow(dead_code, reason = "Retained exact frame execution attribution")]
     pub attempt: crate::core::frame_realization::AppFrameAttemptId,
+    #[allow(dead_code, reason = "Retained exact frame execution attribution")]
     pub surface: crate::compositor::SurfaceId,
+    #[allow(dead_code, reason = "Retained exact frame execution attribution")]
     pub epoch: crate::renderer::FrameEpoch,
 }
 

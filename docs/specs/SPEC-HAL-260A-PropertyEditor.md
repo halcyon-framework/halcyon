@@ -602,7 +602,6 @@ pub(crate) struct PropertyEditorCore {
     pub(crate) tree_column_id: Option<ColumnId>,
     pub(crate) value_column_ids: Vec<ColumnId>,
     pub(crate) column_titles: HashMap<ColumnId, String>,
-    pub(crate) column_readonly: HashSet<ColumnId>,
 
     // --- Property data (consumer-provided) ---
     pub(crate) data_source: Option<Rc<RefCell<dyn PropertyDataSource>>>,
@@ -663,14 +662,14 @@ pub(crate) struct EditSession {
 }
 ```
 
-**22 fields.** Reducer-managed concerns (row-axis selection — `focus_key` lives in `selection`) and HTS-managed concerns (expansion, geometry) are not duplicated. PE's cell-mode cursor (`focus: PeFocus`) is PE-local; the reducer owns row-axis focus and PE projects it into the variant via `set_focus_row`.
+Reducer-managed concerns (row-axis selection — `focus_key` lives in `selection`) and HTS-managed concerns (expansion, geometry) are not duplicated. PE's cell-mode cursor (`focus: PeFocus`) is PE-local; the reducer owns row-axis focus and PE projects it into the variant via `set_focus_row`.
 
 ## 8.2 Ownership table
 
 | Field | Writer(s) | Reader(s) |
 |---|---|---|
 | `hts` | Outer (mutations via API), Body (visible_rows, scroll sync) | Outer, Body, Footer |
-| `column_kinds`, `name_column_id`, `tree_column_id`, `value_column_ids`, `column_titles`, `column_readonly` | Outer (builder API + `rebuild_hts_data`) | Outer, Body |
+| `column_kinds`, `name_column_id`, `tree_column_id`, `value_column_ids`, `column_titles` | Outer (builder API + `rebuild_hts_data`) | Outer, Body |
 | `data_source` | Outer (`set_data_source`) | Outer, Body |
 | `property_nodes`, `data_revision` | Outer (`rebuild_hts_data` after `revision()` change) | Outer, Body |
 | `selection` | Outer + Body (via reducer, through `dispatch_intent`) | Outer, Body, Footer |
@@ -686,6 +685,8 @@ pub(crate) struct EditSession {
 | `horizontal_scroll_link` | Outer (init) | All (paint) |
 | `policy` | Outer (builder API) | Outer, Body |
 | `validation_error` | Outer (post-commit) + Body (clear on edit re-enter) | Body (paint inline error) |
+
+Column-wide default editability and row- or cell-level overrides are resolved by the data source when it computes `Cell.editable` (§5.3). PropertyEditor does not maintain a separate column-level editability policy. Variant-level eligibility and the existing permission gate remain governed by §§5.2–5.3 and §13.
 
 ## 8.3 The shared-cell discipline
 

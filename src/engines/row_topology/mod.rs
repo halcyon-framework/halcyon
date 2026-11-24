@@ -62,6 +62,7 @@ pub(crate) trait TopologyEngine {
     /// Increment base epoch (invalidates sorted indices cache).
     fn increment_base_epoch(&mut self);
     /// Set topology dirty flag.
+    #[cfg(test)]
     fn set_topology_dirty(&mut self, dirty: bool);
 
     /// Ensure sorted order is current.
@@ -84,8 +85,16 @@ pub(crate) trait TopologyEngine {
     ) -> bool;
 
     /// Logical row count (query surface for substrate delegation).
+    #[allow(
+        dead_code,
+        reason = "Retained topology-engine row-count query boundary"
+    )]
     fn logical_row_count(&self, substrate_count: usize) -> usize;
     /// Compute the effective row count for sorted index generation.
+    #[allow(
+        dead_code,
+        reason = "Retained topology-engine row-count query boundary"
+    )]
     fn compute_sorted_row_count(&self, base_row_count: usize, tree_active: bool) -> usize;
     /// Whether the viewport should be realized this frame.
     fn should_realize(&self, virtualization_dirty: bool) -> bool;
@@ -163,6 +172,7 @@ impl TopologyEngine for RowTopologyEngine {
         self.sorted_indices_epoch = 0;
     }
 
+    #[cfg(test)]
     fn set_topology_dirty(&mut self, dirty: bool) {
         self.topology_dirty = dirty;
     }

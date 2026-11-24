@@ -1,6 +1,5 @@
 pub struct SlidingWindowIter<'a, T> {
     buffer: &'a [Option<T>], // Direct reference to the slice of the buffer
-    start: usize,
     end: usize,
     current: usize,
 }
@@ -12,7 +11,7 @@ impl<'a, T> Iterator for SlidingWindowIter<'a, T> {
         if self.current == self.end {
             None
         } else {
-            // SAFETY: The unsafe block assumes that all elements from `start` to `end`
+            // SAFETY: The unsafe block assumes that all elements from `current` to `end`
             // are initialized (Some(T)). This is based on the invariants upheld by the
             // SlidingWindow's push operation.
             let item = unsafe {

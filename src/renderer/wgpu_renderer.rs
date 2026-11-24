@@ -3346,6 +3346,10 @@ impl WgpuRenderer {
         self.submit_and_present_after(output, custody, Vec::new(), None, || {})
     }
 
+    #[allow(
+        dead_code,
+        reason = "Retained startup submission entry with first-frame completion and reveal ordering"
+    )]
     pub(crate) fn submit_and_present_startup(
         &self,
         output: MultiTargetRenderOutput,
@@ -3356,6 +3360,10 @@ impl WgpuRenderer {
         }
     }
 
+    #[allow(
+        dead_code,
+        reason = "Retained startup submission entry with first-frame completion and reveal ordering"
+    )]
     fn submit_and_present_startup_with_sdf_custody(
         &self,
         output: MultiTargetRenderOutput,
@@ -3436,6 +3444,7 @@ impl WgpuRenderer {
 
     /// The command is the ordinary frame output, never a separate Image submit.
     /// Frame owners supply only the exact generations sampled by that command.
+    #[cfg(test)]
     pub(super) fn submit_frame_command_with_sdf_custody(
         &self,
         command: crate::renderer::frosted_glass::EncodedTargetCommands,
@@ -5307,6 +5316,10 @@ impl WgpuRenderer {
     /// Used internally for registering new resources and updating last-used epochs.
     /// Stage 2 does NOT call this anywhere - actual integration with resource
     /// creation happens in Stage 4+.
+    #[allow(
+        dead_code,
+        reason = "Retained renderer-owned mutable resource arena access"
+    )]
     fn gpu_arena_mut(&mut self) -> &mut GpuResourceArena {
         &mut self.gpu_arena
     }
@@ -6562,6 +6575,7 @@ impl WgpuRenderer {
     ) {
         // Total clips = 1 (fullscreen) + path_clips.len()
         let total_clips = 1 + path_clips.len();
+        #[cfg(debug_assertions)]
         let total_bytes = total_clips * std::mem::size_of::<ClipRectUniform>();
 
         #[cfg(debug_assertions)]
@@ -6862,6 +6876,10 @@ impl WgpuRenderer {
 
     /// SPEC-HAL-024 E.5: App-owned per-target geometry readiness, without changing
     /// compositor registration/visibility or waiting for another target's output.
+    #[allow(
+        dead_code,
+        reason = "HAL-385 8.3 retains the per-surface Compile entry and error envelope"
+    )]
     pub(crate) fn compile_multi_for_surfaces(
         &mut self,
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,

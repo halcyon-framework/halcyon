@@ -384,7 +384,7 @@ pub struct WidgetNode {
     viewport: RectF, // SPEC-HAL-141: private
     /// DEBUG: Last completed layout epoch for paint-without-layout detection.
     /// A nonzero epoch remains valid while layout is clean.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     pub layout_epoch: u64,
 }
 
@@ -487,7 +487,7 @@ impl WidgetNode {
             diagnostic_hint: String::new(),
             viewport: RectF::zero(), // Updated during compute_absolute_paint_rects
             // DEBUG: Initialize layout_epoch to 0 (never laid out)
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, test))]
             layout_epoch: 0,
         }
     }

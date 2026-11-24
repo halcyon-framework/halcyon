@@ -2750,17 +2750,6 @@ impl TextField {
         }
     }
 
-    /// SPEC-HAL-101 Stage-4: Update caret blink state using frame time.
-    fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
-        delegate::update_caret_blink(
-            self.event_text_active(cx),
-            &self.blink_last_ms,
-            &self.blink_caret_visible,
-            cx.frame_time_ms(),
-            blink_interval_ms,
-        );
-    }
-
     /// SPEC-HAL-101 Stage-4C: Update caret blink from raw frame time.
     fn update_caret_blink_from_frame_time(
         &self,
@@ -3256,6 +3245,7 @@ impl TextField {
     /// Mark this TextField as embedded inside a host control (e.g. ComboBox).
     /// When embedded, the TextField skips painting its own background and border,
     /// rendering only text, caret, and selection. The host control owns the outer shell.
+    #[cfg(test)]
     pub(crate) fn set_embedded(&mut self, embedded: bool) {
         self.snap_smooth_caret();
         self.embedded = embedded;
@@ -3396,12 +3386,17 @@ impl TextField {
         self.state.document.text()
     }
 
-    /// Selection state (for embedded hosts that render manually).
+    /// Read-only selection projection within the text owner.
+    #[allow(
+        dead_code,
+        reason = "Retained read-only selection query within the text owner"
+    )]
     pub(crate) fn selection(&self) -> &Selection {
         &self.state.selection
     }
 
-    /// Cursor position in bytes (for embedded hosts that render manually).
+    /// Read-only cursor byte position within the text owner.
+    #[allow(dead_code, reason = "Retained byte-position query for the text owner")]
     pub(crate) fn cursor_pos(&self) -> usize {
         self.state.cursor.pos
     }
@@ -4146,6 +4141,7 @@ impl TextField {
 
     /// Compute caret X position with scroll offset applied
     /// SPEC-HAL-107: Uses boundary lookup instead of prefix-shaping.
+    #[allow(dead_code, reason = "Retained scroll-adjusted caret geometry query")]
     fn caret_x_scrolled(&self, caret_idx: usize, text_viewport: RectF) -> f32 {
         let text_start_x = text_viewport.x;
         let caret_x_raw = text_start_x + self.caret_x_from_boundaries(caret_idx);
@@ -5486,7 +5482,6 @@ impl Widget for TextField {
 
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.snap_smooth_caret();
-        tracing::info!("TextField: on_focus");
         self.focused = true;
         self.blink_caret_visible.set(true);
         self.blink_last_ms.set(cx.frame_time_ms());
@@ -5494,7 +5489,6 @@ impl Widget for TextField {
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.snap_smooth_caret();
-        tracing::info!("TextField: on_blur");
         self.focused = false;
         self.blink_caret_visible.set(false);
         // Clear drag mode on blur
@@ -5505,14 +5499,12 @@ impl Widget for TextField {
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
-        tracing::info!("TextField: on_hover_enter");
         // EventRouter invalidates retained paint after each hover transition.
         self.hover = true;
         self.reset_caret_blink_on_activity(cx);
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
-        tracing::info!("TextField: on_hover_leave");
         self.hover = false;
     }
 

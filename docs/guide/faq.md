@@ -208,6 +208,18 @@ project's discussion channels.
 The [participation rules](../../CONTRIBUTING.md#discussion-scope) and the
 [Code of Conduct](../../CODE_OF_CONDUCT.md) apply to everyone, including sponsors.
 
+### How are technical questions addressed?
+
+Technical questions are welcome. Where a question requires deeper
+investigation, answers are developed through examination of the source code,
+specifications, and tests rather than immediate assumptions.
+
+Recurring questions and useful technical explanations will gradually become
+part of the FAQ and project documentation, benefiting all users rather than
+remaining confined to individual discussions.
+
+Accuracy and lasting usefulness take precedence over response speed.
+
 ### Do I need to understand all the specifications before reporting a bug?
 
 No. A clear description and a reproducible example are enough to report a
@@ -332,6 +344,7 @@ and implementation are classified separately under
 | Evolution of participation and project management practices | maintainer statement | not-applicable | Maintainer's public-documentation instructions, 2026-11-24 |
 | Sponsorship and project governance | binding maintainer decision | not-applicable | Maintainer's sponsorship-policy instructions, 2026-11-23 and 2026-11-24; these additions do not advance the source verification pin |
 | Discussion scope and moderation | binding maintainer decision | not-applicable | [Participation rules](../../CONTRIBUTING.md#discussion-scope); maintainer's public-discussion instructions, 2026-11-24 |
+| Technical communication and documentation | maintainer policy | not-applicable | Maintainer's explicit communication-policy instructions, 2026-11-24 |
 | Constitutional rules and amendment procedure | binding | not-applicable | HAL-002 and HAL-002A linked above; this FAQ makes no blanket implementation-conformance claim |
 | Application use, extensibility, and design rationale | explanatory; underlying contracts retain their declared authority | ordinary native/Web starter and qualified custom-render contract; no exhaustive extension-conformance claim | [Design rationale](design-rationale.md); Getting Started; HAL-295/295A/266A |
 | Current limitations and further development | explanatory; Draft/Design and non-binding roadmap retain their status | partial; specific absent or unqualified capabilities identified above | HAL-023, HAL-125, Getting Started, and [Roadmap](../../ROADMAP.md) |

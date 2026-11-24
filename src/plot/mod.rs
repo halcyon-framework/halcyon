@@ -575,7 +575,6 @@ pub struct Plot {
 
     // Cross-widget coordinate probe
     probe: Option<Arc<Mutex<Probe>>>,
-    cached_probe_generation: u64,
     market_detail_link: Option<MarketDetailLink>,
     market_detail_reference_level: Option<u64>,
 
@@ -773,7 +772,6 @@ impl Plot {
             cached_x_generation: 0,
             cached_y_generation: 0,
             probe: None,
-            cached_probe_generation: 0,
             market_detail_link: None,
             market_detail_reference_level: None,
             data_bounds: DataBounds::default(),

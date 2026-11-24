@@ -349,6 +349,10 @@ impl SurfaceStack {
     }
 
     /// Check if the stack is empty.
+    #[allow(
+        dead_code,
+        reason = "Retained stack emptiness query at the compositor owner boundary"
+    )]
     pub fn is_empty(&self) -> bool {
         self.surfaces.is_empty()
     }

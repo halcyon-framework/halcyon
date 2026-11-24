@@ -293,98 +293,9 @@ impl Metric {
             }
         }
     }
-
-    fn push(&mut self, val: f64) {
-        self.value = val;
-        if let Some(ref mut hist) = self.history {
-            hist.push_back(val);
-            if hist.len() > 360 {
-                hist.pop_front();
-            }
-        }
-    }
-}
-
-// ─── Log / Alert entries ─────────────────────────────────
-
-struct LogEntry {
-    timestamp: String,
-    level: LogLevel,
-    message: String,
-}
-
-#[derive(Clone, Copy)]
-enum LogLevel {
-    Info,
-    Warning,
-    Error,
-}
-
-impl LogLevel {
-    fn tag(self) -> &'static str {
-        match self {
-            LogLevel::Info => "INFO",
-            LogLevel::Warning => "WARN",
-            LogLevel::Error => "ERROR",
-        }
-    }
-}
-
-struct AlertEntry {
-    message: String,
-    level: LogLevel,
 }
 
 // ─── DataEngine ──────────────────────────────────────────
-
-const LOG_MESSAGES: &[(&str, LogLevel)] = &[
-    ("Connection accepted from 10.0.3.42:8080", LogLevel::Info),
-    ("Worker thread pool resized to 8", LogLevel::Info),
-    ("Health check passed: all services nominal", LogLevel::Info),
-    ("Cache hit ratio dropped below 80%", LogLevel::Warning),
-    ("Disk usage on /var/log exceeds 85%", LogLevel::Warning),
-    ("Request latency spike: p99 > 500ms", LogLevel::Warning),
-    (
-        "Failed to reach upstream service: timeout after 30s",
-        LogLevel::Error,
-    ),
-    (
-        "Out of memory on worker-03: OOM killer invoked",
-        LogLevel::Error,
-    ),
-    ("TLS certificate expires in 7 days", LogLevel::Warning),
-    ("Backup completed: 2.3 GB compressed", LogLevel::Info),
-    (
-        "Slow query detected: 4.2s on SELECT inventory",
-        LogLevel::Warning,
-    ),
-    ("Authentication failure from 192.168.1.99", LogLevel::Error),
-    ("Scheduled maintenance window begins in 2h", LogLevel::Info),
-    (
-        "Replica lag exceeds threshold: 12s behind primary",
-        LogLevel::Error,
-    ),
-    (
-        "Config reload successful: 3 services updated",
-        LogLevel::Info,
-    ),
-    (
-        "Rate limit triggered: 429 responses to client batch-07",
-        LogLevel::Warning,
-    ),
-];
-
-const ALERT_MESSAGES: &[(&str, LogLevel)] = &[
-    ("CPU usage critical: 95%", LogLevel::Error),
-    ("Memory pressure high: swapping detected", LogLevel::Warning),
-    ("Node node-03 unreachable", LogLevel::Error),
-    ("Disk IOPS saturated", LogLevel::Warning),
-    ("Service mesh route flap detected", LogLevel::Warning),
-    (
-        "Automated failover triggered for db-primary",
-        LogLevel::Error,
-    ),
-];
 
 struct DataEngine {
     // Fake demo metrics for radial gauges
@@ -397,18 +308,6 @@ struct DataEngine {
     // Fake sparkline-only metrics
     spark_a: Metric,
     spark_b: Metric,
-
-    // Log generator
-    logs: VecDeque<LogEntry>,
-    log_seed: u64,
-    log_interval: Duration,
-    last_log: Instant,
-
-    // Alert generator
-    pending_alerts: Vec<AlertEntry>,
-    alert_seed: u64,
-    alert_interval: Duration,
-    last_alert: Instant,
 
     // Uptime tracking
     start_time: Instant,
@@ -429,14 +328,6 @@ impl DataEngine {
             omega: Metric::new(0.0, -100.0, 100.0, 0xFACE_CAFE, 120, true),
             spark_a: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
             spark_b: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
-            logs: VecDeque::with_capacity(500),
-            log_seed: 0xF00D_FACE,
-            log_interval: Duration::from_millis(300),
-            last_log: now,
-            pending_alerts: Vec::new(),
-            alert_seed: 0xDECA_FBAD,
-            alert_interval: Duration::from_secs(3),
-            last_alert: now,
             start_time: now,
             last_frame: now,
         }
@@ -455,71 +346,10 @@ impl DataEngine {
         self.omega.tick(dt);
         self.spark_a.tick(dt);
         self.spark_b.tick(dt);
-
-        // Generate log lines (on their own timers)
-        if now.duration_since(self.last_log) >= self.log_interval {
-            self.last_log = now;
-            self.log_seed = self
-                .log_seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let entry = self.generate_log();
-            self.logs.push_back(entry);
-            if self.logs.len() > 500 {
-                self.logs.pop_front();
-            }
-            // Randomize next interval (200-800ms)
-            let rand_norm = ((self.log_seed >> 33) as f64) / (u32::MAX as f64);
-            self.log_interval = Duration::from_millis(200 + (rand_norm * 600.0) as u64);
-        }
-
-        // Generate alerts
-        if now.duration_since(self.last_alert) >= self.alert_interval {
-            self.last_alert = now;
-            self.alert_seed = self
-                .alert_seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let alert = self.generate_alert();
-            self.pending_alerts.push(alert);
-            // Randomize next interval (2-6s)
-            let rand_norm = ((self.alert_seed >> 33) as f64) / (u32::MAX as f64);
-            self.alert_interval = Duration::from_secs(2 + (rand_norm * 4.0) as u64);
-        }
-    }
-
-    fn take_alerts(&mut self) -> Vec<AlertEntry> {
-        std::mem::take(&mut self.pending_alerts)
     }
 
     fn uptime(&self) -> Duration {
         self.start_time.elapsed()
-    }
-
-    fn generate_log(&self) -> LogEntry {
-        let idx = ((self.log_seed >> 40) as usize) % LOG_MESSAGES.len();
-        let (msg, level) = LOG_MESSAGES[idx];
-        let uptime = self.start_time.elapsed();
-        let secs = uptime.as_secs();
-        LogEntry {
-            timestamp: format!(
-                "{:02}:{:02}:{:02}",
-                secs / 3600,
-                (secs % 3600) / 60,
-                secs % 60
-            ),
-            level,
-            message: msg.to_string(),
-        }
-    }
-
-    fn generate_alert(&self) -> AlertEntry {
-        let idx = ((self.alert_seed >> 40) as usize) % ALERT_MESSAGES.len();
-        let (msg, level) = ALERT_MESSAGES[idx];
-        AlertEntry {
-            message: msg.to_string(),
-            level,
-        }
     }
 }
 
@@ -675,11 +505,7 @@ struct ShowcaseScreen {
     tab_bar_id: Option<NodeId>,
     tab_scroll_x: f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
-    fmt_pct: Arc<dyn Fn(f64) -> String>,
-    fmt_pct1: Arc<dyn Fn(f64) -> String>,
     fmt_val: Arc<dyn Fn(f64) -> String>,
-    fmt_ms: Arc<dyn Fn(f64) -> String>,
-    fmt_int: Arc<dyn Fn(f64) -> String>,
     // Retained widget NodeIds for data updates (avoid rebuild)
     gauge_ids: Vec<NodeId>,
     core_ids: Vec<NodeId>,
@@ -758,11 +584,7 @@ impl ShowcaseScreen {
             needs_rebuild: true,
             tab_bar_id: None,
             tab_scroll_x: 0.0,
-            fmt_pct: Arc::new(|v: f64| format!("{:.1}%", v)),
-            fmt_pct1: Arc::new(|v: f64| format!("{:.0}%", v)),
             fmt_val: Arc::new(|v: f64| format!("{:.1}", v)),
-            fmt_ms: Arc::new(|v: f64| format!("{:.0}ms", v)),
-            fmt_int: Arc::new(|v: f64| format!("{:.0}", v)),
             gauge_ids: Vec::new(),
             core_ids: Vec::new(),
             sparkline_ids: Vec::new(),

@@ -35,6 +35,10 @@ pub(crate) struct FrostedGlassParams {
 #[derive(Debug, Clone)]
 pub(crate) struct Occurrence {
     pub ordinal: u64,
+    #[allow(
+        dead_code,
+        reason = "Retained source occurrence attribution for HAL-385 compile diagnostics"
+    )]
     pub node_key: Option<SceneNodeKey>,
     pub params: FrostedGlassParams,
 }

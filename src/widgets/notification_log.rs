@@ -31,7 +31,6 @@ pub struct NotificationLogWidget {
     manager: Rc<RefCell<NotificationManager>>,
     binder: FormBinder,
     dismiss_ids: Vec<u64>,
-    placeholder: Label,
     needs_rebuild: bool,
 }
 
@@ -42,7 +41,6 @@ impl NotificationLogWidget {
             manager,
             binder: FormBinder::new(),
             dismiss_ids: Vec::new(),
-            placeholder: Label::new(""),
             needs_rebuild: true,
         }
     }

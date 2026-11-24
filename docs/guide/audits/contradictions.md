@@ -181,6 +181,46 @@ clause citations: `conformance-census.md` §5. **Record-only:
 resolution requires owner-authored 002A Type-A clarifying amendments
 (SPEC edits are outside documentation writes).**
 
+## C17 — SPEC-HAL-177 deferred queue versus SPEC-HAL-174 edit authority
+
+Recorded 2026-11-24 from the Halcyon 0.270.3-beta warning-cleanup source,
+independently of the original audit's historical revision.
+
+Authority: [HAL-177](../../specs/SPEC-HAL-177-Deferred-Intent-Queue-Semantics.md),
+Design and INVARIANT-QUEUE-1 through INVARIANT-QUEUE-7, explicitly requires
+a private deferred queue even without production callers. It limits queue
+admission during an active edit to Edit and Resize intents, describes
+execution-time refusal, and requires FIFO draining through handle_intent.
+[HAL-174](../../specs/SPEC-HAL-174-TabularSubstrate-Inline-Editing-Lifecycle-and-Intent-Model.md),
+INV-174-5 and sections 4, 6 and 7, requires cancellation before applying
+destabilizing intents rather than silently dropping them.
+
+Implementation: [TabularSubstrate](../../../src/widgets/tabular_view/mod.rs)
+currently admits every intent in emit_intent, invokes the existing callback,
+and pushes into pending_intents. The direct handle_intent route cancels
+active editing before applying Sort and Focus; Tree is a no-op in the flat
+substrate. process_pending_intents executes the taken queue and restores
+those same intents to pending_intents for external consumption, rather than
+leaving a drained queue. This creates a potential replay if that dormant
+entry is activated without further changes.
+
+**Open: authority reconciliation and implementation divergence.** No
+production caller of the private entry was identified in the warning
+review. This is a source-inspection finding, not evidence of an observed
+production replay. Preserve the existing direct editing route and private
+queue until the governing admission, execution and drain contract is
+explicitly reconciled. No activation, removal, or conformance claim follows
+from this record.
+
+**Resolved (2026-11-24, Halcyon 0.270.3-beta).**
+HAL-177A governs the existing queue's admission, execution and consumption.
+The processor now drains one FIFO batch through the unchanged direct
+handler without reinserting consumed entries. The private queue remains
+dormant, and provider-authoritative ListView sorting under HAL-353 is
+unchanged. Focused tests verify pure FIFO drain, admission notification,
+cancel-before-sort, and absence of replay. The selected library and
+edit integration tests passed (12 and 29, respectively).
+
 ## Audit-time re-verification
 
 Five highest-risk claims were re-read from disk at audit time and

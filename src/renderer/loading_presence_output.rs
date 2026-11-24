@@ -34,7 +34,13 @@ impl Drop for PresenceUseInner {
 /// A compiled/native output retains its exact sampled generation until either
 /// cancellation or completion of its actual Queue submission.
 #[derive(Clone)]
-pub(crate) struct PresenceFrameUse(Arc<PresenceUseInner>);
+pub(crate) struct PresenceFrameUse(
+    #[allow(
+        dead_code,
+        reason = "Retains the sampled generation until cancellation or queue completion"
+    )]
+    Arc<PresenceUseInner>,
+);
 impl PresenceFrameUse {
     fn new(generation: Arc<PresenceGeneration>) -> Self {
         generation.users.fetch_add(1, Ordering::AcqRel);

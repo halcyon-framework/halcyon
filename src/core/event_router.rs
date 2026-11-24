@@ -592,7 +592,7 @@ impl EventRouter {
     /// INV-079-PHASE-ORDER: Phases MUST execute in order: PreHitTest → HitTest → Routing → PostProcess.
     /// INV-079-SINGLE-OWNER: Only EventRouter may change phases.
     #[inline]
-    fn enter_phase(&self, phase: InputPipelinePhase, pointer_id: PointerId, event_kind: &str) {
+    fn enter_phase(&self, phase: InputPipelinePhase, _pointer_id: PointerId, _event_kind: &str) {
         #[cfg(debug_assertions)]
         {
             let current = self.current_phase.get();
@@ -604,8 +604,8 @@ impl EventRouter {
             );
             tracing::trace!(
                 target: "input.phase",
-                pointer_id = ?pointer_id,
-                event_kind = event_kind,
+                pointer_id = ?_pointer_id,
+                event_kind = _event_kind,
                 "enter = {:?}",
                 phase
             );
@@ -617,22 +617,22 @@ impl EventRouter {
     ///
     /// INV-079-PHASE-ORDER: Must exit the expected phase.
     #[inline]
-    fn exit_phase(&self, expected: InputPipelinePhase, pointer_id: PointerId, event_kind: &str) {
+    fn exit_phase(&self, _expected: InputPipelinePhase, _pointer_id: PointerId, _event_kind: &str) {
         #[cfg(debug_assertions)]
         {
             let current = self.current_phase.get();
             debug_assert!(
-                current == Some(expected),
+                current == Some(_expected),
                 "SPEC-079 VIOLATION: Exiting {:?} but current phase is {:?}",
-                expected,
+                _expected,
                 current
             );
             tracing::trace!(
                 target: "input.phase",
-                pointer_id = ?pointer_id,
-                event_kind = event_kind,
+                pointer_id = ?_pointer_id,
+                event_kind = _event_kind,
                 "exit = {:?}",
-                expected
+                _expected
             );
         }
         self.current_phase.set(None);
@@ -642,14 +642,18 @@ impl EventRouter {
     ///
     /// INV-079-PHASE-GUARD: Operations must occur in correct phase.
     #[inline]
-    fn assert_phase(&self, expected: InputPipelinePhase) {
+    #[allow(
+        dead_code,
+        reason = "Retained input phase assertion at the router authority boundary"
+    )]
+    fn assert_phase(&self, _expected: InputPipelinePhase) {
         #[cfg(debug_assertions)]
         {
             let current = self.current_phase.get();
             debug_assert!(
-                current == Some(expected),
+                current == Some(_expected),
                 "SPEC-079 VIOLATION: Expected phase {:?} but current is {:?}",
-                expected,
+                _expected,
                 current
             );
         }
@@ -676,6 +680,10 @@ impl EventRouter {
     ///
     /// INV-079-NO-HITTEST-OUTSIDE-HITTEST: Hit-test forbidden outside HitTest phase.
     #[inline]
+    #[allow(
+        dead_code,
+        reason = "Retained input phase assertion at the router authority boundary"
+    )]
     fn assert_hittest_phase(&self) {
         #[cfg(debug_assertions)]
         {
@@ -962,11 +970,6 @@ impl EventRouter {
                 {
                     // SPEC-HAL-038 Stage 8: During capture, route Down to captured widget
                     // This prevents other widgets from stealing capture or receiving input
-                    tracing::info!(
-                        "PointerDown during capture: routing to captured widget TreeWidgetId({:?})",
-                        captured_id.0
-                    );
-
                     // Compute local_pos relative to captured widget
                     // SPEC-HAL-141: Use getter for private geometry field
                     let mut local_event = event.clone();
@@ -1004,10 +1007,6 @@ impl EventRouter {
                     }
                     if let Some((hit_result, route_origin)) = hit {
                         let target_id = hit_result.widget_id;
-                        tracing::info!(
-                            "PointerDown: hit-test found TreeWidgetId({:?})",
-                            target_id.0
-                        );
 
                         // SPEC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
                         #[cfg(debug_assertions)]
@@ -1075,12 +1074,6 @@ impl EventRouter {
                         // Fall through to non-captured handling
                     } else {
                         // Exclusive capture: route directly to captured widget, no hit-testing
-                        tracing::info!(
-                            "Pointer captured by TreeWidgetId({:?}), routing {:?} event",
-                            captured_id.0,
-                            event.kind
-                        );
-
                         // Compute local_pos relative to captured widget
                         // SPEC-HAL-086 Stage 7: Account for scroll offset when computing local_pos
                         // SPEC-HAL-141: Use getter for private geometry field
@@ -1782,6 +1775,9 @@ impl EventRouter {
                 self.is_ctrl_double_tap_active(),
                 domain_state.keyboard_mode,
             );
+            if let (WidgetInput::Ordinary, Some(Event::Pointer(pointer))) = (&input, event) {
+                cx.set_routed_click_count(pointer.kind);
+            }
             cx.set_pointer_route_origin(route_origin);
             cx.set_combo_popup_hit(combo_popup_hit);
             cx.set_scrollbar_rail_point(scrollbar_rail_point);
@@ -6788,11 +6784,6 @@ impl EventRouter {
                     .current_capture(input_pointer_id)
                 {
                     // SPEC-HAL-038 Stage 8: During capture, route Down to captured widget
-                    tracing::info!(
-                        "PointerDown during capture: routing to captured widget TreeWidgetId({:?})",
-                        captured_id.0
-                    );
-
                     let mut local_event = pointer_event.clone();
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -8402,6 +8393,176 @@ mod tests {
     use crate::utils::id::{TreeWidgetId, WidgetInternalId};
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    #[test]
+    fn routed_click_count_matches_delivered_pointer_kind() {
+        use crate::core::event::{PhysicalKeyCode, PointerDevice};
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use PointerEventKind::{DoubleClick, Down, TripleClick, Up};
+
+        type Observation = (EventPhase, Option<PointerEventKind>, u32);
+
+        struct ClickCountProbe {
+            id: WidgetInternalId,
+            observations: Rc<RefCell<Vec<Observation>>>,
+        }
+
+        impl WidgetDowncast for ClickCountProbe {
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+        }
+
+        impl Widget for ClickCountProbe {
+            fn layout(
+                &mut self,
+                _cx: &mut LayoutContext,
+                _constraints: Constraints,
+                _children: &[NodeId],
+            ) -> LayoutResult {
+                LayoutResult::fit(Size::new(100.0, 50.0))
+            }
+
+            fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+            fn id(&self) -> WidgetInternalId {
+                self.id
+            }
+
+            fn focusable(&self) -> bool {
+                true
+            }
+
+            fn handle_event(
+                &mut self,
+                cx: &mut crate::core::widget::EventContext,
+                event: &Event,
+                phase: EventPhase,
+            ) -> bool {
+                let (kind, handled) = match event {
+                    Event::Pointer(pointer) => (Some(pointer.kind), false),
+                    Event::Key(_) => (None, true),
+                    _ => return false,
+                };
+                self.observations
+                    .borrow_mut()
+                    .push((phase, kind, cx.click_count()));
+                handled
+            }
+        }
+
+        let observations = Rc::new(RefCell::new(Vec::new()));
+        let probe = || {
+            Box::new(ClickCountProbe {
+                id: WidgetInternalId::new(),
+                observations: observations.clone(),
+            })
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(probe(), None, 0);
+        let target = tree.add_child(root, probe(), None, 0);
+        let target_id = tree.widget_id_for_node(target).unwrap();
+        {
+            let _guard = LayoutAuthorityGuard::enter();
+            tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 50.0));
+            tree.set_rect(target, RectF::new(100.0, 0.0, 100.0, 50.0));
+            crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+            crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
+        let mut route = |domain: &mut InteractionDomainState, event| {
+            router.route_input_event(
+                &mut tree,
+                event,
+                Some(root),
+                &mut text,
+                None,
+                domain,
+                &mut bindings,
+            );
+        };
+        let down = |pos, click_count| FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: web_time::Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count,
+        };
+        let up = |pos| FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: web_time::Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        };
+
+        let pos = Point::new(150.0, 10.0);
+        for (click_count, kind) in [(1, Down), (2, DoubleClick), (3, TripleClick), (1, Down)] {
+            route(&mut domain, down(pos, click_count));
+            let click_count = u32::from(click_count);
+            assert_eq!(
+                observations.take(),
+                [
+                    (EventPhase::Capture, Some(Down), 1),
+                    (EventPhase::Target, Some(kind), click_count),
+                    (EventPhase::Bubble, Some(kind), click_count),
+                ],
+            );
+            route(&mut domain, up(pos));
+            assert_eq!(
+                observations.take(),
+                [
+                    (EventPhase::Capture, Some(Up), 1),
+                    (EventPhase::Target, Some(Up), 1),
+                    (EventPhase::Bubble, Some(Up), 1),
+                ],
+            );
+        }
+
+        assert_eq!(domain.focus_manager.focused(), Some(target_id));
+        route(
+            &mut domain,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: web_time::Instant::now(),
+                key_code: KeyCode::Character('a'),
+                physical_key: PhysicalKeyCode::KeyA,
+                reservation: None,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+        );
+        assert_eq!(observations.take(), [(EventPhase::Target, None, 1)]);
+
+        domain
+            .pointer_capture_manager
+            .request_capture(PointerId::MOUSE, target_id)
+            .unwrap();
+        let outside = Point::new(300.0, 10.0);
+        route(&mut domain, down(outside, 2));
+        assert_eq!(
+            observations.take(),
+            [(EventPhase::Target, Some(DoubleClick), 2)]
+        );
+        route(&mut domain, up(outside));
+        assert_eq!(observations.take(), [(EventPhase::Target, Some(Up), 1)]);
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            None
+        );
+    }
 
     struct CaptureContextProbe {
         id: WidgetInternalId,

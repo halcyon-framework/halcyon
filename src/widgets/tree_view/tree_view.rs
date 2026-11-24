@@ -462,6 +462,10 @@ impl TreeView {
     /// per-frame hook (`Widget::update`) before the next layout. The funnel
     /// entry for event handlers and tests. Programmatic consumer mutation
     /// outside event routing may keep using the direct substrate API.
+    #[allow(
+        dead_code,
+        reason = "Retained typed entry to the existing deferred topology queue"
+    )]
     pub(crate) fn enqueue_topology_intent(&self, intent: TreeTopologyIntent) {
         self.core.borrow_mut().topology_intents.push(intent);
     }

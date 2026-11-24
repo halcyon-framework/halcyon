@@ -29,6 +29,7 @@ impl PreparedOccurrence {
 /// This immutable value becomes a continuation only after App execution evidence.
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedGroup {
+    #[allow(dead_code, reason = "Retained prepared-group identity attribution")]
     pub ticket: PresentationTicket,
     pub occurrences: Vec<PreparedOccurrence>,
     pub canonical_generations: Vec<SourceGenerationId>,

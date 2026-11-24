@@ -1942,7 +1942,7 @@ impl SceneBuilder {
     // SPEC-HAL-159: Explicit escape hatch for intentional scene-level text
     // ========================================================================
 
-    /// **DEBUG-ONLY ESCAPE HATCH — SPEC-HAL-159**
+    /// **DIAGNOSTIC ESCAPE HATCH — SPEC-HAL-159**
     ///
     /// Intentional scene-level text for probes, diagnostics, and live debugging.
     /// This API explicitly acknowledges layout bypass.
@@ -1958,11 +1958,11 @@ impl SceneBuilder {
     ///
     /// - UI text that users see as part of the application
     /// - Text that participates in layout
-    /// - Anything that should survive to release builds
+    /// - Anything intended for ordinary release builds
     ///
     /// This function is intentionally ugly (`_probe`) to discourage casual use.
-    /// Available in debug builds for renderer test demos.
-    #[cfg(debug_assertions)]
+    /// Available in debug builds and internal test binaries.
+    #[cfg(any(debug_assertions, test))]
     #[track_caller]
     pub fn push_text_probe(
         &mut self,

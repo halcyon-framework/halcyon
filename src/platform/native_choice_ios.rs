@@ -39,6 +39,7 @@ declare_class!(
     }
 
     unsafe impl NSObjectProtocol for HalcyonChoiceTarget {
+        #[allow(non_snake_case, reason = "Required objc2 Objective-C protocol method spelling")]
         #[method(respondsToSelector:)]
         fn respondsToSelector(&self, selector: Sel) -> bool {
             if selector == sel!(pickerView:attributedTitleForRow:forComponent:) {
@@ -51,9 +52,11 @@ declare_class!(
     }
 
     unsafe impl UIPickerViewDataSource for HalcyonChoiceTarget {
+        #[allow(non_snake_case, reason = "Required objc2 Objective-C protocol method spelling")]
         #[method(numberOfComponentsInPickerView:)]
         fn numberOfComponentsInPickerView(&self, _picker: &UIPickerView) -> isize { 1 }
 
+        #[allow(non_snake_case, reason = "Required objc2 Objective-C protocol method spelling")]
         #[method(pickerView:numberOfRowsInComponent:)]
         fn pickerView_numberOfRowsInComponent(&self, _picker: &UIPickerView, _component: isize) -> isize {
             self.ivars().request.picker_row_count() as isize
@@ -61,6 +64,7 @@ declare_class!(
     }
 
     unsafe impl UIPickerViewDelegate for HalcyonChoiceTarget {
+        #[allow(non_snake_case, reason = "Required objc2 Objective-C protocol method spelling")]
         #[method_id(pickerView:titleForRow:forComponent:)]
         fn pickerView_titleForRow_forComponent(
             &self, _picker: &UIPickerView, row: isize, _component: isize,
@@ -69,6 +73,7 @@ declare_class!(
             request.picker_row(row).map(|row| NSString::from_str(request.picker_row_title(row)))
         }
 
+        #[allow(non_snake_case, reason = "Required objc2 Objective-C protocol method spelling")]
         #[method_id(pickerView:attributedTitleForRow:forComponent:)]
         fn pickerView_attributedTitleForRow_forComponent(
             &self, _picker: &UIPickerView, row: isize, _component: isize,

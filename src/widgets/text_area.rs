@@ -462,26 +462,6 @@ impl TextArea {
         self
     }
 
-    fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
-        delegate::update_caret_blink(
-            self.focused,
-            &self.blink_last_ms,
-            &self.blink_caret_visible,
-            cx.frame_time_ms(),
-            blink_interval_ms,
-        );
-    }
-
-    fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
-        delegate::update_caret_blink(
-            self.focused,
-            &self.blink_last_ms,
-            &self.blink_caret_visible,
-            now_ms,
-            blink_interval_ms,
-        );
-    }
-
     /// Reset caret to visible on user activity.
     /// Called from event handlers (NOT paint phase) - no guard needed.
     fn reset_caret_blink_on_activity(&self, cx: &EventContext) {
@@ -1057,6 +1037,10 @@ impl TextArea {
     /// Get x_logical for selection start edge
     ///
     /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
+    #[allow(
+        dead_code,
+        reason = "Retained text geometry query used by the native inspection fixture"
+    )]
     fn x_for_byte(&self, byte_idx: usize) -> f32 {
         // K.INV1: Assert cache freshness in debug builds
         #[cfg(debug_assertions)]
@@ -1099,6 +1083,10 @@ impl TextArea {
     /// Get line_index for a byte position
     ///
     /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
+    #[allow(
+        dead_code,
+        reason = "Retained text geometry query used by the native inspection fixture"
+    )]
     fn line_for_byte(&self, byte_idx: usize) -> usize {
         // K.INV1: Assert cache freshness in debug builds
         #[cfg(debug_assertions)]
@@ -1139,6 +1127,10 @@ impl TextArea {
     }
 
     /// Get the x_logical of the end of a line (last cluster + advance)
+    #[allow(
+        dead_code,
+        reason = "Retained text geometry query used by the native inspection fixture"
+    )]
     fn line_end_x(&self, line_index: usize) -> f32 {
         let lines = self.state.layout_cache.lines();
         lines.get(line_index).map(|l| l.width).unwrap_or(0.0)

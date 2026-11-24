@@ -34,13 +34,14 @@ use crate::widgets::list_view::{ListView, RowId};
 use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
-    ValueState,
+    CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
+    Extent, UniverseMode, ValueState,
 };
 
 #[derive(Default)]
 struct DynamicSourceState {
     rows: Vec<RowId>,
+    values: HashMap<(RowId, ColumnId), CellValue>,
     pending_events: Vec<DataInvalidationEvent>,
 }
 
@@ -48,6 +49,17 @@ struct DynamicSourceState {
 struct DynamicSourceHandle(Rc<RefCell<DynamicSourceState>>);
 
 impl DynamicSourceHandle {
+    fn set_cell_value(&self, row: RowId, column: ColumnId, value: CellValue) {
+        let mut state = self.0.borrow_mut();
+        state.values.insert((row, column), value);
+        state
+            .pending_events
+            .push(DataInvalidationEvent::CellsInvalidated {
+                rows: vec![row],
+                columns: ColumnInvalidationScope::Specific(vec![column]),
+            });
+    }
+
     fn set_row_heights(&self, changes: Vec<(RowId, f32)>) {
         self.0
             .borrow_mut()
@@ -95,9 +107,16 @@ impl DataSource for DynamicSource {
         UniverseMode::Live
     }
 
-    fn read_cell(&self, row: RowId, _column: ColumnId) -> ValueState<CellValue> {
-        if self.shared.borrow().rows.contains(&row) {
-            ValueState::Ready(CellValue::String(format!("Row {}", row.raw())))
+    fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
+        let state = self.shared.borrow();
+        if state.rows.contains(&row) {
+            ValueState::Ready(
+                state
+                    .values
+                    .get(&(row, column))
+                    .cloned()
+                    .unwrap_or_else(|| CellValue::String(format!("Row {}", row.raw()))),
+            )
         } else {
             ValueState::Missing
         }
@@ -824,6 +843,261 @@ fn retained_listview_horizontal_scroll_repaints_linked_body_without_layout() {
         "the newly exposed far-column cell must be inside the repainted horizontal content clip: {:?}",
         text_clip_stacks
     );
+}
+
+#[test]
+fn retained_listview_lifted_cell_values_refresh_during_stationary_drag() {
+    use std::sync::Arc;
+
+    use crate::core::event::{
+        FusedInputEvent, InteractionDomains, PointerButtonsState, PointerDevice, WindowId,
+    };
+    use crate::core::event_router::EventRouter;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use web_time::Instant;
+
+    let (source, handle) = DynamicSource::new();
+    let row = RowId::new();
+    handle.replace_rows(vec![row, RowId::new()]);
+    let mut list_view = ListView::new(source);
+    let lifted = list_view.add_column("Lifted", 140.0);
+    let neighbor = list_view.add_column("Neighbor", 140.0);
+    handle.set_cell_value(row, lifted, CellValue::Float(10.0));
+    handle.set_cell_value(row, neighbor, CellValue::String("Neighbor before".into()));
+    let body_widget = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::fixed(144.0));
+    let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired()), None, 0);
+    let body = tree.add_child(scroll, Box::new(body_widget), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer), None, 1);
+    let owner = tree.widget_id_for_node(list).unwrap();
+    let body_owner = tree.widget_id_for_node(body).unwrap();
+
+    let constraints = Constraints::tight(Size::new(300.0, 144.0));
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    let icons = builtin_registry();
+    let mut frames = RetainedSceneTestHarness::new();
+    let mut domains = InteractionDomains::new();
+    let mut router = EventRouter::new();
+    let mut bindings = BindingRegistry::new();
+    let time = Instant::now();
+    macro_rules! frame {
+        () => {
+            frames.frame_with_appearance(
+                &mut tree,
+                root,
+                constraints,
+                &theme,
+                &mut text,
+                &icons,
+                &domains,
+                WindowId::PRIMARY,
+            )
+        };
+    }
+    macro_rules! route {
+        ($input:expr) => {
+            router.route_input_event(
+                &mut tree,
+                $input,
+                Some(root),
+                &mut text,
+                Some(frames.animation_context()),
+                domains.primary_state_mut(),
+                &mut bindings,
+            )
+        };
+    }
+
+    let refresh = |tree: &mut WidgetTree| {
+        let _guard = UpdateAuthorityGuard::enter();
+        tree.node_mut(list)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ListView<DynamicSource>>()
+            .unwrap()
+            .refresh_visible_cells();
+        tree.mark_paint_dirty(body);
+    };
+    let capture = |domains: &InteractionDomains| {
+        domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE)
+    };
+    let has_text = |nodes: &[SceneNode], expected: &str| {
+        let mut texts = Vec::new();
+        collect_texts(nodes, &mut texts);
+        texts.iter().any(|node| node.text == expected)
+    };
+    let geometry = |tree: &WidgetTree| {
+        let list_view = tree
+            .node(list)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ListView<DynamicSource>>()
+            .unwrap();
+        let rows: Vec<_> = list_view
+            .test_realized_row_projections()
+            .into_iter()
+            .map(|row| (row.row_id, row.row_index, row.y_offset, row.height))
+            .collect();
+        let rects = [list, scroll, body].map(|node| tree.get_absolute_paint_rect(node).unwrap());
+        (list_view.test_column_probe_entries(), rows, rects)
+    };
+
+    frame!();
+    let list_rect = tree.get_absolute_paint_rect(list).unwrap();
+    let header_y = (list_rect.y + tree.get_absolute_paint_rect(scroll).unwrap().y) * 0.5;
+    let start = Point::new(list_rect.x + 65.0, header_y);
+    let held = Point::new(start.x - 12.0, start.y);
+    let down = || FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
+        time,
+        pos: start,
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    let drag_move = || FusedInputEvent::PointerMove {
+        window_id: WindowId::PRIMARY,
+        time,
+        pos: held,
+        delta: (-12.0, 0.0),
+        device: PointerDevice::Mouse,
+        buttons: PointerButtonsState {
+            primary: true,
+            ..PointerButtonsState::default()
+        },
+    };
+    route!(down());
+    assert_eq!(capture(&domains), Some(owner));
+    route!(drag_move());
+    frame!();
+    frames.advance_transition_time(1.0);
+    frame!();
+    let original = frames.overlay_fragment(owner).unwrap();
+    assert!(has_text(&original, "10.00"));
+    let original_body = frames.local_fragment(body_owner).unwrap();
+    assert!(!has_text(&original_body, "10.00"));
+    assert!(has_text(&original_body, "Neighbor before"));
+    frame!();
+    assert!(Arc::ptr_eq(
+        &original,
+        &frames.overlay_fragment(owner).unwrap()
+    ));
+    let epoch = current_layout_epoch();
+    let original_geometry = geometry(&tree);
+
+    handle.set_cell_value(row, lifted, CellValue::Float(20.0));
+    handle.set_cell_value(row, neighbor, CellValue::String("Neighbor after".into()));
+    refresh(&mut tree);
+    refresh(&mut tree);
+    assert!(!tree.node(list).unwrap().dirty_paint);
+    assert!(frame!().visual_changed);
+    let refreshed = frames.overlay_fragment(owner).unwrap();
+    assert!(!Arc::ptr_eq(&original, &refreshed));
+    assert!(!has_text(&refreshed, "10.00"));
+    assert!(has_text(&refreshed, "20.00"));
+    let refreshed_body = frames.local_fragment(body_owner).unwrap();
+    assert!(!has_text(&refreshed_body, "Neighbor before"));
+    assert!(has_text(&refreshed_body, "Neighbor after"));
+    assert!(!has_text(&refreshed_body, "20.00"));
+    assert_eq!(capture(&domains), Some(owner));
+    assert_eq!(geometry(&tree), original_geometry);
+    assert_eq!(current_layout_epoch(), epoch);
+
+    handle.set_cell_value(row, neighbor, CellValue::String("Neighbor only".into()));
+    refresh(&mut tree);
+    frame!();
+    assert!(has_text(
+        &frames.local_fragment(body_owner).unwrap(),
+        "Neighbor only"
+    ));
+    assert!(Arc::ptr_eq(
+        &refreshed,
+        &frames.overlay_fragment(owner).unwrap()
+    ));
+
+    // A different typed value that still paints as "20.00" leaves the overlay clean.
+    handle.set_cell_value(row, lifted, CellValue::Float(20.001));
+    refresh(&mut tree);
+    frame!();
+    assert!(Arc::ptr_eq(
+        &refreshed,
+        &frames.overlay_fragment(owner).unwrap()
+    ));
+    refresh(&mut tree);
+    frame!();
+    assert!(Arc::ptr_eq(
+        &refreshed,
+        &frames.overlay_fragment(owner).unwrap()
+    ));
+    assert_eq!(capture(&domains), Some(owner));
+    assert_eq!(geometry(&tree), original_geometry);
+    assert_eq!(current_layout_epoch(), epoch);
+
+    // Leave a refresh pending across each real drag termination path.
+    for cancel in [false, true] {
+        if cancel {
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            route!(down());
+            route!(drag_move());
+            frame!();
+            assert_eq!(capture(&domains), Some(owner));
+        }
+        let terminal_value = if cancel {
+            "Cancel value"
+        } else {
+            "Release value"
+        };
+        handle.set_cell_value(row, lifted, CellValue::String(terminal_value.into()));
+        refresh(&mut tree);
+        if cancel {
+            router.clear_focus(&mut tree, domains.primary_state_mut());
+        } else {
+            route!(FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time,
+                pos: held,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            });
+        }
+        assert_eq!(capture(&domains), None);
+        frame!();
+        frames.advance_transition_time(if cancel { 3.0 } else { 2.0 });
+        frame!();
+        let idle = frames.overlay_fragment(owner).unwrap();
+        assert!(!has_text(&idle, terminal_value));
+        assert!(has_text(
+            &frames.local_fragment(body_owner).unwrap(),
+            terminal_value
+        ));
+
+        handle.set_cell_value(row, lifted, CellValue::String("Inactive update".into()));
+        refresh(&mut tree);
+        frame!();
+        assert!(has_text(
+            &frames.local_fragment(body_owner).unwrap(),
+            "Inactive update"
+        ));
+        assert!(Arc::ptr_eq(&idle, &frames.overlay_fragment(owner).unwrap()));
+    }
 }
 
 #[test]

@@ -50,6 +50,13 @@ pub(crate) struct ChoiceRequest {
     #[cfg(any(target_arch = "wasm32", test))]
     pub projected: ChoiceTarget,
     pub items: Vec<(OptionId, String)>,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(
+            dead_code,
+            reason = "HAL-401 grouped snapshot; Web SELECT already projects ChoiceOptions at the qualified revision"
+        )
+    )]
     pub groups: Option<Arc<ChoiceGroups>>,
     pub selected: Option<OptionId>,
 }
@@ -188,6 +195,7 @@ impl EventRouter {
         let Some(options) = choice_options(tree, &pending.mount) else {
             return false;
         };
+        #[cfg(any(target_arch = "wasm32", test))]
         let projected = ChoiceTarget {
             mount: pending.mount.clone(),
             revision: options.revision,

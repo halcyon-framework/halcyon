@@ -1508,11 +1508,7 @@ impl Widget for TreeViewBody {
         }
     }
 
-    /// INV-RESIZE-ARM-FORWARDING: Report separator X positions to ScrollArea
-    /// so it can geometry-gate PointerDown bubbling for resize arming.
-    ///
-    /// Positions are in content-local coordinates (all scrollable in TreeView).
-    /// Called by app.rs Phase 5 (separator_hit_bands sync).
+    /// Take the pending vertical scroll request.
     fn take_requested_scroll_y(&mut self) -> Option<f32> {
         self.core.borrow_mut().requested_scroll_y.take()
     }
@@ -1546,6 +1542,8 @@ impl Widget for TreeViewBody {
         self.core.borrow_mut().activation_press = None;
     }
 
+    /// Return separator centerlines in content coordinates for the retained
+    /// ScrollArea geometry projection. This does not authorize resize routing.
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
         let core = self.core.borrow();
         let hts = core.cms.hts();

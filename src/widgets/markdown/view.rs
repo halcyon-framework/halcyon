@@ -1610,7 +1610,7 @@ mod tests {
     fn engine() -> crate::platform::font_manager_text_engine::FontManagerTextEngine {
         let mut fonts = crate::platform::font_manager::FontManager::new();
         let mut first = None;
-        for asset in crate::tests::markdown_view::fonts() {
+        for asset in crate::tests::_support::markdown_fonts() {
             let id = fonts.register_font_asset(asset).unwrap();
             first.get_or_insert(id);
         }

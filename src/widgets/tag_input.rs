@@ -739,20 +739,6 @@ impl TagInput {
         true
     }
 
-    fn commit(&mut self) {
-        if self.working_set != self.committed_set {
-            self.committed_set = self.working_set.clone();
-            self.committed_order = self.working_order.clone();
-            self.fire_on_change();
-        }
-    }
-
-    fn revert(&mut self) {
-        self.inline_layout_dirty = true;
-        self.working_set = self.committed_set.clone();
-        self.working_order = self.committed_order.clone();
-    }
-
     fn remove_chip(&mut self, entry: &TagEntry) {
         self.committed_set.remove(entry);
         self.committed_order.retain(|x| x != entry);
@@ -788,13 +774,6 @@ impl TagInput {
     fn close_popup_commit(&mut self) {
         self.inline_layout_dirty = true;
         // Toggle/create already committed immediately — nothing extra to commit
-        self.popup_open = false;
-        self.set_ghost_completion(None);
-    }
-
-    fn close_popup_revert(&mut self) {
-        self.inline_layout_dirty = true;
-        // Toggle/create already committed immediately — nothing to revert
         self.popup_open = false;
         self.set_ghost_completion(None);
     }

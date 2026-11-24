@@ -22,6 +22,9 @@ discussions may be closed, and harassment or repeated disruption may result
 in restrictions on participation. These rules apply equally to everyone.
 See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for the conduct policy.
 
+For the project's approach to technical questions and responses, see
+[How are technical questions addressed?](docs/guide/faq.md#how-are-technical-questions-addressed).
+
 ## Development
 
 The original project's architecture, specifications, implementation, and

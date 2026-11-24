@@ -1646,8 +1646,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
     /// Return separator X positions in content-space coordinates.
     ///
-    /// Used by ScrollArea for INV-RESIZE-ARM-FORWARDING: scoped PointerDown bubbling.
-    /// ScrollArea adds its own content offset (root_inset) to convert to ScrollArea-local.
+    /// Post-layout sync copies these centerlines into ScrollArea's compatibility cache.
+    /// ListView uses its current separator geometry for resize admission.
     ///
     /// Domain-aware: pinned separators are at fixed viewport positions, which in
     /// content-space shift with scroll_x. Scrollable separators are at fixed

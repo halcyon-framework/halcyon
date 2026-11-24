@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
-use winit::event::{Event, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, Event, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::platform::web::{EventLoopExtWebSys, WindowExtWebSys};
 use winit::window::WindowId;
@@ -131,6 +131,49 @@ pub(crate) fn read_paste_text(
     output.finish()
 }
 
+struct BrowserEventHandler<F>(F);
+
+impl<F> winit::application::ApplicationHandler<()> for BrowserEventHandler<F>
+where
+    F: FnMut(Event<()>, &ActiveEventLoop),
+{
+    fn new_events(&mut self, active: &ActiveEventLoop, cause: StartCause) {
+        (self.0)(Event::NewEvents(cause), active);
+    }
+
+    fn window_event(&mut self, active: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+        (self.0)(Event::WindowEvent { window_id, event }, active);
+    }
+
+    fn device_event(&mut self, active: &ActiveEventLoop, device_id: DeviceId, event: DeviceEvent) {
+        (self.0)(Event::DeviceEvent { device_id, event }, active);
+    }
+
+    fn user_event(&mut self, active: &ActiveEventLoop, event: ()) {
+        (self.0)(Event::UserEvent(event), active);
+    }
+
+    fn suspended(&mut self, active: &ActiveEventLoop) {
+        (self.0)(Event::Suspended, active);
+    }
+
+    fn resumed(&mut self, active: &ActiveEventLoop) {
+        (self.0)(Event::Resumed, active);
+    }
+
+    fn about_to_wait(&mut self, active: &ActiveEventLoop) {
+        (self.0)(Event::AboutToWait, active);
+    }
+
+    fn exiting(&mut self, active: &ActiveEventLoop) {
+        (self.0)(Event::LoopExiting, active);
+    }
+
+    fn memory_warning(&mut self, active: &ActiveEventLoop) {
+        (self.0)(Event::MemoryWarning, active);
+    }
+}
+
 /// The bootstrap owns no UI tree. It transfers one complete runtime callback
 /// after the host has supplied a real nonempty primary-window size.
 pub(crate) struct BrowserAppLoop {
@@ -151,7 +194,7 @@ impl BrowserAppLoop {
         let promise = js_sys::Promise::new(&mut |resolve, _reject| {
             resolve_size = Some(resolve);
         });
-        event_loop.spawn(move |event, active| {
+        event_loop.spawn_app(BrowserEventHandler(move |event, active: &ActiveEventLoop| {
             let mut target = target.borrow_mut();
             if let Some(handler) = target.as_mut() {
                 let text = dispatch_text.borrow();
@@ -174,7 +217,7 @@ impl BrowserAppLoop {
                         .expect("internal browser size promise must resolve");
                 }
             }
-        });
+        }));
         Self {
             handler,
             text,

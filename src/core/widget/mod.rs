@@ -459,16 +459,11 @@ impl<'a> LayoutContext<'a> {
         }
         let size = result.size;
 
-        // SPEC-HAL-026 §8 DIAGNOSE: identify nodes that leave children dirty.
-        // Dedupes by (parent_node, leftover_child) — each unique pair logs
-        // once for the process lifetime. Parent type comes from the local
-        // `widget` variable (real widget, taken from tree); child types come
-        // from the tree (children have not been take_widget'd at this point).
-        // DELIBERATE TRIPWIRE — do not strip in diagnostic sweeps. This is the
-        // sole detector of the SPEC-HAL-026 §8 leftover-children gap; it is
-        // debug-only and deduped (not a per-frame flood).
+        // Detect leftover dirty children after parent layout (SPEC-HAL-026 §8).
+        // With DEBUG tracing enabled, report each parent/child pair once.
+        // The parent is temporarily out of the tree, so take its type from `widget`.
         #[cfg(debug_assertions)]
-        {
+        if tracing::enabled!(tracing::Level::DEBUG) {
             use std::collections::HashSet;
             use std::sync::{Mutex, OnceLock};
             type Pair = (
@@ -502,7 +497,7 @@ impl<'a> LayoutContext<'a> {
 
             if !new_leftover.is_empty() {
                 let parent_type = widget.debug_type_name();
-                eprintln!(
+                tracing::debug!(
                     "[LC-LEFTOVER] parent={:?} parent_type={} leftover={:?}",
                     child_id, parent_type, new_leftover
                 );
@@ -534,7 +529,7 @@ impl<'a> LayoutContext<'a> {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, test))]
             {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
@@ -688,7 +683,7 @@ impl<'a> LayoutContext<'a> {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, test))]
             {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
@@ -775,7 +770,7 @@ impl<'a> LayoutContext<'a> {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, test))]
             {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
@@ -855,7 +850,7 @@ impl<'a> LayoutContext<'a> {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, test))]
             {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
@@ -1928,19 +1923,8 @@ pub struct EventContext<'a> {
     /// None for events not routed through route_input_event (focus/blur callbacks).
     text_engine: Option<&'a mut dyn TextEngine>,
 
-    // SPEC-HAL-033 Phase 2: Fused event fields (internal, not exposed to widgets yet)
-    /// Global cursor/pointer position
-    fused_global_pos: Option<crate::core::math::Point>,
-    /// Local position relative to widget bounds
-    fused_local_pos: Option<crate::core::math::Point>,
-    /// Pointer movement delta
-    fused_delta: Option<(f32, f32)>,
-    /// Click count for multi-click detection
+    /// Click count projected from the delivered pointer kind.
     fused_click_count: Option<u32>,
-    /// Current pointer button states
-    fused_buttons: Option<crate::core::event::PointerButtonsState>,
-    /// Current keyboard modifiers
-    fused_modifiers: Option<crate::core::event::Modifiers>,
 
     /// SPEC-HAL-128 Stage 3: Pending gesture commit request.
     /// INV-GA5: Commit only happens when explicitly requested.
@@ -2029,13 +2013,7 @@ impl<'a> EventContext<'a> {
             frame_time_ms,
             clipboard,
             text_engine,
-            // SPEC-HAL-033 Phase 2: Initialize fused fields
-            fused_global_pos: None,
-            fused_local_pos: None,
-            fused_delta: None,
             fused_click_count: None,
-            fused_buttons: None,
-            fused_modifiers: None,
             // SPEC-HAL-128 Stage 3: No commit request initially
             pending_gesture_commit: false,
             // SPEC-HAL-021 Stage 2.5: Optional animation capability
@@ -2055,74 +2033,6 @@ impl<'a> EventContext<'a> {
             // SPEC-HAL-268: Double-tap Ctrl state
             ctrl_double_tap_active,
             keyboard_mode,
-            focus_entry_direction: None,
-            composite_request: None,
-            composite_authority: None,
-            composite_origin: None,
-            composite_host_capture: false,
-            composite_local_position: None,
-        }
-    }
-
-    /// SPEC-HAL-033 Phase 2: Create EventContext with fused event data populated
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn with_fused_data(
-        widget_id: TreeWidgetId,
-        tree: *mut WidgetTree,
-        frame_time_ms: u64,
-        clipboard: *mut crate::platform::clipboard::Clipboard,
-        text_engine: Option<&'a mut dyn TextEngine>,
-        animation: Option<crate::core::animation::AnimationContext<'a>>,
-        has_pointer_capture: bool,
-        global_pos: Option<crate::core::math::Point>,
-        local_pos: Option<crate::core::math::Point>,
-        delta: Option<(f32, f32)>,
-        click_count: Option<u32>,
-        buttons: Option<crate::core::event::PointerButtonsState>,
-        modifiers: Option<crate::core::event::Modifiers>,
-    ) -> Self {
-        Self {
-            availability_transition: false,
-            availability_owner: widget_id,
-            widget_id,
-            capture_requested: None,
-            capture_mode_requested: crate::core::event::CaptureMode::Hard,
-            focus_requested: false,
-            focus_redirect: None,
-            keyboard_capture_requested: false,
-            keyboard_capture_release_requested: false,
-            release_capture: false,
-            retire_descendant_pointer_capture: None,
-            tree,
-            _phantom: std::marker::PhantomData,
-            frame_time_ms,
-            clipboard,
-            text_engine,
-            fused_global_pos: global_pos,
-            fused_local_pos: local_pos,
-            fused_delta: delta,
-            fused_click_count: click_count,
-            fused_buttons: buttons,
-            fused_modifiers: modifiers,
-            // SPEC-HAL-128 Stage 3: No commit request initially
-            pending_gesture_commit: false,
-            // SPEC-HAL-021 Stage 2.5: Optional animation capability
-            animation,
-            // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
-            has_pointer_capture,
-            pointer_route_origin: crate::core::event::PointerRouteOrigin::Regular,
-            combo_popup_hit: None,
-            scrollbar_rail_point: None,
-            touch_gesture_press: None,
-            touch_scroll_motion: None,
-            kinetic_scroll_requested: false,
-            // Stage 42G: No continuous frames requested initially
-            request_continuous_frames: false,
-            // INV-CURSOR-EPHEMERAL: No cursor requested initially
-            cursor_requested: None,
-            // SPEC-HAL-268: Not propagated through fused path
-            ctrl_double_tap_active: false,
-            keyboard_mode: crate::core::event::KeyboardAuthorityMode::Navigation,
             focus_entry_direction: None,
             composite_request: None,
             composite_authority: None,
@@ -2522,9 +2432,23 @@ impl<'a> EventContext<'a> {
         std::mem::take(&mut self.pending_gesture_commit)
     }
 
-    /// Get click count from FusedInputEvent (1=single, 2=double, 3=triple, etc.)
+    /// Click count for the classified pointer kind delivered to this widget.
+    ///
+    /// Returns 1 for `Down`, 2 for `DoubleClick`, and 3 for `TripleClick`.
+    /// Other events and contexts return 1.
     pub fn click_count(&self) -> u32 {
         self.fused_click_count.unwrap_or(1)
+    }
+
+    pub(crate) fn set_routed_click_count(&mut self, kind: crate::core::event::PointerEventKind) {
+        use crate::core::event::PointerEventKind;
+
+        self.fused_click_count = match kind {
+            PointerEventKind::Down => Some(1),
+            PointerEventKind::DoubleClick => Some(2),
+            PointerEventKind::TripleClick => Some(3),
+            _ => None,
+        };
     }
 
     /// SPEC-HAL-101 Stage-4: Get frame time in milliseconds from EngineTicker.
@@ -3550,15 +3474,11 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
-    /// Return separator X positions for column resize hit-testing.
+    /// Return a read-only projection of separator centerlines in content coordinates.
     ///
-    /// Used by ScrollArea to filter PointerDown forwarding to only occur when
-    /// the pointer is near a column separator, preventing authority leaks.
-    ///
-    /// Returns None if no separators exist or the widget doesn't support this.
-    /// Returns Some(vec) with X coordinates of separator centerlines.
-    ///
-    /// INV-RESIZE-ARM-FORWARDING: ScrollArea uses this to scope PointerDown bubbling.
+    /// Post-layout synchronization copies `Some(centerlines)` into ScrollArea's
+    /// compatibility cache. `None` skips the cache update. ScrollArea's event
+    /// bubbling is independent of this projection.
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
         None
     }

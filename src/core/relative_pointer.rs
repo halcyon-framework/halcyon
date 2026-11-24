@@ -76,11 +76,13 @@ impl RelativePointerLeaseId {
 /// Owned lease-ID source. The future engine owner stores one instance per run.
 ///
 /// This deliberately has no global or singleton backing.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug)]
 pub(crate) struct RelativePointerLeaseIdAllocator {
     next: Option<NonZeroU64>,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl RelativePointerLeaseIdAllocator {
     pub(crate) fn new() -> Self {
         Self {
@@ -95,6 +97,7 @@ impl RelativePointerLeaseIdAllocator {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl Default for RelativePointerLeaseIdAllocator {
     fn default() -> Self {
         Self::new()

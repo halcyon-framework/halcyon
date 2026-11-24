@@ -3008,6 +3008,10 @@ impl PreparedMaterialScene3D {
             ],
         })
     }
+    #[allow(
+        dead_code,
+        reason = "Retained exact prepared material scene source identity query"
+    )]
     pub(crate) fn source(&self) -> &Arc<super::pbr::MaterialSceneSource3D> {
         &self.source
     }

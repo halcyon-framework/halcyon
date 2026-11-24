@@ -99,7 +99,13 @@ enum Kind {
     Quote,
     List(Option<u64>),
     Item,
-    CodeBlock(String),
+    CodeBlock(
+        #[allow(
+            dead_code,
+            reason = "Retained inert code-fence metadata; HAL-390 does not enable syntax highlighting"
+        )]
+        String,
+    ),
     HtmlBlock,
     Table(Vec<CellAlign>),
     Row(bool),
@@ -107,8 +113,30 @@ enum Kind {
     Emphasis,
     Strong,
     Strike,
-    Link { destination: String, title: String },
-    Image { destination: String, title: String },
+    Link {
+        #[allow(
+            dead_code,
+            reason = "Retained inert parser metadata under HAL-390 14.3"
+        )]
+        destination: String,
+        #[allow(
+            dead_code,
+            reason = "Retained inert parser metadata under HAL-390 14.3"
+        )]
+        title: String,
+    },
+    Image {
+        #[allow(
+            dead_code,
+            reason = "Retained inert parser metadata under HAL-390 14.3"
+        )]
+        destination: String,
+        #[allow(
+            dead_code,
+            reason = "Retained inert parser metadata under HAL-390 14.3"
+        )]
+        title: String,
+    },
     Text(String),
     Code(String),
     Html,
@@ -124,11 +152,25 @@ struct Node {
 }
 enum Origin {
     Parser(Range<usize>),
-    Structural(usize),
+    Structural(
+        #[allow(dead_code, reason = "HAL-390 14.3 requires structural node provenance")] usize,
+    ),
 }
 struct Segment {
+    #[allow(
+        dead_code,
+        reason = "HAL-390 14.3 requires complete reading-to-source provenance"
+    )]
     reading: Range<usize>,
+    #[allow(
+        dead_code,
+        reason = "HAL-390 14.3 requires complete reading-to-source provenance"
+    )]
     origin: Origin,
+    #[allow(
+        dead_code,
+        reason = "HAL-390 14.3 requires complete reading-to-source provenance"
+    )]
     exact: bool,
 }
 

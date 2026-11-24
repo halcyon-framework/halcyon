@@ -147,35 +147,6 @@ impl CellWidgetState {
         self.version += 1;
     }
 
-    /// Clear policy dirty flag after capability re-evaluation.
-    ///
-    /// **Internal:** Use `consume_dirty(UpdatePhase::Policy)` from external code.
-    pub(crate) fn clear_policy(&mut self) {
-        self.dirty.remove(DirtyFlags::POLICY);
-    }
-
-    /// Clear geometry dirty flag after layout.
-    ///
-    /// **Internal:** Use `consume_dirty(UpdatePhase::Layout)` from external code.
-    pub(crate) fn clear_geometry(&mut self) {
-        self.dirty.remove(DirtyFlags::GEOMETRY);
-    }
-
-    /// Clear presentation dirty flag after repaint.
-    ///
-    /// **Internal:** Use `consume_dirty(UpdatePhase::Paint)` from external code.
-    pub(crate) fn clear_presentation(&mut self) {
-        self.dirty.remove(DirtyFlags::PRESENTATION);
-    }
-
-    /// Clear all dirty flags.
-    ///
-    /// **Internal:** Use `consume_dirty()` for each phase from external code.
-    pub(crate) fn clear_all_dirty(&mut self) {
-        self.dirty = DirtyFlags::empty();
-        self.version += 1;
-    }
-
     // =========================================================================
     // Authoritative Dirty Consumption (SPEC-HAL-189 §5 enforcement)
     // =========================================================================

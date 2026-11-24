@@ -20,6 +20,10 @@ pub struct RenderGraphTopology {
     /// Topologically sorted pass execution order.
     pub(crate) sorted_order: Vec<RenderPassNodeId>,
     /// All declared resource descriptors.
+    #[allow(
+        dead_code,
+        reason = "HAL-084 D.1 requires complete Build resource declarations"
+    )]
     pub(crate) resources: Vec<ResourceDescriptor>,
 }
 

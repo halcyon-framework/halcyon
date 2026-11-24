@@ -393,7 +393,7 @@ struct Binding {
     policy: m::MipSamplerSource3D,
     scale: f32,
     limits: m::NormalCpuLimits3D,
-    ticket: Arc<()>,
+    _ticket: Arc<()>,
     finish_started: AtomicBool,
 }
 
@@ -683,7 +683,7 @@ impl Context3D {
                 policy_dimension: self.limits().policy.max_texture_dimension_2d,
                 texture_bytes: self.limits().policy.max_texture_bytes,
             },
-            ticket,
+            _ticket: ticket,
             finish_started: AtomicBool::new(false),
         });
         // Only after the actual reservation do new HAL CPU strong captures exist.

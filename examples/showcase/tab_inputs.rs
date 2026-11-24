@@ -376,7 +376,7 @@ impl ShowcaseScreen {
             cx.tree,
             b1,
             Button::new(b1_label).on_click(|| {
-                println!("Stage clicked");
+                tracing::debug!("Stage clicked");
             })
         );
 
@@ -394,7 +394,7 @@ impl ShowcaseScreen {
             cx.tree,
             b2,
             Button::new(b2_label).on_click(|| {
-                println!("Apply clicked");
+                tracing::debug!("Apply clicked");
             })
         );
 
@@ -412,7 +412,7 @@ impl ShowcaseScreen {
             cx.tree,
             b3,
             Button::new(b3_label).on_click(|| {
-                println!("Rollback clicked");
+                tracing::debug!("Rollback clicked");
             })
         );
     }

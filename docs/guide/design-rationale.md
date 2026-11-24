@@ -40,6 +40,12 @@ initial requirements came from demanding desktop applications, including
 trading interfaces with frequently changing data, charts, large collections,
 complex layouts, and sustained user interaction.
 
+Another important consideration from the beginning was the development of
+applications that people use throughout their working day. Such applications
+place particular demands on responsiveness, interaction quality, visual
+clarity, ergonomics, and stable resource consumption over extended periods
+of continuous use.
+
 Such applications raise questions that go beyond drawing controls. How does
 an interface preserve selection when a list changes? How can rapidly arriving
 data be reflected without repeatedly rebuilding unaffected structure? How do
@@ -49,9 +55,46 @@ evolve independently?
 These requirements shaped Halcyon's emphasis on stable identity, retained
 structure, explicit state transitions, and GPU rendering.
 
-The framework is not intended exclusively for trading applications. The
-architectural problems are general: an editor, a monitoring tool, a management
-application, and a data-intensive workbench can all encounter them.
+From the outset, one of the benchmarks for Halcyon's maturity was whether
+it could eventually merit serious consideration for use in financial and
+trading applications, and even in medical applications. The significance of
+these domains lies in the level of correctness, reliability, and
+predictability they can demand, rather than in any restriction on the
+framework's intended audience.
+
+This is a long-term engineering aspiration, not a claim of present
+suitability for safety-critical applications or compliance with regulatory
+requirements. Such suitability must be established for each intended use.
+
+Halcyon is intended as a general-purpose UI framework. The underlying
+architectural challenges are common across many application domains, from
+editors and monitoring tools to management applications and complex
+data-intensive workbenches.
+
+Visual quality and expressiveness are design goals in their own right.
+The work already undertaken on 2D, 2.5D, and 3D rendering, physically
+based materials, lighting, shadows, reflections, and glass effects reflects
+the intention to support visually sophisticated applications alongside
+conventional user interfaces.
+
+This opens possibilities ranging from everyday consumer applications and
+creative tools to interactive visualizations and immersive graphical
+experiences. Games and game-related interfaces are not excluded from the
+longer-term direction, although game development has not yet been a
+dedicated area of development.
+
+Cross-platform development is an important part of this vision. The aim is
+to carry a common UI architecture across different presentation environments,
+rather than develop an independent framework for each platform. Native desktop
+applications have been the primary focus. Halcyon already runs in browsers
+through WebAssembly, and early experiments have also explored its use in
+mobile applications, including iOS. These platforms are at different stages
+of development and validation.
+
+Halcyon is designed with the future in mind. The goal is to take advantage
+of advances in graphics hardware, rendering techniques, and development
+tools, enabling new kinds of applications and visual experiences without
+compromising the framework's architectural foundations.
 
 Different UI frameworks make different choices about these problems. Halcyon
 represents a particular set of engineering priorities, not a judgment that
@@ -169,11 +212,26 @@ document for every change. It is to preserve the reasoning needed to evolve
 a system whose components interact in ways that are difficult to recover
 from code alone.
 
+The development approach also looks ahead to increasingly capable AI models.
+Explicit contracts, well-defined boundaries, and structured documentation
+provide reusable engineering knowledge that both human developers and AI
+agents can work with. As those tools improve, the intention is to make
+complex software easier to develop, extend, and verify without sacrificing
+architectural coherence.
+
+This is a direction for the engineering workflow and the developer
+experience, not a dependency on any particular AI model or a requirement to
+use AI when building or running an application. The documentation system
+explicitly accounts for AI-assisted development, while the maintainer
+remains responsible for architectural decisions and acceptance.
+
 A specification and an implementation are separate facts. A Draft records
-intent; an adopted contract establishes requirements within its scope;
-source and observed execution establish behavior. Neither the existence of a
-SPEC nor its level of detail establishes that the corresponding subsystem is
-complete.
+intent; an adopted contract establishes requirements within its scope.
+Source code shows what has been implemented. Tests are central to
+verification: they check behavior against the specified contracts and help
+prevent regressions. Direct observation of the running system provides
+further evidence. Neither the existence of a SPEC nor its level of detail
+establishes that the corresponding subsystem is complete.
 
 When documentation and implementation disagree, the discrepancy must remain
 visible until it is resolved. The implementation does not silently change
@@ -474,7 +532,9 @@ remain separate:
 
 | Subject | Authority and source | Implementation scope |
 | --- | --- | --- |
-| Design priorities and application origins | HAL-000, HAL-001; maintainer's development history | Design intent; not-applicable to historical rationale |
+| Design priorities and application origins | HAL-000, HAL-001; maintainer's development history and stated original goals, 2026-11-24 | Design intent; not-applicable to historical rationale |
+| Visual expressiveness, long-running applications, cross-platform direction, and future development | Maintainer's stated design goals, 2026-11-24; HAL-000 and Roadmap | Goals and observed development direction; no claim of complete platform parity, game-engine capability, or production qualification |
+| AI-assisted development and future model capabilities | Maintainer's stated development direction, 2026-11-24; HAL-309 §§1 and 9; FAQ | Engineering approach and aspiration; not a runtime AI requirement |
 | Retention, identity, phases, data ownership, GPU-first model, and sovereignty | Binding constitutional invariants, HAL-002; HAL-001 Foundational; HAL-354 Binding | Requirements explained; current full conformance not established here |
 | Widget composition | HAL-010 Draft, subject to HAL-002 | Intent explained, not adoption of Draft clauses |
 | Custom-render extension | HAL-295 Implemented / Closed; HAL-295A and HAL-266A Adopted / Binding, subject to their stated scope | Existing qualified extension contract; no new implementation or platform-parity claim |

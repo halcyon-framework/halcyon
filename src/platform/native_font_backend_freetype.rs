@@ -46,13 +46,6 @@ impl FreeTypeBackend {
         let lib = Library::init().ok()?;
         let face = lib.new_memory_face(font_data.to_vec(), 0).ok()?;
 
-        #[cfg(debug_assertions)]
-        eprintln!(
-            "[FREETYPE] font_id={} data_len={}",
-            font_id,
-            font_data.len()
-        );
-
         Some(Self {
             _lib: lib,
             face,

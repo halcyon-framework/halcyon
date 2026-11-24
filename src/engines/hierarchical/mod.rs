@@ -856,11 +856,13 @@ impl HierarchicalTabularSubstrate {
     }
 
     /// Access topology engine (mutable).
+    #[allow(dead_code, reason = "Retained internal topology-owner access")]
     pub(crate) fn topology_mut(&mut self) -> &mut HierarchicalRowTopology {
         &mut self.topology
     }
 
     /// Access geometry engine (immutable).
+    #[allow(dead_code, reason = "Retained immutable geometry-owner query")]
     pub(crate) fn geometry(&self) -> &ColumnGeometryEngine {
         &self.geometry
     }

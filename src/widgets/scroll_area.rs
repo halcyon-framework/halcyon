@@ -58,9 +58,7 @@ use crate::widgets::scrollbar::{
 
 const SCROLLBAR_FADE_SECS: f32 = 0.3;
 
-/// Separator hit zone half-width for PointerDown forwarding geometry filter.
-/// Duplicated from ListView to avoid coupling.
-/// INV-RESIZE-ARM-FORWARDING: Used to scope PointerDown bubbling to separator regions.
+/// Half-width of each retained separator band in content-space logical pixels.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
 /// SPEC-HAL-268: Proximity scroll state
@@ -308,15 +306,8 @@ pub struct ScrollArea {
     /// INV-ROOT-INSET-SCROLLABLE: Used to position child at (root_inset, root_inset).
     /// Clip origin is (0, 0), so the inset is visible at scroll=0 and scrolls away.
     content_offset: f32,
-    /// Cached separator X positions for geometry-gated PointerDown forwarding.
-    ///
-    /// INV-RESIZE-ARM-FORWARDING (HARDENED): PointerDown only bubbles to parent
-    /// if pointer X is within SEPARATOR_HIT_HALF_WIDTH of a cached separator position.
-    ///
-    /// Positions are in content-local coordinates. ScrollArea adds content_offset
-    /// when comparing against pointer position.
-    ///
-    /// Empty vec means no separators (no PointerDown forwarding for resize).
+    /// Retained separator centerlines relative to the content geometry origin.
+    /// Post-layout sync stores this compatibility geometry projection.
     cached_separator_bands: Vec<f32>,
 
     /// External freeze signal for horizontal scroll (e.g., during column resize).
@@ -1024,22 +1015,21 @@ impl ScrollArea {
         self.smooth.visual_offset().0
     }
 
-    /// Update cached separator hit bands from content widget.
+    /// Store the content widget's separator centerlines in the compatibility cache.
     ///
-    /// INV-RESIZE-ARM-FORWARDING (HARDENED): Called by post_layout_sync to
-    /// cache separator X positions from the content widget. PointerDown forwarding
-    /// uses these to filter by geometry.
-    ///
-    /// Positions are in content-local coordinates (ScrollArea adds content_offset
-    /// when comparing against pointer position).
+    /// Post-layout synchronization supplies these X coordinates in content space.
     pub fn set_separator_hit_bands(&mut self, bands: Vec<f32>) {
         self.cached_separator_bands = bands;
     }
 
-    /// Check if a pointer X coordinate is within a separator hit band.
+    /// Check whether a ScrollArea-local X falls within a cached separator band.
     ///
-    /// INV-RESIZE-ARM-FORWARDING: Returns true if X is within SEPARATOR_HIT_HALF_WIDTH
-    /// of any cached separator position.
+    /// The query subtracts the content offset and adds the visual horizontal
+    /// scroll offset to compare against the centerlines in content coordinates.
+    #[allow(
+        dead_code,
+        reason = "Retained legacy separator-band geometry query; not part of pointer routing"
+    )]
     fn is_in_separator_hit_band(&self, local_x: f32) -> bool {
         // Convert from ScrollArea-local to geometry-origin.
         // Bands are in geometry-origin space (body-local). Subtract content_offset
@@ -2590,64 +2580,20 @@ impl Widget for ScrollArea {
                     }
                 }
 
-                // =========================================================================
-                // Hover Forwarding to Parent (ListView column separator support)
-                //
-                // INV-HOVER-FORWARD-NO-CAPTURE: Hover forwarding MUST NOT occur while
-                //   pointer capture is active (scrollbar drag or child drag).
-                // INV-HOVER-FORWARD-NO-OWNERSHIP: Forwarding does not grant ScrollArea
-                //   or parent any interaction authority.
-                // INV-HOVER-FORWARD-MOVE-ONLY: Only PointerMove is forwarded. No
-                //   Down / Up / Wheel.
-                // INV-HOVER-FORWARD-VISUAL-ONLY: Forwarding exists solely for hover
-                //   affordances and cursor changes.
-                // INV-HOVER-FORWARD-STABLE: Child widgets receive hover first; parent
-                //   observes only during Bubble phase.
-                // =========================================================================
-
-                // =========================================================================
-                // Resize Arm Forwarding to Parent (ListView column separator support)
-                //
-                // INV-RESIZE-ARM-FORWARDING: ScrollArea MUST allow PointerDown to bubble
-                //   to the parent IFF:
-                //   - No pointer capture is active (!cx.has_pointer_capture())
-                //   - Primary mouse button only
-                //   - Pointer is over content (not scrollbar)
-                //   - Forwarding is for resize arming only
-                //
-                // Behavioral rules:
-                //   - Forward only during Bubble phase
-                //   - Do NOT capture pointer
-                //   - Do NOT mutate resize state
-                //   - Do NOT consume the event
-                //   - ScrollArea still processes scrollbar hits normally (those consume)
-                //
-                // INV-RESIZE-ARM-NO-OWNERSHIP: Forwarding does not grant ScrollArea
-                //   any interaction authority. Parent (ListView) owns resize arming.
-                // =========================================================================
-
-                // Bubble phase: allow events to bubble to parent for hover and resize arming.
-                // PointerMove bubbles for hover detection.
-                // PointerDown bubbles for resize arming ONLY if geometry conditions met.
+                // Scrollbar interactions are handled above. At this point ScrollArea
+                // leaves bubbled pointer events unconsumed. Ancestors decide hover and
+                // resize admission with their own geometry and existing capture, phase
+                // and button checks.
                 if phase == EventPhase::Bubble {
                     match pe.kind {
-                        // PointerMove: always allow bubble for hover detection.
+                        // Ancestors can inspect movement for hover.
                         PointerEventKind::Move => {
-                            return false; // Allow bubble
-                        }
-                        // PointerDown: geometry-gated forwarding for resize arming.
-                        // INV-RESIZE-ARM-FORWARDING (HARDENED):
-                        // - Only forward if no capture is active
-                        // - Only for primary button
-                        // - Only if pointer X is within a separator hit band
-                        PointerEventKind::Down => {
-                            // Allow PointerDown to bubble to parent (ListView) for
-                            // separator resize arming. Body already consumed the event
-                            // if it was a row selection click; only separator-zone
-                            // clicks reach here.
                             return false;
                         }
-                        // Other events in Bubble phase: allow bubble (default behavior).
+                        // Ancestors qualify presses for resize.
+                        PointerEventKind::Down => {
+                            return false;
+                        }
                         _ => {
                             return false;
                         }
@@ -3309,7 +3255,9 @@ impl ScrollArea {
         {
             return false;
         }
+        #[cfg(debug_assertions)]
         let viewport = self.state.viewport_extent; // For scroll math only (INV-VIEWPORT-CONTENT-ONLY)
+        #[cfg(debug_assertions)]
         let content = self.state.content_extent;
         // PM-002: Hit-test geometry MUST match painted geometry.
         // Scrollbar painted at visual_offset → hit-test at visual_offset.

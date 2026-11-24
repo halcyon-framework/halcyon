@@ -2962,7 +2962,7 @@ mod tests {
         let old = old.build();
         let old_keys = extract_scene_keys(&old);
         let mut cache = SceneCache::new();
-        let old_handle = cache.insert_with_handle(key, SceneNodeKind::RoundedRect);
+        let _old_handle = cache.insert_with_handle(key, SceneNodeKind::RoundedRect);
         let sibling_handle = cache.insert_with_handle(sibling, SceneNodeKind::Rect);
         let mut consumers = CacheConsumers::new();
         consumers.register(Box::new(BasicCacheConsumer::new()));
@@ -3011,7 +3011,7 @@ mod tests {
         assert_eq!(cache.dirty_count(), 0);
         assert!(cache.get_by_handle(sibling_handle).is_some());
         #[cfg(debug_assertions)]
-        assert!(std::panic::catch_unwind(|| cache.get_by_handle(old_handle)).is_err());
+        assert!(std::panic::catch_unwind(|| cache.get_by_handle(_old_handle)).is_err());
 
         let small = make_scene(RectF::new(0.0, 0.0, 20.0, 10.0));
         let (small_keys, unchanged) = compute_scene_diff_for_cache(Some(&keys), &small, &cache);

@@ -76,6 +76,7 @@ impl PartialEq for RendererPreparationIdentity {
 impl Eq for RendererPreparationIdentity {}
 
 impl RendererPreparationIdentity {
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn new(token: Arc<()>) -> Self {
         Self(Arc::new(PreparationState {
             token,
@@ -92,10 +93,12 @@ impl RendererPreparationIdentity {
         &self.0.token
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn add_scope(&self) {
         self.0.scopes.fetch_add(1, Ordering::AcqRel);
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn finish_scope(&self, out_of_memory: bool) {
         if out_of_memory {
             self.0.out_of_memory.store(true, Ordering::Release);

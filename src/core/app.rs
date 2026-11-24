@@ -153,7 +153,7 @@ mod shared_scene_key_allocator_tests;
 // Incremented at start of layout_tree(). Stamped on nodes in layout_node().
 // Asserted in paint_node() to catch paint-without-layout violations.
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 thread_local! {
     static LAYOUT_EPOCH: Cell<u64> = const { Cell::new(0) };
 }
@@ -318,14 +318,14 @@ fn layout_tree_call_enter() -> u32 {
 }
 
 /// DEBUG: Get current layout epoch for stamping/checking.
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 #[inline]
 pub fn current_layout_epoch() -> u64 {
     LAYOUT_EPOCH.with(|e| e.get())
 }
 
 /// DEBUG: Increment layout epoch at start of layout pass.
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, test))]
 #[inline]
 fn increment_layout_epoch() {
     LAYOUT_EPOCH.with(|e| e.set(e.get().wrapping_add(1)));
@@ -1404,13 +1404,9 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) -> PostLayoutScro
             }
         }
 
-        // Phase 5: Sync separator_hit_bands from content to ScrollArea.
-        //
-        // INV-RESIZE-ARM-FORWARDING (HARDENED): ScrollArea uses cached separator positions
-        // to filter PointerDown forwarding by geometry, preventing authority leaks.
-        //
-        // Query content widget's separator_hit_bands (via Widget trait method) and
-        // cache in ScrollArea. Positions are in content-local coordinates.
+        // Phase 5: Copy the content widget's separator centerlines into ScrollArea's
+        // compatibility cache in content coordinates. Ancestors own resize admission
+        // using their current geometry.
         let separator_bands: Option<Vec<f32>> = tree
             .node(content_id)
             .and_then(|node| node.widget.separator_hit_bands());
@@ -5208,7 +5204,7 @@ pub fn layout_tree(
     }
 
     // DEBUG: Increment layout epoch for paint-without-layout detection
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     increment_layout_epoch();
 
     // SPEC-HAL-026: the Phase-3 "force root dirty every frame" safety net was
@@ -5324,7 +5320,7 @@ fn layout_node(
         node.last_constraints = Some(constraints);
         node.dirty_layout = false;
         // DEBUG: Stamp layout epoch to prove this node was laid out this frame
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, test))]
         {
             node.layout_epoch = current_layout_epoch();
         }

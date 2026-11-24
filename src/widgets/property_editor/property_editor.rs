@@ -16,7 +16,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::event::{CursorIcon, Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
@@ -232,7 +232,6 @@ impl PropertyEditor {
                 tree_column_id: None,
                 value_column_ids: Vec::new(),
                 column_titles: HashMap::new(),
-                column_readonly: HashSet::new(),
 
                 // --- Property data ---
                 data_source: None,

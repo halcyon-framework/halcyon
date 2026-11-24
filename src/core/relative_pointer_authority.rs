@@ -5,14 +5,18 @@ use crate::core::event::{
     InteractionDomainId, PointerButton, PointerId, WindowId,
 };
 use crate::core::math::Point;
+#[cfg(any(target_os = "macos", test))]
 use crate::core::relative_pointer::{
-    CursorRestorePolicy, PointerMotionPolicy, RelativePointerAdmissionError,
-    RelativePointerIngressGate, RelativePointerLeaseBinding, RelativePointerLeaseId,
-    RelativePointerLeaseIdAllocator,
+    CursorRestorePolicy, PointerMotionPolicy, RelativePointerLeaseIdAllocator,
 };
+use crate::core::relative_pointer::{
+    RelativePointerAdmissionError, RelativePointerIngressGate, RelativePointerLeaseBinding,
+    RelativePointerLeaseId,
+};
+use crate::platform::relative_pointer::RelativePointerPlatformCleanupOutcome;
+#[cfg(any(target_os = "macos", test))]
 use crate::platform::relative_pointer::{
-    HiddenRelativePointerPlatformState, RelativePointerPlatform,
-    RelativePointerPlatformCleanupOutcome, RelativePointerPlatformMediator,
+    HiddenRelativePointerPlatformState, RelativePointerPlatform, RelativePointerPlatformMediator,
 };
 use crate::utils::id::TreeWidgetId;
 
@@ -26,16 +30,93 @@ pub(crate) struct RelativePointerHardCaptureFacts {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RelativePointerAdmissionFacts {
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub window_id: WindowId,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub interaction_domain_id: InteractionDomainId,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub pointer_id: PointerId,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub gesture_session_id: GestureSessionId,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub candidate: GestureCandidate,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub committed_candidate_id: Option<GestureCandidateId>,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub pointer_button: PointerButton,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub down_anchor: Option<Point>,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub focused_window_id: Option<WindowId>,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub owner_available: bool,
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        allow(
+            dead_code,
+            reason = "Shared HAL-362 admission fact; concrete lock backend currently installed only on macOS"
+        )
+    )]
     pub hard_capture: Option<RelativePointerHardCaptureFacts>,
 }
 
@@ -60,11 +141,13 @@ impl RelativePointerLeaseActivation {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 struct ActiveRelativePointerLease {
     activation: RelativePointerLeaseActivation,
     platform_state: HiddenRelativePointerPlatformState,
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) struct RelativePointerLeaseAuthority<P: RelativePointerPlatform> {
     window_id: WindowId,
     interaction_domain_id: InteractionDomainId,
@@ -97,6 +180,7 @@ pub(crate) trait RelativePointerLeaseControl {
     )>;
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
     pub(crate) fn new(
         window_id: WindowId,
@@ -268,6 +352,7 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl<P: RelativePointerPlatform> Drop for RelativePointerLeaseAuthority<P> {
     fn drop(&mut self) {
         if let Some(active) = self.active.take() {
@@ -279,6 +364,7 @@ impl<P: RelativePointerPlatform> Drop for RelativePointerLeaseAuthority<P> {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl<P: RelativePointerPlatform> RelativePointerLeaseControl for RelativePointerLeaseAuthority<P> {
     fn admit(
         &mut self,

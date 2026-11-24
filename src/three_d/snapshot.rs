@@ -87,6 +87,10 @@ pub struct DrawPacketDescriptor {
 /// Both alternatives retain their actual context-qualified resource leases.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MaterialPacketSource3D {
+    #[allow(
+        dead_code,
+        reason = "Retained legacy appearance packet bridge and existing test coverage"
+    )]
     LegacyAppearance(DrawPacketDescriptor),
     PbrMaterial {
         geometry: super::pbr::PbrGeometryHandle3D,
@@ -101,6 +105,7 @@ pub(crate) enum CommittedMaterialPacket3D {
         geometry: GeometryLease,
         appearance: AppearanceLease,
         raster: RasterMode,
+        #[allow(dead_code, reason = "Retained stable packet ordinal under HAL-355 8.3")]
         ordinal: u64,
     },
     PbrMaterial {

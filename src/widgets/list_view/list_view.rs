@@ -17,6 +17,7 @@
 // scroll transform applied exactly once by ScrollArea.
 // =============================================================================
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -30,7 +31,9 @@ use crate::core::paint::{LAYER_OVERLAY, LAYER_SCROLLBAR, RoundedCorners, ZIndex}
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::NodeId;
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::utils::id::WidgetInternalId;
@@ -225,6 +228,9 @@ pub struct ListView<S: DataSource> {
     /// Column drag-reorder state (Idle, Armed, or Active).
     drag_state: ColumnDragState,
 
+    /// A value refresh changed the active lifted column's visible presentation.
+    pending_drag_value_paint: bool,
+
     /// Header cell currently under the pointer.
     header_hovered_column: Option<ColumnId>,
 
@@ -276,6 +282,7 @@ impl<S: DataSource> ListView<S> {
             text_padding: 6.0, // Default; updated from theme in layout
             resize_state: ResizeState::Idle,
             drag_state: ColumnDragState::Idle,
+            pending_drag_value_paint: false,
             header_hovered_column: None,
             header_cell_visuals: RefCell::new(HashMap::new()),
             drag_slide_handles: RefCell::new(HashMap::new()),
@@ -313,6 +320,26 @@ impl<S: DataSource> ListView<S> {
     ) -> bool {
         core.combo_box_options.contains_key(&column_id)
             && matches!(cell_value, ValueState::Ready(CellValue::String(_)))
+    }
+
+    fn drag_cell_presentation<'a>(
+        core: &ListViewCore<S>,
+        column_id: ColumnId,
+        cell_value: &'a ValueState<CellValue>,
+    ) -> (bool, Cow<'a, str>) {
+        let use_combo_box_proxy = Self::cell_uses_combo_box_drag_proxy(core, column_id, cell_value);
+        let text = match cell_value {
+            ValueState::Ready(CellValue::String(text)) => Cow::Borrowed(text.as_str()),
+            ValueState::Ready(CellValue::Int(n)) => Cow::Owned(n.to_string()),
+            ValueState::Ready(CellValue::Float(f)) => Cow::Owned(format!("{f:.2}")),
+            ValueState::Ready(CellValue::Bool(b)) => Cow::Owned(b.to_string()),
+            ValueState::Ready(CellValue::Null) => Cow::Borrowed("\u{2014}"),
+            ValueState::Pending => Cow::Borrowed("..."),
+            ValueState::Missing => Cow::Borrowed(""),
+            ValueState::Denied { .. } => Cow::Borrowed("[denied]"),
+            ValueState::Error { .. } => Cow::Borrowed("[error]"),
+        };
+        (use_combo_box_proxy, text)
     }
 
     #[cfg(test)]
@@ -388,12 +415,53 @@ impl<S: DataSource> ListView<S> {
     pub fn refresh_visible_cells(&mut self) {
         let mut core = self.core.borrow_mut();
         core.sync_data_source();
-        if core.cms.hts().try_column_layout().is_none() {
-            return;
-        }
+        let lifted_column = {
+            let hts = core.cms.hts();
+            let Some(layout) = hts.try_column_layout() else {
+                return;
+            };
+            match self.drag_state {
+                ColumnDragState::Active { column_id, .. }
+                    if !self.pending_drag_value_paint
+                        && self.header_visible()
+                        && self.body_rect.height > 0.0
+                        && layout
+                            .header_slots()
+                            .any(|slot| slot.column_id == column_id) =>
+                {
+                    Some(column_id)
+                }
+                _ => None,
+            }
+        };
         let viewport_height = core.viewport_height;
         let visible = core.visible_rows_for_viewport(viewport_height);
+        let previous_lifted_values = lifted_column.map(|column_id| {
+            // The realized window can include overscan. Only the lifted cells
+            // overlapping the body viewport contribute visible paint.
+            let scroll_y = core.cms.hts().scroll_offset() as f32;
+            let viewport_bottom = scroll_y + self.body_rect.height;
+            let values: Vec<_> = core
+                .project_visible_rows(&visible)
+                .into_iter()
+                .filter(|row| {
+                    row.y_offset + row.height > scroll_y && row.y_offset < viewport_bottom
+                })
+                .map(|row| {
+                    let row_id = row.row_id.raw();
+                    (row_id, core.realized_cell_value_state(row_id, column_id))
+                })
+                .collect();
+            (column_id, values)
+        });
         core.realize_visible_cells(&visible);
+        if let Some((column_id, values)) = previous_lifted_values {
+            self.pending_drag_value_paint = values.into_iter().any(|(row_id, previous)| {
+                let current = core.realized_cell_value_state(row_id, column_id);
+                Self::drag_cell_presentation(&core, column_id, &previous)
+                    != Self::drag_cell_presentation(&core, column_id, &current)
+            });
+        }
     }
 
     /// Replace the cell painter.
@@ -1578,6 +1646,7 @@ impl<S: DataSource> ListView<S> {
     /// Clean up drag state, animation handles, and unfreeze scroll.
     fn finalize_drag(&mut self) {
         self.drag_state = ColumnDragState::Idle;
+        self.pending_drag_value_paint = false;
         self.drag_slide_handles.get_mut().clear();
         self.drag_slide_values.get_mut().clear();
         self.drag_slide_targets.clear();
@@ -2401,6 +2470,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         self.id
     }
 
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if std::mem::take(&mut self.pending_drag_value_paint) {
+            cx.invalidate_paint();
+        }
+    }
+
     fn needs_viewport_constraint(&self) -> bool {
         true
     }
@@ -2775,19 +2850,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     };
 
                     let cell_value = core.adapter.read_cell(row_projection.row_id, *column_id);
-                    let use_combo_box_proxy =
-                        Self::cell_uses_combo_box_drag_proxy(&core, *column_id, &cell_value);
-                    let text = match cell_value {
-                        ValueState::Ready(CellValue::String(s)) => s,
-                        ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
-                        ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
-                        ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
-                        ValueState::Ready(CellValue::Null) => "\u{2014}".to_string(),
-                        ValueState::Pending => "...".to_string(),
-                        ValueState::Missing => String::new(),
-                        ValueState::Denied { .. } => "[denied]".to_string(),
-                        ValueState::Error { .. } => "[error]".to_string(),
-                    };
+                    let (use_combo_box_proxy, text) =
+                        Self::drag_cell_presentation(&core, *column_id, &cell_value);
 
                     if use_combo_box_proxy {
                         let control_rect = RectF::new(

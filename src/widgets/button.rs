@@ -1444,7 +1444,6 @@ impl Widget for Button {
                     }
 
                     // SPEC-HAL-011: On PointerDown inside rect → Pressed + capture
-                    tracing::info!("Button {:?}: PointerDown at {:?}", self.id.0, pe.global_pos);
                     self.state = ButtonState::Pressed;
                     if let Some(button) = pe.button {
                         cx.capture_pointer(button);
@@ -1526,18 +1525,9 @@ impl Widget for Button {
                         && local_y <= self.layout_bounds.height;
 
                     let activation_eligible = self.pointer_activation.take();
-                    tracing::info!(
-                        "Button {:?}: PointerUp at local=({:.1}, {:.1}), inside={}, activation_eligible={}",
-                        self.id.0,
-                        local_x,
-                        local_y,
-                        inside,
-                        activation_eligible
-                    );
 
                     // Only a surviving primary press can activate on release.
                     if activation_eligible && inside {
-                        tracing::info!("Button {:?}: Firing click callback", self.id.0);
                         if let Some(callback) = &mut self.on_click {
                             callback();
                         }
@@ -1545,11 +1535,6 @@ impl Widget for Button {
                         if let Some((key, writer)) = &self.binding {
                             writer.set_bool(*key, true);
                         }
-                    } else {
-                        tracing::info!(
-                            "Button {:?}: Click cancelled (inactive press or outside release)",
-                            self.id.0
-                        );
                     }
 
                     // Always reset to Normal on Up
@@ -1610,7 +1595,6 @@ impl Widget for Button {
                 self.pending_pressed_animation = Some((anim, cx.has_animation()));
 
                 // SPEC-HAL-011: Fire on_click — matches mouse PointerUp inside.
-                tracing::info!("Button {:?}: keyboard release -> firing click", self.id.0);
                 if let Some(callback) = &mut self.on_click {
                     callback();
                 }
@@ -1726,7 +1710,6 @@ impl Widget for Button {
         if self.keyboard_pulse_active.get() {
             return;
         }
-        tracing::info!("Button {:?}: keyboard press-down", self.id.0);
         self.keyboard_pulse_active.set(true);
 
         // SPEC-HAL-021-A: Mirror mouse PointerDown press-in animation

@@ -718,27 +718,15 @@ enum InputBgState {
     Loading,
 }
 
-/// Origin of a search intent emission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SearchIntentOrigin {
-    /// Character input via Event::Text (typing, paste, IME).
-    TextInput,
-    /// Key action forwarded to TextField (backspace, delete, cursor movement).
-    KeyAction,
-}
-
 /// Internal search intent emitted when TextField content may have changed.
 ///
-/// Carries the current query and the origin of the change. This is a semantic
-/// signal — it does not contain results, matching logic, or policy.
+/// Carries the current query. This is a semantic signal — it does not contain
+/// results, matching logic, or policy.
 ///
 /// The projection provider or model preview consumes the verbatim query.
 struct SearchIntent {
     /// Current text in the TextField at the time of emission.
     query: String,
-    /// What triggered this intent.
-    #[allow(dead_code)]
-    origin: SearchIntentOrigin,
 }
 
 /// Internal projection snapshot consumed by ComboBox.
@@ -936,7 +924,6 @@ pub(crate) enum CompositeComboContinuation {
     Resolve { source: CommitSource },
     Commit { value: CommittedValue },
     Entry,
-    Observe,
     Retire,
 }
 
@@ -1325,7 +1312,6 @@ impl ComboBox {
                 if reply.handled && search {
                     self.handle_search_intent(SearchIntent {
                         query: self.text_field.text().to_owned(),
-                        origin: SearchIntentOrigin::KeyAction,
                     });
                     self.ensure_highlight_visible(cx);
                 }
@@ -1338,7 +1324,7 @@ impl ComboBox {
                 self.finish_commit(value, cx);
                 CompositeHostStep::Done { handled: true }
             }
-            CompositeComboContinuation::Entry | CompositeComboContinuation::Observe => {
+            CompositeComboContinuation::Entry => {
                 CompositeHostStep::Done { handled: true }
             }
             CompositeComboContinuation::Retire => unreachable!(),

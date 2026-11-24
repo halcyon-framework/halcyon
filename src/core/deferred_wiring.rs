@@ -34,19 +34,17 @@ pub(crate) struct Deferred<T> {
 }
 
 impl<T> Deferred<T> {
-    /// Create a new deferred value holder (empty, unsealed).
+    /// Compatibility alias for [`Self::new_unset`].
     pub fn new() -> Self {
+        Self::new_unset()
+    }
+
+    /// Canonical constructor for an unset, unsealed deferred value holder.
+    pub fn new_unset() -> Self {
         Self {
             value: None,
             sealed: false,
         }
-    }
-
-    /// Create a new deferred value holder (empty, unsealed).
-    ///
-    /// Alias for `new()` per SPEC-HAL-154 Section E API shape.
-    pub fn new_unset() -> Self {
-        Self::new()
     }
 
     /// Set the deferred value (single-assignment).
@@ -56,7 +54,7 @@ impl<T> Deferred<T> {
     /// - Panics if already set (SPEC-HAL-154: single-assignment).
     pub fn set(&mut self, v: T) {
         assert!(
-            !self.sealed,
+            !self.is_sealed(),
             "Deferred::set called after seal (SPEC-HAL-154: wiring phase violation)"
         );
         assert!(
@@ -90,7 +88,7 @@ impl<T> Deferred<T> {
     /// - Panics if already sealed (SPEC-HAL-154: double-seal).
     pub fn seal(&mut self) {
         assert!(
-            !self.sealed,
+            !self.is_sealed(),
             "Deferred::seal called twice (SPEC-HAL-154: double-seal violation)"
         );
         assert!(
@@ -210,15 +208,15 @@ pub(crate) fn enforce_deferred_wiring(dw: &mut dyn DeferredWiring) {
 /// structurally guaranteed by layout enforcement.
 #[inline]
 pub(crate) fn assert_sealed_for_phase(
-    widget: &dyn crate::core::widget::Widget,
-    phase: &'static str,
+    _widget: &dyn crate::core::widget::Widget,
+    _phase: &'static str,
 ) {
     #[cfg(debug_assertions)]
-    if let Some(dw) = widget.deferred_wiring() {
+    if let Some(dw) = _widget.deferred_wiring() {
         debug_assert!(
             dw.is_sealed(),
             "SPEC-HAL-154 VIOLATION: {} before seal. Widget has DeferredWiring but is not sealed.",
-            phase
+            _phase
         );
     }
 }

@@ -1,8 +1,11 @@
 # SPEC-HAL-177: Deferred Intent Queue Semantics for TabularSubstrate
 
-**Status:** Implemented / Closed
+**Status:** Implemented / Closed (historical; partially superseded by HAL-177A)
 **Scope:** TabularSubstrate intent infrastructure
 **Depends on:** SPEC-HAL-174 (Edit Authority)
+**Binding addendum:** [SPEC-HAL-177A](SPEC-HAL-177A-Deferred-Intent-Delivery-and-Single-Consumption.md)
+reconciles admission, execution authority and single consumption. Its
+superseding clauses govern over the historical rules and closure below.
 
 ---
 
