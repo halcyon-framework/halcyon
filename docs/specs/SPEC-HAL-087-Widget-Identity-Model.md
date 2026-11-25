@@ -146,7 +146,7 @@ pub fn verify_all_nodes_consistent(&self) {
 
 #### 4. Strict Mode
 ```bash
-HALCYON_STRICT_IDENTITY=1 cargo run --example flow_grid_stress_test
+HALCYON_STRICT_IDENTITY=1 cargo run --example flow_grid_megatest
 ```
 Any identity violation triggers immediate panic instead of just logging.
 

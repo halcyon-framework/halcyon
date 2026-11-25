@@ -35,7 +35,7 @@ Cargo dependencies obtained separately from their registries retain their
 own licensing terms. This document is not an exhaustive notice inventory
 for a compiled application or WebAssembly distribution.
 
-## pulldown-cmark-0.13.4
+## pulldown-cmark-0.13.6
 
 MIT license.
 

@@ -753,8 +753,7 @@ impl AppRoot {
     ///
     /// Note: Stage 7 introduces handle_fused_input_modal_first which wraps this.
     pub(super) fn reserves_key(&mut self, key: &crate::core::event::KeyEvent) -> bool {
-        (self.context.developer_shortcuts_enabled && key.key_code == crate::core::event::KeyCode::F12)
-            || self.shortcuts.contains_key(key)
+        self.shortcuts.contains_key(key)
             || self
                 .context
                 .registry
@@ -776,16 +775,6 @@ impl AppRoot {
             ..
         } = event
         {
-            // INV-354-OUTLINE-OWNER: F12 changes only this App's presentation.
-            // A full rebuild would discard the mounted tree for a paint-only change.
-            // The next eligible frame consumes this App's presentation snapshot.
-            if self.context.developer_shortcuts_enabled && *key_code == KeyCode::F12 {
-                let enabled = !self.context.debug_outlines_enabled();
-                self.context.set_debug_outlines_enabled(enabled);
-                eprintln!("[DEBUG] Widget outlines: {}", enabled);
-                return true;
-            }
-
             // 1. Global shortcuts get first crack
             let mut cx = ScreenContext {
                 composite_editors: None,

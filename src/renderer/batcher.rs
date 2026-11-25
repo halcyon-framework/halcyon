@@ -3214,6 +3214,54 @@ mod tests {
     }
 
     #[test]
+    fn scene_builder_preserves_shape_primitive_inputs() {
+        use crate::core::scene::SceneBuilder;
+
+        let mut builder = SceneBuilder::new();
+        let red = Color::from_srgb(1.0, 0.3, 0.3, 1.0);
+        let green = Color::from_srgb(0.3, 1.0, 0.3, 1.0);
+        let blue = Color::from_srgb(0.3, 0.3, 1.0, 1.0);
+        let circle_center = Point::new(100.0, 100.0);
+        let ellipse_center = Point::new(350.0, 100.0);
+        let ellipse_radii = Point::new(60.0, 30.0);
+        let start = Point::new(50.0, 200.0);
+        let end = Point::new(250.0, 250.0);
+        let points = vec![
+            Point::new(50.0, 350.0),
+            Point::new(100.0, 300.0),
+            Point::new(150.0, 380.0),
+            Point::new(200.0, 320.0),
+            Point::new(250.0, 400.0),
+        ];
+        builder.push_circle(circle_center, 50.0, red, 1, None);
+        builder.push_ellipse(ellipse_center, ellipse_radii, blue, 1, None);
+        builder.push_line(start, end, 3.0, green, 1, None);
+        builder.push_polyline(points.clone(), 2.0, blue, 1, None);
+        let scene = builder.build();
+        let [SceneNode::Circle(circle), SceneNode::Ellipse(ellipse), SceneNode::Line(line), SceneNode::Polyline(polyline)] =
+            scene.root.as_slice()
+        else {
+            panic!("expected one scene node for each shape, in authoring order");
+        };
+        assert_eq!(
+            (circle.center, circle.radius, circle.color, circle.z_index, circle.key),
+            (circle_center, 50.0, red, 1, None)
+        );
+        assert_eq!(
+            (ellipse.center, ellipse.radii, ellipse.color, ellipse.z_index, ellipse.key),
+            (ellipse_center, ellipse_radii, blue, 1, None)
+        );
+        assert_eq!(
+            (line.a, line.b, line.width, line.color, line.z_index, line.key),
+            (start, end, 3.0, green, 1, None)
+        );
+        assert_eq!(
+            (&polyline.points, polyline.width, polyline.color, polyline.z_index, polyline.key),
+            (&points, 2.0, blue, 1, None)
+        );
+    }
+
+    #[test]
     fn test_circle_ellipse_path_circle_routes_to_fill_pipeline() {
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);

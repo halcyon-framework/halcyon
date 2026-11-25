@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Dependency security maintenance** — Update the selected registry dependencies, including pulldown-cmark 0.13.6 and libz-sys 1.1.33, without changing the Markdown syntax profile or the selected renderer stack. The 2026-11-25 RustSec audit of the resolved source lockfile reports zero vulnerability findings and no suppressions. Four warnings remain: the restricted Glyphon use of lru 0.16.3 (RUSTSEC-2026-0253) and the maintenance-status notices for chrono, rustybuzz and ttf-parser. This is a dependency-audit result, not a general security guarantee.
+
+- **SDF Button resize continuity** - Renew current-attempt eligibility for an admitted size replacement when a superseded Compile retries with the same resource key. Preserve the original immutable generation and exact resource custody instead of leaving dependent output pending on stale evidence.
+
+- **Frosted Glass edge feathering** — Set a checked inward feather width with `try_with_edge_feather` to dissolve the glass body into its current backdrop while keeping foreground text sharp.
+
 - **Bundled Inter loading** — Use the existing embedded Inter provider for the legacy Web font loader and the real-shaper editing tests.
 
 - **Windows HiDPI Button material** — Keep Showcase's selected SdfV3 image material at fractional effective target scales, preserving exact 1x/2x profiles and V1/V2 limits. Headless GPU validation covers 125%, 150%, and 175%; physical Windows display verification remains open.

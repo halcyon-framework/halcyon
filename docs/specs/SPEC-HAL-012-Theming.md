@@ -869,3 +869,8 @@ This rule includes TextField, TextArea, selectable TextBlock and Label, existing
 **INV-012-LIGHTV3-SHADOW-REFINEMENT:** The existing private LightV3 reference profile uses shadow opacity 0.16 in place of 0.34. DarkV3 remains at 0.30. The existing one-pass shadow shape, logical offset (0.0, 1.1), sigma 1.3, directional weighting, finite tail, and the 1x/2x output and F/E mappings remain unchanged. The material face, perimeter, grain and independent hover/focus cues remain unchanged. The existing Pressed endpoint retains its 0.45 shadow multiplier and concave face response; its shadow therefore scales from the revised light base. Input ownership, endpoint selection, current admission and resource lifetime remain unchanged. The V3 fractional-scale admission is governed by the 2026-11-23 extension above.
 
 This correction neither changes the framework's Standard material default nor adds a public material/shadow API or a density/caption-specific recipe. Visual acceptance requires actual output at the relevant size, theme, scale and interaction state; implementation and passing tests alone do not establish that acceptance.
+
+
+## Adopted Frosted Glass Edge Feathering (2026-11-25)
+
+HAL-385 section 12 admits the checked per-instance immutable edge_feather_logical width through FrostedGlassAppearance::try_with_edge_feather and its read-only getter. Zero preserves all existing appearances. A positive width attenuates the complete backdrop-dependent glass body inward from its own SDF boundary without changing layout, hit testing, ordinary interaction or independently authored emission/Bloom. This is an authored material value in the existing PaintSink and retained execution path, not a new widget, global policy, opacity overlay or feature gate.

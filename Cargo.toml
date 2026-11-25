@@ -33,7 +33,7 @@ crossbeam-channel = "0.5"
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 web-time = "=1.1.0"
-pulldown-cmark = { version = "=0.13.4", default-features = false }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 
 [target.'cfg(all(not(target_os = "ios"), not(target_arch = "wasm32")))'.dependencies]
 arboard = "3.4"

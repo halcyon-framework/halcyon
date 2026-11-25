@@ -740,7 +740,7 @@ pub fn physical_binding_support(
         .or_else(|| match key.key_code {
             KeyCode::Escape => Some(KeyboardCaptureInterruptionReason::Escape),
             KeyCode::Tab => Some(KeyboardCaptureInterruptionReason::Tab),
-            KeyCode::F9 | KeyCode::F12 => Some(KeyboardCaptureInterruptionReason::AppConsumed),
+            KeyCode::F9 => Some(KeyboardCaptureInterruptionReason::AppConsumed),
             _ => KeyboardKeyReservation::from_observed_key(
                 key.key_code,
                 key.modifiers,

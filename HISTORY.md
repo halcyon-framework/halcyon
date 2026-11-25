@@ -1,3 +1,10 @@
+2026-11-24T14:08:35+02:00 | 9b0ffd03927680078eaf6bc08313df9970ea0515 | Prepare Halcyon beta: clean builds, retained drag updates, and documentation
+2026-11-24T10:37:22+02:00 | cfe541a4946be646e20a089a997354eba82ddcbf | chore: prepare Halcyon for public beta release
+2026-11-24T08:41:49+02:00 | 51beb5c3e5a1c86b3cc7b75e1c94cb4b4c9f6c71 | Add redistribution notices for vendored crates
+2026-11-24T08:20:20+02:00 | d2b9da7077f64f60494898ca5f6788d766642b26 | Remove private references from examples and tests
+2026-11-23T20:00:55+02:00 | 149582fc44b4858a461509b41921bf4f868b3943 | Fix HiDPI SDF buttons and SpinBox border seams
+2026-11-23T19:06:57+02:00 | 2c380f342bfd21846fb8994d11ce5c28564854b5 | Align Windows DX12 allocator and wgpu-hal API versions
+2026-11-23T13:26:47+02:00 | e66a4acd78216671a4afb2cf9142932398229b5a | Prepare private Halcyon cutoff for halcyon-framework/halcyon
 2026-11-23T12:51:05+02:00 | eb36eb86cf8636ded6f29d9880e8d35ba783ebbd | Preserve per-entry Web navigation projection
 2026-11-23T12:34:30+02:00 | 527d2d2c7b8967f75c09c5684ce57100e74c5de9 | Integrate browser history with App navigation
 2026-11-23T10:13:10+02:00 | dddbe6dfd454b6bce961ae345383f004c7f667ad | Complete trusted browser TextField cut

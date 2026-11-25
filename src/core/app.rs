@@ -7437,7 +7437,7 @@ fn paint_node(
     // widget opts out via `paints_own_focus_indicator() == true`.
     cx.paint_focus_indicator_for(widget_id, visual_rect);
 
-    // SPEC-HAL-093 v3: Debug widget outline overlay (toggled by F12).
+    // HAL-354 §10: Paint the App-owned widget outline overlay.
     if debug_outlines {
         let one_px = 1.0 / cx.scale_factor;
         let thick = 3.0 * one_px; // 3 physical pixels — visible in screenshots
@@ -9477,9 +9477,8 @@ impl AppConfig {
         self
     }
 
-    /// Set whether F9 exports a blueprint snapshot and F12 toggles widget outlines.
-    /// Both developer shortcuts are enabled by default.
-    /// When disabled, those keys follow the app's ordinary input routing.
+    /// Set whether F9 exports a blueprint snapshot. Enabled by default.
+    /// When disabled, F9 follows the app's ordinary input routing.
     pub fn with_developer_shortcuts_enabled(mut self, enabled: bool) -> Self {
         self.developer_shortcuts_enabled = enabled;
         self

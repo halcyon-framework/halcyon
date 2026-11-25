@@ -2640,6 +2640,7 @@ pub struct FrostedGlassAppearance {
     glass_optics: Option<GlassSurfaceOptics>,
     refraction_logical: f32,
     coverage_opacity: f32,
+    edge_feather_logical: f32,
     surface_emission: Option<SurfaceEmission>,
 }
 
@@ -2655,6 +2656,7 @@ pub enum FrostedGlassError {
     InvalidGeometry,
     UnsupportedPaintSink,
     UnsupportedBloomOpacity,
+    InvalidEdgeFeather,
 }
 impl std::fmt::Display for FrostedGlassError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2676,7 +2678,8 @@ impl FrostedGlassAppearance {
         }
         if !(0.0..=1.0).contains(&transmission) { return Err(FrostedGlassError::InvalidTransmission); }
         Ok(Self {sigma_logical,tint,transmission,micrograin:None,
-            glass_optics:None,refraction_logical:0.0,coverage_opacity:1.0,surface_emission:None})
+            glass_optics:None,refraction_logical:0.0,coverage_opacity:1.0,
+            edge_feather_logical:0.0,surface_emission:None})
     }
     pub const fn sigma_logical(&self)->f32 { self.sigma_logical }
     pub const fn tint(&self)->Color { self.tint }
@@ -2711,6 +2714,29 @@ impl FrostedGlassAppearance {
     pub const fn glass_optics(&self)->Option<&GlassSurfaceOptics> {self.glass_optics.as_ref()}
     pub const fn refraction_logical(&self)->f32 {self.refraction_logical}
     pub const fn coverage_opacity(&self)->f32 {self.coverage_opacity}
+    /// Set the inward body feather in logical pixels (HAL-385 §12).
+    /// Accepts finite widths from 0 to 32. Zero uses the unfeathered material.
+    pub fn try_with_edge_feather(
+        mut self,
+        edge_feather_logical: f32,
+    ) -> Result<Self, FrostedGlassError> {
+        if !edge_feather_logical.is_finite() {
+            return Err(FrostedGlassError::NonFiniteInput);
+        }
+        if !(0.0..=32.0).contains(&edge_feather_logical) {
+            return Err(FrostedGlassError::InvalidEdgeFeather);
+        }
+        self.edge_feather_logical = if edge_feather_logical == 0.0 {
+            0.0
+        } else {
+            edge_feather_logical
+        };
+        Ok(self)
+    }
+    /// The inward body feather width in logical pixels.
+    pub const fn edge_feather_logical(&self) -> f32 {
+        self.edge_feather_logical
+    }
     pub fn with_surface_emission(mut self, emission:Option<SurfaceEmission>)->Self {
         self.surface_emission=emission.filter(SurfaceEmission::is_effective); self
     }

@@ -18,6 +18,7 @@ pub(crate) struct Comparison {
     smoked: SurfaceAnalytic,
     reference: FrostedGlassAppearance,
     frost: FrostedGlassAppearance,
+    feathered: FrostedGlassAppearance,
     handle: Option<TransitionHandle>,
     started: bool,
     phase: f32,
@@ -70,16 +71,19 @@ impl Comparison {
             None,
         )
         .unwrap();
+        let frost = FrostedGlassAppearance::try_new(
+            7.0,
+            Color::from_linear(0.025, 0.05, 0.075, 0.35),
+            0.86,
+        )
+        .unwrap();
+        let feathered = frost.clone().try_with_edge_feather(8.0).unwrap();
         Self {
             id: WidgetInternalId::new(),
             smoked,
             reference: FrostedGlassAppearance::try_new(0.0, Color::TRANSPARENT, 1.0).unwrap(),
-            frost: FrostedGlassAppearance::try_new(
-                7.0,
-                Color::from_linear(0.025, 0.05, 0.075, 0.35),
-                0.86,
-            )
-            .unwrap(),
+            frost,
+            feathered,
             handle: None,
             started: false,
             phase: 0.0,
@@ -105,9 +109,12 @@ impl Comparison {
                 bevel_width: 1.75, bevel_slope: 0.94, roughness: 0.28,
                 normal_reflectance: 0.5, reflection_strength: 1.0, rim_strength: 0.0, rim_falloff: 1.5,
             }, lights, Color::WHITE, Color::WHITE,
-        ).expect("checked browser coating")
-            .with_bloom(Some(SurfaceBloom::try_new(8.0, 8.0, 1.0).expect("checked browser Bloom")));
-        self.frost = self.frost.try_with_optics(Some(optics), 0.0, 1.0)
+        ).expect("checked browser coating");
+        self.feathered = self.feathered.try_with_optics(Some(optics), 0.0, 1.0)
+            .expect("checked browser feathered coating");
+        // Compare the same coated body while retaining the original one Bloom source.
+        let bloom = SurfaceBloom::try_new(8.0, 8.0, 1.0).expect("checked browser Bloom");
+        self.frost = self.frost.try_with_optics(Some(optics.with_bloom(Some(bloom))), 0.0, 1.0)
             .expect("browser Frosted and Bloom uses positive opacity");
         self
     }
@@ -184,10 +191,13 @@ impl Widget for Comparison {
             22.0,
             60,
         );
-        let width = (r.width - 96.0) / 3.0;
-        for i in 0..3 {
+        // Reserve room for the existing panel insets and corner radii at narrow widths.
+        let min_face_width = 2.0 * (8.0 + 18.0);
+        let gap = ((r.width - 4.0 * min_face_width) / 5.0).floor().clamp(0.0, 24.0);
+        let width = (r.width - 5.0 * gap) / 4.0;
+        for i in 0..4 {
             let face = RectF::new(
-                r.x + 24.0 + i as f32 * (width + 24.0),
+                r.x + gap + i as f32 * (width + gap),
                 r.y + 124.0,
                 width,
                 r.height - 222.0,
@@ -236,7 +246,7 @@ impl Widget for Comparison {
                     .push_frosted_glass(
                         panel,
                         RoundedCorners::uniform(18.0),
-                        if i == 1 { &self.reference } else { &self.frost },
+                        [&self.reference, &self.frost, &self.feathered][i - 1],
                         10 + i as u32,
                         None,
                     )
@@ -270,6 +280,7 @@ impl Widget for Comparison {
                     "SMOKED / no blur",
                     "SIGMA ZERO / identity",
                     frosted_label,
+                    "FROSTED / 8 px feather",
                 ][i],
                 face.x,
                 face.y - 35.0,

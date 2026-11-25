@@ -26,6 +26,7 @@ pub(crate) struct FrostedGlassParams {
     pub reserved: [u32; 4],
     pub weights: [[f32; 4]; 49],
     pub filtered_domain: [u32; 4],
+    /// Opacity, refraction, inward edge feather, reserved (HAL-385 §12).
     pub surface_controls: [f32; 4],
     pub extensions: [u32; 4],
     pub glass_optics: GlassSurfaceOpticsParams,
@@ -169,7 +170,12 @@ pub(crate) fn occurrence(
     value.visible = visible;
     value.snapshot = snapshot;
     value.filtered_domain = filtered_domain;
-    value.surface_controls = [appearance.coverage_opacity(), appearance.refraction_logical(), 0.0, 0.0];
+    value.surface_controls = [
+        appearance.coverage_opacity(),
+        appearance.refraction_logical(),
+        appearance.edge_feather_logical(),
+        0.0,
+    ];
     if let Some(optics) = appearance.glass_optics() {
         value.extensions[0] = 1;
         value.glass_optics = GlassSurfaceOpticsParams::new(optics);

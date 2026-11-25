@@ -758,4 +758,57 @@ mod text_z_order_tests {
         assert_eq!(tree.widget_id_for_node(root), Some(owner));
         assert_eq!(tree.widget_id_for_node(child), Some(child_owner));
     }
+
+    #[test]
+    fn group_box_flow_grid_keeps_fixed_item_height_when_wrapping() {
+        use crate::core::event::{InteractionDomains, WindowId};
+        use crate::widgets::{button::Button, container::Container, flow_grid::FlowGrid, label::Label};
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(GroupBox::empty("Grid A")), None, 0);
+        let grid = tree.add_child(
+            root,
+            Box::new(FlowGrid::new(80.0).with_spacing(4.0)),
+            None,
+            0,
+        );
+        let mut items = Vec::new();
+        for index in 1..=6 {
+            let item = tree.add_child(grid, Box::new(Container::empty()), None, 0);
+            let button = tree.add_child(item, Box::new(Label::new("placeholder")), None, 0);
+            let label = tree.add_child(
+                button,
+                Box::new(Label::new(format!("A{index}")).with_size(11.0)),
+                None,
+                0,
+            );
+            tree.replace_widget_only(button, Box::new(Button::new(label).with_padding(6.0)));
+            tree.replace_widget_only(item, Box::new(Container::new(button, 0.0).with_height(32.0)));
+            items.push(item);
+        }
+
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let theme = Theme::dark();
+        let icons = IconRegistry::new(&[]);
+        let domains = InteractionDomains::new();
+        for (width, wraps) in [(600.0, false), (220.0, true)] {
+            harness.frame_with_appearance(
+                &mut tree,
+                root,
+                Constraints::loose(Size::new(width, 320.0)),
+                &theme,
+                &mut text,
+                &icons,
+                &domains,
+                WindowId::PRIMARY,
+            );
+            for &item in &items {
+                assert!((tree.get_rect(item).unwrap().height - 32.0).abs() <= 0.1);
+            }
+            let first = tree.get_rect(items[0]).unwrap();
+            let last = tree.get_rect(items[items.len() - 1]).unwrap();
+            assert_eq!(last.y > first.y, wraps, "grid width {width}");
+        }
+    }
 }

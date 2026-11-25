@@ -144,8 +144,24 @@ impl Window {
             }
         }
 
-        let scale_factor = winit_window.scale_factor() as f32;
+        Self::from_winit_window(winit_window, endpoint)
+    }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn create_hidden_on_active_loop(
+        active: &winit::event_loop::ActiveEventLoop,
+        title: &str,
+        width: u32,
+        height: u32,
+        fullscreen: bool,
+    ) -> Self {
+        let attributes = Self::creation_attributes(title, width, height, fullscreen, false);
+        let winit_window = active.create_window(attributes).unwrap();
+        Self::from_winit_window(winit_window, None)
+    }
+
+    fn from_winit_window(winit_window: WinitWindow, endpoint: Option<SignalEndpoint>) -> Self {
+        let scale_factor = winit_window.scale_factor() as f32;
         Self {
             winit_window,
             scale_factor,

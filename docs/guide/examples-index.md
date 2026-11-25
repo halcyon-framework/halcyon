@@ -11,24 +11,27 @@ governing-specs:
 
 # Examples Index
 
-## Current beginner entry points (2026-11-23)
+## Current beginner entry points (2026-11-25)
 
-The Halcyon `0.270.2-beta` source tree currently exposes **119 Cargo examples**. These four entry points were added or renamed after the July 2026 inventory documented below. Their native source paths and Cargo target discovery were checked; all four linked in the focused native build. No GUI/input acceptance is implied by that build.
+The Halcyon `0.270.3-beta` source tree exposes **109 Cargo examples**. The 2026-11-24 inventory recorded 119 targets before ten older examples were retired. The three introductory examples below were added after the July 2026 inventory. Their source paths and Cargo target discovery were checked, and all three linked in the focused native build.
 
 | Target | Purpose |
 | --- | --- |
 | [`hello_world`](../../examples/hello_world.rs) | Minimal ordinary `App`/`Screen`: greeting, Button, and application-owned counter reflected in a mounted Label |
 | [`listview_basic`](../../examples/listview_basic.rs) | Read-only three-column ListView with 12 stable rows and revision-qualified, bounded provider windows |
 | [`treeview_basic`](../../examples/treeview_basic.rs) | Nine-node project tree with one Name column, root expanded and standard TreeView interaction |
-| [`screen_navigation`](../../examples/screen_navigation/main.rs) | Renamed former `rfc018_demo`; retains its historical manual driver and known Layout/Escape defects, so **not** the recommended App starter |
 
-From the Halcyon source root, the first three are the ordinary introductory examples:
+Run these introductory examples from the Halcyon source root.
 
 ```sh
 cargo run --locked -p halcyon --example hello_world
 cargo run --locked -p halcyon --example listview_basic
 cargo run --locked -p halcyon --example treeview_basic
 ```
+
+See [Showcase](../../examples/showcase/README.md) for tab navigation and modal overlays.
+
+For same-surface Z order, run `cargo run --locked -p halcyon --example compositor_surface_order`. Its tests cover the two- and three-rectangle paint cases. [Source](../../examples/compositor_surface_order.rs)
 
 The detailed inventory below is a **historical snapshot**, pinned to 2026-07-24. Its counts and individual build failures must not be read as current diagnostics.
 

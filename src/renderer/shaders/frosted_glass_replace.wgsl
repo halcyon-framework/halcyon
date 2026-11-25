@@ -74,6 +74,9 @@ fn displaced_sample(physical:vec2<f32>)->vec4<f32> {
     let aa=max(fwidth(distance),0.5/material.optics.z);
     let m=(1.0-smoothstep(-aa,aa,distance))*ancestor_coverage(world);
     let coverage=1.0-smoothstep(-aa,aa,distance);
+    let feather=material.surface_controls.z;
+    // Outside a feathered body, preserve the snapshot exactly when emission is absent.
+    if feather>0.0 && distance>=0.0 && material.extensions.y==0u {return b;}
     var gradient=vec2(0.0);
     if length_vp>0.0 {gradient=sign(q)*vp/length_vp;}
     else if v.x>=v.y {gradient=vec2(sign(q.x),0.0);}
@@ -96,7 +99,7 @@ fn displaced_sample(physical:vec2<f32>)->vec4<f32> {
     let premul=vec4(tint*material.tint.a,material.tint.a);
     let g=material.optics.x*filtered+(1.0-material.optics.x)*premul;
     // Preserve the S1 operation order, including inert explicitly authored coatings.
-    if material.surface_controls.x==1.0 && material.surface_controls.y==0.0 && material.extensions.y==0u
+    if feather==0.0 && material.surface_controls.x==1.0 && material.surface_controls.y==0.0 && material.extensions.y==0u
         && (material.extensions.x==0u || !glass_optics_has_effect(material.glass_optics)) {
         return (1.0-m)*b+m*g;
     }
@@ -104,7 +107,8 @@ fn displaced_sample(physical:vec2<f32>)->vec4<f32> {
     if material.extensions.x!=0u {
         coated=glass_optics_color(g,material.glass_optics,material.film,(world-material.rect.xy)/material.rect.zw,distance,gradient);
     }
-    let body_weight=material.surface_controls.x*coverage;
+    var body_weight=material.surface_controls.x*coverage;
+    if feather>0.0 {body_weight*=smoothstep(0.0,feather,-distance);}
     let body=(1.0-body_weight)*b+body_weight*coated;
     var emission=vec4(0.0);
     if material.extensions.y!=0u {

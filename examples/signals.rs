@@ -62,11 +62,6 @@ impl SignalLabel {
         self.font_size = Some(size);
         self
     }
-
-    fn with_color(mut self, color: Color) -> Self {
-        self.color = Some(color);
-        self
-    }
 }
 
 impl WidgetDowncast for SignalLabel {

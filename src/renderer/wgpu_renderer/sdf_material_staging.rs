@@ -354,6 +354,7 @@ impl StagedMaterial {
         &mut self,
         renderer: &mut WgpuRenderer,
         current: &[SdfMaterialFrameInput],
+        eligible_keys: &[SdfMaterialKey],
         preparation: &Arc<()>,
     ) {
         // A new publication expires BOTH eligibility and its destination mapping.
@@ -372,7 +373,12 @@ impl StagedMaterial {
         }) else {
             return;
         };
-        if !self.requires_eligibility && self.input.key == input.key {
+        // A replacement admitted before a superseded Compile can still owe
+        // its first output. Certify its current attempt even when K repeats.
+        if !self.requires_eligibility
+            && self.input.key == input.key
+            && !SdfMaterialStaging::current_eligible_key(input, eligible_keys)
+        {
             return;
         }
         self.requires_eligibility = true;
@@ -510,6 +516,41 @@ impl SdfMaterialStaging {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.materials.is_empty()
+    }
+
+    /// Retire after the native App has discarded every plan and scene that could submit.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn retire_at_native_exit(&mut self, renderer: &mut WgpuRenderer) {
+        if self.is_empty() {
+            return;
+        }
+        let lifetime = super::DeviceLifetimeObservation::for_device(&renderer.device);
+        self.materials.retain_mut(|material| {
+            lifetime.failure().is_some() || !material.retire_if_ready(renderer)
+        });
+        if lifetime.failure().is_some()
+            || !self.materials.iter().any(|material| material.retirement_pending)
+        {
+            return;
+        }
+
+        // Drive the existing observations once. The fence result supplies no
+        // generation certificate, including when the bounded wait times out.
+        match renderer.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_millis(250)),
+        }) {
+            Ok(_) | Err(wgpu::PollError::Timeout) => {}
+            Err(error) => {
+                tracing::error!(?error, "Native SDF retirement queue wait failed");
+                return;
+            }
+        }
+        self.materials.retain_mut(|material| {
+            !material.retirement_pending
+                || lifetime.failure().is_some()
+                || !material.retire_if_ready(renderer)
+        });
     }
 
     /// Resource-owned acquisition only; the engine must call before the actual
@@ -679,7 +720,7 @@ impl SdfMaterialStaging {
         // values repeat. It is resource evidence, never widget/paint state.
         self.preparation = Arc::new(());
         for material in &mut self.materials {
-            material.qualify_window_extent(renderer, current, &self.preparation);
+            material.qualify_window_extent(renderer, current, eligible_keys, &self.preparation);
         }
         self.materials.retain_mut(|material| {
             // A prior attempt's unadmitted replacement cannot become this
@@ -1416,6 +1457,72 @@ mod window_eligibility_tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn sdf_native_exit_retires_current_and_preserves_pending_writer() {
+        use crate::renderer::image_binding::ImageBindingFailure;
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+
+        let (_tree, current, obsolete) = inputs();
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let mut staging = SdfMaterialStaging::default();
+        let current_only = std::slice::from_ref(&current);
+        staging.prepare_before_paint(&mut renderer, current_only, &[]);
+        let finish_writes = wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(Duration::from_secs(5)),
+        };
+        renderer.device.poll(finish_writes.clone()).unwrap();
+        assert!(staging.admit_after_paint(&mut renderer, current_only));
+        let StagedFront::Admitted(admission) = &staging.materials[0].front else {
+            panic!("current generation must be admitted");
+        };
+        let binding = admission.binding().clone();
+        let current_id = binding.identity().texture_id();
+        assert_eq!(
+            renderer.admit_image(current_id).unwrap().identity(),
+            binding.identity()
+        );
+
+        staging.prepare_before_paint(&mut renderer, &[current.clone(), obsolete.clone()], &[]);
+        let writer_hold = staging
+            .hold_writer_completion_observation_for_test(&obsolete.key)
+            .unwrap();
+        let StagedFront::Unadmitted(front) = &staging.materials[1].front else {
+            panic!("obsolete generation must still be unadmitted");
+        };
+        let obsolete_id = front.reservation.as_ref().unwrap().texture_id();
+        staging.prepare_before_paint(&mut renderer, current_only, &[]);
+        assert_eq!(staging.materials.len(), 2);
+        assert!(!staging.materials[0].retirement_started);
+        assert!(staging.materials[1].retirement_pending);
+
+        staging.retire_at_native_exit(&mut renderer);
+
+        assert_eq!(
+            binding.availability(),
+            Err(ImageBindingFailure::Unregistered)
+        );
+        assert!(!renderer.image_textures.contains_key(&current_id));
+        assert!(!renderer.sdf_texture_reservations.contains_key(&current_id));
+        assert!(!renderer.protected_sdf_texture_ids.contains(&current_id));
+        assert_eq!(staging.materials.len(), 1);
+        assert_eq!(staging.materials[0].input.key, obsolete.key);
+        assert!(staging.materials[0].retirement_pending);
+        assert!(renderer.sdf_texture_reservations.contains_key(&obsolete_id));
+        assert!(renderer.protected_sdf_texture_ids.contains(&obsolete_id));
+        assert!(!renderer.image_textures.contains_key(&obsolete_id));
+
+        // Release the held observation and clean up through the existing owner.
+        writer_hold.store(false, Ordering::Release);
+        renderer.device.poll(finish_writes).unwrap();
+        staging.prepare_before_paint(&mut renderer, &[], &[]);
+        assert!(staging.is_empty());
+        assert!(!renderer.sdf_texture_reservations.contains_key(&obsolete_id));
+        assert!(!renderer.protected_sdf_texture_ids.contains(&obsolete_id));
+    }
+
     #[test]
     fn sdf_active_size_replacement_keeps_cold_gate_and_pending_writer_custody() {
         use std::sync::atomic::Ordering;
@@ -1747,6 +1854,36 @@ mod window_eligibility_tests {
         };
         let binding = binding.clone();
         assert_ne!(binding.identity().texture_id(), old_id);
+
+        // Compile can be superseded after genuine admission and before output.
+        // The successor still owes its first output for this replacement.
+        let produced = staging.preparation_totals.0;
+        let successor = std::slice::from_ref(&b);
+        let eligible = std::slice::from_ref(&b.key);
+        staging.prepare_with_active_size_replacements(&mut renderer, successor, &[], eligible);
+        assert_eq!(staging.preparation_totals.0, produced);
+        assert!(!staging.admit_active_size_replacements_before_paint(
+            &mut renderer,
+            successor,
+            eligible
+        ));
+        assert!(!staging.active_size_replacement_pending(&mut renderer, &b, eligible));
+        let renewed = staging.publications_before_paint(&mut renderer, successor);
+        assert_eq!(renewed.len(), 1);
+        let (publication, identity) = &renewed[0];
+        assert_eq!(publication.key().metrics(), b.key.metrics());
+        assert_eq!(*identity, Some(binding.identity()));
+        assert!(matches!(
+            publication.status(),
+            SdfMaterialStatus::Ready { binding: ready } if ready.identity() == binding.identity()
+        ));
+        assert!(
+            staging
+                .publications_before_paint(&mut renderer, std::slice::from_ref(&a))
+                .is_empty(),
+            "the cancelled attempt's eligibility stays expired"
+        );
+
         hold.store(false, Ordering::Release);
         let deadline = Instant::now() + Duration::from_secs(10);
         while !staging.is_empty() {

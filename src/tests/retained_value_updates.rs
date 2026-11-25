@@ -281,6 +281,79 @@ fn child_clip_source_nested_scroll_offscreen_retention_visible_and_hit_parity() 
 }
 
 #[test]
+fn nested_button_paint_and_hit_geometry_keep_the_bottom_edge_exclusive() {
+    use crate::core::event::{InteractionDomains, WindowId};
+    use crate::widgets::{
+        button::Button, container::Container, fixed_spacer::FixedSpacer, flex::Flex, label::Label,
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column().with_spacing(0.0)), None, 0);
+    tree.add_child(root, Box::new(FixedSpacer::vertical(100.0)), None, 0);
+    let container = tree.add_child(root, Box::new(Container::empty()), None, 0);
+    let row = tree.add_child(container, Box::new(Flex::row().with_spacing(10.0)), None, 0);
+    let button = tree.add_child(row, Box::new(Label::new("placeholder")), None, 0);
+    let label = tree.add_child(button, Box::new(Label::new("Click Me")), None, 0);
+    tree.replace_widget_only(button, Box::new(Button::new(label).with_padding(8.0)));
+    tree.replace_widget_only(container, Box::new(Container::new(row, 20.0)));
+    tree.add_child(root, Box::new(FixedSpacer::vertical(50.0)), None, 0);
+
+    let mut harness = RetainedSceneTestHarness::new();
+    let frame = harness.frame_with_appearance(
+        &mut tree,
+        root,
+        Constraints::loose(Size::new(800.0, 600.0)),
+        &Theme::dark(),
+        &mut FontManagerTextEngine::new(),
+        &IconRegistry::new(&[]),
+        &InteractionDomains::new(),
+        WindowId::PRIMARY,
+    );
+    assert!(frame.scene_built);
+    let owner = tree.node(button).unwrap().id();
+    assert!(!harness.local_fragment(owner).unwrap().is_empty());
+
+    for (node, expected) in [
+        (container, (0.0, 100.0)),
+        (row, (20.0, 20.0)),
+        (button, (0.0, 0.0)),
+    ] {
+        let rect = tree.get_rect(node).unwrap();
+        assert_eq!((rect.x, rect.y), expected);
+    }
+    let painted = tree.get_absolute_paint_rect(button).unwrap();
+    assert_eq!((painted.x, painted.y), (20.0, 120.0));
+    let hit = tree.hit_test(25.0, 125.0).expect("inside the mounted button");
+    assert_eq!(hit.widget_id, owner);
+    assert_eq!(hit.local_pos, (5.0, 5.0));
+    assert_eq!(
+        hit.absolute_bounds,
+        (painted.x, painted.y, painted.width, painted.height)
+    );
+    for y in [160.0, 200.0] {
+        let hit = tree.hit_test(25.0, y);
+        assert!(!hit.is_some_and(|hit| hit.widget_id == owner));
+    }
+
+    let center_x = painted.x + painted.width / 2.0;
+    let bottom = painted.y + painted.height;
+    for (offset, expected) in [
+        (-1.0, true),
+        (0.0, false),
+        (1.0, false),
+        (2.0, false),
+        (5.0, false),
+    ] {
+        let hit = tree.hit_test(center_x, bottom + offset);
+        assert_eq!(
+            hit.is_some_and(|hit| hit.widget_id == owner),
+            expected,
+            "button hit at bottom-edge offset {offset}"
+        );
+    }
+}
+
+#[test]
 fn child_clip_source_transported_main_affordance_keeps_scope_and_retained_arcs() {
     workspace_preview_composition_retains_handle_output_and_real_control_order();
 }

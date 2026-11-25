@@ -18,12 +18,106 @@ impl App {
         pollster::block_on(self.run_async(screen));
     }
 
-    pub(super) async fn run_async<S: Screen + 'static>(mut self, screen: S) {
+    pub(super) async fn run_async<S: Screen + 'static>(self, screen: S) {
+        use crate::platform::window::{Window, create_app_event_loop};
+        use std::sync::Arc;
+
+        let event_loop = create_app_event_loop();
+        #[cfg(target_os = "macos")]
+        {
+            use winit::event::{Event, StartCause};
+
+            let event_loop_proxy = event_loop.create_proxy();
+            let mut initial = Some((self, screen));
+            let mut event_handler = None;
+            #[allow(deprecated)]
+            event_loop
+                .run(move |event, active| {
+                    if matches!(event, Event::NewEvents(StartCause::Init))
+                        && let Some((app, screen)) = initial.take()
+                    {
+                        // Winit queues creation callbacks while it is dispatching Init.
+                        let window = Window::create_hidden_on_active_loop(
+                            active,
+                            &app.config.title,
+                            app.config.width as u32,
+                            app.config.height as u32,
+                            app.config.fullscreen,
+                        );
+                        event_handler = Some(pollster::block_on(app.create_event_handler(
+                            screen,
+                            Arc::new(window.winit_window),
+                            event_loop_proxy.clone(),
+                            window.scale_factor,
+                        )));
+                    }
+                    let handler = event_handler
+                        .as_mut()
+                        .expect("macOS App must receive Init before other events");
+                    handler(AppLoopEvent::Native(event), Some(active));
+                })
+                .unwrap();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            #[cfg(target_arch = "wasm32")]
+            let choice_overlay = crate::platform::web::create_input_overlay();
+            let window_obj = Window::with_endpoint_and_fullscreen(
+                &event_loop,
+                &self.config.title,
+                self.config.width as u32,
+                self.config.height as u32,
+                None,
+                self.config.fullscreen,
+                false,
+                #[cfg(target_arch = "wasm32")]
+                choice_overlay.clone(),
+            );
+            #[cfg(not(target_arch = "wasm32"))]
+            let platform_density = window_obj.scale_factor;
+            let window = Arc::new(window_obj.winit_window);
+            let event_loop_proxy = event_loop.create_proxy();
+            #[cfg(target_arch = "wasm32")]
+            let mut browser_loop = crate::platform::web::BrowserAppLoop::start(event_loop, window.id());
+            #[cfg(target_arch = "wasm32")]
+            browser_loop.wait_for_initial_size().await
+                .expect("browser did not supply a primary viewport");
+            #[cfg(target_arch = "wasm32")]
+            let browser_window = window.clone();
+
+            let event_handler = self.create_event_handler(
+                screen,
+                window,
+                event_loop_proxy,
+                #[cfg(not(target_arch = "wasm32"))]
+                platform_density,
+            ).await;
+            #[cfg(target_arch = "wasm32")]
+            if browser_loop.install(browser_window.as_ref(), choice_overlay, event_handler).is_err() {
+                tracing::error!(target: "halcyon::core::app", "Browser input listener installation failed; App runtime not activated");
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let mut event_handler = event_handler;
+                #[allow(deprecated)]
+                event_loop.run(move |event, active| {
+                    event_handler(AppLoopEvent::Native(event), Some(active));
+                }).unwrap();
+            }
+        }
+    }
+
+    async fn create_event_handler<S: Screen + 'static>(
+        mut self,
+        screen: S,
+        window: std::sync::Arc<winit::window::Window>,
+        event_loop_proxy: winit::event_loop::EventLoopProxy<()>,
+        #[cfg(not(target_arch = "wasm32"))] mut platform_density: f32,
+    ) -> impl FnMut(AppLoopEvent, Option<&winit::event_loop::ActiveEventLoop>) + 'static {
         use crate::core::event::{InteractionDomainId, Modifiers, WindowId};
         use crate::core::math::Point;
         use crate::platform::window::{
-            HalcyonEvent, Window, convert_modifiers, convert_window_event, convert_window_event_at,
-            create_app_event_loop,
+            HalcyonEvent, convert_modifiers, convert_window_event, convert_window_event_at,
         };
         use crate::renderer::DrawPlanBuilder;
         use crate::renderer::wgpu_renderer::WgpuRenderer;
@@ -89,31 +183,8 @@ impl App {
             tracing::info!(target: "halcyon::native_quit", exiting = elwt.exiting(), "HAL333_QUIT native_stop_called");
         }
 
-        let event_loop = create_app_event_loop();
-        #[cfg(target_arch = "wasm32")]
-        let choice_overlay = crate::platform::web::create_input_overlay();
-        let window_obj = Window::with_endpoint_and_fullscreen(
-            &event_loop,
-            &self.config.title,
-            self.config.width as u32,
-            self.config.height as u32,
-            None,
-            self.config.fullscreen,
-            false,
-            #[cfg(target_arch = "wasm32")]
-            choice_overlay.clone(),
-        );
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut platform_density = window_obj.scale_factor;
-        let window = Arc::new(window_obj.winit_window);
-        let event_loop_proxy = event_loop.create_proxy();
         #[cfg(target_os = "ios")]
         let mut ios_choice = crate::platform::native_choice_ios::NativeChoiceHost::new(event_loop_proxy.clone());
-        #[cfg(target_arch = "wasm32")]
-        let mut browser_loop = crate::platform::web::BrowserAppLoop::start(event_loop, window.id());
-        #[cfg(target_arch = "wasm32")]
-        browser_loop.wait_for_initial_size().await
-            .expect("browser did not supply a primary viewport");
         #[cfg(target_arch = "wasm32")]
         let mut platform_density = window.scale_factor() as f32;
         let mut scale_factor = crate::utils::coords::effective_scale_factor(
@@ -500,8 +571,6 @@ impl App {
                 .and_then(|monitor| monitor.refresh_rate_millihertz()),
         );
 
-        #[cfg(target_arch = "wasm32")]
-        let browser_window = window.clone();
         #[cfg(any(target_arch = "wasm32", test))]
         let mut browser = AppBrowserEditor::default();
         #[cfg(target_arch = "wasm32")]
@@ -744,6 +813,16 @@ impl App {
                     && let Some((navigation, _, _)) = web_navigation.as_mut()
                 {
                     navigation.retire();
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if matches!(event, WinitEvent::LoopExiting) {
+                    cancel_suspended_app_compile(&mut renderer, &mut suspended_app_compile);
+                    if let Some(mut staging) = retained_scene_cache.sdf_material_staging.take() {
+                        // End retained scene custody while the staging and registrar are live.
+                        drop(std::mem::take(&mut retained_scene_cache));
+                        staging.retire_at_native_exit(&mut renderer);
+                    }
+                    return;
                 }
                 if elwt.exiting() { return; }
                 // INV-333-QUIT-NO-RENDER-DEPENDENCY: a previously queued redraw
@@ -3079,19 +3158,6 @@ impl App {
                     _ => {}
                 }
             };
-        #[cfg(target_arch = "wasm32")]
-        {
-            if browser_loop.install(browser_window.as_ref(), choice_overlay, event_handler).is_err() {
-                tracing::error!(target: "halcyon::core::app", "Browser input listener installation failed; App runtime not activated");
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut event_handler = event_handler;
-            #[allow(deprecated)]
-            event_loop.run(move |event, active| {
-                event_handler(AppLoopEvent::Native(event), Some(active));
-            }).unwrap();
-        }
+        event_handler
     }
 }

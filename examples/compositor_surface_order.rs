@@ -267,4 +267,41 @@ mod tests {
             assert_eq!(node.key, scene_key);
         }
     }
+
+    fn push_single_surface_rectangles(scene: &mut dyn PaintSink, scene_key: Option<SceneNodeKey>) {
+        scene.push_rect(
+            RectF::new(50.0, 50.0, 200.0, 200.0),
+            Color::from_srgb(0.2, 0.4, 0.8, 1.0),
+            1,
+            scene_key,
+        );
+        scene.push_rect(
+            RectF::new(150.0, 150.0, 200.0, 200.0),
+            Color::from_srgb(0.8, 0.2, 0.2, 1.0),
+            2,
+            scene_key,
+        );
+    }
+
+    #[test]
+    fn blue_and_red_rectangles_keep_their_scene_z_values() {
+        let mut builder = SceneBuilder::new();
+        // The widget uses PaintContext's default ephemeral key.
+        let scene_key = None;
+        push_single_surface_rectangles(&mut builder, scene_key);
+        let scene = builder.build();
+        let [SceneNode::Rect(blue), SceneNode::Rect(red)] = scene.root.as_slice() else {
+            panic!("Expected exactly two rectangles in one scene");
+        };
+
+        assert_eq!(blue.rect, RectF::new(50.0, 50.0, 200.0, 200.0));
+        assert_eq!(blue.color, SceneColor::from(Color::from_srgb(0.2, 0.4, 0.8, 1.0)));
+        assert_eq!(blue.z_index, 1);
+        assert_eq!(blue.key, scene_key);
+
+        assert_eq!(red.rect, RectF::new(150.0, 150.0, 200.0, 200.0));
+        assert_eq!(red.color, SceneColor::from(Color::from_srgb(0.8, 0.2, 0.2, 1.0)));
+        assert_eq!(red.z_index, 2);
+        assert_eq!(red.key, scene_key);
+    }
 }

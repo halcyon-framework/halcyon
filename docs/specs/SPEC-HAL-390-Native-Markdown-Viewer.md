@@ -1026,3 +1026,44 @@ is satisfied. Consumer implementation can use that accepted contract without
 another handoff audit or unchanged test replay. The separately identified
 captured-modifier ordering gap is governed by HAL328 section20; it does not
 reopen this accepted work or prevent independent consumer development.
+
+## 17. Scoped dependency security maintenance - 2026-11-25
+
+**Status: ADOPTED / BINDING for dependency selection; scoped implementation
+accepted as recorded below.** Under JC's public-beta dependency-security maintenance
+mandate, Primary selects the following exact replacement for the parser version
+in section 14.1:
+
+    pulldown-cmark = { version = "=0.13.6", default-features = false }
+
+This supersedes only the earlier exact 0.13.4 pin and acquisition permission.
+RUSTSEC-2026-0414 and RUSTSEC-2026-0433 concern the disabled wiki-link extension;
+the current selected profile is not affected by those paths. The compatible
+patch release removes those flagged package versions from the distribution.
+Independent review verified the 157338-byte archive against its registry
+checksum, non-yanked status, MIT notice identical to the 0.13.4 archive, edition
+2021, Rust 1.71.1, unchanged required normal dependency constraints, retained
+Parser::new_ext and into_offset_iter signatures, and the three selected option
+bits. The changed build script remains inert with gen-tests disabled. Newly
+available definition-list syntax is not selected or adopted.
+
+Preserve exactly ENABLE_TABLES, ENABLE_STRIKETHROUGH and ENABLE_TASKLISTS,
+original source bytes/ranges, reading/code projections, cancellation, bounds,
+inert HTML and links, public API and all existing view/selection semantics.
+Cargo acquisition of this exact replacement is authorized through the ordinary
+registry workflow. No alternate parser, syntax expansion or unrelated update
+follows. Verify the original markdown_ internal and public tests against the
+new resolved package, plus affected supported build targets. Preserve historical
+0.13.4 evidence and record the newly executed proof separately. The identical
+MIT notice remains required in the distribution. No constitutional change,
+new widget behavior, consumer mutation, or publication is authorized.
+
+**Scoped implementation acceptance - 2026-11-25.** The exact 0.13.6
+parser pin with default features disabled is implemented and source-accepted.
+The selected option profile and existing Markdown source paths are unchanged.
+The retained HAL-SEC-DEPS-01 receipts establish 15 passing internal Markdown
+tests, including native Metal cases, and two passing public tests, together
+with successful native, WASM, Windows MSVC and iOS Simulator build checks.
+The final dependency audit reports no vulnerability findings without advisory
+suppression. The earlier 0.13.4 evidence remains historical; no expansion
+of parser syntax or consumer-runtime acceptance is inferred.

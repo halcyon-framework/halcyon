@@ -71,6 +71,16 @@ not a release schedule or a commitment to deliver particular features.
   focused behavioral and regression tests. Keep interaction semantics
   independent of visual styling.
 
+### Examples and demonstrations
+
+- Refine the existing examples in `examples/`, improving visual quality,
+  usability, clarity, and consistency with current framework APIs and
+  recommended application patterns.
+- Expand the collection with focused, independently runnable examples that
+  demonstrate capabilities not yet adequately represented.
+- Develop more practical examples of combined framework capabilities, while
+  keeping introductory examples small and easy to understand.
+
 ### Reliability and platform coverage
 
 - Stabilize existing behavior and address reproducible defects.

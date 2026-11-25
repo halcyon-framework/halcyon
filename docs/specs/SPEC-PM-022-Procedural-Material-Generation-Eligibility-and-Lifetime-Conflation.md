@@ -104,6 +104,30 @@ Evidence: the historical writer-completion audit, reinforced by
 lines 200–240. The established defect is the missing retirement check.
 No corruption or device-loss event is inferred.
 
+### 1.5 Equal resource key after a superseded Compile (2026-11-25)
+
+In the controlled Safari resize probe, a replacement was genuinely admitted
+for attempt 5, but a focus event superseded Compile before its first output.
+The successor retained equal resource K. Staging skipped eligibility renewal,
+while the active-size Pending gate correctly required the successor's exact
+attempt. The trace recorded 185 actual NoTargets receipts at 574 CSS pixels
+and 1148 backing pixels. The writer completion and prior generation retirement
+were observed; neither was the missing eligibility predicate.
+
+The correction applies the existing immutable-content and registered-generation
+certification when the current active-size gate applies, even at equal K.
+The successor receives its own full current metrics and preparation nonce.
+The extended existing staging regression preserves the generation and producer
+count and rejects the cancelled attempt. The corrected controlled Safari run
+has no NoTargets and samples current faces at 768, 574, 390 and 320 CSS pixels.
+The controlled interruption delays the genuine WebGPU error-scope Promise;
+this evidence does not establish all consumer or platform behavior.
+
+This is another manifestation of INV-PM-022-001 and INV-PM-022-003, not a new
+rule. Initial optional A/B activation, producer admission and generation
+custody remain governed by the existing adopted contracts. This record retains
+its Proposed status.
+
 ## 2. Distinct facts
 
 | Fact | Meaning | Insufficient to prove |

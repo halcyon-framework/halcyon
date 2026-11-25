@@ -3,9 +3,9 @@
 // SPEC-HAL-018: Migrated to App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
+use halcyon::widgets::scroll_area::ScrollArea;
 
 fn main() {
     tracing_subscriber::fmt::init();
@@ -30,8 +30,20 @@ impl TextQualityScreen {
 
 impl Screen for TextQualityScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        // SPEC-HAL-011 v2.0: Use Flex::column() instead of Column
-        let root = cx.mount_child(Box::new(Flex::column().with_spacing(20.0)));
+        let scroll = cx.mount_child(Box::new(
+            ScrollArea::new_unwired().enable_horizontal_scrollbar(true),
+        ));
+        let samples =
+            cx.tree
+                .add_child(scroll, Box::new(Flex::column().with_spacing(20.0)), None, 0);
+        cx.tree
+            .node_mut(scroll)
+            .unwrap()
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(samples);
 
         // Create text blocks, sizes 6 through 55
         for size in 6..=55 {
@@ -39,17 +51,25 @@ impl Screen for TextQualityScreen {
                 "The quick brown fox jumps over the lazy dog — SIZE: {}",
                 size
             );
-            cx.tree.add_child(
-                root,
+            // Measure the unwrapped sample at its natural width for horizontal scrolling.
+            let row = cx.tree.add_child(samples, Box::new(Flex::row()), None, 0);
+            let sample = cx.tree.add_child(
+                row,
                 Box::new(
                     TextBlock::new(&text)
                         .with_size(size as f32)
-                        .with_color(Color::WHITE)
                         .with_align(TextAlign::Left)
                         .with_wrap(false),
                 ),
                 None,
                 0,
+            );
+            cx.tree.set_flex(
+                sample,
+                FlexParams {
+                    shrink: 0.0,
+                    ..FlexParams::default()
+                },
             );
         }
 

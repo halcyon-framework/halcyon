@@ -54,7 +54,7 @@ impl Fixture {
             })
             .unwrap();
         }
-        Self {
+        let mut fixture = Self {
             tree,
             root,
             target,
@@ -66,7 +66,9 @@ impl Fixture {
             domains: InteractionDomains::new(),
             attempts: AppFrameAttempts::new(),
             cause: 0,
-        }
+        };
+        fixture.set_product_appearance(false);
+        fixture
     }
     fn source(&self, node: NodeId) -> PresentationSource {
         PresentationSource::Widget(self.tree.widget_id_for_node(node).unwrap())
@@ -139,17 +141,32 @@ impl Fixture {
         ticket
     }
     fn set_product_appearance(&mut self, product: bool) {
+        let product = product && self.cause != 0;
         let contract = ButtonAppearanceContract::standard();
         let mut values = self.theme.button_appearance_values(&contract);
-        if self.cause == 0 {
-            // Exchange needs a supported historical face distinct from the replacement.
-            values.resting.as_mut().unwrap().surface =
-                AppearanceSurface::Solid(self.theme.colors.controls.background);
-        } else {
+        // Keep every authored role within the prototype's solid paint profile.
+        for paint in [
+            &mut values.resting,
+            &mut values.hovered,
+            &mut values.pressed,
+            &mut values.disabled,
+            &mut values.selected,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let AppearanceSurface::Gradient(gradient) = &paint.surface {
+                paint.surface = AppearanceSurface::Solid(gradient.definition().stops[0].color);
+            }
+            if let Some(AppearanceSurface::Gradient(gradient)) = &paint.underlay {
+                paint.underlay = Some(AppearanceSurface::Solid(gradient.definition().stops[0].color));
+            }
+        }
+        let resting = values.resting.as_mut().unwrap();
+        if product {
             values.metrics = Some(ButtonAppearanceMetrics {
                 padding: Padding::symmetric(32.0, 24.0),
             });
-            let resting = values.resting.as_mut().unwrap();
             resting.surface =
                 AppearanceSurface::Solid(PaintColor::from_srgb(0.08, 0.24, 0.65, 1.0));
             resting.radius = 12.0;
@@ -158,11 +175,13 @@ impl Fixture {
                 color: PaintColor::WHITE,
                 width: 2.0,
             });
+        } else {
+            resting.surface = AppearanceSurface::Solid(self.theme.colors.controls.background);
         }
         let style = ButtonAppearanceConfiguration::new(
             AppearanceConfigurationId {
                 owner: AppearanceConfigurationOwner::Product(ProductAppearanceOwner(1)),
-                generation: u64::from(self.cause != 0),
+                generation: u64::from(product),
             },
             contract,
             vec![ButtonAppearanceDefinition {
@@ -177,19 +196,18 @@ impl Fixture {
             AppearanceFallbackPolicy::Reject,
         )
         .unwrap();
-        let button = self
-            .tree
+        self.target_button_mut()
+            .set_appearance(style, None)
+            .unwrap();
+    }
+    fn target_button_mut(&mut self) -> &mut Button {
+        self.tree
             .node_mut(self.target)
             .unwrap()
             .widget
             .as_any_mut()
             .downcast_mut::<Button>()
-            .unwrap();
-        if product {
-            button.set_appearance(style, None).unwrap();
-        } else {
-            button.use_default_appearance();
-        }
+            .unwrap()
     }
     fn receipt(&self, ticket: PresentationTicket) -> PresentationOutcome {
         self.tree
@@ -206,7 +224,7 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
     use crate::compositor::{Compositor, SceneKey};
     use crate::core::scene_diff::{
         BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode,
-        compute_scene_diff, dispatch_cache_operations,
+        compute_scene_diff_for_cache, dispatch_cache_operations,
     };
     use crate::renderer::wgpu_renderer::WgpuRenderer;
     use crate::renderer::{DrawPlanBuilder, mesh_cache::MeshCache};
@@ -240,14 +258,14 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
     consumers.register(Box::new(BasicCacheConsumer::new()));
     let mut builder = DrawPlanBuilder::new();
     let mut meshes = MeshCache::new();
-    let mut previous = None;
-    let mut forward = None;
+    let mut previous_keys = None;
+    let mut exchange = None;
 
     for (index, time) in [0.0, 0.0, 0.4, 0.4, 0.9, 1.4].into_iter().enumerate() {
         if index == 1 {
-            forward = Some(fixture.replace(true, None));
+            exchange = Some(fixture.replace(true, None));
         } else if index == 3 {
-            fixture.replace(false, Some(forward.unwrap().group));
+            exchange = Some(fixture.replace(false, Some(exchange.unwrap().group)));
         }
         // The existing fixture supplies a CPU lifecycle witness. GPU execution
         // below is real, but headless submission is never claimed as native present.
@@ -255,7 +273,31 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
         assert!(frame.scene_built);
         let mut scene = SceneGraph::new();
         scene.root = frame.scene_root;
-        let delta = compute_scene_diff(previous.as_ref(), &scene);
+        let expected = match index {
+            1 | 3 => Some(PresentationOutcome::Reserved),
+            2 | 4 => Some(PresentationOutcome::Admitted),
+            _ => None,
+        };
+        if let Some(expected) = expected {
+            let ticket = exchange.unwrap();
+            assert_eq!(fixture.receipt(ticket), expected, "Exchange frame {index}");
+            let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
+            let groups = runtime.inspect();
+            assert_eq!(groups.len(), 1, "Exchange frame {index}");
+            assert_eq!(groups[0].ticket, ticket);
+            assert_eq!(groups[0].frame_failure, None, "Exchange frame {index}");
+            let mut painted = Vec::new();
+            leaves(&scene.root, &mut painted);
+            // Ordinary Button text has no key. Occurrence projection qualifies it.
+            assert!(
+                painted.iter().any(|node| matches!(
+                    node, SceneNode::Text(text) if text.text == "Target" && text.key.is_some()
+                )),
+                "Exchange frame {index} must publish occurrence-qualified Button text"
+            );
+        }
+        let (current_keys, delta) =
+            compute_scene_diff_for_cache(previous_keys.as_ref(), &scene, &cache);
         dispatch_cache_operations(
             SceneCacheExecutionMode::Enabled,
             &mut consumers,
@@ -295,7 +337,7 @@ fn transient_presentation_exchange_passes_production_dispatch_and_headless_execu
         assert!(device.poll(wgpu::PollType::wait_indefinitely()).is_ok());
         assert!(pollster::block_on(validation_scope.pop()).is_none());
         renderer.advance_frame();
-        previous = scenes.into_values().next();
+        previous_keys = Some(current_keys);
     }
 }
 
@@ -320,6 +362,52 @@ fn leaves<'a>(nodes: &'a [SceneNode], result: &mut Vec<&'a SceneNode>) {
             _ => result.push(node),
         }
     }
+}
+
+#[test]
+fn transient_presentation_standard_gradient_source_refuses_exchange_and_keeps_canonical_paint() {
+    let mut fixture = Fixture::new(true);
+    fixture.target_button_mut().use_default_appearance();
+    fixture.frame(0.0, true);
+    let source = fixture.source(fixture.target);
+    let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
+    assert!(matches!(
+        runtime.sources[&source],
+        Err(PresentationFailure::PendingCapability(
+            PendingPresentationCapability::SourceProducer
+        ))
+    ));
+    let mut standard_paint = Vec::new();
+    leaves(
+        &fixture.harness.cache.entries[&source.owner()].local,
+        &mut standard_paint,
+    );
+    let authored_key = standard_paint
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::GradientRect(face) => face.key,
+            _ => None,
+        })
+        .expect("Standard Button must publish a keyed gradient face");
+
+    let ticket = fixture.replace(true, None);
+    let frame = fixture.frame(0.0, true);
+    assert_eq!(
+        fixture.receipt(ticket),
+        PresentationOutcome::Refused(PresentationFailure::PendingCapability(
+            PendingPresentationCapability::SourceProducer
+        ))
+    );
+    let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
+    assert!(runtime.publication.as_ref().unwrap().groups.is_empty());
+    let mut painted = Vec::new();
+    leaves(&frame.scene_root, &mut painted);
+    assert!(painted.iter().any(|node| matches!(
+        node, SceneNode::RoundedRect(face) if face.key == Some(authored_key)
+    )));
+    assert!(painted.iter().any(|node| matches!(
+        node, SceneNode::Text(text) if text.text == "Target" && text.key.is_none()
+    )));
 }
 
 #[test]
@@ -631,6 +719,7 @@ fn transient_presentation_font_non_text_source_has_no_lease_or_generation_depend
     fixture
         .tree
         .replace_widget_only(fixture.target, Box::new(button));
+    fixture.set_product_appearance(false);
     fixture.frame(0.0, false);
     let bytes = Arc::new(vec![0; 1024]);
     let weak = Arc::downgrade(&bytes);

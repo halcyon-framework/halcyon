@@ -399,9 +399,14 @@ mod tests {
 
     #[test]
     fn frosted_glass_checked_optics_geometry_and_identity() {
+        let m = material();
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             assert_eq!(
                 Appearance::try_new(value, Color::WHITE, 0.5),
+                Err(Error::NonFiniteInput)
+            );
+            assert_eq!(
+                m.clone().try_with_edge_feather(value),
                 Err(Error::NonFiniteInput)
             );
         }
@@ -421,7 +426,21 @@ mod tests {
             Appearance::try_new(1.0, Color::WHITE, 1.1),
             Err(Error::InvalidTransmission)
         );
-        let m = material();
+        assert_eq!(m.edge_feather_logical().to_bits(), 0);
+        for value in [0.0, -0.0] {
+            let explicit = m.clone().try_with_edge_feather(value).unwrap();
+            assert_eq!(explicit.edge_feather_logical().to_bits(), 0);
+            assert_eq!(explicit, m);
+        }
+        for value in [-0.01, 32.01] {
+            assert_eq!(
+                m.clone().try_with_edge_feather(value),
+                Err(Error::InvalidEdgeFeather)
+            );
+        }
+        let feathered = m.clone().try_with_edge_feather(32.0).unwrap();
+        assert_ne!(feathered, m);
+        assert_eq!(feathered.edge_feather_logical(), 32.0);
         let zero = m
             .clone()
             .with_micrograin(Some(SurfaceMicrograin::try_new(1.0, 0.0, 1).unwrap()));
@@ -542,6 +561,17 @@ mod tests {
         let corners=RoundedCorners::uniform(12.0);
         let identity=Appearance::try_new(0.0,Color::WHITE,1.0).unwrap();
         assert_eq!(identity.validate_geometry(rect,corners),Ok(false));
+        let mut scene = SceneBuilder::new();
+        scene
+            .push_frosted_glass(
+                rect,
+                corners,
+                &identity.clone().try_with_edge_feather(8.0).unwrap(),
+                10,
+                None,
+            )
+            .unwrap();
+        assert!(scene.build().root.is_empty(), "feather alone adds no operation");
         assert_eq!(identity.clone().try_with_optics(None,0.0,0.5).unwrap().validate_geometry(rect,corners),Ok(false));
         assert_eq!(identity.clone().try_with_optics(None,1.0,1.0),Err(Error::InvalidOptics));
         assert_eq!(identity.clone().try_with_optics(None,0.0,-0.1),Err(Error::InvalidOpacity));
@@ -550,6 +580,14 @@ mod tests {
         let body_zero=material().try_with_optics(Some(coating(0.6)),0.0,0.0).unwrap();
         assert_eq!(body_zero.validate_geometry(rect,corners),Ok(false));
         assert_eq!(body_zero.with_surface_emission(Some(emission())).validate_geometry(rect,corners),Ok(true));
+        let feathered = material()
+            .try_with_edge_feather(8.0)
+            .unwrap()
+            .try_with_optics(Some(coating(0.6)), 2.0, 0.5)
+            .unwrap()
+            .with_surface_emission(Some(emission()))
+            .with_micrograin(Some(SurfaceMicrograin::try_new(1.0, 2.0 / 255.0, 5).unwrap()));
+        assert_eq!(feathered.edge_feather_logical(), 8.0);
         for scale in [1.0,2.0] {
             for shift in [-32.0,0.0,32.0] {
                 let a=Appearance::try_new(24.0,Color::TRANSPARENT,0.9).unwrap()
@@ -570,6 +608,68 @@ mod tests {
                 assert_eq!(p.surface_controls,[1.0,shift,0.0,0.0]);assert_eq!(p.extensions,[1,0,0,0]);
             }
         }
+    }
+    #[test]
+    fn frosted_glass_retained_edge_feather_packs_only_byte_1064() {
+        use bytemuck::bytes_of;
+
+        let viewport = RectF::new(0.0, 0.0, 100.0, 80.0);
+        let mut compositor = Compositor::new(viewport);
+        let id = compositor.create_surface(0, viewport, SceneKey::BASE);
+        let target = crate::renderer::render_target::TargetDescriptor {
+            surface_id: id,
+            physical_size: (150, 120),
+            logical_size: (100.0, 80.0),
+            scale_factor: 1.5,
+            globals_offset: 0,
+            path_clips_offset: 0,
+        };
+        let key = SceneNodeKey::new(385);
+        let mut builder = DrawPlanBuilder::new();
+        let mut cache = MeshCache::new();
+        let mut pack = |appearance: &Appearance| {
+            let mut leaf = SceneBuilder::new();
+            leaf.push_frosted_glass(
+                RectF::new(20.25, 19.5, 40.0, 32.0),
+                RoundedCorners::uniform(4.0),
+                appearance,
+                10,
+                Some(key),
+            )
+            .unwrap();
+            let mut scene = SceneBuilder::new();
+            scene.push_retained_fragment(Arc::from(leaf.build().root));
+            let scene = scene.build();
+            assert_eq!(crate::core::scene_diff::extract_scene_keys(&scene), [key]);
+            let plan = builder
+                .build_multi(
+                    &HashMap::from([(id, scene)]),
+                    compositor.snapshot_multi(),
+                    &mut cache,
+                    |_| target.scale_factor,
+                    0,
+                )
+                .unwrap();
+            let marker = &plan.surface_data[&id].primitives[0];
+            let PrimitiveData::FrostedGlass { appearance: actual, ordinal, node_key, .. } =
+                &marker.data
+            else {
+                panic!("retained Frosted Glass marker");
+            };
+            assert_eq!(actual, appearance);
+            assert_eq!((*ordinal, *node_key), (1, Some(key)));
+            parameters::occurrence(marker, &target, 1.0).unwrap().unwrap().params
+        };
+
+        let hard = material();
+        let default = pack(&hard);
+        let explicit_zero = pack(&hard.clone().try_with_edge_feather(-0.0).unwrap());
+        assert_eq!(bytes_of(&default), bytes_of(&explicit_zero));
+        let feathered = pack(&hard.try_with_edge_feather(8.0).unwrap());
+        let mut expected = bytes_of(&default).to_vec();
+        expected[1064..1068].copy_from_slice(&8.0_f32.to_ne_bytes());
+        assert_eq!(bytes_of(&feathered), expected);
+        assert_eq!(FrostedGlassParams::terminal((150, 120)).surface_controls, [0.0; 4]);
     }
     #[test]
     fn frosted_glass_retained_full_clip_order_capacity_and_recovery() {

@@ -43,7 +43,6 @@ fn physical_keyboard_binding_classifies_reserved_and_unobserved() {
         (KeyCode::Escape, PhysicalKeyCode::Escape, Reason::Escape),
         (KeyCode::Tab, PhysicalKeyCode::Tab, Reason::Tab),
         (KeyCode::F9, PhysicalKeyCode::F9, Reason::AppConsumed),
-        (KeyCode::F12, PhysicalKeyCode::F12, Reason::AppConsumed),
     ] {
         let reserved = KeyEvent {
             key_code: logical,
@@ -55,6 +54,17 @@ fn physical_keyboard_binding_classifies_reserved_and_unobserved() {
             Err(Unavailable::Reserved(reason))
         );
     }
+    let f12 = KeyEvent {
+        key_code: KeyCode::F12,
+        physical_key: PhysicalKeyCode::F12,
+        ..key.clone()
+    };
+    assert_eq!(
+        Shortcut::from_physical_response(Some(&f12), None)
+            .unwrap()
+            .key,
+        BindingKey::Physical(PhysicalKeyCode::F12)
+    );
     let fullscreen = KeyEvent {
         key_code: KeyCode::Character('F'),
         physical_key: PhysicalKeyCode::KeyJ,

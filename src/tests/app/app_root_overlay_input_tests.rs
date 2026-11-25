@@ -2833,7 +2833,7 @@
     }
 
     #[test]
-    fn app_owned_outlines_f12_and_programmatic_changes_reuse_independent_apps() {
+    fn app_owned_outlines_programmatic_changes_reuse_independent_apps() {
         let mut a = OutlineAppFixture::new();
         let mut b = OutlineAppFixture::new();
         assert!(!a.app.context.debug_outlines_enabled());
@@ -2846,7 +2846,7 @@
         let structure = a.tree.structure_generation();
         let geometry =
             [a.root, a.children[0], a.children[1]].map(|node| a.tree.get_absolute_paint_rect(node));
-        a.f12();
+        a.app.context.set_debug_outlines_enabled(true);
         assert!(a.app.context.debug_outlines_enabled());
         assert!(!b.app.context.debug_outlines_enabled());
         assert_eq!(a.tree.structure_generation(), structure);
@@ -2855,7 +2855,7 @@
                 let node = a.tree.node(*node).unwrap();
                 !node.dirty_layout && !node.dirty_paint && !node.dirty_composition
             }),
-            "input changes only the App value, not WidgetTree state"
+            "setting outlines changes only the App value, not WidgetTree state"
         );
         let on = a.frame();
         assert!(on.scene_built && on.visual_changed);
@@ -2880,7 +2880,7 @@
             "unchanged ON never repaints the sibling"
         );
         a.assert_quiet();
-        a.f12();
+        a.app.context.set_debug_outlines_enabled(false);
         assert!(!a.app.context.debug_outlines_enabled());
         let off = a.frame();
         assert!(off.scene_built && off.visual_changed);
@@ -2903,34 +2903,34 @@
     }
 
     #[test]
-    fn app_owned_outlines_disabled_f12_preserves_app_bindings_and_retained_paint() {
-        let mut disabled = OutlineAppFixture::with_config(
-            &AppConfig::new("Public app").with_developer_shortcuts_enabled(false),
-        );
-        let mut enabled = OutlineAppFixture::new();
-        assert!(outline_tokens(&disabled.frame().scene_root).is_empty());
-        assert!(outline_tokens(&enabled.frame().scene_root).is_empty());
+    fn app_owned_outlines_f12_uses_ordinary_app_routing() {
+        for developer_shortcuts in [true, false] {
+            let config =
+                AppConfig::new("Public app").with_developer_shortcuts_enabled(developer_shortcuts);
+            let mut fixture = OutlineAppFixture::with_config(&config);
+            assert!(outline_tokens(&fixture.frame().scene_root).is_empty());
 
-        disabled.f12();
-        assert!(!disabled.app.context.debug_outlines_enabled());
-        disabled.assert_quiet();
+            fixture.f12();
+            assert!(!fixture.app.context.debug_outlines_enabled());
+            fixture.assert_quiet();
 
-        let binding_calls = Rc::new(Cell::new(0));
-        let calls = Rc::clone(&binding_calls);
-        disabled.app.bind_shortcut(Shortcut::key(KeyCode::F12), move |_| {
-            calls.set(calls.get() + 1);
-            true
-        });
-        disabled.f12();
-        assert_eq!(binding_calls.get(), 1);
-        assert!(!disabled.app.context.debug_outlines_enabled());
-        disabled.assert_quiet();
+            fixture.app.context.set_debug_outlines_enabled(true);
+            assert_eq!(outline_tokens(&fixture.frame().scene_root).len(), 12);
+            fixture.f12();
+            assert!(fixture.app.context.debug_outlines_enabled());
+            fixture.assert_quiet();
 
-        enabled.f12();
-        assert!(enabled.app.context.debug_outlines_enabled());
-        assert_eq!(outline_tokens(&enabled.frame().scene_root).len(), 12);
-        assert!(!disabled.app.context.debug_outlines_enabled());
-        disabled.assert_quiet();
+            let binding_calls = Rc::new(Cell::new(0));
+            let calls = Rc::clone(&binding_calls);
+            fixture.app.bind_shortcut(Shortcut::key(KeyCode::F12), move |_| {
+                calls.set(calls.get() + 1);
+                true
+            });
+            fixture.f12();
+            assert_eq!(binding_calls.get(), 1);
+            assert!(fixture.app.context.debug_outlines_enabled());
+            fixture.assert_quiet();
+        }
     }
 
     #[test]
@@ -2959,6 +2959,30 @@
                 &mut text,
                 None,
             ));
+            let mut fusion = InputFusion::new();
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                domains.primary_state_mut(),
+                &mut fusion,
+                &mut text,
+                physical_raw_key(
+                    KeyCode::F12,
+                    PhysicalKeyCode::F12,
+                    Modifiers::default(),
+                    false,
+                    None,
+                ),
+            );
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Capture
+            );
+            assert_eq!(trace.keys.borrow()[0].key_code, KeyCode::F12);
+            assert!(trace.interruptions.borrow().is_empty());
+            assert!(!app.context.debug_outlines_enabled());
+
             let event = FusedInputEvent::KeyDown {
                 window_id: WindowId::PRIMARY,
                 time: Instant::now(),
@@ -2990,25 +3014,25 @@
                 );
             } else {
                 assert!(snapshot.is_none());
-                let mut fusion = InputFusion::new();
-                for (key, physical) in [
-                    (KeyCode::F9, PhysicalKeyCode::F9),
-                    (KeyCode::F12, PhysicalKeyCode::F12),
-                ] {
-                    dispatch_physical_raw(
-                        &mut app,
-                        &mut tree,
-                        &mut router,
-                        domains.primary_state_mut(),
-                        &mut fusion,
-                        &mut text,
-                        physical_raw_key(key, physical, Modifiers::default(), false, None),
-                    );
-                }
+                dispatch_physical_raw(
+                    &mut app,
+                    &mut tree,
+                    &mut router,
+                    domains.primary_state_mut(),
+                    &mut fusion,
+                    &mut text,
+                    physical_raw_key(
+                        KeyCode::F9,
+                        PhysicalKeyCode::F9,
+                        Modifiers::default(),
+                        false,
+                        None,
+                    ),
+                );
                 let keys = trace.keys.borrow();
                 assert_eq!(
                     keys.iter().map(|key| key.key_code).collect::<Vec<_>>(),
-                    [KeyCode::F9, KeyCode::F12]
+                    [KeyCode::F12, KeyCode::F9]
                 );
                 assert!(trace.interruptions.borrow().is_empty());
                 assert_eq!(
@@ -3025,7 +3049,7 @@
     fn app_owned_outlines_immutable_snapshot_matches_fresh_visual_tokens() {
         let mut f = OutlineAppFixture::new();
         f.frame();
-        f.f12();
+        f.app.context.set_debug_outlines_enabled(true);
         f.tree.begin_layout_transition_frame();
         test_begin_frame_layout_tracking();
         let continuation = prepare_scene_paint(
@@ -3657,6 +3681,7 @@
         app.flush_pending_actions_all(&mut tree);
         assert_eq!(trace.committed.get(), 2);
 
+        app.bind_shortcut(Shortcut::new(KeyCode::F12, mods), |_| true);
         for (logical, physical, reservation, reason) in [
             (
                 KeyCode::Character('F'),

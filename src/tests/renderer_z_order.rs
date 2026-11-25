@@ -218,13 +218,14 @@ fn bloom_metal_matches_source_gaussian_and_screen_at_1x_2x() {
         for frosted in [false, true] {
             let clear = if frosted { Color::from_linear(0.55, 0.55, 0.55, 1.0) }
                 else { Color::from_linear(0.03, 0.04, 0.05, 1.0) };
-            let render = |phase: f32, mix: f32, clear: Color, renderer: &mut WgpuRenderer| {
+            let render = |phase: f32, mix: f32, clear: Color, feather: f32, renderer: &mut WgpuRenderer| {
                 let optics = crossing(phase, 4.0, mix);
                 let mut scene = SceneBuilder::new();
                 scene.push_rect(RectF::new(1.0, 3.0, 80.0, 57.0), Color::from_linear(0.12, 0.16, 0.18, 0.4), 1, None);
                 if frosted {
                     let appearance = FrostedGlassAppearance::try_new(1.5, PaintColor::TRANSPARENT, 1.0)
-                        .unwrap().try_with_optics(Some(optics), 0.0, 0.75).unwrap();
+                        .unwrap().try_with_optics(Some(optics), 0.0, 0.75).unwrap()
+                        .try_with_edge_feather(feather).unwrap();
                     scene.push_frosted_glass(rect, corners, &appearance, 5, None).unwrap();
                 } else {
                     scene.push_analytic_surface(rect, corners, &body.clone().with_glass_optics(Some(optics)), 5, None).unwrap();
@@ -239,11 +240,11 @@ fn bloom_metal_matches_source_gaussian_and_screen_at_1x_2x() {
                 assert_eq!(plan.surface_data[&id].bloom.is_some(), mix > 0.0);
                 renderer.compile_multi(&plan)
             };
-            let absent = render(0.5, 0.0, clear, &mut renderer).unwrap().expect_ready("baseline");
+            let absent = render(0.5, 0.0, clear, 0.0, &mut renderer).unwrap().expect_ready("baseline");
             assert_eq!(absent.frosted_surfaces.keys().len(), usize::from(frosted));
             let base = read_compiled_surface(&renderer, &absent, id).unwrap();
             assert!(renderer.bloom_textures_for_test(id).is_none());
-            let ready = render(0.5, 1.0, clear, &mut renderer).unwrap().expect_ready("combined optical graph");
+            let ready = render(0.5, 1.0, clear, 0.0, &mut renderer).unwrap().expect_ready("combined optical graph");
             let plan = &ready.frosted_surfaces[&id];
             let selected = plan.bloom.as_ref().unwrap();
             let names: Vec<_> = plan.topology.passes_in_order().map(|node| node.name).collect();
@@ -329,14 +330,25 @@ fn bloom_metal_matches_source_gaussian_and_screen_at_1x_2x() {
             let focus = (((28.0 * scale) as u32 * width + (23.0 * scale) as u32) * 4) as usize;
             assert_eq!(&bloom[focus..focus+4], &[0, 0, 0, 255]);
             let allocations = renderer.frosted_pool_for_test().0;
-            let end_with_bloom = render(1.0, 1.0, clear, &mut renderer).unwrap().expect_ready("settled");
+            let end_with_bloom = render(1.0, 1.0, clear, 0.0, &mut renderer).unwrap().expect_ready("settled");
             let ended = read_compiled_surface(&renderer, &end_with_bloom, id).unwrap();
             assert_eq!(renderer.frosted_pool_for_test().0, allocations);
-            let end_plain = render(1.0, 0.0, clear, &mut renderer).unwrap().expect_ready("plain endpoint");
+            let end_plain = render(1.0, 0.0, clear, 0.0, &mut renderer).unwrap().expect_ready("plain endpoint");
             let plain = read_compiled_surface(&renderer, &end_plain, id).unwrap();
             assert!(ended == plain, "separated light has exact zero contribution");
-            assert!(matches!(render(0.5, 1.0, Color::TRANSPARENT, &mut renderer),
+            assert!(matches!(render(0.5, 1.0, Color::TRANSPARENT, 0.0, &mut renderer),
                 Err(RendererCompileError::Bloom { reason: BloomCompileRefusal::NonOpaqueClear, .. })));
+            if frosted {
+                let feathered = render(0.5, 1.0, clear, 8.0, &mut renderer)
+                    .unwrap()
+                    .expect_ready("feathered Frosted Glass and Bloom");
+                let feathered_pixels = read_compiled_surface(&renderer, &feathered, id).unwrap();
+                let textures = renderer.bloom_textures_for_test(id).unwrap();
+                let feathered_stages = textures.each_ref().map(|texture| bloom_read_hdr(&gpu, texture));
+                assert_eq!(gpu_stages, feathered_stages, "all three Bloom stages are independent");
+                assert_ne!(bloom, feathered_pixels, "the replacement body must feather");
+                assert_eq!(&feathered_pixels[focus..focus + 4], &[0, 0, 0, 255]);
+            }
         }
     }
 }
@@ -2956,14 +2968,20 @@ fn frosted_glass_s2_metal_emission_original_ancestor_once_and_removal_1x_2x() {
         let emission=SurfaceEmission::try_new(PaintColor::WHITE,p).unwrap();
         let material=Glass::try_new(0.0,PaintColor::TRANSPARENT,1.0).unwrap().try_with_optics(None,0.0,0.0).unwrap()
             .with_surface_emission(Some(emission));
-        let mut leaf=SceneBuilder::new();leaf.push_frosted_glass(rect,corners,&material,10,None).unwrap();
-        let local:Arc<[crate::core::scene::SceneNode]>=Arc::from(leaf.build().root);let original=local.clone();
+        let fragment = |appearance: &Glass| -> Arc<[SceneNode]> {
+            let mut leaf = SceneBuilder::new();
+            leaf.push_frosted_glass(rect, corners, appearance, 10, None).unwrap();
+            Arc::from(leaf.build().root)
+        };
+        let local = fragment(&material);
+        let original = local.clone();
+        let feathered = fragment(&material.clone().try_with_edge_feather(8.0).unwrap());
         let width=(72.0*scale) as usize;let height=(56.0*scale) as usize;let mut first=None;
-        for radius in [12.0,0.0,12.0] {
+        for (radius, leaf) in [(12.0, &local), (0.0, &local), (12.0, &local), (12.0, &feathered)] {
             let mut scene=SceneBuilder::new();
             scene.begin_clip(RectF::new(4.0,4.0,64.0,48.0),Some(crate::core::scene::RoundedCorners::uniform(radius)));
             scene.begin_clip(RectF::new(5.0,5.0,62.0,46.0),None);
-            scene.push_retained_fragment(local.clone());scene.end_clip();scene.end_clip();
+            scene.push_retained_fragment(leaf.clone());scene.end_clip();scene.end_clip();
             let mut scene=scene.build();scene.clear_color=Color::TRANSPARENT;
             let pixels=render_scene_at_scale(&mut renderer,&compositor,id,scene,scale);let mut partial=0;let mut halo=0;
             for y in 0..height {for x in 0..width {
@@ -3175,6 +3193,148 @@ fn frosted_glass_real_metal_current_prefix_gaussian_and_replacement_1x_2x() {
         println!("HAL385_METAL sharp_foreground DPR={scale} opaque_core_pixels={cores}");
     }
     println!("HAL385_METAL evidence={}",evidence.display());
+}
+
+#[cfg(target_os="macos")]
+#[test]
+fn frosted_glass_metal_inward_feather_matches_current_prefix_at_logical_width() {
+    use crate::core::paint::{
+        Color as PaintColor, FrostedGlassAppearance as Glass, RoundedCorners as Corners,
+        analytic_surface_tests::coating,
+    };
+    use crate::renderer::pipelines::analytic_surface::tests::distance;
+
+    let base_material =
+        Glass::try_new(2.25, PaintColor::from_linear(0.66, 0.16, 0.05, 0.95), 0.65).unwrap();
+    let coated = base_material
+        .clone()
+        .try_with_optics(Some(coating(0.6)), 2.0, 0.65)
+        .unwrap();
+    let viewport = RectF::new(0.0, 0.0, 72.0, 56.0);
+    let ancestor = RectF::new(10.0, 9.0, 42.0, 36.0);
+    let tiny = RectF::new(58.0, 24.0, 6.0, 6.0);
+    let tiny_corners = Corners::uniform(1.0);
+    let corners = Corners { tl: 6.0, tr: 2.0, bl: 4.0, br: 8.0 };
+
+    for scale in [1.0_f32, 1.5, 2.0] {
+        let (mut renderer, compositor, id) =
+            setup_with_size_and_scale(72, 56, scale).expect("HAL-385 feather requires Metal");
+        let gpu = renderer.gpu_resources();
+        assert_eq!(gpu.adapter.get_info().backend, wgpu::Backend::Metal);
+        assert!(gpu.format.is_srgb());
+        let width = (72.0 * scale) as usize;
+        let height = (56.0 * scale) as usize;
+        // The left edge goes through a pixel center at each admitted scale.
+        let rect = RectF::new(12.0 + 0.5 / scale, 10.0, 32.0, 32.0);
+        for (material, clipped) in [(&base_material, false), (&coated, true)] {
+            let fragment = |appearance: &Glass| -> Arc<[SceneNode]> {
+                let mut leaf = SceneBuilder::new();
+                if clipped {
+                    leaf.begin_clip(
+                        ancestor,
+                        Some(crate::core::scene::RoundedCorners::uniform(18.0)),
+                    );
+                }
+                leaf.push_frosted_glass(rect, corners, appearance, 10, None).unwrap();
+                if clipped {
+                    leaf.end_clip();
+                } else {
+                    // The second marker's kernel cannot reach the first body.
+                    leaf.push_frosted_glass(tiny, tiny_corners, appearance, 11, None).unwrap();
+                }
+                Arc::from(leaf.build().root)
+            };
+            let hard = fragment(material);
+            let feathered = fragment(&material.clone().try_with_edge_feather(8.0).unwrap());
+            let explicit_zero = fragment(&material.clone().try_with_edge_feather(-0.0).unwrap());
+            for shift in [0.0_f32, 1.0] {
+                let render = |renderer: &mut WgpuRenderer, leaf: Option<&Arc<[SceneNode]>>| {
+                    let mut scene = SceneBuilder::new();
+                    scene.push_rect(viewport, Color::from_linear(0.04, 0.16, 0.28, 0.42), 0, None);
+                    for stripe in 0..11 {
+                        scene.push_rect(
+                            RectF::new(0.0, stripe as f32 * 5.0 + 1.0 + shift, 72.0, 1.25),
+                            Color::from_linear(0.1, 0.63, 0.38, 0.5),
+                            1,
+                            None,
+                        );
+                    }
+                    if let Some(leaf) = leaf {
+                        scene.push_retained_fragment(leaf.clone());
+                    }
+                    let mut scene = scene.build();
+                    scene.clear_color = Color::TRANSPARENT;
+                    render_scene_at_scale(renderer, &compositor, id, scene, scale)
+                };
+                let original = render(&mut renderer, None);
+                let hard_pixels = render(&mut renderer, Some(&hard));
+                let soft_pixels = render(&mut renderer, Some(&feathered));
+                if shift == 0.0 {
+                    assert_eq!(hard_pixels, render(&mut renderer, Some(&explicit_zero)));
+                }
+
+                let mut worst = 0;
+                let mut has_curved_falloff = false;
+                let mut has_inherited_partial = false;
+                let mut has_tiny_falloff = false;
+                for y in 0..height {
+                    for x in 0..width {
+                        let point = Point::new((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+                        let mut signed = distance(rect, corners, point).0;
+                        if !clipped {
+                            signed = signed.min(distance(tiny, tiny_corners, point).0);
+                        }
+                        let i = (y * width + x) * 4;
+                        let src = &original[i..i + 4];
+                        let hard = &hard_pixels[i..i + 4];
+                        let soft = &soft_pixels[i..i + 4];
+                        if signed >= 0.0 {
+                            assert_eq!(soft, src, "exterior uses the exact prefix at ({x}, {y})");
+                        }
+                        let t = (-signed / 8.0).clamp(0.0, 1.0);
+                        let f = t * t * (3.0 - 2.0 * t);
+                        for ch in 0..4 {
+                            let decode = |c: u8| {
+                                let code = f64::from(c) / 255.0;
+                                if ch == 3 { code } else { frost_decode(code) }
+                            };
+                            // The hard readback already includes own AA and the ancestor once.
+                            let linear = (1.0 - f) * decode(src[ch]) + f * decode(hard[ch]);
+                            let code = if ch == 3 { linear } else { frost_encode(linear) };
+                            worst = worst.max(soft[ch].abs_diff((code * 255.0).round() as u8));
+                        }
+                        if t > 0.0 && t < 1.0 && soft != hard && soft != src {
+                            has_curved_falloff |= point.x < rect.x + corners.tl
+                                && point.y < rect.y + corners.tl;
+                            if clipped {
+                                let mask_distance = distance(ancestor, Corners::uniform(18.0), point).0;
+                                has_inherited_partial |= mask_distance > 0.0
+                                    && mask_distance < 0.5 / f64::from(scale);
+                            } else {
+                                has_tiny_falloff |= point.x >= tiny.x && point.x < tiny.x + tiny.width;
+                            }
+                        }
+                    }
+                }
+                assert!(worst <= 2, "feather {scale}x clipped={clipped} prefix shift={shift} error={worst}");
+                if clipped {
+                    assert!(has_inherited_partial, "{scale}x must exercise partially masked feather");
+                } else {
+                    assert!(has_curved_falloff && has_tiny_falloff);
+                    let y = (28.0 * scale) as usize;
+                    let alpha_index = |inset: f32| (y * width + ((12.0 + inset) * scale) as usize) * 4 + 3;
+                    let alphas = [0.0, 2.0, 4.0, 6.0, 8.0].map(|inset| soft_pixels[alpha_index(inset)]);
+                    assert!(alphas.windows(2).all(|pair| pair[0] < pair[1]), "{scale}x: {alphas:?}");
+                    let edge = alpha_index(0.0);
+                    assert_eq!(&soft_pixels[edge - 3..=edge], &original[edge - 3..=edge]);
+                    assert_ne!(hard_pixels[edge], original[edge], "hard body has coverage at the boundary");
+                    let full = alpha_index(8.0);
+                    assert_eq!(&soft_pixels[full - 3..=full], &hard_pixels[full - 3..=full]);
+                }
+                println!("HAL385_FEATHER Metal {scale}x clipped={clipped} shift={shift} max_encoded_error={worst}");
+            }
+        }
+    }
 }
 
 #[cfg(target_os="macos")]
