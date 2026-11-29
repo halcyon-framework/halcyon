@@ -56,6 +56,9 @@ use crate::widgets::scrollbar::{
     OVERLAY_SCROLLBAR_HIDE_DELAY_SECS, ScrollbarH, ScrollbarLayout, ScrollbarState, ScrollbarV,
 };
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod native_direct_tests;
+
 const SCROLLBAR_FADE_SECS: f32 = 0.3;
 
 /// Half-width of each retained separator band in content-space logical pixels.
@@ -2632,6 +2635,7 @@ impl Widget for ScrollArea {
                         // Sync target to smooth container for frame-driven convergence
                         let offset = self.state.logical_offset;
                         self.smooth.set_target_offset((offset.x, offset.y));
+                        self.settle_native_user_scroll_input(cx, effective_delta_x != 0.0, delta_y != 0.0);
                         self.publish_vertical_scroll_position();
                         self.notify_scroll_input(cx, previous);
                         if !self.auto_hides_scrollbars() {
@@ -3363,6 +3367,7 @@ impl ScrollArea {
                 // Sync target for jump
                 let offset = self.state.logical_offset;
                 self.smooth.set_target_offset((offset.x, offset.y));
+                self.settle_native_user_scroll_input(cx, false, true);
                 self.notify_scroll_input(cx, previous);
                 self.scrollbar_activity = true;
 
@@ -3421,6 +3426,7 @@ impl ScrollArea {
                 // Sync target for jump
                 let offset = self.state.logical_offset;
                 self.smooth.set_target_offset((offset.x, offset.y));
+                self.settle_native_user_scroll_input(cx, true, false);
                 self.notify_scroll_input(cx, previous);
                 self.scrollbar_activity = true;
 
@@ -3462,6 +3468,7 @@ impl ScrollArea {
             // Sync target for frame-driven convergence (drag mode uses snappier lerp)
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
+            self.settle_native_user_scroll_input(cx, false, true);
             self.publish_vertical_scroll_position();
             self.notify_scroll_input(cx, previous);
             self.scrollbar_activity = true;
@@ -3475,6 +3482,7 @@ impl ScrollArea {
             // Sync target for frame-driven convergence
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
+            self.settle_native_user_scroll_input(cx, true, false);
             self.notify_scroll_input(cx, previous);
             self.scrollbar_activity = true;
             return true;
@@ -3538,6 +3546,7 @@ impl ScrollArea {
     }
 
     fn finish_scrollbar_drag(&mut self) {
+        self.settle_native_user_scroll_axes(self.scrollbar_h.dragging, self.scrollbar_v.dragging);
         if self.scrollbar_v.dragging {
             self.scrollbar_v.end_drag();
         } else {
@@ -3545,6 +3554,26 @@ impl ScrollArea {
         }
         self.smooth.end_drag();
         self.scrollbar_activity |= self.auto_hides_scrollbars();
+    }
+
+    fn settle_native_user_scroll_input(&mut self, cx: &mut EventContext, horizontal: bool, vertical: bool) {
+        if self.settle_native_user_scroll_axes(horizontal, vertical) {
+            cx.invalidate_paint();
+            if vertical { cx.invalidate_scroll_dependent_ancestor_layout(); }
+        }
+    }
+
+    fn settle_native_user_scroll_axes(&mut self, horizontal: bool, vertical: bool) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let before = self.smooth.visual_offset();
+            let offset = self.state.logical_offset;
+            if horizontal { self.smooth.jump_to_offset_x(offset.x); }
+            if vertical { self.smooth.jump_to_offset_y(offset.y); }
+            before != self.smooth.visual_offset()
+        }
+        #[cfg(target_arch = "wasm32")]
+        { let _ = (horizontal, vertical); false }
     }
 }
 
