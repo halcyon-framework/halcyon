@@ -1,9 +1,12 @@
 use crate::core::widget::Widget;
+#[cfg(test)]
+mod compact_readout_tests;
 use crate::core::widget_tree::WidgetTreeLifetimeToken;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::{
     button::Button, combo_box::ComboBox, text_area::TextArea, text_edit::TextEdit,
     text_field::TextField,
+    readout::{LabelValueReadout, StatusBadge},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +42,12 @@ pub(crate) struct EffectiveWidgetAvailability {
 
 pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailability> {
     let any = widget.as_any();
+    if let Some(value) = any.downcast_ref::<LabelValueReadout>() {
+        return Some(EffectiveWidgetAvailability { enabled: value.is_enabled(), read_only: None });
+    }
+    if let Some(value) = any.downcast_ref::<StatusBadge>() {
+        return Some(EffectiveWidgetAvailability { enabled: value.is_enabled(), read_only: None });
+    }
     if let Some(button) = any.downcast_ref::<Button>() {
         return Some(EffectiveWidgetAvailability {
             enabled: button.is_enabled(),
@@ -71,7 +80,11 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
 }
 
 pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailability) {
-    if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
+    if let Some(value) = widget.as_any_mut().downcast_mut::<LabelValueReadout>() {
+        value.apply_availability_policy(policy.enabled);
+    } else if let Some(value) = widget.as_any_mut().downcast_mut::<StatusBadge>() {
+        value.apply_availability_policy(policy.enabled);
+    } else if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
         button.apply_availability_policy(policy.enabled);
     } else if let Some(combo) = widget.as_any_mut().downcast_mut::<ComboBox>() {
         combo.apply_availability_policy(policy.enabled);
@@ -99,6 +112,10 @@ pub(crate) fn observe_keyboard_boundary(
     {
         if let Some(button) = node.widget.as_any_mut().downcast_mut::<Button>() {
             button.observe_availability_key_boundary(event);
+        } else if let Some(value) = node.widget.as_any_mut().downcast_mut::<LabelValueReadout>() {
+            value.observe_availability_key_boundary(event);
+        } else if let Some(value) = node.widget.as_any_mut().downcast_mut::<StatusBadge>() {
+            value.observe_availability_key_boundary(event);
         }
     }
 }

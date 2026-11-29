@@ -46,13 +46,13 @@ pub enum ButtonState {
 }
 
 #[derive(Default)]
-struct ButtonPointerActivation {
+pub(crate) struct ButtonPointerActivation {
     eligible: bool,
     pointer: Option<crate::core::event::PointerId>,
 }
 
 impl ButtonPointerActivation {
-    fn begin(&mut self, pointer: crate::core::event::PointerId) -> bool {
+    pub(crate) fn begin(&mut self, pointer: crate::core::event::PointerId) -> bool {
         if self.pointer.is_some_and(|owner| owner != pointer) {
             return false;
         }
@@ -61,18 +61,20 @@ impl ButtonPointerActivation {
         true
     }
 
-    fn owns(&self, pointer: crate::core::event::PointerId) -> bool {
+    pub(crate) fn owns(&self, pointer: crate::core::event::PointerId) -> bool {
         self.pointer == Some(pointer)
     }
 
-    fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         self.eligible = false;
     }
 
-    fn take(&mut self) -> bool {
+    pub(crate) fn take(&mut self) -> bool {
         self.pointer = None;
         std::mem::take(&mut self.eligible)
     }
+
+    pub(crate) fn is_eligible(&self) -> bool { self.eligible }
 }
 
 #[derive(Debug, Clone, PartialEq)]

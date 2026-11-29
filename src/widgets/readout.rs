@@ -1,5 +1,8 @@
 //! Compact readout widgets for dense, low-interaction data surfaces.
 
+mod compact;
+pub use compact::{LabelValueReadout, StatusBadge};
+
 // INV-READOUT-GEOM-1: Readout widgets preserve a compact, table-like geometry
 // profile for professional dashboards: 22px data rows, 24px headers/strips,
 // 34px status cells, and 1px structural hairlines. These are display-surface

@@ -2,6 +2,7 @@
 
 mod textfield_motion_metal;
 mod compound_fill;
+mod compact_readout;
 
 
 use std::collections::HashMap;

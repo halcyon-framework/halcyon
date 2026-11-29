@@ -14,6 +14,13 @@ use crate::core::paint::{Color, SurfaceGradient};
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
 
+mod contrast;
+pub(crate) use contrast::contrasted_color;
+#[cfg(test)]
+pub(crate) use contrast::contrast_ratio;
+mod readout;
+pub use readout::{ReadoutAppearance, ReadoutMetrics, ReadoutPaintValues, ReadoutRegionPaint};
+
 /// Material selected by the Theme for Buttons that inherit its policy.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonMaterialPolicy {
@@ -814,6 +821,12 @@ pub enum ButtonPaintCase {
     Selected,
 }
 
+pub(crate) fn component_paint_case(enabled: bool, pressed: bool, hovered: bool, selected: bool) -> ButtonPaintCase {
+    if !enabled { ButtonPaintCase::Disabled } else if pressed { ButtonPaintCase::Pressed }
+    else if hovered { ButtonPaintCase::Hovered } else if selected { ButtonPaintCase::Selected }
+    else { ButtonPaintCase::Resting }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MissingAppearanceValue {
     Definition,
@@ -1397,16 +1410,12 @@ fn resolve_values(
 
     // Property precedence chooses paint values only; no fact is collapsed or
     // consumed. Framework cue eligibility remains independent of focus truth.
-    let (paint_case, paint) = if !request.input.button.enabled {
-        (ButtonPaintCase::Disabled, values.disabled.as_ref())
-    } else if request.input.button.pressed {
-        (ButtonPaintCase::Pressed, values.pressed.as_ref())
-    } else if request.input.button.hovered {
-        (ButtonPaintCase::Hovered, values.hovered.as_ref())
-    } else if request.input.selection.is_some_and(|fact| fact.selected) {
-        (ButtonPaintCase::Selected, values.selected.as_ref())
-    } else {
-        (ButtonPaintCase::Resting, values.resting.as_ref())
+    let paint_case = component_paint_case(request.input.button.enabled, request.input.button.pressed,
+        request.input.button.hovered, request.input.selection.is_some_and(|fact| fact.selected));
+    let paint = match paint_case {
+        ButtonPaintCase::Disabled => values.disabled.as_ref(), ButtonPaintCase::Pressed => values.pressed.as_ref(),
+        ButtonPaintCase::Hovered => values.hovered.as_ref(), ButtonPaintCase::Selected => values.selected.as_ref(),
+        ButtonPaintCase::Resting => values.resting.as_ref(),
     };
     let paint = paint.ok_or(missing(MissingAppearanceValue::Paint(paint_case)))?;
     let mut composition = Vec::with_capacity(MAX_BUTTON_COMPOSITION_LAYERS);
