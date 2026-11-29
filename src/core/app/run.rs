@@ -2103,6 +2103,15 @@ impl App {
                             debug_outlines,
                         );
                         resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
+                        // HAL354 §4.1: a Layout manifest requests the next legal
+                        // Phase 2; it does not invalidate this completed scene.
+                        // Pending resident roles gate only their own output/input.
+                        if widget_tree.has_pending_composite_choice_work() {
+                            pending_render = true;
+                            ticker.notify_reason(FrameReason::Forced);
+                            #[cfg(target_arch = "wasm32")]
+                            window.request_redraw();
+                        }
                         let primary_geometry_ready = !scene_outcome.needs_next_frame;
                         let plot_pending = scene_outcome.plot_evidence.iter()
                             .any(|plot| plot.pending_surface() == Some(base_surface_id));

@@ -3871,6 +3871,8 @@ fn build_canonical_scene_reusing(
                         return SceneBuildOutcome {
                             scene: None,
                             visual_changed: false,
+                            // Resource readiness is not deferred geometry. The
+                            // App host separately schedules current role work.
                             needs_next_frame: false,
                             material_pending: true,
                             plot_evidence: continuation.plot_evidence,

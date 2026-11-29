@@ -936,6 +936,12 @@ impl WidgetTree {
         }
     }
 
+    /// An existing Layout manifest is an unconsumed Phase-2 transaction.
+    pub(crate) fn has_pending_composite_choice_work(&self) -> bool {
+        self.composite_editors.as_ref().is_some_and(|registry| registry.manifests.iter()
+            .any(|(owner, (mount, _))| self.concrete_mount(*owner).as_ref() == Some(mount)))
+    }
+
     pub(crate) fn process_composite_choice_work(
         &mut self,
         router: &mut crate::core::event_router::EventRouter,
