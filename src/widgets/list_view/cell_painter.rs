@@ -18,6 +18,7 @@ pub(crate) fn cell_value_text(value: &ValueState<CellValue>) -> String {
         ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
         ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
         ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
+        ValueState::Ready(CellValue::DateTime(value)) => crate::widgets::tabular_view::data_adapter::date_time_cell_text(*value),
         ValueState::Ready(CellValue::Null) => "\u{2014}".to_string(),
         ValueState::Pending => "...".to_string(),
         ValueState::Missing => String::new(),
@@ -74,6 +75,38 @@ pub trait CellPainter {
 /// Default cell painter — renders cell values as text.
 /// This preserves the exact current ListView behavior.
 pub struct DefaultCellPainter;
+
+pub(crate) fn paint_date_time_presentation(
+    cx: &mut PaintContext,
+    rect: RectF,
+    presentation: &crate::engines::cell_source::DateTimeCellPresentation,
+    selected: bool,
+    _font_size: f32,
+    _text_padding: f32,
+) {
+    use crate::engines::cell_source::Severity;
+    let font_size = cx.theme.typography.font_size;
+    let color = if selected {
+        cx.theme.colors.list.text_selected
+    } else if presentation.subdued {
+        cx.theme.colors.typography.secondary
+    } else {
+        match presentation.severity {
+            Severity::Neutral => cx.theme.colors.list.text,
+            Severity::Success => cx.theme.colors.semantic.success,
+            Severity::Warning => cx.theme.colors.semantic.warning,
+            Severity::Error => cx.theme.colors.semantic.error,
+            Severity::Info => cx.theme.colors.semantic.info,
+        }
+    };
+    let run = cx.text_engine.shape(&presentation.caption, font_size);
+    let metrics = cx.text_engine.font_metrics(font_size);
+    let text_y = rect.y + crate::core::text_engine::compute_control_text_baseline_y(
+        rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset,
+    ) - metrics.ascent;
+    cx.scene.push_text_with_backgrounds(&run, rect.x + cx.theme.geometry.text_field.padding_x,
+        text_y, color, Vec::new(), 3, None);
+}
 
 impl CellPainter for DefaultCellPainter {
     fn paint_cell(

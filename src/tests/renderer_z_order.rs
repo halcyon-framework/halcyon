@@ -3,6 +3,7 @@
 mod textfield_motion_metal;
 mod compound_fill;
 mod compact_readout;
+mod cell_seams;
 
 
 use std::collections::HashMap;
@@ -3249,7 +3250,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
         ("date-range", DateTimeSelection::DateRange { start: date(2), end: date(6) }),
         ("date-time-range", DateTimeSelection::DateTimeRange { start: point(9, 7), end: point(11, 30) }),
     ];
-    let output = std::path::Path::new("target/datetime-popup-proof");
+    let output = std::path::Path::new("target/datetime-window-popup-proof");
     std::fs::create_dir_all(output).unwrap();
     let mut captures = 0;
     for (theme_name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
@@ -3265,7 +3266,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                     left: 4.0, top: 99.0, right: 4.0, bottom: 0.0,
                 })), None, 0);
                 let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
-                tree.set_flex(scroll, FlexParams::fixed(466.2705));
+                tree.set_flex(scroll, FlexParams::fixed(780.0));
                 let content = tree.add_child(scroll, Box::new(Flex::column().with_padding(EdgeInsets {
                     left: 16.0, top: 770.4834, right: 0.0, bottom: 600.0,
                 })), None, 0);
@@ -3283,7 +3284,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                     )
                 };
                 frame(&mut renderer, &mut tree, &mut harness, &domains);
-                tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().jump_to_y(356.2129);
+                tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().jump_to_y(116.2129);
                 tree.mark_paint_dirty(scroll);
                 frame(&mut renderer, &mut tree, &mut harness, &domains);
                 let anchor = tree.get_absolute_paint_rect(control).unwrap();
@@ -3302,15 +3303,17 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                 }
                 for below in [false, true] {
                 if below {
-                    tree.set_flex(scroll, FlexParams::fixed(780.0));
-                    tree.mark_layout_dirty(root);
+                    tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().jump_to_y(380.2129);
+                    tree.mark_paint_dirty(scroll);
                 }
                 let opened = frame(&mut renderer, &mut tree, &mut harness, &domains);
                 let overlay = harness.overlay_fragment(owner).unwrap();
-                let SceneNode::Clip(clip) = &overlay[0] else { panic!("actual popup exterior clip") };
-                let popup = clip.rect.translate(-offset.0, -offset.1);
-                let admitted = tree.own_presentation_geometry(control, scale).unwrap().clip;
+                let SceneNode::Clip(window_clip) = &overlay[0] else { panic!("actual popup window clip") };
+                let SceneNode::Clip(clip) = &window_clip.children[0] else { panic!("actual popup exterior clip") };
+                let popup = clip.rect;
+                let admitted = tree.own_presentation_geometry(control, scale).unwrap().root_viewport;
                 assert_eq!(popup.intersection(&admitted), Some(popup), "{theme_name} {mode} {scale}x");
+                let offset = tree.cumulative_scroll_offset(control);
                 if below {
                     assert!(popup.y >= anchor.bottom() - offset.1 - 1.0 / scale);
                 } else {
@@ -8024,9 +8027,12 @@ mod cell_integrated_chrome_tests {
             frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
             h.advance_transition_time(if width == 160.0 { 1.0 } else { 2.0 });
             let opened = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
-            let (row, background, translation) = find_popup_row(&opened.scene_root, Point::new(0.0,0.0)).unwrap();
-            let popup = RectF::new(row.position.x + background.x_offset + translation.x,
-                row.position.y + background.y_offset + translation.y, background.width, 96.0);
+            // Row fills use the actual rounded-clip-capable Rect path, not
+            // TextBackgroundSpan. Consume the existing qualified hit/paint
+            // geometry, then retain the real GPU and option-commit assertions.
+            let local_popup = ComboBox::test_popup_local_rect(&tree, editor);
+            assert_eq!(local_popup.height, 96.0, "four real current popup rows");
+            let popup = local_popup.translate(rect.x - sx, rect.y - sy);
             assert_eq!(popup.x, rect.x - sx); assert_eq!(popup.y, rect.bottom() - sy);
             assert_eq!(rounded_shell_count(&h.local_fragment(owner).unwrap(), rect), 0);
             let image = pixels(&mut renderer, &compositor, surface, &opened, scale);

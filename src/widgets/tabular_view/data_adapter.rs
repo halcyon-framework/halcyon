@@ -382,6 +382,7 @@ pub enum CellValue {
     Int(i64),
     Float(f64),
     String(String),
+    DateTime(crate::model::date_time::DateTimeSelection),
 }
 
 /// Display-only base-row treatment. Selection and hover retain their own policy.
@@ -396,6 +397,24 @@ impl ListViewRowPresentation {
         let strength = match self { Self::Subdued { strength } | Self::Tint { strength, .. } => strength };
         strength.is_finite() && (0.0..=1.0).contains(&strength)
     }
+}
+
+pub(crate) fn date_time_cell_text(value: crate::model::date_time::DateTimeSelection) -> String {
+    use crate::model::date_time::DateTimeEndpoint;
+    if value.validate().is_err() { return "[invalid date/time]".to_owned(); }
+    let endpoint = |which| {
+        let date = value.date(which).map(|date| date.to_iso8601());
+        let time = value.time(which).map(|time| time.format_24h());
+        match (date, time) {
+            (Some(date), Some(time)) => format!("{date} {time}"),
+            (Some(date), None) => date,
+            (None, Some(time)) => time,
+            (None, None) => String::new(),
+        }
+    };
+    let start = endpoint(DateTimeEndpoint::Start);
+    if value.mode().is_range() { format!("{start} – {}", endpoint(DateTimeEndpoint::End)) }
+    else { start }
 }
 
 /// Invalidation event from the data layer (SPEC-HAL-188 §9.1).
@@ -553,6 +572,15 @@ pub trait DataSource {
 
     /// Read a cell value.
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue>;
+
+    /// Display-only facts read by the adapter with the current typed value.
+    fn date_time_cell_presentation(
+        &self,
+        _row: RowId,
+        _column: ColumnId,
+    ) -> Option<crate::engines::cell_source::DateTimeCellPresentation> {
+        None
+    }
 
     /// Optional provider-prepared row appearance; never queried by Paint.
     fn row_presentation(&self, _row: RowId) -> Option<ListViewRowPresentation> { None }
@@ -783,6 +811,25 @@ impl<S: DataSource> DataAdapter<S> {
     /// Caller must handle all variants (Ready, Pending, Denied, Error, Missing).
     pub fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         self.source.read_cell(row, column)
+    }
+
+    pub(crate) fn prepare_date_time_cell(
+        &self,
+        row: RowId,
+        column: ColumnId,
+        value: crate::model::date_time::DateTimeSelection,
+    ) -> Option<crate::engines::cell_source::DateTimeCellEditorSpec> {
+        let revision = self.current_order_revision;
+        let capabilities = self.capabilities(row, column);
+        if !(capabilities.visible && capabilities.readable && !capabilities.redacted)
+            || value.validate().is_err() || self.source.order_revision() != revision
+        {
+            return None;
+        }
+        let presentation = self.source.date_time_cell_presentation(row, column);
+        (self.source.order_revision() == revision).then_some(
+            crate::engines::cell_source::DateTimeCellEditorSpec { current_value: value, presentation },
+        )
     }
 
     pub(crate) fn prepare_row_presentation(&self, row: RowId) -> Option<ListViewRowPresentation> {

@@ -15,6 +15,7 @@ use crate::core::widget::Widget;
 use crate::engines::cell_mechanics::{
     CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest,
     CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRoleKey, CompositeChoiceWork,
+    ResidentCellCommit, ResidentCellFamily, ResidentCellSpec,
 };
 use crate::engines::cell_source::{Cell as DataCell, ComboBoxCellEditorSpec, PropertyValue};
 use crate::engines::hierarchical::{NodeMeta, VisibleRow};
@@ -160,6 +161,8 @@ pub struct ListViewCore<S: DataSource> {
 
     /// Body widget's TreeWidgetId for layout invalidation.
     pub body_widget_id: Option<TreeWidgetId>,
+    pub(crate) cell_edge_declaration: Option<crate::core::appearance::ListViewCellEdgeDeclaration>,
+    pub(crate) leading_cell_edge_at_rest: bool,
 
     /// Horizontal scroll link for header/footer alignment with body scroll.
     pub horizontal_scroll_link: Option<HorizontalScrollLink>,
@@ -202,6 +205,8 @@ pub struct ListViewCore<S: DataSource> {
 
     /// SPEC-HAL-167: Cached SPEC-HAL-188 cell values for custom painters.
     realized_cell_values: HashMap<(u64, ColumnId), ValueState<CellValue>>,
+    realized_date_presentations: HashMap<(u64, ColumnId), crate::engines::cell_source::DateTimeCellPresentation>,
+    realized_readonly_dates: HashSet<(u64, ColumnId)>,
     realized_row_presentations: HashMap<u64, ListViewRowPresentation>,
 
     /// Columns configured to mount inline ComboBox editors for string values.
@@ -261,6 +266,8 @@ impl<S: DataSource> ListViewCore<S> {
             hovered_separator: None,
             active_resize_separator: None,
             body_widget_id: None,
+            cell_edge_declaration: None,
+            leading_cell_edge_at_rest: true,
             horizontal_scroll_link: None,
             horizontal_scroll_freeze: None,
             intent_policy: TabularIntentPolicy::multi(),
@@ -275,6 +282,8 @@ impl<S: DataSource> ListViewCore<S> {
             cell_painter: Box::new(DefaultCellPainter),
             custom_cell_painter: false,
             realized_cell_values: HashMap::new(),
+            realized_date_presentations: HashMap::new(),
+            realized_readonly_dates: HashSet::new(),
             realized_row_presentations: HashMap::new(),
             combo_box_options: HashMap::new(),
             activation_callback: None,
@@ -965,6 +974,8 @@ impl<S: DataSource> ListViewCore<S> {
 
     pub fn realize_visible_cells(&mut self, visible_rows: &[VisibleRow]) {
         self.realized_cell_values.clear();
+        self.realized_date_presentations.clear();
+        self.realized_readonly_dates.clear();
         self.realized_row_presentations.clear();
 
         let column_ids: Vec<ColumnId> = self
@@ -982,6 +993,31 @@ impl<S: DataSource> ListViewCore<S> {
             }
             for column_id in &column_ids {
                 let value = self.adapter.read_cell(row_id, *column_id);
+                // The newly admitted typed date family must not lower a denied
+                // value into either CMS text or custom-painter content. Editor
+                // refusal alone does not qualify a readable presentation.
+                let date_policy = matches!(&value, ValueState::Ready(CellValue::DateTime(_)))
+                    .then(|| self.adapter.capabilities(row_id, *column_id));
+                let value = if let Some(policy) = &date_policy {
+                    if !policy.visible {
+                        ValueState::Missing
+                    } else if !policy.readable || policy.redacted {
+                        ValueState::Denied { reason: None }
+                    } else {
+                        value
+                    }
+                } else {
+                    value
+                };
+                if let ValueState::Ready(CellValue::DateTime(date)) = &value
+                    && let Some(presentation) = self.adapter.prepare_date_time_cell(row_id, *column_id, *date)
+                        .and_then(|spec| spec.presentation)
+                {
+                    self.realized_date_presentations.insert((row.node_id, *column_id), presentation);
+                    if date_policy.as_ref().is_some_and(|policy| !policy.editable || !policy.committable) {
+                        self.realized_readonly_dates.insert((row.node_id, *column_id));
+                    }
+                }
                 self.realized_cell_values
                     .insert((row.node_id, *column_id), value.clone());
                 cells.insert((row.node_id, *column_id), self.cell_from_value_state(value));
@@ -999,7 +1035,7 @@ impl<S: DataSource> ListViewCore<S> {
         &mut self,
         manifest: Option<CompositeChoiceManifest>,
         mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
-        on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, String)>,
+        on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
     ) -> Vec<CompositeChoiceWork> {
         if manifest
             .as_ref()
@@ -1026,9 +1062,7 @@ impl<S: DataSource> ListViewCore<S> {
             mounts,
             |role, realized| {
                 use CompositeChoiceAdmission::{NonReady, Ready, Retired};
-                let (Some(&visible_column), Some(options)) =
-                    (columns.get(&role.column_id), options.get(&role.column_id))
-                else {
+                let Some(&visible_column) = columns.get(&role.column_id) else {
                     return Retired;
                 };
                 let row = RowId::from_raw(role.row_id);
@@ -1047,14 +1081,25 @@ impl<S: DataSource> ListViewCore<S> {
                     return NonReady(CompositeChoiceReadiness::PolicyDenied);
                 }
                 match adapter.read_cell(row, role.column_id) {
-                    ValueState::Ready(value) if !matches!(value, CellValue::String(_)) => Retired,
                     _ if !(capabilities.editable && capabilities.committable) => {
                         NonReady(CompositeChoiceReadiness::PolicyDenied)
                     }
-                    ValueState::Ready(CellValue::String(current_value)) => Ready(ComboBoxCellEditorSpec {
-                        current_value,
-                        options: options.clone(),
-                    }),
+                    ValueState::Ready(CellValue::String(current_value)) => {
+                        let Some(options) = options.get(&role.column_id) else { return Retired; };
+                        Ready(ResidentCellSpec::Choice(ComboBoxCellEditorSpec {
+                            current_value,
+                            options: options.clone(),
+                        }))
+                    }
+                    ValueState::Ready(CellValue::DateTime(value)) => {
+                        if capabilities.redacted {
+                            return NonReady(CompositeChoiceReadiness::PolicyDenied);
+                        }
+                        match adapter.prepare_date_time_cell(row, role.column_id, value) {
+                            Some(spec) => Ready(ResidentCellSpec::DateTime(spec)),
+                            None => NonReady(CompositeChoiceReadiness::Error),
+                        }
+                    }
                     ValueState::Ready(_) => Retired,
                     ValueState::Pending => NonReady(CompositeChoiceReadiness::Pending),
                     ValueState::Denied { .. } => NonReady(CompositeChoiceReadiness::Denied),
@@ -1066,6 +1111,32 @@ impl<S: DataSource> ListViewCore<S> {
         )
     }
 
+    pub(crate) fn commit_resident_date(
+        &mut self,
+        role: CompositeChoiceRoleKey,
+        value: crate::model::date_time::DateTimeSelection,
+    ) {
+        self.sync_data_source();
+        let row = RowId::from_raw(role.row_id);
+        let revision = self.adapter.order_revision();
+        let visible = self.cms.hts().column_model().columns().iter()
+            .any(|column| column.id == role.column_id && column.visible);
+        if !visible || value.validate().is_err()
+            || !self.cms.resident_commit_is_current(role, ResidentCellFamily::DateTime, revision)
+            || !matches!(self.adapter.locate_row(row), ValueState::Ready(Some(_)))
+        { return; }
+        let caps = self.adapter.capabilities(row, role.column_id);
+        if !(caps.visible && caps.readable && caps.editable && caps.committable && !caps.redacted) {
+            return;
+        }
+        let ValueState::Ready(CellValue::DateTime(current)) = self.adapter.read_cell(row, role.column_id) else { return; };
+        if current.validate().is_err() || current.mode() != value.mode()
+            || self.adapter.order_revision() != revision { return; }
+        if self.adapter.commit_cell(row, role.column_id, CellValue::DateTime(value)) {
+            self.sync_data_source();
+        }
+    }
+
     pub fn realized_cell_value_state(
         &self,
         node_id: u64,
@@ -1075,6 +1146,15 @@ impl<S: DataSource> ListViewCore<S> {
             .get(&(node_id, column_id))
             .cloned()
             .unwrap_or(ValueState::Missing)
+    }
+
+    pub(crate) fn realized_date_presentation(&self, row: u64, column: ColumnId)
+        -> Option<&crate::engines::cell_source::DateTimeCellPresentation> {
+        self.realized_date_presentations.get(&(row, column))
+    }
+
+    pub(crate) fn realized_readonly_date(&self, row: u64, column: ColumnId) -> bool {
+        self.realized_readonly_dates.contains(&(row, column))
     }
 
     pub(crate) fn realized_row_presentation(&self, row: RowId) -> Option<ListViewRowPresentation> {
@@ -1330,6 +1410,11 @@ impl<S: DataSource> ListViewCore<S> {
             ValueState::Ready(CellValue::Bool(b)) => {
                 Some(DataCell::new(PropertyValue::Bool(b), true))
             }
+            ValueState::Ready(CellValue::DateTime(value)) => Some(DataCell::new(
+                PropertyValue::ReadOnly(Box::new(PropertyValue::String(
+                    crate::widgets::tabular_view::data_adapter::date_time_cell_text(value),
+                ))), true,
+            )),
             ValueState::Ready(CellValue::Null) => Some(DataCell::new(
                 PropertyValue::String("\u{2014}".to_string()),
                 true,

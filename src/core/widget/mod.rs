@@ -1092,48 +1092,125 @@ impl<'a> PaintContext<'a> {
             .map_or(Default::default(), |node| node.cell_editor_presentation)
     }
 
-    /// HAL391: only this consumer's already prepared CMS members are visible.
+    /// HAL391 §19: consume only the current closed ListView row publication.
+    pub(crate) fn cell_editor_row_hovered(&self) -> bool {
+        let Some(node) = self.current_node.and_then(|id| self.tree.node(id)) else { return false; };
+        if node.cell_editor_presentation != crate::core::appearance::CellEditorPresentation::CellIntegrated {
+            return false;
+        }
+        let Some(consumer) = node.parent.and_then(|id| self.tree.widget_id_for_node(id)) else { return false; };
+        let Some(projection) = self.tree.list_view_cell_edges.get(&consumer) else { return false; };
+        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(node.id)) else { return false; };
+        projection.declaration.header.is_live() && projection.declaration.scroll.is_live()
+            && projection.declaration.body.is_live() && projection.window == facts.window()
+            && projection.domain == facts.interaction_domain()
+            && projection.row_hovered_editors.get(&node.id).is_some_and(|mount| mount.is_live())
+    }
+
+    /// HAL391: only this consumer's current editor or neutral date segments.
     pub(crate) fn has_cell_editor_edge(
         &self, row: u64, column: crate::model::tabular::column::ColumnId,
     ) -> bool {
-        let Some(owner) = self.current_node.and_then(|id| self.tree.widget_id_for_node(id)) else {
-            return false;
-        };
-        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else { return false; };
-        self.tree.cell_edges.get(&owner).and_then(|edges| edges.get(&(row, column))).is_some_and(|edge| {
+        self.prepared_cell_edge_state(row, column).is_some()
+    }
+
+    fn prepared_cell_edge_state(&self, row: u64, column: crate::model::tabular::column::ColumnId)
+        -> Option<crate::core::theme::ControlChromeState> {
+        let owner = self.tree.widget_id_for_node(self.current_node?)?;
+        let facts = self.appearance?.for_owner(owner);
+        if let Some(edge) = self.tree.cell_edges.get(&owner).and_then(|edges| edges.get(&(row, column))).filter(|edge| {
             edge.consumer.is_live() && edge.editor.is_live()
                 && edge.window == facts.window() && edge.domain == facts.interaction_domain()
-        })
+        }) { return Some(edge.state); }
+        let projection = self.tree.list_view_cell_edges.get(&owner)?;
+        (projection.declaration.body.is_live() && projection.declaration.header.is_live()
+            && projection.declaration.scroll.is_live() && projection.window == facts.window()
+            && projection.domain == facts.interaction_domain()
+            && projection.display_only_dates.contains(&(row, column)))
+            .then_some(crate::core::theme::ControlChromeState::Idle)
     }
 
     /// Allocations are ephemeral paint inputs from the consumer's current
     /// geometry projection. No child/widget lookup or stored rect is involved.
+    pub(crate) fn list_view_cell_edge_allocations(&self, pinned: bool)
+        -> Option<Vec<(u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>> {
+        let owner = self.tree.widget_id_for_node(self.current_node?)?;
+        let projection = self.tree.list_view_cell_edges.get(&owner)?;
+        let facts = self.appearance?.for_owner(owner);
+        if !projection.declaration.body.is_live() || !projection.declaration.header.is_live()
+            || !projection.declaration.scroll.is_live() || projection.window != facts.window()
+            || projection.domain != facts.interaction_domain() { return None; }
+        Some(projection.allocations.iter().filter(|a| a.pinned == pinned)
+            .map(|a| (a.row, a.column, a.rect, a.selected, a.hovered)).collect())
+    }
+
+    pub(crate) fn list_view_full_surface_bool_rects(&self, row: u64) -> Vec<RectF> {
+        let Some(owner) = self.current_node.and_then(|node| self.tree.widget_id_for_node(node)) else { return Vec::new(); };
+        let Some(projection) = self.tree.list_view_cell_edges.get(&owner) else { return Vec::new(); };
+        let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else { return Vec::new(); };
+        if !projection.declaration.body.is_live() || !projection.declaration.header.is_live()
+            || !projection.declaration.scroll.is_live() || projection.window != facts.window()
+            || projection.domain != facts.interaction_domain() { return Vec::new(); }
+        projection.allocations.iter().filter(|a| a.row == row && a.full_surface_bool)
+            .filter_map(|a| a.rect.intersection(&a.clip)).collect()
+    }
+
+    /// HAL391 §17.1: the fixed header is the sole common-boundary emitter.
+    /// Its peer contribution is only the already admitted immutable partition.
+    pub(crate) fn paint_list_view_header_boundary(&mut self,
+        body: Option<crate::utils::id::TreeWidgetId>, rect: RectF, layer: u32) {
+        use crate::core::theme::ControlChromeState as State;
+        let sf = self.scale_factor;
+        let boundary = crate::core::math::snap_to_physical(rect.bottom(), sf);
+        let owner = self.current_node.and_then(|node| self.tree.widget_id_for_node(node));
+        let scroll = self.current_node.map_or((0.0, 0.0), |node| self.tree.cumulative_scroll_offset(node));
+        let projection = body.and_then(|body| self.tree.list_view_cell_edges.get(&body))
+            .filter(|p| Some(p.declaration.header.owner()) == owner
+                && p.declaration.header.is_live() && p.declaration.body.is_live()
+                && p.declaration.scroll.is_live() && p.scale_factor == sf
+                && p.boundary.is_some_and(|b| (b + scroll.1 - boundary).abs() < 0.0001)
+                && owner.and_then(|id| self.appearance.map(|a| a.for_owner(id)))
+                    .is_some_and(|facts| p.window == facts.window() && p.domain == facts.interaction_domain()));
+        let mut start = rect.x;
+        let mut emit = |left: f32, right: f32, state: State| {
+            if right <= left { return; }
+            let chrome = self.theme.input_chrome(state).chrome;
+            let width = if matches!(state, State::Focused | State::Captured) {
+                (chrome.border_width * sf).round().max(1.0) / sf
+            } else { 1.0 / sf };
+            let color = if state == State::Idle { self.theme.colors.borders.strong }
+                else { chrome.border_color };
+            self.scene.push_rect(RectF::new(left, boundary - width, right - left, width), color, layer, None);
+        };
+        if let Some(projection) = projection {
+            for span in &projection.spans {
+                let left = (span.start + scroll.0).max(rect.x);
+                let right = (span.end + scroll.0).min(rect.right());
+                if right <= left { continue; }
+                emit(start, left, State::Idle);
+                emit(left, right, span.state);
+                start = right;
+            }
+        }
+        emit(start, rect.right(), State::Idle);
+    }
+
     pub(crate) fn paint_cell_editor_edges(
         &mut self,
         allocations: impl IntoIterator<Item = (u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>,
     ) {
         use crate::core::theme::ControlChromeState as State;
         let Some(owner) = self.current_node.and_then(|id| self.tree.widget_id_for_node(id)) else { return; };
-        let Some(prepared) = self.tree.cell_edges.get(&owner) else { return; };
         let Some(facts) = self.appearance.map(|snapshot| snapshot.for_owner(owner)) else { return; };
         // Each physical grid segment has one owner, including shared row edges.
         // The selected state precedence also determines intersections deterministically.
         let mut segments = std::collections::BTreeMap::<[u32; 4], (u8, u8, State)>::new();
         for (row, column, rect, selected, hovered) in allocations {
-            let Some(edge) = prepared.get(&(row, column)).filter(|edge|
-                edge.consumer.is_live() && edge.editor.is_live()
-                    && edge.window == facts.window() && edge.domain == facts.interaction_domain()) else { continue; };
+            let Some(state) = self.prepared_cell_edge_state(row, column) else { continue; };
             if ![rect.x, rect.y, rect.width, rect.height].iter().all(|v| v.is_finite())
                 || rect.width <= 0.0 || rect.height <= 0.0 { continue; }
-            let state = match edge.state {
-                State::Idle if selected => State::Selected,
-                State::Idle if hovered => State::Hovered,
-                state => state,
-            };
-            let priority = match state {
-                State::Disabled => 6, State::Captured => 5, State::Focused => 4,
-                State::Selected => 3, State::Hovered | State::Pressed => 2, State::Idle => 1,
-            };
+            let state = crate::core::appearance::cell_edge_state(state, selected, hovered);
+            let priority = crate::core::appearance::cell_edge_priority(state);
             let sf = self.scale_factor;
             let x0 = crate::core::math::snap_to_physical(rect.x, sf);
             let y0 = crate::core::math::snap_to_physical(rect.y, sf);
@@ -1166,7 +1243,49 @@ impl<'a> PaintContext<'a> {
             let rect = if key[0] == 0 {
                 RectF::new(start, position, end - start, width)
             } else { RectF::new(position, start, width, end - start) };
-            self.scene.push_rect(rect, color, crate::core::paint::LAYER_FOCUS + 1, None);
+            let boundary = self.tree.list_view_cell_edges.get(&owner).filter(|p|
+                p.declaration.header.is_live() && p.declaration.body.is_live()
+                    && p.declaration.scroll.is_live() && p.window == facts.window()
+                    && p.domain == facts.interaction_domain());
+            let mut start = rect.x;
+            if key[0] == 1 && sides == 1 && state == State::Idle {
+                if let Some(boundary) = boundary {
+                    let mut cursor = rect.y;
+                    for span in boundary.leading_idle_spans.iter().filter(|s|
+                        (s.position + boundary.body_scroll.0 - fixed).abs() < 0.0001) {
+                        let top = (span.start + boundary.body_scroll.1).max(rect.y);
+                        let bottom = (span.end + boundary.body_scroll.1).min(rect.bottom());
+                        if bottom <= top { continue; }
+                        if top > cursor {
+                            self.scene.push_rect(RectF::new(rect.x, cursor, rect.width, top - cursor),
+                                color, crate::core::paint::LAYER_FOCUS + 1, None);
+                        }
+                        cursor = cursor.max(bottom);
+                    }
+                    if cursor < rect.bottom() {
+                        self.scene.push_rect(RectF::new(rect.x, cursor, rect.width, rect.bottom() - cursor),
+                            color, crate::core::paint::LAYER_FOCUS + 1, None);
+                    }
+                    continue;
+                }
+            }
+            if key[0] == 0 {
+                if let Some(boundary) = boundary.filter(|p| p.boundary.is_some_and(|b|
+                    (b + p.body_scroll.1 - fixed).abs() < 0.0001)) {
+                    for span in &boundary.spans {
+                        let left = (span.start + boundary.body_scroll.0).max(rect.x);
+                        let right = (span.end + boundary.body_scroll.0).min(rect.right());
+                        if right <= left { continue; }
+                        if left > start { self.scene.push_rect(RectF::new(start, rect.y, left - start, rect.height),
+                            color, crate::core::paint::LAYER_FOCUS + 1, None); }
+                        start = start.max(right);
+                    }
+                }
+            }
+            if start < rect.right() {
+                self.scene.push_rect(RectF::new(start, rect.y, rect.right() - start, rect.height),
+                    color, crate::core::paint::LAYER_FOCUS + 1, None);
+            }
         }
     }
 
@@ -2748,6 +2867,15 @@ impl<'a> EventContext<'a> {
             let tree = self.tree.as_ref()?;
             let node_id = tree.find_by_id(self.widget_id)?;
             tree.get_absolute_paint_rect(node_id)
+        }
+    }
+
+    pub(crate) fn cell_editor_presentation(&self) -> crate::core::appearance::CellEditorPresentation {
+        // The current mounted role is engine-owned, not a widget-local mirror.
+        unsafe {
+            self.tree.as_ref()
+                .and_then(|tree| tree.find_by_id(self.widget_id).and_then(|node| tree.node(node)))
+                .map_or(Default::default(), |node| node.cell_editor_presentation)
         }
     }
 

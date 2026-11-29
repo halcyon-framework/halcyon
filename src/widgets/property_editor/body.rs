@@ -379,20 +379,27 @@ impl Widget for PropertyEditorBody {
         // state; the toggle callback PE supplies routes through
         // `dispatch_intent` (INV-PE-INTENT-FUNNEL). The intent funnel
         // itself moves into CMS in a later extraction step.
-        let core_rc = self.core.clone();
-        self.core.borrow_mut().cms.reconcile_always_mounted_editors(
-            cx,
-            self_node_id,
-            &self.visible_rows,
-            move |node_id, col_id, new_val| {
-                let intent = PEIntent::Edit(EditIntent::Commit {
-                    row_id: node_id,
-                    column_id: col_id,
-                    new_value: PropertyValue::Bool(new_val),
-                });
-                core_rc.borrow_mut().dispatch_intent(intent);
-            },
-        );
+        if self.visible_rows.is_empty() && total_count == 0 {
+            self.core
+                .borrow_mut()
+                .cms
+                .retire_always_mounted_editors(cx.tree);
+        } else {
+            let core_rc = self.core.clone();
+            self.core.borrow_mut().cms.reconcile_always_mounted_editors(
+                cx,
+                self_node_id,
+                &self.visible_rows,
+                move |node_id, col_id, new_val| {
+                    let intent = PEIntent::Edit(EditIntent::Commit {
+                        row_id: node_id,
+                        column_id: col_id,
+                        new_value: PropertyValue::Bool(new_val),
+                    });
+                    core_rc.borrow_mut().dispatch_intent(intent);
+                },
+            );
+        }
 
         // SPEC §14.2 step 6: edit-session editor reconciliation. The
         // substrate owns the mount-on-demand state machine and builds the

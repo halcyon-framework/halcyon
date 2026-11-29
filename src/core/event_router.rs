@@ -5546,9 +5546,13 @@ impl EventRouter {
                         break;
                     };
                     ancestor = node.parent;
-                    if node.widget.as_any_mut().downcast_mut::<ScrollArea>()
-                        .is_some_and(ScrollArea::clear_scrollbar_rail_hover)
-                    {
+                    let rail_changed = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
+                        .is_some_and(ScrollArea::clear_scrollbar_rail_hover);
+                    // HAL391 §19: a resident editor can be the old hover target;
+                    // its ListView row owner still retires that row on subtree exit.
+                    let row_changed = node.widget.composite_choice_owner_mut()
+                        .is_some_and(|mut owner| owner.owner_mut().clear_list_view_row_hover());
+                    if rail_changed || row_changed {
                         tree.mark_paint_dirty(id);
                     }
                 }

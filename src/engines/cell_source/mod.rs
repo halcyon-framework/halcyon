@@ -383,6 +383,20 @@ pub struct ComboBoxCellEditorSpec {
     pub options: Vec<(String, String)>,
 }
 
+/// Prepared display facts for a typed date/time cell; never part of its value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DateTimeCellPresentation {
+    pub caption: String,
+    pub severity: Severity,
+    pub subdued: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DateTimeCellEditorSpec {
+    pub current_value: crate::model::date_time::DateTimeSelection,
+    pub presentation: Option<DateTimeCellPresentation>,
+}
+
 // ----------------------------------------------------------------------------
 // CellEditorFactory — constructs the editor widget for a cell entering edit.
 // ----------------------------------------------------------------------------
@@ -398,6 +412,23 @@ pub struct ComboBoxCellEditorSpec {
 /// `cell_key` is `(row_id, column_id)`. `on_exit(reason, value)` is the sink
 /// the editor's callbacks fire into; the host decides what happens on exit.
 pub trait CellEditorFactory {
+    fn create_date_time_editor(
+        &self,
+        _spec: &DateTimeCellEditorSpec,
+        _cell_key: (u64, ColumnId),
+        _on_commit: Box<dyn Fn(crate::model::date_time::DateTimeSelection)>,
+    ) -> Option<Box<dyn Widget>> {
+        None
+    }
+
+    fn sync_date_time_editor(
+        &self,
+        _widget: &mut dyn Widget,
+        _spec: &DateTimeCellEditorSpec,
+    ) -> Option<Result<bool, crate::model::date_time::DateTimeSelectionError>> {
+        None
+    }
+
     fn create_bool_editor(
         &self,
         checked: bool,

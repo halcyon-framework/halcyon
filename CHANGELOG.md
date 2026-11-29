@@ -2,6 +2,16 @@
 
 All notable changes to the Halcyon UI framework.
 
+## [0.273.0-beta] — 2026-11-29
+
+Local release candidate.
+
+- **Resident ListView date editors** — Add typed date/time cells using DateTimeSelection, real resident DateTimePicker controls, capability-qualified read-only captions, and typed provider commits. Preserve working picker state across unchanged synchronization and withdraw stale input when a cell loses admission.
+- **Cell geometry and input** — Allocate Choice, DateTimePicker and full-cell Checkbox controls from the ListView body's completed row projection, including leading overscan and expanded rows. Keep the natural Checkbox mark and full-cell input together; preserve intrinsic allocation for other consumers and retire confirmed-empty Bool projections.
+- **Integrated cell presentation** — Resolve shared physical cell edges once, retain the header's boundary ownership, and preserve neutral row hover and read-only date text alignment. Add an opt-in open leading idle edge; existing ListView consumers retain that edge by default. Resolve the qualified full-cell Checkbox mark against its actual composed fill.
+- **DateTimePicker popup containment** — Compose the complete popup in window coordinates outside ancestor content clips and scroll transforms, preserving its input owner, natural geometry, Apply/Cancel behavior and retained anchor updates.
+- **Compatibility** — CellValue gains DateTime(DateTimeSelection); external exhaustive matches must handle the new variant. DataSource::date_time_cell_presentation and the CellEditorFactory date construction/synchronization methods have defaults, so existing trait implementations remain valid. ListView::with_leading_cell_edge_at_rest is additive and defaults to the existing visible edge.
+
 ## [0.272.0-beta] — 2026-11-26
 
 Local release candidate.

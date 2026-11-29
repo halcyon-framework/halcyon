@@ -2,6 +2,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+mod bool_editor_retirement;
+
 use crate::core::animation::Timeline;
 use crate::core::app::{
     RetainedSceneTestFrame, RetainedSceneTestHarness, current_layout_epoch, layout_tree,

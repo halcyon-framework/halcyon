@@ -2569,7 +2569,12 @@ impl ComboBox {
         // 1. Unified background + flat recessed border-shift shell.
         // ComboBox keeps its semantic input-state fills as a documented
         // RecessedEditable exception.
+        let row_hover_face = cell_integrated && cx.cell_editor_row_hovered()
+            && self.enabled && self.input_surface_appearance.is_none()
+            && matches!(self.input_background_state(), InputBgState::Default)
+            && !self.popup_open.get() && self.popup_presentation.reveal <= 0.0;
         let bg_color = match self.input_background_state() {
+            InputBgState::Default if row_hover_face => t.colors.list.row_hover,
             InputBgState::Default => chrome.fill.unwrap_or(t.colors.surfaces.content),
             InputBgState::Browsing => style.browsing,
             InputBgState::Custom => t.colors.combo_box_input.custom,
@@ -2854,7 +2859,7 @@ impl ComboBox {
                     affordance.width + inner_radius,
                     (bh - 2.0 * inset).max(0.0),
                 ),
-                style.affordance,
+                if row_hover_face { t.colors.list.row_hover } else { style.affordance },
                 RoundedCorners::uniform(inner_radius),
                 (layer_offset + LAYER_CONTENT) + 3,
                 None,

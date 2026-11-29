@@ -4477,10 +4477,15 @@ pub(crate) struct RetainedSceneTestHarness {
     active_layout_transitions: ActiveLayoutTransitions,
     custom_render_presentation_bindings: CustomRenderPresentationBindings,
     frame_time_ms: u64,
+    scale_factor: f32,
 }
 
 #[cfg(test)]
 impl RetainedSceneTestHarness {
+    pub(crate) fn new_at_scale(scale_factor: f32) -> Self {
+        assert!(scale_factor.is_finite() && scale_factor > 0.0);
+        Self { scale_factor, ..Self::new() }
+    }
     pub(crate) fn new() -> Self {
         Self {
             cache: RetainedSceneCache::default(),
@@ -4489,6 +4494,7 @@ impl RetainedSceneTestHarness {
             active_layout_transitions: ActiveLayoutTransitions::default(),
             custom_render_presentation_bindings: CustomRenderPresentationBindings::default(),
             frame_time_ms: 0,
+            scale_factor: 1.0,
         }
     }
 
@@ -4806,7 +4812,7 @@ impl RetainedSceneTestHarness {
         let mut tooltip_triggers = Vec::new();
         let scale_factor = custom_render_target
             .map(CustomRenderTargetSnapshot::scale_factor)
-            .unwrap_or(1.0);
+            .unwrap_or(self.scale_factor);
         let outcome = build_scene_reusing(
             widget_tree,
             root,
@@ -5514,8 +5520,9 @@ fn paint_tree_fresh(
     // Collect overlay hit regions during paint (scrollbars, etc.)
     let mut overlay_hit_regions = Vec::new();
 
-    let has_main_affordances = tree.has_control_subtree_main_affordances();
-    if has_main_affordances {
+    let retained_composition =
+        tree.has_control_subtree_main_affordances() || subtree_has_date_time_popup(tree, root);
+    if retained_composition {
         tree.assert_control_subtree_orders_current();
         let mut cache = RetainedSceneCache::default();
         let mut environment = RetainedPaintEnvironment {
@@ -5541,6 +5548,7 @@ fn paint_tree_fresh(
             "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root"
         );
         scene_builder.push_retained_fragment(fragment.composed);
+        append_date_time_window_popups(&mut scene_builder, tree, &fragment.window_popups);
         overlay_hit_regions.extend(
             fragment.overlay_hit_regions.into_iter().map(|entry| entry.region),
         );
@@ -5569,7 +5577,7 @@ fn paint_tree_fresh(
         // SPEC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
         // SPEC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
         // A fresh snapshot emits the current immutable outline presentation.
-        if !has_main_affordances {
+        if !retained_composition {
             paint_node(
                 root,
                 &mut cx,
@@ -5619,12 +5627,56 @@ struct RetainedWidgetScene {
     own_tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
     composed: Arc<[SceneNode]>,
     main_affordances: Vec<MainAffordanceExport>,
+    window_popups: Vec<DateTimeWindowPopup>,
     overlay_hit_regions: Vec<OverlayHitEntry>,
     tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
     #[cfg(debug_assertions)]
     own_key_widget_map: HashMap<SceneNodeKey, u64>,
     #[cfg(debug_assertions)]
     key_widget_map: HashMap<SceneNodeKey, u64>,
+}
+
+// Closed DateTimePicker contribution. It is not a generic unclipped overlay
+// export or a MAIN-affordance member. Original popup Z and input owner survive.
+#[derive(Clone)]
+struct DateTimeWindowPopup {
+    owner: TreeWidgetId,
+    nodes: Arc<[SceneNode]>,
+}
+
+fn date_time_window_popup_open(widget: &dyn crate::core::widget::Widget) -> bool {
+    widget
+        .as_any()
+        .downcast_ref::<crate::widgets::date_time_picker::DateTimePicker>()
+        .is_some_and(|picker| picker.window_popup_open())
+}
+
+fn subtree_has_date_time_popup(tree: &WidgetTree, node_id: NodeId) -> bool {
+    let Some(node) = tree.node(node_id) else {
+        return false;
+    };
+    tree.composite_presentation_visible(node_id)
+        && (date_time_window_popup_open(node.widget.as_ref())
+            || tree
+                .children(node_id)
+                .into_iter()
+                .any(|child| subtree_has_date_time_popup(tree, child)))
+}
+
+fn append_date_time_window_popups(
+    builder: &mut SceneBuilder,
+    tree: &WidgetTree,
+    popups: &[DateTimeWindowPopup],
+) {
+    for popup in popups {
+        if tree
+            .find_by_id(popup.owner)
+            .and_then(|id| tree.node(id))
+            .is_some_and(|node| date_time_window_popup_open(node.widget.as_ref()))
+        {
+            builder.push_retained_fragment(popup.nodes.clone());
+        }
+    }
 }
 
 struct PaintedLocalFragments {
@@ -6774,6 +6826,7 @@ impl RetainedPaintEnvironment<'_> {
         );
 
         let widget_id = node.id;
+        let date_time_popup = date_time_window_popup_open(node.widget.as_ref());
         let cached = self.cache.entries.get(&widget_id).cloned();
         if !node.dirty_composition {
             if let Some(cached) = cached {
@@ -6828,6 +6881,7 @@ impl RetainedPaintEnvironment<'_> {
         let mut builder = SceneBuilder::with_scale_factor(self.scale_factor);
         builder.push_retained_fragment(local.clone());
         let mut main_affordances = Vec::new();
+        let mut window_popups = Vec::new();
         let mut overlay_hit_regions = own_overlay_hit_regions.clone();
         let mut tooltip_triggers = own_tooltip_triggers.clone();
         #[cfg(debug_assertions)]
@@ -6894,6 +6948,8 @@ impl RetainedPaintEnvironment<'_> {
                     }
                 }
                 overlay_hit_regions.extend(child.overlay_hit_regions);
+                // A window contribution never inherits content clip/scroll scopes.
+                window_popups.extend(child.window_popups);
                 tooltip_triggers.extend(child.tooltip_triggers.iter().cloned());
                 #[cfg(debug_assertions)]
                 merge_retained_key_widget_map(&mut key_widget_map, &child.key_widget_map);
@@ -6909,7 +6965,12 @@ impl RetainedPaintEnvironment<'_> {
         if spec088_clip.is_some() {
             builder.end_clip();
         }
-        if let Some(member) = self.tree.control_subtree_main_affordance(node_id) {
+        if date_time_popup && !overlay.is_empty() {
+            window_popups.push(DateTimeWindowPopup {
+                owner: widget_id,
+                nodes: overlay.clone(),
+            });
+        } else if let Some(member) = self.tree.control_subtree_main_affordance(node_id) {
             overlay_eligibility.assert_exportable();
             main_affordances.push(MainAffordanceExport {
                 member,
@@ -6928,6 +6989,7 @@ impl RetainedPaintEnvironment<'_> {
             own_tooltip_triggers,
             composed,
             main_affordances,
+            window_popups,
             overlay_hit_regions,
             tooltip_triggers,
             #[cfg(debug_assertions)]
@@ -7305,6 +7367,7 @@ fn paint_tree_reusing(
     );
     scene_builder.set_clear_color(theme.colors.surfaces.base0.into());
     scene_builder.push_retained_fragment(root_scene.composed);
+    append_date_time_window_popups(&mut scene_builder, tree, &root_scene.window_popups);
     #[cfg(debug_assertions)]
     scene_builder.extend_retained_key_widget_map(&root_scene.key_widget_map);
 

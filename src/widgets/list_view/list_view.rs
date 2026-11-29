@@ -294,6 +294,13 @@ impl<S: DataSource> ListView<S> {
         }
     }
 
+    /// Keep or omit only the idle exterior cell edge at the body's leading
+    /// visible boundary. Active cell cues and interior edges are unchanged.
+    pub fn with_leading_cell_edge_at_rest(self, visible: bool) -> Self {
+        self.core.borrow_mut().leading_cell_edge_at_rest = visible;
+        self
+    }
+
     /// Add a column with title and width. Returns the ColumnId.
     pub fn add_column(&mut self, title: &str, width: f32) -> ColumnId {
         self.core.borrow_mut().add_column(title, width)
@@ -333,6 +340,9 @@ impl<S: DataSource> ListView<S> {
             ValueState::Ready(CellValue::Int(n)) => Cow::Owned(n.to_string()),
             ValueState::Ready(CellValue::Float(f)) => Cow::Owned(format!("{f:.2}")),
             ValueState::Ready(CellValue::Bool(b)) => Cow::Owned(b.to_string()),
+            ValueState::Ready(CellValue::DateTime(value)) => Cow::Owned(
+                crate::widgets::tabular_view::data_adapter::date_time_cell_text(*value),
+            ),
             ValueState::Ready(CellValue::Null) => Cow::Borrowed("\u{2014}"),
             ValueState::Pending => Cow::Borrowed("..."),
             ValueState::Missing => Cow::Borrowed(""),
@@ -2291,18 +2301,8 @@ impl<S: DataSource> ListView<S> {
             }
         }
 
-        let header_border_rect = RectF::new(
-            rect.x,
-            snap_to_physical(rect.y + self.header_height - phys_px, sf),
-            rect.width,
-            phys_px,
-        );
-        cx.scene.push_rect(
-            header_border_rect,
-            cx.theme.colors.borders.strong,
-            HEADER_SEPARATOR_LAYER,
-            None,
-        );
+        cx.paint_list_view_header_boundary(core.body_widget_id,
+            RectF::new(rect.x, rect.y, rect.width, self.header_height), HEADER_SEPARATOR_LAYER);
 
         cx.scene.end_clip();
     }
@@ -2462,6 +2462,29 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         if std::mem::take(&mut self.pending_drag_value_paint) {
             cx.invalidate_paint();
         }
+        if let ColumnDragState::Active { column_id: dragged_id, start_global_x,
+            current_global_x, .. } = &self.drag_state {
+            let handles = self.drag_slide_handles.borrow();
+            let mut values = self.drag_slide_values.borrow_mut();
+            let mut offsets = HashMap::with_capacity(self.drag_slide_targets.len());
+            for (column, target) in &self.drag_slide_targets {
+                let visual = handles.get(column).and_then(|handle|
+                    cx.sample_animation::<f32>(*handle).and_then(|sample| sample.into_value()))
+                    .unwrap_or(*target);
+                values.insert(*column, visual);
+                offsets.insert(*column, visual);
+            }
+            let delta = current_global_x - start_global_x;
+            let mut core = self.core.borrow_mut();
+            let ghost = core.cms.hts().try_column_layout().and_then(|layout|
+                layout.header_slots().find(|s| s.column_id == *dragged_id)
+                    .map(|s| (s.x + delta, s.x + delta + s.width)));
+            if core.drag_visual_offsets.as_ref() != Some(&offsets) || core.ghost_occlude_range != ghost {
+                core.drag_visual_offsets = Some(offsets);
+                core.ghost_occlude_range = ghost;
+                cx.invalidate_paint_subtree();
+            }
+        }
     }
 
     fn needs_viewport_constraint(&self) -> bool {
@@ -2480,6 +2503,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Cache theme values for event handling (auto-size uses these).
         self.font_size = cx.theme.typography.font_size;
         self.text_padding = cx.theme.list_geom.padding_x;
+        // Geometry uses the engine's current allocation scale before body
+        // layout and edge preparation, never a previous Paint's cached DPR.
+        if let Some(scale) = cx.tree.current_geometry_scale() {
+            self.core.borrow_mut().scale_factor = scale;
+        }
 
         // INV-LIST-VIEWPORT-1: A self-virtualizing widget (we declare
         // needs_viewport_constraint = true at line 1299) MUST NOT operate with
@@ -2588,66 +2616,27 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         }
 
         // ListView fills allocated space.
+        // Declare only the actual closed composition, not a type/ancestor guess.
+        let cell_edge_declaration = (|| {
+            let header = cx.current_node()?;
+            let scroll = *children.first()?;
+            let body = cx.tree.find_by_id(self.core.borrow().body_widget_id?)?;
+            if cx.tree.node(scroll)?.parent != Some(header)
+                || cx.tree.node(body)?.parent != Some(scroll) { return None; }
+            Some(crate::core::appearance::ListViewCellEdgeDeclaration {
+                header: cx.tree.concrete_mount(cx.tree.node(header)?.id)?,
+                scroll: cx.tree.concrete_mount(cx.tree.node(scroll)?.id)?,
+                body: cx.tree.concrete_mount(cx.tree.node(body)?.id)?,
+                header_height: self.header_height,
+                leading_cell_edge_at_rest: self.core.borrow().leading_cell_edge_at_rest,
+            })
+        })();
+        self.core.borrow_mut().cell_edge_declaration = cell_edge_declaration;
         let size = Size::new(available_width, available_height);
         LayoutResult::new(size, size)
     }
 
-    fn paint(&self, cx: &mut PaintContext, _rect: RectF, children: &[NodeId]) {
-        // Read animation-system-driven visual offsets and write to core for body to read.
-        // Mirrors Button pattern: read cx.get_animation() in paint, cache values.
-        // Must happen before the main immutable borrow of core.
-        {
-            if let ColumnDragState::Active {
-                column_id: dragged_id,
-                start_global_x,
-                current_global_x,
-                ..
-            } = &self.drag_state
-            {
-                let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-                let handles = self.drag_slide_handles.borrow();
-                let mut values = self.drag_slide_values.borrow_mut();
-                let mut offsets = HashMap::with_capacity(self.drag_slide_targets.len());
-
-                for (col_id, target) in &self.drag_slide_targets {
-                    let visual_x = if let Some(handle) = handles.get(col_id) {
-                        if let Some(value) = cx.get_animation::<f32>(*handle) {
-                            value
-                        } else {
-                            *target // Animation finished
-                        }
-                    } else {
-                        *target // No animation handle (snapped)
-                    };
-                    values.insert(*col_id, visual_x);
-                    offsets.insert(*col_id, visual_x);
-                }
-
-                drop(handles);
-                drop(values);
-
-                // Compute ghost occlusion range in slot/content-space coordinates.
-                // Used by header and body to suppress cell text under the ghost.
-                let delta = current_global_x - start_global_x;
-                let ghost_range = {
-                    let core = self.core.borrow();
-                    core.cms.hts().try_column_layout().and_then(|layout| {
-                        layout
-                            .header_slots()
-                            .find(|s| s.column_id == *dragged_id)
-                            .map(|slot| (slot.x + delta, slot.x + delta + slot.width))
-                    })
-                };
-
-                let mut core = self.core.borrow_mut();
-                core.drag_visual_offsets = Some(offsets);
-                core.ghost_occlude_range = ghost_range;
-            }
-        }
-
-        // Cache scale factor for body layout's geometry resolution.
-        self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
-
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, children: &[NodeId]) {
         // Children are painted by tree traversal. The fixed header is visual
         // chrome and is painted in paint_overlay() after the ScrollArea body.
         let _ = children;

@@ -57,7 +57,7 @@ use crate::core::math::{RectF, Size};
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
-use crate::core::widget_tree::{NodeId, WidgetKey};
+use crate::core::widget_tree::{NodeId, WidgetKey, WidgetTree};
 use crate::engines::cell_source::{
     Cell, CellEditorFactory, CellSource, ComboBoxCellEditorSpec, EditExitReason, PermissionAction,
     PermissionQuery, PermissionResult, PropertyValue, RowArchetype, Severity,
@@ -100,14 +100,65 @@ pub(crate) enum CompositeChoiceReadiness {
 }
 
 pub(crate) enum CompositeChoiceAdmission {
-    Ready(ComboBoxCellEditorSpec),
+    Ready(ResidentCellSpec),
     NonReady(CompositeChoiceReadiness),
     Retired,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResidentCellFamily { Choice, DateTime }
+
+#[derive(Clone)]
+pub(crate) enum ResidentCellSpec {
+    Choice(ComboBoxCellEditorSpec),
+    DateTime(crate::engines::cell_source::DateTimeCellEditorSpec),
+}
+
+impl ResidentCellSpec {
+    fn family(&self) -> ResidentCellFamily {
+        match self { Self::Choice(_) => ResidentCellFamily::Choice, Self::DateTime(_) => ResidentCellFamily::DateTime }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ResidentCellTarget {
+    Choice(CompositeEditorId),
+    DateTime(crate::core::widget_tree::WidgetMountToken),
+}
+
+impl ResidentCellTarget {
+    pub(crate) fn owner(&self) -> TreeWidgetId {
+        match self { Self::Choice(id) => id.host, Self::DateTime(mount) => mount.owner() }
+    }
+    fn family(&self) -> ResidentCellFamily {
+        match self { Self::Choice(_) => ResidentCellFamily::Choice, Self::DateTime(_) => ResidentCellFamily::DateTime }
+    }
+    pub(crate) fn valid(&self, tree: &WidgetTree) -> bool {
+        match self {
+            Self::Choice(id) => tree.validate_composite_editor(id).is_ok(),
+            Self::DateTime(mount) => mount.is_live()
+                && tree.concrete_mount(mount.owner()).as_ref() == Some(mount),
+        }
+    }
+    pub(crate) fn ready(&self, tree: &WidgetTree) -> bool {
+        match self {
+            Self::Choice(id) => tree.composite_editor_ready(id),
+            Self::DateTime(mount) => self.valid(tree) && tree.find_by_id(mount.owner())
+                .and_then(|node| tree.node(node))
+                .is_some_and(|node| matches!(node.resident_cell_host,
+                    crate::core::widget_tree::ResidentCellHost::DateTime { ready: true })),
+        }
+    }
+}
+
+pub(crate) enum ResidentCellCommit {
+    Choice(String),
+    DateTime(crate::model::date_time::DateTimeSelection),
+}
+
 /// Current Phase-2 facts for an exact mount in the data owner's bounded set.
 pub(crate) struct CompositeChoiceMountFacts {
-    pub target: CompositeEditorId,
+    pub target: ResidentCellTarget,
     pub pinned: bool,
 }
 
@@ -117,22 +168,23 @@ pub(crate) enum CompositeChoiceWork {
         role: CompositeChoiceRoleKey,
         key: WidgetKey,
         widget: Box<dyn Widget>,
+        family: ResidentCellFamily,
     },
     Sync {
         role: CompositeChoiceRoleKey,
-        target: CompositeEditorId,
-        spec: ComboBoxCellEditorSpec,
+        target: ResidentCellTarget,
+        spec: ResidentCellSpec,
         factory: Rc<dyn CellEditorFactory>,
     },
     Remove {
         role: CompositeChoiceRoleKey,
         node: NodeId,
         owner: TreeWidgetId,
-        target: CompositeEditorId,
+        target: ResidentCellTarget,
     },
     NonReady {
         role: CompositeChoiceRoleKey,
-        target: Option<CompositeEditorId>,
+        target: Option<ResidentCellTarget>,
         reason: CompositeChoiceReadiness,
     },
 }
@@ -142,7 +194,7 @@ pub(crate) enum CompositeChoiceSettlement {
         role: CompositeChoiceRoleKey,
         node: NodeId,
         owner: TreeWidgetId,
-        target: CompositeEditorId,
+        target: ResidentCellTarget,
     },
     Synced {
         role: CompositeChoiceRoleKey,
@@ -163,7 +215,15 @@ pub(crate) enum CompositeChoiceSettlement {
 
 /// Private data-owner hook; it grants no tree, event, or peer-widget access.
 pub(crate) trait CompositeChoiceOwner {
-    fn mounted_composite_choice_targets(&self) -> Vec<(CompositeChoiceRoleKey, CompositeEditorId)>;
+    /// Closed ListView ancestor notification; other cell consumers have no row hover.
+    fn clear_list_view_row_hover(&mut self) -> bool { false }
+
+    /// Only ListView's existing body owner supplies this closed edge handoff.
+    fn list_view_cell_edges(&self, _rect: RectF) -> Option<crate::core::appearance::ListViewCellEdgeInput> {
+        None
+    }
+
+    fn mounted_composite_choice_targets(&self) -> Vec<(CompositeChoiceRoleKey, ResidentCellTarget)>;
 
     fn collect_composite_choice_work(
         &mut self,
@@ -177,7 +237,7 @@ pub(crate) trait CompositeChoiceOwner {
 struct MountedCompositeChoice {
     node: NodeId,
     owner: TreeWidgetId,
-    target: CompositeEditorId,
+    target: ResidentCellTarget,
     ready: bool,
 }
 
@@ -993,11 +1053,50 @@ impl CellMechanicsSubstrate {
         );
     }
 
+    /// Retire Bool editors after the caller proves its current projection empty.
+    pub(crate) fn retire_always_mounted_editors(&mut self, tree: &mut WidgetTree) {
+        for (_, child_node) in self.always_mounted_editors.drain() {
+            tree.remove_node(child_node);
+        }
+    }
+
     pub fn reconcile_always_mounted_editors_with<F, P>(
         &mut self,
         cx: &mut LayoutContext<'_>,
         self_node_id: NodeId,
         visible_rows: &[VisibleRow],
+        is_bool_editor_enabled: P,
+        on_bool_toggle: F,
+    ) where
+        F: Fn(u64, ColumnId, bool) + Clone + 'static,
+        P: FnMut(u64, ColumnId, usize, &Cell) -> bool,
+    {
+        self.reconcile_bool_editors(cx, self_node_id, visible_rows, None,
+            is_bool_editor_enabled, on_bool_toggle);
+    }
+
+    pub(crate) fn reconcile_listview_bool_editors_with<F, P>(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        self_node_id: NodeId,
+        visible_rows: &[VisibleRow],
+        cell_rect: &dyn Fn(usize, f32, f32) -> RectF,
+        is_bool_editor_enabled: P,
+        on_bool_toggle: F,
+    ) where
+        F: Fn(u64, ColumnId, bool) + Clone + 'static,
+        P: FnMut(u64, ColumnId, usize, &Cell) -> bool,
+    {
+        self.reconcile_bool_editors(cx, self_node_id, visible_rows, Some(cell_rect),
+            is_bool_editor_enabled, on_bool_toggle);
+    }
+
+    fn reconcile_bool_editors<F, P>(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        self_node_id: NodeId,
+        visible_rows: &[VisibleRow],
+        listview_cell_rect: Option<&dyn Fn(usize, f32, f32) -> RectF>,
         mut is_bool_editor_enabled: P,
         on_bool_toggle: F,
     ) where
@@ -1020,15 +1119,18 @@ impl CellMechanicsSubstrate {
             return;
         };
 
-        let row_height = self.hts.borrow().row_height();
-        // SPEC-PM-017: f32 shim + PM-009 dual-source derivation — CMS
-        // adopts the engine-published first_sorted at the rung-5 audit.
-        let scroll_offset = self.hts.borrow().scroll_offset() as f32;
-        let first_sorted = if row_height > 0.0 {
-            (scroll_offset / row_height).floor() as usize
-        } else {
-            0
-        };
+        let intrinsic_rows = listview_cell_rect.is_none().then(|| {
+            let hts = self.hts.borrow();
+            let row_height = hts.row_height();
+            // SPEC-PM-017: f32 shim for the existing intrinsic allocation.
+            let scroll_offset = hts.scroll_offset() as f32;
+            let first_sorted = if row_height > 0.0 {
+                (scroll_offset / row_height).floor() as usize
+            } else {
+                0
+            };
+            (row_height, first_sorted)
+        });
 
         // Body slot order is the canonical "column display order"
         // CMS exposes. Per-cell `column_index` reported to
@@ -1086,7 +1188,6 @@ impl CellMechanicsSubstrate {
         // Mount / sync each bool cell.
         let checkbox_size = cx.theme.geometry.checkbox.size;
         let cell_text_padding = cx.theme.list_geom.padding_x;
-        let checkbox_constraints = Constraints::tight(Size::new(checkbox_size, row_height));
 
         // Body-slot rect lookup (re-borrow column_layout in a fresh scope
         // since the earlier borrow released).
@@ -1135,9 +1236,23 @@ impl CellMechanicsSubstrate {
                 child
             };
 
-            cx.layout_child(child_node, checkbox_constraints);
+            let surface_changed = cx.tree.node_mut(child_node).is_some_and(|node| {
+                node.parent == Some(self_node_id)
+                    && node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated
+                    && crate::widgets::cell_editor_factory::set_listview_bool_surface(
+                        node.widget.as_mut(), listview_cell_rect.is_some())
+            });
+            if surface_changed { cx.tree.mark_paint_dirty(child_node); }
 
-            if let Some((slot_x, _slot_width)) = slot_geom.get(&col_id) {
+            if let Some((slot_x, slot_width)) = slot_geom.get(&col_id) {
+                if let Some(cell_rect) = listview_cell_rect {
+                    let rect = cell_rect(vi, *slot_x, *slot_width);
+                    cx.layout_child(child_node, Constraints::tight(Size::new(rect.width, rect.height)));
+                    cx.set_child_rect(child_node, rect);
+                    continue;
+                }
+                let (row_height, first_sorted) = intrinsic_rows.expect("intrinsic Bool allocation");
+                cx.layout_child(child_node, Constraints::tight(Size::new(checkbox_size, row_height)));
                 let cb_x = slot_x + cell_text_padding;
                 let cy_offset = (row_height - checkbox_size) / 2.0;
                 let by = (first_sorted + vi) as f32 * row_height + cy_offset;
@@ -1145,6 +1260,9 @@ impl CellMechanicsSubstrate {
                     child_node,
                     RectF::new(cb_x, by, checkbox_size, checkbox_size),
                 );
+            } else {
+                cx.layout_child(child_node, Constraints::tight(Size::new(0.0, 0.0)));
+                cx.set_child_rect(child_node, RectF::zero());
             }
         }
     }
@@ -1156,7 +1274,7 @@ impl CellMechanicsSubstrate {
 
     pub(crate) fn mounted_composite_choice_targets(
         &self,
-    ) -> Vec<(CompositeChoiceRoleKey, CompositeEditorId)> {
+    ) -> Vec<(CompositeChoiceRoleKey, ResidentCellTarget)> {
         self.always_mounted_combo_box_editors
             .iter()
             .map(|(role, mounted)| (*role, mounted.target.clone()))
@@ -1169,7 +1287,7 @@ impl CellMechanicsSubstrate {
         provider_revision: OrderRevision,
         mounts: &HashMap<CompositeChoiceRoleKey, CompositeChoiceMountFacts>,
         mut read_current: F,
-        on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, String)>,
+        on_commit: Rc<dyn Fn(CompositeChoiceRoleKey, ResidentCellCommit)>,
     ) -> Vec<CompositeChoiceWork>
     where
         F: FnMut(CompositeChoiceRoleKey, bool) -> CompositeChoiceAdmission,
@@ -1277,6 +1395,12 @@ impl CellMechanicsSubstrate {
                 continue;
             };
             if let Some(mounted) = mounted {
+                if mounted.target.family() != spec.family() {
+                    work.push(CompositeChoiceWork::NonReady {
+                        role, target: Some(mounted.target.clone()), reason: CompositeChoiceReadiness::Error,
+                    });
+                    continue;
+                }
                 work.push(CompositeChoiceWork::Sync {
                     role,
                     target: mounted.target.clone(),
@@ -1285,15 +1409,28 @@ impl CellMechanicsSubstrate {
                 });
             } else {
                 let callback = on_commit.clone();
-                let widget = factory.create_combo_box_editor(
-                    &spec,
-                    (role.row_id, role.column_id),
-                    Box::new(move |value| callback(role, value)),
-                );
+                let family = spec.family();
+                let widget = match spec {
+                    ResidentCellSpec::Choice(spec) => Some(factory.create_combo_box_editor(
+                        &spec, (role.row_id, role.column_id),
+                        Box::new(move |value| callback(role, ResidentCellCommit::Choice(value))),
+                    )),
+                    ResidentCellSpec::DateTime(spec) => factory.create_date_time_editor(
+                        &spec, (role.row_id, role.column_id),
+                        Box::new(move |value| callback(role, ResidentCellCommit::DateTime(value))),
+                    ),
+                };
+                let Some(widget) = widget else {
+                    work.push(CompositeChoiceWork::NonReady {
+                        role, target: None, reason: CompositeChoiceReadiness::Unavailable,
+                    });
+                    continue;
+                };
                 work.push(CompositeChoiceWork::Mount {
                     role,
                     key: self.composite_choice_desired[&role].widget_key.clone(),
                     widget,
+                    family,
                 });
             }
         }
@@ -1386,7 +1523,7 @@ impl CellMechanicsSubstrate {
     ) {
         for (key, mounted) in &self.always_mounted_combo_box_editors {
             if cx.tree.widget_id_for_node(mounted.node) != Some(mounted.owner)
-                || cx.tree.validate_composite_editor(&mounted.target).is_err()
+                || !mounted.target.valid(cx.tree)
             {
                 continue;
             }
@@ -1395,7 +1532,7 @@ impl CellMechanicsSubstrate {
                 .find(|role| {
                     role.key == *key
                         && mounted.ready
-                        && cx.tree.composite_editor_ready(&mounted.target)
+                        && mounted.target.ready(cx.tree)
                 })
                 .map(|role| role.rect)
                 .unwrap_or_else(RectF::zero);
@@ -1427,10 +1564,30 @@ impl CellMechanicsSubstrate {
         self.always_mounted_editors.contains_key(&key)
             || self
                 .always_mounted_combo_box_editors
-                .contains_key(&CompositeChoiceRoleKey {
+                .get(&CompositeChoiceRoleKey {
                     row_id: node_id,
                     column_id,
                 })
+                .is_some_and(|mounted| {
+                    matches!(mounted.target, ResidentCellTarget::Choice(_)) || mounted.ready
+                })
+    }
+
+    pub(crate) fn resident_family(&self, key: CompositeChoiceRoleKey) -> Option<ResidentCellFamily> {
+        self.always_mounted_combo_box_editors.get(&key).map(|mounted| mounted.target.family())
+    }
+
+    pub(crate) fn resident_commit_is_current(
+        &self,
+        key: CompositeChoiceRoleKey,
+        family: ResidentCellFamily,
+        provider_revision: crate::widgets::tabular_view::data_adapter::OrderRevision,
+    ) -> bool {
+        self.composite_choice_revision == Some(provider_revision)
+            && self.composite_choice_desired.contains_key(&key)
+            && self.always_mounted_combo_box_editors.get(&key).is_some_and(|mounted| {
+                mounted.ready && mounted.target.family() == family
+            })
     }
 
     pub(crate) fn park_always_mounted_editors_for_column(
@@ -1765,6 +1922,7 @@ mod drag_reorder_editor_parking_tests {
         CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest,
         CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRole,
         CompositeChoiceRoleKey, CompositeChoiceSettlement, CompositeChoiceWork,
+        ResidentCellSpec, ResidentCellTarget,
     };
     use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::math::{RectF, Size};
@@ -1896,7 +2054,7 @@ mod drag_reorder_editor_parking_tests {
                 },
                 node,
                 owner,
-                target: tree.composite_editor_id(owner).unwrap(),
+                target: ResidentCellTarget::Choice(tree.composite_editor_id(owner).unwrap()),
             });
         }
 
@@ -1925,11 +2083,11 @@ mod drag_reorder_editor_parking_tests {
         }
     }
 
-    fn choice_spec(value: &str) -> ComboBoxCellEditorSpec {
-        ComboBoxCellEditorSpec {
+    fn choice_spec(value: &str) -> ResidentCellSpec {
+        ResidentCellSpec::Choice(ComboBoxCellEditorSpec {
             current_value: value.into(),
             options: vec![("Current".into(), "current".into())],
-        }
+        })
     }
 
     #[test]
@@ -2016,7 +2174,7 @@ mod drag_reorder_editor_parking_tests {
         let root = tree.create_root(Box::new(FixedWidget::new()), None, 0);
         let node = tree.add_child(root, widget, Some(key), 0);
         let owner = tree.widget_id_for_node(node).unwrap();
-        let target = tree.composite_editor_id(owner).unwrap();
+        let target = ResidentCellTarget::Choice(tree.composite_editor_id(owner).unwrap());
         cms.settle_composite_choice(CompositeChoiceSettlement::Mounted {
             role: live.key,
             node,
@@ -2040,7 +2198,7 @@ mod drag_reorder_editor_parking_tests {
             Rc::new(|_, _| {}),
         );
         assert!(work.iter().any(|operation| matches!(operation,
-            CompositeChoiceWork::Sync { role, spec, .. } if *role == live.key && spec.current_value == "new-current")));
+            CompositeChoiceWork::Sync { role, spec: ResidentCellSpec::Choice(spec), .. } if *role == live.key && spec.current_value == "new-current")));
         assert!(work.iter().any(|operation| matches!(operation,
             CompositeChoiceWork::NonReady { role, target: None, reason: CompositeChoiceReadiness::Stale } if *role == stale.key)));
         assert!(!work.iter().any(|operation| matches!(

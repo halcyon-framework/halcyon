@@ -191,10 +191,22 @@ impl PopupPlacement {
     }
 
     fn chrome_geometry(&self, anchor: RectF, scale: f32) -> PopupGeometry {
-        let mut geometry = PopupGeometry::from_rects(anchor, self.paint).snapped(scale);
+        let mut geometry = self.window_chrome_geometry(scale);
+        let offset = (
+            anchor.x - self.anchor_window.x,
+            anchor.y - self.anchor_window.y,
+        );
+        geometry.control = geometry.control.translate(offset.0, offset.1);
+        geometry.popup = geometry.popup.translate(offset.0, offset.1);
+        geometry
+    }
+
+    fn window_chrome_geometry(&self, scale: f32) -> PopupGeometry {
+        let mut geometry =
+            PopupGeometry::from_rects(self.anchor_window, self.window).snapped(scale);
         // Both clip scopes share the same physical attachment edge, including
         // above-placement subtraction at fractional device scales.
-        if self.paint.y < anchor.y {
+        if self.window.y < self.anchor_window.y {
             geometry.popup.height = geometry.control.y - geometry.popup.y;
         } else {
             let bottom = geometry.popup.bottom();
@@ -309,6 +321,7 @@ pub struct DateTimePicker {
     cursor: Option<DateValue>,
     column: Column,
     popup_open: bool,
+    trigger_hovered: bool,
     hovered: Option<Target>,
     armed: Option<Target>,
     dragging_column: Option<Column>,
@@ -318,6 +331,7 @@ pub struct DateTimePicker {
     availability: Availability,
     on_commit: Option<Box<dyn FnMut(DateTimeSelection)>>,
     width: Option<f32>,
+    cell_presentation: Option<crate::engines::cell_source::DateTimeCellPresentation>,
 }
 
 impl DateTimePicker {
@@ -341,6 +355,7 @@ impl DateTimePicker {
                 Column::Hour
             },
             popup_open: false,
+            trigger_hovered: false,
             hovered: None,
             armed: None,
             dragging_column: None,
@@ -350,6 +365,7 @@ impl DateTimePicker {
             availability: Availability::default(),
             on_commit: None,
             width: None,
+            cell_presentation: None,
         })
     }
 
@@ -552,7 +568,8 @@ impl DateTimePicker {
     }
 
     fn trigger_label(&self, unavailable: bool) -> String {
-        let mut label = self.format_selection(self.value());
+        let mut label = self.cell_presentation.as_ref()
+            .map_or_else(|| self.format_selection(self.value()), |presentation| presentation.caption.clone());
         if unavailable {
             label.push_str(" · unavailable");
         }
@@ -1116,26 +1133,54 @@ impl DateTimePicker {
             .push_text_with_backgrounds(&run, x, y, color, vec![], z, None);
     }
 
+    pub(crate) fn window_popup_open(&self) -> bool {
+        self.popup_open
+    }
+
+    pub(crate) fn retire_cell_popup_input(&mut self) {
+        self.popup_open = false;
+        self.armed = None;
+        self.hovered = None;
+        self.dragging_column = None;
+        for scroll in &mut self.scroll { scroll.bar.end_drag(); }
+    }
+
+    pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
+        crate::core::appearance::CellEditorVisualFacts {
+            disabled: false,
+            hovered: self.trigger_hovered && self.availability.selection(self.value()).is_ok(),
+        }
+    }
+
+    pub(crate) fn set_cell_presentation(
+        &mut self,
+        presentation: Option<crate::engines::cell_source::DateTimeCellPresentation>,
+    ) -> bool {
+        if self.cell_presentation == presentation { return false; }
+        self.cell_presentation = presentation;
+        true
+    }
+
     fn popup_placement(&self, cx: &PaintContext, rect: RectF) -> PopupPlacement {
         let presentation = cx.own_presentation_geometry();
         let (scroll, bounds) = if let Some(presentation) = presentation {
-            (presentation.cumulative_scroll, presentation.clip)
+            (presentation.cumulative_scroll, presentation.root_viewport)
         } else {
             let (width, height) = cx.viewport_size();
-            (cx.cumulative_scroll_offset_for_paint(), RectF::new(0.0, 0.0, width, height))
+            (
+                cx.cumulative_scroll_offset_for_paint(),
+                RectF::new(0.0, 0.0, width, height),
+            )
         };
         let mut placement = PopupPlacement::new(rect, scroll, bounds, self.geometry.size);
         placement.presentation = presentation;
-        if let Some(presentation) = presentation {
-            let painted_popup = placement.chrome_geometry(rect, cx.scale_factor).popup
-                .translate(-presentation.cumulative_scroll.0, -presentation.cumulative_scroll.1);
-            placement.visible_window = placement.visible_window.intersection(&painted_popup)
-                .unwrap_or(RectF::zero());
-        } else {
-            // Rounded, interpolated and unbound contexts retain the existing
-            // root-only behavior; they do not qualify rectangular containment.
-            placement.visible_window = placement.window;
-        }
+        // Publish exactly the snapped window geometry used by popup paint/hits.
+        placement.window = placement.window_chrome_geometry(cx.scale_factor).popup;
+        placement.paint = placement.window.translate(scroll.0, scroll.1);
+        placement.visible_window = placement
+            .window
+            .intersection(&bounds)
+            .unwrap_or(RectF::zero());
         placement
     }
 
@@ -1427,7 +1472,16 @@ impl Widget for DateTimePicker {
             theme.geometry.text_field.radius,
             false,
         );
-        if self.popup_open {
+        let integrated = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let unavailable = self.availability.selection(self.value()).is_err();
+        if integrated {
+            let fill = if cx.cell_editor_row_hovered() && !self.popup_open && !unavailable {
+                theme.colors.list.row_hover
+            } else { style.chrome.fill.unwrap_or(theme.colors.surfaces.content) };
+            cx.scene.push_rect(rect, fill,
+                LAYER_CONTENT, cx.scene_key);
+        } else if self.popup_open {
             let placement = self.popup_placement(cx, rect);
             let geometry = placement.chrome_geometry(rect, cx.scale_factor);
             let edge = cx.one_px();
@@ -1516,7 +1570,6 @@ impl Widget for DateTimePicker {
             (rect.width - padding * 2.0 - affordance_width).max(0.0),
             rect.height,
         );
-        let unavailable = self.availability.selection(self.value()).is_err();
         let label = self.trigger_label(unavailable);
         cx.scene.begin_clip(text_rect, None);
         Self::paint_label(
@@ -1525,6 +1578,19 @@ impl Widget for DateTimePicker {
             text_rect,
             if unavailable {
                 theme.colors.typography.muted
+            } else if let Some(presentation) = &self.cell_presentation {
+                use crate::engines::cell_source::Severity;
+                if presentation.subdued {
+                    theme.colors.typography.secondary
+                } else {
+                    match presentation.severity {
+                        Severity::Neutral => theme.colors.typography.primary,
+                        Severity::Success => theme.colors.semantic.success,
+                        Severity::Warning => theme.colors.semantic.warning,
+                        Severity::Error => theme.colors.semantic.error,
+                        Severity::Info => theme.colors.semantic.info,
+                    }
+                }
             } else {
                 theme.colors.typography.primary
             },
@@ -1559,7 +1625,7 @@ impl Widget for DateTimePicker {
         }
         let (viewport_width, viewport_height) = cx.viewport_size();
         let placement = self.popup_placement(cx, rect);
-        let popup = placement.paint;
+        let popup = placement.window;
         self.popup_projection.set(placement);
         cx.register_overlay_hit_region(OverlayHitRegion {
             abs_rect: RectF::new(0.0, 0.0, viewport_width, viewport_height),
@@ -1597,17 +1663,35 @@ impl Widget for DateTimePicker {
             false,
         );
         let edge = cx.one_px();
-        let geometry = placement.chrome_geometry(rect, cx.scale_factor);
-        let corners = geometry.corners(geometry.popup, chrome_radius, edge);
+        let geometry = placement.window_chrome_geometry(cx.scale_factor);
+        let integrated = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let corners = if integrated {
+            RoundedCorners::uniform(chrome_radius)
+        } else {
+            geometry.corners(geometry.popup, chrome_radius, edge)
+        };
+        // The retained DateTimePicker contribution is composed at window scope.
+        // Preserve natural no-fit fallback, with paint and hit visibility bounded
+        // by the actual window rather than the trigger's content pane.
+        let (window_width, window_height) = cx.viewport_size();
+        cx.scene
+            .begin_clip(RectF::new(0.0, 0.0, window_width, window_height), None);
         // A separate popup shadow would cross the joined attachment. The
         // existing overlay scope carries only this part of the shared shell.
         cx.scene.begin_clip(geometry.popup, Some(corners));
-        cx.scene.push_path(
-            geometry.fill_outline(chrome_radius, edge),
-            chrome_style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
-            LAYER_OVERLAY + 1,
-            None,
-        );
+        if integrated {
+            cx.scene.push_rounded_rect(popup,
+                chrome_style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
+                corners, LAYER_OVERLAY + 1, None);
+        } else {
+            cx.scene.push_path(
+                geometry.fill_outline(chrome_radius, edge),
+                chrome_style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
+                LAYER_OVERLAY + 1,
+                None,
+            );
+        }
         let fill_z = LAYER_OVERLAY + 2;
         let text_z = LAYER_OVERLAY + 4;
         let padding = theme.geometry.time_picker.popup_padding;
@@ -1966,17 +2050,38 @@ impl Widget for DateTimePicker {
         }
         cx.scene.end_clip();
         cx.scene.begin_clip(geometry.popup, None);
-        cx.scene.push_stroked_path(
-            geometry.outline(chrome_radius, edge),
-            StrokeParams {
-                width: edge.min(geometry.popup.height),
-                ..Default::default()
-            },
-            theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
-            LAYER_OVERLAY + 3,
-            None,
-        );
+        if integrated {
+            cx.scene.push_border_rounded_rect(popup,
+                theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
+                edge.min(popup.height), corners, LAYER_OVERLAY + 3, None);
+        } else {
+            cx.scene.push_stroked_path(
+                geometry.outline(chrome_radius, edge),
+                StrokeParams {
+                    width: edge.min(geometry.popup.height),
+                    ..Default::default()
+                },
+                theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
+                LAYER_OVERLAY + 3,
+                None,
+            );
+        }
         cx.scene.end_clip();
+        cx.scene.end_clip(); // Actual window bounds.
+    }
+
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        if !self.trigger_hovered {
+            self.trigger_hovered = true;
+            cx.invalidate_paint();
+        }
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        if self.trigger_hovered {
+            self.trigger_hovered = false;
+            cx.invalidate_paint();
+        }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -2330,7 +2435,8 @@ mod tests {
             let expected = compute_popup_rect(anchor, 400.0, 244.0, width, height).0;
             let projection = picker.popup_placement(cx, anchor);
             assert_eq!(projection.window, expected);
-            assert_eq!(projection.visible_window, expected);
+            assert_eq!(projection.visible_window,
+                expected.intersection(&RectF::new(0.0, 0.0, width, height)).unwrap_or(RectF::zero()));
             assert!(projection.presentation.is_none());
         });
     }
@@ -2357,10 +2463,10 @@ mod tests {
             let picker = control(tree, node);
             let projection = picker.popup_projection.get();
             let admitted = tree.own_presentation_geometry(node, 1.0).unwrap();
-            assert_eq!(projection.window.intersection(&admitted.clip), Some(projection.window));
+            assert_eq!(projection.window.intersection(&admitted.root_viewport), Some(projection.window));
             let overlay = harness.overlay_fragment(tree.node(node).unwrap().id).unwrap();
             let crate::core::scene::SceneNode::Clip(clip) = &overlay[0] else { panic!("actual popup clip") };
-            let painted = clip.rect.translate(-admitted.cumulative_scroll.0, -admitted.cumulative_scroll.1);
+            let painted = clip.rect;
             assert_eq!(projection.visible_window.intersection(&painted), Some(projection.visible_window));
             let apply = picker.geometry.apply;
             assert!(projection.visible_window.contains_point(
@@ -2424,7 +2530,7 @@ mod tests {
         let initial = picker.popup_projection.get();
         let size = picker.geometry.size;
         assert_eq!(size.height, picker.geometry.apply.bottom() + theme.geometry.time_picker.popup_padding);
-        assert!(initial.window.y < initial.anchor_window.y);
+        assert_eq!(initial.window.y, initial.window_chrome_geometry(1.0).control.bottom(), "the window, not the short pane, admits the full popup below at the shared physical edge");
         assert_fitting_projection(&tree, node, &harness);
         println!("DateTimeRange complete natural popup {size:?}, clip {:?}, projection {initial:?}", tree.own_presentation_geometry(node, 1.0).unwrap().clip);
         let warm = harness.overlay_fragment(owner).unwrap();
@@ -2444,32 +2550,68 @@ mod tests {
         tree.mark_layout_dirty(root);
         frame(&mut tree, &mut harness);
         let resized = control(&tree, node).popup_projection.get();
-        assert_eq!(resized.window.y, resized.anchor_window.bottom(), "newly available space below must be used after ancestor resize");
+        assert_eq!(resized.window.y, resized.window_chrome_geometry(1.0).control.bottom(), "available space below must use the shared physical edge after ancestor resize");
         assert_fitting_projection(&tree, node, &harness);
         assert_eq!(control(&tree, node).geometry.size, size);
 
         tree.set_flex(scroll, FlexParams::fixed(160.0));
         tree.mark_layout_dirty(root);
         frame(&mut tree, &mut harness);
+        assert_fitting_projection(&tree, node, &harness);
+
+        // Same retained popup in a genuinely narrow, nonzero-origin scroll pane.
+        // Its full natural geometry must escape the content clip exactly once.
+        tree.replace_widget_only(root, Box::new(Flex::column().with_padding(
+            crate::core::layout::EdgeInsets::new(99.0, 12.0, 0.0, 788.0),
+        )));
+        tree.mark_layout_dirty(root);
+        let narrow_frame = frame(&mut tree, &mut harness);
+        assert_fitting_projection(&tree, node, &harness);
         let picker = control(&tree, node);
-        let no_fit = picker.popup_projection.get();
+        let projection = picker.popup_projection.get();
+        let admitted = tree.own_presentation_geometry(node, 1.0).unwrap();
+        assert!(picker.geometry.size.width > admitted.clip.width);
+        assert_ne!(projection.window.intersection(&admitted.clip), Some(projection.window));
+        let popup_nodes = harness.overlay_fragment(owner).unwrap();
+        fn count_root_export(nodes: &[crate::core::scene::SceneNode], wanted: &Arc<[crate::core::scene::SceneNode]>, clipped: bool, scrolled: bool) -> usize {
+            use crate::core::scene::SceneNode;
+            nodes.iter().map(|node| match node {
+                SceneNode::RetainedFragment(fragment) => {
+                    if Arc::ptr_eq(&fragment.children, wanted) {
+                        assert!(!clipped && !scrolled, "DateTimePicker popup inherited ancestor content scope");
+                        1
+                    } else { count_root_export(&fragment.children, wanted, clipped, scrolled) }
+                }
+                SceneNode::Clip(clip) => count_root_export(&clip.children, wanted, true, scrolled),
+                SceneNode::Scroll(scroll) => count_root_export(&scroll.children, wanted, clipped, true),
+                SceneNode::Layer(layer) => count_root_export(&layer.children, wanted, clipped, scrolled),
+                _ => 0,
+            }).sum()
+        }
+        assert_eq!(count_root_export(&narrow_frame.scene_root, &popup_nodes, false, false), 1);
         let apply = picker.geometry.apply;
-        let hidden_apply = Point::new(
-            no_fit.window.x + apply.x + apply.width * 0.5,
-            no_fit.window.y + apply.y + apply.height * 0.5,
+        let visible_apply = Point::new(
+            projection.window.x + apply.x + apply.width * 0.5,
+            projection.window.y + apply.y + apply.height * 0.5,
         );
-        assert_ne!(no_fit.visible_window, no_fit.window);
-        assert!(no_fit.window.contains(hidden_apply));
-        assert!(!no_fit.visible_window.contains(hidden_apply));
+        assert!(projection.visible_window.contains(visible_apply));
         router.route_input_event(
             &mut tree,
             FusedInputEvent::PointerDown {
-                window_id: WindowId::PRIMARY, time: Instant::now(), pos: hidden_apply,
+                window_id: WindowId::PRIMARY, time: Instant::now(), pos: visible_apply,
                 device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1,
             },
             Some(root), renderer.text_engine_mut(), None, domains.primary_state_mut(), &mut BindingRegistry::new(),
         );
-        assert!(!control(&tree, node).popup_open, "the invisible footer is backdrop dismissal, not an Apply hit");
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY, time: Instant::now(), pos: visible_apply,
+                device: PointerDevice::Mouse, button: PointerButton::Primary,
+            },
+            Some(root), renderer.text_engine_mut(), None, domains.primary_state_mut(), &mut BindingRegistry::new(),
+        );
+        assert!(!control(&tree, node).popup_open, "the visible footer must remain on the existing real Apply route");
         assert_eq!(control(&tree, node).value(), value);
     }
 

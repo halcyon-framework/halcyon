@@ -15,7 +15,7 @@ use crate::core::layout::Constraints;
 use crate::core::math::{Point, RectF, Size};
 use crate::core::scene::SceneNode;
 use crate::core::theme::Theme;
-use crate::core::widget_tree::{NodeId, WidgetTree};
+use crate::core::widget_tree::{NodeId, WidgetKey, WidgetTree};
 use crate::engines::cell_mechanics::{CompositeChoiceReadiness, CompositeChoiceRoleKey};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
@@ -36,6 +36,7 @@ use crate::widgets::tabular_view::row::RowId;
 use crate::widgets::{ComboBox, ListView};
 use web_time::Instant;
 
+mod resident_date_time;
 mod row_presentation;
 
 const ROW_COUNT: usize = 80;
@@ -50,8 +51,14 @@ struct Provider {
     changed_value: Option<RowId>,
     denied: Option<RowId>,
     bool_column: Option<ColumnId>,
+    date_column: Option<ColumnId>,
+    date_value: ValueState<CellValue>,
+    date_caption: Option<crate::engines::cell_source::DateTimeCellPresentation>,
+    date_presentation_reads: std::cell::Cell<usize>,
+    date_capabilities: Option<CellCapabilities>,
     row_presentations: HashMap<RowId, ListViewRowPresentation>,
     row_presentation_reads: std::cell::Cell<usize>,
+    refuse_date: bool,
     locator_reply: Option<(RowId, ValueState<Option<usize>>)>,
     writes: Vec<(RowId, ColumnId, CellValue)>,
     events: Vec<DataInvalidationEvent>,
@@ -68,8 +75,14 @@ impl Provider {
             changed_value: None,
             denied: None,
             bool_column: None,
+            date_column: None,
+            date_value: ValueState::Missing,
+            date_caption: None,
+            date_presentation_reads: std::cell::Cell::new(0),
+            date_capabilities: None,
             row_presentations: HashMap::new(),
             row_presentation_reads: std::cell::Cell::new(0),
+            refuse_date: false,
             locator_reply: None,
             writes: Vec::new(),
             events: Vec::new(),
@@ -137,6 +150,9 @@ impl DataSource for Provider {
         if self.bool_column == Some(column) {
             return ValueState::Ready(CellValue::Bool(false));
         }
+        if self.date_column == Some(column) {
+            return self.date_value.clone();
+        }
         let mut text = row.raw().to_string();
         if self.changed_value == Some(row) {
             text.push_str(" updated");
@@ -145,6 +161,9 @@ impl DataSource for Provider {
     }
 
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
+        if self.date_column == Some(column) && let Some(policy) = self.date_capabilities {
+            return policy;
+        }
         CellCapabilities {
             editable: true,
             committable: self.denied != Some(row) || self.bool_column == Some(column),
@@ -153,6 +172,7 @@ impl DataSource for Provider {
     }
 
     fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
+        if self.date_column == Some(column) && self.refuse_date { return false; }
         // Record and accept even a misrouted attempt. Provider rejection must
         // never be what makes an unready-input assertion pass.
         self.writes.push((row, column, value));
@@ -161,6 +181,13 @@ impl DataSource for Provider {
             columns: ColumnInvalidationScope::Specific(vec![column]),
         });
         true
+    }
+
+    fn date_time_cell_presentation(&self, _row: RowId, column: ColumnId)
+        -> Option<crate::engines::cell_source::DateTimeCellPresentation> {
+        if self.date_column != Some(column) { return None; }
+        self.date_presentation_reads.set(self.date_presentation_reads.get() + 1);
+        self.date_caption.clone()
     }
 
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
@@ -182,6 +209,7 @@ struct MountedList {
     text: FontManagerTextEngine,
     frames: RetainedSceneTestHarness,
     animation_time_secs: f64,
+    view_width: f32,
 }
 
 impl MountedList {
@@ -243,6 +271,7 @@ impl MountedList {
             text: FontManagerTextEngine::new(),
             frames: RetainedSceneTestHarness::new(),
             animation_time_secs: 0.0,
+            view_width: 240.0,
         }
     }
 
@@ -282,7 +311,7 @@ impl MountedList {
         self.frames.frame_with_appearance(
             &mut self.tree,
             self.root,
-            Constraints::tight(Size::new(240.0, VIEW_HEIGHT)),
+            Constraints::tight(Size::new(self.view_width, VIEW_HEIGHT)),
             &Theme::light(),
             &mut self.text,
             &builtin_registry(),
@@ -454,6 +483,76 @@ impl MountedList {
         cells
     }
 
+    fn assert_editor_allocation(
+        &self,
+        row: RowId,
+        column: ColumnId,
+        owner: TreeWidgetId,
+    ) -> Option<Point> {
+        let body_rect = self.tree.get_absolute_paint_rect(self.body).unwrap();
+        let body = self
+            .tree
+            .node(self.body)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::list_view::ListViewBody<Provider>>()
+            .unwrap();
+        let row_geometry = body
+            .test_realized_row_projections()
+            .iter()
+            .find(|projection| projection.row_id == row)
+            .expect("row in the body's paint projection");
+        let core = self.list().test_core_weak().upgrade().unwrap();
+        let core = core.borrow();
+        let hts = core.cms.hts();
+        let slot = hts
+            .column_layout()
+            .body_slots()
+            .find(|slot| slot.column_id == column)
+            .expect("current body column");
+        // This fixture's cells use the 24px collapsed strip even when a row
+        // has an expanded detail child.
+        let cell = RectF::new(slot.x, row_geometry.y_offset, slot.width, ROW_HEIGHT);
+        let editor = self.tree.find_by_id(owner).expect("live editor");
+        assert_eq!(
+            self.tree.get_rect(editor),
+            Some(cell),
+            "resident allocation differs from the body cell for {row:?} {column:?}"
+        );
+        let geometry = self.tree.own_presentation_geometry(self.body, 1.0).unwrap();
+        let (scroll_x, scroll_y) = geometry.cumulative_scroll;
+        let point = Point::new(
+            body_rect.x + cell.x + cell.width * 0.2 - scroll_x,
+            body_rect.y + cell.center().y - scroll_y,
+        );
+        if !geometry.clip.contains(point) {
+            return None;
+        }
+        let hit = self.tree.hit_test(point.x, point.y).expect("visible resident editor");
+        let hit_node = self.tree.find_by_id(hit.widget_id).unwrap();
+        assert!(
+            self.tree.is_descendant_or_same(hit_node, editor),
+            "{row:?} {column:?} point {point:?}: hit {hit_node:?}, expected {editor:?}"
+        );
+        Some(point)
+    }
+
+    fn bool_owner(&self, row: RowId) -> TreeWidgetId {
+        // This fixture has exactly one Bool column. Inspect its actual CMS key.
+        self.tree
+            .children(self.body)
+            .into_iter()
+            .map(|child| self.tree.node(child).unwrap())
+            .find(|node| {
+                node.widget.as_any().is::<Checkbox>()
+                    && matches!(node.key.as_ref(), Some(WidgetKey::U64(key))
+                        if key >> 16 == row.raw())
+            })
+            .expect("mounted Bool editor for the row")
+            .id
+    }
+
     fn row_detail(&self) -> TreeWidgetId {
         self.tree
             .children(self.body)
@@ -503,6 +602,8 @@ fn listview_dirty_mounted_reuses_rows_and_cells_on_updates_and_reorder() {
     let peer_value = peer.raw().to_string();
     let row_mount = before[&row_value];
     let peer_mount = before[&peer_value];
+    mounted.assert_editor_allocation(row, mounted.choice_column, row_mount);
+    mounted.assert_editor_allocation(peer, mounted.choice_column, peer_mount);
     let clean = mounted.frames.local_fragment(row_mount).unwrap();
     mounted.frame();
     assert!(Arc::ptr_eq(
@@ -570,6 +671,8 @@ fn listview_dirty_mounted_reuses_rows_and_cells_on_updates_and_reorder() {
     mounted.scroll_to(ROW_HEIGHT);
     assert_eq!(mounted.cells()[&row_value], row_mount);
     assert_eq!(mounted.row_detail(), detail);
+    mounted.assert_editor_allocation(row, mounted.choice_column, row_mount);
+    mounted.assert_editor_allocation(peer, mounted.choice_column, peer_mount);
 }
 
 #[test]
@@ -589,6 +692,8 @@ fn listview_dirty_scrolled_cells_retain_overlap_and_evict_unpinned() {
     assert!(overlapping.len() <= limit);
     let mut survivor_count = 0;
     for (value, owner) in &overlapping {
+        let row = RowId::from_raw(value.parse().unwrap());
+        mounted.assert_editor_allocation(row, mounted.choice_column, *owner);
         if let Some(original) = initial.get(value) {
             assert_eq!(owner, original, "a cell survived the window shift");
             survivor_count += 1;

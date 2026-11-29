@@ -320,6 +320,14 @@ pub enum WidgetKey {
 /// A mutable node borrow grants state/props access, not node substitution.
 /// Do not move, swap, or replace this owning node through a borrow. Concrete
 /// replacement and topology changes belong to WidgetTree's owner operations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ResidentCellHost {
+    #[default]
+    None,
+    Choice,
+    DateTime { ready: bool },
+}
+
 pub struct WidgetNode {
     pub(crate) id: TreeWidgetId,
     pub key: Option<WidgetKey>,
@@ -330,8 +338,8 @@ pub struct WidgetNode {
     concrete_mount: ConcreteWidgetMount,
     /// HAL-101 internal role: mutable access requires its qualified engine owner.
     pub(crate) composite_editor_child: bool,
-    /// Installed by the Phase-2 cell Choice owner for this concrete mount.
-    pub(crate) composite_choice_host: bool,
+    /// Closed resident family, installed by the existing Phase-2 cell owner.
+    pub(crate) resident_cell_host: ResidentCellHost,
     pub(crate) cell_editor_presentation: crate::core::appearance::CellEditorPresentation,
     pub(crate) widget_layout_lease: bool,
     rect: RectF, // Relative to parent, in logical pixels (SPEC-HAL-141: private)
@@ -458,7 +466,7 @@ impl WidgetNode {
             next_sibling: None,
             concrete_mount: ConcreteWidgetMount::unattached(),
             composite_editor_child: false,
-            composite_choice_host: false,
+            resident_cell_host: ResidentCellHost::None,
             cell_editor_presentation: Default::default(),
             widget_layout_lease: false,
             rect: RectF::zero(),
@@ -595,6 +603,7 @@ pub struct WidgetTree {
     // HAL391: current CMS member handoff, not a general widget fact registry.
     cell_editor_members: Vec<crate::core::appearance::CellEditorEmbedding>,
     pub(crate) cell_edges: HashMap<TreeWidgetId, HashMap<(u64, crate::model::tabular::column::ColumnId), crate::core::appearance::CellEdgePresentation>>,
+    pub(crate) list_view_cell_edges: HashMap<TreeWidgetId, crate::core::appearance::ListViewCellEdgeProjection>,
     availability_targets: HashMap<TreeWidgetId, bool>,
     pending_sdf_requests: Option<Box<HashMap<TreeWidgetId, CapturedButtonSdfRequest>>>,
     pub(crate) composite_editors:
@@ -912,7 +921,9 @@ impl WidgetTree {
     ) {
         use crate::core::appearance::CellEdgePresentation;
         use crate::core::theme::ControlChromeState;
-        if self.cell_editor_members.is_empty() && self.cell_edges.is_empty() {
+        if self.cell_editor_members.is_empty() && self.cell_edges.is_empty()
+            && self.list_view_cell_edges.is_empty() {
+            self.prepare_list_view_cell_edges(root, appearance);
             return;
         }
         let members = std::mem::take(&mut self.cell_editor_members);
@@ -993,6 +1004,191 @@ impl WidgetTree {
             }
         }
         self.cell_edges = next;
+        self.prepare_list_view_cell_edges(root, appearance);
+    }
+
+    fn prepare_list_view_cell_edges(&mut self, root: NodeId,
+        appearance: Option<&crate::core::appearance::FrameworkAppearanceSnapshot>) {
+        use crate::core::appearance::{cell_edge_priority, cell_edge_state,
+            ListViewCellEdgeProjection, ListViewHeaderEdgeSpan, ListViewLeadingEdgeSpan};
+        use crate::core::math::snap_to_physical;
+        let previous = std::mem::take(&mut self.list_view_cell_edges);
+        let mut consumers: Vec<_> = self.cell_edges.keys().chain(previous.keys()).copied().collect();
+        consumers.extend(self.composite_choice_owner_mounts().into_iter()
+            .filter(|(owner, mount)| self.concrete_mount(*owner).as_ref() == Some(mount))
+            .map(|(owner, _)| owner));
+        consumers.sort_unstable_by_key(|id| id.0);
+        consumers.dedup();
+        for consumer in &consumers {
+            let Some(body) = self.find_by_id(*consumer) else { continue; };
+            if !self.is_descendant_or_same(body, root) {
+                if let Some(old) = previous.get(consumer) {
+                    self.list_view_cell_edges.insert(*consumer, old.clone());
+                }
+                continue;
+            }
+            let Some(snapshot) = appearance else { continue; };
+            let Some(rect) = self.get_absolute_paint_rect(body) else { continue; };
+            let input = self.node_mut(body).and_then(|node| node.widget.composite_choice_owner_mut())
+                .and_then(|mut owner| owner.owner_mut().list_view_cell_edges(rect));
+            let Some(mut input) = input else { continue; };
+            let declaration = &input.declaration;
+            let Some(header) = self.find_by_id(declaration.header.owner()) else { continue; };
+            let Some(scroll) = self.find_by_id(declaration.scroll.owner()) else { continue; };
+            if self.concrete_mount(*consumer).as_ref() != Some(&declaration.body)
+                || self.concrete_mount(declaration.header.owner()).as_ref() != Some(&declaration.header)
+                || self.concrete_mount(declaration.scroll.owner()).as_ref() != Some(&declaration.scroll)
+                || self.node(body).and_then(|n| n.parent) != Some(scroll)
+                || self.node(scroll).and_then(|n| n.parent) != Some(header)
+                || !self.node(scroll).is_some_and(|n| n.widget.as_any().is::<ScrollArea>())
+                || !self.is_descendant_or_same(header, root) { continue; }
+            let body_facts = snapshot.for_owner(*consumer);
+            let header_facts = snapshot.for_owner(declaration.header.owner());
+            if body_facts.window() != header_facts.window()
+                || body_facts.interaction_domain() != header_facts.interaction_domain() { continue; }
+            let sf = input.scale_factor;
+            let Some(body_geometry) = self.own_presentation_geometry(body, sf) else { continue; };
+            let Some(header_geometry) = self.own_presentation_geometry(header, sf) else { continue; };
+            let empty_edges = HashMap::new();
+            let edges = self.cell_edges.get(consumer).unwrap_or(&empty_edges);
+            input.allocations.retain(|cell| (cell.display_only_date || edges.get(&(cell.row, cell.column)).is_some_and(|edge|
+                edge.consumer == declaration.body && edge.consumer.is_live() && edge.editor.is_live()
+                    && edge.window == body_facts.window() && edge.domain == body_facts.interaction_domain()))
+                && [cell.rect.x, cell.rect.y, cell.rect.width, cell.rect.height].iter().all(|v| v.is_finite())
+                && cell.rect.width > 0.0 && cell.rect.height > 0.0);
+            for cell in &mut input.allocations {
+                let Some(edge) = edges.get(&(cell.row, cell.column)) else {
+                    cell.full_surface_bool = false;
+                    continue;
+                };
+                cell.full_surface_bool &= self.find_by_id(edge.editor.owner())
+                    .and_then(|id| self.node(id)).is_some_and(|node|
+                        node.cell_editor_presentation == crate::core::appearance::CellEditorPresentation::CellIntegrated
+                            && node.widget.as_any().downcast_ref::<crate::widgets::checkbox::Checkbox>()
+                                .is_some_and(|checkbox| checkbox.list_view_full_surface()));
+            }
+            let row_hovered_editors = input.allocations.iter()
+                .filter(|cell| cell.row_hovered && !cell.selected && !cell.display_only_date)
+                .filter_map(|cell| {
+                    let edge = &edges[&(cell.row, cell.column)];
+                    if !matches!(edge.state, crate::core::theme::ControlChromeState::Idle
+                        | crate::core::theme::ControlChromeState::Hovered) { return None; }
+                    let editor = self.node(self.find_by_id(edge.editor.owner())?)?;
+                    if editor.cell_editor_presentation
+                        != crate::core::appearance::CellEditorPresentation::CellIntegrated
+                        || !(editor.widget.as_any().is::<crate::widgets::combo_box::ComboBox>()
+                            || editor.widget.as_any().is::<crate::widgets::date_time_picker::DateTimePicker>())
+                    { return None; }
+                    Some((edge.editor.owner(), edge.editor.clone()))
+                }).collect();
+            let (sx, sy) = body_geometry.cumulative_scroll;
+            let (hx, hy) = header_geometry.cumulative_scroll;
+            let boundary = snap_to_physical(header_geometry.rect.y + declaration.header_height, sf) - hy;
+            let left = body_geometry.clip.x.max(header_geometry.clip.x)
+                .max(header_geometry.rect.x - hx);
+            let right = body_geometry.clip.right().min(header_geometry.clip.right())
+                .min(header_geometry.rect.right() - hx);
+            let admitted = declaration.header_height > 0.0 && right > left
+                && header_geometry.clip.y < boundary && header_geometry.clip.bottom() >= boundary
+                && body_geometry.clip.y <= boundary && body_geometry.clip.bottom() > boundary;
+            let mut candidates = Vec::new();
+            let mut leading_idle_spans = Vec::new();
+            if !declaration.leading_cell_edge_at_rest {
+                for cell in &input.allocations {
+                    let state = edges.get(&(cell.row, cell.column)).map_or(
+                        crate::core::theme::ControlChromeState::Idle, |edge| edge.state);
+                    if cell_edge_state(state, cell.selected, cell.hovered)
+                        != crate::core::theme::ControlChromeState::Idle { continue; }
+                    let x = snap_to_physical(cell.rect.x, sf) - sx;
+                    let viewport_left = snap_to_physical(body_geometry.clip.x, sf);
+                    let clip_left = viewport_left.max(snap_to_physical(cell.clip.x, sf) - sx);
+                    // A cut through a partially scrolled cell is not its edge.
+                    // A column-domain edge after visible preceding content is
+                    // interior, even when that domain itself starts here.
+                    if (x - viewport_left).abs() > 0.0001
+                        || (x - clip_left).abs() > 0.0001 { continue; }
+                    let start = (snap_to_physical(cell.rect.y, sf) - sy)
+                        .max(body_geometry.clip.y).max(cell.clip.y - sy);
+                    let end = (snap_to_physical(cell.rect.bottom(), sf) - sy)
+                        .min(body_geometry.clip.bottom()).min(cell.clip.bottom() - sy);
+                    if end > start {
+                        leading_idle_spans.push(ListViewLeadingEdgeSpan { position: x, start, end });
+                    }
+                }
+                leading_idle_spans.sort_by(|a, b| a.position.total_cmp(&b.position)
+                    .then(a.start.total_cmp(&b.start)));
+                leading_idle_spans.dedup();
+            }
+            if admitted {
+                for cell in &input.allocations {
+                    // Test the actual composed edge, not a row ordinal or a
+                    // snapped approximation of a partially scrolled row.
+                    let top = snap_to_physical(cell.rect.y, sf) - sy;
+                    if (top - boundary).abs() > 0.0001 { continue; }
+                    let start = (snap_to_physical(cell.rect.x, sf) - sx).max(left).max(cell.clip.x - sx);
+                    let end = (snap_to_physical(cell.rect.right(), sf) - sx).min(right).min(cell.clip.right() - sx);
+                    if end <= start { continue; }
+                    let state = edges.get(&(cell.row, cell.column)).map_or(
+                        crate::core::theme::ControlChromeState::Idle, |edge| edge.state);
+                    candidates.push(ListViewHeaderEdgeSpan { start, end,
+                        state: cell_edge_state(state, cell.selected, cell.hovered) });
+                }
+            }
+            // Resolve overlap and intersections once; both paint consumers use
+            // this immutable disjoint partition from the current completed cut.
+            let mut endpoints: Vec<_> = candidates.iter().flat_map(|s| [s.start, s.end]).collect();
+            endpoints.sort_by(f32::total_cmp);
+            endpoints.dedup();
+            let mut spans = Vec::new();
+            for pair in endpoints.windows(2) {
+                if let Some(span) = candidates.iter().filter(|s| s.start < pair[1] && s.end > pair[0])
+                    .max_by_key(|s| cell_edge_priority(s.state)) {
+                    spans.push(ListViewHeaderEdgeSpan { start: pair[0], end: pair[1], state: span.state });
+                }
+            }
+            let display_only_dates = input.allocations.iter().filter(|cell| cell.display_only_date)
+                .map(|cell| (cell.row, cell.column)).collect();
+            self.list_view_cell_edges.insert(*consumer, ListViewCellEdgeProjection {
+                declaration: input.declaration, window: body_facts.window(),
+                domain: body_facts.interaction_domain(), scale_factor: sf,
+                body_scroll: (sx, sy), boundary: admitted.then_some(boundary), spans,
+                allocations: input.allocations, leading_idle_spans, row_hovered_editors, display_only_dates,
+            });
+        }
+        for consumer in consumers {
+            let old = previous.get(&consumer);
+            let next = self.list_view_cell_edges.get(&consumer);
+            let mut changed_editors = Vec::new();
+            for projection in old.into_iter().chain(next) {
+                for (owner, mount) in &projection.row_hovered_editors {
+                    if old.and_then(|p| p.row_hovered_editors.get(owner))
+                        != next.and_then(|p| p.row_hovered_editors.get(owner))
+                        && mount.is_live() { changed_editors.push(*owner); }
+                }
+            }
+            changed_editors.sort_unstable_by_key(|id| id.0);
+            changed_editors.dedup();
+            if old != next {
+                // Idle transferred spans have exactly the standing strong
+                // separator. Unrelated body-cell changes do not dirty header.
+                let header_output = |p: &crate::core::appearance::ListViewCellEdgeProjection| {
+                    let spans: Vec<_> = p.spans.iter().filter(|s|
+                        s.state != crate::core::theme::ControlChromeState::Idle).cloned().collect();
+                    (!spans.is_empty()).then(|| (p.declaration.header.clone(), p.window,
+                        p.domain, p.scale_factor, p.boundary, spans))
+                };
+                let header_changed = old.and_then(header_output) != next.and_then(header_output);
+                let headers: Vec<_> = if header_changed { old.into_iter().chain(next)
+                    .map(|p| p.declaration.header.owner()).collect() } else { Vec::new() };
+                if let Some(body) = self.find_by_id(consumer) { self.mark_paint_dirty(body); }
+                for header in headers {
+                    if let Some(header) = self.find_by_id(header) { self.mark_paint_dirty(header); }
+                }
+            }
+            for editor in changed_editors {
+                if let Some(editor) = self.find_by_id(editor) { self.mark_paint_dirty(editor); }
+            }
+        }
     }
 
     fn allocate_concrete_mount(&mut self) -> ConcreteWidgetMount {
@@ -1159,6 +1355,11 @@ impl WidgetTree {
         }
     }
 
+    pub(crate) fn current_geometry_scale(&self) -> Option<f32> {
+        self.geometry_root_allocation.map(|(_, _, scale)| scale)
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+    }
+
     pub(crate) fn complete_geometry_allocation(&mut self) {
         self.geometry_allocation_pending = None;
     }
@@ -1298,6 +1499,7 @@ impl WidgetTree {
             pending_text_handoffs: None,
             cell_editor_members: Vec::new(),
             cell_edges: HashMap::new(),
+            list_view_cell_edges: HashMap::new(),
             availability_targets: HashMap::new(),
             pending_sdf_requests: None,
             composite_editors: None,
@@ -4021,7 +4223,7 @@ impl WidgetTree {
             node.widget.on_unmount();
             node.widget = widget;
             node.composite_editor_child = false;
-            node.composite_choice_host = false;
+            node.resident_cell_host = ResidentCellHost::None;
             node.widget_layout_lease = false;
             node.concrete_mount = concrete_mount;
             node.widget.on_mount();

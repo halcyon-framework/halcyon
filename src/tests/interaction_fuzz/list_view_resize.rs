@@ -513,6 +513,7 @@ fn list_view_resize_content_state(value: &ValueState<CellValue>) -> String {
         }
         ValueState::Ready(CellValue::Float(_)) => "ready:float:non_finite".to_string(),
         ValueState::Ready(CellValue::String(value)) => format!("ready:string:{value}"),
+        ValueState::Ready(CellValue::DateTime(value)) => format!("ready:date_time:{value:?}"),
         ValueState::Pending => "pending".to_string(),
         ValueState::Denied { reason } => {
             format!("denied:{}", reason.as_deref().unwrap_or("unspecified"))

@@ -106,6 +106,8 @@ pub struct Checkbox {
     state: CheckboxState,
     /// SPEC-HAL-208 INV-A1: Owned label text. None = indicator-only (legacy).
     label: Option<String>,
+    /// Set only by the closed, qualified ListView Bool embedding adapter.
+    listview_full_cell_surface: bool,
     /// Callback invoked when checked state changes.
     /// Called only when reducer returns Some(new_checked).
     on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
@@ -136,6 +138,12 @@ pub struct Checkbox {
 }
 
 impl Checkbox {
+    pub(crate) fn set_listview_full_cell_surface(&mut self, full_cell: bool) -> bool {
+        let changed = self.listview_full_cell_surface != full_cell;
+        self.listview_full_cell_surface = full_cell;
+        changed
+    }
+
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
             disabled: self.state.disabled,
@@ -149,6 +157,7 @@ impl Checkbox {
             id: WidgetInternalId::new(),
             state: CheckboxState::default(),
             label: None,
+            listview_full_cell_surface: false,
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
@@ -176,6 +185,7 @@ impl Checkbox {
                 ..Default::default()
             },
             label: None,
+            listview_full_cell_surface: false,
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
@@ -239,6 +249,10 @@ impl Checkbox {
         self.state.checked
     }
 
+    pub(crate) fn list_view_full_surface(&self) -> bool {
+        self.listview_full_cell_surface && self.label.is_none()
+    }
+
     #[cfg(test)]
     pub(crate) fn check_visual_progress_for_test(&self) -> f32 {
         self.check_t
@@ -247,6 +261,11 @@ impl Checkbox {
     #[cfg(test)]
     pub(crate) fn hover_visual_progress_for_test(&self) -> f32 {
         self.hover_t
+    }
+
+    #[cfg(test)]
+    pub(crate) fn press_visual_progress_for_test(&self) -> f32 {
+        self.press_t.get()
     }
 
     /// Get current disabled state.
@@ -559,11 +578,21 @@ impl Widget for Checkbox {
         let theme = cx.theme;
         let geom = &theme.geometry.checkbox;
 
+        let integrated = self.label.is_none()
+            && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let full_surface = integrated && self.listview_full_cell_surface;
+        if integrated { cx.scene.begin_clip(rect, None); }
+
         // Checkbox box is square, centered vertically in rect.
         // SPEC-HAL-093 v3: derived rect — snap so the 1px border is consistent.
         let box_size = geom.size;
         let box_y = rect.y + (rect.height - box_size) / 2.0;
-        let box_rect = RectF::new(rect.x, box_y, box_size, box_size);
+        let box_x = if integrated {
+            rect.x + (rect.width - box_size) * 0.5
+        } else {
+            rect.x
+        };
+        let box_rect = RectF::new(box_x, box_y, box_size, box_size);
 
         let check_t = self.check_t;
         let hover_t = if self.state.disabled {
@@ -585,11 +614,11 @@ impl Widget for Checkbox {
                 .surfaces
                 .content
                 .lerp(theme.colors.surfaces.level2, hover_t);
-            let checked_fill = theme
-                .colors
-                .accents
-                .primary
-                .lerp(theme.colors.accents.hover, hover_t);
+            let checked_fill = if full_surface {
+                theme.colors.accents.background.lerp(theme.colors.accents.hover, 0.10 * hover_t)
+            } else {
+                theme.colors.accents.primary.lerp(theme.colors.accents.hover, hover_t)
+            };
             unchecked_fill.lerp(checked_fill, check_t)
         };
         // Visible 1px border so the checkbox box reads against any container
@@ -617,10 +646,17 @@ impl Widget for Checkbox {
         let bh = bb - by;
         let snapped_box = RectF::new(bx, by, bw, bh);
 
-        // Background fill
-        cx.scene.push_rect(snapped_box, bg_color, 2, cx.scene_key);
+        let surface = if full_surface {
+            let x = crate::core::math::snap_to_physical(rect.x, scale);
+            let y = crate::core::math::snap_to_physical(rect.y, scale);
+            RectF::new(x, y,
+                (crate::core::math::snap_to_physical(rect.right(), scale) - x).max(0.0),
+                (crate::core::math::snap_to_physical(rect.bottom(), scale) - y).max(0.0))
+        } else { snapped_box };
+        cx.scene.push_rect(surface, bg_color, 2, cx.scene_key);
 
         // Flat 1px border (borders.default) on all four edges.
+        if !full_surface {
         cx.scene
             .push_rect(RectF::new(bx, by, bw, one_px), border_color, 3, None);
         cx.scene.push_rect(
@@ -641,17 +677,21 @@ impl Widget for Checkbox {
             3,
             None,
         );
+        }
 
         // Press overlay: positive = darken (press-in), negative = brighten (release flash)
         let press_val = self.press_t.get();
+        let mut composed_fill = bg_color;
         if press_val > 0.001 {
             let alpha = press_val * press_val * 0.15;
             let overlay_color = crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, alpha);
-            cx.scene.push_rect(snapped_box, overlay_color, 3, None);
+            composed_fill = bg_color.lerp(crate::core::paint::Color::BLACK, overlay_color.a);
+            cx.scene.push_rect(surface, overlay_color, 3, None);
         } else if press_val < -0.001 {
             let alpha = press_val.abs() * 0.5;
             let overlay_color = crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, alpha);
-            cx.scene.push_rect(snapped_box, overlay_color, 3, None);
+            composed_fill = bg_color.lerp(crate::core::paint::Color::WHITE, overlay_color.a);
+            cx.scene.push_rect(surface, overlay_color, 3, None);
         }
 
         // V-shaped checkmark, alpha driven by check_t.
@@ -659,6 +699,11 @@ impl Widget for Checkbox {
             let geom_cb = &cx.theme.geometry.checkbox;
             let mark_color = if self.state.disabled {
                 theme.colors.surfaces.content
+            } else if full_surface {
+                let mut color = crate::core::appearance::contrasted_color(
+                    theme.colors.accents.primary, composed_fill, theme.is_dark());
+                color.a *= check_t;
+                color
             } else {
                 crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, check_t)
             };
@@ -727,6 +772,7 @@ impl Widget for Checkbox {
                 cx.scene,
             );
         }
+        if integrated { cx.scene.end_clip(); }
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -752,10 +798,20 @@ impl Widget for Checkbox {
             Event::Pointer(pe) => {
                 // SPEC-HAL-208 INV-D1: Hit test uses content width (indicator + gap + label)
                 let (local_x, local_y) = pe.local_pos;
-                let inside = local_x >= 0.0
-                    && local_x <= self.cached_content_width
-                    && local_y >= 0.0
-                    && local_y <= self.layout_bounds.height;
+                let integrated = self.label.is_none()
+                    && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated
+                ;
+                let hit_width = if integrated {
+                    self.layout_bounds.width
+                } else {
+                    self.cached_content_width
+                };
+                let inside = local_x >= 0.0 && local_y >= 0.0
+                    && if integrated {
+                        local_x < hit_width && local_y < self.layout_bounds.height
+                    } else {
+                        local_x <= hit_width && local_y <= self.layout_bounds.height
+                    };
 
                 match pe.kind {
                     PointerEventKind::Down

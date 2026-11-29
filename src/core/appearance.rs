@@ -13,6 +13,7 @@ use crate::core::layout::Padding;
 use crate::core::paint::{Color, SurfaceGradient};
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
+use std::collections::{HashMap, HashSet};
 
 mod contrast;
 pub(crate) use contrast::contrasted_color;
@@ -313,6 +314,86 @@ pub(crate) struct CellEditorEmbedding {
     pub column: crate::model::tabular::column::ColumnId,
     pub editor: crate::core::widget_tree::WidgetMountToken,
     pub consumer: crate::core::widget_tree::WidgetMountToken,
+}
+
+/// Closed ListView/header -> its wired ScrollArea -> its own CMS body relation.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ListViewCellEdgeDeclaration {
+    pub header: crate::core::widget_tree::WidgetMountToken,
+    pub scroll: crate::core::widget_tree::WidgetMountToken,
+    pub body: crate::core::widget_tree::WidgetMountToken,
+    pub header_height: f32,
+    pub leading_cell_edge_at_rest: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ListViewCellEdgeAllocation {
+    pub row: u64,
+    pub column: crate::model::tabular::column::ColumnId,
+    pub rect: crate::core::math::RectF,
+    pub clip: crate::core::math::RectF,
+    pub selected: bool,
+    pub hovered: bool,
+    pub pinned: bool,
+    pub row_hovered: bool,
+    pub full_surface_bool: bool,
+    pub display_only_date: bool,
+}
+
+pub(crate) struct ListViewCellEdgeInput {
+    pub declaration: ListViewCellEdgeDeclaration,
+    pub scale_factor: f32,
+    pub allocations: Vec<ListViewCellEdgeAllocation>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ListViewHeaderEdgeSpan {
+    pub start: f32,
+    pub end: f32,
+    pub state: crate::core::theme::ControlChromeState,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ListViewLeadingEdgeSpan {
+    pub position: f32,
+    pub start: f32,
+    pub end: f32,
+}
+
+/// One completed publication consumed by both retained fragments. Coordinates
+/// of boundary spans are window space; allocations remain body paint space.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ListViewCellEdgeProjection {
+    pub declaration: ListViewCellEdgeDeclaration,
+    pub window: WindowId,
+    pub domain: InteractionDomainId,
+    pub scale_factor: f32,
+    pub body_scroll: (f32, f32),
+    pub boundary: Option<f32>,
+    pub spans: Vec<ListViewHeaderEdgeSpan>,
+    pub leading_idle_spans: Vec<ListViewLeadingEdgeSpan>,
+    pub row_hovered_editors: HashMap<TreeWidgetId, crate::core::widget_tree::WidgetMountToken>,
+    pub display_only_dates: HashSet<(u64, crate::model::tabular::column::ColumnId)>,
+    pub allocations: Vec<ListViewCellEdgeAllocation>,
+}
+
+pub(crate) fn cell_edge_state(
+    state: crate::core::theme::ControlChromeState, selected: bool, hovered: bool,
+) -> crate::core::theme::ControlChromeState {
+    use crate::core::theme::ControlChromeState as State;
+    match state {
+        State::Idle if selected => State::Selected,
+        State::Idle if hovered => State::Hovered,
+        state => state,
+    }
+}
+
+pub(crate) fn cell_edge_priority(state: crate::core::theme::ControlChromeState) -> u8 {
+    use crate::core::theme::ControlChromeState as State;
+    match state {
+        State::Disabled => 6, State::Captured => 5, State::Focused => 4,
+        State::Selected => 3, State::Hovered | State::Pressed => 2, State::Idle => 1,
+    }
 }
 
 pub const MAX_APPEARANCE_SELECTORS: usize = 64;

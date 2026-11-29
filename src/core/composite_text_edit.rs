@@ -845,7 +845,7 @@ impl WidgetTree {
             if let Some(host) = self.find_by_id(id.host) {
                 if !ready
                     && let Some(node) = self.node_mut(host)
-                    && node.composite_choice_host
+                    && matches!(node.resident_cell_host, crate::core::widget_tree::ResidentCellHost::Choice)
                     && let Some(combo) = node
                         .widget
                         .as_any_mut()
@@ -867,9 +867,12 @@ impl WidgetTree {
         } else {
             Some(node)
         };
-        let Some(host) = host.filter(|host| host.composite_choice_host) else {
+        let Some(host) = host.filter(|host| host.resident_cell_host != crate::core::widget_tree::ResidentCellHost::None) else {
             return true;
         };
+        if let crate::core::widget_tree::ResidentCellHost::DateTime { ready } = host.resident_cell_host {
+            return ready;
+        }
         crate::widgets::composite_edit_host::bound_id(host.widget.as_ref())
             .is_some_and(|id| id.host == host.id && self.composite_editor_ready(id))
     }
@@ -878,7 +881,7 @@ impl WidgetTree {
         let Some(node) = self.node(node_id) else {
             return false;
         };
-        if node.composite_choice_host {
+        if node.resident_cell_host != crate::core::widget_tree::ResidentCellHost::None {
             // A retained offscreen editor has no current cell placement. Its
             // interaction pin by itself confers no inline or overlay output.
             return self.composite_choice_input_ready(node)
@@ -942,6 +945,13 @@ impl WidgetTree {
             .any(|(owner, (mount, _))| self.concrete_mount(*owner).as_ref() == Some(mount)))
     }
 
+    pub(crate) fn composite_choice_owner_mounts(&self)
+        -> Vec<(TreeWidgetId, crate::core::widget_tree::WidgetMountToken)> {
+        self.composite_editors.as_ref().map_or_else(Vec::new, |registry| {
+            registry.choice_owners.iter().map(|(owner, mount)| (*owner, mount.clone())).collect()
+        })
+    }
+
     pub(crate) fn process_composite_choice_work(
         &mut self,
         router: &mut crate::core::event_router::EventRouter,
@@ -951,8 +961,9 @@ impl WidgetTree {
     ) {
         use crate::engines::cell_mechanics::{
             CompositeChoiceMountFacts, CompositeChoiceSettlement as Settlement,
-            CompositeChoiceWork as Work,
+            CompositeChoiceWork as Work, ResidentCellFamily, ResidentCellSpec, ResidentCellTarget,
         };
+        use crate::core::widget_tree::ResidentCellHost;
         let Some(registry) = self.composite_editors.as_ref() else {
             return;
         };
@@ -991,18 +1002,23 @@ impl WidgetTree {
             let mounts = targets
                 .into_iter()
                 .filter_map(|(role, target)| {
-                    let host = self.find_by_id(target.host)?;
+                    let host = self.find_by_id(target.owner())?;
                     let node = self.node(host)?;
                     if node.parent != Some(owner_node)
-                        || !node.composite_choice_host
-                        || self.validate_composite_editor(&target).is_err()
+                        || node.resident_cell_host == ResidentCellHost::None
+                        || !target.valid(self)
                     {
                         return None;
                     }
                     let pinned = interaction_owners
                         .iter()
                         .any(|owner| self.is_descendant_of_node(*owner, host))
-                        || self.composite_choice_has_active_editor(&target, node);
+                        || match &target {
+                            ResidentCellTarget::Choice(id) => self.composite_choice_has_active_editor(id, node),
+                            ResidentCellTarget::DateTime(_) => node.widget.as_any()
+                                .downcast_ref::<crate::widgets::DateTimePicker>()
+                                .is_some_and(|picker| picker.window_popup_open()),
+                        };
                     Some((role, CompositeChoiceMountFacts { target, pinned }))
                 })
                 .collect();
@@ -1022,15 +1038,28 @@ impl WidgetTree {
                     break;
                 }
                 let settlement = match work {
-                    Work::Mount { role, key, widget } => {
+                    Work::Mount { role, key, widget, family } => {
                         let node = self.add_child(owner_node, widget, Some(key), 0);
                         let host = self.node(node).unwrap().id;
-                        if let Err(refusal) = self.qualify_cell_editor(owner_node, node, role.row_id, role.column_id) {
+                        let qualification = self.qualify_cell_editor(owner_node, node, role.row_id, role.column_id);
+                        if let Err(refusal) = qualification {
                             tracing::warn!(?refusal, ?role, "HAL391 cell choice remains standalone");
                         }
-                        match self.composite_editor_id(host) {
+                        let target = match family {
+                            ResidentCellFamily::Choice => self.composite_editor_id(host).map(ResidentCellTarget::Choice),
+                            ResidentCellFamily::DateTime if qualification.is_ok()
+                                && self.node(node).is_some_and(|node| node.widget.as_any().is::<crate::widgets::DateTimePicker>()) => {
+                                self.concrete_mount(host).map(ResidentCellTarget::DateTime)
+                                    .ok_or(CompositeEditOutcome::Stale)
+                            }
+                            ResidentCellFamily::DateTime => Err(CompositeEditOutcome::Unavailable),
+                        };
+                        match target {
                             Ok(target) => {
-                                self.node_mut(node).unwrap().composite_choice_host = true;
+                                self.node_mut(node).unwrap().resident_cell_host = match family {
+                                    ResidentCellFamily::Choice => ResidentCellHost::Choice,
+                                    ResidentCellFamily::DateTime => ResidentCellHost::DateTime { ready: true },
+                                };
                                 Settlement::Mounted {
                                     role,
                                     node,
@@ -1050,23 +1079,49 @@ impl WidgetTree {
                         spec,
                         factory,
                     } => {
-                        let mut cx = CompositeEditorOwnerContext {
-                            tree: self,
-                            router,
-                            domain,
-                            text_engine,
-                            frame_time_ms,
-                        };
-                        let reply = factory.sync_combo_box_editor(&mut cx, &target, spec);
-                        if let Some(node) = cx.tree.find_by_id(target.host) {
-                            if let Err(refusal) = cx.tree.qualify_cell_editor(owner_node, node, role.row_id, role.column_id) {
-                                tracing::warn!(?refusal, ?role, "HAL391 cell choice remains standalone");
+                        let valid = target.valid(self) && self.find_by_id(target.owner())
+                            .and_then(|node| self.node(node)).is_some_and(|node| node.parent == Some(owner_node));
+                        if !valid {
+                            Settlement::Rejected { role, outcome: CompositeEditOutcome::Stale }
+                        } else {
+                            match (&target, spec) {
+                                (ResidentCellTarget::Choice(id), ResidentCellSpec::Choice(spec)) => {
+                                    let mut cx = CompositeEditorOwnerContext {
+                                        tree: self, router, domain, text_engine, frame_time_ms,
+                                    };
+                                    let reply = factory.sync_combo_box_editor(&mut cx, id, spec);
+                                    if let Some(node) = cx.tree.find_by_id(id.host) {
+                                        if let Err(refusal) = cx.tree.qualify_cell_editor(owner_node, node, role.row_id, role.column_id) {
+                                            tracing::warn!(?refusal, ?role, "HAL391 cell choice remains standalone");
+                                        }
+                                    }
+                                    let _ = cx.tree.set_composite_editor_ready(id, reply.applied());
+                                    Settlement::Synced { role, outcome: reply.outcome }
+                                }
+                                (ResidentCellTarget::DateTime(_), ResidentCellSpec::DateTime(spec)) => {
+                                    let node = self.find_by_id(target.owner()).unwrap();
+                                    let qualified = self.qualify_cell_editor(owner_node, node, role.row_id, role.column_id).is_ok();
+                                    let reply = qualified.then(|| factory.sync_date_time_editor(
+                                        self.node_mut(node).unwrap().widget.as_mut(), &spec,
+                                    )).flatten();
+                                    match reply {
+                                        Some(Ok(changed)) => {
+                                            self.set_resident_date_ready(&target, true, router, domain, text_engine);
+                                            if changed { self.mark_paint_dirty(node); }
+                                            Settlement::Synced { role, outcome: if changed {
+                                                CompositeEditOutcome::Applied
+                                            } else { CompositeEditOutcome::Unchanged } }
+                                        }
+                                        other => {
+                                            self.set_resident_date_ready(&target, false, router, domain, text_engine);
+                                            Settlement::NonReady { role, reason: if other.is_some() {
+                                                crate::engines::cell_mechanics::CompositeChoiceReadiness::Error
+                                            } else { crate::engines::cell_mechanics::CompositeChoiceReadiness::Unavailable } }
+                                        }
+                                    }
+                                }
+                                _ => Settlement::Rejected { role, outcome: CompositeEditOutcome::Unavailable },
                             }
-                        }
-                        let _ = cx.tree.set_composite_editor_ready(&target, reply.applied());
-                        Settlement::Synced {
-                            role,
-                            outcome: reply.outcome,
                         }
                     }
                     Work::Remove {
@@ -1075,7 +1130,7 @@ impl WidgetTree {
                         owner: target_owner,
                         target,
                     } => {
-                        if self.validate_composite_editor(&target).is_ok()
+                        if target.valid(self)
                             && self.node(node).is_some_and(|node| {
                                 node.id == target_owner && node.parent == Some(owner_node)
                             })
@@ -1095,7 +1150,10 @@ impl WidgetTree {
                         reason,
                     } => {
                         if let Some(target) = target {
-                            let _ = self.set_composite_editor_ready(&target, false);
+                            match &target {
+                                ResidentCellTarget::Choice(id) => { let _ = self.set_composite_editor_ready(id, false); }
+                                ResidentCellTarget::DateTime(_) => self.set_resident_date_ready(&target, false, router, domain, text_engine),
+                            }
                         }
                         Settlement::NonReady { role, reason }
                     }
@@ -1111,6 +1169,44 @@ impl WidgetTree {
                 }
             }
         }
+    }
+
+    fn set_resident_date_ready(
+        &mut self,
+        target: &crate::engines::cell_mechanics::ResidentCellTarget,
+        ready: bool,
+        router: &mut crate::core::event_router::EventRouter,
+        domain: &mut crate::core::event::InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        use crate::core::widget_tree::ResidentCellHost;
+        if !target.valid(self) { return; }
+        let Some(node) = self.find_by_id(target.owner()) else { return; };
+        let current = self.node(node).unwrap().resident_cell_host;
+        if !matches!(current, ResidentCellHost::DateTime { .. }) || current == (ResidentCellHost::DateTime { ready }) { return; }
+        if !ready {
+            let pointers: Vec<_> = domain.pointer_capture_manager.active_pointers().into_iter()
+                .filter(|pointer| domain.pointer_capture_manager.current_capture(*pointer) == Some(target.owner()))
+                .collect();
+            if domain.focus_manager.focused() == Some(target.owner())
+                && domain.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                router.handle_engine_action(self, crate::runtime::actions::ActionId::RELEASE_CAPTURE,
+                    None, domain, text_engine, None);
+            }
+            for pointer in pointers {
+                if domain.pointer_capture_manager.current_capture(pointer) == Some(target.owner()) {
+                    router.cancel_pointer_session(pointer, crate::core::event::CancellationReason::SystemCancel, domain);
+                }
+            }
+            if !target.valid(self) { return; }
+        }
+        let widget = self.node_mut(node).unwrap();
+        widget.resident_cell_host = ResidentCellHost::DateTime { ready };
+        if !ready && let Some(picker) = widget.widget.as_any_mut().downcast_mut::<crate::widgets::DateTimePicker>() {
+            picker.retire_cell_popup_input();
+        }
+        self.mark_layout_dirty(node);
+        self.mark_paint_dirty(node);
     }
 
     fn composite_choice_has_active_editor(

@@ -1,6 +1,6 @@
 [package]
 name = "halcyon-rs"
-version = "0.272.0-beta"
+version = "0.273.0-beta"
 edition = "2024"
 license = "MIT"
 description = "A retained-mode, GPU-accelerated UI framework for building feature-rich applications in Rust."

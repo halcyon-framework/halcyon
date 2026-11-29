@@ -51,12 +51,17 @@ use crate::widgets::keybind_editor::KeybindEditor;
 use crate::widgets::text_field::TextField;
 
 use crate::engines::cell_source::{
-    CellEditorFactory, ComboBoxCellEditorSpec, EditExitReason, PropertyValue,
+    CellEditorFactory, ComboBoxCellEditorSpec, DateTimeCellEditorSpec, EditExitReason, PropertyValue,
 };
 
 /// The standard `CellEditorFactory`: maps each editable `PropertyValue`
 /// variant to its editor widget. Stateless unit struct.
 pub(crate) struct DefaultCellEditorFactory;
+
+pub(crate) fn set_listview_bool_surface(widget: &mut dyn Widget, full_cell: bool) -> bool {
+    widget.as_any_mut().downcast_mut::<Checkbox>()
+        .is_some_and(|checkbox| checkbox.set_listview_full_cell_surface(full_cell))
+}
 
 /// HAL391's closed family adapter. Public factory signatures and custom
 /// factories remain unchanged; an unknown Widget does not acquire a surface.
@@ -72,6 +77,8 @@ pub(crate) fn cell_editor_visual_facts(
         Some(spin.cell_editor_visual_facts())
     } else if let Some(field) = widget.downcast_ref::<ColorPickerField>() {
         Some(field.cell_editor_visual_facts())
+    } else if let Some(picker) = widget.downcast_ref::<crate::widgets::date_time_picker::DateTimePicker>() {
+        Some(picker.cell_editor_visual_facts())
     } else {
         widget.downcast_ref::<Checkbox>().map(Checkbox::cell_editor_visual_facts)
     }
@@ -84,6 +91,36 @@ impl DefaultCellEditorFactory {
 }
 
 impl CellEditorFactory for DefaultCellEditorFactory {
+    fn create_date_time_editor(
+        &self,
+        spec: &DateTimeCellEditorSpec,
+        _cell_key: (u64, ColumnId),
+        on_commit: Box<dyn Fn(crate::model::date_time::DateTimeSelection)>,
+    ) -> Option<Box<dyn Widget>> {
+        let mut picker = crate::widgets::date_time_picker::DateTimePicker::new(spec.current_value)
+            .ok()?.on_commit(on_commit);
+        picker.set_cell_presentation(spec.presentation.clone());
+        Some(Box::new(picker))
+    }
+
+    fn sync_date_time_editor(
+        &self,
+        widget: &mut dyn Widget,
+        spec: &DateTimeCellEditorSpec,
+    ) -> Option<Result<bool, crate::model::date_time::DateTimeSelectionError>> {
+        let picker = widget.as_any_mut()
+            .downcast_mut::<crate::widgets::date_time_picker::DateTimePicker>()?;
+        Some((|| {
+            spec.current_value.validate()?;
+            let changed = picker.value() != spec.current_value;
+            if changed {
+                picker.set_value(spec.current_value)?;
+            }
+            let presentation_changed = picker.set_cell_presentation(spec.presentation.clone());
+            Ok(changed || presentation_changed)
+        })())
+    }
+
     fn create_bool_editor(
         &self,
         checked: bool,
