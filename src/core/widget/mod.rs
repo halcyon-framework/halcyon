@@ -3732,6 +3732,12 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Only called on widgets where `accepts_keyboard_activation()` returns true.
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {}
 
+    /// HAL-328 §21: clear owned row-axis state after structural Navigation
+    /// Escape has declined. This does not receive a key or transfer focus/capture.
+    fn clear_row_selection_on_escape(&mut self, _cx: &mut EventContext<'_>) -> bool {
+        false
+    }
+
     // ========================================================================
     // SPEC-HAL-176: Keyboard Authority Declarations
     // ========================================================================

@@ -916,20 +916,8 @@ impl<S: DataSource> ListView<S> {
                 self.cancel_drag_reorder(cx);
                 return true;
             }
-            // No pending resize/drag — clear selection if non-empty.
-            // If selection is empty, return false to let the framework handle
-            // Escape (focus reset, scope exit, etc.).
-            let has_selection = !self.core.borrow().selection.is_selection_empty();
-            if has_selection {
-                {
-                    let mut core = self.core.borrow_mut();
-                    core.dispatch_intent(&TabularIntent::Selection(
-                        crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection,
-                    ));
-                }
-                self.invalidate_body_paint(cx);
-                return true;
-            }
+            // HAL-328 §21 owns residual row dismissal through the semantic
+            // method below. Raw keys retain only resize/reorder cancellation.
             return false;
         }
 
@@ -3595,6 +3583,38 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn focusable(&self) -> bool {
+        true
+    }
+
+    fn clear_row_selection_on_escape(&mut self, cx: &mut EventContext<'_>) -> bool {
+        if self.core.borrow().config_overlay_open
+            || !matches!(self.resize_state, ResizeState::Idle)
+            || !matches!(self.drag_state, ColumnDragState::Idle)
+        {
+            return false;
+        }
+        let has_row_state = {
+            let core = self.core.borrow();
+            !core.selection.is_selection_empty() || core.focused_row().is_some()
+        };
+        if !has_row_state {
+            return false;
+        }
+        let callbacks = self.core.borrow_mut().dispatch_intents_and_focus(
+            &[
+                TabularIntent::Selection(
+                    crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection,
+                ),
+                TabularIntent::Focus(
+                    crate::widgets::tabular_view::intents::FocusIntent::RequestClearFocus,
+                ),
+            ],
+            None,
+        );
+        if callbacks.presentation_changed() {
+            self.invalidate_body_paint(cx);
+        }
+        callbacks.invoke();
         true
     }
 

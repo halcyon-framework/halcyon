@@ -3435,7 +3435,14 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 None,
             )
         });
-        if !structural {
+        let row_dismissed = !structural
+            && app.modals.is_empty()
+            && app.overlay_root.is_empty()
+            && router.clear_focused_rows_on_residual_escape(
+                tree, input, app.active_input_root_node(), state, text_engine,
+                animation, relative_facts,
+            );
+        if !structural && !row_dismissed {
             app.handle_fused_input_modal_first(input.event(), tree);
         }
         // Escape has completed its structural and Screen/App path. Do not

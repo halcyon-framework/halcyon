@@ -207,6 +207,7 @@ enum CompositeLifecycle {
 
 enum WidgetInput {
     Ordinary,
+    ClearRowSelectionOnEscape,
     TouchTap(TouchTap),
     #[cfg(any(target_arch = "wasm32", test))]
     BrowserText(browser_text::BrowserTextAction),
@@ -1703,6 +1704,7 @@ impl EventRouter {
     ) -> bool {
         use crate::core::composite_text_edit::{CompositeEditOrigin, CompositeEditOutcome};
         use crate::core::widget::EventContext;
+        let row_escape = matches!(&input, WidgetInput::ClearRowSelectionOnEscape);
         let origin = match &input {
             #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             WidgetInput::HostChoice(_) => CompositeEditOrigin::HostChoice,
@@ -1786,6 +1788,9 @@ impl EventRouter {
                     &mut cx, event.expect("ordinary widget dispatch requires an event"), phase,
                 ),
                 WidgetInput::TouchTap(tap) => node.widget.on_touch_tap(&mut cx, tap),
+                WidgetInput::ClearRowSelectionOnEscape => {
+                    node.widget.clear_row_selection_on_escape(&mut cx)
+                }
                 #[cfg(any(target_arch = "wasm32", test))]
                 WidgetInput::BrowserText(action) => {
                     browser_text::dispatch_text(node.widget.as_mut(), &mut cx, action)
@@ -1898,7 +1903,7 @@ impl EventRouter {
                 }
             }
         }
-        self.finish_widget_dispatch(
+        let settled = self.finish_widget_dispatch(
             tree,
             node_id,
             widget_id,
@@ -1908,9 +1913,12 @@ impl EventRouter {
             text_engine_ptr,
             domain_state,
             has_capture,
-            handled,
+            handled && !row_escape,
             effects,
-        )
+        );
+        // The semantic owner invalidates exactly its changed row presentation.
+        // Do not add the ordinary handled-event paint invalidation on the host.
+        if row_escape { handled } else { settled }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4973,6 +4981,73 @@ impl EventRouter {
         // SPEC-HAL-328 §6 / INV-KBD-MODE-5: Escape in Navigation at root
         // scope is a NO-OP. Focus does not change.
         false
+    }
+
+    /// HAL-328 §21: one semantic operation on the exact current focused mount.
+    /// App calls this only after its existing structural Escape path declines.
+    pub(crate) fn clear_focused_rows_on_residual_escape(
+        &mut self,
+        tree: &mut WidgetTree,
+        input: &crate::core::event::SessionQualifiedInput,
+        root: NodeId,
+        state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        facts: Option<RelativePointerWindowFacts>,
+    ) -> bool {
+        let FusedInputEvent::KeyDown {
+            key_code: KeyCode::Escape,
+            modifiers,
+            repeat: false,
+            reservation: None,
+            ..
+        } = input.event() else {
+            return false;
+        };
+        if *modifiers != Modifiers::default()
+            || input.is_replayed()
+            || input.registered_global_shortcut().is_some()
+            || state.ui_interaction_policy() != crate::core::event::UiInteractionPolicy::NavigationAndCapture
+            || state.keyboard_mode != KeyboardAuthorityMode::Navigation
+            || state.focus_manager.active_scope().is_some()
+            || !state.gesture_registry.active_pointers().is_empty()
+            || !state.pointer_capture_manager.active_pointers().is_empty()
+            || state.pointer_capture.captured_widget.is_some()
+            || state.relative_pointer_authority.as_ref().is_some_and(|authority| authority.active().is_some())
+            || facts.is_some_and(|facts| {
+                facts.window_id != input.event().window_id()
+                    || facts.focused_window_id != Some(facts.window_id)
+                    || facts.interaction_domain_id != state.focus_manager.interaction_domain_id()
+            })
+        {
+            return false;
+        }
+        let Some(mount) = state.focus_manager.focused_mount(tree) else {
+            return false;
+        };
+        let owner = mount.owner();
+        let Some(node_id) = tree.find_node_by_widget_id(owner) else {
+            return false;
+        };
+        if !mount.is_live()
+            || !tree.is_descendant_of_node(owner, root)
+            || !tree.composite_presentation_visible(node_id)
+            || !tree.node(node_id).is_some_and(|node| {
+                node.widget.focusable()
+                    && tree.composite_choice_input_ready(node)
+                    && crate::core::widget_availability::effective(node.widget.as_ref())
+                        .is_none_or(|availability| availability.enabled)
+            })
+        {
+            return false;
+        }
+        self.enter_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "residual_row_escape");
+        let handled = self.dispatch_widget_input(
+            tree, owner, None, EventPhase::Target, PointerRouteOrigin::Regular,
+            Some(text_engine as *mut _), state, animation, WidgetInput::ClearRowSelectionOnEscape,
+        );
+        self.exit_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "residual_row_escape");
+        handled
     }
 
     // ========================================================================

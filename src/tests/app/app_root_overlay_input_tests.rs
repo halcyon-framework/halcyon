@@ -9,6 +9,9 @@
     use crate::utils::id::WidgetInternalId;
     use web_time::Instant;
 
+    #[path = "listview_residual_escape_tests.rs"]
+    mod listview_residual_escape_tests;
+
     struct BrowserInputOrderScreen {
         host: ScreenHost,
         nodes: Rc<Cell<Option<[NodeId; 3]>>>,
