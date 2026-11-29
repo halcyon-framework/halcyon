@@ -1,6 +1,8 @@
 ![Halcyon — sunrise over the city](docs/images/readme/halcyon-github-hero.webp)
 
-### A retained-mode, GPU-accelerated UI framework for Rust.
+### A retained-mode, GPU-accelerated UI framework for building feature-rich applications in Rust.
+
+Halcyon is grounded in applied software engineering, with an emphasis on practical application development, predictable behavior, and maintainable architecture.
 
 Halcyon is designed for native and browser applications, from ordinary interfaces to complex, data-intensive workspaces. No high-end GPU is required for everyday UI.
 

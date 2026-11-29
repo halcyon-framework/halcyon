@@ -25,10 +25,14 @@ governing-specs:
 
 # Halcyon: Design Philosophy and Architectural Rationale
 
-Halcyon is a retained-mode, GPU-first UI framework written in Rust. Its
-architecture emphasizes explicit ownership, predictable behavior, and the
-ability to develop complex, long-lived applications without allowing individual
-features to undermine the coherence of the system.
+Halcyon is a retained-mode, GPU-accelerated UI framework for building
+feature-rich applications in Rust.
+
+Halcyon is grounded in applied software engineering, with an emphasis on practical application development, predictable behavior, and maintainable architecture.
+
+Its architecture emphasizes explicit ownership and the ability to develop
+complex, long-lived applications without allowing individual features to
+undermine the coherence of the system.
 
 This document explains the reasons behind those choices. It is not a new
 specification, a claim of superiority over other frameworks, or a promise
