@@ -2,6 +2,69 @@ use super::*;
 use crate::core::paint::Color;
 use crate::engines::cell_source::Severity;
 
+#[test]
+fn listview_cold_resident_manifest_requests_ordinary_next_frame_then_quiesces() {
+    let mut f = MountedList::with_columns_unsettled(ColumnScrollDomain::Scrollable, true);
+    let mut frame = f.compose();
+    assert!(
+        f.cells().is_empty(),
+        "construction stays in the existing next Phase 2"
+    );
+    assert!(frame.scene_built && frame.visual_changed && !frame.needs_next_frame);
+    let body = f
+        .tree
+        .get_absolute_paint_rect(f.body)
+        .expect("current body geometry");
+    let row = RectF::new(body.x, body.y, body.width, ROW_HEIGHT);
+    assert!(has_row_fill(
+        &frame,
+        row,
+        Theme::light().colors.list.row_background
+    ));
+    assert!(f.tree.children(f.body).into_iter().any(|node| f
+        .tree
+        .node(node)
+        .unwrap()
+        .widget
+        .as_any()
+        .is::<Checkbox>()));
+    assert!(
+        f.tree.has_pending_composite_choice_work(),
+        "the current manifest requests ordinary continuation without input"
+    );
+
+    for _ in 0..4 {
+        let resident_pending = f.tree.has_pending_composite_choice_work();
+        if !resident_pending && !frame.needs_next_frame {
+            break;
+        }
+        if resident_pending {
+            f.phase_two();
+        }
+        frame = f.compose();
+    }
+    assert!(!f.tree.has_pending_composite_choice_work());
+    assert!(
+        !frame.needs_next_frame,
+        "layout settles within ordinary continuation"
+    );
+    let stable = f.cells();
+    let first = stable[&f.rows[0].raw().to_string()];
+    assert!(f.tree.composite_editor_id(first).is_ok());
+    let editor = f.tree.find_by_id(first).expect("live Choice widget");
+    let rect = f
+        .tree
+        .get_absolute_paint_rect(editor)
+        .expect("ready Choice geometry");
+    assert!(rect.width > 0.0 && rect.height > 0.0);
+    let idle = f.compose();
+    assert!(
+        !idle.needs_next_frame && !f.tree.has_pending_composite_choice_work(),
+        "stable residents request neither deferred layout nor a further Phase 2"
+    );
+    assert_eq!(f.cells(), stable);
+}
+
 fn has_row_fill(frame: &RetainedSceneTestFrame, row: RectF, color: Color) -> bool {
     scene_contains(&frame.scene_root, &|node| {
         matches!(node, SceneNode::Rect(rect)

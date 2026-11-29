@@ -190,6 +190,12 @@ impl MountedList {
     }
 
     fn with_columns(choice_domain: ColumnScrollDomain, with_bool: bool) -> Self {
+        let mut list = Self::with_columns_unsettled(choice_domain, with_bool);
+        list.settle();
+        list
+    }
+
+    fn with_columns_unsettled(choice_domain: ColumnScrollDomain, with_bool: bool) -> Self {
         let provider = Provider::new();
         let rows = provider.rows.clone();
         let mut list = ListView::new(provider);
@@ -223,7 +229,7 @@ impl MountedList {
             .wire_content(body);
         tree.add_child(root, Box::new(footer), None, 0);
 
-        let mut list = Self {
+        Self {
             tree,
             root,
             scroll,
@@ -237,9 +243,7 @@ impl MountedList {
             text: FontManagerTextEngine::new(),
             frames: RetainedSceneTestHarness::new(),
             animation_time_secs: 0.0,
-        };
-        list.settle();
-        list
+        }
     }
 
     fn list(&self) -> &ListView<Provider> {
