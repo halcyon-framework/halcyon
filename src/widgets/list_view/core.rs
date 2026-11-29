@@ -26,7 +26,7 @@ use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
 use crate::widgets::tabular_view::data_adapter::{
     AppliedSortSnapshot, CellValue, DataAdapter, DataSource, Extent, SortCapability, SortKey,
-    SortOperation, SortRequestOutcome, ValueState,
+    SortOperation, SortRequestOutcome, ValueState, ListViewRowPresentation,
 };
 use crate::widgets::tabular_view::intent_policy::TabularIntentPolicy;
 use crate::widgets::tabular_view::intents::{
@@ -202,6 +202,7 @@ pub struct ListViewCore<S: DataSource> {
 
     /// SPEC-HAL-167: Cached SPEC-HAL-188 cell values for custom painters.
     realized_cell_values: HashMap<(u64, ColumnId), ValueState<CellValue>>,
+    realized_row_presentations: HashMap<u64, ListViewRowPresentation>,
 
     /// Columns configured to mount inline ComboBox editors for string values.
     pub combo_box_options: HashMap<ColumnId, Vec<(String, String)>>,
@@ -274,6 +275,7 @@ impl<S: DataSource> ListViewCore<S> {
             cell_painter: Box::new(DefaultCellPainter),
             custom_cell_painter: false,
             realized_cell_values: HashMap::new(),
+            realized_row_presentations: HashMap::new(),
             combo_box_options: HashMap::new(),
             activation_callback: None,
             focused_row_callback: None,
@@ -963,6 +965,7 @@ impl<S: DataSource> ListViewCore<S> {
 
     pub fn realize_visible_cells(&mut self, visible_rows: &[VisibleRow]) {
         self.realized_cell_values.clear();
+        self.realized_row_presentations.clear();
 
         let column_ids: Vec<ColumnId> = self
             .cms
@@ -974,6 +977,9 @@ impl<S: DataSource> ListViewCore<S> {
         let mut cells: HashMap<(u64, ColumnId), Option<DataCell>> = HashMap::new();
         for row in visible_rows {
             let row_id = RowId::from_raw(row.node_id);
+            if let Some(presentation) = self.adapter.prepare_row_presentation(row_id) {
+                self.realized_row_presentations.insert(row.node_id, presentation);
+            }
             for column_id in &column_ids {
                 let value = self.adapter.read_cell(row_id, *column_id);
                 self.realized_cell_values
@@ -1069,6 +1075,10 @@ impl<S: DataSource> ListViewCore<S> {
             .get(&(node_id, column_id))
             .cloned()
             .unwrap_or(ValueState::Missing)
+    }
+
+    pub(crate) fn realized_row_presentation(&self, row: RowId) -> Option<ListViewRowPresentation> {
+        self.realized_row_presentations.get(&row.raw()).copied()
     }
 
     pub fn dispatch_intent(&mut self, intent: &TabularIntent) {

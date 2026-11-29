@@ -29,12 +29,14 @@ use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnScrollDomain}
 use crate::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
     Extent, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest, PolicyInvalidationScope,
-    UniverseMode, ValueState,
+    UniverseMode, ValueState, ListViewRowPresentation,
 };
 use crate::widgets::tabular_view::intents::{ExpansionIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowId;
 use crate::widgets::{ComboBox, ListView};
 use web_time::Instant;
+
+mod row_presentation;
 
 const ROW_COUNT: usize = 80;
 const ROW_HEIGHT: f32 = 24.0;
@@ -48,6 +50,8 @@ struct Provider {
     changed_value: Option<RowId>,
     denied: Option<RowId>,
     bool_column: Option<ColumnId>,
+    row_presentations: HashMap<RowId, ListViewRowPresentation>,
+    row_presentation_reads: std::cell::Cell<usize>,
     locator_reply: Option<(RowId, ValueState<Option<usize>>)>,
     writes: Vec<(RowId, ColumnId, CellValue)>,
     events: Vec<DataInvalidationEvent>,
@@ -64,6 +68,8 @@ impl Provider {
             changed_value: None,
             denied: None,
             bool_column: None,
+            row_presentations: HashMap::new(),
+            row_presentation_reads: std::cell::Cell::new(0),
             locator_reply: None,
             writes: Vec::new(),
             events: Vec::new(),
@@ -72,6 +78,10 @@ impl Provider {
 }
 
 impl DataSource for Provider {
+    fn row_presentation(&self, row: RowId) -> Option<ListViewRowPresentation> {
+        self.row_presentation_reads.set(self.row_presentation_reads.get() + 1);
+        self.row_presentations.get(&row).copied()
+    }
     fn order_access(&self) -> OrderAccess {
         OrderAccess::Windowed
     }

@@ -384,6 +384,20 @@ pub enum CellValue {
     String(String),
 }
 
+/// Display-only base-row treatment. Selection and hover retain their own policy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ListViewRowPresentation {
+    Subdued { strength: f32 },
+    Tint { severity: crate::engines::cell_source::Severity, strength: f32 },
+}
+
+impl ListViewRowPresentation {
+    fn valid(self) -> bool {
+        let strength = match self { Self::Subdued { strength } | Self::Tint { strength, .. } => strength };
+        strength.is_finite() && (0.0..=1.0).contains(&strength)
+    }
+}
+
 /// Invalidation event from the data layer (SPEC-HAL-188 §9.1).
 ///
 /// FROZEN: Variants may be added; existing variants must not change.
@@ -539,6 +553,9 @@ pub trait DataSource {
 
     /// Read a cell value.
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue>;
+
+    /// Optional provider-prepared row appearance; never queried by Paint.
+    fn row_presentation(&self, _row: RowId) -> Option<ListViewRowPresentation> { None }
 
     /// Get capabilities for a cell.
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities;
@@ -766,6 +783,13 @@ impl<S: DataSource> DataAdapter<S> {
     /// Caller must handle all variants (Ready, Pending, Denied, Error, Missing).
     pub fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         self.source.read_cell(row, column)
+    }
+
+    pub(crate) fn prepare_row_presentation(&self, row: RowId) -> Option<ListViewRowPresentation> {
+        let revision = self.current_order_revision;
+        if self.source.order_revision() != revision { return None; }
+        let presentation = self.source.row_presentation(row)?;
+        (presentation.valid() && self.source.order_revision() == revision).then_some(presentation)
     }
 
     // =========================================================================

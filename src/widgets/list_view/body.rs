@@ -759,10 +759,26 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 }
             } else if is_hovered {
                 list_colors.row_hover
-            } else if row_projection.row_index % 2 == 1 {
-                list_colors.row_background_alt
             } else {
-                list_colors.row_background
+                use crate::engines::cell_source::Severity;
+                use crate::widgets::tabular_view::data_adapter::ListViewRowPresentation;
+                let base = if row_projection.row_index % 2 == 1 {
+                    list_colors.row_background_alt
+                } else { list_colors.row_background };
+                match core.realized_row_presentation(row_projection.row_id) {
+                    Some(ListViewRowPresentation::Subdued { strength }) => base.lerp(cx.theme.colors.typography.secondary, strength),
+                    Some(ListViewRowPresentation::Tint { severity, strength }) => {
+                        let color = match severity {
+                            Severity::Neutral => cx.theme.colors.typography.secondary,
+                            Severity::Info => cx.theme.colors.semantic.info,
+                            Severity::Success => cx.theme.colors.semantic.success,
+                            Severity::Warning => cx.theme.colors.semantic.warning,
+                            Severity::Error => cx.theme.colors.semantic.error,
+                        };
+                        base.lerp(color, strength)
+                    }
+                    None => base,
+                }
             };
             cx.scene.push_rect(row_rect, bg_color, 0, None);
 
