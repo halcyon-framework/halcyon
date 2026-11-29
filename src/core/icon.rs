@@ -32,6 +32,7 @@ impl IconId {
     pub const GLOBE: IconId = IconId(18);
     pub const MAIL: IconId = IconId(19);
     pub const BRIEFCASE: IconId = IconId(20);
+    pub const CHEVRON_LEFT: IconId = IconId(21);
 }
 
 /// Semantic color role for a single layer within a multi-layer icon.

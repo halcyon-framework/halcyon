@@ -42,6 +42,13 @@ fn def_chevron_down() -> IconDefinition {
         )
 }
 
+fn def_chevron_left() -> IconDefinition {
+    IconBuilder::new(24.0)
+        .line(15.0, 6.0, 9.0, 12.0, 1.5)
+        .line(9.0, 12.0, 15.0, 18.0, 1.5)
+        .build(IconId::CHEVRON_LEFT, "chevron-left", IconRole::Navigation, IconRenderMode::Stroke)
+}
+
 fn def_plus() -> IconDefinition {
     // Original authored as manual rects (vertex order differs from line_segment).
     // rect() preserves the original move_to/line_to sequence for hash parity.
@@ -436,6 +443,7 @@ pub fn builtin_registry() -> IconRegistry {
         def_globe(),
         def_mail(),
         def_briefcase(),
+        def_chevron_left(),
     ]));
     IconRegistry::new(defs)
 }
@@ -444,6 +452,23 @@ pub fn builtin_registry() -> IconRegistry {
 mod tests {
     use super::*;
     use crate::renderer::path::PathCommand;
+
+    #[test]
+    fn menu_chevron_left_has_stable_identity_and_valid_mirrored_geometry() {
+        let registry = builtin_registry();
+        let left = registry.get(IconId::CHEVRON_LEFT).unwrap();
+        let right = registry.get(IconId::CHEVRON_RIGHT).unwrap();
+        assert_eq!(IconId::CHEVRON_LEFT.0, 21);
+        assert_eq!(left.name, "chevron-left");
+        assert_eq!(left.role, IconRole::Navigation);
+        assert_eq!(left.default_mode, IconRenderMode::Stroke);
+        validate_icon(left).unwrap();
+        let l = left.layers[0].path.bounds();
+        let r = right.layers[0].path.bounds();
+        assert!((l.x - (24.0 - r.right())).abs() < 0.0001);
+        assert!((l.width - r.width).abs() < 0.0001);
+        assert!((l.height - r.height).abs() < 0.0001);
+    }
 
     #[test]
     fn input_adornment_globe_uses_smooth_meridians_inside_the_rim() {

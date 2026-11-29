@@ -748,3 +748,7 @@ After implementation of SPEC-HAL-265:
 - Architecture scales to hundreds of icons without structural change
 
 This is the identity and semantic layer for all iconography in Halcyon.
+
+## Scoped built-in directional symbol addition — 2026-11-29
+
+For HAL-223 §5, admit canonical CHEVRON_LEFT as IconId(21), name "chevron-left", IconRole::Navigation, IconRenderMode::Stroke, 24 logical authored viewbox. Exact mirror of the existing CHEVRON_RIGHT in the existing IconBuilder: line(15.0, 6.0, 9.0, 12.0, 1.5), line(9.0, 12.0, 15.0, 18.0, 1.5). Register with existing builtin_registry, preserve all existing identities/geometries/hashes and extend its normal identity/geometry validation. No Unicode fallback, ad hoc per-menu geometry, new transform/registry or renderer authority.
