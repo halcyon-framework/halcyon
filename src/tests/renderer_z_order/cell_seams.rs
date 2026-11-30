@@ -23,15 +23,27 @@ impl DataSource for Rows {
         ValueState::Ready(match column.raw() {
             1 => CellValue::Bool(row.raw() % 2 == 0),
             3 => CellValue::String("Normal".into()),
+            4 => CellValue::DateTime(crate::model::date_time::DateTimeSelection::Date(
+                crate::model::date_value::DateValue { year: 2026, month: 11, day: 30 },
+            )),
             _ => CellValue::String(format!("Task {}", row.raw())),
         })
     }
-    fn capabilities(&self, _: RowId, column: ColumnId) -> CellCapabilities {
+    fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
+        let editable = column.raw() != 2 && !(column.raw() == 4 && row.raw() % 2 == 0);
         CellCapabilities {
-            editable: column.raw() != 2,
-            committable: column.raw() != 2,
+            editable,
+            committable: editable,
             ..Default::default()
         }
+    }
+    fn date_time_cell_presentation(&self, row: RowId, _: ColumnId) -> Option<crate::engines::cell_source::DateTimeCellPresentation> {
+        let done = row.raw() % 2 == 0;
+        Some(crate::engines::cell_source::DateTimeCellPresentation {
+            caption: if done { "Completed" } else { "Today" }.into(),
+            severity: crate::engines::cell_source::Severity::Neutral,
+            subdued: done,
+        })
     }
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
         Vec::new()
@@ -304,6 +316,356 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
             }
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn listview_row_cursor_shared_editor_edges_actual_metal() {
+    use crate::core::theme::ControlChromeState as State;
+    const WIDTH: u32 = 480;
+    const HEIGHT: u32 = 112;
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "target/evidence/hal391/row-cursor/{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&output).unwrap();
+    let mut interrupted = Vec::new();
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(WIDTH, HEIGHT, scale).expect("real Metal required");
+        assert_eq!(
+            renderer.gpu_resources().adapter.get_info().backend,
+            wgpu::Backend::Metal
+        );
+        let mut theme = Theme::light_with_density(DensityMode::Regular);
+        theme.colors.borders.focus = crate::core::paint::Color::from_hex(0x2563B8);
+        let row_rgb = [0x25, 0x63, 0xb8];
+        let capture = theme.focus_ring.capture_color;
+        let capture_rgb = [capture.r, capture.g, capture.b]
+            .map(|c| (crate::core::scene::linear_to_srgb(c) * 255.0).round() as u8);
+        assert_ne!(row_rgb, capture_rgb);
+        let mut list = ListView::new(Rows((1..=3).map(RowId::from_raw).collect()));
+        for (id, title, width) in [
+            (1, "", 24.0),
+            (2, "Task", 190.0),
+            (3, "Priority", 110.0),
+            (4, "Due", 156.0),
+        ] {
+            list.add_column_raw(
+                title,
+                Column::with_id(ColumnId::from_raw(id), width)
+                    .with_min_width(width)
+                    .with_max_width(width),
+            );
+        }
+        list.set_column_combo_options(
+            ColumnId::from_raw(3),
+            vec![
+                ("Normal".into(), "Normal".into()),
+                ("High".into(), "High".into()),
+            ],
+        );
+        let scroll = list.take_body_scroll_area();
+        let body = list.create_body_widget();
+        let footer = list.create_footer_widget();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let list = tree.add_child(root, Box::new(list), None, 0);
+        let scroll = tree.add_child(list, Box::new(scroll), None, 0);
+        let body = tree.add_child(scroll, Box::new(body), None, 0);
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body);
+        tree.add_child(list, Box::new(footer), None, 0);
+        let icons = builtin_registry();
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        let constraints = Constraints::tight(Size::new(WIDTH as f32, HEIGHT as f32));
+        macro_rules! frame {
+            () => {
+                frames.frame_with_appearance(
+                    &mut tree,
+                    root,
+                    constraints,
+                    &theme,
+                    &mut text,
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
+                )
+            };
+        }
+        let mut current = frame!();
+        for attempt in 0..4 {
+            if !current.needs_next_frame && !tree.has_pending_composite_choice_work() {
+                break;
+            }
+            assert!(attempt < 3, "ordinary resident mounting must settle");
+            if tree.has_pending_composite_choice_work() {
+                tree.process_composite_choice_work(
+                    &mut router,
+                    domains.primary_state_mut(),
+                    &mut text,
+                    0,
+                );
+            }
+            current = frame!();
+        }
+        macro_rules! route {
+            ($event:expr) => {
+                router.route_input_event(
+                    &mut tree,
+                    $event,
+                    Some(root),
+                    &mut text,
+                    None,
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                )
+            };
+        }
+        macro_rules! click {
+            ($point:expr) => {{
+                let position = $point;
+                route!(FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos: position,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: 1
+                });
+                route!(FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos: position,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary
+                });
+            }};
+        }
+        let paint = |renderer: &mut WgpuRenderer,
+                     frame: &crate::core::app::RetainedSceneTestFrame,
+                     stage| {
+            assert!(frame.scene_built && !frame.needs_next_frame);
+            let mut scene = control_order_scene(frame);
+            scene.clear_color = theme.colors.surfaces.base0.into();
+            let pixels = render_scene_at_scale(renderer, &compositor, surface, scene, scale);
+            std::fs::write(output.join(format!("{scale}x-{stage}.rgba")), &pixels).unwrap();
+            pixels
+        };
+        let consumer = tree.widget_id_for_node(body).unwrap();
+        let priority = ColumnId::from_raw(3);
+        let row = RowId::from_raw(2);
+        let editor = tree.cell_edges[&consumer][&(row.raw(), priority)]
+            .editor
+            .owner();
+        let editor_node = tree.find_by_id(editor).unwrap();
+        assert!(
+            tree.node(editor_node)
+                .unwrap()
+                .widget
+                .as_any()
+                .is::<ComboBox>()
+        );
+        assert!(
+            tree.list_view_cell_edges[&consumer]
+                .display_only_dates
+                .contains(&(row.raw(), ColumnId::from_raw(4)))
+        );
+        let cell = tree.get_absolute_paint_rect(editor_node).unwrap();
+        let body_rect = tree.get_absolute_paint_rect(body).unwrap();
+        assert!(cell.y > body_rect.y);
+        let width = (WIDTH as f32 * scale) as u32;
+        let rgb = |pixels: &[u8], x: f32, y: f32| {
+            let [r, g, b, _] = pixel_at(
+                pixels,
+                width,
+                (x * scale).floor() as u32,
+                (y * scale).floor() as u32,
+            );
+            [r, g, b]
+        };
+        let sample_edges = |pixels: &[u8], x| {
+            [
+                rgb(pixels, x, cell.y),
+                rgb(pixels, x, cell.bottom() - 1.0 / scale),
+            ]
+        };
+        let top = (cell.y * scale).round() as u32;
+        let bottom = (cell.bottom() * scale).round() as u32;
+        let stroke_width = scale.round() as u32;
+        let unfocused = paint(&mut renderer, &current, "unfocused");
+        assert_ne!(sample_edges(&unfocused, cell.x + 10.0), [row_rgb; 2]);
+        click!(Point::new(body_rect.x + 50.0, cell.y + 12.0));
+        assert_eq!(
+            tree.node(list)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ListView<Rows>>()
+                .unwrap()
+                .focused_row(),
+            Some(row)
+        );
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        for stage in ["row-focused", "row-focused-hover"] {
+            if stage == "row-focused-hover" {
+                route!(FusedInputEvent::PointerMove {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos: Point::new(cell.right() - 8.0, cell.y + 12.0),
+                    delta: (0.0, 0.0),
+                    device: PointerDevice::Mouse,
+                    buttons: Default::default()
+                });
+            }
+            let pixels = paint(&mut renderer, &frame!(), stage);
+            assert!(matches!(
+                tree.cell_edges[&consumer][&(row.raw(), priority)].state,
+                State::Idle | State::Hovered
+            ));
+            for (label, x) in [
+                ("Bool", 12.0),
+                ("Task", 50.0),
+                ("Choice", 240.0),
+                ("readonly date", 350.0),
+            ] {
+                let actual = sample_edges(&pixels, body_rect.x + x);
+                if actual != [row_rgb; 2] {
+                    interrupted.push((scale, stage, label, actual));
+                }
+            }
+            assert!(
+                (top..top + stroke_width)
+                    .chain(bottom - stroke_width..bottom)
+                    .all(|y| (0..width).all(|x| pixel_at(&pixels, width, x, y)[..3] == row_rgb)),
+                "the full row, including crossed separators, has one continuous cursor at {scale}x {stage}"
+            );
+            let x = cell.x + 10.0;
+            assert_eq!(
+                rgb(&pixels, x, cell.y - 1.0 / scale),
+                rgb(&pixels, x, cell.y - 2.0 / scale),
+                "the neutral preceding edge must not form a parallel stroke"
+            );
+            assert_ne!(
+                rgb(&pixels, x, cell.y + 1.0),
+                row_rgb,
+                "the stroke remains one logical pixel"
+            );
+        }
+        tree.node_mut(editor_node)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ComboBox>()
+            .unwrap()
+            .apply_availability_policy(false);
+        tree.mark_paint_dirty(editor_node);
+        let disabled = paint(&mut renderer, &frame!(), "choice-disabled");
+        assert_eq!(
+            tree.cell_edges[&consumer][&(row.raw(), priority)].state,
+            State::Disabled
+        );
+        assert_ne!(
+            rgb(&disabled, cell.x + 10.0, cell.bottom() - 1.0 / scale),
+            row_rgb
+        );
+        assert_eq!(sample_edges(&disabled, body_rect.x + 50.0), [row_rgb; 2]);
+        tree.node_mut(editor_node)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ComboBox>()
+            .unwrap()
+            .apply_availability_policy(true);
+        tree.mark_paint_dirty(editor_node);
+        frame!();
+        click!(Point::new(cell.right() - 8.0, cell.y + 12.0));
+        let active = paint(&mut renderer, &frame!(), "choice-captured");
+        assert_eq!(
+            tree.cell_edges[&consumer][&(row.raw(), priority)].state,
+            State::Captured
+        );
+        assert_eq!(
+            rgb(&active, cell.x + 10.0, cell.bottom() - 1.0 / scale),
+            capture_rgb
+        );
+        assert_eq!(
+            rgb(&active, cell.x + 10.0, cell.y - 1.0 / scale),
+            capture_rgb
+        );
+        assert_ne!(rgb(&active, cell.x + 10.0, cell.y), row_rgb);
+        assert_eq!(sample_edges(&active, body_rect.x + 50.0), [row_rgb; 2]);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::RELEASE_CAPTURE,
+            Some(root),
+            domains.primary_state_mut(),
+            &mut text,
+            None
+        ));
+        let focused = paint(&mut renderer, &frame!(), "choice-focused");
+        assert_eq!(
+            tree.cell_edges[&consumer][&(row.raw(), priority)].state,
+            State::Focused
+        );
+        assert_ne!(
+            rgb(&focused, cell.x + 10.0, cell.bottom() - 1.0 / scale),
+            row_rgb
+        );
+        click!(Point::new(body_rect.x + 50.0, cell.bottom() + 12.0));
+        let next = paint(&mut renderer, &frame!(), "focus-next-row");
+        assert_eq!(
+            tree.node(list)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ListView<Rows>>()
+                .unwrap()
+                .focused_row(),
+            Some(RowId::from_raw(3))
+        );
+        assert_ne!(rgb(&next, cell.x + 10.0, cell.y), row_rgb);
+        assert_eq!(
+            rgb(&next, body_rect.x + 350.0, cell.bottom()),
+            row_rgb,
+            "live Date shares the next row's cursor"
+        );
+        click!(Point::new(body_rect.x + 50.0, body_rect.y + 12.0));
+        let first = paint(&mut renderer, &frame!(), "first-row-cursor");
+        let projection = &tree.list_view_cell_edges[&consumer];
+        assert!(projection.row_cursor_at_header.is_some());
+        let boundary = projection.boundary.unwrap();
+        for x in [12.0, 50.0, 240.0, 350.0] {
+            assert_eq!(
+                rgb(&first, body_rect.x + x, boundary - 1.0 / scale),
+                row_rgb
+            );
+            assert_ne!(
+                rgb(&first, body_rect.x + x, boundary),
+                row_rgb,
+                "header owns the top stroke once"
+            );
+        }
+        assert_eq!(tree.get_absolute_paint_rect(editor_node), Some(cell));
+        assert_eq!(tree.widget_id_for_node(editor_node), Some(editor));
+    }
+    println!("Row cursor Metal RGBA artifacts: {}", output.display());
+    assert!(
+        interrupted.is_empty(),
+        "expected the actual row cursor on both cell edges: {interrupted:?}"
+    );
 }
 
 #[test]
@@ -583,7 +945,8 @@ fn listview_square_cell_seams_actual_metal_geometry_1x_2x_fractional() {
                             crate::core::theme::ControlChromeState::Focused
                         };
                         assert!(
-                            projection.spans.iter().any(|s| s.state == expected),
+                            projection.spans.iter().any(|s| s.edge
+                                == crate::core::appearance::ListViewHeaderEdge::Cell(expected)),
                             "real routed {stage} cue transfers: {:?}, focused={:?}, mode={:?}",
                             projection.spans,
                             domains.primary_state().focus_manager.focused(),

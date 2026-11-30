@@ -1028,8 +1028,8 @@ impl WidgetTree {
 
     fn prepare_list_view_cell_edges(&mut self, root: NodeId,
         appearance: Option<&crate::core::appearance::FrameworkAppearanceSnapshot>) {
-        use crate::core::appearance::{cell_edge_priority, cell_edge_state,
-            ListViewCellEdgeProjection, ListViewHeaderEdgeSpan, ListViewLeadingEdgeSpan};
+        use crate::core::appearance::{cell_edge_state, ListViewCellEdgeProjection,
+            ListViewHeaderEdge, ListViewHeaderEdgeSpan, ListViewLeadingEdgeSpan};
         use crate::core::math::snap_to_physical;
         let previous = std::mem::take(&mut self.list_view_cell_edges);
         let mut consumers: Vec<_> = self.cell_edges.keys().chain(previous.keys()).copied().collect();
@@ -1150,8 +1150,21 @@ impl WidgetTree {
                     let state = edges.get(&(cell.row, cell.column)).map_or(
                         crate::core::theme::ControlChromeState::Idle, |edge| edge.state);
                     candidates.push(ListViewHeaderEdgeSpan { start, end,
-                        state: cell_edge_state(state, cell.selected, cell.hovered) });
+                        edge: ListViewHeaderEdge::Cell(cell_edge_state(state, cell.selected, cell.hovered)) });
                 }
+            }
+            // The header already owns this boundary when a real cell meets it.
+            // A coincident row cursor joins the same partition as the cell cues.
+            let row_cursor_at_header = input.focused_row_rect.filter(|row|
+                (snap_to_physical(row.y - sy, sf) - boundary).abs() < 0.0001
+                    && candidates.iter().any(|s| s.start < row.right() - sx && s.end > row.x - sx))
+                .and_then(|row| {
+                    let start = snap_to_physical(row.x - sx, sf).max(left);
+                    let end = snap_to_physical(row.right() - sx, sf).min(right);
+                    (end > start).then_some((start, end))
+                });
+            if let Some((start, end)) = row_cursor_at_header {
+                candidates.push(ListViewHeaderEdgeSpan { start, end, edge: ListViewHeaderEdge::RowCursor });
             }
             // Resolve overlap and intersections once; both paint consumers use
             // this immutable disjoint partition from the current completed cut.
@@ -1161,8 +1174,8 @@ impl WidgetTree {
             let mut spans = Vec::new();
             for pair in endpoints.windows(2) {
                 if let Some(span) = candidates.iter().filter(|s| s.start < pair[1] && s.end > pair[0])
-                    .max_by_key(|s| cell_edge_priority(s.state)) {
-                    spans.push(ListViewHeaderEdgeSpan { start: pair[0], end: pair[1], state: span.state });
+                    .max_by_key(|s| s.edge.priority()) {
+                    spans.push(ListViewHeaderEdgeSpan { start: pair[0], end: pair[1], edge: span.edge });
                 }
             }
             let display_only_dates = input.allocations.iter().filter(|cell| cell.display_only_date)
@@ -1171,6 +1184,7 @@ impl WidgetTree {
                 declaration: input.declaration, window: body_facts.window(),
                 domain: body_facts.interaction_domain(), scale_factor: sf,
                 body_scroll: (sx, sy), boundary: admitted.then_some(boundary), spans,
+                row_cursor_at_header,
                 allocations: input.allocations, leading_idle_spans, row_hovered_editors, display_only_dates,
             });
         }
@@ -1192,7 +1206,7 @@ impl WidgetTree {
                 // separator. Unrelated body-cell changes do not dirty header.
                 let header_output = |p: &crate::core::appearance::ListViewCellEdgeProjection| {
                     let spans: Vec<_> = p.spans.iter().filter(|s|
-                        s.state != crate::core::theme::ControlChromeState::Idle).cloned().collect();
+                        s.edge != ListViewHeaderEdge::Cell(crate::core::theme::ControlChromeState::Idle)).cloned().collect();
                     (!spans.is_empty()).then(|| (p.declaration.header.clone(), p.window,
                         p.domain, p.scale_factor, p.boundary, spans))
                 };

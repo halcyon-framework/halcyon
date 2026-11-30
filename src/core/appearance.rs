@@ -344,13 +344,29 @@ pub(crate) struct ListViewCellEdgeInput {
     pub declaration: ListViewCellEdgeDeclaration,
     pub scale_factor: f32,
     pub allocations: Vec<ListViewCellEdgeAllocation>,
+    pub focused_row_rect: Option<crate::core::math::RectF>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListViewHeaderEdge {
+    Cell(crate::core::theme::ControlChromeState),
+    RowCursor,
+}
+
+impl ListViewHeaderEdge {
+    pub(crate) fn priority(self) -> (u8, bool) {
+        match self {
+            Self::Cell(state) => (cell_edge_priority(state), false),
+            Self::RowCursor => (cell_edge_priority(crate::core::theme::ControlChromeState::Selected), true),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ListViewHeaderEdgeSpan {
     pub start: f32,
     pub end: f32,
-    pub state: crate::core::theme::ControlChromeState,
+    pub edge: ListViewHeaderEdge,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -371,6 +387,8 @@ pub(crate) struct ListViewCellEdgeProjection {
     pub body_scroll: (f32, f32),
     pub boundary: Option<f32>,
     pub spans: Vec<ListViewHeaderEdgeSpan>,
+    /// The portion of the focused row's top edge owned by the fixed header.
+    pub row_cursor_at_header: Option<(f32, f32)>,
     pub leading_idle_spans: Vec<ListViewLeadingEdgeSpan>,
     pub row_hovered_editors: HashMap<TreeWidgetId, crate::core::widget_tree::WidgetMountToken>,
     pub display_only_dates: HashSet<(u64, crate::model::tabular::column::ColumnId)>,

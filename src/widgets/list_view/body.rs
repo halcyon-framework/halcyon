@@ -638,9 +638,13 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
         let pinned_width = layout.pinned_width();
         let height = self.content_height.max(self.viewport_height).max(rect.height);
         let mut allocations = Vec::new();
+        let mut focused_row_rect = None;
         for row in &self.realized_rows {
             let y = rect.y + row.y_offset;
             let h = if self.host.is_mounted(row.row_id) { core.item_height } else { row.height };
+            if core.is_row_focused(row.row_id) {
+                focused_row_rect = Some(RectF::new(rect.x, y, layout.total_width().max(rect.width), h));
+            }
             for slot in layout.body_slots() {
                 if core.dragged_column_id == Some(slot.column_id) { continue; }
                 let x = core.drag_visual_offsets.as_ref()
@@ -666,7 +670,7 @@ impl<S: DataSource + 'static> CompositeChoiceOwner for ListViewBody<S> {
                 });
             }
         }
-        Some(ListViewCellEdgeInput { declaration, scale_factor: sf, allocations })
+        Some(ListViewCellEdgeInput { declaration, scale_factor: sf, allocations, focused_row_rect })
     }
 
     fn clear_list_view_row_hover(&mut self) -> bool {
@@ -802,9 +806,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         }
 
         // =====================================================================
-        // Pass 1: Row backgrounds and focus outlines (full width, no domain clip)
+        // Pass 1: Row backgrounds and the reducer-owned row cursor geometry.
         // SPEC-PM-002: Paint at layout-assigned positions.
         // =====================================================================
+        let mut focused_row_rect = None;
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
@@ -853,11 +858,17 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             cx.scene.push_rect(row_rect, bg_color, 0, None);
 
             if is_focused {
-                cx.scene
-                    .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 4, None);
+                focused_row_rect = Some(row_rect);
             }
         }
 
+        let mut row_cursor = focused_row_rect.and_then(|row| {
+            let cursor = cx.list_view_row_cursor(row);
+            if cursor.is_none() {
+                cx.scene.push_border_rect(row, cx.theme.colors.borders.focus, 1.0, 4, None);
+            }
+            cursor
+        });
         let Some(column_layout) = column_layout else {
             return;
         };
@@ -985,7 +996,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 }
             }
 
-            cx.paint_cell_editor_edges(cell_edges.iter().copied());
+            cx.paint_cell_editor_edges_with_row_cursor(cell_edges.iter().copied(),
+                row_cursor.as_mut().map(|cursor| (cursor, Some(scrollable_clip))));
             cx.scene.end_clip(); // End scrollable clip
         }
 
@@ -1089,7 +1101,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
-        cx.paint_cell_editor_edges(pinned_cell_edges.iter().copied());
+        cx.paint_cell_editor_edges_with_row_cursor(pinned_cell_edges.iter().copied(),
+            row_cursor.as_mut().map(|cursor| (cursor, None)));
+        if let Some(cursor) = row_cursor { cx.paint_list_view_row_cursor(cursor); }
 
         // =====================================================================
         // Separators: scrollable in clip, pinned outside

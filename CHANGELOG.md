@@ -2,10 +2,11 @@
 
 All notable changes to the Halcyon UI framework.
 
-## [0.273.0-beta] — 2026-11-29
+## [0.273.0-beta] — 2026-11-30
 
 Local release candidate.
 
+- **ListView row cursor** — Keep the focused-row perimeter continuous across integrated cells, with active editor cues owning their shared edges.
 - **Browser control text placement** — Center bounded control text on its font metrics by default on WASM. Native placement and explicit theme offsets retain their existing behavior.
 - **Text baselines** — Snap one run baseline before oversampled bitmap bearings, preserve shaped offsets, and align bounded table/tree captions with the canonical font metrics without changing the platform rasterizers.
 - **TODO inspector** — Match Project and Priority popup widths to their actual triggers and remove the redundant task title above the editable Name field.
