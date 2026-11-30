@@ -158,7 +158,6 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             Some(target),
             Some((&domains, WindowId::PRIMARY)),
             TooltipSceneInput::Explicit(None),
-            false,
         );
         assert!(frame.scene_built);
         // The shared TextField owns each interior seam. Only the six
@@ -335,7 +334,6 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             Some(target),
             Some((&domains, WindowId::PRIMARY)),
             TooltipSceneInput::Explicit(None),
-            false,
         );
         let selected = local(&harness, &tree, host);
         let metrics = renderer.text_engine_mut().font_metrics(14.0);
@@ -380,7 +378,6 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
             Some(target),
             Some((&domains, WindowId::PRIMARY)),
             TooltipSceneInput::Explicit(None),
-            false,
         );
         assert_eq!(tree.composite_editor_id(combo_owner).unwrap(), combo_id);
         assert_eq!(tree.composite_child(&combo_id), Some(combo_editor));
@@ -656,7 +653,6 @@ fn standard_inputs_preserve_metrics_and_routed_ownership() {
                             Some(target),
                             Some((&domains, WindowId::PRIMARY)),
                             TooltipSceneInput::Explicit(None),
-                            false,
                         )
                     };
                 }

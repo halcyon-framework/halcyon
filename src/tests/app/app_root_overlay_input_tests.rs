@@ -2723,7 +2723,7 @@
         }
     }
 
-    struct OutlineAppFixture {
+    struct DeveloperShortcutFixture {
         app: AppRoot,
         tree: WidgetTree,
         root: NodeId,
@@ -2736,11 +2736,7 @@
         icons: crate::core::icon::IconRegistry,
     }
 
-    impl OutlineAppFixture {
-        fn new() -> Self {
-            Self::with_config(&AppConfig::default())
-        }
-
+    impl DeveloperShortcutFixture {
         fn with_config(config: &AppConfig) -> Self {
             use crate::widgets::{fixed_spacer::FixedSpacer, flex::Flex};
             let mut tree = WidgetTree::new();
@@ -2765,11 +2761,11 @@
 
         fn frame(&mut self) -> RetainedSceneTestFrame {
             self.tree.begin_layout_transition_frame();
-            self.retained.frame_with_app_context(
+            self.retained.frame(
                 &mut self.tree,
                 self.root,
                 Constraints::tight(Size::new(160.0, 80.0)),
-                &self.app.context,
+                &self.app.context.theme,
                 &mut self.text,
                 &self.icons,
             )
@@ -2818,115 +2814,15 @@
         }
     }
 
-    fn outline_tokens(
-        nodes: &[SceneNode],
-    ) -> Vec<(RectF, crate::core::scene::Color, crate::core::scene::ZIndex)> {
-        fn collect(
-            nodes: &[SceneNode],
-            tokens: &mut Vec<(RectF, crate::core::scene::Color, crate::core::scene::ZIndex)>,
-        ) {
-            for node in nodes {
-                match node {
-                    SceneNode::RetainedFragment(fragment) => collect(&fragment.children, tokens),
-                    SceneNode::Rect(rect) => {
-                        assert_eq!(rect.z_index, 99);
-                        tokens.push((rect.rect, rect.color, rect.z_index));
-                    }
-                    _ => panic!("outline fixture emitted unexpected primitive"),
-                }
-            }
-        }
-        let mut tokens = Vec::new();
-        collect(nodes, &mut tokens);
-        tokens
-    }
-
     #[test]
-    fn app_owned_outlines_programmatic_changes_reuse_independent_apps() {
-        let mut a = OutlineAppFixture::new();
-        let mut b = OutlineAppFixture::new();
-        assert!(!a.app.context.debug_outlines_enabled());
-        assert!(!b.app.context.debug_outlines_enabled());
-        assert!(outline_tokens(&a.frame().scene_root).is_empty());
-        assert!(outline_tokens(&b.frame().scene_root).is_empty());
-        a.assert_quiet();
-        b.assert_quiet();
-        let b_locals = b.locals();
-        let structure = a.tree.structure_generation();
-        let geometry =
-            [a.root, a.children[0], a.children[1]].map(|node| a.tree.get_absolute_paint_rect(node));
-        a.app.context.set_debug_outlines_enabled(true);
-        assert!(a.app.context.debug_outlines_enabled());
-        assert!(!b.app.context.debug_outlines_enabled());
-        assert_eq!(a.tree.structure_generation(), structure);
-        assert!(
-            [a.root, a.children[0], a.children[1]].iter().all(|node| {
-                let node = a.tree.node(*node).unwrap();
-                !node.dirty_layout && !node.dirty_paint && !node.dirty_composition
-            }),
-            "setting outlines changes only the App value, not WidgetTree state"
-        );
-        let on = a.frame();
-        assert!(on.scene_built && on.visual_changed);
-        assert_eq!(outline_tokens(&on.scene_root).len(), 12);
-        assert_eq!(
-            geometry,
-            [a.root, a.children[0], a.children[1]].map(|node| a.tree.get_absolute_paint_rect(node))
-        );
-        a.assert_quiet();
-        b.assert_quiet();
-        let locals = a.locals();
-        {
-            let _update = UpdateAuthorityGuard::enter();
-            a.tree.mark_paint_dirty(a.children[0]);
-        }
-        assert!(a.frame().visual_changed);
-        let narrowed = a.locals();
-        assert!(Arc::ptr_eq(&locals[0], &narrowed[0]));
-        assert!(!Arc::ptr_eq(&locals[1], &narrowed[1]));
-        assert!(
-            Arc::ptr_eq(&locals[2], &narrowed[2]),
-            "unchanged ON never repaints the sibling"
-        );
-        a.assert_quiet();
-        a.app.context.set_debug_outlines_enabled(false);
-        assert!(!a.app.context.debug_outlines_enabled());
-        let off = a.frame();
-        assert!(off.scene_built && off.visual_changed);
-        assert!(outline_tokens(&off.scene_root).is_empty());
-        a.assert_quiet();
-        a.app.context.set_debug_outlines_enabled(false);
-        a.assert_quiet();
-        a.app.context.set_debug_outlines_enabled(true);
-        assert_eq!(outline_tokens(&a.frame().scene_root).len(), 12);
-        a.app.context.set_debug_outlines_enabled(true);
-        a.assert_quiet();
-        a.app.context.set_debug_outlines_enabled(false);
-        assert!(outline_tokens(&a.frame().scene_root).is_empty());
-        a.assert_quiet();
-        b.assert_quiet();
-        for (before, after) in b_locals.iter().zip(b.locals()) {
-            assert!(Arc::ptr_eq(before, &after));
-        }
-        assert!(!AppContext::new(Theme::default()).debug_outlines_enabled());
-    }
-
-    #[test]
-    fn app_owned_outlines_f12_uses_ordinary_app_routing() {
+    fn app_f12_uses_ordinary_app_routing() {
         for developer_shortcuts in [true, false] {
             let config =
                 AppConfig::new("Public app").with_developer_shortcuts_enabled(developer_shortcuts);
-            let mut fixture = OutlineAppFixture::with_config(&config);
-            assert!(outline_tokens(&fixture.frame().scene_root).is_empty());
+            let mut fixture = DeveloperShortcutFixture::with_config(&config);
+            assert!(fixture.frame().scene_built);
 
             fixture.f12();
-            assert!(!fixture.app.context.debug_outlines_enabled());
-            fixture.assert_quiet();
-
-            fixture.app.context.set_debug_outlines_enabled(true);
-            assert_eq!(outline_tokens(&fixture.frame().scene_root).len(), 12);
-            fixture.f12();
-            assert!(fixture.app.context.debug_outlines_enabled());
             fixture.assert_quiet();
 
             let binding_calls = Rc::new(Cell::new(0));
@@ -2937,27 +2833,36 @@
             });
             fixture.f12();
             assert_eq!(binding_calls.get(), 1);
-            assert!(fixture.app.context.debug_outlines_enabled());
             fixture.assert_quiet();
         }
     }
 
     #[test]
-    fn app_owned_outlines_developer_policy_guards_f9_before_capture_and_export() {
+    fn app_f9_blueprint_shortcut_is_opt_in_before_capture_and_export() {
         use crate::core::event::{
             KeyboardAuthorityMode, KeyboardCaptureInterruptionReason, PhysicalKeyCode,
         };
 
-        for (config, enabled) in [
+        let default = AppConfig::default();
+        for (context, enabled) in [
+            (AppContext::from_config(&default), false),
             (
-                AppConfig::default().with_developer_shortcuts_enabled(false),
+                AppContext::from_config(
+                    &AppConfig::default().with_developer_shortcuts_enabled(false),
+                ),
                 false,
             ),
-            (AppConfig::default(), true),
+            (
+                AppContext::from_config(
+                    &AppConfig::default().with_developer_shortcuts_enabled(true),
+                ),
+                true,
+            ),
+            (AppContext::new(Theme::default()), false),
         ] {
             let (mut app, mut tree, mut router, state, root, owner, trace) =
-                physical_response_fixture_with_policy(true, AppContext::from_config(&config));
-            let mut domains = config.interaction_domains();
+                physical_response_fixture_with_policy(true, context);
+            let mut domains = default.interaction_domains();
             *domains.primary_state_mut() = state;
             let mut text = FontManagerTextEngine::new();
             assert!(router.handle_engine_action(
@@ -2990,7 +2895,6 @@
             );
             assert_eq!(trace.keys.borrow()[0].key_code, KeyCode::F12);
             assert!(trace.interruptions.borrow().is_empty());
-            assert!(!app.context.debug_outlines_enabled());
 
             let event = FusedInputEvent::KeyDown {
                 window_id: WindowId::PRIMARY,
@@ -3009,7 +2913,8 @@
                 &mut text,
             );
             if enabled {
-                let snapshot = snapshot.expect("default F9 captures the mounted tree for export");
+                let snapshot =
+                    snapshot.expect("explicit F9 opt-in captures the mounted tree for export");
                 assert!(snapshot.widgets.contains_key(&owner.0));
                 assert_eq!(
                     domains.primary_state().keyboard_mode,
@@ -3048,128 +2953,9 @@
                     domains.primary_state().keyboard_mode,
                     KeyboardAuthorityMode::Capture
                 );
-                assert!(!app.context.debug_outlines_enabled());
             }
             assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
         }
-    }
-
-    #[test]
-    fn app_owned_outlines_immutable_snapshot_matches_fresh_visual_tokens() {
-        let mut f = OutlineAppFixture::new();
-        f.frame();
-        f.app.context.set_debug_outlines_enabled(true);
-        f.tree.begin_layout_transition_frame();
-        test_begin_frame_layout_tracking();
-        let continuation = prepare_scene_paint(
-            &mut f.tree,
-            f.root,
-            Constraints::tight(Size::new(160.0, 80.0)),
-            &f.app.context.theme,
-            &mut f.text,
-            0,
-            0.0,
-            &mut f.retained.transition_layer,
-            &mut f.retained.active_layout_transitions,
-            None,
-            1.0,
-            None,
-            &mut f.retained.custom_render_presentation_bindings,
-            None,
-            None,
-            false,
-            None,
-            KeyboardAuthorityMode::Navigation,
-            None,
-            false,
-            &mut f.retained.cache,
-            None,
-            None,
-            f.app.context.debug_outlines_enabled(),
-        );
-        let SceneBuildContinuation::Paint(continuation) = continuation else {
-            panic!("current outline snapshot must reach paint");
-        };
-        assert!(continuation.debug_outlines);
-        f.app.context.set_debug_outlines_enabled(false);
-        let outcome = resume_scene_paint(
-            continuation,
-            &mut f.tree,
-            &f.app.context.theme,
-            &mut f.text,
-            &f.icons,
-            &f.retained.transition_layer,
-            &mut Vec::new(),
-            TooltipSceneInput::Explicit(None),
-            &mut f.retained.recycled_scene,
-            &mut f.retained.cache,
-        );
-        let scene = outcome.scene.unwrap();
-        let retained = outline_tokens(&scene.root);
-        assert_eq!(retained.len(), 12);
-        assert!(f.retained.cache.context_key.unwrap().debug_outlines);
-        let rects = InterpolatedVisualRects::default();
-        for scale in [1.0, 2.0] {
-            let (fresh, _) = {
-                let _paint = PaintAuthorityGuard::enter();
-                paint_tree_fresh(
-                    &f.tree,
-                    f.root,
-                    &f.app.context.theme,
-                    &mut f.text,
-                    &f.icons,
-                    0,
-                    f.retained.transition_layer.timeline(),
-                    &rects,
-                    scale,
-                    None,
-                    &mut Vec::new(),
-                    None,
-                    None,
-                    KeyboardAuthorityMode::Navigation,
-                    true,
-                )
-            };
-            let tokens = outline_tokens(&fresh.root);
-            if scale == 1.0 {
-                assert_eq!(tokens, retained);
-            }
-            let mut expected = Vec::new();
-            for (node, color) in [
-                (
-                    f.root,
-                    crate::core::paint::Color::from_srgb(1.0, 0.0, 0.0, 0.8),
-                ),
-                (
-                    f.children[0],
-                    crate::core::paint::Color::from_srgb(0.0, 0.8, 0.0, 0.8),
-                ),
-                (
-                    f.children[1],
-                    crate::core::paint::Color::from_srgb(0.0, 0.8, 0.0, 0.8),
-                ),
-            ] {
-                let r = f.tree.get_absolute_paint_rect(node).unwrap();
-                let thickness = 3.0 / scale;
-                for edge in [
-                    RectF::new(r.x, r.y, r.width, thickness),
-                    RectF::new(r.x, r.y + r.height - thickness, r.width, thickness),
-                    RectF::new(r.x, r.y, thickness, r.height),
-                    RectF::new(r.x + r.width - thickness, r.y, thickness, r.height),
-                ] {
-                    expected.push((edge, color.into(), 99));
-                }
-            }
-            assert_eq!(
-                tokens, expected,
-                "original depth colors, Z and three physical pixels"
-            );
-        }
-        assert!(
-            outline_tokens(&f.frame().scene_root).is_empty(),
-            "next frame consumes the owner's newer OFF value"
-        );
-        f.assert_quiet();
     }
 
     fn physical_raw_key(

@@ -2044,7 +2044,6 @@ pub fn build_scene(
         &mut recycled_scene,
         &mut retained_cache,
         None,
-        false,
     )
     .scene
     .expect("fresh build_scene must produce a scene")
@@ -2075,7 +2074,6 @@ struct ScenePaintContinuation {
     appearance: Option<FrameworkAppearanceSnapshot>,
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: KeyboardAuthorityMode,
-    debug_outlines: bool,
     active_drag: Option<RetainedDragState>,
     interpolated_rects: InterpolatedVisualRects,
     front_publication_changed: bool,
@@ -2189,7 +2187,6 @@ pub fn build_scene_with_appearance(
         &mut recycled_scene,
         &mut retained_cache,
         None,
-        false,
     )
     .scene
     .expect("fresh build_scene_with_appearance must produce a scene")
@@ -3728,7 +3725,6 @@ pub fn build_scene_with_gesture_sessions(
             router,
             fusion,
         }),
-        false,
     )
     .scene
     .expect("fresh build_scene_with_gesture_sessions must produce a scene")
@@ -3762,7 +3758,6 @@ fn build_scene_reusing(
     recycled_scene: &mut Option<RecycledSceneStorage>,
     retained_cache: &mut RetainedSceneCache,
     gesture_source: Option<GestureSceneAccess<'_>>,
-    debug_outlines: bool,
 ) -> SceneBuildOutcome {
     match prepare_scene_paint(
         widget_tree,
@@ -3788,7 +3783,6 @@ fn build_scene_reusing(
         retained_cache,
         gesture_source,
         None,
-        debug_outlines,
     ) {
         SceneBuildContinuation::Deferred(outcome) => outcome,
         SceneBuildContinuation::Paint(continuation) => resume_scene_paint(
@@ -3836,7 +3830,6 @@ fn build_canonical_scene_reusing(
     gesture_source: Option<GestureSceneAccess<'_>>,
     pre_paint: Option<CanonicalPrePaintHook>,
     flat_viewport3d: FlatViewport3DFrameTransfer<'_>,
-    debug_outlines: bool,
 ) -> SceneBuildOutcome {
     let continuation = prepare_scene_paint(
         widget_tree,
@@ -3862,7 +3855,6 @@ fn build_canonical_scene_reusing(
         retained_cache,
         gesture_source,
         flat_viewport3d,
-        debug_outlines,
     );
     match continuation {
         SceneBuildContinuation::Deferred(outcome) => outcome,
@@ -3936,7 +3928,6 @@ fn prepare_scene_paint(
     retained_cache: &mut RetainedSceneCache,
     mut gesture_source: Option<GestureSceneAccess<'_>>,
     flat_viewport3d: FlatViewport3DFrameTransfer<'_>,
-    debug_outlines: bool,
 ) -> SceneBuildContinuation {
     if widget_tree.has_pending_widget_availability() {
         return SceneBuildContinuation::Deferred(SceneBuildOutcome {
@@ -3946,14 +3937,6 @@ fn prepare_scene_paint(
             material_pending: false,
             plot_evidence: Vec::new(),
         });
-    }
-    // INV-354-OUTLINE-DELTA: invalidate changed presentation before Layout/Paint.
-    // The cache records only the last consumed immutable frame value.
-    if retained_cache
-        .context_key
-        .is_some_and(|previous| previous.debug_outlines != debug_outlines)
-    {
-        widget_tree.mark_subtree_paint_dirty(root);
     }
     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
     if let Some(access) = gesture_source.as_mut() {
@@ -4362,7 +4345,6 @@ fn prepare_scene_paint(
         front_publication_changed: custom_render_outcome.front_publication_changed,
         plot_evidence: custom_render_outcome.plot_evidence,
         force_scene,
-        debug_outlines,
     })
 }
 
@@ -4389,7 +4371,6 @@ fn resume_scene_paint(
         appearance,
         focused_widget,
         keyboard_mode,
-        debug_outlines,
         active_drag,
         interpolated_rects,
         front_publication_changed,
@@ -4445,7 +4426,6 @@ fn resume_scene_paint(
             retained_cache,
             presentation.as_deref_mut(),
             custom_render_target,
-            debug_outlines,
         )
     };
 
@@ -4692,7 +4672,6 @@ impl RetainedSceneTestHarness {
                 router,
                 fusion,
             }),
-            false,
         );
         let scene_built = outcome.scene.is_some();
         let scene_root = outcome
@@ -4742,7 +4721,6 @@ impl RetainedSceneTestHarness {
                 pointer,
                 viewport: RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height),
             },
-            false,
         );
         let pending = if frame.needs_next_frame {
             false
@@ -4773,30 +4751,6 @@ impl RetainedSceneTestHarness {
             custom_render_target,
             appearance_source,
             TooltipSceneInput::Explicit(None),
-            false,
-        )
-    }
-
-    fn frame_with_app_context(
-        &mut self,
-        widget_tree: &mut WidgetTree,
-        root: NodeId,
-        constraints: Constraints,
-        app: &AppContext,
-        text_engine: &mut dyn TextEngine,
-        icon_registry: &crate::core::icon::IconRegistry,
-    ) -> RetainedSceneTestFrame {
-        self.frame_with_scene_inputs(
-            widget_tree,
-            root,
-            constraints,
-            &app.theme,
-            text_engine,
-            icon_registry,
-            None,
-            None,
-            TooltipSceneInput::Explicit(None),
-            app.debug_outlines_enabled(),
         )
     }
 
@@ -4811,7 +4765,6 @@ impl RetainedSceneTestHarness {
         custom_render_target: Option<CustomRenderTargetSnapshot>,
         appearance_source: Option<(&InteractionDomains, WindowId)>,
         tooltip_render: TooltipSceneInput<'_>,
-        debug_outlines: bool,
     ) -> RetainedSceneTestFrame {
         test_begin_frame_layout_tracking();
         let mut tooltip_triggers = Vec::new();
@@ -4845,7 +4798,6 @@ impl RetainedSceneTestHarness {
             &mut self.recycled_scene,
             &mut self.cache,
             None,
-            debug_outlines,
         );
         let scene_built = outcome.scene.is_some();
         let scene_root = outcome
@@ -4888,7 +4840,6 @@ impl RetainedSceneTestHarness {
             .advance(self.frame_time_ms as f64 / 1000.0);
         let mut tooltip_triggers = Vec::new();
         let scale = custom_render_target.map_or(1.0, CustomRenderTargetSnapshot::scale_factor);
-        let debug_outlines = app.debug_outlines_enabled();
         let outcome = build_canonical_scene_reusing(
             widget_tree,
             root,
@@ -4920,7 +4871,6 @@ impl RetainedSceneTestHarness {
             app.flat_viewport3d_transfers
                 .as_deref_mut()
                 .map(|owner| (owner, frame)),
-            debug_outlines,
         );
         let scene_built = outcome.scene.is_some();
         let scene_root = outcome
@@ -5480,43 +5430,6 @@ pub fn paint_tree(
     focused_widget: Option<crate::utils::id::TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
-    paint_tree_fresh(
-        tree,
-        root,
-        theme,
-        text_engine,
-        icon_registry,
-        frame_time_ms,
-        timeline,
-        interpolated_rects,
-        scale_factor,
-        active_drag,
-        tooltip_triggers,
-        tooltip_render,
-        focused_widget,
-        keyboard_mode,
-        false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn paint_tree_fresh(
-    tree: &WidgetTree,
-    root: NodeId,
-    theme: &Theme,
-    text_engine: &mut dyn TextEngine,
-    icon_registry: &crate::core::icon::IconRegistry,
-    frame_time_ms: u64,
-    timeline: &crate::core::animation::Timeline,
-    interpolated_rects: &InterpolatedVisualRects,
-    scale_factor: f32,
-    active_drag: Option<&crate::core::drag_drop::DragSession>,
-    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
-    tooltip_render: Option<&TooltipRenderState>,
-    focused_widget: Option<crate::utils::id::TreeWidgetId>,
-    keyboard_mode: crate::core::event::KeyboardAuthorityMode,
-    debug_outlines: bool,
-) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
     let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
 
     // Set clear color from theme (fixes black background issue)
@@ -5543,12 +5456,11 @@ fn paint_tree_fresh(
             focused_widget,
             keyboard_mode,
             appearance: None,
-            debug_outlines,
             cache: &mut cache,
             cleaned_nodes: Vec::new(),
             recomposed_fragments: 0,
         };
-        let fragment = environment.build_fragment(root, 0).unwrap_or_default();
+        let fragment = environment.build_fragment(root).unwrap_or_default();
         assert!(
             fragment.main_affordances.is_empty(),
             "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root"
@@ -5582,15 +5494,9 @@ fn paint_tree_fresh(
 
         // SPEC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
         // SPEC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
-        // A fresh snapshot emits the current immutable outline presentation.
         if !retained_composition {
-            paint_node(
-                root,
-                &mut cx,
-                tree.any_widget_needs_animation() || debug_outlines,
-                0,
-                debug_outlines,
-            );
+            tree.assert_control_subtree_orders_current();
+            paint_node(root, &mut cx, tree.any_widget_needs_animation());
         }
 
     }
@@ -5769,7 +5675,6 @@ struct RetainedPaintContextKey {
     scale_factor_bits: u32,
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: KeyboardAuthorityMode,
-    debug_outlines: bool,
 }
 
 struct SdfOutputMaterialBasis {
@@ -6835,14 +6740,13 @@ struct RetainedPaintEnvironment<'a> {
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: KeyboardAuthorityMode,
     appearance: Option<&'a FrameworkAppearanceSnapshot>,
-    debug_outlines: bool,
     cache: &'a mut RetainedSceneCache,
     cleaned_nodes: Vec<NodeId>,
     recomposed_fragments: usize,
 }
 
 impl RetainedPaintEnvironment<'_> {
-    fn build_fragment(&mut self, node_id: NodeId, depth: usize) -> Option<RetainedWidgetScene> {
+    fn build_fragment(&mut self, node_id: NodeId) -> Option<RetainedWidgetScene> {
         let node = self.tree.node(node_id)?;
         if !self.tree.composite_presentation_visible(node_id) {
             return None;
@@ -6866,7 +6770,7 @@ impl RetainedPaintEnvironment<'_> {
 
         let repaint_local = node.dirty_paint || cached.is_none();
         let painted = if repaint_local {
-            self.paint_local_fragments(node_id, depth)?
+            self.paint_local_fragments(node_id)?
         } else {
             let cached = cached.as_ref()?;
             PaintedLocalFragments {
@@ -6945,7 +6849,7 @@ impl RetainedPaintEnvironment<'_> {
                     continue;
                 }
             }
-            if let Some(child) = self.build_fragment(child_id, depth + 1) {
+            if let Some(child) = self.build_fragment(child_id) {
                 let band = self.tree.node(child_id).and_then(|node| self.tree.modal_root_band(node.id));
                 if band.is_some() {
                     let fragment = SceneNode::RetainedFragment(crate::core::scene::RetainedFragmentNode {
@@ -7041,11 +6945,7 @@ impl RetainedPaintEnvironment<'_> {
         Some(retained)
     }
 
-    fn paint_local_fragments(
-        &mut self,
-        node_id: NodeId,
-        depth: usize,
-    ) -> Option<PaintedLocalFragments> {
+    fn paint_local_fragments(&mut self, node_id: NodeId) -> Option<PaintedLocalFragments> {
         let node = self.tree.node(node_id)?;
         let widget_id = node.id;
         let abs_rect = self
@@ -7091,9 +6991,6 @@ impl RetainedPaintEnvironment<'_> {
             resize_profiler::inc_local_paint();
             node.widget.paint(&mut cx, visual_rect, &children);
             cx.paint_focus_indicator_for(widget_id, visual_rect);
-            if self.debug_outlines {
-                paint_debug_outline(&mut cx, visual_rect, depth);
-            }
             cx.scene.clear_current_painting_widget();
         }
         let mut image_dependencies = local_builder.take_admitted_image_dependencies();
@@ -7169,51 +7066,6 @@ fn merge_retained_key_widget_map(
     }
 }
 
-fn paint_debug_outline(cx: &mut PaintContext, visual_rect: RectF, depth: usize) {
-    let one_px = 1.0 / cx.scale_factor;
-    let thick = 3.0 * one_px;
-    let outline_color = match depth % 4 {
-        0 => crate::core::paint::Color::from_srgb(1.0, 0.0, 0.0, 0.8),
-        1 => crate::core::paint::Color::from_srgb(0.0, 0.8, 0.0, 0.8),
-        2 => crate::core::paint::Color::from_srgb(0.0, 0.4, 1.0, 0.8),
-        _ => crate::core::paint::Color::from_srgb(1.0, 0.6, 0.0, 0.8),
-    };
-    cx.scene.push_rect(
-        RectF::new(visual_rect.x, visual_rect.y, visual_rect.width, thick),
-        outline_color,
-        99,
-        None,
-    );
-    cx.scene.push_rect(
-        RectF::new(
-            visual_rect.x,
-            visual_rect.y + visual_rect.height - thick,
-            visual_rect.width,
-            thick,
-        ),
-        outline_color,
-        99,
-        None,
-    );
-    cx.scene.push_rect(
-        RectF::new(visual_rect.x, visual_rect.y, thick, visual_rect.height),
-        outline_color,
-        99,
-        None,
-    );
-    cx.scene.push_rect(
-        RectF::new(
-            visual_rect.x + visual_rect.width - thick,
-            visual_rect.y,
-            thick,
-            visual_rect.height,
-        ),
-        outline_color,
-        99,
-        None,
-    );
-}
-
 #[cfg(debug_assertions)]
 fn paint_clip_debug_outline(builder: &mut SceneBuilder, rect: RectF) {
     let color = crate::core::paint::Color::from_srgb(1.0, 0.0, 1.0, 0.8).into();
@@ -7266,7 +7118,6 @@ fn paint_tree_reusing(
     retained_cache: &mut RetainedSceneCache,
     mut presentation: Option<&mut PresentationRuntime>,
     presentation_target: Option<CustomRenderTargetSnapshot>,
-    debug_outlines: bool,
 ) -> RetainedPaintOutcome {
     tree.assert_control_subtree_orders_current();
     tree.assert_modal_composition_current();
@@ -7283,7 +7134,6 @@ fn paint_tree_reusing(
         scale_factor_bits: scale_factor.to_bits(),
         focused_widget,
         keyboard_mode,
-        debug_outlines,
     };
     if let Some(previous) = retained_cache.context_key {
         if previous.focused_widget != focused_widget || previous.keyboard_mode != keyboard_mode {
@@ -7354,12 +7204,11 @@ fn paint_tree_reusing(
             focused_widget,
             keyboard_mode,
             appearance,
-            debug_outlines,
             cache: retained_cache,
             cleaned_nodes: Vec::new(),
             recomposed_fragments: 0,
         };
-        let root_scene = environment.build_fragment(root, 0).unwrap_or_default();
+        let root_scene = environment.build_fragment(root).unwrap_or_default();
         assert!(
             root_scene.main_affordances.is_empty(),
             "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root"
@@ -7435,16 +7284,7 @@ fn paint_tree_reusing(
 ///
 /// SPEC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
 /// If this node AND all ancestors are Unchanged, we can skip painting entirely.
-fn paint_node(
-    node_id: NodeId,
-    cx: &mut PaintContext,
-    ancestor_dirty: bool,
-    depth: usize,
-    debug_outlines: bool,
-) {
-    if depth == 0 {
-        cx.tree.assert_control_subtree_orders_current();
-    }
+fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Get node
     let node = match cx.tree.node(node_id) {
         Some(n) => n,
@@ -7555,56 +7395,6 @@ fn paint_node(
     // widget opts out via `paints_own_focus_indicator() == true`.
     cx.paint_focus_indicator_for(widget_id, visual_rect);
 
-    // HAL-354 §10: Paint the App-owned widget outline overlay.
-    if debug_outlines {
-        let one_px = 1.0 / cx.scale_factor;
-        let thick = 3.0 * one_px; // 3 physical pixels — visible in screenshots
-        let outline_color = match depth % 4 {
-            0 => crate::core::paint::Color::from_srgb(1.0, 0.0, 0.0, 0.8), // Red
-            1 => crate::core::paint::Color::from_srgb(0.0, 0.8, 0.0, 0.8), // Green
-            2 => crate::core::paint::Color::from_srgb(0.0, 0.4, 1.0, 0.8), // Blue
-            _ => crate::core::paint::Color::from_srgb(1.0, 0.6, 0.0, 0.8), // Orange
-        };
-        // Top
-        cx.scene.push_rect(
-            RectF::new(visual_rect.x, visual_rect.y, visual_rect.width, thick),
-            outline_color,
-            99,
-            None,
-        );
-        // Bottom
-        cx.scene.push_rect(
-            RectF::new(
-                visual_rect.x,
-                visual_rect.y + visual_rect.height - thick,
-                visual_rect.width,
-                thick,
-            ),
-            outline_color,
-            99,
-            None,
-        );
-        // Left
-        cx.scene.push_rect(
-            RectF::new(visual_rect.x, visual_rect.y, thick, visual_rect.height),
-            outline_color,
-            99,
-            None,
-        );
-        // Right
-        cx.scene.push_rect(
-            RectF::new(
-                visual_rect.x + visual_rect.width - thick,
-                visual_rect.y,
-                thick,
-                visual_rect.height,
-            ),
-            outline_color,
-            99,
-            None,
-        );
-    }
-
     // This child boundary precedes this owner's ScrollNode.
     if let Some(source) = spec088_clip {
         cx.scene.begin_clip(source, None);
@@ -7697,7 +7487,7 @@ fn paint_node(
         if let Some(member) = member {
             cx.scene.begin_control_subtree_member(member);
         }
-        paint_node(child_id, cx, subtree_dirty, depth + 1, debug_outlines);
+        paint_node(child_id, cx, subtree_dirty);
         if member.is_some() {
             cx.scene.end_control_subtree_member();
         }
@@ -8229,8 +8019,6 @@ impl UiWakeHandle {
 /// SPEC-HAL-020 Stage 1: Added registry for action system (placeholder, unused yet).
 pub struct AppContext {
     pub theme: Theme,
-    // INV-354-OUTLINE-OWNER: presentation belongs only to this App lifetime.
-    debug_outlines: bool,
     developer_shortcuts_enabled: bool,
     ui_waker: Option<UiWakeHandle>,
     ui_scale: UiScaleState,
@@ -8284,8 +8072,7 @@ impl AppContext {
     pub fn new(theme: Theme) -> Self {
         Self {
             theme,
-            debug_outlines: false,
-            developer_shortcuts_enabled: true,
+            developer_shortcuts_enabled: false,
             ui_waker: None,
             ui_scale: UiScaleState::initial(UiScale::ONE),
             ui_scale_runtime: false,
@@ -8315,25 +8102,6 @@ impl AppContext {
         let mut context = Self::new(config.theme.clone());
         context.developer_shortcuts_enabled = config.developer_shortcuts_enabled;
         context
-    }
-
-    /// Set this App's widget outlines (HAL354 §10). Equal values are a no-op.
-    /// The next ordinary frame snapshots the value and invalidates paint only.
-    pub fn set_debug_outlines_enabled(&mut self, enabled: bool) {
-        if self.debug_outlines == enabled {
-            return;
-        }
-        self.debug_outlines = enabled;
-        if let Some(wake) = &self.ui_waker {
-            if let Err(error) = wake.wake() {
-                tracing::debug!(%error, "outline presentation changed after native loop closed");
-            }
-        }
-    }
-
-    /// Read this App's owned outline presentation value (HAL354 §10).
-    pub fn debug_outlines_enabled(&self) -> bool {
-        self.debug_outlines
     }
 
     /// The canonical native App's wake-only capability, when one is attached.
@@ -9552,7 +9320,7 @@ impl Default for AppConfig {
             #[cfg(target_arch = "wasm32")]
             web_context_menu_enabled: false,
             ui_interaction_policy: crate::core::event::UiInteractionPolicy::default(),
-            developer_shortcuts_enabled: true,
+            developer_shortcuts_enabled: false,
             ui_scale: UiScale::ONE,
             font_assets: Vec::new(),
             width: 800.0,
@@ -9609,8 +9377,8 @@ impl AppConfig {
         self
     }
 
-    /// Set whether F9 exports a blueprint snapshot. Enabled by default.
-    /// When disabled, F9 follows the app's ordinary input routing.
+    /// Opt in to the F9 Blueprint snapshot shortcut with `true`.
+    /// By default, F9 follows the app's ordinary input routing.
     pub fn with_developer_shortcuts_enabled(mut self, enabled: bool) -> Self {
         self.developer_shortcuts_enabled = enabled;
         self

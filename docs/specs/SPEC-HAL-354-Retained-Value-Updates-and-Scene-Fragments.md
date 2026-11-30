@@ -828,6 +828,41 @@ The 22 remaining App failures are distinct: two cursor/input-typography owners a
 
 JC directed removal of the built-in outline shortcut on native and Web. This supersedes the F12-specific activation, reservation and acceptance requirements in §§10.2–10.3. When the host delivers F12, ordinary key routing and explicit application bindings apply. The existing AppContext setter remains the outline control, with the same ownership, frame snapshot and change-only invalidation.
 
+### 10.6 Diagnostic outline retirement and opt-in blueprint export (2026-11-30)
+
+**Status: Binding scoped change under the maintainer's explicit direction.**
+Supersede the diagnostic-outline implementation and acceptance obligations in
+sections 10.2–10.5. Preserve those sections as historical decision and evidence
+records.
+
+Retire the App-owned developer widget-outline presentation completely. Remove
+its public AppContext setter/query, stored value, frame and retained-cache
+inputs, outline-specific invalidation/wake, and diagnostic perimeter emission
+from both fresh and retained Paint. Do not retain an inert compatibility
+switch or introduce a replacement outline service. Ordinary control borders,
+focus and capture cues, row/cell selection and cursor outlines, other
+diagnostic mechanisms, and all unrelated retained-rendering behavior remain
+unchanged. F12 continues ordinary application key routing with no built-in
+outline action.
+
+Blueprint export remains available through the existing explicitly configured
+`AppConfig::with_developer_shortcuts_enabled(true)` path. Both the default
+AppConfig and independently constructed AppContext default to disabled, in
+all build profiles and on all targets. Preserve explicit enabled behavior,
+snapshot contents, and existing platform/output boundaries. With the option
+disabled, F9 must not export a snapshot, intercept ordinary key routing, or
+interrupt keyboard Capture. Do not add a profile-dependent gate or a new
+configuration interface.
+
+Remove only tests dedicated to the retired outline feature, and mechanically
+update affected private signatures and callers. Preserve unrelated assertions,
+the independent F12 ordinary-key routing and F9 developer-policy coverage, and
+the established retained-cache and wake regressions. Verify default-disabled
+and explicitly enabled F9 behavior and that removing outlines does not change
+ordinary rendering or interaction. Preserve historical generated documentation
+at its declared source revision. Record the removed public methods and changed
+F9 default in the current release changelog.
+
 ## DropdownMenu material and initial resident readiness — 2026-11-29
 
 Apply the existing scoped optional Button V3 material retained invalidation and request/retirement rules to the actual opt-in DropdownMenu admitted by HAL-012. Only changed local appearance, current material projection and required ancestors invalidate; no additional Update, geometry writer or steady-frame demand.

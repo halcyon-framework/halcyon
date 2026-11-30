@@ -2064,7 +2064,6 @@ impl App {
                         let native_layout_trace_prebuild = tracing::enabled!(
                             target: "halcyon::native_layout_transition_pacer", tracing::Level::TRACE
                         ).then(|| (transition_layer.has_active_animations(), animation_needed));
-                        let debug_outlines = app_root.context.debug_outlines_enabled();
                         let scene_outcome = build_canonical_scene_reusing(
                             &mut widget_tree,
                             active_root,
@@ -2100,7 +2099,6 @@ impl App {
                             Some(prepare_canonical_sdf_materials),
                             app_root.context.flat_viewport3d_transfers.as_deref_mut()
                                 .map(|owner| (owner, Some(attempt_id))),
-                            debug_outlines,
                         );
                         resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
                         // HAL354 §4.1: a Layout manifest requests the next legal

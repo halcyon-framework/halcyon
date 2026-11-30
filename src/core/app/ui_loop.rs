@@ -848,7 +848,6 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         let mut frame_retained_cache = RetainedSceneCache::default();
         let mut frame_recycled_scene = None;
         let mut custom_render_presentation_bindings = CustomRenderPresentationBindings::default();
-        let debug_outlines = app_root.context.debug_outlines_enabled();
         let scene_outcome = build_scene_reusing(
             &mut widget_tree,
             active_root,
@@ -881,7 +880,6 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
                 router: &mut event_router,
                 fusion: &mut input_fusion,
             }),
-            debug_outlines,
         );
         publish_ui_cursor(
             cursor_output.as_ref(),
