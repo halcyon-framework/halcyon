@@ -2275,7 +2275,7 @@ impl Widget for TextArea {
                             // SPEC-HAL-002 §4.7: resolve glyph color from the live theme,
                             // not the cached run color (stale across a theme switch — the
                             // layout cache is not rebuilt on a theme-only repaint).
-                            t.colors.typography.primary,
+                            style.chrome.content_color,
                             backgrounds,
                             LAYER_CONTENT + 4,
                             cx.scene,
