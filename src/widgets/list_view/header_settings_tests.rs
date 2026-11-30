@@ -1,0 +1,642 @@
+use super::*;
+use crate::core::app::{RetainedSceneTestFrame, RetainedSceneTestHarness};
+use crate::core::event::{
+    FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerButtonsState,
+    PointerDevice, PointerEvent, PointerId, PointerType, WindowId,
+};
+use crate::core::event_router::EventRouter;
+use crate::core::icons::builtin_registry;
+use crate::core::math::Point;
+use crate::core::rect_authority::UpdateAuthorityGuard;
+use crate::core::scene::SceneNode;
+use crate::core::theme::Theme;
+use crate::core::widget_tree::WidgetTree;
+use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+use crate::runtime::binding_registry::BindingRegistry;
+use crate::widgets::tabular_view::column::Column;
+use crate::widgets::tabular_view::data_adapter::{
+    AppliedSortSnapshot, BaselineOrderId, CellCapabilities, DataInvalidationEvent, Extent,
+    OrderRevision, SortCapability, SortExactness, SortKey, SortRequest, SortRequestOutcome,
+    SortSpec, UniverseMode,
+};
+use std::time::Instant;
+
+struct HeaderSource {
+    rows: Vec<RowId>,
+    requests: Rc<Cell<usize>>,
+}
+
+impl DataSource for HeaderSource {
+    fn row_ids(&self) -> &[RowId] {
+        &self.rows
+    }
+    fn extent(&self) -> Extent {
+        Extent::Exact(self.rows.len())
+    }
+    fn mode(&self) -> UniverseMode {
+        UniverseMode::Snapshot
+    }
+    fn read_cell(&self, _row: RowId, column: ColumnId) -> ValueState<CellValue> {
+        ValueState::Ready(CellValue::String(format!("Body {}", column.raw())))
+    }
+    fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
+        CellCapabilities::default()
+    }
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+        Vec::new()
+    }
+    fn sort_capability(&self, _key: &SortKey) -> SortCapability {
+        SortCapability::exact()
+    }
+    fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
+        Some(AppliedSortSnapshot {
+            spec: SortSpec::baseline(BaselineOrderId::new("header.settings.test")),
+            exactness: SortExactness::Exact,
+            order_revision: OrderRevision(1),
+        })
+    }
+    fn request_sort(&mut self, request: SortRequest) -> SortRequestOutcome {
+        self.requests.set(self.requests.get() + 1);
+        SortRequestOutcome::Applied {
+            request_id: request.request_id,
+            snapshot: self.applied_sort().unwrap(),
+        }
+    }
+}
+
+struct HeaderFixture {
+    tree: WidgetTree,
+    root: NodeId,
+    scroll: NodeId,
+    frames: RetainedSceneTestHarness,
+    text: FontManagerTextEngine,
+    router: EventRouter,
+    domains: InteractionDomains,
+    bindings: BindingRegistry,
+    width: f32,
+    requests: Rc<Cell<usize>>,
+}
+
+impl HeaderFixture {
+    fn clear_rows_on_escape(&mut self) -> bool {
+        let owner = self.tree.widget_id_for_node(self.root).unwrap();
+        let tree = &mut self.tree as *mut WidgetTree;
+        let mut cx = EventContext::new(
+            owner, tree, 0, std::ptr::null_mut(), None, None, false, false,
+            KeyboardAuthorityMode::Navigation,
+        );
+        self.list_mut().clear_row_selection_on_escape(&mut cx)
+    }
+
+    fn key(&mut self, key_code: KeyCode) -> bool {
+        let owner = self.tree.widget_id_for_node(self.root).unwrap();
+        let tree = &mut self.tree as *mut WidgetTree;
+        let mut cx = EventContext::new(
+            owner,
+            tree,
+            0,
+            std::ptr::null_mut(),
+            None,
+            None,
+            false,
+            false,
+            KeyboardAuthorityMode::Navigation,
+        );
+        self.list_mut().handle_event(
+            &mut cx,
+            &Event::Key(KeyEvent {
+                key_code,
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                is_down: true,
+                is_repeat: false,
+                modifiers: Modifiers::default(),
+                text: None,
+            }),
+            EventPhase::Target,
+        )
+    }
+
+    fn click_row(&mut self) {
+        let pos = Point::new(140.0, 40.0);
+        self.route(FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        });
+        self.route(FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        });
+    }
+
+    fn new(width: f32, pinned: bool) -> Self {
+        let requests = Rc::new(Cell::new(0));
+        let mut list = ListView::new(HeaderSource {
+            rows: vec![RowId::from_raw(1), RowId::from_raw(2)],
+            requests: requests.clone(),
+        });
+        for (index, width) in [90.0, 440.0, 300.0, 120.0].into_iter().enumerate() {
+            let mut column = Column::with_id(ColumnId::from_raw(index as u64 + 1), width);
+            if pinned && index == 0 {
+                column.scroll_domain = ColumnScrollDomain::PinnedLeft;
+            } else if pinned && index == 3 {
+                column.scroll_domain = ColumnScrollDomain::PinnedRight;
+            }
+            list.add_column_raw(
+                &format!("Long column {index} WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"),
+                column,
+            );
+        }
+        let horizontal = HorizontalScrollLink::new();
+        let freeze = Rc::new(Cell::new(false));
+        list.set_horizontal_scroll_link(horizontal.clone(), freeze.clone());
+        let scroll_area = list
+            .take_body_scroll_area()
+            .enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(horizontal)
+            .with_horizontal_freeze(freeze);
+        let body = list.create_body_widget();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(list), None, 0);
+        let scroll = tree.add_child(root, Box::new(scroll_area), None, 0);
+        let body = tree.add_child(scroll, Box::new(body), None, 0);
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body);
+        let mut fixture = Self {
+            tree,
+            root,
+            scroll,
+            frames: RetainedSceneTestHarness::new(),
+            text: FontManagerTextEngine::new(),
+            router: EventRouter::new(),
+            domains: InteractionDomains::new(),
+            bindings: BindingRegistry::new(),
+            width,
+            requests,
+        };
+        fixture.frame();
+        fixture
+    }
+
+    fn list(&self) -> &ListView<HeaderSource> {
+        self.tree
+            .node(self.root)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref()
+            .unwrap()
+    }
+    fn list_mut(&mut self) -> &mut ListView<HeaderSource> {
+        self.tree
+            .node_mut(self.root)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut()
+            .unwrap()
+    }
+    fn frame(&mut self) -> RetainedSceneTestFrame {
+        self.frames.frame_with_appearance(
+            &mut self.tree,
+            self.root,
+            Constraints::tight(Size::new(self.width, 192.0)),
+            &Theme::light(),
+            &mut self.text,
+            &builtin_registry(),
+            &self.domains,
+            WindowId::PRIMARY,
+        )
+    }
+    fn scroll_to(&mut self, x: f32) {
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            self.tree
+                .node_mut(self.scroll)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .scroll_to(x, 0.0);
+        }
+        self.frame();
+    }
+    fn route(&mut self, event: FusedInputEvent) {
+        self.router.route_input_event(
+            &mut self.tree,
+            event,
+            Some(self.root),
+            &mut self.text,
+            Some(self.frames.animation_context()),
+            self.domains.primary_state_mut(),
+            &mut self.bindings,
+        );
+    }
+    fn down(&mut self, x: f32) {
+        self.route(FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(x, 12.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        });
+    }
+    fn up(&mut self, x: f32) {
+        self.route(FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(x, 12.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        });
+    }
+    fn move_to(&mut self, x: f32, down: bool) {
+        self.route(FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(x, 12.0),
+            delta: (0.0, 0.0),
+            device: PointerDevice::Mouse,
+            buttons: PointerButtonsState {
+                primary: down,
+                ..PointerButtonsState::default()
+            },
+        });
+    }
+}
+
+fn intersect(a: RectF, b: RectF) -> RectF {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    RectF::new(
+        x,
+        y,
+        (a.right().min(b.right()) - x).max(0.0),
+        (a.bottom().min(b.bottom()) - y).max(0.0),
+    )
+}
+
+// Inspect actual retained header commands and their complete clip ancestry.
+fn assert_column_commands_exclude_settings(
+    nodes: &[SceneNode],
+    clip: RectF,
+    width: f32,
+    texts: &mut usize,
+) {
+    let header = RectF::new(0.0, 0.0, width, DEFAULT_HEADER_HEIGHT);
+    let column_right = width - 28.0;
+    for node in nodes {
+        let bounds = match node {
+            SceneNode::RetainedFragment(fragment) => {
+                assert_column_commands_exclude_settings(&fragment.children, clip, width, texts);
+                continue;
+            }
+            SceneNode::Clip(child) => {
+                assert_column_commands_exclude_settings(
+                    &child.children,
+                    intersect(clip, child.rect),
+                    width,
+                    texts,
+                );
+                continue;
+            }
+            SceneNode::Layer(layer) => {
+                assert_column_commands_exclude_settings(&layer.children, clip, width, texts);
+                continue;
+            }
+            SceneNode::Text(text)
+                if text.position.y < header.bottom()
+                    && (text.z_index == HEADER_TEXT_LAYER
+                        || text.z_index == DRAG_GHOST_TEXT_LAYER) =>
+            {
+                *texts += 1;
+                // Text ink may exceed its cell; the effective clip must still reserve settings.
+                assert!(
+                    clip.width == 0.0 || clip.right() <= column_right,
+                    "header text {:?} can paint through settings: {clip:?}",
+                    text.text
+                );
+                continue;
+            }
+            SceneNode::Rect(rect)
+                if rect.z_index == HEADER_INTERACTION_LAYER
+                    || (rect.z_index == HEADER_SEPARATOR_LAYER
+                        && rect.rect.height >= DEFAULT_HEADER_HEIGHT)
+                    || (DRAG_GHOST_SHADOW_LAYER..=DRAG_GHOST_BORDER_LAYER)
+                        .contains(&rect.z_index) =>
+            {
+                rect.rect
+            }
+            SceneNode::BorderRect(border) if border.z_index == DRAG_GHOST_BORDER_LAYER => {
+                border.rect
+            }
+            _ => continue,
+        };
+        let visible = intersect(intersect(bounds, clip), header);
+        assert!(
+            visible.width == 0.0 || visible.height == 0.0 || visible.right() <= column_right,
+            "column adornment can paint through settings: bounds={bounds:?}, clip={clip:?}"
+        );
+    }
+}
+
+#[test]
+fn listview_header_settings_excludes_column_ink_and_drag_chrome() {
+    for width in [320.0, 640.0, 1120.0] {
+        for pinned in [false, true] {
+            let mut fixture = HeaderFixture::new(width, pinned);
+            for offset in [0.0, 90.0, 236.0, 240.0] {
+                fixture.scroll_to(offset);
+                {
+                    let mut core = fixture.list().core.borrow_mut();
+                    core.active_resize_separator = Some(ColumnId::from_raw(2));
+                    core.hovered_separator = Some(ColumnId::from_raw(3));
+                }
+                for dragged in [false, true] {
+                    if dragged {
+                        fixture.list_mut().drag_state = ColumnDragState::Active {
+                            column_id: ColumnId::from_raw(2),
+                            start_global_x: 110.0,
+                            current_global_x: width - 10.0,
+                            order_snapshot: vec![],
+                        };
+                    }
+                    fixture.tree.mark_paint_dirty(fixture.root);
+                    let frame = fixture.frame();
+                    let mut texts = 0;
+                    assert_column_commands_exclude_settings(
+                        &frame.scene_root,
+                        RectF::new(0.0, 0.0, width, 192.0),
+                        width,
+                        &mut texts,
+                    );
+                    assert!(texts > 0, "real title/sort text must be present");
+                    fixture.list_mut().drag_state = ColumnDragState::Idle;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn listview_header_settings_owns_pointer_and_preserves_column_actions() {
+    let mut fixture = HeaderFixture::new(320.0, false);
+    // Place a real resizable separator inside the settings footprint.
+    fixture.scroll_to(236.0);
+    fixture.move_to(293.0, false);
+    assert_eq!(fixture.list().core.borrow().hovered_separator, None);
+    fixture.down(304.0);
+    assert!(fixture.list().core.borrow().config_overlay_open);
+    assert!(matches!(fixture.list().drag_state, ColumnDragState::Idle));
+    assert!(matches!(fixture.list().resize_state, ResizeState::Idle));
+    fixture.up(304.0);
+    assert_eq!(fixture.requests.get(), 0);
+
+    fixture.list_mut().core.borrow_mut().config_overlay_open = false;
+    fixture.scroll_to(0.0);
+    fixture.down(120.0);
+    fixture.up(120.0);
+    assert_eq!(
+        fixture.requests.get(),
+        1,
+        "ordinary title click still requests provider sort once"
+    );
+
+    fixture.down(89.0);
+    assert!(matches!(
+        fixture.list().resize_state,
+        ResizeState::Armed { .. }
+    ));
+    fixture.move_to(109.0, true);
+    assert!(matches!(
+        fixture.list().resize_state,
+        ResizeState::Dragging { .. }
+    ));
+    fixture.up(109.0);
+    fixture.frame();
+    assert!(matches!(fixture.list().resize_state, ResizeState::Idle));
+    assert_eq!(
+        fixture.list().get_column_width(ColumnId::from_raw(1)),
+        Some(110.0)
+    );
+
+    fixture.down(140.0);
+    fixture.move_to(310.0, true);
+    assert!(matches!(
+        fixture.list().drag_state,
+        ColumnDragState::Active { .. }
+    ));
+    let frame = fixture.frame();
+    let mut texts = 0;
+    assert_column_commands_exclude_settings(
+        &frame.scene_root,
+        RectF::new(0.0, 0.0, 320.0, 192.0),
+        320.0,
+        &mut texts,
+    );
+    fixture.up(310.0);
+    assert!(matches!(fixture.list().drag_state, ColumnDragState::Idle));
+    assert!(!fixture.list().core.borrow().config_overlay_open);
+    assert_eq!(
+        fixture.requests.get(),
+        1,
+        "drag release over settings must not sort or activate settings"
+    );
+}
+
+#[test]
+fn listview_header_settings_precedes_pin_modifier_and_autosize() {
+    let mut fixture = HeaderFixture::new(320.0, false);
+    let owner = fixture.tree.widget_id_for_node(fixture.root).unwrap();
+    let tree = &mut fixture.tree as *mut WidgetTree;
+    let mut cx = EventContext::new(
+        owner,
+        tree,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    let mut modifiers = Modifiers::default();
+    if cfg!(target_os = "macos") {
+        modifiers.meta = true;
+    } else {
+        modifiers.ctrl = true;
+    }
+    let event = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
+        global_pos: (304.0, 12.0),
+        local_pos: (304.0, 12.0),
+        kind: PointerEventKind::Down,
+        button: Some(PointerButton::Primary),
+        modifiers,
+        pointer_type: PointerType::Mouse,
+    });
+    assert!(
+        fixture
+            .list_mut()
+            .handle_event(&mut cx, &event, EventPhase::Target)
+    );
+    assert!(fixture.list().core.borrow().config_overlay_open);
+    assert!(
+        fixture
+            .list()
+            .core
+            .borrow()
+            .column_model()
+            .columns()
+            .iter()
+            .all(|column| column.scroll_domain == ColumnScrollDomain::Scrollable)
+    );
+
+    fixture.list_mut().core.borrow_mut().config_overlay_open = false;
+    fixture.scroll_to(236.0);
+    let rect = fixture.tree.get_absolute_paint_rect(fixture.root).unwrap();
+    assert!(
+        fixture
+            .list()
+            .hit_test_separator_at(rect, (293.0, 80.0))
+            .is_some(),
+        "the same X remains a body separator"
+    );
+    let before = fixture.list().get_column_width(ColumnId::from_raw(2));
+    let double_click = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
+        global_pos: (293.0, 12.0),
+        local_pos: (293.0, 12.0),
+        kind: PointerEventKind::DoubleClick,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    });
+    assert!(
+        !fixture
+            .list_mut()
+            .handle_event(&mut cx, &double_click, EventPhase::Target)
+    );
+    assert_eq!(
+        fixture.list().get_column_width(ColumnId::from_raw(2)),
+        before
+    );
+}
+
+fn has_settings_border(nodes: &[SceneNode], expected: RectF) -> bool {
+    nodes.iter().any(|node| match node {
+        SceneNode::BorderRect(border) => {
+            border.z_index == HEADER_SEPARATOR_LAYER && border.rect == expected
+        }
+        SceneNode::RetainedFragment(fragment) => has_settings_border(&fragment.children, expected),
+        SceneNode::Clip(clip) => has_settings_border(&clip.children, expected),
+        SceneNode::Layer(layer) => has_settings_border(&layer.children, expected),
+        _ => false,
+    })
+}
+
+#[test]
+fn listview_header_settings_visibility_tracks_header_not_column_hover() {
+    let mut fixture = HeaderFixture::new(320.0, false);
+    let rect = fixture
+        .list()
+        .header_settings_rect(RectF::new(0.0, 0.0, 320.0, 192.0));
+    assert!(!has_settings_border(&fixture.frame().scene_root, rect));
+    fixture.move_to(120.0, false);
+    assert!(has_settings_border(&fixture.frame().scene_root, rect));
+    fixture.move_to(304.0, false);
+    assert_eq!(fixture.list().header_hovered_column, None);
+    assert!(has_settings_border(&fixture.frame().scene_root, rect));
+    fixture.down(304.0);
+    fixture.up(304.0);
+    fixture.route(FusedInputEvent::PointerMove {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(140.0, 80.0),
+        delta: (0.0, 68.0),
+        device: PointerDevice::Mouse,
+        buttons: PointerButtonsState::default(),
+    });
+    assert!(!fixture.list().header_pointer_present);
+    assert!(has_settings_border(&fixture.frame().scene_root, rect));
+    assert!(fixture.key(KeyCode::Escape));
+    assert!(!fixture.list().core.borrow().config_overlay_open);
+    assert!(!has_settings_border(&fixture.frame().scene_root, rect));
+
+    // A non-hover pointer uses the same existing settings action while hidden.
+    let owner = fixture.tree.widget_id_for_node(fixture.root).unwrap();
+    let tree = &mut fixture.tree as *mut WidgetTree;
+    let mut cx = EventContext::new(
+        owner,
+        tree,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    assert!(fixture.list_mut().handle_event(
+        &mut cx,
+        &Event::Pointer(PointerEvent {
+            id: PointerId(9),
+            global_pos: (304.0, 12.0),
+            local_pos: (304.0, 12.0),
+            kind: PointerEventKind::Down,
+            button: Some(PointerButton::Primary),
+            modifiers: Modifiers::default(),
+            pointer_type: PointerType::Touch,
+        }),
+        EventPhase::Target
+    ));
+    assert!(!fixture.list().header_pointer_present);
+    assert!(has_settings_border(&fixture.frame().scene_root, rect));
+}
+
+#[test]
+fn listview_escape_clears_row_state_and_notifies_after_borrow_then_reopens() {
+    for focus_only in [false, true] {
+        let mut fixture = HeaderFixture::new(320.0, false);
+        fixture.list_mut().set_intent_policy(if focus_only {
+            TabularIntentPolicy::focus_only()
+        } else {
+            TabularIntentPolicy::single()
+        });
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let output = observed.clone();
+        let weak = Rc::downgrade(&fixture.list().core);
+        fixture.list_mut().set_focused_row_callback(move |row| {
+            assert_eq!(weak.upgrade().unwrap().borrow().focused_row(), row);
+            output.borrow_mut().push(row);
+        });
+        fixture.click_row();
+        assert_eq!(fixture.list().focused_row(), Some(RowId::from_raw(1)));
+        assert_eq!(
+            fixture.list().core.borrow().selection.is_selection_empty(),
+            focus_only
+        );
+        assert!(!fixture.key(KeyCode::Escape), "raw Escape is not a second row owner");
+        assert!(fixture.clear_rows_on_escape());
+        assert!(fixture.list().core.borrow().selection.is_selection_empty());
+        assert_eq!(fixture.list().focused_row(), None);
+        assert_eq!(*observed.borrow(), vec![Some(RowId::from_raw(1)), None]);
+        assert!(!fixture.clear_rows_on_escape());
+        fixture.click_row();
+        assert_eq!(fixture.list().focused_row(), Some(RowId::from_raw(1)));
+        assert_eq!(observed.borrow().last(), Some(&Some(RowId::from_raw(1))));
+    }
+}

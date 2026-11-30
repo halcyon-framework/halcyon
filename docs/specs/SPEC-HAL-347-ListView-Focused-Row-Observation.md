@@ -121,3 +121,7 @@ Mechanical tests must prove:
 7. range drag is policy-interpreted and emits focused `RowId` changes without direct intent construction;
 8. policy configuration succeeds before interaction and a different policy fails atomically after the first routed interaction;
 9. pointer and keyboard selection changes repaint the retained body without layout, preserve every projected row, and leave an unchanged re-selection paint-clean.
+
+## 9. Read-only selected-row cardinality — 2026-11-29
+
+The TODO reference example must demonstrate actual multi-row selection while retaining the independent row-axis focused-task inspector. Admit one additional read-only consumer query, `pub fn selection_count(&self) -> usize`, delegating directly to the existing `ListViewCore.selection.selection_count()`. It reports the cardinality of the current reducer-owned selected-key set (the working set when transactional selection is in effect), not the focused row, realized rows, provider extent, or inferred pointer history. No allocation, selection mutation, new stored state, callback, or mutable exposure of the core is admitted. This narrowly extends the closed public surface in §3 and HAL-193; all other §2/§4/§6/§7 distinctions remain binding. Test real Multi-policy click, Ctrl/Cmd toggle, Shift range, range drag and residual Escape using the existing actual input path, with correct count including unchanged focus/changed selection and preservation of existing single-policy behavior. No change to reducer, row-order, activation or capture semantics.

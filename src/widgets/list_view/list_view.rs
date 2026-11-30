@@ -234,6 +234,9 @@ pub struct ListView<S: DataSource> {
     /// Header cell currently under the pointer.
     header_hovered_column: Option<ColumnId>,
 
+    /// Actual mouse presence in the full header, independently of column hits.
+    header_pointer_present: bool,
+
     /// Per-column transient header interaction animation state.
     header_cell_visuals: RefCell<HashMap<ColumnId, HeaderCellVisualState>>,
 
@@ -284,6 +287,7 @@ impl<S: DataSource> ListView<S> {
             drag_state: ColumnDragState::Idle,
             pending_drag_value_paint: false,
             header_hovered_column: None,
+            header_pointer_present: false,
             header_cell_visuals: RefCell::new(HashMap::new()),
             drag_slide_handles: RefCell::new(HashMap::new()),
             drag_slide_values: RefCell::new(HashMap::new()),
@@ -507,6 +511,12 @@ impl<S: DataSource> ListView<S> {
     /// Read the current identity-authoritative row-axis focus.
     pub fn focused_row(&self) -> Option<RowId> {
         self.core.borrow().focused_row()
+    }
+
+    /// Read the number of rows in the current selection, including a working
+    /// transactional selection when present.
+    pub fn selection_count(&self) -> usize {
+        self.core.borrow().selection.selection_count()
     }
 
     /// Install a row-axis focus callback.
@@ -1246,7 +1256,11 @@ impl<S: DataSource> ListView<S> {
                 }
             }
             ColumnConfigAction::Close => {
-                self.core.borrow_mut().config_overlay_open = false;
+                let was_open = self.core.borrow().config_overlay_open;
+                if was_open {
+                    self.core.borrow_mut().config_overlay_open = false;
+                    cx.invalidate_paint();
+                }
             }
         }
 
@@ -1716,6 +1730,45 @@ impl<S: DataSource> ListView<S> {
         }
     }
 
+    fn header_settings_rect(&self, rect: RectF) -> RectF {
+        let size = 24.0;
+        RectF::new(
+            rect.right() - size - 4.0,
+            rect.y + (self.header_height - size) / 2.0,
+            size,
+            size,
+        )
+    }
+
+    // Header columns share HTS geometry with the body, but their presentation
+    // ends at the fixed settings region, including its trailing margin.
+    fn header_columns_rect(&self, rect: RectF) -> RectF {
+        RectF::new(
+            rect.x,
+            rect.y,
+            (self.header_settings_rect(rect).x - rect.x).max(0.0),
+            self.header_height,
+        )
+    }
+
+    fn in_header_settings_region(&self, rect: RectF, global_pos: (f32, f32)) -> bool {
+        global_pos.1 >= rect.y
+            && global_pos.1 < rect.y + self.header_height
+            && global_pos.0 >= self.header_columns_rect(rect).right()
+    }
+
+    fn hit_test_separator_at(
+        &self,
+        rect: RectF,
+        global_pos: (f32, f32),
+    ) -> Option<ResizeSeparatorHit> {
+        if self.in_header_settings_region(rect, global_pos) {
+            return None;
+        }
+        // Body/footer separators keep their existing full-height hit path.
+        self.hit_test_separator(global_pos.0 - rect.x)
+    }
+
     fn update_header_hover(&mut self, cx: &mut EventContext, global_pos: (f32, f32)) {
         let next = cx.widget_global_rect().and_then(|rect| {
             let in_header = global_pos.1 >= rect.y
@@ -1725,12 +1778,11 @@ impl<S: DataSource> ListView<S> {
             if !in_header {
                 return None;
             }
-            let local_x = global_pos.0 - rect.x;
-            if self.hit_test_separator(local_x).is_some() {
+            if self.in_header_settings_region(rect, global_pos) {
                 return None;
             }
-            let config_button_left = rect.width - 28.0;
-            if local_x >= config_button_left {
+            let local_x = global_pos.0 - rect.x;
+            if self.hit_test_separator(local_x).is_some() {
                 return None;
             }
             self.hit_test_column(local_x)
@@ -1746,6 +1798,25 @@ impl<S: DataSource> ListView<S> {
             self.animate_header_hovered(cx, column_id, true);
         }
         self.header_hovered_column = next;
+    }
+
+    fn update_header_pointer_presence(
+        &mut self,
+        cx: &mut EventContext,
+        global_pos: Option<(f32, f32)>,
+    ) {
+        let present = global_pos.is_some_and(|pos| {
+            cx.widget_global_rect().is_some_and(|rect| {
+                pos.0 >= rect.x
+                    && pos.0 < rect.right()
+                    && pos.1 >= rect.y
+                    && pos.1 < rect.y + self.header_height
+            })
+        });
+        if self.header_pointer_present != present {
+            self.header_pointer_present = present;
+            cx.invalidate_paint();
+        }
     }
 
     fn clear_header_hover(&mut self, cx: &mut EventContext) {
@@ -2063,7 +2134,7 @@ impl<S: DataSource> ListView<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
 
-        cx.scene.begin_clip(header_rect, None);
+        cx.scene.begin_clip(self.header_columns_rect(rect), None);
 
         let sf = cx.scene.scale_factor();
         let phys_px = 1.0 / sf;
@@ -2270,11 +2341,11 @@ impl<S: DataSource> ListView<S> {
             }
         }
 
-        {
-            let btn_size = 24.0;
-            let btn_x = rect.x + rect.width - btn_size - 4.0;
-            let btn_y = header_y + (self.header_height - btn_size) / 2.0;
-            let btn_rect = RectF::new(btn_x, btn_y, btn_size, btn_size);
+        cx.scene.end_clip(); // Column chrome cannot enter the fixed settings region.
+        cx.scene.begin_clip(header_rect, None);
+
+        if self.header_pointer_present || core.config_overlay_open {
+            let btn_rect = self.header_settings_rect(rect);
             cx.scene.push_rect(
                 btn_rect,
                 cx.theme.colors.surfaces.level3,
@@ -2292,8 +2363,8 @@ impl<S: DataSource> ListView<S> {
                 let icon_size = IconSize::L.logical_px();
                 cx.scene.push_icon(
                     icon,
-                    btn_x + (btn_size - icon_size) / 2.0,
-                    btn_y + (btn_size - icon_size) / 2.0,
+                    btn_rect.x + (btn_rect.width - icon_size) / 2.0,
+                    btn_rect.y + (btn_rect.height - icon_size) / 2.0,
                     icon_size,
                     cx.theme.colors.typography.primary,
                     HEADER_TEXT_LAYER,
@@ -2733,19 +2804,33 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     ghost_width + shadow_spread,
                     total_height + shadow_spread * 0.5,
                 );
-                cx.scene
-                    .push_rect(shadow_rect, shadow_color, DRAG_GHOST_SHADOW_LAYER, None);
-
-                // Ghost background: fully opaque elevated overlay surface.
+                // Only the header band reserves settings. Keep the full existing
+                // ghost/shadow geometry below it, without clipping the body column.
+                let frame_clips = [
+                    self.header_columns_rect(rect),
+                    RectF::new(
+                        shadow_rect.x,
+                        rect.y + self.header_height,
+                        shadow_rect.width,
+                        (shadow_rect.bottom() - rect.y - self.header_height).max(0.0),
+                    ),
+                ];
                 let ghost_bg_color = cx.theme.colors.surfaces.level3;
-                cx.scene.push_rect(
-                    ghost_full_rect,
-                    ghost_bg_color,
-                    DRAG_GHOST_SURFACE_LAYER,
-                    None,
-                );
+                for clip in frame_clips {
+                    cx.scene.begin_clip(clip, None);
+                    cx.scene
+                        .push_rect(shadow_rect, shadow_color, DRAG_GHOST_SHADOW_LAYER, None);
+                    cx.scene.push_rect(
+                        ghost_full_rect,
+                        ghost_bg_color,
+                        DRAG_GHOST_SURFACE_LAYER,
+                        None,
+                    );
+                    cx.scene.end_clip();
+                }
 
                 // Ghost header region: slightly brighter tint.
+                cx.scene.begin_clip(self.header_columns_rect(rect), None);
                 let ghost_header_rect =
                     RectF::new(ghost_x, ghost_y, ghost_width, self.header_height);
                 cx.scene.push_rect(
@@ -2770,6 +2855,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     );
                     cx.scene.end_clip();
                 }
+                cx.scene.end_clip(); // End fixed header column clip.
 
                 // Ghost body: row backgrounds + cell text (same pipeline as ListViewBody).
                 let body_global_y = rect.y + self.header_height;
@@ -2859,13 +2945,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 cx.scene.end_clip(); // End body clip
 
                 // Ghost border: strong accent (overlay pass, above text).
-                cx.scene.push_border_rect(
-                    ghost_full_rect,
-                    cx.theme.colors.accents.primary,
-                    2.0,
-                    DRAG_GHOST_BORDER_LAYER,
-                    None,
-                );
+                for clip in frame_clips {
+                    cx.scene.begin_clip(clip, None);
+                    cx.scene.push_border_rect(
+                        ghost_full_rect,
+                        cx.theme.colors.accents.primary,
+                        2.0,
+                        DRAG_GHOST_BORDER_LAYER,
+                        None,
+                    );
+                    cx.scene.end_clip();
+                }
             }
             drop(core);
         }
@@ -2901,8 +2991,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         };
 
         // INV-PAINT-HSCROLL-2: Clip header region in overlay to prevent overflow.
-        let header_rect = RectF::new(rect.x, rect.y, rect.width, self.header_height);
-        cx.scene.begin_clip(header_rect, None);
+        cx.scene.begin_clip(self.header_columns_rect(rect), None);
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
@@ -2968,6 +3057,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         if let Event::Pointer(pe) = event {
             if cx.pointer_route_is_overlay() && phase != EventPhase::Target {
                 if matches!(pe.kind, PointerEventKind::Move) {
+                    self.update_header_pointer_presence(cx, None);
                     self.clear_header_hover(cx);
                     if self.core.borrow().hovered_separator.is_some() {
                         self.core.borrow_mut().hovered_separator = None;
@@ -2975,6 +3065,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     }
                 }
                 return false;
+            }
+            if pe.pointer_type == crate::core::event::PointerType::Mouse
+                && matches!(phase, EventPhase::Target | EventPhase::Bubble)
+            {
+                self.update_header_pointer_presence(cx, Some(pe.global_pos));
             }
         }
 
@@ -3211,11 +3306,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     return false;
                                 };
 
-                                // Compute local X for hit-testing.
-                                let local_x = pe.global_pos.0 - rect.x;
-
                                 // Hit-test separator.
-                                let hit_sep = self.hit_test_separator(local_x);
+                                let hit_sep = self.hit_test_separator_at(rect, pe.global_pos);
 
                                 // Filter out non-resizable columns from hover.
                                 let hit_sep =
@@ -3262,6 +3354,24 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             return false;
                         };
 
+                        // The fixed settings region wins over column modifiers,
+                        // separators and sort/reorder arming underneath it.
+                        if self.in_header_settings_region(rect, pe.global_pos) {
+                            let button = self.header_settings_rect(rect);
+                            if pe.global_pos.0 <= button.right()
+                                && pe.global_pos.1 >= button.y
+                                && pe.global_pos.1 <= button.bottom()
+                            {
+                                let mut core = self.core.borrow_mut();
+                                core.config_overlay_open = !core.config_overlay_open;
+                                drop(core);
+                                self.config_snapshot = self.core.borrow().build_column_snapshot();
+                                cx.invalidate_paint();
+                                return true;
+                            }
+                            return false;
+                        }
+
                         // Pin toggle: CMD+Click (macOS) / CTRL+Click on header/footer cell.
                         if Self::is_platform_pin_modifier(&pe.modifiers) {
                             let global_y = pe.global_pos.1;
@@ -3289,33 +3399,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             }
                         }
 
-                        // Config button hit test (right edge of header, 24x24).
-                        {
-                            let global_y = pe.global_pos.1;
-                            let header_bottom = rect.y + self.header_height;
-                            let in_header = global_y >= rect.y && global_y < header_bottom;
-                            if in_header {
-                                let btn_size = 24.0;
-                                let btn_x = rect.x + rect.width - btn_size - 4.0;
-                                let btn_y = rect.y + (self.header_height - btn_size) / 2.0;
-                                if pe.global_pos.0 >= btn_x
-                                    && pe.global_pos.0 <= btn_x + btn_size
-                                    && pe.global_pos.1 >= btn_y
-                                    && pe.global_pos.1 <= btn_y + btn_size
-                                {
-                                    let mut core = self.core.borrow_mut();
-                                    core.config_overlay_open = !core.config_overlay_open;
-                                    drop(core);
-                                    self.config_snapshot =
-                                        self.core.borrow().build_column_snapshot();
-                                    return true;
-                                }
-                            }
-                        }
-
                         if !self.core.borrow().pointer_in_expansion_region {
-                            let local_x = pe.global_pos.0 - rect.x;
-                            let hit_sep = self.hit_test_separator(local_x);
+                            let hit_sep = self.hit_test_separator_at(rect, pe.global_pos);
 
                             if let Some(hit) = hit_sep {
                                 if self.separator_target_resizable(hit) {
@@ -3440,8 +3525,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             return false;
                         };
 
-                        let local_x = pe.global_pos.0 - rect.x;
-                        let hit_sep = self.hit_test_separator(local_x);
+                        let hit_sep = self.hit_test_separator_at(rect, pe.global_pos);
 
                         if let Some(hit) = hit_sep {
                             let column_id = hit.column_id;
@@ -3647,6 +3731,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        self.update_header_pointer_presence(cx, None);
         self.clear_header_hover(cx);
     }
 
@@ -3672,6 +3757,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         "ListView"
     }
 }
+
+#[cfg(test)]
+#[path = "header_settings_tests.rs"]
+mod header_settings_tests;
 
 #[cfg(test)]
 mod drag_proxy_tests {
