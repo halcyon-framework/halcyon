@@ -645,6 +645,7 @@ pub struct PathDraw {
     pub mesh: PathMesh,
     /// RGBA color [r, g, b, a] in 0..1 range.
     pub color: [f32; 4],
+    pub(crate) gradient: Option<crate::core::paint::PathGradient>,
     /// 3x2 affine transform [m00, m01, m02, m10, m11, m12].
     /// Applied as: x' = m00*x + m01*y + m02, y' = m10*x + m11*y + m12
     pub transform: [f32; 6],
@@ -675,6 +676,10 @@ pub struct PathDraw {
 }
 
 impl PathDraw {
+    pub(crate) fn is_drawable(&self) -> bool {
+        !self.mesh.vertices.is_empty() && !self.mesh.indices.is_empty()
+    }
+
     pub(crate) fn effective_order(&self) -> crate::core::paint::EffectivePaintOrder {
         crate::core::paint::EffectivePaintOrder::new(
             self.z_index,
@@ -701,6 +706,7 @@ impl PathDraw {
             control_subtree_order: None,
             modal_band: None,
             color,
+            gradient: None,
             transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0], // identity
             clip_id: 0,
             stroke_flag,

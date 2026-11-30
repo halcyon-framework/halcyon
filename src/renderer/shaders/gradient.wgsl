@@ -17,15 +17,6 @@ struct Globals {
     flags: u32,                 // global debug toggles
 }
 
-// SPEC-R-012-v2: Color stop (linear premultiplied, padded to 32 bytes)
-struct GradientStop {
-    color: vec4<f32>,   // linear-space, premultiplied RGBA
-    offset: f32,        // [0..1]
-    _pad0: f32,
-    _pad1: f32,
-    _pad2: f32,
-}
-
 // SPEC-HAL-085A: the existing clip projection shares the gradient parameter slot.
 struct RoundedClip {
     rect_logical: vec4<f32>,
@@ -82,35 +73,6 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.position = globals.view_proj * vec4<f32>(input.position, 0.0, 1.0);
     output.world_pos = input.position;
     return output;
-}
-
-// Sample gradient color at parameter t [0..1]
-fn sample_gradient(t: f32) -> vec4<f32> {
-    let tc = clamp(t, 0.0, 1.0);
-
-    // Find the two stops surrounding tc
-    var lower_idx = 0u;
-    for (var i = 1u; i < gradient_params.stop_count; i = i + 1u) {
-        if gradient_params.stops[i].offset <= tc {
-            lower_idx = i;
-        }
-    }
-    let upper_idx = min(lower_idx + 1u, gradient_params.stop_count - 1u);
-
-    let lower = gradient_params.stops[lower_idx];
-    let upper = gradient_params.stops[upper_idx];
-
-    // Interpolation factor between the two stops
-    let range = upper.offset - lower.offset;
-    var factor: f32;
-    if range > 0.0 {
-        factor = clamp((tc - lower.offset) / range, 0.0, 1.0);
-    } else {
-        factor = 0.0;
-    }
-
-    // Linear interpolation in linear color space (colors already linear + premultiplied)
-    return mix(lower.color, upper.color, factor);
 }
 
 // Rounded rect SDF for corner masking
@@ -197,7 +159,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    var color = sample_gradient(t);
+    var color = sample_gradient_stops(gradient_params.stops, gradient_params.stop_count, t);
 
     // Rounded corner alpha masking
     if gradient_params.corner_radius > 0.0 {

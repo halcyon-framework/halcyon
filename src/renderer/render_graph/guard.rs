@@ -93,6 +93,7 @@ mod tests {
                 bounds: RectF::zero(),
             },
             color: [1.0, 1.0, 1.0, 1.0],
+            gradient: None,
             transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
             clip_id: 0,
             stroke_flag: 0,

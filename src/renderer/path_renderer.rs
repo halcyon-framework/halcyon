@@ -3,7 +3,9 @@
 //! Stage 8: Owns PathPipeline + PathBatchOwned and provides a clean API
 //! for the renderer to accumulate path geometry, upload to GPU, and encode draws.
 
-use crate::renderer::pipelines::path_pipeline::{PathBatch, PathBatchOwned, PathPipeline};
+use crate::renderer::path::PathDraw;
+use crate::renderer::pipelines::path_pipeline::{PathBatch, PathBatchOwned, PathGradientUniform, PathPipeline};
+use crate::renderer::RendererSurfaceError;
 
 /// Facade for GPU path rendering.
 ///
@@ -14,6 +16,14 @@ use crate::renderer::pipelines::path_pipeline::{PathBatch, PathBatchOwned, PathP
 pub struct PathRenderer {
     pipeline: PathPipeline,
     batch: PathBatchOwned,
+    gradient_buffer: Option<wgpu::Buffer>,
+    gradient_offsets: Vec<(usize, u32)>,
+}
+
+pub(crate) struct PathGradientUpload {
+    pub buffer: wgpu::Buffer,
+    pub bytes: Vec<u8>,
+    pub binding_changed: bool,
 }
 
 impl PathRenderer {
@@ -26,6 +36,8 @@ impl PathRenderer {
         Self {
             pipeline: PathPipeline::create_with_format(device, queue, surface_format),
             batch: PathBatchOwned::default(),
+            gradient_buffer: None,
+            gradient_offsets: Vec::new(),
         }
     }
 
@@ -42,6 +54,75 @@ impl PathRenderer {
     /// Clear the batch for start-of-frame or reuse.
     pub fn clear_batch(&mut self) {
         self.batch.clear();
+        self.gradient_offsets.clear();
+    }
+
+    pub(crate) fn clips_bind_group(
+        &self,
+        device: &wgpu::Device,
+        clips: &wgpu::Buffer,
+        clip_slot_stride: u64,
+    ) -> wgpu::BindGroup {
+        // A dynamic clip offset addresses only the target's slot, not the slab.
+        self.pipeline.bind_clips_and_materials(
+            device,
+            wgpu::BufferBinding { buffer: clips, offset: 0, size: wgpu::BufferSize::new(clip_slot_stride) },
+            self.gradient_buffer.as_ref(),
+        )
+    }
+
+    /// Select material by the same frame-global drawable index as the path batch.
+    /// The zero slot is shared by all solid paths.
+    pub(crate) fn prepare_gradients(
+        &mut self,
+        device: &wgpu::Device,
+        paths: &[PathDraw],
+    ) -> Result<Option<PathGradientUpload>, RendererSurfaceError> {
+        self.gradient_offsets.clear();
+        let gradients = paths.iter()
+            .filter(|path| path.is_drawable())
+            .enumerate()
+            .filter_map(|(index, path)| Some((index, path, path.gradient.as_ref()?)));
+        let count = gradients.clone().count() as u64;
+        if count == 0 {
+            return Ok(None);
+        }
+
+        let limits = device.limits();
+        let alignment = u64::from(limits.min_uniform_buffer_offset_alignment);
+        let stride = PathGradientUniform::SIZE.div_ceil(alignment) * alignment;
+        let maximum = limits.max_buffer_size.min(u64::from(u32::MAX));
+        let size = count.checked_add(1).and_then(|records| records.checked_mul(stride))
+            .filter(|&size| size <= maximum)
+            .and_then(|size| usize::try_from(size).ok())
+            .ok_or(RendererSurfaceError::OutOfMemory)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size).map_err(|_| RendererSurfaceError::OutOfMemory)?;
+        self.gradient_offsets.try_reserve_exact(count as usize).map_err(|_| RendererSurfaceError::OutOfMemory)?;
+        bytes.resize(size, 0);
+        for (slot, (draw_index, path, gradient)) in gradients.enumerate() {
+            if path.stroke_flag != crate::renderer::pipelines::path_pipeline::STROKE_FILL_FLAG_STROKE {
+                return Err(RendererSurfaceError::Validation);
+            }
+            let offset = (slot + 1) * stride as usize;
+            let uniform = PathGradientUniform::new(gradient);
+            let source = bytemuck::bytes_of(&uniform);
+            bytes[offset..offset + source.len()].copy_from_slice(source);
+            self.gradient_offsets.push((draw_index, offset as u32));
+        }
+
+        let previous = self.gradient_buffer.as_ref().map_or(0, wgpu::Buffer::size);
+        let binding_changed = previous < size as u64;
+        if binding_changed {
+            self.gradient_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Path Gradient Parameters"),
+                size: (size as u64).max((previous * 2).min(maximum)),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let buffer = self.gradient_buffer.as_ref().expect("gradient upload has its sized buffer").clone();
+        Ok(Some(PathGradientUpload { buffer, bytes, binding_changed }))
     }
 
     /// Upload batch data to GPU buffers.
@@ -69,7 +150,7 @@ impl PathRenderer {
     /// # Arguments
     /// * `pass` - The render pass to encode into
     /// * `globals_bg` - Bind group for globals (group 0)
-    /// * `clips_bg` - Bind group for clip rectangles (group 1)
+    /// * `clips_bg` - Group 1 created by `PathPipeline::create_clips_bind_group`
     pub fn encode_draws<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -113,7 +194,7 @@ impl PathRenderer {
         // Set up pipeline state once
         pass.set_pipeline(self.pipeline.render_pipeline());
         pass.set_bind_group(0, globals_bg, &[globals_offset]);
-        pass.set_bind_group(1, clips_bg, &[clips_offset]);
+        pass.set_bind_group(1, clips_bg, &[clips_offset, 0]);
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
@@ -146,6 +227,7 @@ impl PathRenderer {
         if range.is_empty() {
             return;
         }
+        let start = range.start;
         let Some(commands) = self.batch.draw_commands.get(range) else {
             debug_assert!(false, "SPEC-HAL-359: scheduled path range is out of bounds");
             return;
@@ -160,12 +242,23 @@ impl PathRenderer {
 
         pass.set_pipeline(self.pipeline.render_pipeline());
         pass.set_bind_group(0, globals_bg, &[globals_offset]);
-        pass.set_bind_group(1, clips_bg, &[clips_offset]);
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
 
-        for command in commands {
+        let offset_start = self.gradient_offsets.partition_point(|&(index, _)| index < start);
+        let mut offsets = self.gradient_offsets[offset_start..].iter().peekable();
+        let mut bound_offset = None;
+        for (index, command) in (start..).zip(commands) {
+            let offset = if offsets.peek().is_some_and(|&&(gradient_index, _)| gradient_index == index) {
+                offsets.next().expect("matching draw slot").1
+            } else {
+                0
+            };
+            if bound_offset != Some(offset) {
+                pass.set_bind_group(1, clips_bg, &[clips_offset, offset]);
+                bound_offset = Some(offset);
+            }
             pass.draw_indexed(
                 command.start_index..(command.start_index + command.index_count),
                 0,
@@ -294,14 +387,7 @@ mod tests {
             mapped_at_creation: false,
         });
 
-        let clips_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Test Clips Bind Group"),
-            layout: &layouts.clips,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: clips_buffer.as_entire_binding(),
-            }],
-        });
+        let clips_bg = renderer.pipeline().create_clips_bind_group(device, clips_buffer.as_entire_buffer_binding());
 
         (globals_bg, clips_bg)
     }

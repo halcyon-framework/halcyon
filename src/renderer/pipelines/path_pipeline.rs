@@ -4,6 +4,8 @@
 //! prepare_frame() now accepts PathBatch and uploads to GPU.
 //! encode_draws() now emits real wgpu draw calls.
 
+use crate::core::paint::PathGradient;
+use crate::renderer::{batcher::GradientStopData, gradient_stops::GradientStopUniform};
 use bytemuck::{Pod, Zeroable};
 
 // ============================================================================
@@ -109,7 +111,46 @@ impl PathBatchOwned {
 /// Stage 4: Basic pass-through shader. Assumes positions are already in NDC.
 /// Stage 13: Added clip rectangle testing in fragment shader.
 /// Stage 14: Transform pipeline - applies affine transform and viewport conversion.
-const PATH_SHADER_SOURCE: &str = include_str!("../shaders/path.wgsl");
+const PATH_SHADER_SOURCE: &str = concat!(
+    include_str!("../shaders/gradient_stops.wgsl"),
+    "\n",
+    include_str!("../shaders/path.wgsl")
+);
+
+/// R-004 §14: position and bounded R-012 stops. A zero stop count is solid paint.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct PathGradientUniform {
+    rect_origin: [f32; 2],
+    rect_size: [f32; 2],
+    p0: [f32; 2],
+    p1: [f32; 2],
+    stop_count: u32,
+    padding: [u32; 3],
+    stops: [GradientStopUniform; 8],
+}
+
+impl PathGradientUniform {
+    pub(crate) const SIZE: u64 = std::mem::size_of::<Self>() as u64;
+
+    pub(crate) fn new(gradient: &PathGradient) -> Self {
+        let rect = gradient.mapping_rect();
+        let definition = gradient.gradient().definition();
+        let mut stops = [GradientStopUniform::zeroed(); 8];
+        for (packed, stop) in stops.iter_mut().zip(&definition.stops) {
+            *packed = GradientStopData::from(stop).into();
+        }
+        Self {
+            rect_origin: [rect.x, rect.y],
+            rect_size: [rect.width, rect.height],
+            p0: definition.p0.into(),
+            p1: definition.p1.into(),
+            stop_count: definition.stops.len() as u32,
+            padding: [0; 3],
+            stops,
+        }
+    }
+}
 
 // ============================================================================
 // GPU Vertex Format
@@ -229,7 +270,7 @@ impl PathInstance {
 pub struct PathBindGroupLayouts {
     /// Layout for global uniforms (viewport, time, etc.)
     pub globals: wgpu::BindGroupLayout,
-    /// Layout for clip buffer
+    /// Layout for target clips and per-draw paint.
     pub clips: wgpu::BindGroupLayout,
 }
 
@@ -257,6 +298,7 @@ pub struct PathPipeline {
     index_buffer: Option<wgpu::Buffer>,
     /// GPU instance buffer (None until first ensure_instance_capacity call)
     instance_buffer: Option<wgpu::Buffer>,
+    solid_material: wgpu::Buffer,
 
     /// Current vertex buffer capacity in vertices
     vertex_capacity: u32,
@@ -309,16 +351,28 @@ impl PathPipeline {
         // SPEC-HAL-081B: has_dynamic_offset=true for per-target clip slabs
         let clips_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Path Pipeline Clips Layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: true,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: true,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(PathGradientUniform::SIZE),
+                    },
+                    count: None,
+                },
+            ],
         });
 
         let bind_group_layouts = PathBindGroupLayouts {
@@ -393,6 +447,12 @@ impl PathPipeline {
             vertex_buffer: None,
             index_buffer: None,
             instance_buffer: None,
+            solid_material: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Path Solid Material"),
+                size: PathGradientUniform::SIZE,
+                usage: wgpu::BufferUsages::UNIFORM,
+                mapped_at_creation: false,
+            }),
             vertex_capacity: 0,
             index_capacity: 0,
             instance_capacity: 0,
@@ -610,6 +670,39 @@ impl PathPipeline {
         &self.render_pipeline
     }
 
+    /// Bind clips for the low-level solid path APIs. When encoding with a dynamic
+    /// clip offset, the binding must describe one clip slot.
+    pub fn create_clips_bind_group(
+        &self,
+        device: &wgpu::Device,
+        clips: wgpu::BufferBinding<'_>,
+    ) -> wgpu::BindGroup {
+        self.bind_clips_and_materials(device, clips, None)
+    }
+
+    pub(crate) fn bind_clips_and_materials(
+        &self,
+        device: &wgpu::Device,
+        clips: wgpu::BufferBinding<'_>,
+        materials: Option<&wgpu::Buffer>,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Path Clips and Material"),
+            layout: &self.bind_group_layouts.clips,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(clips) },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: materials.unwrap_or(&self.solid_material),
+                        offset: 0,
+                        size: wgpu::BufferSize::new(PathGradientUniform::SIZE),
+                    }),
+                },
+            ],
+        })
+    }
+
     // ========================================================================
     // Frame API (Stage 6: Real Upload + Draw)
     // ========================================================================
@@ -677,7 +770,7 @@ impl PathPipeline {
     /// # Arguments
     /// * `pass` - The render pass to encode into
     /// * `globals_bg` - Bind group for globals (group 0)
-    /// * `clips_bg` - Bind group for clip rectangles (group 1)
+    /// * `clips_bg` - Group 1 created by `create_clips_bind_group`
     pub fn encode_draws<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -704,7 +797,7 @@ impl PathPipeline {
 
         pass.set_pipeline(&self.render_pipeline);
         pass.set_bind_group(0, globals_bg, &[0]);
-        pass.set_bind_group(1, clips_bg, &[0]);
+        pass.set_bind_group(1, clips_bg, &[0, 0]);
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
@@ -923,8 +1016,9 @@ mod tests {
     /// Helper to create dummy bind groups for testing.
     fn create_test_bind_groups(
         device: &wgpu::Device,
-        layouts: &PathBindGroupLayouts,
+        pipeline: &PathPipeline,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
+        let layouts = pipeline.bind_group_layouts();
         // Globals buffer: 80 bytes (mat4x4<f32>=64 + vec2<f32>=8 + f32=4 + u32=4)
         let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Test Globals Buffer"),
@@ -950,14 +1044,7 @@ mod tests {
             mapped_at_creation: false,
         });
 
-        let clips_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Test Clips Bind Group"),
-            layout: &layouts.clips,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: clips_buffer.as_entire_binding(),
-            }],
-        });
+        let clips_bg = pipeline.create_clips_bind_group(device, clips_buffer.as_entire_buffer_binding());
 
         (globals_bg, clips_bg)
     }
@@ -982,7 +1069,7 @@ mod tests {
 
         let mut pipeline = PathPipeline::create_with_format(&device, &queue, dummy_config.format);
         let (globals_bg, clips_bg) =
-            create_test_bind_groups(&device, pipeline.bind_group_layouts());
+            create_test_bind_groups(&device, &pipeline);
 
         // Prepare with empty batch - encode_draws should early-return
         let batch = PathBatch {
@@ -1055,7 +1142,7 @@ mod tests {
 
         let mut pipeline = PathPipeline::create_with_format(&device, &queue, dummy_config.format);
         let (globals_bg, clips_bg) =
-            create_test_bind_groups(&device, pipeline.bind_group_layouts());
+            create_test_bind_groups(&device, &pipeline);
 
         // Prepare with non-empty batch (single triangle)
         let vertices = [

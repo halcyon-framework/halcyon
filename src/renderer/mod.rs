@@ -14,6 +14,7 @@ mod draw_plan_guard;
 pub mod glyph_atlas;
 pub mod gpu_arena;
 pub(crate) mod gpu_custody;
+mod gradient_stops;
 pub mod image_binding;
 pub mod mesh_cache;
 pub mod path;

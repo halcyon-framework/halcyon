@@ -47,13 +47,10 @@
                 f32::from(rgb[2]) / 255.0,
                 1.0,
             );
-            result.stops[index] = GradientStopUniform {
+            result.stops[index] = crate::renderer::batcher::GradientStopData {
                 color: [color.r * alpha, color.g * alpha, color.b * alpha, alpha],
                 offset: index as f32 * 0.5,
-                _pad0: 0.0,
-                _pad1: 0.0,
-                _pad2: 0.0,
-            };
+            }.into();
         }
         if clipped {
             result.corner_radius = 12.0;

@@ -7,6 +7,8 @@ mod compact_readout;
 mod cell_seams;
 #[cfg(target_os = "macos")]
 mod input_perimeters;
+#[cfg(target_os = "macos")]
+mod path_gradient;
 
 
 use std::collections::HashMap;

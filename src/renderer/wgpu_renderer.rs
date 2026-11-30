@@ -165,7 +165,7 @@ pub(crate) fn build_surface_draw_commands(
     let path_commands = frame_batches
         .paths
         .iter()
-        .filter(|path| !path.mesh.vertices.is_empty() && !path.mesh.indices.is_empty())
+        .filter(|path| path.is_drawable())
         .enumerate()
         .map(|(path_index, path)| SurfaceDrawCommand::Path {
             order: path.effective_order(),
@@ -342,7 +342,11 @@ fn window_surface_configuration(
 const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
 
 /// SPEC-R-012-v2: Gradient shader source.
-const GRADIENT_SHADER_SRC: &str = include_str!("shaders/gradient.wgsl");
+const GRADIENT_SHADER_SRC: &str = concat!(
+    include_str!("shaders/gradient_stops.wgsl"),
+    "\n",
+    include_str!("shaders/gradient.wgsl")
+);
 /// SPEC-HAL-272: ColorPicker SV shader source.
 const COLOR_PICKER_SV_SHADER_SRC: &str = include_str!("shaders/color_picker_sv.wgsl");
 /// SPEC-HAL-278: RadialGauge shader source.
@@ -545,18 +549,7 @@ struct ShadowParamsUniform {
     spread: f32,
 }
 
-/// SPEC-R-012-v2: Gradient stop for GPU uniform.
-/// Must match WGSL: struct GradientStop
-/// 32 bytes per stop (vec4 color + f32 offset + 3x padding)
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-struct GradientStopUniform {
-    color: [f32; 4], // linear-space, premultiplied RGBA
-    offset: f32,
-    _pad0: f32,
-    _pad1: f32,
-    _pad2: f32,
-}
+use super::gradient_stops::GradientStopUniform;
 
 /// SPEC-R-012-v2: Gradient pipeline per-batch uniform.
 /// Must match WGSL: struct GradientParams
@@ -2296,15 +2289,7 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        // SPEC-HAL-081B: Bind entire buffer for dynamic offset binding
-        let path_clips_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Path Clips Bind Group"),
-            layout: &path_renderer.pipeline().bind_group_layouts().clips,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: path_clips_buffer.as_entire_binding(),
-            }],
-        });
+        let path_clips_bind_group = path_renderer.clips_bind_group(&device, &path_clips_buffer, PATH_CLIPS_SLOT_SIZE);
 
         // SPEC-HAL-263: Create image pipeline and sampler (no dummy texture — SPEC requires
         // debug panic / release skip for missing texture_id, not placeholder rendering)
@@ -3521,14 +3506,7 @@ impl WgpuRenderer {
         });
 
         // Recreate path clips bind group to reference new buffer
-        self.path_clips_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Path Clips Bind Group"),
-            layout: &self.path_renderer.pipeline().bind_group_layouts().clips,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: self.path_clips_buffer.as_entire_binding(),
-            }],
-        });
+        self.path_clips_bind_group = self.path_renderer.clips_bind_group(&self.device, &self.path_clips_buffer, new_stride);
 
         self.path_clips_slab_capacity = new_capacity;
         self.path_clips_slot_stride = new_stride;
@@ -4440,21 +4418,9 @@ impl WgpuRenderer {
                 // Collect unique params
                 let hash = params.batch_hash_with_clip(prim.clip_state.hash);
                 unique_params.entry(hash).or_insert_with(|| {
-                    let mut stops = [GradientStopUniform {
-                        color: [0.0; 4],
-                        offset: 0.0,
-                        _pad0: 0.0,
-                        _pad1: 0.0,
-                        _pad2: 0.0,
-                    }; 8];
-                    for (i, stop) in params.stops.iter().take(8).enumerate() {
-                        stops[i] = GradientStopUniform {
-                            color: stop.color,
-                            offset: stop.offset,
-                            _pad0: 0.0,
-                            _pad1: 0.0,
-                            _pad2: 0.0,
-                        };
+                    let mut stops = [GradientStopUniform::zeroed(); 8];
+                    for (packed, stop) in stops.iter_mut().zip(&params.stops) {
+                        *packed = (*stop).into();
                     }
                     GradientParamsUniform {
                         rect_origin: [params.rect_origin.0, params.rect_origin.1],
@@ -6922,7 +6888,7 @@ impl WgpuRenderer {
 
         for path_draw in &frame.paths {
             // Skip empty meshes
-            if path_draw.mesh.vertices.is_empty() || path_draw.mesh.indices.is_empty() {
+            if !path_draw.is_drawable() {
                 continue;
             }
 
@@ -7823,7 +7789,7 @@ impl WgpuRenderer {
                 let path_draw_count = frame_batches
                     .paths
                     .iter()
-                    .filter(|path| !path.mesh.vertices.is_empty() && !path.mesh.indices.is_empty())
+                    .filter(|path| path.is_drawable())
                     .count();
 
                 // Prepare rounded clips for this surface
@@ -8386,6 +8352,23 @@ impl WgpuRenderer {
             // overlay ordering is in SurfaceCompiledData.frame_batches
             overlay_start_batch_idx: 0,
         };
+
+        // The merged drawable order is also the order used by path_draw_offset.
+        match self.path_renderer.prepare_gradients(&self.device, &combined_frame_batches.paths) {
+            Ok(Some(upload)) => {
+                if upload.binding_changed {
+                    self.path_clips_bind_group = self.path_renderer.clips_bind_group(
+                        &self.device, &self.path_clips_buffer, self.path_clips_slot_stride,
+                    );
+                }
+                self.stage_buffer_upload(upload.buffer, 0, &upload.bytes);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.invalidate_compile_preparation();
+                return Err(error.into());
+            }
+        }
 
         // SPEC-HAL-039: Update GPU buffers with combined data
         let update = self.build_gpu_update(

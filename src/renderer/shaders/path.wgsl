@@ -24,6 +24,21 @@ struct ClipRect {
 @group(1) @binding(0)
 var<storage, read> clips: array<ClipRect>;
 
+struct PathGradient {
+    rect_origin: vec2<f32>,
+    rect_size: vec2<f32>,
+    p0: vec2<f32>,
+    p1: vec2<f32>,
+    stop_count: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+    stops: array<GradientStop, 8>,
+}
+
+@group(1) @binding(1)
+var<uniform> path_gradient: PathGradient;
+
 // Helper: get scale factor from view_proj (derived from matrix)
 fn get_scale_factor() -> f32 {
     // Scale factor is encoded in view_proj[0][0] and surface_size
@@ -48,6 +63,7 @@ struct VertexOutput {
     @location(0) color: vec4<f32>,
     @location(1) @interpolate(flat) clip_id: u32,
     @location(2) @interpolate(flat) stroke_flag: u32,
+    @location(3) local_pos: vec2<f32>,
 }
 
 @vertex
@@ -79,6 +95,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     out.color = input.color;
     out.clip_id = input.clip_id;
     out.stroke_flag = input.stroke_flag;
+    out.local_pos = local_pos;
 
     return out;
 }
@@ -94,6 +111,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if (frag_pos.x < clip.min.x || frag_pos.x > clip.max.x ||
         frag_pos.y < clip.min.y || frag_pos.y > clip.max.y) {
         discard;
+    }
+
+    if (path_gradient.stop_count != 0u) {
+        let pos = (input.local_pos - path_gradient.rect_origin) / path_gradient.rect_size;
+        let axis = path_gradient.p1 - path_gradient.p0;
+        let t = dot(pos - path_gradient.p0, axis) / dot(axis, axis);
+        return sample_gradient_stops(path_gradient.stops, path_gradient.stop_count, t);
     }
 
     // Output with premultiplied alpha

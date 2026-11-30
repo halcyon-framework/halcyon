@@ -1015,6 +1015,83 @@ impl SurfaceGradient {
     }
 }
 
+/// R-004 §14: a linear gradient mapped in the authored path coordinate space.
+#[derive(Debug, Clone)]
+pub struct PathGradient {
+    mapping_rect: RectF,
+    gradient: SurfaceGradient,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PathGradientError {
+    #[error("stroked paths support only linear gradients")]
+    UnsupportedGradient,
+    #[error("the gradient mapping rectangle has no finite representable extent")]
+    InvalidMappingRect,
+    #[error("the normalized gradient axis is degenerate")]
+    InvalidAxis,
+    #[error("the path does not produce a valid stroke mesh")]
+    StrokeUnavailable,
+    #[error("this paint sink does not support gradient strokes")]
+    UnsupportedSink,
+}
+
+impl PathGradient {
+    pub fn new(mapping_rect: RectF, gradient: SurfaceGradient) -> Result<Self, PathGradientError> {
+        let definition = gradient.definition();
+        if definition.kind != GradientKind::Linear {
+            return Err(PathGradientError::UnsupportedGradient);
+        }
+        let right = mapping_rect.right();
+        let bottom = mapping_rect.bottom();
+        if ![mapping_rect.x, mapping_rect.y, right, bottom].into_iter().all(f32::is_finite)
+            || right <= mapping_rect.x || bottom <= mapping_rect.y
+        {
+            return Err(PathGradientError::InvalidMappingRect);
+        }
+        let dx = definition.p1.0 - definition.p0.0;
+        let dy = definition.p1.1 - definition.p0.1;
+        // The same normalized-axis threshold used by the R-012 shader.
+        if dx * dx + dy * dy <= 0.0001 {
+            return Err(PathGradientError::InvalidAxis);
+        }
+        Ok(Self { mapping_rect, gradient })
+    }
+
+    pub fn mapping_rect(&self) -> RectF {
+        self.mapping_rect
+    }
+
+    pub fn gradient(&self) -> &SurfaceGradient {
+        &self.gradient
+    }
+
+    pub(crate) fn projects_finitely(&self, points: &[[f32; 2]]) -> bool {
+        let def = self.gradient.definition();
+        let axis = [def.p1.0 - def.p0.0, def.p1.1 - def.p0.1];
+        let length_squared = axis[0] * axis[0] + axis[1] * axis[1];
+        let r = self.mapping_rect;
+        points.iter().all(|&[x, y]| {
+            let u = (x - r.x) / r.width - def.p0.0;
+            let v = (y - r.y) / r.height - def.p0.1;
+            ((u * axis[0] + v * axis[1]) / length_squared).is_finite()
+        })
+    }
+}
+
+impl PartialEq for PathGradient {
+    fn eq(&self, other: &Self) -> bool {
+        let mapping = |rect: RectF| [rect.x, rect.y, rect.width, rect.height].map(f32::to_bits);
+        let axis = |def: &GradientDef| [def.p0.0, def.p0.1, def.p1.0, def.p1.1].map(f32::to_bits);
+        let stop = |s: &ColorStop| [s.offset, s.color.r, s.color.g, s.color.b, s.color.a].map(f32::to_bits);
+        let a = self.gradient.definition();
+        let b = other.gradient.definition();
+        mapping(self.mapping_rect) == mapping(other.mapping_rect)
+            && axis(a) == axis(b)
+            && a.stops.iter().map(stop).eq(b.stops.iter().map(stop))
+    }
+}
+
 /// HAL386/389: a finite, immutable light basis for the direct analytic face.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AnalyticSurfaceLight {
@@ -3072,6 +3149,18 @@ pub trait PaintSink {
         _key: Option<SceneNodeKey>,
     ) {
         panic!("SPEC-R-004: this PaintSink does not support stroked paths")
+    }
+
+    /// Paint the ordinary stroke with a linear gradient in its authored coordinates.
+    fn push_gradient_stroked_path(
+        &mut self,
+        _path: crate::renderer::path::Path,
+        _stroke: crate::renderer::path::StrokeParams,
+        _gradient: PathGradient,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) -> Result<(), PathGradientError> {
+        Err(PathGradientError::UnsupportedSink)
     }
 
     /// Push an icon from its definition, scaled to `size` logical pixels and translated to `(x, y)`.

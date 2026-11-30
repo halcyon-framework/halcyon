@@ -714,11 +714,18 @@ pub struct GradientParamsData {
     pub stops: Vec<GradientStopData>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct GradientStopData {
     /// Linear premultiplied RGBA
     pub color: [f32; 4],
     pub offset: f32,
+}
+
+impl From<&crate::core::paint::ColorStop> for GradientStopData {
+    fn from(stop: &crate::core::paint::ColorStop) -> Self {
+        let a = stop.color.a;
+        Self { color: [stop.color.r * a, stop.color.g * a, stop.color.b * a, a], offset: stop.offset }
+    }
 }
 
 impl GradientParamsData {
@@ -2029,13 +2036,7 @@ impl Batcher {
         let stops: Vec<GradientStopData> = gradient
             .stops
             .iter()
-            .map(|s| {
-                let a = s.color.a;
-                GradientStopData {
-                    color: [s.color.r * a, s.color.g * a, s.color.b * a, a],
-                    offset: s.offset,
-                }
-            })
+            .map(GradientStopData::from)
             .collect();
 
         let params = GradientParamsData {
@@ -2562,11 +2563,12 @@ impl Batcher {
                 if has_mesh {
                     // SPEC-R-004 Stage 16: Choose fill vs stroke based on is_stroke flag
                     let scene_key = self.current_scene_key;
-                    let path_draw = if path_node.is_stroke {
+                    let mut path_draw = if path_node.is_stroke {
                         PathDraw::stroke(mesh.clone(), color, scene_key)
                     } else {
                         PathDraw::fill(mesh.clone(), color, scene_key)
                     };
+                    path_draw.gradient = path_node.gradient.clone();
                     // SPEC-R-004 Stage 18: Pass z_index for deterministic ordering
                     self.add_path(path_draw, path_node.z_index);
                 }
@@ -4806,6 +4808,7 @@ mod tests {
         path.close();
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: None,
@@ -4867,6 +4870,7 @@ mod tests {
                 path.close();
 
                 SceneNode::Path(PathNode {
+                    gradient: None,
                     fill_rule: FillRule::NonZero,
                     path,
                     mesh: None,
@@ -4931,6 +4935,7 @@ mod tests {
         };
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: Some(mesh),
@@ -5028,6 +5033,7 @@ mod tests {
         path.close();
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: None,
@@ -5113,6 +5119,7 @@ mod tests {
 
         // Fill path
         let fill_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path: create_path(),
             mesh: None,
@@ -5125,6 +5132,7 @@ mod tests {
 
         // Stroke path (identical geometry and color)
         let stroke_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path: create_path(),
             mesh: None,
@@ -5184,6 +5192,7 @@ mod tests {
         };
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: Some(mesh),
@@ -5238,6 +5247,7 @@ mod tests {
         };
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: Some(mesh),
@@ -5288,6 +5298,7 @@ mod tests {
         path.close();
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: Some(mesh),
@@ -5440,6 +5451,7 @@ mod tests {
         path.close();
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: Some(mesh),
@@ -5482,6 +5494,7 @@ mod tests {
         path.close();
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: Some(mesh),
@@ -5536,6 +5549,7 @@ mod tests {
         path.close();
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: Some(mesh),
@@ -5674,6 +5688,7 @@ mod tests {
         path.close();
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: Some(mesh),
@@ -5915,6 +5930,7 @@ mod tests {
         path.close();
 
         let path_node = PathNode {
+            gradient: None,
             fill_rule: FillRule::NonZero,
             path,
             mesh: Some(mesh),

@@ -1230,6 +1230,8 @@ pub struct PathNode {
     pub path: crate::renderer::path::Path,
     pub mesh: Option<crate::renderer::path::PathMesh>,
     pub color: Color,
+    /// When present, the gradient replaces the uniform color.
+    pub gradient: Option<paint::PathGradient>,
     /// Fill rule for uncached source geometry (SPEC-R-004 §13).
     pub fill_rule: FillRule,
     /// Stage 16: Stroke intent flag. `false` = fill, `true` = stroke.
@@ -2374,6 +2376,7 @@ impl SceneBuilder {
             path,
             mesh: None,
             color,
+            gradient: None,
             fill_rule: rule,
             is_stroke: false,
             debug: None,
@@ -2392,9 +2395,39 @@ impl SceneBuilder {
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     ) {
-        let Some(stroke_mesh) = path.build_stroke_mesh(stroke) else {
-            return;
-        };
+        let _ = self.push_stroke(path, stroke, color, None, z_index, key);
+    }
+
+    /// Paint the same expanded stroke with a checked path-local gradient.
+    pub fn push_gradient_stroked_path(
+        &mut self,
+        path: crate::renderer::path::Path,
+        stroke: crate::renderer::path::StrokeParams,
+        gradient: paint::PathGradient,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), paint::PathGradientError> {
+        if !stroke.width.is_finite() || stroke.width <= 0.0 || !stroke.miter_limit.is_finite() {
+            return Err(paint::PathGradientError::StrokeUnavailable);
+        }
+        self.push_stroke(path, stroke, Color::TRANSPARENT, Some(gradient), z_index, key)
+    }
+
+    fn push_stroke(
+        &mut self,
+        path: crate::renderer::path::Path,
+        stroke: crate::renderer::path::StrokeParams,
+        color: Color,
+        gradient: Option<paint::PathGradient>,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), paint::PathGradientError> {
+        let stroke_mesh = path.build_stroke_mesh(stroke).ok_or(paint::PathGradientError::StrokeUnavailable)?;
+        if let Some(gradient) = &gradient
+            && !gradient.projects_finitely(&stroke_mesh.vertices)
+        {
+            return Err(paint::PathGradientError::InvalidMappingRect);
+        }
         let mesh = crate::renderer::path::PathMesh {
             vertices: stroke_mesh.vertices,
             indices: stroke_mesh.indices,
@@ -2408,12 +2441,14 @@ impl SceneBuilder {
             path,
             mesh: Some(mesh),
             color,
+            gradient,
             fill_rule: FillRule::NonZero,
             is_stroke: true,
             debug: None,
             z_index,
             key,
         }));
+        Ok(())
     }
 
     /// SPEC-R-004 Stage 15/16/18: Push a path node with pre-computed mesh, fill color, and z-index.
@@ -2433,6 +2468,7 @@ impl SceneBuilder {
             path,
             mesh: Some(mesh),
             color,
+            gradient: None,
             fill_rule: FillRule::NonZero,
             is_stroke: false,
             debug: None,
@@ -2457,6 +2493,7 @@ impl SceneBuilder {
             path,
             mesh: None,
             color,
+            gradient: None,
             fill_rule: FillRule::NonZero,
             is_stroke: false,
             debug: Some(mode),
@@ -2482,6 +2519,7 @@ impl SceneBuilder {
             path,
             mesh: Some(mesh),
             color,
+            gradient: None,
             fill_rule: FillRule::NonZero,
             is_stroke: false,
             debug: Some(mode),
@@ -3188,6 +3226,17 @@ impl PaintSink for SceneBuilder {
         key: Option<SceneNodeKey>,
     ) {
         SceneBuilder::push_stroked_path(self, path, stroke, color.into(), z_index, key);
+    }
+
+    fn push_gradient_stroked_path(
+        &mut self,
+        path: crate::renderer::path::Path,
+        stroke: crate::renderer::path::StrokeParams,
+        gradient: paint::PathGradient,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), paint::PathGradientError> {
+        SceneBuilder::push_gradient_stroked_path(self, path, stroke, gradient, z_index, key)
     }
 
     fn push_icon(
