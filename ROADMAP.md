@@ -11,10 +11,13 @@ not a release schedule or a commitment to deliver particular features.
 - The [application structure guide](docs/guide/application-structure.md)
   describes the canonical TODO reference example: app-owned task data,
   provider-owned order, contextual drafts and shared native/Web source.
-  Existing Starter Kit work is preserved and deferred.
 - Demonstrate navigation and asynchronous data ingress in a separate
   application development example.
-- Revisit Starter Kits and project scaffolding after the reference application.
+- Develop Starter Kits, application templates, and project scaffolding for
+  independent Rust applications using the published Halcyon package. Provide
+  both simple single-crate and structured workspace templates, with shared
+  native and WebAssembly application source, reproducible builds, resource
+  handling, and verified run and deployment instructions.
 - Simplify dependency integration, resource handling, application builds,
   and native and Web deployment. The
   [registry-first walkthrough](docs/guide/getting-started.md) covers building a

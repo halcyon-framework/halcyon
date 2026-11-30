@@ -22,8 +22,8 @@ App modals. Native `todo` and browser `web_todo` compile the same application
 source. Use [Getting started](getting-started.md) for the minimal independent
 crates.io application.
 
-Starter Kits are deferred. Existing template files and registry pins are
-preserved as earlier work; they are not the current distribution result.
+Starter Kits and application templates remain planned development directions;
+they are not part of the current distribution.
 The registry revision in this guide's metadata belongs to the historical
 qualification sections below. The canonical TODO example uses the current
 framework checkout, including its cell, menu, readout and popup implementation;
